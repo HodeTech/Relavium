@@ -73,6 +73,17 @@ fallback_chain:             # ordered alternates tried after the primary is exha
 | `tools` | no | The tools this agent may call. A single model RESPONSE may request at most **16** tool calls ([ADR-0086](../../decisions/0086-absolute-admission-ceilings-on-authored-values.md) §2) — a turn over that is refused before any of them is dispatched, so no effect fires. This is the model's width, not the author's; there is no field to raise it. |
 
 
+### MVP-9 provider identity (proposed)
+
+`provider` becomes a validated registry slug. `model` stays the exact
+case-sensitive upstream id, even when it contains slashes. Export and
+authoring keep the two separate fields for the primary agent and every
+fallback. Resolve them locally against the approved route selection.
+An unavailable, retired or unrecognized id remains readable in history
+and produces a typed execution refusal with repair information. Shared
+[identity rules](../shared-core/provider-and-model-resolution.md#identity-and-lookup)
+also govern CLI selectors and route ambiguity.
+
 ## Turn limits
 
 An agent may opt in to independent [turn limits](config-spec.md#chat-limits) in

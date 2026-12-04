@@ -1963,3 +1963,69 @@ CREATE UNIQUE INDEX idx_usage_agg_daily_org_day_model ON usage_aggregates_daily 
 CREATE INDEX idx_usage_agg_daily_org_day ON usage_aggregates_daily (org_id, day DESC);
 ALTER TABLE usage_aggregates_daily ENABLE ROW LEVEL SECURITY;
 ```
+
+## MVP-9 provider, catalog and spend persistence (proposed)
+
+[MVP-9](../../roadmap/phases/mvp-9.md) introduces a forward-only storage
+transition. Existing DDL above governs the deployed CLI. New row fields
+below are proposed for [provider resolution](provider-and-model-resolution.md)
+and the [signed catalog](signed-model-catalog.md). Generate migration
+numbers at landing under the [migration workflow](#migration-numbers-and-the-generation-flow).
+
+| Logical table | Key and stored projection |
+|---|---|
+| `provider_routes` | `(provider_uuid, route_id, revision)`. Provider FK, approved route fingerprint, definition digest, schema version, resolved immutable non-secret definition, approval timestamps, active/suspended/retired state. At most one active revision for a route. Definition paths and aliases remain operator-owned metadata. |
+| `provider_route_bindings` | `(provider_uuid, route_id, binding_revision)`. References the exact route revision and fingerprint. Source kind is keychain, operator environment or qualified no-key. Holds only host-side keychain account reference or approved variable name and environment binding revision. Active uniqueness and a scope-constrained owner. |
+| `provider_mutations` | Host-owned mutation UUID, provider/route, expected revision, target digests, staged state, optional staged key reference and cleanup status. One open mutation per route. Compare-and-set state transitions and resume under owner lock. No secret values. |
+| `provider_model_observations` | `(provider_uuid, route_id, binding_revision, model_id)`. Last authenticated listing and capability projection, completeness, observed/expiry times, exact bytewise id and bounded source fields. Keep failed fetch status separately from the last complete listing. |
+| `operator_model_preferences` | `(scope, scope_id, provider_uuid, model_id)`. Alias, hidden/favorite markers and recent selection information. Alias uniqueness scoped to provider and preference scope. Billing overrides use a validated route-bound record and source version. |
+| `catalog_trust` | Channel key. Highest accepted key-set version and digest, epoch/minimum sequence, highest accepted generation identity, installed generation pointer, checked time, verified freshness, bounded last failure and optional operator pin. Trust state is independent from account discovery. |
+| `catalog_generations` | `(channel, epoch, sequence, manifest_sha256)`. Verified immutable object digest and expected lengths, verification time, local origin kind and policy outcome. Keep a unique sequence per channel and epoch for accepted records. Record equivocation as a diagnostic and preserve the accepted digest. Immutable payloads reside in a generation-owned local directory. |
+| `catalog_price_admissions` | `(provider_id, model_id, route_template, candidate_digest)`. Active and pending effective rate basis, observed time, not-before time, rolling reference evidence and decision reason. Catalog writer advances the accepted view and decisions together. Operator override history is keyed by its own route revision and never replaced by catalog install. |
+| `llm_price_bases` | Digest of canonical immutable price evidence. Unit, effective rate schedule or a typed unavailable reason, dispatch-time evidence, and generation reference. Preserve enough exact evidence to explain a retained receipt after catalog garbage collection. Contains no endpoint text, credential refs or model payload. |
+| `llm_spend_receipts` | The existing durable invocation/effect identity plus a unique receipt role key. Owner run or session, provider/model, approved route key, basis digest, unit, reserved/realized/uncertain amount and coverage. Committed roles reconcile to the existing usage/approval ledger atomically. Conflicting duplicates fail visibly. |
+| `session_cost_attribution` | `(session_id, attribution_key, unit)`. A known key is computed from provider/model/route. A legacy/unknown key is derived from the legacy source row's identity with a distinct tag. Keep token and call counts and disjoint realized/conservative amounts. Read legacy totals for migration and compatibility. The qualified writer owns the live aggregates after cutover. |
+
+Amounts use checked integers in the units described by the model contract.
+Keep stored uint/safe-int bounds and non-negative count checks. Query hot
+indexes by provider/route/active status, last complete discovery revision,
+and session/run plus unit, with stable tie order. Route/provider removal
+soft-deactivates rows. Preserve existing `model_catalog.id` UUIDs and foreign
+keys used by agents, steps, history and exports. A new observation may be
+absent without removing the old model row or breaking history.
+
+### Upgrade and cutover
+
+1. Add qualified tables and readers before publishing any dynamic id.
+   Backfill official route identity only when provider and destination are
+   proven by persisted data. Unproved legacy routes and ambiguous historical
+   usage keep their typed legacy attribution. Never assign an old price
+   override to a different provider merely because its model id matches.
+2. For the check-in baseline, compare the entire old known model set and
+   authoritative user rates to the first candidate projection, with an
+   explicit fixture list of intentional corrections. Resolve legacy rows
+   by referential identity, legal slug and bytewise model id. Verify row
+   counts, preserved primary keys and ledger equality by unit and owner.
+3. Run cutover under the existing database migration and run/session
+   ownership policy. A live owner or unreadable legacy state gets a typed
+   retry or recovery result. Keep migration batches bounded and restartable
+   with an idempotent checkpoint. Commit the cutover marker only after
+   validation. Legacy read-only archive and explicit operator backup
+   provide rollback evidence. Older writers use a pre-cutover copy per the
+   existing forward-only migration policy.
+4. Until the new catalog is verified, legacy metadata may support the
+   documented baseline or display as legacy. The first admitted generation
+   becomes the single public metadata authority. Keep explicit operator
+   prices and durable session/model preferences. Mark legacy refreshed
+   rows superseded after import. They do not return as an independent
+   pricing overlay.
+5. Write the qualified basis and aggregates in the existing transaction
+   that owns the attempt/receipt. Do not insert a new receipt by reasoning
+   from replay output. Preserve legacy run totals and accepted media
+   submission amounts. An unresolved quote or missing old executable basis
+   triggers revalidation and, where required, new authorization.
+
+Test a copied legacy home, a partially completed backfill, competing CLI
+opens, change of key while discovery is in flight, binding publish failure,
+late revocation during install, repeated settlement and false cross-provider
+matches. Exercise the actual store/engine before claiming totals reconcile.

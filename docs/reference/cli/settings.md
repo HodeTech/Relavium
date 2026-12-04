@@ -89,6 +89,9 @@ changed global Node confinement switch. Each eligible call prepares its
 own copy.
 [Current-project confinement](command-permissions.md#current-project-confinement)
 
+The proposed MVP-9 [catalog controls](provider-and-model-management.md#catalog-health-and-change-review)
+and [model preferences](provider-and-model-management.md#model-picker-and-preferences) extend these settings.
+
 ## Installation and maintenance
 
 `This install` shows the running version first. A bundled CLI reports its package version,

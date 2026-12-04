@@ -1,0 +1,291 @@
+# MVP-9 — Provider, model and MCP management
+
+- **Status**: Scope directed by the maintainer on 2026-12-04. Design and acceptance plan proposed.
+- **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
+- **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
+
+## Outcome
+
+A person installs Relavium, connects a provider, sees which models their account can
+use, chooses one and starts work. They can add a private gateway or a local runtime,
+move a definition to another machine, rotate a key, recover from a failed update,
+and explain an old run's model and price from the Home. A change to a model or price
+in the Relavium Catalog reaches compatible clients through a catalog publication.
+
+The maintainer's scope direction brings the **complete provider and model
+management lifecycle into MVP-9**. MVP-9 owns its design, implementation,
+qualified production catalog, migrations, user evidence and operator handover.
+MVP-10 still owns the publication of the CLI binary. The original MCP scope and
+its acceptance stay in 2.6.I. This plan owns the provider and model acceptance
+and the integration with MCP on the shared Home.
+
+| Owner | Canonical home |
+|---|---|
+| Execution order and live progress | [Current state](../current.md) |
+| Scope, review units and acceptance | This plan |
+| CLI journeys, screens and copy | [Provider and model experience](../../reference/cli/provider-and-model-management.md) |
+| Command names, scripting and compatibility | [CLI commands](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands-proposed) |
+| Model identity, route admission, pricing and durable history | [Provider and model resolution](../../reference/shared-core/provider-and-model-resolution.md) |
+| Provider wire profile, account discovery dialects and probe matrix | [Protocol profiles](../../reference/shared-core/provider-protocol-profiles.md) |
+| Catalog build, delivery and verification | [Signed model catalog](../../reference/shared-core/signed-model-catalog.md) |
+| Catalog publishing and incident procedures | [Operator runbook](../../runbooks/operate-the-model-catalog.md) |
+| Settings, authored files, DB and events | [Config](../../reference/contracts/config-spec.md#mvp-9-provider-and-catalog-configuration-proposed) · [Agent YAML](../../reference/contracts/agent-yaml-spec.md#mvp-9-provider-identity-proposed) · [Workflow YAML](../../reference/contracts/workflow-yaml-spec.md#mvp-9-provider-routing-and-credit-caps-proposed) · [SQLite storage](../../reference/shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed) · [Events](../../reference/contracts/sse-event-schema.md#mvp-9-catalog-and-route-provenance-proposed) |
+| Technical decisions | [Open decisions](#decisions-and-release-gates) |
+
+## Research and current baseline
+
+| Evidence | Design consequence |
+|---|---|
+| I1. The [native setup](../../reference/cli/home.md#first-run-onboarding-wizard-25g-s8) already shows the actual adapter origin before validation, owns masked input through cancel/resize and supports retry. The [shell commands](../../reference/cli/commands.md#relavium-provider) already register, list, set, test and remove keys. | Extend the coordinator and command operations. Qualify the proposed connection flow in both hosts and preserve existing machine results. |
+| I2. [Provider factories](../../../packages/llm/src/providers.ts) choose three protocols from four ids. A custom HTTPS address reuses an OpenAI or DeepSeek id. [Model metadata lookup](../../../packages/llm/src/catalog/lookup.ts) and [pricing](../../../packages/llm/src/cost-tracker.ts) key by model id. [Admission](../../../packages/core/src/engine/budget-governor.ts) forwards that id to its estimate. | Establish the pair throughout the selector, call, estimate, quote, settlement and history. Order this before a new identity becomes executable. A price from the official deployment can currently be returned for the same id on a custom route. |
+| I3. [Database schema](../../reference/shared-core/database-schema.md) already has provider-qualified live rows. Metadata and session-cost aggregation have different older keys. The [reviewer](../../../apps/cli/src/chat/reviewer-model.ts) also requires a priced, operator-selected model of the session's provider. | Keep the live row identity and qualify the other reads and writes. Migrate historical attributions conservatively. Recheck every execution entry and the reviewer. |
+| I4. [The model popup](../../../apps/cli/src/popups/models-session.ts) loads a local projection and refreshes connected providers in the background. [Catalog refresh](../../../apps/cli/src/engine/catalog-refresh.ts) has a distinct opt-in metadata fetch path. [ADR-0072](../../decisions/0072-model-metadata-in-the-db-behind-a-generated-offline-floor.md) keeps shipped price and wire fields pinned. | Carry forward cache-first interaction and refresh ownership. A governed catalog update needs its own status, a complete verified install and an immutable view per run. |
+| E1. Provider APIs return different data. The Anthropic model list describes capabilities and limits. Gemini exposes token limits and supported methods. OpenAI documents Responses with typed items and a separate event flow. | Distinguish listing, usability, billing authority and protocol support. Test Chat Completions and Responses as separate adapters. [Anthropic model list](https://platform.claude.com/docs/en/api/models/list) · [Gemini models](https://aistudio.google.com/api-reference/models) · [OpenAI Responses migration](https://developers.openai.com/api/docs/guides/migrate-to-responses) |
+| E2. A checked-in flat model row can omit a real price condition. The DeepSeek V4 Pro public schedule on 2026-12-04 describes a 2× output rate in peak UTC weekday windows with an exception for Chinese public holidays. The checked-in snapshot does not express this condition. | Compare the complete effective price function before admission. Confirm applicability with dated first-party evidence, account for missing calendar evidence conservatively, and test an explicit correction during seed migration. [DeepSeek pricing](https://api-docs.deepseek.com/quick_start/pricing/) · [Current snapshot](../../../packages/llm/src/catalog/snapshot.ts) · [Arithmetic fixture](../../reference/shared-core/provider-and-model-resolution.md#billing-record-and-arithmetic) |
+| E3. Signed-update specifications separate trust roots, authenticated content, freshness and consistent snapshots. HTTP validators optimize transfer. Static distribution can expose a mix of deployments during propagation. | Practice rotation and recovery. Install only complete verified generations, keep earlier files through propagation and exercise a cache that stays on 304. [TUF specification](https://theupdateframework.github.io/specification/latest/) · [DSSE protocol](https://github.com/dsse-lf/dsse/blob/master/protocol.md) · [HTTP conditional requests](https://www.rfc-editor.org/rfc/rfc9110.html#name-conditional-requests) · [Static asset deployment](https://developers.cloudflare.com/workers/static-assets/#how-it-works) |
+
+I1–I4 are repository observations. E1–E3 are supported by the linked provider
+or standards documents. The 2026-12-04 focused baseline passed 369 existing
+tests in 14 suites covering lookup, merge and pricing, provider commands,
+native target disclosure, refresh, model selection, spend admission and
+SQLite cost attribution. These tests characterize the current checkout.
+Production host ownership, regional/proxy access, signing
+hardware and KMS compatibility, provider terms, licensed data provenance and
+service quotas need acceptance evidence on the chosen environment. The UX and
+performance targets below are prospective. [Evidence to collect](#acceptance-and-evidence)
+
+## Scope
+
+- **Find and connect.** Built-in, curated catalog, custom HTTPS, local loopback, and
+  TOML/YAML import. Team suggestions enter the same operator-owned review flow.
+  Support key diagnostics, origin disclosure, safe testing, rotation, rebind,
+  disable, removal and secret-free export. Use the same typed operations in the
+  Home, chat and scripting entry points.
+- **Find, use and govern models.** Account discovery, manual entry, exact provider
+  and model identity, aliasing, lifecycle, availability, favorites, recent and
+  curated models, capability filters, per-provider routes, defaults, chat reseat,
+  reviewer and fallback. Support price overrides, budgets, currency/credit policies,
+  explanations, history and deterministic resume. Distinguish advertised capabilities
+  from a profile or functionality verified by a probe.
+- **Support protocols.** Qualify existing Anthropic Messages, Gemini and Chat
+  Completions behavior, a data-driven compatibility profile, and a separate OpenAI
+  Responses adapter. Support Bearer and the reviewed API-key header modes. Provide
+  explicit localhost API support and scoped discovery under its own decision.
+- **Operate the catalog.** Retain one canonical source across the built-in four
+  and additional curated providers. Implement curation, dated prices, provenance,
+  packaging, signature verification, keys, safe updates, incident recovery,
+  status/diff/explain, offline bundles, pinned generations and team/CI policies
+  including an operator-configured mirror. Provide a submission and correction route,
+  a publish/restore runbook and a maintenance owner.
+- **Close Phase 2.6.I.** Finish provider management in the Home and shell alongside
+  the already planned MCP list/add/edit/remove/test, default-agent attachment,
+  permissions, header custody and the recorded MCP lifecycle work. The MCP
+  [implementation contract](../../reference/shared-core/mcp-integration.md) owns
+  its behavior and its acceptance remains part of MVP-9.
+
+MVP-9 covers the lifecycle for the CLI's supported provider classes. A vendor
+listing depends on its published eligibility evidence. An unqualified route is
+discoverable only at the level the catalog has verified and carries a specific
+reason whenever offered. New protocol families beyond the four above, interactive
+OAuth and cloud IAM drivers have an explicit unsupported admission state.
+**Product Phase 2** owns vendor billing through Relavium's managed gateway and cloud
+execution. Desktop and VS Code consume the shared contracts in their existing
+product phases. The isolated localhost scope covers a running endpoint and leaves
+model download, provisioning and administration to its owner.
+
+## Work order
+
+### Readiness to start
+
+The [current roadmap](../current.md#next-work--the-cli-mvp) governs milestone
+order. Under the recorded order, MVP-5 close-out, MVP-6 and MVP-7 precede
+MVP-9 product implementation. V1 specifically consumes the MVP-5 reviewer
+and settings contracts and the MVP-6 authored-validation contract. MVP-7
+also supplies the existing Home permissions integration with its network
+policy. Keep any change to milestone order in the current roadmap.
+
+Preparation can establish repository baselines and controlled fixtures for
+provider identity collisions, migration compatibility, local connection and
+catalog verification. Use the current rules for runtime reads and writes
+until the relevant decisions below are accepted. Staging fixture work
+can use generated test trust and synthetic content.
+
+### Units and dependencies
+
+Each unit has one integrated review cycle. Units have vertical acceptance evidence
+and may contain several package-scoped commits. V1–V7 are the provider/model
+implementation units of MVP-9.
+
+| Unit | Work and normal entry points | Dependency and exit evidence |
+|---|---|---|
+| **V1. Identity and migration** | Shared id and model references → LLM reads/overlays → DB history → core quote and spending operations → CLI validation and renderer projections. Inventory settings, picker, authoring, import/export, fallback, reviewer, usage and all resume paths. | MVP-6 authored validation and MVP-5 reviewer/settings contracts. Prove collisions across providers and within distinct approved routes, case-sensitive opaque model ids, old and new DB/YAML, forward repair, concurrent open and preserved totals. Prices and built-in wire behavior have separate golden comparisons. |
+| **V2. Registry and connection** | Data-only TOML/YAML and catalog definition contract. Operator registry, account reference and route approval, import/export, create/rotate/rebind/remove, guarded discovery and model entry. Deliver one complete custom Chat Completions journey through the real Home/CLI operations over fixtures. | V1. Wrong key, unchanged key, stale preview, host/tenant change, disconnect, cancellation during validation or persistence, locked keychain and repeat/concurrent mutation preserve security and consistency. Wire parity guards behavior changes. |
+| **V3. Protocols and capability** | Shared compatibility profiles, distinct Responses adapter, named header credentials, loopback and model-level routes. Add adapter-specific list/test/stream and multi-turn tool/reasoning fixtures. Validate explicit opt-in live probes separately. | V2; decisions for amendments to the seam/header policy and product constraint. One real compatible smoke per supported entry family, local loopback fixture and fixed egress deadlines. Probe result labels distinguish unsupported, unverified and skipped. |
+| **V4. Catalog publisher and verifier** | Canonical schema → separate catalog repo → import current model set with provenance → CI classifies changes → staging and static distribution. Shared catalog verification, atomic install, last known good, seed, key rotation/expiry, import/export and a signed corrective publication. | Schema decisions start the publisher track during V1–V3. V1 and V2 for consuming the artifact. Test parity, loss/recovery of one root, authorization of signing, revocation, expiry, restart during install and regional/host measurement. |
+| **V5. Pricing and run provenance** | Asymmetric catalog pricing, provider-specific credits, limit/uncertainty states, exact route quote and accepted basis, resume/reviewer/fallback integration, migrations and pricing UX operations. Drive the existing spent/reserved/uncertain accounting paths. | V1–V4. Matrices for strict and non-strict, missing meters, different units, rejected/discounted price changes, planned increases, time, replay, reservations and in-flight generations. Independent money-path review. |
+| **V6. Complete Home and shell** | First run, provider browser and forms, model search, aliases/defaults/reseat/favorites, catalog management, actionable diagnostics, headless/CI and org policies. Integrate Phase 2.6.I MCP through its normal entry points without multiplying secret input paths. | V2–V5 and [MVP-11 surface language](../../reference/cli/surface-language.md). Usability, accessibility and latency evidence from real terminal and scripted entry points. One integrated Home acceptance includes the original MCP scenario. |
+| **V7. Production and handover** | Operate the curated stable catalog for the built-in four and qualified additional providers. Publish seed and compatibility evidence, rehearse incidents, close old metadata-refresh routing and sync the canonical references. Verify publication commitments and document qualified/restricted providers. | V4–V6. Recorded operating trial, recovery and permission reviews, no externally blocked required gate represented as passed. MVP-9 exits before MVP-10's release check. |
+
+Package boundary order is V1's order across all units. V4's publisher preparation
+can proceed in parallel with local experiments, with one accepted schema as the
+shared dependency. Core consumes pure model facts and host ports. Vendor SDK types
+stay inside LLM adapters. Hosts own egress, storage and keychain. One-way migration
+tests check both newer reader/older data and older reader/newer data before any
+new id or catalog generation is published. Spell out the compatible reader, safe
+legacy read path or operator-visible incompatibility for each artifact.
+
+### Implementation and verification by unit
+
+Each entry names the initial code owners, exercise and sequence. Update the
+unit evidence with files added, compatibility findings and measured results
+as changes land.
+
+**V1 · Qualify every identity.** Extend shared [agent](../../../packages/shared/src/agent.ts),
+[workflow](../../../packages/shared/src/workflow.ts) and [config](../../../packages/shared/src/config.ts)
+decoders. Keep the built-ins as constants and use one validated runtime
+provider id type at expansion boundaries. Use the qualified resolution input
+in [LLM catalog lookup](../../../packages/llm/src/catalog/lookup.ts) and
+[CLI catalog projection](../../../apps/cli/src/engine/model-catalog-view.ts).
+Add columns and tables in the [DB schema](../../../packages/db/src/schema.ts)
+and the generated [migrations](../../../packages/db/drizzle), then adapt
+[model catalog reads](../../../packages/db/src/model-catalog-store.ts)
+and [session usage reads](../../../packages/db/src/session-usage-read.ts).
+Exercise both [workflow](../../../packages/core/src/engine/engine.ts) and
+[session](../../../packages/core/src/engine/agent-session.ts) reload with old
+YAML, a copied persisted home and exact model ids containing slashes and mixed
+case. Add two providers and two routes with the same raw model id. Confirm
+the same tuple follows selection, dispatch, estimate, receipt and history.
+Only locally admitted fixture definitions are executable during this cutover.
+
+**V2 · Make a connection round-trip through real hosts.** Lower a shared
+decoded definition into the [CLI provider host](../../../apps/cli/src/engine/providers.ts)
+and [factory](../../../packages/llm/src/providers.ts). Route the
+[provider command](../../../apps/cli/src/commands/provider.ts) and
+[Home setup](../../../apps/cli/src/home/provider-setup.ts) through one application
+operation each for preview, approval, verification and commit. Fault at
+each publish boundary with a fake keychain and real SQLite transactions.
+Race a key replacement against old discovery and two processes binding
+the same route. Test official-to-custom and custom-to-custom destination
+changes, a proposal edited after confirmation, and local network refusal.
+Compare pre/post registry, custody and dispatch facts across both entry points.
+
+**V3 · Qualify protocol families.** Extend the [adapter factory](../../../packages/llm/src/providers.ts)
+and [usage normalization](../../../packages/llm/src/adapters/native-usage.ts).
+Use a dedicated Responses adapter and share only appropriately owned
+seam mechanics. For each adapter pass the protocol profile's wire and stream
+matrix through a controlled server, test local refusal before network and
+retain existing built-in goldens. On admitted accounts, collect dated
+conformance for list, regular and streaming text, a bounded tool round trip
+where supported, and usage meter presence. The offline matrix owns unsafe
+input and failure simulation. A protocol or provider listing enters stable
+only within its qualified profile and capabilities.
+
+**V4 · Prove publication and install.** Define schema and fixed signing
+fixtures before integrating the publisher's separate protected repository.
+Extend the host [catalog refresh](../../../apps/cli/src/engine/catalog-refresh.ts),
+[seed](../../../apps/cli/src/engine/catalog-seed.ts) and
+[metadata](../../../apps/cli/src/engine/catalog-metadata.ts) paths. One
+verifier accepts the publisher's staging output online, as an offline
+bundle and as an embedded seed. Inject delayed CDN edges, wrong bytes,
+clock movement, repeated 304, revocation during install and crash before
+and after DB commit. The paid path reads only a complete accepted view.
+Qualify retention and regional access separately from fixture correctness.
+
+**V5 · Cut over money and continuation.** Thread the immutable price basis
+through [estimate](../../../packages/llm/src/budget-estimator.ts),
+[bound output](../../../packages/llm/src/output-cap.ts),
+[cost tracking](../../../packages/llm/src/cost-tracker.ts),
+[budget authorization](../../../packages/shared/src/budget-authorization.ts),
+[governor](../../../packages/core/src/engine/budget-governor.ts),
+[per-turn dispatch](../../../packages/core/src/engine/agent-turn.ts) and
+[events](../../../packages/shared/src/run-event.ts). Use disjoint regular,
+cache, reasoning and media fixtures. Cover a lower rate waiting, a peak
+increase while paused, cross-credit-account refusal, refusal with missing
+meters, an unpriced exception exhausting its limits, no automatic replay
+after an ambiguous billable attempt, and a crash or duplicate during
+settlement. Exercise the workflow resume and
+[chat reviewer](../../../apps/cli/src/chat/reviewer-model.ts) against both
+prior and newly admitted generations. Compare observed requests and
+accounting against an independent fixture ledger.
+
+**V6 · Complete the daily workflow.** Use the
+[command manifest](../../../apps/cli/src/commands/descriptors.ts),
+[chat model entry](../../../apps/cli/src/commands/chat-entry-model.ts)
+and [models popup controller](../../../apps/cli/src/popups/models-session.ts).
+Run the interactive actions and non-TTY commands against the same scenario
+fixtures. Include a slow provider, hidden favorite, wrong key, inactive
+draft, route review, user and project defaults, chat reseat and offline
+catalog repair. Verify descriptor, argument, NDJSON and legacy scripts.
+In the same Home acceptance, add and test an MCP server, attach it to the
+default agent, exercise its permission and credential paths, then edit
+and remove it under [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home).
+
+**V7 · Hand over the stable system.** Run the operator procedures using
+the seeded checkout and candidate public artifacts. Compare every migrated
+official model, route, effective rate and exception with the check-in
+baseline. Show downgrade behavior for an unsupported schema, certify
+the oldest compatible update path and retain affected immutable artifacts.
+Run the stable signing, key-rotation, corrective-publication and offline
+restore rehearsals. Capture the owner, measured operating load, source
+qualification and open restrictions before marking the milestone complete.
+
+## Decisions and release gates
+
+The agreed scope is the maintainer's direction. The following technical policies
+are proposed. Their acceptance gates applied implementation, with current ADRs
+governing the existing runtime.
+
+| Decision | Proposed disposition and gate |
+|---|---|
+| Identity, route authorization, protocol breadth and local access | [ADR-0186](../../decisions/0186-provider-identities-resolve-to-approved-routes.md). Accept the provider/model identity change before V1 changes runtime admission or durable identities. Review route authorization, amendments to ADR-0011 and ADR-0064/0065, and header custody under ADR-0108 before V2/V3. |
+| Public catalog, trust and operating posture | [ADR-0187](../../decisions/0187-model-catalog-is-independently-published-and-verified.md). Accept the signed trust and client policy, including the interactive refresh default and the replacement of ADR-0071/0072 clauses, before V4 changes the catalog authority. Production origin, custody and live publisher qualification are V7 gates. |
+| Effective price, unknown cost and run pins | [ADR-0188](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md). Accept before V1's money cutover and V5. Decide the policy for missing prices and unsupported meters, the credit-cap contract, repricing at safe boundaries and history provenance. |
+| MCP management and built-in network access | [Phase 2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home) requires a management and typed configuration-write ADR under ADR-0063 and ADR-0052/0053. Carry that decision into V6. Revisit the [D90 policy](../current.md#wave-gating-decisions) on silent network egress in `auto` before granting network MCP tools to the built-in agent if MVP-7 has yet to resolve it. Preserve the existing MCP consent and secret-handling obligations. |
+| Evidence of current price defects | Exercise the custom-route estimate locally, including a collision, and verify the DeepSeek multiplier against eligible original evidence. Close both within V1/V5 with fixtures and compare the first catalog seed against an explicit list of approved corrections. |
+| Public operations | HodeTech selects a stable domain and publisher owners, confirms host access and retention, proves signer compatibility and chooses the licensed source policy before stable publication. The staging trial can use offline test roots and fixture data while those dependencies are resolved. |
+| Vendor-specific launch gates | Verify Evren's live account model list, terms, native credit policy and outcome-unknown behavior. Record an actual listing review before enabling it in the public catalog. Prove the general credit and recovery flow in MVP-9 with controlled fixtures even if any particular provider remains unqualified. |
+| Rollout | MVP-9 owns the stable, production-ready catalog and end-to-end implementation. MVP-10 owns the CLI binary release and the existing release guard under the [release ADR](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md). Existing interactive/headless configuration is migrated with its explicit preferences. |
+
+D64 applies the rigor pass, one clean cumulative review round and separate
+security sitting to credentials, URL/egress, first-use consent, catalog trust,
+terminal sinks, durable migration/resume and publication. Name the [security
+standard](../../standards/security-review.md) surfaces in each unit review.
+Check [testing standards](../../standards/testing.md), strict TypeScript, platform
+imports, seam exports, local ownership, typed public failures and redaction.
+A price or routing fixture must fail on removal of the protective rule.
+
+## Acceptance and evidence
+
+| Area | Exit criterion |
+|---|---|
+| First use and daily use | From a fresh Home reach a first model with a curated provider, URL, local runtime and imported definition. Reopen, connect another provider, rotate a key, set a project default, switch in chat, restore a saved session and use a workflow fallback. Record task completion, errors and time with at least five representative participants. Target median under 60 seconds for curated setup with key ready, and under 10 minutes to author and validate a straightforward data-only definition. |
+| Discovery and UX recovery | Invalid/locked credentials, wrong route, unavailable model, terms, organization permission, unknown usage/pricing, disabled protocol, quota/429, transport failure, stale offline data, and budget refusal all give a local status plus the next action. All outstanding work has cancel or back with a defined outcome. Badge semantics survive monochrome, focus stays on a stable id, and the selected/default model changes only by explicit user action. |
+| Accessibility and presentation | Evidence at 80×24, 120×30, below the popup floor, resize while entering a secret, keyboard-only, monochrome and inline renderer. Include macOS, Linux and Windows terminals according to the [surface runbook](../../reference/cli/accessibility.md). Check long CJK/RTL names, opaque ids, paging, truncation, and focus after insert/remove. |
+| Performance | On one recorded reference machine and terminal, run ≥30 paired cold/warm trials against the pre-MVP-9 checkout. Compare p50/p95 process-to-first-usable-frame, open-to-ready, input-to-paint and resident memory. With 10,000 models and 300 providers in fixtures, target p95 ≤50 ms warm filter-to-paint, ≤150 ms warm local popup-to-rows and ≤100 ms cold Home regression. Render viewport rows, prepare/cache normalized search once per view, and prove network delay, 429 and one slow provider add zero synchronous waits to Home or selection. Repeat stress for rapid edits, cancel and concurrent refresh. |
+| Security and recovery | With fixtures and fakes, test validated destinations, credential precedence and rejection before egress, keychain/DB partial failures, URL changes, stale approval, protection against dangerous profile fields, signed stale/partial generations and rollback/rotation. Record exact local pre- and post-conditions and which entry performs the final request. |
+| Accounting and determinism | Establish independent expected estimates and receipts for same-named cross-route models, cache/peak rates, temporally valid quotes, media, missing meters, native credits and strict headless freshness. Run both the actual UI and headless execution paths. Resume, audit and rollback must honor the pinned basis and current revocations. |
+| Catalog operations | Publish a stable candidate and measure publication-to-visible latency on a sandbox client, dry-run incident recovery and key rotation, and test last-known-good/seed on cold offline startup. Record four weeks of drift/publish effort including alarms, one complete rotation rehearsal, and an owner plus backup or a documented limited operating mode. Target publisher response within 24 hours for supported launches and increases. Manual reviewed publication remains a valid operating mode if automation is unqualified. |
+| Release compatibility | Current published CLI retains its historical data behavior. The candidate reads the agreed legacy fixtures and honors compatible commands, exit codes and NDJSON records. Build and verify product artifacts under the existing publication rules. Run the scope-appropriate CI gates and capture post-merge or manual-platform evidence using the phase practice. |
+
+Measurements stay in local, synthetic or consented usability evidence. The operator
+can export a redacted diagnostic report for support. The product sends no usability
+or latency telemetry. Qualification evidence records measured results and gaps
+without converting a proposed target into a result.
+
+For the paired latency run use the same CPU/power mode, terminal dimensions,
+binary build mode and seeded operator home in both checkouts. Record startup,
+popup request, key input, meaningful row paint and usable input as distinct
+monotonic timestamps. Use fresh processes for cold samples, repeat in an
+open Home for warm samples and vary execution order to control drift. Check
+the same fixture with normal I/O, 30 seconds of stalled provider discovery,
+429 and offline policy. Count requests and bytes before first paint and on
+key-to-paint paths. Prove catalog and account fetches contribute zero waits
+there. Report p50/p95, peak RSS and the warm/cold measurements by scenario
+with the final acceptance. Investigate a sustained memory increase above
+32 MiB on the seeded fixture before approval.
+
+Use package-local Vitest suites for each increment and run the repository's
+lint, typecheck, tests and artifact build for close-out. Acceptance records
+identify the ref, host/platform, fixtures or qualified non-sensitive test
+conditions, observed outcomes and actual review state. Store only redacted
+reports. Use the normal project and CLI entry points to produce evidence.

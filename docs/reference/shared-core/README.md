@@ -14,6 +14,9 @@ Part of [reference/](../README.md).
 | File | Reference |
 |------|-----------|
 | [llm-provider-seam.md](llm-provider-seam.md) | The provider-agnostic `LLMProvider` seam in `@relavium/llm` — the immovable contract no vendor SDK type may cross (request/result/stream types, normalization rules). |
+| [provider-and-model-resolution.md](provider-and-model-resolution.md) | Proposed MVP-9 identity, route approval, model resolution and budget basis. |
+| [provider-protocol-profiles.md](provider-protocol-profiles.md) | Proposed protocol mappings, compatibility presets, discovery and probe qualification. |
+| [signed-model-catalog.md](signed-model-catalog.md) | Proposed MVP-9 public catalog, verification, pricing policy, offline import and recovery. |
 | [store-shapes.md](store-shapes.md) | The five Zustand store shapes (provider, agent, workflow, ui, run). |
 | [node-types.md](node-types.md) | The nine canvas node types plus the engine node-type enum and their props. |
 | [expression-sandbox-spec.md](expression-sandbox-spec.md) | The deterministic, resource-capped QuickJS-wasm sandbox contract for `condition` / `transform` / `merge_fn` — scope, allow-list, determinism, caps, and the `sandbox_error` taxonomy (1.AB / [ADR-0027](../../decisions/0027-expression-sandbox.md)). |

@@ -22,6 +22,9 @@ dry reference for the types and the normalization rules.
 > adapter implementation behind the seam is deliberately reversible; the seam is
 > not. Provider SDKs stay strictly inside the adapter package.
 
+The proposed MVP-9 [protocol profiles](provider-protocol-profiles.md) describe
+the new adapter mappings and qualification fixtures behind this same seam.
+
 ## Request data ownership
 
 [ADR-0102](../../decisions/0102-a-measured-request-owns-its-inert-data-through-egress.md)

@@ -1909,3 +1909,152 @@ The other ids that appear (`OD-U3-10`, `OD-U9-11`) are defined in [unit 3](../..
 6. Both instruction flags: refused where listed, exit `2` together, and no ledger write under `--trust-instructions`.
 7. The two new events are accepted by the lenient session schema and ignored by a consumer that does not know them; they never reach `history.db`; `agent run --json` emits neither.
 8. The reviewer adds no command, flag or status segment: the registry pins are those of the counts above, no descriptor names it, and the `/doctor` row is in the fast tier.
+
+## MVP-9 provider, model and catalog commands (proposed)
+
+The [MVP-9 plan](../../roadmap/phases/mvp-9.md) owns delivery and acceptance.
+The [provider and model experience](provider-and-model-management.md)
+owns the corresponding interactive flows. Existing command forms continue
+under their documented compatibility contract until the new implementation
+lands. The descriptor registry owns discovery and supplied-argument checks.
+
+| Proposed operation | TTY and headless behavior |
+|---|---|
+| `provider add <id>` | Stage a known catalog definition. Add `--base-url <url> --protocol <protocol> [--auth-mode <mode>]` to stage a custom definition. Bare custom input uses the selected protocol's safe default auth. A legacy custom route uses `provider claim-legacy <built-in-id> --as <new-id>` for the reviewed migration. |
+| `provider init <id> [--format toml\|yaml]`, `provider validate <file>` | Generate a secret-free scaffold or check syntax, shape and policy without network or keychain reads. Emit source-location diagnostics. |
+| `provider import <file>`, `provider export <id> [--format toml\|yaml]` | Preview a definition as a draft or export portable data. An import does not inherit route or credential approval. Non-TTY add/import can stage; activation requires the operator's qualified binding. |
+| `provider list [--verify]`, `provider explain <id> [<model>]` | Inspect local state or request explicit verification. Explain the effective route, provenance, availability and applicable spend rules. |
+| `provider set-key <id>`, `provider remove-key <id>` | Use masked input on a TTY and the documented bounded stdin path for a pipe. Confirm removal under the existing force/TTY contract. The command publishes no credential in its output. |
+| `provider refresh <id> [--route <route>]`, `provider test <id> [--model <model>]`, `provider probe <id> [--model <model>] [--deep]` | Refresh one account's model list, do a minimal connection/model check, or do an explicitly bounded capability test. Network use follows the current approved route. Headless testing with possible charges requires an admitted operator policy and never prompts. |
+| `provider rebind <id> [--route <route>] [--binding-policy <file>]`, `provider enable <id>`, `provider disable <id>`, `provider remove <id>` | Review the exact destination or connection effect. Explicit confirmation is required for destructive actions. Re-enable revalidates the previous binding before it becomes usable. Headless rebind needs a valid operator policy for the exact new route. |
+| `models`, `models refresh [--providers] [--catalog]` | Keep the existing output families and two refresh axes under migration. Background catalog checks follow operator policy. `catalog update` is the explicit verification/install entry with its own result. |
+| `models add <qualified-model>`, `models hide <qualified-model>`, `models show <qualified-model>` | Declare a manual model or change local visibility. These commands do not change catalog or provider availability. |
+| `models alias <qualified-model> <alias>`, `models favorite <qualified-model> [--remove]`, `models default <qualified-model> [--scope user\|project]` | Manage local labels, favorites and explicit defaults. Scope changes follow operator config admission. |
+| `models pricing <model> --provider <id> …`, `models explain <qualified-model>` | Keep USD override flags, adding `--route <route>` when deployment affects the rate. `--rate-file <file>` proposes a dated rate schedule in its explicit unit. Show the effective rate and divergence. |
+| `catalog status`, `catalog diff [<generation>]`, `catalog verify` | Read locally by default. Report the active and seed generations, age, pending/rejected changes and the current trust state. |
+| `catalog update`, `catalog import <bundle>`, `catalog export <file>` | Verify and install, import or export a portable signed bundle. Catalog fetch has no provider credentials. A configurable mirror comes from operator/organization policy. |
+| `catalog pin <generation>`, `catalog unpin` | Activate or leave an explicit pin to a verified, locally available generation. A repo can carry a suggested lock for operator/CI admission. It cannot make an untrusted policy authoritative. |
+
+`--model <provider/model>` is qualified where supported by the entry grammar.
+With an explicit `--provider` the `--model` value is an opaque model id. Prefer
+these forms for automation. Keep the old unambiguous selection rules on legacy
+calls and give ambiguous inputs a list of qualified choices. Model pricing,
+fallback and historical YAML follow the
+[identity contract](../shared-core/provider-and-model-resolution.md#identity-and-lookup).
+
+Preserve prior success record keys, NDJSON boundaries, stderr diagnostics,
+exit-code families and parser/TTY behavior except for specific reviewed
+MVP-9 extensions under
+[ADR-0110](../../decisions/0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md).
+Per-provider failures continue to be separable on a multi-provider command.
+Local inspection, `--help`, `--version` and machine command discovery are
+network-free. Scripts can provision an exact host-owned policy before
+binding a credential as described in
+[headless provisioning](../shared-core/provider-and-model-resolution.md#headless-provisioning).
+Define stable reason codes and output fixtures with
+the descriptor and parser compatibility checks below before publishing the
+command manifest.
+
+### Arguments and local policy
+
+- The legacy `provider add <name> --base-url <url>` keeps its documented
+  interpretation when no novel arguments are supplied. If the stored id and
+  address require review, `provider claim-legacy …` stages a new id and shows
+  the existing connection. It transfers a legacy binding only when its
+  custody and destination are proved; otherwise it asks for a key on the
+  independently approved new route. A project file supplies no legacy proof.
+- In provider commands `--route <route>` selects an admitted route by its
+  local route id. Unspecified route chooses the exact model's route or the
+  provider default when unique. Allow this selector on route-bearing
+  explanation, key, refresh and probe operations. A matching route id alone
+  confers no approval. `--binding-policy` on rebind selects an admitted
+  operator file, and on charged headless probes selects or revalidates the
+  applicable policy. Command-line arguments contain no credential values.
+- `provider init` and `provider export` write portable data to stdout or
+  to `--output <file>` through the safe writer. Refuse to overwrite a file.
+  `provider import` always creates a draft. `provider validate` and
+  `provider explain` need no credential reads to report definition errors,
+  route and definition digests, and known availability. Provider enable,
+  disable and removal are explicit on TTY. Preserve the existing
+  `remove-key --force` path. Headless disable/remove require `--force`,
+  and still validate required ownership and route or custody preconditions.
+- Preserve `models refresh`. One axis flag selects that axis. Both flags
+  or neither select both axes. `catalog status`, `catalog verify` and `catalog diff` read
+  the verified local store. `catalog update` contacts the configured catalog
+  unless offline policy prevents it. `--catalog-offline` and
+  `--catalog-lock <file>` use the [configuration contract](../contracts/config-spec.md#local-catalog-policy-and-credit-caps).
+  The lock selects a verified generation for the invocation. An absent
+  local generation can be fetched only by an explicit catalog update
+  under the current network policy.
+- `models pricing --rate-file` accepts one UTF-8 JSON
+  [billing record](../shared-core/provider-and-model-resolution.md#billing-record-and-arithmetic)
+  for the explicitly selected model, route and unit. Use a bounded operator
+  file and the same preview, admission and revision check as the Home pricing
+  form. Exclude it from legacy price flags or `--clear` on the same invocation.
+  A rate override can become effective only for that approved deployment.
+  It cannot change the billing class or authorize credit spending.
+
+An operator can validate and import a definition before providing a key.
+The following steps prepare a candidate without contacting the provider.
+The final explanation step gives the reviewed digests needed for a policy file.
+
+```bash
+relavium provider init example-ai --output ./example-ai.toml
+# Fill in the provider's approved API base and any model ids.
+relavium provider validate ./example-ai.toml --json
+relavium provider import ./example-ai.toml
+relavium provider explain example-ai --json
+```
+
+After admitting the route with
+`provider rebind example-ai` in a TTY, use `provider set-key example-ai`
+for a keychain binding and `provider refresh example-ai` for an explicit
+account list. A headless operator supplies the reviewed policy to rebind.
+Provide the key through the bound source where required.
+
+### Machine outcomes and exits
+
+Legacy invocations keep field keys, nullability and record order. In
+particular `provider list --json` retains one record per provider with
+`name`, `baseUrl`, `keySet`, `verified` and `verifyDetail`. A local list
+leaves both verification fields null. `models refresh --json` emits
+`{ provider, status, added, updated, deactivated, error }` per provider
+before any `{ source: "catalog", status, models, added, reason? }` record.
+Retain the legacy partial-result and no-provider exit rules. New public
+catalog data reaches this compatibility view after verification.
+
+New `--json` commands emit one terminal NDJSON object on stdout at
+completion when delivery is possible. It has `schemaVersion: 1`,
+`action` (canonical words such as `provider rebind`), `status`
+(`ok`, `partial`, `refused` or `failed`), and a stable `reason`
+on non-success. Include `provider`, `model`, `route`, and
+`generation` only where they apply. Model is the original id.
+Generation uses the verified tuple with `channel`, `epoch`, `sequence`
+and `manifestSha256`. No absent value stands in for free or verified.
+
+| Action family | Additional whitelisted result |
+|---|---|
+| Definition init/export | `format` and a portable normalized definition or the explicit output file outcome. Preserve exact bytes when exporting without `--json`. |
+| Definition validation/import/rebind | `valid`, bounded `diagnostics[]` from the definition schema, and the candidate's `routeKey` and `definitionSha256` when available. Import/rebind adds `state` (`draft`, `active`, `suspended`). |
+| Provider connection/test/probe/explain | `state` and typed evidence for authentication, discovery, compatibility and usage, when evaluated. Probe evidence reports each check's verdict and reason. It contains neither payload nor prompts. |
+| Model mutation/explain | `scope` when relevant, new preference state, or typed availability and price evidence with unit and provenance. |
+| Catalog operations | `installed`, `retained` or `pinned` generation as applicable. Status includes `ageSeconds`, `trustState` and last-attempt outcome. Diff includes bounded counts and typed change items; a truncated result gives a visible count. |
+
+Use `0` for completed or useful partial read/check results, `2` for
+invalid invocation or an unmet local admission precondition, and `1` for
+an operational failure, rejected update integrity or failed durable commit.
+Preserve run/session exit families for actual execution. Exit families for
+existing provider commands keep their old meaning. Stderr can carry a
+human repair diagnostic. Never put a raw provider error, key, env value
+or an unvalidated server URL in the machine record.
+
+Stable reason families include `invalid_definition`, `ambiguous_model`,
+`route_review_required`, `binding_policy_required`,
+`credential_missing`, `credential_unavailable`, `credential_rejected`,
+`discovery_incomplete`, `provider_rate_limited`, `unsupported_profile`,
+`price_unavailable`, `credit_cap_required`, `outcome_unknown`,
+`catalog_offline`, `catalog_stale`, `catalog_revoked`,
+`catalog_integrity_failed`, `conflict`, `cancelled` and `commit_failed`.
+For an operational failure, prefer the narrow cause already known at the
+operation boundary. In-process UI actions use the same reasons and never
+derive eligibility from formatted stderr.

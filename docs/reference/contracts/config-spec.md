@@ -956,3 +956,54 @@ ones that need the maintainer are also in [Awaiting the maintainer](../../roadma
    file fail the strict parse; `auto_risks_accepted` accepts an integer ≥ 1 and refuses `0`, a negative number, a float and a
    string; `command_timeout_seconds` accepts 10 and 600 and refuses 9 and 601; an older `auto_risks_accepted` reads as not
    accepted.
+
+## MVP-9 provider and catalog configuration (proposed)
+
+[Provider and model management](../../roadmap/phases/mvp-9.md) distinguishes
+operator settings, portable provider definitions and project model selections.
+Provider definitions have one [versioned schema](../shared-core/provider-and-model-resolution.md#definition-contract).
+Provider identity, route grants, credentials, catalog trust state and an
+organization mirror are managed or admitted by the operator host. Workspace
+files may select models or propose a provider or catalog pin for review.
+
+| Preference | Proposed scope and behavior |
+|---|---|
+| `[catalog].refresh` | Operator or organization. `auto` follows the interactive policy, `off` suppresses automatic catalog network, and `always` allows it where explicitly selected. Explicit `auto_refresh = false` migrates to off, and an absent legacy setting gets the new surface default after disclosure. The two spellings cannot silently disagree. |
+| `[catalog].channel`, `mirror_url` | Operator or organization. Select a supported channel and optionally a mirror admitted by the host. Verification preserves the same root and channel. |
+| `[catalog].max_age_days` | Enforced age policy for capped work. The [signed catalog](../shared-core/signed-model-catalog.md#network-privacy-and-performance) owns stale/offline defaults and policy precedence. |
+| Catalog pin or lock | Authenticated generation identity with explicit operator or CI selection. A pin cannot re-enable a revoked generation. A repository link supplies a candidate only. |
+| Operator/project model preference | Prefer qualified provider/model refs, preserve explicit provider plus model fields and opaque upstream ids in existing files, and keep favorites, hidden and recent entries locally. An explicit project preference can narrow or select from admitted routes. |
+
+Workflows and agent YAML continue to use their existing field owners. New
+credit-cap fields and compatibility migrations need the decision and tests
+listed in [MVP-9](../../roadmap/phases/mvp-9.md#decisions-and-release-gates).
+
+### Local catalog policy and credit caps
+
+For the proposed MVP-9 rules, absent `catalog.refresh` and explicit legacy
+`auto_refresh = false` have distinct migrations. Migrate explicit `false`
+to `off` and explicit `true` to `auto` with a visible migration notice.
+`auto` checks in interactive sessions after disclosure; `off` suppresses
+automatic checks; `always` may extend checking to headless contexts when
+set by the operator. `RELAVIUM_OFFLINE=1` or an explicit
+`--catalog-offline` blocks catalog network commands and background checks
+for that invocation. Explicit local import/status are still available.
+Apply the stricter organization policy over explicit operator preferences
+where they conflict. Project config has no catalog origin or trust-root field.
+
+The organization policy and operator grants are rooted in explicitly
+selected owner-controlled files. They can narrow allowed provider, route,
+binding, currency and spending limits. The catalog-lock transport
+`relavium.catalog.lock` records `schema_version = 1`, `channel`, `epoch`,
+`sequence` and `manifest_sha256`. It names a verified local or explicitly
+fetched generation. A repository lock is a suggestion until the
+operator or CI selects it with `--catalog-lock <file>`. A pin never clears
+freshness or trust requirements. The
+[signed catalog contract](../shared-core/signed-model-catalog.md)
+owns artifact verification, monotonicity and pin admission.
+
+Operator chat settings can declare one or more native credit caps in
+`[[chat.credit_caps]]`. Each entry uses the same
+[cap fields and resolution rules as an authored budget](workflow-yaml-spec.md#mvp-9-provider-routing-and-credit-caps-proposed).
+A route or account change requires matching credit authorization for the
+new binding before a request can spend credits.

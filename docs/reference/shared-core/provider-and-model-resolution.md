@@ -1,0 +1,480 @@
+# Provider and model resolution
+
+- **Status**: Proposed for [MVP-9](../../roadmap/phases/mvp-9.md).
+- **Related**: [Provider identities and routes](../../decisions/0186-provider-identities-resolve-to-approved-routes.md), [spend and price basis](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md), [LLM provider seam](llm-provider-seam.md), [signed model catalog](signed-model-catalog.md).
+
+This contract owns identity, definition admission, resolution and the effective
+billing basis. [Agent YAML](../contracts/agent-yaml-spec.md) owns authored agent
+fields, [config](../contracts/config-spec.md) owns persisted preference keys,
+[database schema](database-schema.md) owns DDL, and the [event contract](../contracts/sse-event-schema.md)
+owns event serialization. Their implementation changes land with the owning unit.
+
+## Identity and lookup
+
+| Identity | Contract |
+|---|---|
+| Provider | A validated 2–32 character lowercase ASCII slug, beginning with an ASCII letter or digit, followed by letters, digits or hyphens. Reserve built-in ids, host-owned prefixes, MCP and secret namespaces, and platform-reserved file names. Reserve ids across trust sources and persisted provider instances. Imported aliases cannot shadow an established id. |
+| Model | An opaque, case-sensitive, bounded upstream id. Preserve the original characters on the wire. Control characters, unsafe path interpretations and invalid encoding are rejected at admission. Display names, canonical cross-vendor ids and aliases are metadata. |
+| Model reference | A structured pair of provider and upstream model. The documented short spelling splits on the first slash in a qualified input position. An explicit provider makes the supplied model value opaque, preserving legacy slash-containing ids. Bare inputs use exact eligible matches and the documented legacy entry policy. Ambiguity returns candidates and a repair. |
+| Route | A validated deployment, including effective protocol, normalized origin and API base path, auth mode, profile and any account/region parameters that affect the product reached. A model may select a route within its provider. Usage, prices and trust qualify this internal identity when routes can differ. A canonical model id carries no route or pricing authority. Resolve the declared route or the operator-approved default for that model. Ask for a route when the qualified pair still leaves multiple eligible choices. |
+
+Core and LLM entry points resolve a reference against an injected registry and
+authorized routes. Durable readers accept well-formed retired and unknown ids.
+A stored id can remain visible in history while execution refuses with a reason
+and the next authorized action. A provider id's syntax and its execution
+eligibility are distinct checks.
+
+## Definition contract
+
+The public artifact, operator files and the wizard use the same normalized,
+versioned definition. Validate bounds and syntax before schema validation.
+Zod in `packages/shared` owns the normalized schema. Export its versioned JSON
+Schema and test parser parity against the same fixture corpus. Site and editor
+URLs are annotations only. Validation uses the installed schema offline.
+
+### File and field representation
+
+File paths proposed by the CLI are `~/.relavium/providers/<id>.toml` or
+`<id>.yaml`. Scaffolding emits TOML by default. Both extensions map to the
+same data. Explicit imports can read another operator-selected path.
+Discovery of operator files rejects symlinks, non-regular files and unsafe
+ownership according to the existing config reader/writer floor. Reject an id
+claimed by two operator files, including the same stem with both extensions.
+Project paths present import candidates only upon an explicit action.
+
+Accept UTF-8 up to 256 KiB with maximum depth 12, up to 16 routes, 500 authored
+models, 64 scoped profile overrides and 32 bounded discovery field mappings.
+Use the existing TOML parser and a YAML 1.2 core parser with one document.
+Reject duplicate keys, aliases, anchors, merge keys, application tags,
+unsafe map keys and non-data values. Both decoders map only JSON-like primitives
+and records to the input validator. Optional fields are absent when unknown.
+Paths, label strings and model data are byte-bounded after decoding as well.
+
+| Field | v1 input and rule |
+|---|---|
+| `schema_version`, `id`, `name` | Required. Version is integer 1. Use the [provider id rules](#identity-and-lookup) and a nonempty visible name of at most 128 UTF-8 bytes. File discovery requires stem and id equality. |
+| `protocol`, `base_url`, `[auth]` | Required default route. `protocol` is one of the four named protocols. `base_url` is an absolute URL of at most 2,048 bytes, normalized by the host. Auth accepts exactly `mode`, one of `bearer`, `x-api-key`, `api-key`, `x-goog-api-key` or `none`. Gemini's native auth stays in its built-in adapter. `none` needs a qualified local route. A provider file expresses an auth mode. The host chooses credential custody. |
+| `description`, `[links]`, `[operator]` | Optional. Description up to 2 KiB. Link keys are `docs`, `signup`, `terms`, `pricing`, each a validated public HTTPS URL. Operator keys `name`, `type`, `region`, `data_use_note` carry bounded statements. `type` is `company`, `public_sector`, `nonprofit`, `individual` or `unknown`. Signed curation links sourced claims to an evidence id. An operator file's statements are labeled local unless matched to independently qualified evidence. |
+| `preset`, `[compat]` | Optional versioned preset id and typed overlay. An absent preset chooses the safe preset for the given protocol. The [profile reference](provider-protocol-profiles.md) enumerates keys, values and merge semantics. |
+| `[limits]` | Optional `max_concurrency`, `request_timeout_ms`, `stream_idle_ms`, `max_response_bytes`. Safe positive integers that narrow the host cap where present. A profile cannot extend the remaining attempt or run deadline. |
+| `[discovery]` | Optional `enabled`, `path`, `shape` and a bounded `field_map` as specified [below](#account-discovery). Disabled with a usable manual model list unless the operator enables a supported recipe. |
+| `[[routes]]` | Optional named route objects with `id`, `protocol`, `base_url`, `auth` and optional `preset`, `compat`, `limits`, `discovery`. Route id `default` is implicit and reserved. Each extra route gets its own approval and credential source. Express caller-dependent deployments as separate explicit routes. |
+| `[[models]]` | Optional static entries. Required `id`, optional `alias`, `name`, `kind`, `route`, `limits`, `capabilities`, `reasoning`, `status`, `retires_at` and `replacement`. `id` is opaque and up to 512 UTF-8 bytes. `alias` is operator-local and unique within the provider, distinct from exact ids. `route` selects an approved route id and defaults to `default`. |
+| `[[model_overrides]]` | Optional scoped patches `model` plus typed `compat`. Exact provider-local model id match. At most one patch per model. A patch carries wire behavior only. |
+| `[billing]` | Optional `class`, one of `metered`, `credits`, `plan`, `free`, `local`, `unknown`. Optional `unit` and `description`. Class defaults to `unknown`. A declaration describes billing and requires independent admission before spending. Effective rates use the [billing record](#billing-record-and-arithmetic) through catalog publication or an operator-owned price override. |
+
+Model `kind` is `chat`, `image`, `audio`, `video`, `embedding`, `rerank`, or
+`other`. Its default is `chat` for an operator-entered id on a chat protocol, with
+unverified capabilities. Provider discovery classifies an unknown type as
+`other` until evidence establishes a supported use. `limits` accepts
+`context_tokens` and `max_output_tokens` as positive integers, with output at
+most context when both are known. The tri-state capability fields are
+`streaming`, `tools`, `parallel_tools`, `vision`, `audio_input`, `structured_output`,
+`reasoning` and `prompt_cache`. An omitted field is unknown. `status` is
+`active`, `deprecated` or `retired`. `replacement` is a qualified model
+reference and needs its own eligibility check. `reasoning` describes known
+effort tiers from the existing [reasoning contract](llm-provider-seam.md)
+for that model and its adapter capabilities.
+
+Routes and provider ids are case-sensitive. The CLI permits explicit
+`--provider <id> --model <id>` with an opaque model id. For a qualified field
+split at the first slash and validate the first segment. For a legacy
+bare lookup, preserve the earlier unambiguous syntax. Use catalog and
+registry matches so a legacy model id containing a slash does not silently
+select a different deployment. A cross-provider canonical id or alias
+is only a hint for display. Reject equivalently normalized route or model
+entries that would leave resolution ambiguous.
+
+### Working definition examples
+
+```toml
+schema_version = 1
+id = "example-ai"
+name = "Example AI"
+protocol = "openai-chat"
+base_url = "https://api.example.com/v1"
+
+[auth]
+mode = "bearer"
+
+[discovery]
+enabled = true
+shape = "openai-data"
+
+[[models]]
+id = "example/chat-v1"
+kind = "chat"
+```
+
+```yaml
+schema_version: 1
+id: example-ai
+name: Example AI
+protocol: openai-chat
+base_url: https://api.example.com/v1
+auth:
+  mode: bearer
+discovery:
+  enabled: true
+  shape: openai-data
+models:
+  - id: example/chat-v1
+    kind: chat
+```
+
+A static-only definition can leave out discovery. The on-screen and machine
+validation result carries `schemaVersion`, `valid` and bounded diagnostics with
+`code`, `fieldPath`, `line`/`column` when known, and operator-facing
+repair guidance. Render only controlled text when the rejected value might
+contain a secret. Confirmation and export render the normalized projection,
+with no private grant, key reference, raw provider payload or captured key.
+
+### Account discovery
+
+Support `openai-data` (`data[]`), `anthropic-data`, `gemini-models`
+(`models[]`), and `bare-array` on a qualified profile. Default path and
+pagination come from the [protocol profile](provider-protocol-profiles.md).
+Allow a single leading slash in an explicit relative discovery path interpreted
+under the approved base. Reject traversal, embedded origin, query, fragment
+and ambiguous encoding. Field mapping is a fixed set of fields (`id`, `name`,
+`kind`, limits and explicit capabilities) to bounded literal JSON Pointers
+with at most 8 segments. Apply compatible type and range validation. Preserve
+case in raw model ids. A discovered price is evidence for an explicit price
+review, never a price-authority field.
+
+Cache by provider UUID, route identity and credential binding revision.
+Regular background refresh has a 24-hour TTL. Deduplicate by identity and
+use at most three provider refreshes concurrently. Bound a refresh to ten
+pages, 5,000 rows, 2 MiB decoded per page and 10 seconds overall. Treat
+`401/403`, throttling, duplicated pagination tokens, malformed/partial lists,
+unexpected empty lists and cancellation as non-authoritative. Preserve the
+last complete list and a redacted reason. A vetted complete empty list may
+mark entries inactive if the adapter can prove that response means zero models.
+Apply a complete batch atomically and retain manual entries, previous
+historical rows, overrides, visibility and aliases.
+
+## Approval and credential lifecycle
+
+| Source | What it may authorize |
+|---|---|
+| Built-in code | Fixed official routes, auth and protocol guardrails for all four ids. Optional existing environment credentials follow host-owned consent and precedence. The catalog supplies models and metadata. |
+| Signed catalog | Presents a provider and its proposed routes. Requires a local operator binding before first use. A change to the effective destination, credential audience, protocol or auth mode suspends the old binding for that action. |
+| Operator file or wizard | Creates a draft. The same local review and target verification apply to either source. Organization policy can narrow, constrain or require approval without granting the execution capabilities of a project file. |
+| Project | References an existing operator-approved route or presents a proposal for explicit import. Proposed bytes and their resolved target are shown and reviewed. Direct project configuration cannot grant credentials, egress, an unpriced exception or mirror authority. |
+
+The host prepares one immutable route projection, displays its origin and meaningful
+API path/account scope, and uses that same projection for the confirmation and
+the request. Approval precedes every first authenticated discovery or probe,
+with separate disclosure for the first model request from a workspace or an
+explicit cross-provider fallback. Recheck live credential binding, missing grants,
+revocation and destination immediately before every egress, including retry,
+resume, reviewer, model refresh and non-TTY. A stale dialog cannot authorize a
+changed target. Address validation uses the existing shared egress primitive.
+
+Public endpoints require certificate-validated HTTPS. Local support is an
+operator-only, exact loopback origin and port permission. HTTP requires literal
+loopback and an explicit local decision. This permission uses no inherited
+credentials, address discovery or redirects. An HTTPS intranet route or mirror
+requires a separately reviewed operator/organization host policy bound to
+the exact origin and admitted address scope, with validated DNS/TLS and redirect
+refusal. No configuration can widen an approved route implicitly.
+
+Allocate a fresh credential reference when replacing a key. Publish the
+definition, approved route identity and reference together through a versioned
+host transaction. Read-back/activation checks precede retirement of the previous
+reference. During cancellation, partial failure or a parallel edit, preserve the
+last complete binding or show a recoverable inactive draft. Use a durable,
+secret-free pending record for cleanup and never delete a reference still used
+by another committed binding. A bad or detached custom route refuses execution.
+Legacy custom endpoints require an explicit claim to an independent provider id
+before rebinding the existing key. Compare the approved routing evidence and
+require relinking if it cannot be established.
+
+### Binding identity and credential selection
+
+Normalize using the shared URL validation path. Lowercase and IDNA-normalize
+the host, materialize the scheme and effective port, and remove a single
+trailing API-base slash. Reject URL user information, fragments, origin
+queries, unsafe mode combinations and ambiguous path segments before
+creating a binding. Relative request paths retain the approved base prefix.
+Require the approved protocol to own the request framing and auth header.
+
+Compute `routeKey` as SHA-256 of the UTF-8 JSON tuple
+`["route-v1", providerId, routeId, scheme, host, port, basePath, protocol, authMode, accountScope]`,
+where `accountScope` is the literal reviewed scope or `null`. `revision` is a
+positive host-assigned sequence for the approved definition and its own
+configuration. The route key identifies the deployment. The definition
+digest also binds protocol profile and model-level overrides. A confirmation challenge binds action, complete
+definition digest, expected prior revision and current prompt ownership.
+Any change to the compared revision, bytes or effective route invalidates
+the challenge. Availability and probe cache keys additionally carry the
+credential binding revision. Fingerprints carry no resolved secret.
+
+Built-ins keep their existing standard environment consent and precedence
+on their official routes. For a custom binding select the source explicitly:
+an OS keychain account, an operator-provisioned environment entry or the
+qualified no-key local source. The generated default-route environment
+name is `RELAVIUM_PROVIDER_<UPPERCASE_ID_WITH_UNDERSCORES>_API_KEY`.
+For a named route, generate `RELAVIUM_ROUTE_<UPPERCASE_ROUTE_KEY>_API_KEY`
+using the entire hexadecimal route key. The environment name never comes
+from a definition or project file. An additional route requires its own
+operator binding. A keychain failure and
+an absent key have distinct diagnostics. A failed keychain read never
+searches unrelated environment names. Attach one owned header at dispatch.
+Known vendor credential names remain reserved outside the matching official
+route.
+
+The host admits egress in this order: resolve provider/model/route, check
+caller scope and current grant/registration state, prove output and budget
+bounds, acquire the route's current dispatch ownership, validate the
+destination, resolve the bound credential, and send on the validated
+connection. Abort stops release of pending work. Publishing a suspension
+or removal fences future admissions. In-flight requests keep their
+recorded endpoint, revision and billing basis. Use the shared validated
+route primitive for public, exact loopback and explicitly admitted intranet
+modes. Public HTTPS and qualified intranet keep TLS hostname verification.
+Provider and catalog transfers have independent egress ports.
+
+### Publication and recovery
+
+1. Begin a compare-and-set mutation at the current provider revision and
+   persist intent, approved digest and expected prior revision. Preview or
+   cancelled validation has no committed effect.
+2. For a new key, allocate a fresh namespace account and write the key to
+   the OS keychain. For file-backed changes stage the exact validated file
+   under the [config publication contract](../contracts/config-spec.md).
+3. Verify the candidate and atomically activate its durable projection with
+   approval and keychain reference. SQL read-side operations admit only a
+   committed revision. A changed file is a new proposal. An authorized edit
+   to the host or auth configuration suspends the previous binding for that
+   candidate while the operator reviews it.
+4. After commit, retire superseded key references through a recoverable
+   cleanup task. Never retire a reference held by another active revision
+   or admitted operation. Cancellation before commit leaves the previous
+   committed revision and a cleanup record. Cancellation after commit
+   reports the committed result. Recover only when recorded proof, file
+   digest and keychain state match. Otherwise leave the candidate inactive
+   with a repair and keep previously verified history.
+
+### Headless provisioning
+
+The operator or CI administrator can provision an explicit operator-owned
+route policy containing the canonical deployment identity and allowed
+credential source before invoking Relavium. Use an owner-readable,
+owner-controlled regular TOML file in the operator home or an admitted
+administrator policy location outside the workspace. Use the host's
+safe-file reader and owner policy. Select it explicitly with
+`--binding-policy <file>` when admitting the route. A checked-in file that
+copies these fields cannot activate itself.
+
+The file has `schema_version = 1` and one or more `[[bindings]]` entries.
+Each entry has `provider`, `route`, `route_key`, `definition_sha256`,
+`credential_source` (`keychain`, `environment` or `none`),
+`expires_at` (UTC RFC 3339) and `allow_operations` (a subset of
+`bind`, `discover`, `probe`, `generate`). Reject duplicate routes and
+unknown fields. Use the exact digests from a local preview. Route, definition
+and policy digests are bound on admission. The host rechecks operation,
+expiry and policy revision before dispatch. A missing or changed policy
+causes a local refusal until re-admitted. Interactive approvals and existing
+built-in defaults do not require a headless policy file.
+
+Provision the environment or keychain outside the workflow and through
+the host's existing credential path. An allow-listed probe operation
+requires the independent budget and probe limits. A deliberate
+environment binding is scoped to one provider and is never inferred from
+a vendor-style variable name supplied by an imported file. Air-gapped
+installation can use the catalog bundle and a separate local definition
+with the same policy. An incomplete provision returns a typed local
+diagnostic before networking.
+
+## Resolution by field
+
+| Field | Authority and result |
+|---|---|
+| Route and behavior | Built-in protocol and auth guardrails or the operator-approved definition. A discovered value may suggest a supported setting for review. Unknown required behavior disables that route with a compatibility reason. |
+| Account availability | Explicit provider evidence for that approved credential/route. A complete success can mark a model absent. Timeouts, 401/403, throttles and aborted pagination keep the prior list with a reason. Manual entries and historical references survive discovery. |
+| Capabilities and limits | Resolve operator constraints, organization restrictions, verified probe evidence, bounded provider discovery and signed metadata field by field. Unknown stays unknown. A credible restrictive limit wins for a wire request and a conservative upper bound wins for an estimate. A file or probe cannot promote an unverified feature to an automatic execution grant. |
+| Pricing | Use explicit operator rates with a visible divergence and subject to organization policy, then applicable organization rates, then admitted signed rates for the resolved deployment. A provider's live discovery price may be shown as evidence for reviewed import. Keep all relevant counters, currency, source, observed date and effective date. |
+| Display and lifecycle | Keep operator aliases and visibility above signed information and discovery. Choose a documented earliest retirement when sources disagree. Retired models remain explainable and get a replacement suggestion where evidenced. Switching is an explicit user action. |
+
+The effective view distinguishes selected, available, priced, eligible and verified.
+It includes separate timestamps for signed metadata and account discovery.
+Qualification for the reviewer applies its existing operator-choice and same-provider
+rule against the exact approved route. A workflow, fallback or resume cannot infer
+a new recipient from a stale alias. Conflicting values and missing data are
+inspectable through the same explanation service used by the GUI projection and CLI.
+
+### Selection order
+
+| Entry | Selection |
+|---|---|
+| Authored workflow or `--agent` | Use the authored provider/model pair, or the next explicit entry under the existing fallback policy. Unavailable entries report the authored location and applicable repair. |
+| Reopen existing chat | Restore the recorded selection, then revalidate against the current admitted route and spending policies. Change it only through a successful reseat. An unavailable saved selection opens the repair flow. |
+| Fresh chat or one-shot | Use an explicit invocation selection first, then an admitted local project default, operator chat default, operator general default, or a key-aware qualified starter. A stale explicit preference presents a repair. Advancing to a different provider is a deliberate choice. |
+| Reviewer | Resolve the selected reviewer with the existing same-provider rule and independent route, price and feature eligibility. Where it is unavailable, follow the reviewer entry point's explicit recovery. |
+
+Retain legacy chat flags and operator defaults where they identify one eligible
+pair. Try exact model matches first. A legacy case-insensitive spelling can
+resolve during compatibility only when an exact match is absent and exactly
+one compatible historical id remains. Report the qualified repair on ambiguity.
+An explicit `provider` plus opaque model sends the registered upstream id.
+Visibility, favorites and recent activity affect picker ranking. They cannot
+change an authored or saved selection. Project defaults live in the operator
+preference store under the admitted project identity and are subject to
+organization route restrictions.
+
+## Billing record and arithmetic
+
+Represent amounts as a decimal string without exponent, sign, locale
+separator or rounding at import. Require a normalized currency/unit and
+quantity denominator for each meter. Reject duplicate meters and overlapping
+rate entries with different rates. A record identifies `provider`,
+`model`, the distribution's named `route`, `effectiveFrom` (UTC timestamp),
+`unit`, `scale`, `rates`, `contextTiers`, optional `timeRules`, and
+`evidenceRef`. Optional `effectiveUntil` is exclusive. Public catalog price
+entries use the provider's published route template, never an operator's
+local address or binding. Resolve to the local approved route and confirm
+that its billing scope matches before applying a rate.
+
+| Billing field | Meaning |
+|---|---|
+| `unit` and `scale` | `USD` with scale 8 (one microcent is 10⁻⁸ USD), or immutable provider-scoped credit unit `<provider>:<code>` with decimal scale 0–8. One provider bill may have multiple measured quantity types and one currency unit. |
+| `rates[]` | `meter`, decimal `amount`, integer `per` and `quantityUnit`. Use base meters `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, independently documented `reasoning_tokens`, `output_images`, `output_audio_seconds`, `output_video_seconds`, or `requests`. Use `tokens` with denominator 1,000,000 for token meters. Other v1 meters use denominator 1 and quantity unit `images`, `seconds` or `requests`. |
+| `contextTiers[]` | Ascending positive `minInputTokens` thresholds, inclusive, with complete `rates` vectors for differing tiers. Empty means use the base rates. Tier activation uses total input including cache read and cache write. A context threshold or multiplier is part of the effective price function and participates in decline detection. |
+| `timeRules[]` | Optional ordered rules with `weekdaysUtc` (ISO weekday integers from 1 through 7), inclusive `startUtc` and exclusive `endUtc` (minute-resolution `HH:MM`, where only the end may be `24:00`), decimal `multiplier`, `meters`, `evidenceRef` and optional `calendar`. Calendar includes `id`, `version`, inclusive `validFrom`, exclusive `validUntil` and `excludedDates` as UTC dates. Split overnight windows. Apply only non-overlapping rules for a meter. |
+| `evidenceRef` | Record id from the [catalog evidence model](signed-model-catalog.md#publisher-source-and-validation) or an operator revision. Carries source, observation and effective date. Users see issuer, scope, and qualification, without relying on raw vendor output. |
+
+Validate exact spelling, non-negative decimals, positive multipliers,
+at most 12 fractional digits and the meter's accepted range. Limit a rate
+record to 16 tiers, 16 time rules and 12 meters. Bound its intermediate
+integer products to a 256-bit unsigned range and return only checked
+safe integer amounts. Existing USD CLI flags keep their documented
+8-decimal input rule and normalize into this wire representation.
+
+```json
+{
+  "provider": "example-ai",
+  "model": "example/chat-v1",
+  "route": "default",
+  "effectiveFrom": "2026-12-04T00:00:00Z",
+  "unit": "USD",
+  "scale": 8,
+  "rates": [
+    {"meter": "input_tokens", "amount": "0.25", "per": 1000000, "quantityUnit": "tokens"},
+    {"meter": "output_tokens", "amount": "1.00", "per": 1000000, "quantityUnit": "tokens"}
+  ],
+  "contextTiers": [],
+  "evidenceRef": "example-standard-text-v1"
+}
+```
+
+Base input, cache read and cache write are disjoint. Convert provider totals
+into disjoint quantities with presence-aware checks before pricing.
+A billable reasoning subset is charged once. When a separate reasoning
+rate applies and the reported output includes reasoning, subtract the known
+reasoning count from ordinary output. An unavailable quantity for a required
+meter marks the route incomplete. Free pricing requires evidence and explicit
+admission. A missing cache-read discount uses the regular input rate when
+authorized by the meter semantics. Unknown cache-write pricing is incomplete
+when the request can incur a distinct write fee. Media already priced as input
+tokens is excluded from a separate token charge.
+
+For each meter compute `quantity × rate × multiplier ÷ denominator` using
+integer numerator/denominator arithmetic and bounded bigint intermediates.
+Convert into the smallest unit at the contract boundary, reject unsafe results,
+and use the existing half-up accounting rule for complete usage, with
+conservative round-up for reservation. Reserve the highest applicable estimate
+across admitted rate tiers and feasible time windows using the approved output
+cap and input/media estimates. Include candidate higher multipliers when a
+condition is unknown and exclude candidate discounts. Build the realized
+basis only from authoritative usage and the frozen rate rules. When the
+application window cannot establish the exact bill, keep the conservative
+exposure and record incomplete usage/pricing under ADR-0104.
+
+Example acceptance fixture using DeepSeek V4 Pro's published rates on
+2026-12-04. A 1,000-token, output-only arithmetic fixture gives 198,000 µ¢
+at `1.98 USD/Mtok` and 396,000 µ¢ at `3.96 USD/Mtok`. The publisher must model
+the documented UTC weekday periods and holiday exception as dated evidence.
+Unknown calendar coverage keeps the possible peak charge in the estimate.
+These are test vectors for rate arithmetic and migration. Live prices enter
+through governed evidence. [DeepSeek published prices](https://api-docs.deepseek.com/quick_start/pricing/)
+
+### Spending state
+
+| State | Admission before provider I/O |
+|---|---|
+| Qualified price and compatible policy | Reserve in the matching cap unit and record the effective price basis. Release the reservation on provable pre-dispatch abort. Settle with complete usage, or transfer applicable reserved exposure to the uncertain ledger on an unknown outcome. |
+| Missing price or meter, unsupported currency, stale strict view | Refuse when a compatible financial cap or strict policy is in effect. Report the concrete gap. A local draft may still be validated and a read-only account check may be available. |
+| Explicit non-strict, uncapped exception | Permit only an exact provider/model/route invocation grant with max requests, total input/output token allowances and deadline. Decrement before each permitted attempt. One dynamic fallback cannot consume another route's grant. An effect with potential charges remains uncertain without supported evidence. |
+| Verified local, plan or free classification | Use a separately approved class grant and configured operational limits. An expired promotion or an unproven plan moves to missing billing until qualified again. |
+| Credits | Use the matching provider/account/unit cap and durable reservations. USD totals and native credit totals remain separate. Unknown required meters or a mismatched account policy refuse credit egress. A USD-only workflow has no credit allowance. |
+| Outcome unknown after dispatch | Suppress automatic retry and fallback for that attempt. Display the pending or uncertain result. A qualified status request has its own route guard and operation budget. |
+
+An executable route, an active credential, an applicable price, and a budget
+reservation are distinct facts. A preview or previous successful probe cannot
+stand in for the request's current authorization. Persist one effective basis
+before dispatch, reuse it at settlement, and update ledger and projections
+with the existing durable effect/usage identity. A duplicate settlement
+is idempotent. The [budget and billing admission](#budget-and-billing-admission)
+rules govern repricing and continuation.
+
+## Budget and billing admission
+
+- Normalize USD into Relavium's integer microcents with conservative upward
+  rounding for reservation. Pin applicable time, context, modalities, cache and
+  output meters, including unknown meter/condition behavior and output caps.
+  The [signed catalog](signed-model-catalog.md#effective-price-admission) owns
+  acceptance of candidate rates. Estimate, reserve and settle against the
+  same admitted basis. Unknown counters or incomplete usage remain explicit
+  under [ADR-0104](../../decisions/0104-unknown-provider-usage-is-durable-cost-uncertainty.md).
+- A finite monetary cap or strict policy refuses a route whose required spending
+  cannot be bounded in the applicable unit. For non-strict, otherwise uncapped
+  runs, an operator may grant a narrow one-invocation exception after seeing
+  its limits and estimated exposure. It is bound to the route and operation and
+  enforced with maximum admitted requests and tokens. It never satisfies a
+  currency cap. Headless automation needs an equivalent operator-owned,
+  invocation-specific finite policy or returns actionable failure before egress.
+  Workflow data, fallback and chat mode confer no such grant.
+- Credit limits are provider/account scoped and use a named unit with a declared
+  decimal precision. Reserve the worst-case amount and settle only against
+  supported usage with explicit uncertain cost for a possibly billed attempt.
+  Use an enforced aggregate cap for concurrent attempts. A credit provider without
+  a verified rate/meter implementation may be listed and diagnosed. Its generation
+  route stays inactive under MVP-9 admission. No USD conversion or free promotion
+  is inferred. Verified free, plan and local billing each carry their distinct
+  evidence and receive an explicit operator grant before use.
+- Freeze the workflow price view for each run while retaining the actual
+  effective time/usage curve for future attempts. Chat may adopt only a
+  conservatively higher accepted basis at a turn boundary with a new recorded
+  reference. An affected pending offer follows the existing stale-quote rule.
+  An aged or superseded view cannot authorize fresh spending after a stricter
+  global policy or security revocation takes effect. At a safe boundary require
+  an explicit repricing action if the older basis would understate the currently
+  established higher rates. Already admitted media jobs settle from their
+  durable submission evidence. A historical total stays attached to its
+  original evidence.
+- Record generation, manifest digest and effective route/rate provenance used by
+  the estimate and realized accounting. A manifest alone cannot reconstruct
+  an operator override or a partially applied price decline. Store the minimal
+  effective basis, or a stable reference to retained immutable basis data,
+  sufficient for explanation after refresh, deletion and retention. Store no
+  credential reference or request content in that audit projection.
+- Route results with unknown completion or billing state fail visibly without
+  automatic repeat or fallback. A protocol-specific status query belongs to an
+  explicit supported operation on the same approved provider.
+
+## Protocol and migration evidence
+
+Qualify wire behavior and discovery using the
+[protocol profiles and fixtures](provider-protocol-profiles.md).
+Any retained remote state or provider-executed tool needs its own
+capability, authorization and billing evidence. Keep opaque continuation
+values within the approved protocol, route and model through reseat and fallback.
+
+Every read/migration test covers legacy configuration, YAML, declared defaults,
+user price overrides, model refs and cost/usage records. Move source-attribution
+writes to the new key after compatible reads have landed. Entries with an ambiguous
+historical provider retain an explicit legacy attribution. Cross-check totals
+before and after schema migration. The [MVP-9 acceptance plan](../../roadmap/phases/mvp-9.md#acceptance-and-evidence)
+owns the end-to-end evidence and the [database reference](database-schema.md)
+owns schema and downgrade compatibility.

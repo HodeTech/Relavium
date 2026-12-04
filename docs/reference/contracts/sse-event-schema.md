@@ -849,3 +849,25 @@ that residual, and subscribe-only iteration never pretends to be clean EOF.
 The cloud API exposes the same stream as Server-Sent Events. Reconnection uses `sequenceNumber` (and SSE `Last-Event-ID`) for gap detection and resync against durable run state. A singleton `SseManager` owns the `EventSource` lifecycle with exponential-backoff reconnect (500ms → 1s → 2s → 4s, cap 30s) and a `GET /runs/:id/state` resync on reconnect.
 
 > **Legacy event-name note.** Earlier design drafts used dotted event names (`node.started`, `node.token`, `node.completed`, `node.error`, `run.complete`, `human_gate.pending`, `cost.update`) with a `{ type, nodeId, payload, seqNo }` envelope. The canonical contract going forward is the colon-namespaced `RunEvent` union above with `sequenceNumber`. New code targets the union; the dotted names are recorded here only to disambiguate older references.
+
+## MVP-9 catalog and route provenance (proposed)
+
+[ADR-0188](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md)
+extends provenance for future events. Existing event types, names,
+sequence-number semantics and USD counters remain readable. A legacy event's
+missing provenance is presented as unknown.
+
+| Event or saved state | Additive projection |
+|---|---|
+| `run:started` and durable session launch | Optional `catalogRef` plus selected qualified reference if present. `catalogRef` is `{ channel, epoch, sequence, manifestSha256, origin }`, with `origin` one of `seed`, `cache`, `pin`, `import`. Catalog-free local runs omit it. |
+| `cost:updated` and settled usage view | Optional `modelRef` with `provider` and opaque `model`, `routeKey` and `priceBasisSha256`. The legacy `model` and USD count fields retain their meanings. An optional separate `nativeCharge` reports `{ unit, scale, realizedMinorUnits, uncertainMinorUnits, status }` for the credited route. Absent amounts carry missing coverage rather than a currency conversion. |
+| Durable quote/authorization and checkpoint | Optional qualified model reference, route key, catalog ref and hash of the immutable effective rate basis. Bind to the existing invocation owner, authorization identity and bounds. Existing pending approval semantics remain governed by ADR-0097. |
+| Session repricing boundary | One typed `session:catalog_changed` event for an adopted effective view. Carry previous and new catalog refs when available, basis hashes, and reason `higher_price` or `operator_reprice`. Commit at the safe turn boundary and persist the new basis atomically with session state. |
+
+Hashes are lowercase SHA-256. Serialize only validated ids, stable basis
+references and bounded enum reasons. No raw endpoint, billing document,
+keychain reference or secret payload appears in public events. Keep the
+effective basis in the [ledger owner](../shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed).
+Pin parser fixtures for mixed old/new logs, duplicates, terminal closure,
+budget pause/resume and explicit session setting changes. A remote catalog
+or provider response cannot produce a privileged provenance event.

@@ -734,6 +734,10 @@ ADR-0036 additively).
 
 ### 2.6.I — Provider & MCP management from the Home
 
+> **MVP-9 scope direction, 2026-12-04 (D104).** The [MVP-9 plan](mvp-9.md) owns the full provider
+> and model lifecycle across 2.6.I and the catalog successor. This workstream retains the original
+> MCP scope and acceptance, as well as the history of the provider work.
+
 Closing the two biggest "must drop to shell / must hand-edit TOML" gaps: provider/key CRUD outside the
 onboarding wizard, and MCP servers, which today are managed **only** by hand-editing `[[mcp_servers]]`
 config (there is no `relavium mcp` command at all; the only runtime visibility is `/doctor --deep`).
@@ -1276,7 +1280,13 @@ events attribute to the parent; the parser/spec/migration-note establish the reu
 path. **Required ADR:** `subworkflow` node + `schema_version` 1.1 additive migration (new — the
 first versioned-schema bump; the nested-run event namespace; the recorded deferral of dynamic `invoke_workflow`).
 
+<a id="phase-2-6-q"></a>
+
 ### 2.6.Q — Dynamic model-catalog enrichment (models.dev): per-model capability matrix + pricing long-tail — 🟡 **P1–P5 landed (PR #76, 2026-07-26); P6 and the `/settings` → `/models` toggle open**
+
+> **MVP-9 scope direction, 2026-12-04 (D104).** The [MVP-9 plan](mvp-9.md) owns adoption, migration
+> and retirement of this catalog path for the CLI MVP. The existing runtime follows the accepted
+> ADRs recorded below until its replacements are accepted and implemented.
 
 Added **2026-07-11** from three maintainer manual-test findings that share one root cause — **Relavium has no
 per-model economics or capability data beyond a ~12-entry hand-maintained registry**, and no provider API

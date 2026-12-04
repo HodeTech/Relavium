@@ -65,6 +65,9 @@ activation boundary. The detailed projection, memory and hatch rules live in the
 
 ## First-run onboarding wizard (2.5.G S8)
 
+For the proposed extension of first run, `/providers` and `/models`, see
+[MVP-9 provider and model management](provider-and-model-management.md).
+
 **Accepted on development — MVP-2 step 2 (2026-11-10); a popup since MVP-11 unit 6 (2026-11-26).**
 The Home mounts one Ink tree. When no provider has a usable source, the composer is empty and idle on the landing and the terminal is at
 least 80×24, it opens the setup as a **popup over the Home, opened as soon as the renderer is ready** (`onRendererReady` in `home/drive-home.tsx`), so the Home stays

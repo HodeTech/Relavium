@@ -15,6 +15,7 @@ specs and links to them rather than restating them (see
 |---------|------|
 | [local-dev-setup.md](local-dev-setup.md) | Set up the Turborepo monorepo locally: pnpm, the Tauri/Rust toolchain, and the engine-first build order. |
 | [add-a-provider.md](add-a-provider.md) | End-to-end CLI provider lifecycle: register (incl. a custom OpenAI-compatible endpoint), store + verify a key, discover models, and price an unknown model. |
+| [operate-the-model-catalog.md](operate-the-model-catalog.md) | Proposed MVP-9 publisher custody, staged promotion, incident recovery, offline import and operating trial. |
 | [add-a-provider-key.md](add-a-provider-key.md) | Add or rotate an LLM provider API key into the OS keychain from the desktop app. |
 | [capture-provider-overflow.md](capture-provider-overflow.md) | Capture and review dated official-provider overflow evidence for W7 without recording credentials. |
 | [troubleshoot-tool-denials.md](troubleshoot-tool-denials.md) | Interpret mode, scope and filesystem-safety refusals and inspect them without changing security metadata. |
