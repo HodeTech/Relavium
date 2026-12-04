@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { constants, lstatSync, type BigIntStats } from 'node:fs';
+import { constants, type BigIntStats } from 'node:fs';
 import { lstat, open, opendir, type FileHandle } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -22,6 +22,7 @@ import {
 import {
   MAX_RETIRED_MACOS_IMAGES,
   MacosAttachmentReceiptUnconfirmed,
+  previousAttachmentFacts,
   type MacosAttachmentMedia,
   type MacosAttachmentReceipt,
   type MacosManagedProjectRecord,
@@ -90,8 +91,10 @@ interface MacosAttachmentLocation {
   readonly mountIdentity: string;
   readonly [retiredInventoryEntries]?: {
     readonly evidence: readonly MacosAttachmentMedia[];
-    readonly observed: ReadonlyMap<string, string>;
     readonly mediaAbsent: NonNullable<MacosManagedProjectRecord['mediaAbsent']>;
+    readonly devicesAbsent: NonNullable<MacosManagedProjectRecord['devicesAbsent']>;
+    readonly activePid: number;
+    readonly ownsDeviceBindings: MacosManagedTeardown['ownsDeviceBindings'];
   };
 }
 
@@ -189,10 +192,8 @@ function canonicalPath(path: string): boolean {
   );
 }
 
-function missingInventoryDevices(row: ImageInventory[number]): boolean {
-  return row['system-entities'].every(
-    (entry) => lstatSync(entry['dev-entry'], { throwIfNoEntry: false }) === undefined,
-  );
+function inventoryDeviceNames(row: ImageInventory[number]): string[] {
+  return row['system-entities'].map((entry) => entry['dev-entry']);
 }
 
 function claimsMedia(row: ImageInventory[number], receipt: MacosAttachmentMedia): boolean {
@@ -210,22 +211,25 @@ function claimsMedia(row: ImageInventory[number], receipt: MacosAttachmentMedia)
 async function currentInventory(
   images: ImageInventory,
   origin: MacosAttachmentLocation,
-  confirmAbsent = false,
-) {
+  mounted = true,
+): Promise<{ images: ImageInventory; retiredMedia: string[] }> {
   const retired = origin[retiredInventoryEntries];
-  if (retired === undefined) return images;
+  if (retired === undefined) return { images, retiredMedia: [] };
   const matching = images.filter((row) => row['image-path'] === origin.imagePath);
-  const stale = new Set<ImageInventory[number]>();
+  const stale = new Map<ImageInventory[number], string>();
   for (const witness of retired.evidence) {
     const rows = matching.filter((row) => claimsMedia(row, witness));
     const row = rows[0];
-    if (rows.length !== 1 || row === undefined) continue;
+    if (rows.length !== 1 || row === undefined || row['hdid-pid'] === retired.activePid) continue;
     if (retired.evidence.some((other) => other !== witness && claimsMedia(row, other))) continue;
-    const observed = retired.observed.get(witness.media) === JSON.stringify(row);
-    if ((confirmAbsent || !observed) && !missingInventoryDevices(row)) continue;
-    if (await retired.mediaAbsent(witness.media, witness.backingOwner)) stale.add(row);
+    if (!(await retired.mediaAbsent(witness.media, witness.backingOwner))) continue;
+    const names = inventoryDeviceNames(row);
+    const verified = mounted
+      ? await retired.ownsDeviceBindings(names)
+      : await retired.devicesAbsent(names);
+    if (verified) stale.set(row, witness.media);
   }
-  return images.filter((row) => !stale.has(row));
+  return { images: images.filter((row) => !stale.has(row)), retiredMedia: [...stale.values()] };
 }
 
 async function observe(
@@ -241,7 +245,10 @@ async function observe(
   const image = await lstat(origin.imagePath, { bigint: true });
   const mount = await lstat(origin.mountPath, { bigint: true });
   signal.throwIfAborted();
-  const registry = await currentInventory(imageRegistry.parse(images).images, origin);
+  const { images: registry, retiredMedia } = await currentInventory(
+    imageRegistry.parse(images).images,
+    origin,
+  );
   const matches = registry.filter((row) => row['image-path'] === origin.imagePath);
   const matched = matches[0];
   if (matches.length !== 1 || matched === undefined)
@@ -283,7 +290,7 @@ async function observe(
     ).length !== 1
   )
     throw new MacosMountObservationUnconfirmed('physical store');
-  return { pid: matched['hdid-pid'], disk };
+  return { pid: matched['hdid-pid'], disk, retiredMedia };
 }
 
 async function observeFreshAttachment(
@@ -299,12 +306,47 @@ async function observeFreshAttachment(
       const current = await observe(origin, inspector, signal);
       if (current.pid === undefined || current.pid === 0 || current.disk !== disk)
         throw new MacosMountObservationUnconfirmed('attach receipt');
-      return { pid: current.pid, disk };
+      return { ...current, pid: current.pid };
     } catch (error) {
       if (attempt === 4 || !(error instanceof MacosMountObservationUnconfirmed)) throw error;
       await delay(50, undefined, { signal });
     }
   }
+}
+
+async function findMountedImageOwner(
+  origin: MacosAttachmentLocation,
+  inspector: MacosAttachmentInspector,
+  disk: string,
+  image: FileHandle,
+  observeBacking: (fd: number, pid: number) => Promise<string | undefined>,
+  signal: AbortSignal,
+) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    signal.throwIfAborted();
+    const { images } = imageRegistry.parse(await inspector.images(signal));
+    const candidates = images.filter(
+      (row) =>
+        row['image-path'] === origin.imagePath &&
+        row['system-entities'].some(
+          (entry) =>
+            entry['mount-point'] === origin.mountPath &&
+            entry['dev-entry'] === origin.mountedDevice,
+        ),
+    );
+    if (candidates.length > MAX_RETIRED_MACOS_IMAGES + 2) throw refused();
+    const owners: { pid: number; backingOwner: string }[] = [];
+    for (const candidate of candidates) {
+      const pid = candidate['hdid-pid'];
+      if (pid === undefined || pid === 0 || wholeDisk(candidate) !== disk) continue;
+      const backingOwner = await observeBacking(image.fd, pid);
+      if (backingOwner !== undefined) owners.push({ pid, backingOwner });
+    }
+    if (owners.length > 1) throw refused();
+    if (owners[0] !== undefined) return owners[0];
+    if (attempt !== 4) await delay(50, undefined, { signal });
+  }
+  throw refused();
 }
 
 export const MANAGED_MACOS_IMAGE = 'project.sparseimage';
@@ -334,12 +376,14 @@ export async function attachEnrolledMacosProject(
   const observeBacking = await macosImageBackingObserver();
   const boot = record.attachmentBoot;
   const mediaAbsent = record.mediaAbsent;
+  const devicesAbsent = record.devicesAbsent;
   if (
     checkPermissions === undefined ||
     observeBacking === undefined ||
     boot === undefined ||
     record.openTeardown === undefined ||
-    mediaAbsent === undefined
+    mediaAbsent === undefined ||
+    devicesAbsent === undefined
   )
     throw refused();
   const operator = BigInt(process.geteuid?.() ?? -1);
@@ -431,12 +475,7 @@ export async function attachEnrolledMacosProject(
       throw new MacosAttachmentReceiptUnconfirmed();
     const prior = previous !== undefined && 'facts' in previous ? previous : undefined;
     const priorBootOnly = prior?.phase === 'mounted' || prior?.phase === 'unmounting';
-    const previousFacts =
-      previous === undefined
-        ? undefined
-        : 'facts' in previous
-          ? previous.facts
-          : previous.previousFacts;
+    const previousFacts = previousAttachmentFacts(previous);
     const history = new Map<string, MacosAttachmentMedia>();
     if (previousFacts !== undefined) history.set(previousFacts.media, previousFacts);
     for (const witness of previous?.retired ?? []) {
@@ -448,9 +487,10 @@ export async function attachEnrolledMacosProject(
         !(await mediaAbsent(previousFacts.media, previousFacts.backingOwner, priorBootOnly))
       )
         return undefined;
-      const found = new Map<string, ImageInventory[number]>();
+      const found = new Set<string>();
       for (const row of claims(rows)) {
-        if (row['image-path'] !== imagePath || !missingInventoryDevices(row)) return undefined;
+        if (row['image-path'] !== imagePath || !(await devicesAbsent(inventoryDeviceNames(row))))
+          return undefined;
         const witnesses = [...history.values()].filter((receipt) => claimsMedia(row, receipt));
         const witness = witnesses[0];
         if (witnesses.length !== 1 || witness === undefined || found.has(witness.media))
@@ -460,7 +500,7 @@ export async function attachEnrolledMacosProject(
           !(await mediaAbsent(witness.media, witness.backingOwner))
         )
           return undefined;
-        found.set(witness.media, row);
+        found.add(witness.media);
       }
       return found;
     };
@@ -475,34 +515,23 @@ export async function attachEnrolledMacosProject(
     await fileIdentity();
     if (macosAttachmentIdentity(await lstat(mountPath, { bigint: true })) !== mountBeforeIdentity)
       throw refused();
-    // Retain the rows still shown first. Keep the most recent other witnesses
-    // in case the system inventory returns an older image on the next read.
-    const keep = new Set(
-      [...new Set([...beforeIntent.keys(), ...history.keys()])].slice(0, MAX_RETIRED_MACOS_IMAGES),
-    );
-    const retired = [...history.values()]
-      .filter(({ media }) => keep.has(media))
-      .map((witness) => {
-        const { media, backingOwner, wholeDisk } = witness;
-        return { media, backingOwner, wholeDisk };
-      });
     const receipt = {
       operation: randomUUID(),
       boot,
       mountBefore: mountBeforeIdentity,
       imageIdentity: saved.imageIdentity,
-      ...(retired.length === 0 ? {} : { retired }),
     };
     signal.throwIfAborted();
-    const declaredIntent = { ...receipt, phase: 'attaching' as const, previousFacts };
+    const declaredIntent = {
+      ...receipt,
+      phase: 'attaching' as const,
+      previousFacts,
+      retired: previous?.retired,
+    };
     await record.saveAttachment(declaredIntent);
     intent = declaredIntent;
     const afterIntent = await verifiedRetired(await readRegistry());
-    if (
-      afterIntent === undefined ||
-      [...afterIntent.keys()].some((key) => !retired.some(({ media }) => media === key))
-    )
-      throw refused();
+    if (afterIntent === undefined || afterIntent.size > MAX_RETIRED_MACOS_IMAGES) throw refused();
     signal.throwIfAborted();
     phase = 'attach utility';
     const attached = attachmentEntities.parse(
@@ -516,56 +545,86 @@ export async function attachEnrolledMacosProject(
     const entity = mounted[0];
     if (mounted.length !== 1 || entity?.['mount-point'] !== mountPath) throw refused();
     const mountNow = await lstat(mountPath, { bigint: true });
-    const location: MacosAttachmentLocation = Object.freeze({
+    const initialLocation: MacosAttachmentLocation = Object.freeze({
       imagePath,
       mountPath,
       imageIdentity: saved.imageIdentity,
       volumeUuid: saved.volumeUuid,
       mountedDevice: entity['dev-entry'],
       mountIdentity: macosAttachmentIdentity(mountNow),
-      ...(retired.length === 0
-        ? {}
-        : {
-            [retiredInventoryEntries]: {
-              evidence: retired,
-              observed: new Map(
-                [...beforeIntent, ...afterIntent].map(([media, row]) => [
-                  media,
-                  JSON.stringify(row),
-                ]),
-              ),
-              mediaAbsent,
-            },
-          }),
     });
-    observed = location;
-    phase = 'mounted image proof';
-    const owner = await observeFreshAttachment(location, inspector, wholeDisk(attached), signal);
+    observed = initialLocation;
     phase = 'mounted backing owner';
-    const backingOwner = await assertBackingOwner(observeBacking, image, owner.pid);
-    const attachment: OwnedMacosAttachment = Object.freeze({ ...location, backingOwner });
+    const disk = wholeDisk(attached);
+    const { pid, backingOwner } = await findMountedImageOwner(
+      initialLocation,
+      inspector,
+      disk,
+      image,
+      observeBacking,
+      signal,
+    );
     await fileIdentity();
     await record.verify();
     phase = 'native custody';
     const nativeTeardown = await record.openTeardown({
       mountPath,
-      mountIdentity: location.mountIdentity,
+      mountIdentity: initialLocation.mountIdentity,
       imageIdentity: saved.imageIdentity,
-      mountedDevice: location.mountedDevice,
-      wholeDisk: owner.disk,
-      imagePid: owner.pid,
+      mountedDevice: initialLocation.mountedDevice,
+      wholeDisk: disk,
+      imagePid: pid,
       backingOwner,
     });
     teardown = nativeTeardown;
     if (!nativeTeardown.media.startsWith(`${boot}:`)) throw refused();
+    const location: MacosAttachmentLocation = Object.freeze({
+      ...initialLocation,
+      ...(history.size === 0
+        ? {}
+        : {
+            [retiredInventoryEntries]: {
+              activePid: pid,
+              evidence: [...history.values()],
+              mediaAbsent,
+              devicesAbsent,
+              ownsDeviceBindings: (paths: readonly string[]) =>
+                nativeTeardown.ownsDeviceBindings(paths),
+            },
+          }),
+    });
+    phase = 'mounted image proof';
+    const owner = await observeFreshAttachment(location, inspector, disk, signal);
+    if (
+      owner.pid !== pid ||
+      (await assertBackingOwner(observeBacking, image, pid)) !== backingOwner ||
+      owner.retiredMedia.length > MAX_RETIRED_MACOS_IMAGES
+    )
+      throw refused();
+    // Keep visible rows first when choosing the bounded receipt. Preserve
+    // newest-first ordering among the selected witnesses.
+    const keep = new Set(
+      [
+        ...new Set([...owner.retiredMedia, ...afterIntent, ...beforeIntent, ...history.keys()]),
+      ].slice(0, MAX_RETIRED_MACOS_IMAGES),
+    );
+    const retired = [...history.values()]
+      .filter(({ media }) => keep.has(media))
+      .map(({ media, backingOwner, wholeDisk }) => ({ media, backingOwner, wholeDisk }));
+    const attachment: OwnedMacosAttachment = Object.freeze({ ...location, backingOwner });
     const facts = {
       mountIdentity: location.mountIdentity,
       backingOwner,
-      wholeDisk: owner.disk,
+      wholeDisk: disk,
       media: nativeTeardown.media,
     };
     const save = (phase: Extract<MacosAttachmentReceipt, { facts: unknown }>['phase']) =>
-      record.saveAttachment({ ...receipt, facts, phase });
+      record.saveAttachment({
+        ...receipt,
+        facts,
+        phase,
+        ...(retired.length === 0 ? {} : { retired }),
+      });
     phase = 'mounted receipt';
     await save('mounted');
 
@@ -580,10 +639,10 @@ export async function attachEnrolledMacosProject(
       let absent = false;
       for (let observation = 0; observation < 8; observation += 1) {
         if (!(await restored())) return false;
-        const rows = await currentInventory(
+        const { images: rows } = await currentInventory(
           imageRegistry.parse(await inspector.images(deadline)).images,
           location,
-          true,
+          false,
         );
         const remaining = claims(rows);
         const stale = remaining[0];
@@ -592,7 +651,7 @@ export async function attachEnrolledMacosProject(
           (stale === undefined ||
             (stale['image-path'] === imagePath &&
               claimsMedia(stale, facts) &&
-              missingInventoryDevices(stale))) &&
+              (await devicesAbsent(inventoryDeviceNames(stale))))) &&
           (await mediaAbsent(facts.media, facts.backingOwner))
         ) {
           if (absent) return restored();
@@ -692,7 +751,7 @@ export async function attachEnrolledMacosProject(
         await record.saveAttachment({ ...intent, phase: 'not-started' });
       }
       await release();
-      forget?.();
+      if (!dispatched || settled) forget?.();
     } catch {
       if (intent !== undefined) throw new MacosManagedAttachmentUnconfirmed(observed, phase);
       if (pendingReceipt) throw new MacosAttachmentReceiptUnconfirmed();

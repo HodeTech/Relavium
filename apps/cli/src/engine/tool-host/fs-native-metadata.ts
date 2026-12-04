@@ -83,6 +83,10 @@ interface NativeMetadataProtocol {
     request: MacosManagedTeardownRequest,
   ) => Promise<unknown>;
   stepMacosManagedTeardown?: (handle: unknown, eject: boolean) => Promise<unknown>;
+  checkMacosTeardownDeviceBindings?: (
+    handle: unknown,
+    devices: readonly string[],
+  ) => Promise<unknown>;
   releaseMacosManagedTeardown?: (handle: unknown) => unknown;
   readMacosManagedTeardownIdentity?: (handle: unknown) => unknown;
   readMacosManagedBoot?: () => unknown;
@@ -91,6 +95,7 @@ interface NativeMetadataProtocol {
     owner: string,
     priorBootOnly: boolean,
   ) => Promise<unknown>;
+  macosManagedDevicesAbsent?: (devices: readonly string[]) => Promise<unknown>;
   syncPrivateUndoDescriptor?(fd: number, path: string, flush?: boolean): Promise<unknown>;
   syncPermissionStateNow?(fd: number, path: string, flush: boolean): void;
 }
@@ -240,6 +245,7 @@ export interface MacosProjectDirectoryLease {
   recheck(): Promise<boolean>;
   readonly openTeardown?: (request: MacosManagedTeardownRequest) => Promise<MacosManagedTeardown>;
   readonly attachmentBoot?: string;
+  readonly devicesAbsent?: (devices: readonly string[]) => Promise<boolean>;
   readonly mediaAbsent?: (
     identity: string,
     owner: string,
@@ -260,6 +266,7 @@ export interface MacosManagedTeardownRequest {
 
 export interface MacosManagedTeardown {
   readonly media: string;
+  ownsDeviceBindings(devices: readonly string[]): Promise<boolean>;
   run(phase: 'unmount' | 'eject'): Promise<'unmounted' | 'ejected' | 'busy' | 'uncertain'>;
   release(): void;
 }
@@ -267,22 +274,29 @@ export interface MacosManagedTeardown {
 function macosTeardownPort(
   addon: NativeMetadataProtocol,
   lease: unknown,
-): Pick<MacosProjectDirectoryLease, 'openTeardown' | 'attachmentBoot' | 'mediaAbsent'> {
+): Pick<
+  MacosProjectDirectoryLease,
+  'openTeardown' | 'attachmentBoot' | 'mediaAbsent' | 'devicesAbsent'
+> {
   const open = addon.openMacosManagedTeardown;
   const step = addon.stepMacosManagedTeardown;
   const release = addon.releaseMacosManagedTeardown;
   const supported = addon.supportsMacosManagedTeardown;
   const identity = addon.readMacosManagedTeardownIdentity;
+  const devices = addon.checkMacosTeardownDeviceBindings;
   const readBoot = addon.readMacosManagedBoot;
   const absent = addon.macosManagedMediaAbsent;
+  const namesAbsent = addon.macosManagedDevicesAbsent;
   if (
     typeof open !== 'function' ||
     typeof step !== 'function' ||
     typeof release !== 'function' ||
     typeof supported !== 'function' ||
     typeof identity !== 'function' ||
+    typeof devices !== 'function' ||
     typeof readBoot !== 'function' ||
-    typeof absent !== 'function'
+    typeof absent !== 'function' ||
+    typeof namesAbsent !== 'function'
   )
     return {};
   let attachmentBoot: unknown;
@@ -298,7 +312,14 @@ function macosTeardownPort(
     return {};
   }
   const failed = () => new HostDeniedError('managed macOS project teardown is unavailable');
-  const validIdentity = (value: string) => /^[0-9a-f-]{36}(?::\d{1,20}){3}$/iu.test(value);
+  const validIdentity = (value: string) =>
+    /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::\d{1,20}){3}$/iu.test(value);
+  const validNames = (paths: readonly string[]) =>
+    paths.length > 0 &&
+    paths.length <= 32 &&
+    paths.every(
+      (path) => /^\/dev\/disk[0-9]{1,10}(?:s[0-9]{1,10})*$/u.test(path) && path.length <= 64,
+    );
   const openTeardown = async (
     request: MacosManagedTeardownRequest,
   ): Promise<MacosManagedTeardown> => {
@@ -312,6 +333,12 @@ function macosTeardownPort(
     }
     return {
       media,
+      async ownsDeviceBindings(paths) {
+        return (
+          validNames(paths) &&
+          (await devices.call(addon, handle, paths).catch(() => false)) === true
+        );
+      },
       async run(phase) {
         const result = await step.call(addon, handle, phase === 'eject').catch(() => {
           throw failed();
@@ -329,6 +356,11 @@ function macosTeardownPort(
   return {
     attachmentBoot,
     openTeardown,
+    async devicesAbsent(paths) {
+      return (
+        validNames(paths) && (await namesAbsent.call(addon, paths).catch(() => false)) === true
+      );
+    },
     async mediaAbsent(value, owner, priorBootOnly = false) {
       return (
         validIdentity(value) &&
@@ -338,7 +370,7 @@ function macosTeardownPort(
   };
 }
 
-const MACOS_MANAGED_ADMISSION_VERSION = 5;
+const MACOS_MANAGED_ADMISSION_VERSION = 6;
 
 /** An incomplete native artifact cannot start the managed attachment operation. */
 export async function macosImageBackingObserver(): Promise<

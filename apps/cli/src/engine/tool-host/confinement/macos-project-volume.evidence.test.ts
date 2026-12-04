@@ -31,6 +31,7 @@ import { z } from 'zod';
 import { createNativeProcessController } from '../../../process/native-process-owner.js';
 import { HostDeniedError } from '../errors.js';
 import { createNodeFsCapability } from '../fs.js';
+import { createNodeProcessCapability } from '../process.js';
 import {
   claimMacosProjectDirectory,
   loadNativeMetadataProtocol,
@@ -601,7 +602,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         try {
           delete addon.macosManagedAdmissionVersion;
           expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
-          for (const stale of [1, 2, 3, 4]) {
+          for (const stale of [1, 2, 3, 4, 5]) {
             addon.macosManagedAdmissionVersion = () => stale;
             expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
             expect(
@@ -1177,7 +1178,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         });
         if (enrolled === undefined) throw new Error('Expected the fixture enrollment.');
         const reopening = await withMacosManagedProjectRecord(home, name, false, async (record) => {
-          if (record.openTeardown === undefined) return 'teardown-unavailable';
+          const openTeardown = record.openTeardown;
+          if (openTeardown === undefined) return 'teardown-unavailable';
           for (const checkpoint of ['attaching', 'attach reservation'] as const) {
             const controller = new AbortController();
             const stopped = new Error('The fixture cancelled at the durable checkpoint.');
@@ -1225,19 +1227,43 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           // Substitute an old boot UUID before this path has ever been attached.
           // This controls recovery without retaining stale utility inventory from this boot.
           const mount = await lstat(join(record.directory, MANAGED_MACOS_MOUNT), { bigint: true });
-          await record.saveAttachment({
+          const earlierIntent = {
             operation: randomUUID(),
             boot: randomUUID(),
             imageIdentity: backing,
             mountBefore: identity(mount),
-            phase: 'attaching',
-          });
+            phase: 'attaching' as const,
+          };
+          await expect(record.saveAttachment(earlierIntent)).rejects.toBeInstanceOf(
+            MacosAttachmentReceiptUnconfirmed,
+          );
+          const projectIdentity = identity(await lstat(record.directory, { bigint: true }));
+          // Stand in for the receipt that an earlier OS boot published.
+          await writeFile(
+            join(record.directory, 'attachment.json'),
+            JSON.stringify({ version: 1, projectIdentity, receipt: earlierIntent }) + '\n',
+            { mode: 0o600 },
+          );
           let closeRequested = false;
           let commandFinished = false;
           let enteredTeardownEarly = false;
           const reopened = await attachEnrolledMacosProject(
             {
               ...record,
+              async openTeardown(request) {
+                const teardown = await openTeardown(request);
+                try {
+                  expect(
+                    await teardown.ownsDeviceBindings([request.mountedDevice, request.wholeDisk]),
+                  ).toBe(true);
+                  expect(await record.devicesAbsent?.([request.mountedDevice])).toBe(false);
+                  expect(await teardown.ownsDeviceBindings(['/dev/null'])).toBe(false);
+                  return teardown;
+                } catch (error) {
+                  teardown.release();
+                  throw error;
+                }
+              },
               verify() {
                 if (closeRequested && !commandFinished) enteredTeardownEarly = true;
                 return record.verify();
@@ -1266,13 +1292,41 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               const work = reopened.withAttachment(async (attachment) => {
                 await joined;
                 expect(attachment.volumeUuid).toBe(attached.facts.VolumeUUID);
-                const content = await readFile(outputPath, 'utf8');
+                const workspaceDir = join(attachment.mountPath, 'checkout');
+                const processHost = createNodeProcessCapability({ workspaceDir });
+                const command = await processHost.prepareCommand?.(
+                  '/bin/cat',
+                  ['result.txt'],
+                  {},
+                  { timeoutMs: 5_000 },
+                  signal,
+                );
+                if (command === undefined) throw new Error('Fixture command was not prepared.');
+                const result = await command.dispatch(signal, { kind: 'release' });
+                expect(result.exitCode).toBe(0);
+                const fs = createNodeFsCapability({
+                  workspaceDir,
+                  operatorHomeDir: home,
+                  tier: 'sandboxed',
+                  readOnly: false,
+                });
+                // The current experimental mount is inside the operator store.
+                // A checked write must still respect that ancestor's write floor.
+                const prepareWrite = fs.prepareWrite?.bind(fs);
+                if (prepareWrite === undefined) throw new Error('Fixture writer was unavailable.');
+                await expect(
+                  prepareWrite(
+                    { kind: 'write', path: 'lifetime-result.txt', content: result.stdout },
+                    signal,
+                  ),
+                ).rejects.toThrow('this path is protected');
                 commandFinished = true;
-                return content;
+                return result.stdout;
               });
               closeRequested = true;
-              const firstClose = expect(reopened.close()).rejects.toBeInstanceOf(
-                MacosManagedAttachmentBusy,
+              const firstClose = reopened.close().then(
+                () => undefined,
+                (error: unknown) => error,
               );
               try {
                 await expect(
@@ -1283,7 +1337,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 finishCommand();
               }
               expect(await work).toBe('operator edit\n');
-              await firstClose;
+              expect(await firstClose).toBeInstanceOf(MacosManagedAttachmentBusy);
               expect(enteredTeardownEarly).toBe(false);
               await expect(reopened.close()).rejects.toBeInstanceOf(MacosManagedAttachmentBusy);
               expect((await record.readAttachment())?.phase).toBe('unmounting');
@@ -1301,8 +1355,10 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         );
 
         if (reopening === true) {
-          for (let attempt = 0; attempt < 4; attempt += 1) {
+          for (let attempt = 0; attempt < 5; attempt += 1) {
             await withMacosManagedProjectRecord(home, name, false, async (record) => {
+              const prior = await record.readAttachment();
+              if (prior?.phase !== 'detached') throw new Error('Missing fixture teardown receipt.');
               const reopened = await attachEnrolledMacosProject(
                 record,
                 inspectionProcesses,
@@ -1311,7 +1367,13 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               await reopened.close();
               const receipt = await record.readAttachment();
               expect(receipt?.phase).toBe('detached');
-              expect(receipt?.retired).toHaveLength(attempt + 1);
+              const retained = receipt?.retired?.map(({ media }) => media) ?? [];
+              expect(retained).toHaveLength(Math.min(attempt + 1, 4));
+              const newestFirst = [
+                prior.facts.media,
+                ...(prior.retired ?? []).map(({ media }) => media),
+              ];
+              expect(retained).toEqual(newestFirst.filter((media) => retained.includes(media)));
             });
           }
           await withMacosManagedProjectRecord(home, name, false, async (record) => {

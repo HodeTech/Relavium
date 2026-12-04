@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 
 import {
+  withMacosManagedProjectOutcome,
   withMacosManagedProjectRecord,
   type MacosManagedProjectRecord,
 } from './macos-managed-project-record.js';
@@ -40,6 +41,12 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         record.read(),
       );
       expect(saved).toMatchObject(fixed);
+      const outcome = await withMacosManagedProjectOutcome(home, 'demo', false, async (record) => {
+        const value = await record.read();
+        record.holdAttachment(() => Promise.reject(new Error('fixture release unresolved')));
+        return value;
+      });
+      expect(outcome).toEqual({ value: saved, attachmentReleased: false, leaseReleased: true });
       await rename(directory, directory + '-old');
       await mkdir(directory, { mode: 0o700 });
       await writeFile(join(directory, 'enrollment.json'), JSON.stringify(saved), { mode: 0o600 });

@@ -54,7 +54,7 @@ const attachmentMedia = z
   .object({
     backingOwner: z.string().regex(/^\d{1,10}:\d{1,20}:\d{1,6}$/u),
     wholeDisk: z.string().regex(/^\/dev\/disk\d{1,10}$/u),
-    media: z.string().regex(/^[0-9a-f-]{36}(?::\d{1,20}){3}$/iu),
+    media: z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::\d{1,20}){3}$/iu),
   })
   .strict();
 const attachmentFacts = attachmentMedia.extend({ mountIdentity: identity });
@@ -80,27 +80,39 @@ const attachment = z.discriminatedUnion('phase', [
 ]);
 const attachmentRecord = z
   .object({ version: z.literal(1), projectIdentity: identity, receipt: attachment })
-  .strict();
+  .strict()
+  .refine(
+    ({ receipt }) =>
+      !('facts' in receipt) ||
+      receipt.boot === undefined ||
+      receipt.facts.media.slice(0, 36).toLowerCase() === receipt.boot.toLowerCase(),
+  );
 
 type EnrollmentOrigin = z.infer<typeof origin>;
 type Enrollment = z.infer<typeof enrollment>;
 export type MacosAttachmentReceipt = z.infer<typeof attachment>;
 export type MacosAttachmentMedia = z.infer<typeof attachmentMedia>;
 
-function retainsKnownMedia(
+export function previousAttachmentFacts(receipt: MacosAttachmentReceipt | undefined) {
+  if (receipt === undefined) return undefined;
+  return 'facts' in receipt ? receipt.facts : receipt.previousFacts;
+}
+
+function preservesAttachmentIntent(
   previous: MacosAttachmentReceipt | undefined,
   next: MacosAttachmentReceipt,
-) {
-  const known = new Map((previous?.retired ?? []).map((witness) => [witness.media, witness]));
-  const latest =
-    previous === undefined
-      ? undefined
-      : 'facts' in previous
-        ? previous.facts
-        : previous.previousFacts;
+): boolean {
+  return (
+    !('facts' in next) &&
+    JSON.stringify(next.previousFacts) === JSON.stringify(previousAttachmentFacts(previous)) &&
+    JSON.stringify(next.retired) === JSON.stringify(previous?.retired)
+  );
+}
+
+function retainsKnownMedia(previous: MacosAttachmentReceipt, next: MacosAttachmentReceipt) {
+  const known = new Map((previous.retired ?? []).map((witness) => [witness.media, witness]));
+  const latest = previousAttachmentFacts(previous);
   if (latest !== undefined) known.set(latest.media, latest);
-  if ('facts' in next || JSON.stringify(next.previousFacts) !== JSON.stringify(latest))
-    return false;
   const retired = next.retired ?? [];
   return (
     retired.length === Math.min(known.size, MAX_RETIRED_MACOS_IMAGES) &&
@@ -117,14 +129,14 @@ function validAttachmentTransition(
   next: MacosAttachmentReceipt,
 ): boolean {
   if (previous === undefined)
-    return next.phase === 'attaching' && retainsKnownMedia(previous, next);
+    return next.phase === 'attaching' && preservesAttachmentIntent(previous, next);
   if (previous.imageIdentity !== next.imageIdentity || previous.mountBefore !== next.mountBefore)
     return false;
   if (previous.phase === 'detached' || previous.phase === 'not-started')
     return (
       next.phase === 'attaching' &&
       previous.operation !== next.operation &&
-      retainsKnownMedia(previous, next)
+      preservesAttachmentIntent(previous, next)
     );
   if (next.phase === 'attaching')
     return (
@@ -133,27 +145,21 @@ function validAttachmentTransition(
       previous.boot !== undefined &&
       next.boot !== undefined &&
       previous.boot.toLowerCase() !== next.boot.toLowerCase() &&
-      retainsKnownMedia(previous, next)
+      preservesAttachmentIntent(previous, next)
     );
-  if (
-    previous.operation !== next.operation ||
-    previous.boot !== next.boot ||
-    JSON.stringify(previous.retired) !== JSON.stringify(next.retired)
-  )
-    return false;
+  if (previous.operation !== next.operation || previous.boot !== next.boot) return false;
   if (previous.phase === 'attaching')
     return (
-      next.phase === 'mounted' ||
-      (next.phase === 'not-started' &&
-        !('facts' in previous) &&
-        JSON.stringify(previous.previousFacts) === JSON.stringify(next.previousFacts))
+      (next.phase === 'mounted' && retainsKnownMedia(previous, next)) ||
+      (next.phase === 'not-started' && preservesAttachmentIntent(previous, next))
     );
   if (!('facts' in previous) || !('facts' in next)) return false;
   if (
     previous.facts.mountIdentity !== next.facts.mountIdentity ||
     previous.facts.wholeDisk !== next.facts.wholeDisk ||
     previous.facts.backingOwner !== next.facts.backingOwner ||
-    previous.facts.media !== next.facts.media
+    previous.facts.media !== next.facts.media ||
+    JSON.stringify(previous.retired) !== JSON.stringify(next.retired)
   )
     return false;
   if (previous.phase === 'mounted') return next.phase === 'unmounting' || next.phase === 'detached';
@@ -172,6 +178,7 @@ export interface MacosManagedProjectRecord {
   holdAttachment(release: () => Promise<void>): () => void;
   readonly openTeardown?: MacosProjectDirectoryLease['openTeardown'];
   readonly attachmentBoot?: string;
+  readonly devicesAbsent?: MacosProjectDirectoryLease['devicesAbsent'];
   readonly mediaAbsent?: MacosProjectDirectoryLease['mediaAbsent'];
 }
 
@@ -199,13 +206,19 @@ function permissionCheck() {
   return check;
 }
 
-/** Keep the directory claim through record checks and the caller's complete project lifetime. */
-export async function withMacosManagedProjectRecord<T>(
+export interface MacosManagedProjectOutcome<T> {
+  readonly value: T;
+  readonly attachmentReleased: boolean;
+  readonly leaseReleased: boolean;
+}
+
+/** Keep the completed callback value separate from the attachment and directory release facts. */
+export async function withMacosManagedProjectOutcome<T>(
   home: string,
   name: string,
   create: boolean,
   use: (record: MacosManagedProjectRecord) => Promise<T>,
-): Promise<T | undefined> {
+): Promise<MacosManagedProjectOutcome<T> | undefined> {
   if (process.platform !== 'darwin') return undefined;
   if (!projectName.safeParse(name).success) throw refused();
   await preparePermissionState();
@@ -371,6 +384,7 @@ export async function withMacosManagedProjectRecord<T>(
       },
       ...(lease.openTeardown === undefined ? {} : { openTeardown: lease.openTeardown }),
       ...(lease.attachmentBoot === undefined ? {} : { attachmentBoot: lease.attachmentBoot }),
+      ...(lease.devicesAbsent === undefined ? {} : { devicesAbsent: lease.devicesAbsent }),
       ...(lease.mediaAbsent === undefined ? {} : { mediaAbsent: lease.mediaAbsent }),
       async enroll(source) {
         if (!create || (await read()) !== undefined) throw refused();
@@ -387,7 +401,15 @@ export async function withMacosManagedProjectRecord<T>(
         if (writingAttachment) throw new MacosAttachmentReceiptUnconfirmed();
         writingAttachment = true;
         try {
-          const value = attachmentRecord.parse({ version: 1, projectIdentity, receipt });
+          const parsed = attachmentRecord.safeParse({ version: 1, projectIdentity, receipt });
+          if (
+            !parsed.success ||
+            (receipt.phase === 'attaching' &&
+              (lease.attachmentBoot === undefined ||
+                receipt.boot?.toLowerCase() !== lease.attachmentBoot.toLowerCase()))
+          )
+            throw new MacosAttachmentReceiptUnconfirmed();
+          const value = parsed.data;
           const before = await readBytes(ATTACHMENT_NAME);
           if (!validAttachmentTransition(decodeAttachment(before), value.receipt))
             throw new MacosAttachmentReceiptUnconfirmed();
@@ -406,19 +428,36 @@ export async function withMacosManagedProjectRecord<T>(
   } catch (error) {
     result = { error };
   }
+  let attachmentReleased = false;
   try {
     await attachmentRelease?.();
+    attachmentReleased = true;
   } catch {
-    if ('value' in result) result = { error: new MacosAttachmentReceiptUnconfirmed() };
+    // The pending receipt retains the attachment state for the next owner.
   } finally {
     available = false;
   }
+  let leaseReleased = false;
   try {
     await lease.release();
+    leaseReleased = true;
   } catch {
-    if ('error' in result) throw result.error;
-    throw new MacosEnrollmentUnconfirmed();
+    // Only actual release supplies a positive custody fact.
   }
   if ('error' in result) throw result.error;
-  return result.value;
+  return { value: result.value, attachmentReleased, leaseReleased };
+}
+
+/** An enrollment or inspection operation requires both releases before returning. */
+export async function withMacosManagedProjectRecord<T>(
+  home: string,
+  name: string,
+  create: boolean,
+  use: (record: MacosManagedProjectRecord) => Promise<T>,
+): Promise<T | undefined> {
+  const outcome = await withMacosManagedProjectOutcome(home, name, create, use);
+  if (outcome === undefined) return undefined;
+  if (!outcome.attachmentReleased) throw new MacosAttachmentReceiptUnconfirmed();
+  if (!outcome.leaseReleased) throw new MacosEnrollmentUnconfirmed();
+  return outcome.value;
 }

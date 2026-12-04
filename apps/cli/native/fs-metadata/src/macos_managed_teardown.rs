@@ -10,7 +10,6 @@ const DISK_EJECT: libc::c_ulong = 0x2000_6415;
 #[link(name = "IOKit", kind = "framework")]
 extern "C" {
     fn IOBSDNameMatching(port: u32, options: u32, name: *const libc::c_char) -> *mut libc::c_void;
-    fn IOServiceGetMatchingService(port: u32, matching: *mut libc::c_void) -> u32;
     fn IORegistryEntryIDMatching(identifier: u64) -> *mut libc::c_void;
     fn IOServiceGetMatchingServices(
         port: u32,
@@ -76,6 +75,52 @@ impl Drop for Service {
     }
 }
 
+struct DeviceRoute {
+    path: CString,
+    name: CString,
+}
+
+impl DeviceRoute {
+    fn new(path: &str) -> Result<Self> {
+        let name = path.strip_prefix("/dev/disk").ok_or_else(refused)?;
+        if path.len() > 64
+            || !name.split('s').all(|part| {
+                !part.is_empty()
+                    && part.len() <= 10
+                    && part.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        {
+            return Err(refused());
+        }
+        Ok(Self {
+            path: CString::new(path).map_err(|_| refused())?,
+            name: CString::new(&path[5..]).map_err(|_| refused())?,
+        })
+    }
+
+    fn stat(&self) -> Result<Option<libc::stat>> {
+        let mut stat = MaybeUninit::<libc::stat>::uninit();
+        if unsafe { libc::lstat(self.path.as_ptr(), stat.as_mut_ptr()) } == 0 {
+            Ok(Some(unsafe { stat.assume_init() }))
+        } else if io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT) {
+            Ok(None)
+        } else {
+            Err(refused())
+        }
+    }
+}
+
+fn valid_boot_identifier(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
 fn boot_identifier() -> Result<String> {
     let mut bytes = [0u8; 64];
     let mut length = bytes.len();
@@ -94,11 +139,7 @@ fn boot_identifier() -> Result<String> {
     }
     let value = CStr::from_bytes_with_nul(&bytes[..length]).map_err(|_| refused())?;
     let text = value.to_str().map_err(|_| refused())?;
-    if text.len() != 36
-        || !text
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
-    {
+    if !valid_boot_identifier(text) {
         return Err(refused());
     }
     Ok(text.to_owned())
@@ -115,8 +156,7 @@ pub struct VerifyOriginalMedia {
     prior_boot_only: bool,
 }
 
-fn service_absent(number: u64) -> Result<bool> {
-    let matching = unsafe { IORegistryEntryIDMatching(number) };
+fn unique_service(matching: *mut libc::c_void) -> Result<Option<Service>> {
     if matching.is_null() {
         return Err(refused());
     }
@@ -125,18 +165,30 @@ fn service_absent(number: u64) -> Result<bool> {
         return Err(refused());
     }
     if iterator == 0 {
-        return Ok(true);
+        return Ok(None);
     }
     let iterator = Service(iterator);
     let matched = unsafe { IOIteratorNext(iterator.0) };
     if matched != 0 {
-        drop(Service(matched));
-        return Ok(false);
+        let matched = Service(matched);
+        let duplicate = unsafe { IOIteratorNext(iterator.0) };
+        if duplicate != 0 {
+            drop(Service(duplicate));
+            return Err(refused());
+        }
+        if unsafe { IOIteratorIsValid(iterator.0) } == 0 {
+            return Err(refused());
+        }
+        return Ok(Some(matched));
     }
     if unsafe { IOIteratorIsValid(iterator.0) } == 0 {
         return Err(refused());
     }
-    Ok(true)
+    Ok(None)
+}
+
+fn service_absent(number: u64) -> Result<bool> {
+    Ok(unique_service(unsafe { IORegistryEntryIDMatching(number) })?.is_none())
 }
 
 impl Task for VerifyOriginalMedia {
@@ -153,15 +205,10 @@ impl Task for VerifyOriginalMedia {
                 .filter(|value| *value != 0)
                 .ok_or_else(refused)?;
         }
-        if ids.next().is_some()
-            || boot.len() != 36
-            || !boot
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
-        {
+        if ids.next().is_some() || !valid_boot_identifier(boot) {
             return Err(refused());
         }
-        if boot != boot_identifier()? {
+        if !boot.eq_ignore_ascii_case(&boot_identifier()?) {
             return Ok(true);
         }
         if self.prior_boot_only {
@@ -192,18 +239,51 @@ pub fn macos_managed_media_absent(
     })
 }
 
+pub struct CheckManagedDeviceAbsence {
+    devices: Vec<String>,
+    deadline: Instant,
+}
+
+impl Task for CheckManagedDeviceAbsence {
+    type Output = bool;
+    type JsValue = bool;
+    fn compute(&mut self) -> Result<Self::Output> {
+        if self.devices.is_empty() || self.devices.len() > 32 {
+            return Err(refused());
+        }
+        for path in &self.devices {
+            check_deadline(self.deadline)?;
+            let route = DeviceRoute::new(path)?;
+            if route.stat()?.is_some()
+                || Service::find_named(&route.name)?.is_some()
+                || route.stat()?.is_some()
+            {
+                return Ok(false);
+            }
+        }
+        check_deadline(self.deadline)?;
+        Ok(true)
+    }
+    fn resolve(&mut self, _env: Env, value: Self::Output) -> Result<Self::JsValue> {
+        Ok(value)
+    }
+}
+
+#[napi]
+pub fn macos_managed_devices_absent(devices: Vec<String>) -> AsyncTask<CheckManagedDeviceAbsence> {
+    AsyncTask::new(CheckManagedDeviceAbsence {
+        devices,
+        deadline: Instant::now() + MAX_WORK_TIME,
+    })
+}
+
 impl Service {
     fn named(bsd: &CStr) -> Result<Self> {
-        // The matching dictionary is consumed by IOServiceGetMatchingService.
-        let matching = unsafe { IOBSDNameMatching(0, 0, bsd.as_ptr()) };
-        if matching.is_null() {
-            return Err(refused());
-        }
-        let object = unsafe { IOServiceGetMatchingService(0, matching) };
-        if object == 0 {
-            return Err(refused());
-        }
-        Ok(Self(object))
+        Self::find_named(bsd)?.ok_or_else(refused)
+    }
+
+    fn find_named(bsd: &CStr) -> Result<Option<Self>> {
+        unique_service(unsafe { IOBSDNameMatching(0, 0, bsd.as_ptr()) })
     }
 
     fn parent(&self) -> Result<Self> {
@@ -478,17 +558,53 @@ impl Teardown {
             .strip_prefix(b"/dev/")
             .ok_or_else(refused)?;
         let leaf = CString::new(leaf).map_err(|_| refused())?;
-        let mut service = Service::named(&leaf)?;
+        let service = Service::named(&leaf)?;
         if !service.is(c"AppleAPFSVolume") {
             return Err(refused());
         }
-        for _ in 0..8 {
-            service = service.parent()?;
+        self.verify_device_lineage(service)
+    }
+
+    fn verify_device_lineage(&self, mut service: Service) -> Result<()> {
+        for _ in 0..=8 {
             if service.id()? == self.media[0] {
                 return Ok(());
             }
+            service = service.parent()?;
         }
         Err(refused())
+    }
+
+    fn verify_named_devices(&self, devices: &[String], deadline: Instant) -> Result<()> {
+        if !matches!(self.phase, Phase::Mounted) || devices.is_empty() || devices.len() > 32 {
+            return Err(refused());
+        }
+        self.verify_image(deadline)?;
+        self.verify_mount()?;
+        for path in devices {
+            check_deadline(deadline)?;
+            let route = DeviceRoute::new(path)?;
+            match (route.stat()?, Service::find_named(&route.name)?) {
+                (None, None) if route.stat()?.is_none() => (),
+                (Some(stat), Some(service)) => {
+                    if stat.st_mode & libc::S_IFMT != libc::S_IFBLK
+                        || stat.st_rdev != service.device()?
+                    {
+                        return Err(refused());
+                    }
+                    self.verify_device_lineage(service)?;
+                    let current = route.stat()?.ok_or_else(refused)?;
+                    if Binding::new(&stat) != Binding::new(&current)
+                        || stat.st_rdev != current.st_rdev
+                    {
+                        return Err(refused());
+                    }
+                }
+                _ => return Err(refused()),
+            }
+        }
+        self.verify_mount()?;
+        self.verify_image(deadline)
     }
 
     fn unmount(&mut self, deadline: Instant) -> Result<&'static str> {
@@ -626,6 +742,38 @@ pub fn step_macos_managed_teardown(
     AsyncTask::new(TeardownStep {
         held: Arc::clone(&handle.0),
         eject,
+        deadline: Instant::now() + MAX_WORK_TIME,
+    })
+}
+
+pub struct CheckTeardownDeviceBindings {
+    held: Arc<Mutex<Option<Teardown>>>,
+    devices: Vec<String>,
+    deadline: Instant,
+}
+
+impl Task for CheckTeardownDeviceBindings {
+    type Output = bool;
+    type JsValue = bool;
+    fn compute(&mut self) -> Result<Self::Output> {
+        let ownership = self.held.try_lock().map_err(|_| refused())?;
+        let session = ownership.as_ref().ok_or_else(refused)?;
+        session.verify_named_devices(&self.devices, self.deadline)?;
+        Ok(true)
+    }
+    fn resolve(&mut self, _env: Env, value: Self::Output) -> Result<Self::JsValue> {
+        Ok(value)
+    }
+}
+
+#[napi]
+pub fn check_macos_teardown_device_bindings(
+    handle: External<TeardownHandle>,
+    devices: Vec<String>,
+) -> AsyncTask<CheckTeardownDeviceBindings> {
+    AsyncTask::new(CheckTeardownDeviceBindings {
+        held: Arc::clone(&handle.0),
+        devices,
         deadline: Instant::now() + MAX_WORK_TIME,
     })
 }
