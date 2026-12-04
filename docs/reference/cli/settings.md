@@ -19,7 +19,8 @@ opens that section directly, for example `/settings limits`.
 Use the arrows and `Enter` to open a section. Highlight a row to read
 what it changes, where it applies and when a saved value takes effect.
 Press `/` to search by setting name or description. A search result
-opens its section on the matching row. Press `f` for the full operator
+opens its section on the matching row. Select an unavailable setting to
+read why it is unavailable. Press `f` for the full operator
 config path. On a setting row, `Enter` changes a switch or opens a value
 editor. An integer editor shows the allowed range. Type a
 value, use the arrows to adjust it, or press `Esc` to discard the draft.
@@ -58,9 +59,10 @@ to review the current acceptance or withdraw it.
 **Reviewer** controls a second model request for certain actions in Auto.
 Off skips the review. Shadow records what the reviewer would decide. On
 can approve an eligible action and falls back to your approval when the
-reviewer cannot approve it. Each review sends recent messages and the
-command to the session’s provider. **Reviewer model** chooses the model
-for that request. **Reviewer time limit** sets how long it can take in milliseconds.
+reviewer cannot approve it. Each review sends your eligible recent typed
+messages and the command as shown to the session’s model provider.
+**Reviewer model** chooses the model for that request. **Reviewer time limit**
+sets how long it can take in milliseconds.
 **Reviewer calls per chat** limits the number of extra requests. New chats
 and model reseats check the saved model against the provider again.
 [Reviewer configuration](../contracts/config-spec.md#reviewer)

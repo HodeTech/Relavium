@@ -146,7 +146,8 @@ describe('operator Settings', () => {
     expect(content.kind).toBe('list');
     if (content.kind !== 'list') throw new Error('Expected settings rows.');
     expect(content.rows.find(({ label }) => label === 'Confinement for Node tests')).toMatchObject({
-      enabled: false,
+      detail: 'Unavailable',
+      enterVerb: 'view reason',
     });
     expect(existsSync(globalConfigPath(home))).toBe(false);
 
@@ -175,7 +176,7 @@ describe('operator Settings', () => {
       const content = available.step().state.content;
       if (content.kind !== 'list') throw new Error('Expected settings rows.');
       const row = content.rows.find(({ label }) => label === 'Confinement for Node tests');
-      expect(row?.enabled).not.toBe(false);
+      expect(row).toMatchObject({ id: 'preferences.node_test_confinement', enterVerb: 'toggle' });
       expect(row?.effectDetails).toContain(
         'In Auto use node --test --experimental-test-isolation=none.',
       );
@@ -759,6 +760,34 @@ describe('operator Settings', () => {
     test.key('', ENTER);
     expect(test.step().spec.name).toBe('Auto & safeguards');
     expect(test.rows().highlighted).toBe('reviewer.model');
+    expect(existsSync(globalConfigPath(home))).toBe(false);
+  });
+
+  it('explains unavailable settings from their section and search without editing', () => {
+    const test = rig('safeguards');
+    const unavailable = 'unavailable:preferences.node_test_confinement';
+    for (let index = 0; index < 20 && test.rows().highlighted !== unavailable; index += 1)
+      test.key('', DOWN);
+    expect(test.rows().highlighted).toBe(unavailable);
+    test.key('', ENTER);
+    expect(test.step().spec.name).toBe('Why unavailable');
+    expect(test.lines().join(' ')).toContain('Requires a qualified macOS profile. See /doctor.');
+    expect(test.lines().join(' ')).toContain('Applies to new or reopened chats.');
+    test.answer();
+    test.key('', ESC);
+    expect(test.step().spec.name).toBe('Auto & safeguards');
+
+    test.key('/');
+    expect(test.step().spec.name).toBe('Search');
+    test.settle();
+    test.host.paste('confinement for node tests');
+    expect(test.rows().highlighted).toBe(unavailable);
+    test.key('', ENTER);
+    expect(test.step().spec.name).toBe('Why unavailable');
+    expect(test.lines().join(' ')).toContain('Requires a qualified macOS profile. See /doctor.');
+    test.key('', ESC);
+    expect(test.step().spec.name).toBe('Search');
+    expect(test.rows().highlighted).toBe(unavailable);
     expect(existsSync(globalConfigPath(home))).toBe(false);
   });
 

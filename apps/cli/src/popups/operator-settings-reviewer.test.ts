@@ -158,11 +158,14 @@ describe('the reviewer in operator Settings', () => {
 
 describe('what saving the reviewer’s mode says', () => {
   it('on and shadow say what is sent; off says nothing', () => {
-    expect(settingEffect('reviewer.mode', 'off', 'on')).toContain(
-      'through your session’s provider',
-    );
-    expect(settingEffect('reviewer.mode', 'off', 'on')).toContain('can be wrong');
-    expect(settingEffect('reviewer.mode', 'off', 'shadow')).toContain('only records');
+    const on = settingEffect('reviewer.mode', 'off', 'on');
+    const shadow = settingEffect('reviewer.mode', 'off', 'shadow');
+    for (const effect of [on, shadow]) {
+      expect(effect).toContain('your eligible recent typed messages and the command as shown');
+      expect(effect).toContain('the session’s model provider');
+    }
+    expect(on).toContain('can be wrong');
+    expect(shadow).toContain('leaves approval to you');
     expect(settingEffect('reviewer.mode', 'on', 'off')).toBeUndefined();
     expect(settingEffect('reviewer.mode', 'on', 'on')).toBeUndefined();
   });

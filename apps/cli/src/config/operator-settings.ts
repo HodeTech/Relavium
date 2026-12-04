@@ -486,9 +486,9 @@ export function settingEffect(
         : 'New file changes will lose Relavium Undo coverage.';
     case 'reviewer.mode':
       return after === 'on'
-        ? 'In auto, a second model can approve a push, a deletion outside the project or a discard without asking you. It reads your last messages and the command through your session’s provider, and it can be wrong.'
+        ? 'In Auto, a second model can approve a push, a deletion outside the project or a discard without asking you. It can be wrong. A review sends your eligible recent typed messages and the command as shown to the session’s model provider.'
         : after === 'shadow'
-          ? 'In auto, a second model reads the same stops through your session’s provider and only records what it would do. Your last messages and the command are sent to it.'
+          ? 'In Auto, the Reviewer records what it would decide and leaves approval to you. A review sends your eligible recent typed messages and the command as shown to the session’s model provider.'
           : undefined;
     case 'undo.retention_days':
       return typeof before === 'number' && typeof after === 'number' && after < before

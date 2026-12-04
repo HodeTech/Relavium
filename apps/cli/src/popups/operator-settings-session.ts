@@ -155,6 +155,21 @@ function report(lines: readonly string[]): Extract<PopupContent, { kind: 'report
   return { kind: 'report', lines: lines.flatMap((line) => wrapRows(line, SETTINGS_REPORT_WIDTH)) };
 }
 
+const UNAVAILABLE_SETTING_PREFIX = 'unavailable:';
+
+function explainUnavailableSetting(row: PopupListRow): PopupListRow {
+  if (row.enabled !== false || row.section === true) return row;
+  return {
+    ...row,
+    id: `${UNAVAILABLE_SETTING_PREFIX}${row.id}`,
+    enabled: true,
+    detail: 'Unavailable',
+    enterVerb: 'view reason',
+    deliberateEnter: undefined,
+    controls: undefined,
+  };
+}
+
 function saveError(cause: unknown): string {
   if (cause instanceof ConfigRecoveryError) return cause.message;
   if (cause instanceof ConfigRevisionChangedError)
@@ -383,7 +398,7 @@ export function openOperatorSettings(
       resolved,
       special,
       row.table === 'reviewer' && row.name === 'mode'
-        ? 'A review sends recent messages and the command to the session’s model provider.'
+        ? 'A review sends your eligible recent typed messages and the command as shown to the session’s model provider.'
         : undefined,
       row.name === 'node_test_confinement' ? nodeTestConfinementHint() : undefined,
       row.kind === 'count'
@@ -489,7 +504,9 @@ export function openOperatorSettings(
               }
             : {}),
         effect:
-          'Give eligible Auto tests access to a private copy of this checkout. The grant applies to this project across chats.',
+          project.kind === 'granted'
+            ? 'Review withdrawing access across chats. Eligible Auto tests will lose access to a private copy of this checkout.'
+            : 'Give eligible Auto tests access to a private copy of this checkout. The grant applies to this project across chats.',
         enterVerb: project.kind === 'granted' ? 'review withdrawal' : 'review access',
       });
       if (project.kind !== 'unavailable') {
@@ -597,7 +614,7 @@ export function openOperatorSettings(
                   label: 'Archive local history',
                   detail: 'This project',
                   effect:
-                    'Move completed conversations and runs out of History and Resume. The archive stays on disk and can be restored.',
+                    'Move finished chats and runs, including failed or canceled runs, out of History and Resume. You can restore them later.',
                   enterVerb: 'review',
                 },
                 {
@@ -609,7 +626,7 @@ export function openOperatorSettings(
                   enterVerb: 'open',
                 },
               ]),
-        ],
+        ].map(explainUnavailableSetting),
       };
     return {
       kind: 'list',
@@ -618,7 +635,7 @@ export function openOperatorSettings(
         section === 'models'
           ? modelRows()
           : section === 'safeguards'
-            ? safeguardRows()
+            ? safeguardRows().map(explainUnavailableSetting)
             : OPERATOR_SETTINGS.filter((row) => row.section === section).map((row) => rowView(row)),
       initialRow,
     };
@@ -652,11 +669,13 @@ export function openOperatorSettings(
       if (content.kind !== 'list') continue;
       for (const row of content.rows) {
         if (row.section === true) continue;
+        const unavailable = row.id.startsWith(UNAVAILABLE_SETTING_PREFIX);
         rows.push({
           ...row,
           label: `${label} / ${row.label}`,
           match: [row.match, row.effect].filter((part) => part !== undefined).join(' '),
-          enterVerb: 'go to setting',
+          enterVerb: unavailable ? 'view reason' : 'go to setting',
+          deliberateEnter: undefined,
           controls: [],
         });
         searchSections.set(row.id, id);
@@ -1147,7 +1166,27 @@ export function openOperatorSettings(
     {
       enter: (context, selected, entry) => {
         const step = context.stepIndex();
-        if (step === projectEntry && entry !== undefined) {
+        if (selected?.id.startsWith(UNAVAILABLE_SETTING_PREFIX) === true) {
+          context.openChild({
+            id: 'operator-setting-details',
+            title: '/settings',
+            origin,
+            steps: [
+              {
+                name: 'Why unavailable',
+                content: {
+                  ...report([
+                    selected.label,
+                    selected.reason ?? 'This setting is unavailable.',
+                    ...(selected.effect === undefined ? [] : ['', selected.effect]),
+                    ...(selected.effectDetails ?? []),
+                  ]),
+                  page: true,
+                },
+              },
+            ],
+          });
+        } else if (step === projectEntry && entry !== undefined) {
           const seen = projectConfinement?.status();
           const runtime = entry.trim();
           if (projectConfinement === undefined || seen === undefined || seen.kind === 'unavailable')
