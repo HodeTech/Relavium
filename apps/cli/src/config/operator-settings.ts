@@ -271,8 +271,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     table: 'preferences',
     name: 'node_test_confinement',
     label: 'Confinement for Node tests',
-    detail:
-      'Use OS confinement for explicit in-process Node tests on a verified managed macOS checkout.',
+    detail: 'Use OS confinement for explicit in-process Node tests on a supported macOS profile.',
     kind: 'toggle',
     default: false,
     timing: 'chat',
@@ -431,7 +430,7 @@ export function settingEffect(
         : undefined;
     case 'preferences.node_test_confinement':
       return after === true
-        ? 'Supported test files share one Node process. The OS blocks subprocesses and network access. The next managed chat uses this setting.'
+        ? 'Supported test files share one Node process. The OS blocks subprocesses and network access. This setting applies to new eligible chats.'
         : undefined;
     case 'undo.enabled':
       return after === true
