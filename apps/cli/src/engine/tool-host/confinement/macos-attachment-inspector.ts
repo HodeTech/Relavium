@@ -126,6 +126,7 @@ export async function materializeMacosManagedCheckout(
   attachment: OwnedMacosAttachment,
   origin: { readonly source: string; readonly revision: string },
   verifyMounted: () => Promise<void>,
+  declareCheckout: () => Promise<void>,
   signal: AbortSignal,
 ): Promise<string> {
   const { mountPath } = attachment;
@@ -181,6 +182,8 @@ export async function materializeMacosManagedCheckout(
       throw refused();
     await verifyOrigin();
     await verifyMounted();
+    signal.throwIfAborted();
+    await declareCheckout();
     signal.throwIfAborted();
     await mkdir(checkout, { mode: 0o700 });
     const working = await hold(checkout);

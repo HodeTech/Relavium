@@ -3446,6 +3446,11 @@ disposable reattach changed the mount device number while preserving the
 APFS volume UUID, checkout inode and birth timestamp. The saved checkout
 identity uses those persistent fields and verifies the current device when
 it is mounted. The corrected mounted suite passed three tests.
+The separate security check required a durable start mark before Git can
+write the checkout and an orderly detached receipt before enrollment. An
+interrupted checkout that already created its directory remains a recovery
+case. The fixture refuses enrollment and a second mount attempt for that
+receipt.
 
 The [required run on `97afde77`](https://github.com/HodeTech/Relavium/actions/runs/47269176935)
 passed all four installed CLI legs. Its Ubuntu workspace suite reported one

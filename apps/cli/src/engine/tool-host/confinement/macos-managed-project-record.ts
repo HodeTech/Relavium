@@ -89,6 +89,7 @@ const attachmentMedia = z
 const attachmentFacts = attachmentMedia.extend({
   mountIdentity: identity,
   volumeUuid: z.string().uuid().optional(),
+  checkoutStarted: z.literal(true).optional(),
   checkoutIdentity: checkoutIdentity.optional(),
 });
 export const MAX_RETIRED_MACOS_IMAGES = 4;
@@ -191,7 +192,10 @@ function validAttachmentTransition(
   if (previous.operation !== next.operation || previous.boot !== next.boot) return false;
   if (previous.phase === 'attaching')
     return (
-      (next.phase === 'mounted' && retainsKnownMedia(previous, next)) ||
+      (next.phase === 'mounted' &&
+        next.facts.checkoutStarted === undefined &&
+        next.facts.checkoutIdentity === undefined &&
+        retainsKnownMedia(previous, next)) ||
       (next.phase === 'not-started' && preservesAttachmentIntent(previous, next))
     );
   if (!('facts' in previous) || !('facts' in next)) return false;
@@ -204,12 +208,21 @@ function validAttachmentTransition(
     JSON.stringify(previous.retired) !== JSON.stringify(next.retired)
   )
     return false;
+  if (previous.facts.checkoutStarted !== next.facts.checkoutStarted)
+    return (
+      previous.phase === 'mounted' &&
+      next.phase === 'mounted' &&
+      previous.facts.checkoutStarted === undefined &&
+      next.facts.checkoutStarted === true &&
+      next.facts.checkoutIdentity === undefined
+    );
   if (previous.facts.checkoutIdentity !== next.facts.checkoutIdentity)
     return (
       previous.phase === 'mounted' &&
       next.phase === 'mounted' &&
       previous.facts.checkoutIdentity === undefined &&
-      next.facts.checkoutIdentity !== undefined
+      next.facts.checkoutIdentity !== undefined &&
+      next.facts.checkoutStarted === true
     );
   if (previous.phase === 'mounted') return next.phase === 'unmounting' || next.phase === 'detached';
   if (previous.phase === 'unmounting')
@@ -516,6 +529,7 @@ export async function withMacosManagedProjectOutcome<T>(
           receipt.imageIdentity !== pending.imageIdentity ||
           receipt.mountBefore !== pending.mount.directoryIdentity ||
           receipt.facts.volumeUuid === undefined ||
+          receipt.facts.checkoutStarted !== true ||
           receipt.facts.checkoutIdentity === undefined
         )
           throw refused();
@@ -541,7 +555,15 @@ export async function withMacosManagedProjectOutcome<T>(
             throw new MacosAttachmentReceiptUnconfirmed();
           const value = parsed.data;
           const before = await readBytes(ATTACHMENT_NAME);
-          if (!validAttachmentTransition(decodeAttachment(before), value.receipt))
+          const previous = decodeAttachment(before);
+          if (
+            !validAttachmentTransition(previous, value.receipt) ||
+            (value.receipt.phase === 'detached' &&
+              previous !== undefined &&
+              'facts' in previous &&
+              previous.facts.checkoutStarted === true &&
+              previous.phase !== 'ejecting')
+          )
             throw new MacosAttachmentReceiptUnconfirmed();
           await write(
             ATTACHMENT_NAME,

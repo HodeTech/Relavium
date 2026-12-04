@@ -157,6 +157,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
     let registeredIdentity: string | undefined;
     const provisionedMount = join(root, 'provisioned-volume');
     let provisionedIdentity: string | undefined;
+    const interruptedMount = join(root, 'interrupted-volume');
+    let interruptedIdentity: string | undefined;
     const home = join(root, 'operator');
     const seed = join(root, 'seed');
     const checkout = join(mountpoint, 'checkout');
@@ -264,17 +266,23 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         throw new Error('An unverified attachment occupies the fixture mountpoint.');
     };
     const createImage = async (path: string) => {
-      hdiutil(
-        'create',
-        '-size',
-        '128m',
-        '-fs',
-        'APFS',
-        '-type',
-        'SPARSE',
-        '-volname',
-        'RelaviumFixture',
-        path,
+      run(
+        '/usr/bin/hdiutil',
+        [
+          'create',
+          '-size',
+          '128m',
+          '-fs',
+          'APFS',
+          '-type',
+          'SPARSE',
+          '-volname',
+          'RelaviumFixture',
+          path,
+        ],
+        root,
+        undefined,
+        25_000,
       );
       await chmod(path, 0o600);
       ownedImages.set(path, identity(await lstat(path, { bigint: true })));
@@ -423,6 +431,10 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       const created = performance.now();
       await createImage(image);
       const imageCreationMs = performance.now() - created;
+      await createImage(secondImage);
+      await withMacosManagedProjectRecord(home, 'first', true, (record) =>
+        createImage(join(record.directory, MANAGED_MACOS_IMAGE)),
+      );
       const imageHandle = await open(
         image,
         constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -1154,7 +1166,6 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         await detach();
         if (addon.supportsMacosManagedTeardown?.() !== true)
           throw new Error('The managed volume evidence requires retained teardown support.');
-        await createImage(secondImage);
         const replacementMount = await attach(secondImage);
         expect(replacementMount.facts.VolumeUUID).not.toBe(attached.facts.VolumeUUID);
         await mkdir(checkout, { mode: 0o755 });
@@ -1183,6 +1194,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         }
         await expect(assertIdentity()).rejects.toThrow('The project volume identity changed.');
         await expect(bindMount(image)).rejects.toThrow('The mounted device does not belong');
+        await rmdir(checkout);
+        await rmdir(view);
         await detach();
         const name = 'fixture';
         await mkdir(managedParent, { mode: 0o700 });
@@ -1539,11 +1552,12 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         await writeFile(sourceText, localEdit);
         await withMacosManagedProjectRecord(home, 'first', true, async (record) => {
           const backing = join(record.directory, MANAGED_MACOS_IMAGE);
-          await createImage(backing);
+          await checkBacking(backing);
+          const backingIdentity = identity(await lstat(backing, { bigint: true }));
           const source = {
             source: seed,
             revision: git(seed, 'rev-parse', 'HEAD'),
-            imageIdentity: identity(await lstat(backing, { bigint: true })),
+            imageIdentity: backingIdentity,
             mount: {
               path: provisionedMount,
               parentIdentity: identity(await lstat(root, { bigint: true })),
@@ -1557,19 +1571,24 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           await expect(record.finishProvisioning()).rejects.toBeInstanceOf(HostDeniedError);
           const cancel = new AbortController();
           const stopped = new Error('The fixture cancelled after acquiring native mount custody.');
-          await expect(
-            attachProvisioningMacosProject(
-              {
-                ...record,
-                async saveAttachment(receipt, verifyEffect) {
-                  await record.saveAttachment(receipt, verifyEffect);
-                  if (receipt.phase === 'mounted') cancel.abort(stopped);
-                },
+          await attachProvisioningMacosProject(
+            {
+              ...record,
+              async saveAttachment(receipt, verifyEffect) {
+                await record.saveAttachment(receipt, verifyEffect);
+                if (receipt.phase === 'mounted') cancel.abort(stopped);
               },
-              inspectionProcesses,
-              AbortSignal.any([cancel.signal, signal]),
-            ),
-          ).rejects.toBe(stopped);
+            },
+            inspectionProcesses,
+            AbortSignal.any([cancel.signal, signal]),
+          ).then(
+            () => {
+              throw new Error('The stopped fixture unexpectedly returned a mounted project.');
+            },
+            (error: unknown) => {
+              if (error !== stopped) throw error;
+            },
+          );
           expect((await record.readAttachment())?.phase).toBe('detached');
           await expect(record.finishProvisioning()).rejects.toBeInstanceOf(HostDeniedError);
           const first = await attachProvisioningMacosProject(record, inspectionProcesses, signal);
@@ -1609,6 +1628,68 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           ownedImages.delete(backing);
         });
 
+        await mkdir(interruptedMount, { mode: 0o700 });
+        const interruptedDirectory = await lstat(interruptedMount, { bigint: true });
+        interruptedIdentity = identity(interruptedDirectory);
+        await withMacosManagedProjectRecord(home, 'interrupted', true, async (record) => {
+          const backing = join(record.directory, MANAGED_MACOS_IMAGE);
+          await checkBacking(secondImage);
+          await rename(secondImage, backing);
+          ownedImages.delete(secondImage);
+          const backingIdentity = identity(await lstat(backing, { bigint: true }));
+          ownedImages.set(backing, backingIdentity);
+          await record.beginProvisioning({
+            source: seed,
+            revision: git(seed, 'rev-parse', 'HEAD'),
+            imageIdentity: backingIdentity,
+            mount: {
+              path: interruptedMount,
+              parentIdentity: identity(await lstat(root, { bigint: true })),
+              directoryIdentity: identity(interruptedDirectory),
+            },
+          });
+          const cancellation = new AbortController();
+          const stopped = new Error('The fixture stopped after creating the checkout directory.');
+          let declared = false;
+          let partialDirectoryObserved = false;
+          await expect(
+            attachProvisioningMacosProject(
+              {
+                ...record,
+                async saveAttachment(receipt, verifyEffect) {
+                  await record.saveAttachment(receipt, verifyEffect);
+                  if (receipt.phase === 'mounted' && receipt.facts.checkoutStarted === true)
+                    declared = true;
+                },
+              },
+              {
+                ...inspectionProcesses,
+                async reserve(kind) {
+                  const reserved = await inspectionProcesses.reserve(kind);
+                  if (declared && !cancellation.signal.aborted) {
+                    partialDirectoryObserved = (
+                      await lstat(join(interruptedMount, 'checkout'))
+                    ).isDirectory();
+                    cancellation.abort(stopped);
+                  }
+                  return reserved;
+                },
+              },
+              AbortSignal.any([signal, cancellation.signal]),
+            ),
+          ).rejects.toBe(stopped);
+          expect(partialDirectoryObserved).toBe(true);
+          expect(await record.readAttachment()).toMatchObject({
+            phase: 'detached',
+            facts: { checkoutStarted: true },
+          });
+          await expect(record.finishProvisioning()).rejects.toBeInstanceOf(HostDeniedError);
+          await expect(
+            attachProvisioningMacosProject(record, inspectionProcesses, signal),
+          ).rejects.toThrow('needs verified recovery');
+          ownedImages.delete(backing);
+        });
+
         console.log(
           JSON.stringify({
             architecture: process.arch,
@@ -1631,6 +1712,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             originalImageReopened: reopening === true,
             retainedTeardownPassed: reopening === true,
             firstEnrollmentLearnedVolumeIdentity: true,
+            partialEnrollmentQuarantined: true,
             concurrentEditPreserved: true,
           }),
         );
@@ -1660,6 +1742,11 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         if (identity(await lstat(provisionedMount, { bigint: true })) !== provisionedIdentity)
           throw new Error('The provisioning fixture mountpoint was not restored.');
         await rmdir(provisionedMount);
+      }
+      if (interruptedIdentity !== undefined) {
+        if (identity(await lstat(interruptedMount, { bigint: true })) !== interruptedIdentity)
+          throw new Error('The interrupted fixture mountpoint was not restored.');
+        await rmdir(interruptedMount);
       }
       await rmdir(mountpoint);
       await rm(root, { recursive: true, force: true });

@@ -504,10 +504,14 @@ async function attachManagedImage(
     const previous = await record.readAttachment();
     if (
       saved.volumeUuid === undefined &&
-      previous?.phase === 'detached' &&
-      previous.facts.checkoutIdentity !== undefined
-    )
-      throw new HostDeniedError('the verified macOS checkout is ready to finish enrollment');
+      previous !== undefined &&
+      'facts' in previous &&
+      previous.facts.checkoutStarted === true
+    ) {
+      if (previous.phase === 'detached' && previous.facts.checkoutIdentity !== undefined)
+        throw new HostDeniedError('the verified macOS checkout is ready to finish enrollment');
+      throw new HostDeniedError('the incomplete macOS checkout needs verified recovery');
+    }
     pendingReceipt =
       previous !== undefined && previous.phase !== 'detached' && previous.phase !== 'not-started';
     if (
@@ -569,9 +573,6 @@ async function attachManagedImage(
       throw new MacosAttachmentReceiptUnconfirmed();
     if (prior !== undefined && prior.phase !== 'detached') {
       await record.saveAttachment({ ...prior, phase: 'detached' }, verifyEmptyMount);
-      pendingReceipt = false;
-      if (saved.volumeUuid === undefined && prior.facts.checkoutIdentity !== undefined)
-        throw new HostDeniedError('the verified macOS checkout is ready to finish enrollment');
     }
     pendingReceipt = false;
     await record.verify();
@@ -613,7 +614,7 @@ async function attachManagedImage(
     );
     const entity = mounted[0];
     if (mounted.length !== 1 || entity?.['mount-point'] !== mountPath) throw refused();
-    const settleSignal = AbortSignal.timeout(3_000);
+    const settleSignal = AbortSignal.timeout(8_000);
     const mountNow = await lstat(mountPath, { bigint: true });
     const boundLocation = {
       imagePath,
@@ -699,6 +700,7 @@ async function attachManagedImage(
       media: nativeTeardown.media,
       volumeUuid: location.volumeUuid,
     };
+    let checkoutStarted: true | undefined;
     let checkoutIdentity: string | undefined;
     const save = (
       phase: Extract<MacosAttachmentReceipt, { facts: unknown }>['phase'],
@@ -707,7 +709,11 @@ async function attachManagedImage(
       record.saveAttachment(
         {
           ...receipt,
-          facts: { ...facts, ...(checkoutIdentity === undefined ? {} : { checkoutIdentity }) },
+          facts: {
+            ...facts,
+            ...(checkoutStarted === undefined ? {} : { checkoutStarted }),
+            ...(checkoutIdentity === undefined ? {} : { checkoutIdentity }),
+          },
           phase,
           ...(retired.length === 0 ? {} : { retired }),
         },
@@ -856,6 +862,13 @@ async function attachManagedImage(
           attachment,
           saved,
           verifyMountedAttachment,
+          async () => {
+            checkoutStarted = true;
+            await save('mounted', async () => {
+              work.throwIfAborted();
+              await verifyMountedAttachment();
+            });
+          },
           work,
         );
         checkoutIdentity = materialized;
@@ -868,7 +881,7 @@ async function attachManagedImage(
         await verifyCheckout(saved.checkoutIdentity);
       }
     } catch (error) {
-      if (checkoutIdentity !== undefined) {
+      if (checkoutStarted !== undefined) {
         const savedMount = await record.readAttachment();
         if (
           savedMount?.phase !== 'mounted' ||
@@ -878,6 +891,7 @@ async function attachManagedImage(
             savedMount.facts.checkoutIdentity !== checkoutIdentity)
         )
           throw error;
+        checkoutStarted = savedMount.facts.checkoutStarted;
         checkoutIdentity = savedMount.facts.checkoutIdentity;
       }
       await close();

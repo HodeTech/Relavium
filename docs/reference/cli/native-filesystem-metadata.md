@@ -1620,6 +1620,10 @@ with the verified checkout directory identity.
 The fixed Git checkout runs with only local transport and a private configuration,
 and verifies the detached revision. Later opens require the saved volume UUID
 and checkout identity. The first-enrollment fixture covers this sequence.
+Before the first checkout write the fixture durably records that work may
+have started. An interrupted checkout with that mark requires verified
+recovery. Enrollment requires the completion identity and a detached receipt
+from the orderly teardown path.
 The project keeps up to four previous attachment identities to check entries
 that outlive their devices in the utility inventory. A matching entry still
 requires fresh evidence of device and helper absence before a new attachment.
