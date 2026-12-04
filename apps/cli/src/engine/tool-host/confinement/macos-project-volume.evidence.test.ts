@@ -40,10 +40,7 @@ import {
   type MacosManagedAdmission,
   type MacosManagedAdmissionRequest,
 } from '../fs-native-metadata.js';
-import {
-  createMacosAttachmentInspector,
-  materializeMacosManagedCheckout,
-} from './macos-attachment-inspector.js';
+import { createMacosAttachmentInspector } from './macos-attachment-inspector.js';
 import {
   attachEnrolledMacosProject,
   attachProvisioningMacosProject,
@@ -1557,35 +1554,50 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           await expect(
             attachEnrolledMacosProject(record, inspectionProcesses, signal),
           ).rejects.toBeInstanceOf(HostDeniedError);
+          await expect(record.finishProvisioning()).rejects.toBeInstanceOf(HostDeniedError);
+          const cancel = new AbortController();
+          const stopped = new Error('The fixture cancelled after acquiring native mount custody.');
+          await expect(
+            attachProvisioningMacosProject(
+              {
+                ...record,
+                async saveAttachment(receipt, verifyEffect) {
+                  await record.saveAttachment(receipt, verifyEffect);
+                  if (receipt.phase === 'mounted') cancel.abort(stopped);
+                },
+              },
+              inspectionProcesses,
+              AbortSignal.any([cancel.signal, signal]),
+            ),
+          ).rejects.toBe(stopped);
+          expect((await record.readAttachment())?.phase).toBe('detached');
+          await expect(record.finishProvisioning()).rejects.toBeInstanceOf(HostDeniedError);
           const first = await attachProvisioningMacosProject(record, inspectionProcesses, signal);
           let uuid: string;
           try {
             uuid = await first.withAttachment(async (attachment) => {
-              const checkout = await materializeMacosManagedCheckout(
-                inspectionProcesses,
-                attachment,
-                source,
-                signal,
-              );
+              const checkout = join(attachment.mountPath, 'checkout');
               expect(git(checkout, 'rev-parse', 'HEAD')).toBe(source.revision);
               expect(await readFile(join(checkout, 'input.txt'), 'utf8')).toBe(fixtureInput);
               return attachment.volumeUuid;
             });
-            await expect(record.enroll({ ...source, volumeUuid: uuid })).rejects.toBeInstanceOf(
-              HostDeniedError,
-            );
+            await expect(record.finishProvisioning()).rejects.toBeInstanceOf(HostDeniedError);
           } finally {
             await first.close();
           }
           await expect(
             record.enroll({ ...source, volumeUuid: randomUUID() }),
           ).rejects.toBeInstanceOf(HostDeniedError);
-          await record.enroll({ ...source, volumeUuid: uuid });
+          expect(await record.finishProvisioning()).toMatchObject({
+            volumeUuid: uuid,
+            revision: source.revision,
+          });
           const reopened = await attachEnrolledMacosProject(record, inspectionProcesses, signal);
           try {
-            await reopened.withAttachment(async ({ mountPath, volumeUuid }) => {
+            await reopened.withAttachment(({ mountPath, volumeUuid }) => {
               expect(volumeUuid).toBe(uuid);
               expect(git(join(mountPath, 'checkout'), 'rev-parse', 'HEAD')).toBe(source.revision);
+              return Promise.resolve();
             });
           } finally {
             await reopened.close();

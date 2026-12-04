@@ -20,6 +20,7 @@ import {
 import {
   attachMacosManagedImage,
   createMacosAttachmentInspector,
+  materializeMacosManagedCheckout,
 } from './macos-attachment-inspector.js';
 import {
   MAX_RETIRED_MACOS_IMAGES,
@@ -105,6 +106,10 @@ export interface OwnedMacosAttachment extends MacosAttachmentLocation {
   readonly backingOwner: string;
   readonly [enrolledMountRoute]?: () => Promise<boolean>;
 }
+
+type MacosAttachmentCandidate = Omit<MacosAttachmentLocation, 'volumeUuid'> & {
+  readonly volumeUuid?: string | undefined;
+};
 
 /** Decoded output of the host's bounded hdiutil and diskutil observations. */
 export interface MacosAttachmentInspector {
@@ -227,7 +232,7 @@ function claimsMedia(row: ImageInventory[number], receipt: MacosAttachmentMedia)
 
 async function currentInventory(
   images: ImageInventory,
-  origin: MacosAttachmentLocation,
+  origin: MacosAttachmentCandidate,
   mounted = true,
 ): Promise<{ images: ImageInventory; retiredMedia: string[] }> {
   const retired = origin[retiredInventoryEntries];
@@ -250,7 +255,7 @@ async function currentInventory(
 }
 
 async function observe(
-  origin: MacosAttachmentLocation,
+  origin: MacosAttachmentCandidate,
   inspector: MacosAttachmentInspector,
   signal: AbortSignal,
 ) {
@@ -286,7 +291,8 @@ async function observe(
     entity['dev-entry'] !== device ||
     device !== origin.mountedDevice ||
     volume.MountPoint !== origin.mountPath ||
-    volume.VolumeUUID.toLowerCase() !== origin.volumeUuid.toLowerCase() ||
+    (origin.volumeUuid !== undefined &&
+      volume.VolumeUUID.toLowerCase() !== origin.volumeUuid.toLowerCase()) ||
     macosAttachmentIdentity(image) !== origin.imageIdentity ||
     macosAttachmentIdentity(mount) !== origin.mountIdentity ||
     !image.isFile() ||
@@ -307,11 +313,11 @@ async function observe(
     ).length !== 1
   )
     throw new MacosMountObservationUnconfirmed('physical store');
-  return { pid: matched['hdid-pid'], disk, retiredMedia };
+  return { pid: matched['hdid-pid'], disk, retiredMedia, volumeUuid: volume.VolumeUUID };
 }
 
 async function observeFreshAttachment(
-  origin: MacosAttachmentLocation,
+  origin: MacosAttachmentCandidate,
   inspector: MacosAttachmentInspector,
   disk: string,
   signal: AbortSignal,
@@ -408,6 +414,9 @@ async function attachManagedImage(
     readonly mount: MacosManagedMountRouteRequest;
     readonly imageIdentity: string;
     readonly volumeUuid?: string;
+    readonly checkoutIdentity?: string | undefined;
+    readonly source: string;
+    readonly revision: string;
   },
 ): Promise<MountedMacosManagedProject> {
   const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(8_000)]);
@@ -595,6 +604,7 @@ async function attachManagedImage(
     );
     const entity = mounted[0];
     if (mounted.length !== 1 || entity?.['mount-point'] !== mountPath) throw refused();
+    const settleSignal = AbortSignal.timeout(3_000);
     const mountNow = await lstat(mountPath, { bigint: true });
     const boundLocation = {
       imagePath,
@@ -611,7 +621,7 @@ async function attachManagedImage(
       disk,
       image,
       observeBacking,
-      signal,
+      settleSignal,
     );
     await fileIdentity();
     await record.verify();
@@ -627,11 +637,9 @@ async function attachManagedImage(
     });
     teardown = nativeTeardown;
     if (!nativeTeardown.media.startsWith(`${boot}:`)) throw refused();
-    const uuid =
-      saved.volumeUuid ?? volumeInfo.parse(await inspector.volume(mountPath, signal)).VolumeUUID;
-    const location: MacosAttachmentLocation = Object.freeze({
+    const candidate: MacosAttachmentCandidate = {
       ...boundLocation,
-      volumeUuid: uuid,
+      volumeUuid: saved.volumeUuid,
       ...(history.size === 0
         ? {}
         : {
@@ -644,16 +652,20 @@ async function attachManagedImage(
                 nativeTeardown.ownsDeviceBindings(paths),
             },
           }),
-    });
-    observed = location;
+    };
     phase = 'mounted image proof';
-    const owner = await observeFreshAttachment(location, inspector, disk, signal);
+    const owner = await observeFreshAttachment(candidate, inspector, disk, settleSignal);
     if (
       owner.pid !== pid ||
       (await assertBackingOwner(observeBacking, image, pid)) !== backingOwner ||
       owner.retiredMedia.length > MAX_RETIRED_MACOS_IMAGES
     )
       throw refused();
+    const location: MacosAttachmentLocation = Object.freeze({
+      ...candidate,
+      volumeUuid: owner.volumeUuid,
+    });
+    observed = location;
     // Keep visible rows first when choosing the bounded receipt. Preserve
     // newest-first ordering among the selected witnesses.
     const keep = new Set(
@@ -678,6 +690,7 @@ async function attachManagedImage(
       media: nativeTeardown.media,
       volumeUuid: location.volumeUuid,
     };
+    let checkoutIdentity: string | undefined;
     const save = (
       phase: Extract<MacosAttachmentReceipt, { facts: unknown }>['phase'],
       beforePublish?: () => Promise<void>,
@@ -685,7 +698,7 @@ async function attachManagedImage(
       record.saveAttachment(
         {
           ...receipt,
-          facts,
+          facts: { ...facts, ...(checkoutIdentity === undefined ? {} : { checkoutIdentity }) },
           phase,
           ...(retired.length === 0 ? {} : { retired }),
         },
@@ -815,6 +828,31 @@ async function attachManagedImage(
     if (signal.aborted) {
       await close();
       signal.throwIfAborted();
+    }
+    const verifyCheckout = async (identity: string) => {
+      await verifyMountedAttachment();
+      const current = await lstat(join(mountPath, 'checkout'), { bigint: true });
+      if (!current.isDirectory() || macosAttachmentIdentity(current) !== identity) throw refused();
+    };
+    try {
+      if (saved.volumeUuid === undefined) {
+        const work = AbortSignal.any([callerSignal, AbortSignal.timeout(30_000)]);
+        const materialized = await materializeMacosManagedCheckout(
+          native,
+          attachment,
+          saved,
+          verifyMountedAttachment,
+          work,
+        );
+        checkoutIdentity = materialized;
+        await save('mounted', () => verifyCheckout(materialized));
+      } else if (saved.checkoutIdentity !== undefined) {
+        await verifyCheckout(saved.checkoutIdentity);
+      }
+    } catch (error) {
+      checkoutIdentity = undefined;
+      await close();
+      throw error;
     }
     return {
       async withAttachment(use) {

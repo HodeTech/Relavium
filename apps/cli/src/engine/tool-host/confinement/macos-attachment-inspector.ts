@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdir, realpath } from 'node:fs/promises';
+import { constants, type BigIntStats } from 'node:fs';
+import { lstat, mkdir, open, realpath, type FileHandle } from 'node:fs/promises';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 
 import type { NativeProcessController } from '../../../process/native-process-owner.js';
@@ -10,6 +11,7 @@ const MAX_UTILITY_BYTES = 131_072;
 type Utility = '/usr/bin/hdiutil' | '/usr/sbin/diskutil' | '/usr/bin/plutil' | '/usr/bin/git';
 const localGitEnvironment = {
   GIT_ALLOW_PROTOCOL: 'file',
+  GIT_ATTR_NOSYSTEM: '1',
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_NO_REPLACE_OBJECTS: '1',
@@ -123,6 +125,7 @@ export async function materializeMacosManagedCheckout(
   native: NativeProcessController,
   attachment: OwnedMacosAttachment,
   origin: { readonly source: string; readonly revision: string },
+  verifyMounted: () => Promise<void>,
   signal: AbortSignal,
 ): Promise<string> {
   const { mountPath } = attachment;
@@ -134,37 +137,105 @@ export async function materializeMacosManagedCheckout(
     !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(revision) ||
     source === mountPath ||
     source.startsWith(mountPath + sep) ||
-    mountPath.startsWith(source + sep) ||
-    (await realpath(source)) !== source
+    mountPath.startsWith(source + sep)
   )
     throw refused();
-  signal.throwIfAborted();
   const checkout = join(mountPath, 'checkout');
-  await mkdir(checkout, { mode: 0o700 });
-  const git = (...args: readonly string[]) =>
-    run(
-      native,
-      '/usr/bin/git',
-      ['-C', checkout, '-c', 'core.hooksPath=/dev/null', '-c', 'gc.auto=0', ...args],
-      signal,
+  const handles: FileHandle[] = [];
+  const stamp = (info: BigIntStats) => `${info.dev}:${info.ino}:${info.birthtimeNs}`;
+  const hold = async (path: string) => {
+    const handle = await open(
+      path,
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
     );
-  const format = revision.length === 64 ? 'sha256' : 'sha1';
-  await git('init', '--quiet', '--template=', `--object-format=${format}`);
-  await git(
-    'fetch',
-    '--quiet',
-    '--no-tags',
-    '--no-recurse-submodules',
-    '--no-write-fetch-head',
-    '--depth=1',
-    '--',
-    source,
-    revision,
-  );
-  await git('checkout', '--quiet', '--detach', revision, '--');
-  if (!(await git('rev-parse', 'HEAD')).equals(Buffer.from(`${revision}\n`))) throw refused();
-  signal.throwIfAborted();
-  return checkout;
+    handles.push(handle);
+    const stats = await handle.stat({ bigint: true });
+    const check = async () => {
+      if (
+        (await realpath(path)) !== path ||
+        stamp(await lstat(path, { bigint: true })) !== stamp(stats)
+      )
+        throw refused();
+    };
+    await check();
+    return { stats, check };
+  };
+  try {
+    signal.throwIfAborted();
+    const sourceDir = await hold(source);
+    const gitPath = join(source, '.git');
+    const gitDir = await hold(gitPath);
+    const objects = await hold(join(gitPath, 'objects'));
+    const alternates = join(gitPath, 'objects', 'info', 'alternates');
+    const verifyOrigin = async () => {
+      await sourceDir.check();
+      await gitDir.check();
+      await objects.check();
+      const info = await lstat(alternates, { bigint: true }).catch((error: unknown) => {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+        throw error;
+      });
+      if (info !== undefined) throw refused();
+    };
+    if (sourceDir.stats.dev === BigInt(attachment.mountIdentity.split(':')[0] ?? '-1'))
+      throw refused();
+    await verifyOrigin();
+    await verifyMounted();
+    signal.throwIfAborted();
+    await mkdir(checkout, { mode: 0o700 });
+    const working = await hold(checkout);
+    if (working.stats.dev !== BigInt(attachment.mountIdentity.split(':')[0] ?? '-1'))
+      throw refused();
+    const beforeSpawn = async () => {
+      await verifyOrigin();
+      await verifyMounted();
+      await working.check();
+    };
+    const git = (...args: readonly string[]) =>
+      run(
+        native,
+        '/usr/bin/git',
+        [
+          '-C',
+          checkout,
+          '-c',
+          'core.hooksPath=/dev/null',
+          '-c',
+          'core.attributesFile=/dev/null',
+          '-c',
+          'gc.auto=0',
+          ...args,
+        ],
+        signal,
+        undefined,
+        undefined,
+        undefined,
+        beforeSpawn,
+      );
+    const format = revision.length === 64 ? 'sha256' : 'sha1';
+    await git('init', '--quiet', '--template=', `--object-format=${format}`);
+    await git(
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      '--no-recurse-submodules',
+      '--no-write-fetch-head',
+      '--depth=1',
+      '--',
+      gitPath,
+      revision,
+    );
+    await git('checkout', '--quiet', '--detach', revision, '--');
+    if (!(await git('rev-parse', 'HEAD')).equals(Buffer.from(`${revision}\n`))) throw refused();
+    await beforeSpawn();
+    signal.throwIfAborted();
+    return stamp(working.stats);
+  } catch {
+    signal.throwIfAborted();
+    throw new HostDeniedError('the pinned macOS checkout could not be prepared');
+  } finally {
+    await Promise.all(handles.map((handle) => handle.close()));
+  }
 }
 
 /** Bounded, read-only OS probes. Their raw output is never published outside the host. */

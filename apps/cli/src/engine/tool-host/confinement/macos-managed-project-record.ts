@@ -73,6 +73,7 @@ const enrollment = origin.extend({
   version: z.literal(1),
   projectIdentity: identity,
   mount: mountRoute.optional(),
+  checkoutIdentity: identity.optional(),
 });
 const attachmentMedia = z
   .object({
@@ -84,6 +85,7 @@ const attachmentMedia = z
 const attachmentFacts = attachmentMedia.extend({
   mountIdentity: identity,
   volumeUuid: z.string().uuid().optional(),
+  checkoutIdentity: identity.optional(),
 });
 export const MAX_RETIRED_MACOS_IMAGES = 4;
 const attachmentFields = z
@@ -198,6 +200,13 @@ function validAttachmentTransition(
     JSON.stringify(previous.retired) !== JSON.stringify(next.retired)
   )
     return false;
+  if (previous.facts.checkoutIdentity !== next.facts.checkoutIdentity)
+    return (
+      previous.phase === 'mounted' &&
+      next.phase === 'mounted' &&
+      previous.facts.checkoutIdentity === undefined &&
+      next.facts.checkoutIdentity !== undefined
+    );
   if (previous.phase === 'mounted') return next.phase === 'unmounting' || next.phase === 'detached';
   if (previous.phase === 'unmounting')
     return next.phase === 'unmounting' || next.phase === 'ejecting' || next.phase === 'detached';
@@ -210,6 +219,7 @@ export interface MacosManagedProjectRecord {
   read(): Promise<Enrollment | undefined>;
   readProvisioning(): Promise<Provisioning | undefined>;
   beginProvisioning(source: ProvisioningOrigin): Promise<void>;
+  finishProvisioning(): Promise<Enrollment>;
   enroll(source: EnrollmentOrigin): Promise<void>;
   readAttachment(): Promise<MacosAttachmentReceipt | undefined>;
   saveAttachment(
@@ -430,7 +440,13 @@ export async function withMacosManagedProjectOutcome<T>(
       }
     };
     const encode = (value: unknown) => Buffer.from(JSON.stringify(value) + '\n');
-    const writeEnrollment = async (name: string, source: ProvisioningOrigin) => {
+    const writeEnrollment = async (
+      name: string,
+      source: ProvisioningOrigin & {
+        readonly volumeUuid?: string;
+        readonly checkoutIdentity?: string;
+      },
+    ) => {
       if (lease.openMountRoute === undefined) throw refused();
       const route = await lease.openMountRoute(source.mount).catch(() => {
         throw new MacosEnrollmentRouteRefused();
@@ -480,28 +496,32 @@ export async function withMacosManagedProjectOutcome<T>(
         await writeEnrollment(PROVISION_NAME, checked.data);
       },
       async enroll(source) {
-        if (!create || (await read()) !== undefined) throw refused();
+        if (!create || (await read()) !== undefined || (await readProvisioning()) !== undefined)
+          throw refused();
         const checked = enrollmentOrigin.safeParse(source);
         if (!checked.success) throw refused();
-        const pending = await readProvisioning();
-        if (pending !== undefined) {
-          const origin = checked.data;
-          const receipt = await readAttachment();
-          if (
-            pending.source !== origin.source ||
-            pending.revision !== origin.revision ||
-            pending.imageIdentity !== origin.imageIdentity ||
-            pending.mount.path !== origin.mount.path ||
-            pending.mount.parentIdentity !== origin.mount.parentIdentity ||
-            pending.mount.directoryIdentity !== origin.mount.directoryIdentity ||
-            receipt?.phase !== 'detached' ||
-            receipt.imageIdentity !== origin.imageIdentity ||
-            receipt.facts.volumeUuid !== origin.volumeUuid ||
-            receipt.mountBefore !== origin.mount.directoryIdentity
-          )
-            throw refused();
-        }
         await writeEnrollment(ENROLLMENT_NAME, checked.data);
+      },
+      async finishProvisioning() {
+        if (!create || (await read()) !== undefined) throw refused();
+        const pending = await readProvisioning();
+        const receipt = await readAttachment();
+        if (
+          pending === undefined ||
+          receipt?.phase !== 'detached' ||
+          receipt.imageIdentity !== pending.imageIdentity ||
+          receipt.mountBefore !== pending.mount.directoryIdentity ||
+          receipt.facts.volumeUuid === undefined ||
+          receipt.facts.checkoutIdentity === undefined
+        )
+          throw refused();
+        const finished = {
+          ...pending,
+          volumeUuid: receipt.facts.volumeUuid,
+          checkoutIdentity: receipt.facts.checkoutIdentity,
+        };
+        await writeEnrollment(ENROLLMENT_NAME, finished);
+        return finished;
       },
       async saveAttachment(receipt, verifyEffect) {
         if (writingAttachment) throw new MacosAttachmentReceiptUnconfirmed();
