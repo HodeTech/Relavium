@@ -151,6 +151,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
   async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'relavium-macos-project-volume-')));
     const mountpoint = join(root, 'volume');
+    const managedParent = join(root, 'managed-checkout');
+    const registeredMount = join(managedParent, MANAGED_MACOS_MOUNT);
+    let registeredIdentity: string | undefined;
     const home = join(root, 'operator');
     const seed = join(root, 'seed');
     const checkout = join(mountpoint, 'checkout');
@@ -618,7 +621,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         try {
           delete addon.macosManagedAdmissionVersion;
           expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
-          for (const stale of [1, 2, 3, 4, 5, 6, 7]) {
+          for (const stale of [1, 2, 3, 4, 5, 6, 7, 8]) {
             addon.macosManagedAdmissionVersion = () => stale;
             expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
             expect(
@@ -1179,11 +1182,10 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         await expect(bindMount(image)).rejects.toThrow('The mounted device does not belong');
         await detach();
         const name = 'fixture';
-        const managedParent = join(root, 'managed-checkout');
-        const registeredMount = join(managedParent, MANAGED_MACOS_MOUNT);
         await mkdir(managedParent, { mode: 0o700 });
         await mkdir(registeredMount, { mode: 0o700 });
         const mountDirectory = await lstat(registeredMount, { bigint: true });
+        registeredIdentity = identity(mountDirectory);
         const enrolled = await withMacosManagedProjectRecord(home, name, true, async (record) => {
           const registeredImage = join(record.directory, MANAGED_MACOS_IMAGE);
           await rename(image, registeredImage);
@@ -1231,8 +1233,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               attachEnrolledMacosProject(
                 {
                   ...record,
-                  async saveAttachment(receipt) {
-                    await record.saveAttachment(receipt);
+                  async saveAttachment(receipt, verifyEffect) {
+                    await record.saveAttachment(receipt, verifyEffect);
                     if (receipt.phase === checkpoint) controller.abort(stopped);
                     if (receipt.phase === 'attaching') reservationsAfterIntent = 0;
                   },
@@ -1377,8 +1379,22 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                   } finally {
                     await chmod(managedParent, 0o700);
                   }
+                  expect(await custody.recheckInputs('source')).toBe(false);
                 } finally {
                   await releaseWithFixtureCustody(custody);
+                }
+                const renewed = await openVerifiedMacosManagedAdmission(
+                  attachment,
+                  custodyPaths,
+                  inspector,
+                  signal,
+                );
+                if (renewed === undefined)
+                  throw new Error('Expected fresh enrolled route admission.');
+                try {
+                  expect(await renewed.recheck()).toBe(true);
+                } finally {
+                  await releaseWithFixtureCustody(renewed);
                 }
                 const processHost = createNodeProcessCapability({ workspaceDir });
                 const command = await processHost.prepareCommand?.(
@@ -1530,7 +1546,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             preparedViewLaunchAddedP95Ms: p95(samples),
             fixedRevisionCheckoutObserved: true,
             replacementMountRefused: true,
-            enrolledRouteRecheckedAtAdmissionAndPublication: reopening === true,
+            enrolledRouteRecheckedAtAdmissionAndInputValidation: reopening === true,
             originalImageReopened: reopening === true,
             retainedTeardownPassed: reopening === true,
             concurrentEditPreserved: true,
@@ -1553,6 +1569,11 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       )
         throw new Error('Preserving the fixture attachment while native release is unconfirmed.');
       await detach();
+      if (registeredIdentity !== undefined) {
+        if (identity(await lstat(registeredMount, { bigint: true })) !== registeredIdentity)
+          throw new Error('The separate fixture mountpoint was not restored.');
+        await rmdir(registeredMount);
+      }
       await rmdir(mountpoint);
       await rm(root, { recursive: true, force: true });
     } catch (error) {

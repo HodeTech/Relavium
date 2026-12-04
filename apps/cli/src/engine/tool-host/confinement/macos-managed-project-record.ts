@@ -198,7 +198,10 @@ export interface MacosManagedProjectRecord {
   read(): Promise<Enrollment | undefined>;
   enroll(source: EnrollmentOrigin): Promise<void>;
   readAttachment(): Promise<MacosAttachmentReceipt | undefined>;
-  saveAttachment(receipt: MacosAttachmentReceipt): Promise<void>;
+  saveAttachment(
+    receipt: MacosAttachmentReceipt,
+    verifyEffect?: () => Promise<void>,
+  ): Promise<void>;
   holdAttachment(release: () => Promise<void>): () => void;
   readonly openMountRoute?: MacosProjectDirectoryLease['openMountRoute'];
   readonly attachmentBoot?: string;
@@ -441,7 +444,7 @@ export async function withMacosManagedProjectOutcome<T>(
           route.release();
         }
       },
-      async saveAttachment(receipt) {
+      async saveAttachment(receipt, verifyEffect) {
         if (writingAttachment) throw new MacosAttachmentReceiptUnconfirmed();
         writingAttachment = true;
         try {
@@ -462,6 +465,10 @@ export async function withMacosManagedProjectOutcome<T>(
             before,
             encode(value),
             () => new MacosAttachmentReceiptUnconfirmed(),
+            async () => {
+              await verify();
+              await verifyEffect?.();
+            },
           );
         } finally {
           writingAttachment = false;

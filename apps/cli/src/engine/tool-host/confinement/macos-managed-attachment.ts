@@ -175,10 +175,14 @@ function withAttachmentCustody(
   native: MacosManagedAdmission,
   verifyRoute: OwnedMacosAttachment[typeof enrolledMountRoute],
 ): MacosManagedAdmission {
+  let valid = true;
+  const checkedRoute = async () => {
+    if (!valid) return false;
+    if (verifyRoute !== undefined && !(await verifyRoute())) valid = false;
+    return valid;
+  };
   const checked = async (check: () => Promise<boolean>) =>
-    (verifyRoute === undefined || (await verifyRoute())) &&
-    (await check()) &&
-    (verifyRoute === undefined || (await verifyRoute()));
+    (await checkedRoute()) && (await check()) && (await checkedRoute());
   const admission: MacosManagedAdmission = {
     recheck: () => checked(() => native.recheck()),
     prepareInputs: () => checked(() => native.prepareInputs()),
@@ -522,7 +526,7 @@ export async function attachEnrolledMacosProject(
     if (beforeIntent === undefined || beforeIntent.size > MAX_RETIRED_MACOS_IMAGES)
       throw new MacosAttachmentReceiptUnconfirmed();
     if (prior !== undefined && prior.phase !== 'detached') {
-      await record.saveAttachment({ ...prior, phase: 'detached' });
+      await record.saveAttachment({ ...prior, phase: 'detached' }, verifyEmptyMount);
     }
     pendingReceipt = false;
     await record.verify();
@@ -644,15 +648,33 @@ export async function attachEnrolledMacosProject(
       wholeDisk: disk,
       media: nativeTeardown.media,
     };
-    const save = (phase: Extract<MacosAttachmentReceipt, { facts: unknown }>['phase']) =>
-      record.saveAttachment({
-        ...receipt,
-        facts,
-        phase,
-        ...(retired.length === 0 ? {} : { retired }),
-      });
+    const save = (
+      phase: Extract<MacosAttachmentReceipt, { facts: unknown }>['phase'],
+      beforePublish?: () => Promise<void>,
+    ) =>
+      record.saveAttachment(
+        {
+          ...receipt,
+          facts,
+          phase,
+          ...(retired.length === 0 ? {} : { retired }),
+        },
+        beforePublish,
+      );
+    let checkingMount: Promise<void> | undefined;
+    const verifyMountedAttachment = () => {
+      checkingMount ??= nativeTeardown
+        .ownsDeviceBindings([location.mountedDevice, disk])
+        .then((confirmed) => {
+          if (!confirmed) throw refused();
+        })
+        .finally(() => {
+          checkingMount = undefined;
+        });
+      return checkingMount;
+    };
     phase = 'mounted receipt';
-    await save('mounted');
+    await save('mounted', verifyMountedAttachment);
 
     let unmounted = false;
     let uncertain = false;
@@ -701,6 +723,11 @@ export async function attachEnrolledMacosProject(
       finishing = true;
       users.seal();
       await users.done;
+      if (settled) {
+        await release();
+        forget?.();
+        return;
+      }
       if (uncertain) throw new MacosManagedAttachmentUnconfirmed(location, phase);
       await record.verify();
       await fileIdentity();
@@ -747,11 +774,12 @@ export async function attachEnrolledMacosProject(
         throw new MacosManagedAttachmentUnconfirmed(location, phase);
       if (macosAttachmentIdentity(await lstat(imagePath, { bigint: true })) !== saved.imageIdentity)
         throw new MacosManagedAttachmentUnconfirmed(location, phase);
-      await release();
       await record.verify();
       phase = 'detached receipt';
-      await save('detached');
+      await save('detached', verifyEmptyMount);
       settled = true;
+      uncertain = false;
+      await release();
       forget?.();
     };
     if (signal.aborted) {
@@ -762,7 +790,7 @@ export async function attachEnrolledMacosProject(
       async withAttachment(use) {
         if (finishing) throw refused();
         return users.retainWork(async () => {
-          if (!(await verifyMountedRoute())) throw refused();
+          await verifyMountedAttachment();
           return use(attachment);
         });
       },

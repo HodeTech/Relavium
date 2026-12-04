@@ -52,6 +52,16 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           }),
         ).rejects.toThrow('mount route is unavailable');
         expect(await record.read()).toBeUndefined();
+        const route = await record.openMountRoute?.(fixed.mount);
+        if (route === undefined) throw new Error('Mount route custody unavailable');
+        try {
+          await expect(
+            withMacosManagedProjectRecord(home, 'another', true, (other) => other.enroll(fixed)),
+          ).rejects.toThrow('mount route is unavailable');
+          expect(await route.recheck('unmounted')).toBe(true);
+        } finally {
+          route.release();
+        }
         await record.enroll(fixed);
         await expect(record.enroll(fixed)).rejects.toThrow('enrollment is unavailable');
         expect(await record.read()).toMatchObject(fixed);

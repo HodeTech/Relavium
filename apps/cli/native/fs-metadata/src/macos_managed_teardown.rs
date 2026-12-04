@@ -423,10 +423,57 @@ impl MountRoute {
         check_deadline(deadline)
     }
 
+    fn covered(&self) -> Result<bool> {
+        // Ask the kernel about the original vnode through the descriptor opened before attach.
+        let mut attributes = libc::attrlist {
+            bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+            reserved: 0,
+            commonattr: libc::ATTR_CMN_RETURNED_ATTRS,
+            volattr: 0,
+            dirattr: libc::ATTR_DIR_MOUNTSTATUS,
+            fileattr: 0,
+            forkattr: 0,
+        };
+        let mut reply = [0u32; 7];
+        let size = std::mem::size_of_val(&reply);
+        if unsafe {
+            libc::fgetattrlist(
+                self.base.as_raw_fd(),
+                std::ptr::addr_of_mut!(attributes).cast(),
+                reply.as_mut_ptr().cast(),
+                size,
+                0,
+            )
+        } != 0
+            || reply[..6]
+                != [
+                    size as u32,
+                    libc::ATTR_CMN_RETURNED_ATTRS,
+                    0,
+                    libc::ATTR_DIR_MOUNTSTATUS,
+                    0,
+                    0,
+                ]
+            || reply[6] & !libc::DIR_MNTSTATUS_MNTPOINT != 0
+        {
+            return Err(refused());
+        }
+        Ok(reply[6] == libc::DIR_MNTSTATUS_MNTPOINT)
+    }
+
+    fn verify_mounted(&self, deadline: Instant) -> Result<()> {
+        self.verify(deadline)?;
+        if !self.covered()? {
+            return Err(refused());
+        }
+        check_deadline(deadline)
+    }
+
     fn verify_unmounted(&self, deadline: Instant) -> Result<()> {
         self.verify(deadline)?;
-        if named_stat(&self.parent().file, &self.name)?.map(|stat| Binding::new(&stat))
-            != Some(self.base_binding)
+        if self.covered()?
+            || named_stat(&self.parent().file, &self.name)?.map(|stat| Binding::new(&stat))
+                != Some(self.base_binding)
             || !inputs::is_empty_directory(&self.base)?
         {
             return Err(refused());
@@ -481,6 +528,7 @@ impl Task for OpenMountRoute {
             return Err(refused());
         }
         let base_metadata = private_metadata(&base)?;
+        crate::stage_index::lock(&base).map_err(|_| refused())?;
         let route = MountRoute {
             path: req.path.clone(),
             graph,
@@ -530,7 +578,7 @@ impl Task for CheckMountRoute {
         if self.unmounted {
             route.verify_unmounted(self.deadline)?;
         } else {
-            route.verify(self.deadline)?;
+            route.verify_mounted(self.deadline)?;
         }
         Ok(true)
     }
@@ -659,7 +707,7 @@ impl OpenTeardown {
         if route.path != req.mount_path {
             return Err(refused());
         }
-        route.verify(self.deadline)?;
+        route.verify_mounted(self.deadline)?;
         // O_EVTONLY retains the root vnode while allowing non-forced APFS unmount once users close.
         let mount = open_at(
             &route.parent().file,
@@ -728,7 +776,8 @@ impl Teardown {
     }
 
     fn verify_mount(&self) -> Result<()> {
-        if Binding::new(&file_stat(&self.mount)?) != self.mount_binding
+        if !self.route.covered()?
+            || Binding::new(&file_stat(&self.mount)?) != self.mount_binding
             || filesystem(&self.mount)? != self.mount_fs
             || named_stat(&self.route.parent().file, &self.route.name)?.map(|s| Binding::new(&s))
                 != Some(self.mount_binding)

@@ -1536,7 +1536,7 @@ and independent review remain required.
 ## macOS managed volume admission
 
 [ADR-0178](../../decisions/0178-managed-macos-admission-retains-native-descriptors.md)
-adds an optional, host-private Darwin capability, currently at managed version 8.
+adds an optional, host-private Darwin capability, currently at managed version 9.
 The host supplies canonical absolute backing-image and mount paths after it
 checks the owned image's association with the attached APFS volume. The host
 verification requires the fresh receipt from the owner that attached the
@@ -1602,9 +1602,12 @@ without the native teardown capability does not begin a new managed attachment.
 [ADR-0180](../../decisions/0180-managed-macos-checkouts-have-a-separate-mount-root.md)
 stores the canonical mount path, the private parent identity and the original
 empty directory identity in the enrollment. The native adapter retains the
-private parent route and original directory descriptor before attachment. It
-rechecks the bound route and metadata during admission, publication checks and
-teardown. The backing image and receipts stay in the private operator store.
+private parent route and locks the original directory descriptor before
+attachment. The kernel mountpoint attribute on that descriptor confirms that
+the mounted filesystem covers the original directory. The adapter rechecks
+the route and metadata during admission, input validation and teardown. It
+retains the route through publication of the detached receipt. The backing
+image and receipts stay in the private operator store.
 A record without the mount route
 can be inspected but cannot begin an attachment. The separate mount lets the
 ordinary filesystem tools use the project without an exception for `.relavium`.

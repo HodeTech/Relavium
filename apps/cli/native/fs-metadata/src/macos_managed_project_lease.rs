@@ -1,11 +1,13 @@
 //! Exclusive custody of a private operator project directory, on its held descriptor.
+use std::sync::{MutexGuard, TryLockError};
+
 use super::*;
 
 pub struct ProjectLeaseHandle(Arc<Mutex<Option<ProjectLease>>>);
 
 impl ProjectLeaseHandle {
     pub(super) fn verified_directory(&self, deadline: Instant) -> Result<File> {
-        let mut holder = self.0.try_lock().map_err(|_| refused())?;
+        let mut holder = acquire(&self.0, deadline)?;
         let lease = holder.as_mut().ok_or_else(refused)?;
         lease.valid = lease.valid
             && verify_private_route(&lease.graph, lease.project, deadline)
@@ -17,6 +19,20 @@ impl ProjectLeaseHandle {
             .file
             .try_clone()
             .map_err(|_| refused())
+    }
+}
+
+fn acquire(
+    lease: &Mutex<Option<ProjectLease>>,
+    deadline: Instant,
+) -> Result<MutexGuard<'_, Option<ProjectLease>>> {
+    loop {
+        check_deadline(deadline)?;
+        match lease.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(1)),
+            Err(TryLockError::Poisoned(_)) => return Err(refused()),
+        }
     }
 }
 
@@ -134,16 +150,15 @@ impl Task for RecheckProjectLease {
     type JsValue = bool;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(self.lease.try_lock().ok().is_some_and(|mut lease| {
-            let Some(lease) = lease.as_mut() else {
-                return false;
-            };
-            if lease.valid {
-                lease.valid = verify_private_route(&lease.graph, lease.project, self.deadline)
-                    .is_ok_and(|provenance| provenance == lease.provenance);
-            }
-            lease.valid
-        }))
+        let mut holder = acquire(&self.lease, self.deadline)?;
+        let Some(lease) = holder.as_mut() else {
+            return Ok(false);
+        };
+        if lease.valid {
+            lease.valid = verify_private_route(&lease.graph, lease.project, self.deadline)
+                .is_ok_and(|provenance| provenance == lease.provenance);
+        }
+        Ok(lease.valid)
     }
 
     fn resolve(&mut self, _env: Env, valid: Self::Output) -> Result<Self::JsValue> {
