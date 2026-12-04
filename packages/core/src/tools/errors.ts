@@ -272,7 +272,7 @@ export class ToolExecutionError extends ToolDispatchError {
  */
 export class ToolCommandStoppedError extends ToolDispatchError {
   readonly code: 'timed_out' | 'start_failed' | 'unverified';
-  readonly runErrorCode: ErrorCode = 'tool_failed';
+  readonly runErrorCode: ErrorCode;
   readonly retryable = false;
   /** What the command wrote before it was stopped, bounded for the model. */
   readonly output: string;
@@ -321,7 +321,12 @@ export class ToolCommandStoppedError extends ToolDispatchError {
     this.limitSeconds = detail.limitSeconds;
     this.managedProgress = detail.managedProgress;
     this.managed = detail.managed === true || detail.managedProgress !== undefined;
+    this.runErrorCode = this.needsManagedAttention ? 'effect_needs_attention' : 'tool_failed';
     this.name = 'ToolCommandStoppedError';
+  }
+
+  get needsManagedAttention(): boolean {
+    return this.managed && this.code === 'unverified';
   }
 
   /**
@@ -347,7 +352,11 @@ export class ToolCancelledError extends ToolDispatchError {
   readonly runErrorCode: ErrorCode = 'cancelled';
   readonly retryable = false;
 
-  constructor(toolId: ToolId | undefined, cause?: unknown) {
+  constructor(
+    toolId: ToolId | undefined,
+    cause?: unknown,
+    readonly managedCommandAttention?: { readonly progress?: ManagedCommandProgress },
+  ) {
     super(
       toolId === undefined ? 'tool dispatch cancelled' : `tool \`${toolId}\` cancelled`,
       toolId,

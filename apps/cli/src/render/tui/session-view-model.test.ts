@@ -63,7 +63,10 @@ function events() {
       toolId,
       toolInput: {},
     }),
-    toolResult: (toolId: string, success = true): SessionStreamHandleEvent => ({
+    toolResult: (
+      toolId: string,
+      success = true,
+    ): Extract<SessionStreamHandleEvent, { type: 'agent:tool_result' }> => ({
       type: 'agent:tool_result',
       ...stamp(),
       nodeId: NODE,
@@ -128,6 +131,34 @@ const reduceAll = (evs: readonly SessionStreamHandleEvent[]): SessionViewState =
   evs.reduce(reduceSessionEvent, initialSessionViewState(undefined, INLINE_TRANSCRIPT_BOUND));
 
 describe('session-view-model', () => {
+  it('keeps verified writes and the inspection notice visible after an aborted turn', () => {
+    const ev = events();
+    const state = [
+      ev.started(),
+      ev.turnStarted(),
+      ev.toolCall('run_command'),
+      {
+        ...ev.toolResult('run_command', false),
+        managedCommandAttention: {
+          progress: {
+            exitCode: 0,
+            confirmedWrites: 1,
+            publication: 'refused' as const,
+            cleanup: 'released' as const,
+            pendingWrite: true,
+          },
+        },
+      },
+      ev.turnCompleted({ stopReason: 'aborted' }),
+    ].reduce(reduceSessionEvent, initialSessionViewState(undefined, INLINE_TRANSCRIPT_BOUND));
+    expect(state.transcript).toContainEqual(
+      expect.objectContaining({
+        role: 'notice',
+        text: 'The confined command exited with code 0. 1 file write confirmed. Publication needs verification. One later write needs verification. Inspect the workspace before repeating the command.',
+      }),
+    );
+  });
+
   it('records agent + model from session:started', () => {
     const e = events();
     const state = reduceAll([e.started()]);

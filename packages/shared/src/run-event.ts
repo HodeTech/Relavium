@@ -259,6 +259,16 @@ export const AgentToolCallEventSchema = z.object({
   attemptNumber: positiveInt.optional(), // 1-based within-chain (FallbackChain) attempt — matches cost:updated
 });
 
+/** Content-free evidence of a managed command's exit, publication and cleanup. */
+export const ManagedCommandProgressSchema = z.object({
+  exitCode: nonNegativeInt.max(255),
+  confirmedWrites: nonNegativeInt.max(64),
+  pendingWrite: z.boolean(),
+  publication: z.enum(['pending', 'complete', 'refused']),
+  cleanup: z.enum(['pending', 'released', 'unconfirmed']),
+});
+export type ManagedCommandProgress = Readonly<z.infer<typeof ManagedCommandProgressSchema>>;
+
 export const AgentToolResultEventSchema = z.object({
   type: z.literal('agent:tool_result'),
   ...dualBase,
@@ -266,6 +276,10 @@ export const AgentToolResultEventSchema = z.object({
   toolId: nonEmptyString,
   success: z.boolean(),
   outputSummary: z.string(),
+  /** Only on a managed command the operator needs to inspect, including a late cancellation. */
+  managedCommandAttention: z
+    .object({ progress: ManagedCommandProgressSchema.optional() })
+    .optional(),
   // How long the registry's dispatch of THIS call took, in whole milliseconds (ADR-0140 §4): the engine reads its
   // clock before and after `registry.dispatch` and the node's `toolActivity` records the difference. ADDITIVE and
   // OPTIONAL, and the event is streamed, never persisted. Present on a result whose dispatch RAN, whether it

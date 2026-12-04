@@ -84,6 +84,41 @@ async function dispatchError(
 }
 
 describe('a stopped model command reaches the model as itself', () => {
+  it('keeps managed progress on late cancellation without including captured output', async () => {
+    const abort = new AbortController();
+    const journal = recordingJournal();
+    const progress = {
+      exitCode: 0,
+      confirmedWrites: 1,
+      publication: 'refused' as const,
+      cleanup: 'released' as const,
+      pendingWrite: false,
+    };
+    const registry = createToolRegistry({
+      tools: BUILTIN_TOOLS,
+      host: {
+        process: {
+          spawn: () => {
+            abort.abort();
+            return Promise.reject(
+              new ToolCommandStoppedError(undefined, 'unverified', {
+                output: 'private command output',
+                managedProgress: progress,
+              }),
+            );
+          },
+        },
+      },
+    });
+    const dispatch = registry.dispatch(CALL, { ...context(journal), signal: abort.signal });
+    await expect(dispatch).rejects.toMatchObject({
+      code: 'cancelled',
+      managedCommandAttention: { progress },
+    });
+    await expect(dispatch).rejects.not.toHaveProperty('cause');
+    expect(journal.order).toEqual(['prepare', 'settle:ambiguous']);
+  });
+
   it('a timed-out command comes back as the stopped-command error with its output, and the journal row is ambiguous', async () => {
     const { error, journal } = await dispatchError(
       new ToolCommandStoppedError(undefined, 'timed_out', {

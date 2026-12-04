@@ -662,12 +662,28 @@ export function reduceSessionEvent(
         ),
       };
 
-    case 'agent:tool_result':
-      if (base.liveObserver === true) return base;
-      return {
-        ...base,
-        liveToolCalls: markResolved(base.liveToolCalls, event.toolId, event.success),
-      };
+    case 'agent:tool_result': {
+      const next =
+        base.liveObserver === true
+          ? base
+          : {
+              ...base,
+              liveToolCalls: markResolved(base.liveToolCalls, event.toolId, event.success),
+            };
+      if (event.managedCommandAttention === undefined) return next;
+      const progress = event.managedCommandAttention.progress;
+      const details =
+        progress === undefined
+          ? 'The outcome of the confined command needs verification.'
+          : [
+              `The confined command exited with code ${String(progress.exitCode)}.`,
+              `${String(progress.confirmedWrites)} file ${progress.confirmedWrites === 1 ? 'write' : 'writes'} confirmed.`,
+              ...(progress.publication === 'complete' ? [] : ['Publication needs verification.']),
+              ...(progress.pendingWrite ? ['One later write needs verification.'] : []),
+              ...(progress.cleanup === 'released' ? [] : ['Cleanup needs verification.']),
+            ].join(' ');
+      return appendNotice(next, `${details} Inspect the workspace before repeating the command.`);
+    }
 
     case 'cost:updated':
       // Capture the accurate per-attempt model (EA2). The completed-turn summary attributes to this ONLY when it

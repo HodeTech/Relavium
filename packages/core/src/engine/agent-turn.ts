@@ -89,6 +89,7 @@ import {
 
 import { ADMISSION_CEILINGS } from '../limits.js';
 import {
+  ToolCancelledError,
   ToolCommandStoppedError,
   ToolDeniedByUserError,
   ToolDispatchError,
@@ -513,9 +514,7 @@ function commandStoppedText(err: ToolCommandStoppedError): string {
     err.code === 'timed_out'
       ? `[host: the command did not finish within ${String(err.limitSeconds ?? 0)} s and was stopped. A command that never exits (a server, a watch mode) cannot run here.]`
       : err.code === 'unverified'
-        ? err.managedProgress === undefined
-          ? '[host: the command ran inside OS confinement and its outcome could not be verified]'
-          : `[host: ${err.message} Inspect the workspace before repeating the command.]`
+        ? '[host: the command ran inside OS confinement and its outcome could not be verified]'
         : '[host: the command could not be started]';
   return err.output === '' ? note : `${err.output}\n${note}`;
 }
@@ -540,6 +539,7 @@ function invocationKey(call: ToolCallPart): string | undefined {
 
 /** Map a non-correctable tool throw to the node `ErrorCode` (cancel wins; a denial is fatal). */
 function codeForToolError(err: ToolDispatchError): { code: ErrorCode; retryable: boolean } {
+  if (err instanceof ToolCommandStoppedError) return { code: err.runErrorCode, retryable: false };
   switch (err.code) {
     case 'cancelled':
       return { code: 'cancelled', retryable: false };
@@ -1254,6 +1254,23 @@ function toolFailureMessage(
     toolInput: {},
     attemptNumber,
   });
+  const managedCommandAttention =
+    err instanceof ToolCommandStoppedError && err.needsManagedAttention
+      ? { ...(err.managedProgress === undefined ? {} : { progress: err.managedProgress }) }
+      : err instanceof ToolCancelledError
+        ? err.managedCommandAttention
+        : undefined;
+  if (managedCommandAttention !== undefined)
+    emitToolOutcome(params, {
+      type: 'agent:tool_result',
+      nodeId: params.nodeId,
+      toolId,
+      success: false,
+      outputSummary: 'Managed command effects need attention.',
+      managedCommandAttention,
+      ...(durationMs === undefined ? {} : { durationMs }),
+      attemptNumber,
+    });
   if (err instanceof ToolDispatchError && isRecoverableToolError(err, params.limits)) {
     // A refusal a person (or the mode) decided is shown as ONE fixed text per class (ADR-0117 §2), never as the
     // free-form error message; every other recoverable failure keeps its own reason-only message.

@@ -308,14 +308,18 @@ async function boundedStoppedCommand(
   host: ToolHost,
   ctx: ToolDispatchContext,
 ): Promise<ToolCommandStoppedError> {
-  if (cause.output === '') return cause.withOutput(toolId, '');
+  if (cause.output === '' || (cause.needsManagedAttention && ctx.signal?.aborted === true))
+    return cause.withOutput(toolId, '');
   const bounded = await boundForModel(
     cause.output,
     ctx.limits ?? DEFAULT_TOOL_RESULT_LIMITS,
     host,
     ctx.signal,
-  );
-  return cause.withOutput(toolId, typeof bounded.value === 'string' ? bounded.value : cause.output);
+  ).catch((error: unknown) => {
+    if (cause.needsManagedAttention && ctx.signal?.aborted === true) return undefined;
+    throw error;
+  });
+  return cause.withOutput(toolId, typeof bounded?.value === 'string' ? bounded.value : '');
 }
 
 /**
@@ -847,7 +851,17 @@ async function dispatch(
       !replayHit
     )
       throw cause;
-    if (isAbort(cause, ctx)) throw new ToolCancelledError(def.id, cause);
+    if (isAbort(cause, ctx)) {
+      if (
+        cause instanceof ToolCommandStoppedError &&
+        cause.needsManagedAttention &&
+        isModelCommand(def)
+      )
+        throw new ToolCancelledError(def.id, undefined, {
+          ...(cause.managedProgress === undefined ? {} : { progress: cause.managedProgress }),
+        });
+      throw new ToolCancelledError(def.id, cause);
+    }
     // ADR-0174 §3.6: a model's command that was stopped or could not start is the one failure after effect admission that stays
     // itself, so the model is told what happened. The journal row was settled above; it is never retried or replayed.
     if (cause instanceof ToolCommandStoppedError && isModelCommand(def) && !replayHit) throw cause;

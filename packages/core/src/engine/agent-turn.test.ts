@@ -4710,6 +4710,35 @@ describe('runAgentTurn — a stopped command returns to the model (ADR-0174 §3.
     });
   });
 
+  it('reports managed effects for inspection without continuing the turn or disclosing output', async () => {
+    const { provider, requests } = recordingProvider([callOf('c1'), done]);
+    const progress = {
+      exitCode: 0,
+      confirmedWrites: 1,
+      publication: 'complete' as const,
+      cleanup: 'unconfirmed' as const,
+      pendingWrite: false,
+    };
+    const params = baseParams(provider, {
+      registry: registryStopping(
+        () =>
+          new ToolCommandStoppedError('echo', 'unverified', {
+            output: 'private command output',
+            managedProgress: progress,
+          }),
+      ),
+      limits: chatLimits,
+    });
+    await expect(runAgentTurn(params)).rejects.toMatchObject({
+      code: 'effect_needs_attention',
+      retryable: false,
+    });
+    expect(requests).toHaveLength(1);
+    const result = eventsOf(params).find((event) => event.type === 'agent:tool_result');
+    expect(result).toMatchObject({ success: false, managedCommandAttention: { progress } });
+    expect(JSON.stringify(result)).not.toContain('private command output');
+  });
+
   it('puts the reason only on the event: what the command wrote reaches the model, never the event stream', async () => {
     const { provider } = recordingProvider([callOf('c1'), done]);
     const params = baseParams(provider, {

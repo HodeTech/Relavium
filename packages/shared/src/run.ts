@@ -5,7 +5,7 @@ import { RelaviumError } from './relavium-error.js';
 
 import { nonEmptyString, nonNegativeInt } from './common.js';
 import { EXECUTION_MODES } from './constants.js';
-import { ErrorCodeSchema, type RunEvent } from './run-event.js';
+import { ErrorCodeSchema, type ManagedCommandProgress, type RunEvent } from './run-event.js';
 import { TriggerTypeSchema } from './workflow.js';
 
 /**
@@ -436,16 +436,6 @@ export interface EffectAttemptId {
   /** The ADR-0079 fence that owned the run when this occurrence happened; absent on the session path. */
   readonly fence?: RunFence;
 }
-
-/** Bounded local audit metadata for a retired managed command. It carries no paths or output. */
-export const ManagedCommandProgressSchema = z.object({
-  exitCode: z.number().int().min(0).max(255),
-  confirmedWrites: z.number().int().min(0).max(64),
-  pendingWrite: z.boolean(),
-  publication: z.enum(['pending', 'complete', 'refused']),
-  cleanup: z.enum(['pending', 'released', 'unconfirmed']),
-});
-export type ManagedCommandProgress = Readonly<z.infer<typeof ManagedCommandProgressSchema>>;
 
 /**
  * What the engine can honestly promise about an effect, decided by what the TARGET supports (ADR-0080 §3).
