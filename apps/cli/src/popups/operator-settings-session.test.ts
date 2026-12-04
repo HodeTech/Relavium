@@ -328,16 +328,10 @@ describe('operator Settings', () => {
     const test = rig('context', { configPath });
     const { content } = test.step().state;
     if (content.kind !== 'list') throw new Error('Expected context settings.');
-    expect(content.rows).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          label: 'Skills',
-          detail: 'Paused · instructions off',
-          effectDetails: expect.arrayContaining([
-            'Skills is set to On. Turn on Instructions and rules to use it.',
-          ]),
-        }),
-      ]),
+    const skills = content.rows.find((row) => row.label === 'Skills');
+    expect(skills?.detail).toBe('Paused · instructions off');
+    expect(skills?.effectDetails).toContain(
+      'Skills is set to On. Turn on Instructions and rules to use it.',
     );
     expect(test.stored()?.skills?.enabled).toBe(true);
   });
