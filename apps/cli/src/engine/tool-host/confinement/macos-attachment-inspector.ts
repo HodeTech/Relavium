@@ -10,9 +10,6 @@ type Utility = '/usr/bin/hdiutil' | '/usr/sbin/diskutil' | '/usr/bin/plutil';
 const ATTACH_DEPRECATION = Buffer.from(
   "hdiutil: WARNING: 'hdiutil attach -nobrowse -owners -mountpoint ...' is deprecated. Please use 'diskutil image attach --mountOptions nobrowse --mountOptions owners --mountPoint ...' instead.\n",
 );
-const DETACH_DEPRECATION = Buffer.from(
-  "hdiutil: WARNING: 'hdiutil detach ...' is deprecated. Please use 'diskutil eject ...' instead.\n",
-);
 
 function refused() {
   return new HostDeniedError('managed macOS project attachment observation failed');
@@ -162,19 +159,4 @@ export async function attachMacosManagedImage(
   } catch {
     throw refused();
   }
-}
-
-/** Only a matched BSD device reported by a verified current attachment may reach this utility. */
-export async function detachMacosManagedImage(
-  native: NativeProcessController,
-  device: string,
-  signal: AbortSignal,
-): Promise<void> {
-  if (
-    process.platform !== 'darwin' ||
-    !/^\/dev\/disk[0-9]+(?:s[0-9]+)+$/u.test(device) ||
-    device.length > 64
-  )
-    throw refused();
-  await run(native, '/usr/bin/hdiutil', ['detach', device], signal, undefined, DETACH_DEPRECATION);
 }

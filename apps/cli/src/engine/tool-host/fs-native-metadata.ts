@@ -77,6 +77,15 @@ interface NativeMetadataProtocol {
   claimMacosProjectDirectory?: (directory: string, expectedIdentity?: string) => Promise<unknown>;
   recheckMacosProjectDirectory?: (handle: unknown) => Promise<unknown>;
   releaseMacosProjectDirectory?: (handle: unknown) => unknown;
+  supportsMacosManagedTeardown?: () => unknown;
+  openMacosManagedTeardown?: (
+    lease: unknown,
+    request: MacosManagedTeardownRequest,
+  ) => Promise<unknown>;
+  stepMacosManagedTeardown?: (handle: unknown, eject: boolean) => Promise<unknown>;
+  releaseMacosManagedTeardown?: (handle: unknown) => unknown;
+  readMacosManagedTeardownIdentity?: (handle: unknown) => unknown;
+  macosManagedMediaAbsent?: (identity: string) => Promise<unknown>;
   syncPrivateUndoDescriptor?(fd: number, path: string, flush?: boolean): Promise<unknown>;
   syncPermissionStateNow?(fd: number, path: string, flush: boolean): void;
 }
@@ -224,7 +233,86 @@ export interface MacosManagedAdmission {
 
 export interface MacosProjectDirectoryLease {
   recheck(): Promise<boolean>;
+  readonly openTeardown?: (request: MacosManagedTeardownRequest) => Promise<MacosManagedTeardown>;
+  readonly mediaAbsent?: (identity: string) => Promise<boolean>;
   release(): Promise<void>;
+}
+
+export interface MacosManagedTeardownRequest {
+  readonly mountPath: string;
+  readonly mountIdentity: string;
+  readonly mountedDevice: string;
+  readonly wholeDisk: string;
+  readonly imageIdentity: string;
+  readonly imagePid: number;
+  readonly backingOwner: string;
+}
+
+export interface MacosManagedTeardown {
+  readonly media: string;
+  run(phase: 'unmount' | 'eject'): Promise<'unmounted' | 'ejected' | 'busy' | 'uncertain'>;
+  release(): void;
+}
+
+function macosTeardownPort(
+  addon: NativeMetadataProtocol,
+  lease: unknown,
+): Pick<MacosProjectDirectoryLease, 'openTeardown' | 'mediaAbsent'> {
+  const open = addon.openMacosManagedTeardown;
+  const step = addon.stepMacosManagedTeardown;
+  const release = addon.releaseMacosManagedTeardown;
+  const supported = addon.supportsMacosManagedTeardown;
+  const identity = addon.readMacosManagedTeardownIdentity;
+  const absent = addon.macosManagedMediaAbsent;
+  if (
+    typeof open !== 'function' ||
+    typeof step !== 'function' ||
+    typeof release !== 'function' ||
+    typeof supported !== 'function' ||
+    typeof identity !== 'function' ||
+    typeof absent !== 'function'
+  )
+    return {};
+  try {
+    if (supported.call(addon) !== true) return {};
+  } catch {
+    return {};
+  }
+  const failed = () => new HostDeniedError('managed macOS project teardown is unavailable');
+  const validIdentity = (value: string) => /^[0-9a-f-]{36}:\d{1,20}$/iu.test(value);
+  const openTeardown = async (
+    request: MacosManagedTeardownRequest,
+  ): Promise<MacosManagedTeardown> => {
+    const handle = await open.call(addon, lease, request).catch(() => {
+      throw failed();
+    });
+    const media = identity.call(addon, handle);
+    if (typeof media !== 'string' || !validIdentity(media)) {
+      release.call(addon, handle);
+      throw failed();
+    }
+    return {
+      media,
+      async run(phase) {
+        const result = await step.call(addon, handle, phase === 'eject').catch(() => {
+          throw failed();
+        });
+        if (result === 'busy' || result === 'uncertain') return result;
+        if (phase === 'unmount' && result === 'unmounted') return result;
+        if (phase === 'eject' && result === 'ejected') return result;
+        throw failed();
+      },
+      release() {
+        if (release.call(addon, handle) !== true) throw failed();
+      },
+    };
+  };
+  return {
+    openTeardown,
+    async mediaAbsent(value) {
+      return validIdentity(value) && (await absent.call(addon, value).catch(() => false)) === true;
+    },
+  };
 }
 
 const MACOS_MANAGED_ADMISSION_VERSION = 3;
@@ -284,11 +372,13 @@ export async function claimMacosProjectDirectory(
       return undefined;
     if (expectedIdentity !== undefined && expectedIdentity.length > 100) throw unavailable();
     const handle = await claim.call(addon, directory, expectedIdentity);
+    const teardown = macosTeardownPort(addon, handle);
     let pending: Promise<boolean> | undefined;
     let disposal: Promise<void> | undefined;
     let closing = false;
     let valid = true;
     return {
+      ...teardown,
       recheck() {
         if (closing || !valid) return Promise.resolve(false);
         pending ??= Promise.resolve()

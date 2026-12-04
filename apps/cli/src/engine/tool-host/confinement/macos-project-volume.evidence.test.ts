@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { constants, fstatSync, lstatSync } from 'node:fs';
 import {
@@ -43,13 +44,17 @@ import {
   attachEnrolledMacosProject,
   macosAttachmentIdentity as identity,
   MacosAttachmentReleaseUnconfirmed,
+  MacosManagedAttachmentBusy,
   MacosManagedAttachmentUnconfirmed,
   MANAGED_MACOS_IMAGE,
   MANAGED_MACOS_MOUNT,
   openVerifiedMacosManagedAdmission,
 } from './macos-managed-attachment.js';
 import { exerciseManagedDispatch } from './macos-managed-dispatch.test-support.js';
-import { withMacosManagedProjectRecord } from './macos-managed-project-record.js';
+import {
+  MacosAttachmentReceiptUnconfirmed,
+  withMacosManagedProjectRecord,
+} from './macos-managed-project-record.js';
 
 // Fixed, disposable workload. This profile and fixture never receive a user command or path.
 const seatbelt = `
@@ -1175,19 +1180,85 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         });
         if (enrolled === undefined) throw new Error('Expected the fixture enrollment.');
         const reopening = await withMacosManagedProjectRecord(home, name, false, async (record) => {
+          if (record.openTeardown === undefined) return 'teardown-unavailable';
           const reopened = await attachEnrolledMacosProject(record, inspectionProcesses, signal);
+          const outputPath = join(reopened.attachment.mountPath, 'checkout', 'result.txt');
           try {
             expect(reopened.attachment.volumeUuid).toBe(attached.facts.VolumeUUID);
             expect(identity(await lstat(enrolled, { bigint: true }))).toBe(backing);
-            expect(
-              await readFile(join(reopened.attachment.mountPath, 'checkout', 'result.txt'), 'utf8'),
-            ).toBe('operator edit\n');
+            expect(await readFile(outputPath, 'utf8')).toBe('operator edit\n');
+            await expect(
+              attachEnrolledMacosProject(record, inspectionProcesses, signal),
+            ).rejects.toBeInstanceOf(HostDeniedError);
+            const busyFile = await open(outputPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+            try {
+              await expect(reopened.close()).rejects.toBeInstanceOf(MacosManagedAttachmentBusy);
+              expect((await record.readAttachment())?.phase).toBe('unmounting');
+            } finally {
+              await busyFile.close();
+            }
           } finally {
             await reopened.close();
           }
+          expect((await record.readAttachment())?.phase).toBe('detached');
           return true;
         });
-        expect(reopening).toBe(true);
+        expect(reopening).toBe(
+          addon.supportsMacosManagedTeardown?.() === true ? true : 'teardown-unavailable',
+        );
+
+        if (reopening === true) {
+          // The durable eject intent survives loss of the caller after the OS has detached.
+          await withMacosManagedProjectRecord(home, name, false, async (record) => {
+            const interrupted = await attachEnrolledMacosProject(
+              {
+                ...record,
+                saveAttachment(receipt) {
+                  if (receipt.phase === 'detached')
+                    return Promise.reject(new MacosAttachmentReceiptUnconfirmed());
+                  return record.saveAttachment(receipt);
+                },
+              },
+              inspectionProcesses,
+              signal,
+            );
+            await expect(interrupted.close()).rejects.toBeInstanceOf(
+              MacosManagedAttachmentUnconfirmed,
+            );
+            const saved = await record.readAttachment();
+            if (saved?.phase !== 'ejecting') throw new Error('Missing durable eject intent.');
+            expect(lstatSync(saved.facts.wholeDisk, { throwIfNoEntry: false })).toBeUndefined();
+          });
+          await withMacosManagedProjectRecord(home, name, false, async (record) => {
+            expect((await record.readAttachment())?.phase).toBe('ejecting');
+            const recovered = await attachEnrolledMacosProject(record, inspectionProcesses, signal);
+            await recovered.close();
+            expect((await record.readAttachment())?.phase).toBe('detached');
+          });
+          await withMacosManagedProjectRecord(home, name, false, async (record) => {
+            const settled = await record.readAttachment();
+            if (settled?.phase !== 'detached') throw new Error('Missing fixture teardown receipt.');
+            const { imageIdentity, mountBefore } = settled;
+            await record.saveAttachment({
+              operation: randomUUID(),
+              imageIdentity,
+              mountBefore,
+              phase: 'attaching',
+            });
+          });
+          await withMacosManagedProjectRecord(home, name, false, async (record) => {
+            await expect(
+              attachEnrolledMacosProject(record, inspectionProcesses, signal),
+            ).rejects.toBeInstanceOf(MacosAttachmentReceiptUnconfirmed);
+            expect((await record.readAttachment())?.phase).toBe('attaching');
+            const images = imageList.parse(await inspector.images(signal)).images;
+            expect(images.some((row) => row['image-path'] === enrolled)).toBe(false);
+          });
+          expect(
+            (await lstat(join(enrolled, '..', MANAGED_MACOS_MOUNT), { bigint: true })).dev,
+          ).toBe(hostDevice);
+          ownedImages.delete(enrolled);
+        }
 
         console.log(
           JSON.stringify({
@@ -1207,7 +1278,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             preparedViewLaunchAddedP95Ms: p95(samples),
             fixedRevisionCheckoutObserved: true,
             replacementMountRefused: true,
-            originalImageReopened: true,
+            originalImageReopened: reopening === true,
+            retainedTeardownPassed: reopening === true,
+            durableRecoveryPassed: reopening === true,
             concurrentEditPreserved: true,
           }),
         );
@@ -1235,7 +1308,19 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
     }
     const [first] = failures;
     if (failures.length === 1 && first instanceof Error) throw first;
-    if (failures.length !== 0) throw new AggregateError(failures, 'Project volume fixture failed.');
+    if (failures.length !== 0)
+      throw new AggregateError(
+        failures,
+        failures
+          .map((error) =>
+            error instanceof MacosManagedAttachmentUnconfirmed
+              ? error.stage
+              : error instanceof Error
+                ? error.message
+                : 'unknown fixture error',
+          )
+          .join('\n'),
+      );
   },
   55_000,
 );

@@ -1584,6 +1584,15 @@ outstanding recheck before closing the descriptors. The owner awaits release
 before detaching the attachment, after all consumers have finished.
 An unconfirmed native release retains the admission handle for retry. Full
 production mount recovery and identity-bound teardown are still pending.
+The [ADR-0179](../../decisions/0179-managed-macos-cleanup-targets-a-retained-disk-object.md)
+candidate owns its teardown separately from a command's admission. On a host
+with descriptor-based unmount, it keeps the APFS root open for events and
+invokes ordinary unmount through that descriptor. It verifies the whole
+image's I/O Kit provider and registry identity, opens the same device
+exclusively after unmount, and attempts eject once. The host reconciles the
+kernel media identity, the restored mount directory, and the image registry
+before settling the receipt. A candidate without that capability does not
+begin a new managed attachment.
 The managed content receipt compares the checkout and private view through
 the retained roots. The comparison covers names, file bytes, ownership,
 ordinary mode and the admitted attribute profile. The checkout's root

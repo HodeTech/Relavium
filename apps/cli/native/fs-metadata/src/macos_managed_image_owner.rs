@@ -123,7 +123,7 @@ fn has_backing_descriptor(pid: i32, backing: &libc::stat, deadline: Instant) -> 
     Some(false)
 }
 
-fn prove_backing(backing: &OwnedFd, pid: i32, deadline: Instant) -> Option<String> {
+pub(super) fn prove_backing(backing: &impl AsRawFd, pid: i32, deadline: Instant) -> Option<String> {
     check_deadline(deadline).ok()?;
     let initial = descriptor_stat(backing.as_raw_fd())?;
     let operator = unsafe { libc::geteuid() };

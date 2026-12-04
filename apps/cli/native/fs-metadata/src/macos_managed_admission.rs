@@ -18,6 +18,8 @@ mod image_owner;
 mod inputs;
 #[path = "macos_managed_project_lease.rs"]
 mod project_lease;
+#[path = "macos_managed_teardown.rs"]
+mod teardown;
 
 const MAX_PATH: usize = 4096;
 const MAX_DEPTH: usize = 32;

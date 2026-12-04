@@ -3,6 +3,29 @@ use super::*;
 
 pub struct ProjectLeaseHandle(Arc<Mutex<Option<ProjectLease>>>);
 
+impl ProjectLeaseHandle {
+    pub(super) fn verified_directory(&self, deadline: Instant) -> Result<File> {
+        let mut holder = self.0.try_lock().map_err(|_| refused())?;
+        let lease = holder.as_mut().ok_or_else(refused)?;
+        lease.valid = lease.valid
+            && verify_private_route(&lease.graph, lease.project, deadline)
+                .is_ok_and(|provenance| provenance == lease.provenance);
+        if !lease.valid {
+            return Err(refused());
+        }
+        lease.graph.dirs[lease.project]
+            .file
+            .try_clone()
+            .map_err(|_| refused())
+    }
+}
+
+impl Clone for ProjectLeaseHandle {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
 struct ProjectLease {
     graph: Graph,
     project: usize,

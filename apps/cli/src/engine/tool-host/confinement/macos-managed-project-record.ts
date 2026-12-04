@@ -18,6 +18,7 @@ import {
   claimMacosProjectDirectory,
   loadNativeMetadataWriteAdapter,
   preparePermissionState,
+  type MacosProjectDirectoryLease,
 } from '../fs-native-metadata.js';
 import { runNativeStage } from '../fs-native-write.js';
 import { normalizeNodeFsIdentity } from '../fs-stage-inventory.js';
@@ -25,6 +26,7 @@ import { macosAttachmentIdentity } from './macos-managed-attachment.js';
 
 const PROJECTS_DIRECTORY = 'managed-projects';
 const ENROLLMENT_NAME = 'enrollment.json';
+const ATTACHMENT_NAME = 'attachment.json';
 const MAX_RECORD_BYTES = 8192;
 const projectName = z
   .string()
@@ -48,21 +50,83 @@ const origin = z
   .strict();
 
 const enrollment = origin.extend({ version: z.literal(1), projectIdentity: identity });
+const attachmentFacts = z
+  .object({
+    mountIdentity: identity,
+    backingOwner: z.string().regex(/^\d{1,10}:\d{1,20}:\d{1,6}$/u),
+    wholeDisk: z.string().regex(/^\/dev\/disk\d{1,10}$/u),
+    media: z.string().regex(/^[0-9a-f-]{36}:\d{1,20}$/iu),
+  })
+  .strict();
+const attachmentFields = z
+  .object({
+    operation: z.string().uuid(),
+    mountBefore: identity,
+    imageIdentity: identity,
+  })
+  .strict();
+const attachment = z.discriminatedUnion('phase', [
+  attachmentFields.extend({ phase: z.literal('attaching') }),
+  attachmentFields.extend({
+    phase: z.enum(['mounted', 'unmounting', 'ejecting', 'detached']),
+    facts: attachmentFacts,
+  }),
+]);
+const attachmentRecord = z
+  .object({ version: z.literal(1), projectIdentity: identity, receipt: attachment })
+  .strict();
 
 type EnrollmentOrigin = z.infer<typeof origin>;
 type Enrollment = z.infer<typeof enrollment>;
+export type MacosAttachmentReceipt = z.infer<typeof attachment>;
+
+function validAttachmentTransition(
+  previous: MacosAttachmentReceipt | undefined,
+  next: MacosAttachmentReceipt,
+): boolean {
+  if (previous === undefined) return next.phase === 'attaching';
+  if (previous.imageIdentity !== next.imageIdentity || previous.mountBefore !== next.mountBefore)
+    return false;
+  if (previous.phase === 'detached')
+    return next.phase === 'attaching' && previous.operation !== next.operation;
+  if (previous.operation !== next.operation || next.phase === 'attaching') return false;
+  if (previous.phase === 'attaching') return next.phase === 'mounted';
+  if (
+    previous.facts.mountIdentity !== next.facts.mountIdentity ||
+    previous.facts.wholeDisk !== next.facts.wholeDisk ||
+    previous.facts.backingOwner !== next.facts.backingOwner ||
+    previous.facts.media !== next.facts.media
+  )
+    return false;
+  if (previous.phase === 'mounted') return next.phase === 'unmounting';
+  if (previous.phase === 'unmounting')
+    return next.phase === 'unmounting' || next.phase === 'ejecting';
+  return next.phase === 'ejecting' || next.phase === 'detached';
+}
 
 export interface MacosManagedProjectRecord {
   readonly directory: string;
   verify(): Promise<void>;
   read(): Promise<Enrollment | undefined>;
   enroll(source: EnrollmentOrigin): Promise<void>;
+  readAttachment(): Promise<MacosAttachmentReceipt | undefined>;
+  saveAttachment(receipt: MacosAttachmentReceipt): Promise<void>;
+  holdAttachment(release: () => Promise<void>): () => void;
+  readonly openTeardown?: MacosProjectDirectoryLease['openTeardown'];
+  readonly mediaAbsent?: MacosProjectDirectoryLease['mediaAbsent'];
 }
 
 /** Publication may have reached disk. Keep the image and reconcile the record under custody. */
 export class MacosEnrollmentUnconfirmed extends HostDeniedError {
   constructor() {
     super('managed macOS project enrollment could not be confirmed');
+  }
+}
+
+/** Keep an attachment when intent or outcome publication is uncertain. */
+export class MacosAttachmentReceiptUnconfirmed extends HostDeniedError {
+  constructor() {
+    super('managed macOS project attachment receipt could not be confirmed');
   }
 }
 
@@ -105,6 +169,8 @@ export async function withMacosManagedProjectRecord<T>(
     if (!available || !(await lease.recheck())) throw refused();
   };
   let result: { readonly value: T } | { readonly error: unknown };
+  let attachmentRelease: (() => Promise<void>) | undefined;
+  let writingAttachment = false;
 
   try {
     syncStateDirectory(project, verifyDirectory);
@@ -113,85 +179,172 @@ export async function withMacosManagedProjectRecord<T>(
       syncStateDirectory(state, flushDirectory);
     }
     await verify();
-    const read = async (): Promise<Enrollment | undefined> => {
+    const readBytes = async (name: string) => {
       await verify();
-      const saved = withStateFile(project, ENROLLMENT_NAME, 'read', (file) => {
+      const saved = withStateFile(project, name, 'read', (file) => {
         check(file.fd, file.path, false);
-        const { bytes } = readStateFile(file, MAX_RECORD_BYTES);
-        try {
-          const parsed = enrollment.parse(
-            JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(bytes)),
-          );
-          if (parsed.projectIdentity !== projectIdentity) throw refused();
-          return parsed;
-        } catch {
-          throw refused();
-        }
+        const { bytes, stat } = readStateFile(file, MAX_RECORD_BYTES);
+        const observed = normalizeNodeFsIdentity(stat);
+        return {
+          bytes: Buffer.from(bytes),
+          dev: observed.dev.toString(),
+          ino: observed.ino.toString(),
+        };
       });
       await verify();
       return saved;
     };
-
+    const decode = (bytes: Buffer | undefined): unknown =>
+      bytes === undefined
+        ? undefined
+        : JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(bytes));
+    const read = async (): Promise<Enrollment | undefined> => {
+      const saved = await readBytes(ENROLLMENT_NAME);
+      if (saved === undefined) return undefined;
+      try {
+        const parsed = enrollment.parse(decode(saved.bytes));
+        if (parsed.projectIdentity !== projectIdentity) throw refused();
+        return parsed;
+      } catch {
+        throw refused();
+      }
+    };
+    const decodeAttachment = (saved: Awaited<ReturnType<typeof readBytes>>) => {
+      if (saved === undefined) return undefined;
+      try {
+        const parsed = attachmentRecord.parse(decode(saved.bytes));
+        if (parsed.projectIdentity !== projectIdentity) throw refused();
+        return parsed.receipt;
+      } catch {
+        throw new MacosAttachmentReceiptUnconfirmed();
+      }
+    };
+    const readAttachment = async (): Promise<MacosAttachmentReceipt | undefined> =>
+      decodeAttachment(await readBytes(ATTACHMENT_NAME));
+    const write = async (
+      name: string,
+      before: Awaited<ReturnType<typeof readBytes>>,
+      bytes: Buffer,
+      uncertain: () => HostDeniedError,
+    ): Promise<void> => {
+      if (bytes.length > MAX_RECORD_BYTES) throw refused();
+      const adapter = await loadNativeMetadataWriteAdapter();
+      if (typeof adapter.preparePrivateNewMetadata !== 'function') throw refused();
+      const processes = createNativeProcessController();
+      const mask = async () => {
+        const value = await captureRequiredCreationMask(
+          processes,
+          adapter.requiresCreationMaskProbe() === true,
+        );
+        await verify();
+        return value;
+      };
+      const stageMask = await mask();
+      const owner = normalizeNodeFsIdentity(project.stat);
+      const path = join(project.path, name);
+      const prepared = await (
+        before === undefined
+          ? adapter.preparePrivateNewMetadata(
+              path,
+              stageMask,
+              owner.dev.toString(),
+              owner.ino.toString(),
+            )
+          : adapter.prepareExistingMetadata(path, false, stageMask)
+      ).catch(() => {
+        throw refused();
+      });
+      try {
+        if (before !== undefined) {
+          const native = await adapter.existingMetadataIdentity(prepared);
+          if (
+            typeof native !== 'object' ||
+            native === null ||
+            !('dev' in native) ||
+            !('ino' in native) ||
+            native.dev !== before.dev ||
+            native.ino !== before.ino
+          )
+            throw refused();
+        }
+        const outcome = await runNativeStage({
+          adapter,
+          prepared,
+          before: before?.bytes ?? null,
+          after: bytes,
+          home: canonicalHome,
+          nonce: randomUUID().replaceAll('-', ''),
+          stageMask,
+          creationMask: mask,
+          beforePublish: verify,
+        });
+        if (outcome === undefined) throw refused();
+        await verify();
+      } catch {
+        throw uncertain();
+      } finally {
+        await (
+          before === undefined
+            ? adapter.releaseNewMetadata(prepared)
+            : adapter.releaseExistingMetadata(prepared)
+        ).catch(() => {
+          throw uncertain();
+        });
+      }
+    };
+    const encode = (value: unknown) => Buffer.from(JSON.stringify(value) + '\n');
     const value = await use({
       directory: project.path,
       verify,
       read,
+      readAttachment,
+      holdAttachment(release) {
+        if (!available || attachmentRelease !== undefined) throw refused();
+        attachmentRelease = release;
+        return () => {
+          if (attachmentRelease === release) attachmentRelease = undefined;
+        };
+      },
+      ...(lease.openTeardown === undefined ? {} : { openTeardown: lease.openTeardown }),
+      ...(lease.mediaAbsent === undefined ? {} : { mediaAbsent: lease.mediaAbsent }),
       async enroll(source) {
         if (!create || (await read()) !== undefined) throw refused();
-        await verify();
         const checked = origin.safeParse(source);
         if (!checked.success) throw refused();
-        const bytes = Buffer.from(
-          JSON.stringify({ ...checked.data, version: 1, projectIdentity }) + '\n',
+        await write(
+          ENROLLMENT_NAME,
+          undefined,
+          encode({ ...checked.data, version: 1, projectIdentity }),
+          () => new MacosEnrollmentUnconfirmed(),
         );
-        if (bytes.length > MAX_RECORD_BYTES) throw refused();
-        const adapter = await loadNativeMetadataWriteAdapter();
-        if (typeof adapter.preparePrivateNewMetadata !== 'function') throw refused();
-        const processes = createNativeProcessController();
-        const mask = async () => {
-          const value = await captureRequiredCreationMask(
-            processes,
-            adapter.requiresCreationMaskProbe() === true,
-          );
-          await verify();
-          return value;
-        };
-        const stageMask = await mask();
-        const owner = normalizeNodeFsIdentity(project.stat);
-        const prepared = await adapter
-          .preparePrivateNewMetadata(
-            join(project.path, ENROLLMENT_NAME),
-            stageMask,
-            owner.dev.toString(),
-            owner.ino.toString(),
-          )
-          .catch(() => {
-            throw refused();
-          });
+      },
+      async saveAttachment(receipt) {
+        if (writingAttachment) throw new MacosAttachmentReceiptUnconfirmed();
+        writingAttachment = true;
         try {
-          await runNativeStage({
-            adapter,
-            prepared,
-            before: null,
-            after: bytes,
-            home: canonicalHome,
-            nonce: randomUUID().replaceAll('-', ''),
-            stageMask,
-            creationMask: mask,
-          });
-          await verify();
-        } catch {
-          throw new MacosEnrollmentUnconfirmed();
+          const value = attachmentRecord.parse({ version: 1, projectIdentity, receipt });
+          const before = await readBytes(ATTACHMENT_NAME);
+          if (!validAttachmentTransition(decodeAttachment(before), value.receipt))
+            throw new MacosAttachmentReceiptUnconfirmed();
+          await write(
+            ATTACHMENT_NAME,
+            before,
+            encode(value),
+            () => new MacosAttachmentReceiptUnconfirmed(),
+          );
         } finally {
-          await adapter.releaseNewMetadata(prepared).catch(() => {
-            throw new MacosEnrollmentUnconfirmed();
-          });
+          writingAttachment = false;
         }
       },
     });
     result = { value };
   } catch (error) {
     result = { error };
+  }
+  try {
+    await attachmentRelease?.();
+  } catch {
+    if ('value' in result) result = { error: new MacosAttachmentReceiptUnconfirmed() };
   } finally {
     available = false;
   }
