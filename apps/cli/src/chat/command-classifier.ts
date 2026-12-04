@@ -37,6 +37,8 @@ export interface CommandClassifyContext extends CommandProject {
   readonly executableTrusted: boolean;
   readonly operands: 'admitted' | 'unknown' | 'protected';
   readonly verifyScripts: readonly string[];
+  /** Set only by Auto on a verified managed macOS route. */
+  readonly managedNodeTestMajor?: '22' | '24';
 }
 
 /** What a command is, and the hard stop it names, if any ([the hard stops](../../../../docs/reference/cli/command-permissions.md#the-hard-stops)). */
@@ -72,6 +74,17 @@ const CARGO_VERIFY_FLAGS: ReadonlySet<string> = new Set([
 const JEST_VERIFY_FLAGS: ReadonlySet<string> = new Set(['--runInBand', '--silent']);
 const PYTEST_VERIFY_FLAGS: ReadonlySet<string> = new Set(['-q', '-x', '-v']);
 const NO_FLAGS: ReadonlySet<string> = new Set();
+const NODE_IN_PROCESS_TEST_FLAGS: ReadonlyMap<string, '22' | '24'> = new Map([
+  ['--experimental-test-isolation=none', '22'],
+  ['--test-isolation=none', '24'],
+]);
+
+/** An explicit Node test mode that runs all of the requested tests in the same process. */
+export function inProcessNodeTestMajor(args: readonly string[]): '22' | '24' | undefined {
+  if (args[0] !== '--test' || args[1] === undefined || !operandsAndFlags(args.slice(2), NO_FLAGS))
+    return undefined;
+  return NODE_IN_PROCESS_TEST_FLAGS.get(args[1]);
+}
 const PRIVILEGE: ReadonlySet<string> = new Set([
   'sudo',
   'doas',
@@ -295,6 +308,7 @@ function verifyCommand(
   program: string,
   tail: readonly string[],
   scripts: readonly string[],
+  managedNodeTestMajor: CommandClassifyContext['managedNodeTestMajor'],
 ): boolean {
   if (PACKAGE_MANAGERS.has(program)) {
     const verb = tail[0];
@@ -311,7 +325,12 @@ function verifyCommand(
     case 'vitest':
       return tail[0] === 'run' && operandsAndFlags(tail.slice(1), NO_FLAGS);
     case 'node':
-      return tail[0] === '--test' && operandsAndFlags(tail.slice(1), NO_FLAGS);
+      return (
+        tail[0] === '--test' &&
+        ((managedNodeTestMajor !== undefined &&
+          inProcessNodeTestMajor(tail) === managedNodeTestMajor) ||
+          operandsAndFlags(tail.slice(1), NO_FLAGS))
+      );
     case 'jest':
       return operandsAndFlags(tail, JEST_VERIFY_FLAGS);
     case 'pytest':
@@ -364,7 +383,10 @@ export function commandOperands(argv: readonly string[]): readonly string[] {
         input = tail.slice(1);
         break;
       case 'node':
-        input = tail[0] === '--test' ? tail.slice(1) : tail;
+        input =
+          tail[0] === '--test'
+            ? tail.slice(inProcessNodeTestMajor(tail) === undefined ? 1 : 2)
+            : tail;
         break;
       case 'go':
         return tail[0] !== 'test'
@@ -409,7 +431,12 @@ export function classifyCommand(
   const c3Reason = classThree(program, tail);
   if (c3Reason !== undefined) return { class: 'C3', c3Reason, ...named };
 
-  if (bounded && trusted && checkedOperands && verifyCommand(program, tail, context.verifyScripts))
+  if (
+    bounded &&
+    trusted &&
+    checkedOperands &&
+    verifyCommand(program, tail, context.verifyScripts, context.managedNodeTestMajor)
+  )
     return { class: 'C1', kind: 'verify', ...named };
 
   return { class: 'C2', ...named };

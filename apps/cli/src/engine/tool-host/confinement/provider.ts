@@ -47,10 +47,14 @@ import { trustedExecutableRoute } from '../executable-route.js';
 import type { NodeFsCapability } from '../fs.js';
 import {
   loadLinuxOverlayInspection,
+  loadNativeMetadataProtocol,
   loadNativeMetadataWriteAdapter,
+  nativeMetadataRuntimeRoot,
   type LinuxOverlayInspection,
 } from '../fs-native-metadata.js';
+import { FS_NATIVE_LOADER_SHA256 } from '../fs-native-loader-integrity.js';
 import { findOnPath } from '../../find-on-path.js';
+import { inProcessNodeTestMajor } from '../../../chat/command-classifier.js';
 import { isWithinFsRoot } from '../fs-policy.js';
 import {
   LINUX_OBSERVER,
@@ -105,6 +109,7 @@ export interface ConfinedLaunch extends Launch {
   readonly mechanism: Mechanism;
   readonly seatbeltReceiptBeforeExec?: true;
   readonly managedMacosReceipt?: true;
+  readonly managedSingleProcess?: true;
   readonly verifyManagedWorkload?: (pid: number, deadline: number) => Promise<boolean>;
   readonly runtimeFds?: readonly number[];
   readonly verifiesRuntimeBeforeExec?: boolean;
@@ -143,6 +148,7 @@ export interface SessionConfinement extends ConfinementAvailability {
 
 type Mechanism = Extract<ConfinementState, { kind: 'active' }>['mechanism'];
 type Unavailable = Extract<ConfinementState, { kind: 'unavailable' }>['reason'];
+type ManagedProbePhase = 'prepare' | 'inputs' | 'launch' | 'publish' | 'cleanup';
 type StoppedReason = Extract<
   Unavailable,
   'start-failed' | 'workspace-protection' | 'linux-workspace-output'
@@ -270,14 +276,19 @@ const managedSystemCommands = new Set(['/usr/bin/true', '/usr/bin/awk', '/bin/ba
 const managedShell = '/bin/bash';
 const managedStat = '/usr/bin/stat';
 const managedProtectedOutputs = ['node_modules', '.cache', '.npm', '.pnpm-store', '.venv', '.tox'];
-const managedSeatbeltProfile = `
+const managedSeatbeltProfile = (inProcess: boolean) => `
 (version 1)
 (deny default)
+${
+  inProcess
+    ? '(deny process-exec* process-fork)'
+    : `
 (allow process-exec* (literal (param "EXECUTABLE")) (literal "/bin/bash") (literal "/usr/bin/stat"))
-(allow process-fork)
+(allow process-fork)`
+}
 (allow signal (target same-sandbox))
 (allow file-read-data (literal "/") (literal "/dev/null"))
-(allow file-read* (literal (param "EXECUTABLE")) (literal "/bin/bash") (literal "/usr/bin/stat")
+(allow file-read* (literal (param "EXECUTABLE")) ${inProcess ? '' : '(literal "/bin/bash") (literal "/usr/bin/stat")'}
   (subpath (param "VIEW")) (subpath (param "SCRATCH")))
 (allow file-write* (subpath (param "VIEW")) (subpath (param "SCRATCH")))
 (deny file-write* (regex (string-append "^" (regex-quote (param "VIEW")) "/(.*/)?(" (param "PROTECTED_COMPONENTS") ")(/|$)")))
@@ -310,6 +321,51 @@ if (result === null) process.exit(125);
 writeSync(4, 'E' + String(result) + '\\n');
 closeSync(4);
 process.exitCode = result;
+`;
+
+/** Startup is host-authored. Wait for verification and close the receipt pipes before entering project tests. */
+const managedSingleProcessPrelude = `
+import { createHash } from 'node:crypto';
+import { closeSync, createReadStream, lstatSync, readFileSync, statSync, writeSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { isMainThread } from 'node:worker_threads';
+if (isMainThread) await prepare();
+async function prepare() {
+const stamp = (path) => {
+  const info = statSync(path, { bigint: true });
+  return String(info.dev) + ':' + String(info.ino) + ':' + String(info.birthtimeNs / 1000000000n);
+};
+let ready = false;
+try {
+  if (process.versions.node.split('.')[0] !== startup.major ||
+      stamp('.') !== startup.cwd || stamp(startup.scratchPath) !== startup.scratch ||
+      stamp(process.execPath) !== startup.executable) throw new Error('startup identity mismatch');
+  const loaderFile = lstatSync(startup.loader);
+  if (!loaderFile.isFile() || loaderFile.size < 1 || loaderFile.size > 65536 ||
+      createHash('sha256').update(readFileSync(startup.loader)).digest('hex') !== startup.loaderDigest)
+    throw new Error('startup loader unavailable');
+  const loader = createRequire(startup.loader)(startup.loader);
+  loader.loadFsMetadataAddon().applyMacosManagedWorkloadProfile(startup.profile, startup.parameters);
+  writeSync(3, 'relavium-ready\\n');
+  ready = true;
+  closeSync(3);
+  writeSync(4, 'R\\n');
+  closeSync(4);
+  const control = createReadStream(null, { fd: 5, autoClose: false });
+  let grant = '';
+  for await (const chunk of control) {
+    grant += chunk.toString('ascii');
+    if (grant.length > 1) process.exit(125);
+  }
+  closeSync(5);
+  if (grant !== 'G') process.exit(125);
+} catch {
+  if (!ready) {
+    try { writeSync(3, 'relavium-refused\\n'); } catch { /* No complete receipt. */ }
+  }
+  process.exit(125);
+}
+}
 `;
 
 /** The fixed Seatbelt helper reports after the profile applies. It closes the side channel before exec. */
@@ -1259,11 +1315,17 @@ export function createSessionConfinement(
     readonly managedFs?: () => Pick<NodeFsCapability, 'prepareManagedWrite'> | undefined;
     readonly hasExtraFilesystemRoots?: () => boolean;
     readonly managedMacos?: OwnedMacosAttachment;
+    readonly observeManagedCandidateRefusal?: (phase: ManagedProbePhase) => void;
   },
   candidateMechanisms?: ReadonlySet<Mechanism>,
 ): SessionConfinement {
   let state: ConfinementState | undefined =
     options.preference === 'off' ? { kind: 'off' } : undefined;
+  const nodeMajor = process.versions.node.split('.')[0];
+  const managedNodeTestMajor =
+    options.managedMacos !== undefined && (nodeMajor === '22' || nodeMajor === '24')
+      ? nodeMajor
+      : undefined;
   let detection: Promise<ConfinementState> | undefined;
   let inspection: Promise<ConfinementState> | undefined;
   const native = options.nativeProcesses ?? createNativeProcessController();
@@ -1319,6 +1381,8 @@ export function createSessionConfinement(
       command.args[0] === '--test' &&
       selected === (await realpath(process.execPath)) &&
       !isWithinFsRoot(attachment.mountPath, selected);
+    const inProcessMajor = isNode ? inProcessNodeTestMajor(command.args) : undefined;
+    const inProcess = inProcessMajor !== undefined;
     const executable = isNode ? selected : command.executable;
     if (
       managedBusy ||
@@ -1339,6 +1403,15 @@ export function createSessionConfinement(
       ...new Set([backend.executable, managedShell, managedStat, ...(isNode ? [] : [executable])]),
     ];
     try {
+      const bootstrap = inProcess ? await realpath(nativeMetadataRuntimeRoot) : undefined;
+      if (
+        bootstrap !== undefined &&
+        (inProcessMajor !== managedNodeTestMajor ||
+          isWithinFsRoot(attachment.mountPath, bootstrap) ||
+          typeof (await loadNativeMetadataProtocol()).applyMacosManagedWorkloadProfile !==
+            'function')
+      )
+        throw refuse();
       for (const tool of tools) {
         if (managedTools.has(tool)) continue;
         controller.signal.throwIfAborted();
@@ -1410,6 +1483,16 @@ export function createSessionConfinement(
       const { view } = managedView;
       const relativeCwd = relative(workspace.root, command.cwd);
       const cwd = join(view.path, relativeCwd);
+      if (inProcess) {
+        // Node can exit without a launch receipt when a literal test operand is missing.
+        for (const testPath of command.args.slice(2)) {
+          controller.signal.throwIfAborted();
+          const target = resolve(cwd, testPath);
+          if (!isWithinFsRoot(view.path, target)) throw refuse();
+          const info = await stat(target);
+          if (!info.isFile() && !info.isDirectory()) throw refuse();
+        }
+      }
       const receipt = await view.prepareLaunch(relativeCwd, executable, isNode, deadline);
       const profileNames = blocked.map((_, index) => `PROTECTED_${index}`);
       const protectedRules = profileNames.map((name) => `(subpath (param "${name}"))`).join(' ');
@@ -1420,15 +1503,40 @@ export function createSessionConfinement(
             traversals.add(parent);
         }
       }
-      const traversalArgs = [...traversals].flatMap((path, index) => [
-        '-D',
-        `TRAVERSE_${index}=${path}`,
-      ]);
       const traversalRules = [...traversals].map(
         (_, index) => `(literal (param "TRAVERSE_${index}"))`,
       );
       const metadata =
         traversalRules.length === 0 ? '' : `(allow file-read-metadata ${traversalRules.join(' ')})`;
+      const parameters: [string, string][] = [
+        ['EXECUTABLE', executable],
+        ['VIEW', view.path],
+        ['SCRATCH', view.scratch],
+        [
+          'PROTECTED_COMPONENTS',
+          [...managedProtectedOutputs, ...WORKSPACE_METADATA_ROOTS, ...instructionSuffixes]
+            .map(seatbeltSuffixPattern)
+            .join('|'),
+        ],
+        ...blocked.map((path, index): [string, string] => [
+          `PROTECTED_${index}`,
+          join(view.path, path),
+        ]),
+        ...[...traversals].map((path, index): [string, string] => [`TRAVERSE_${index}`, path]),
+      ];
+      const profile = `${managedSeatbeltProfile(inProcess)}${isNode ? managedNodeLibraries : ''}${metadata}${protectedRules === '' ? '' : `(deny file-write* ${protectedRules})`}`;
+      const preload =
+        bootstrap !== undefined
+          ? {
+              major: inProcessMajor,
+              loader: join(bootstrap, 'loader.cjs'),
+              loaderDigest: FS_NATIVE_LOADER_SHA256,
+              profile,
+              parameters: parameters.flat(),
+              scratchPath: view.scratch,
+              ...receipt,
+            }
+          : undefined;
       let reuse = false;
       let launchHeld = true;
       const releaseLaunch = () => {
@@ -1438,15 +1546,17 @@ export function createSessionConfinement(
       };
       return {
         mechanism: 'seatbelt',
-        seatbeltReceiptBeforeExec: true,
         managedMacosReceipt: true,
+        ...(inProcess
+          ? { managedSingleProcess: true as const }
+          : { seatbeltReceiptBeforeExec: true as const }),
         ...(isNode
           ? {
               verifyManagedWorkload: (pid: number, limit: number) =>
                 view.verifyWorkload(pid, limit),
             }
           : {}),
-        executable: backend.executable,
+        executable: inProcess ? executable : backend.executable,
         cwd,
         env: isolatedEnvironment(
           {
@@ -1457,36 +1567,31 @@ export function createSessionConfinement(
           },
           view.scratch,
         ),
-        args: [
-          '-D',
-          `EXECUTABLE=${executable}`,
-          '-D',
-          `VIEW=${view.path}`,
-          '-D',
-          `SCRATCH=${view.scratch}`,
-          '-D',
-          `PROTECTED_COMPONENTS=${[...managedProtectedOutputs, ...WORKSPACE_METADATA_ROOTS, ...instructionSuffixes].map(seatbeltSuffixPattern).join('|')}`,
-          ...blocked.flatMap((path, index) => [
-            '-D',
-            `${profileNames[index]}=${join(view.path, path)}`,
-          ]),
-          ...traversalArgs,
-          '-p',
-          `${managedSeatbeltProfile}${isNode ? managedNodeLibraries : ''}${metadata}${protectedRules === '' ? '' : `(deny file-write* ${protectedRules})`}`,
-          managedShell,
-          '--noprofile',
-          '--norc',
-          '-c',
-          MANAGED_SEATBELT_STARTED,
-          'relavium',
-          receipt.cwd,
-          view.scratch,
-          receipt.scratch,
-          receipt.executable,
-          executable,
-          ...(isNode ? ['--input-type=module', '--eval', managedNodePrelude, '--'] : []),
-          ...command.args,
-        ],
+        args:
+          preload === undefined
+            ? [
+                ...parameters.flatMap(([key, value]) => ['-D', `${key}=${value}`]),
+                '-p',
+                profile,
+                managedShell,
+                '--noprofile',
+                '--norc',
+                '-c',
+                MANAGED_SEATBELT_STARTED,
+                'relavium',
+                receipt.cwd,
+                view.scratch,
+                receipt.scratch,
+                receipt.executable,
+                executable,
+                ...(isNode ? ['--input-type=module', '--eval', managedNodePrelude, '--'] : []),
+                ...command.args,
+              ]
+            : [
+                '--import',
+                `data:text/javascript;base64,${Buffer.from(`const startup = ${JSON.stringify(preload)};\n${managedSingleProcessPrelude}`).toString('base64')}`,
+                ...command.args,
+              ],
         async verifyInputsBeforeSpawn(current, boundary = deadline) {
           await view.verify(boundary);
           if (current?.aborted === true || !(await view.recheckLaunch(boundary))) throw refuse();
@@ -1861,6 +1966,7 @@ export function createSessionConfinement(
     const issue = await probeBackend(found, work);
     if (issue !== undefined) return unavailable(issue);
     if (found.mechanism === 'seatbelt' && options.managedMacos !== undefined) {
+      let phase: ManagedProbePhase = 'prepare';
       try {
         const launch = await prepareManagedLaunch(
           found,
@@ -1879,7 +1985,9 @@ export function createSessionConfinement(
         );
         let retired = true;
         try {
+          phase = 'inputs';
           await launch.verifyInputsBeforeSpawn?.(undefined, deadline);
+          phase = 'launch';
           const checked = await run(work, launch.executable, launch.args, launch);
           retired = checked.retired;
           if (!retired) {
@@ -1888,11 +1996,18 @@ export function createSessionConfinement(
           }
           if (!checked.verified || checked.code !== 0) return unavailable('start-failed');
           launch.finishExecution?.();
+          phase = 'publish';
           await launch.publish?.(undefined, 'require-empty', deadline);
         } finally {
-          if (retired) await launch.cleanup?.();
+          if (retired) {
+            const previousPhase = phase;
+            phase = 'cleanup';
+            await launch.cleanup?.();
+            phase = previousPhase;
+          }
         }
       } catch {
+        if (candidateMechanisms !== undefined) options.observeManagedCandidateRefusal?.(phase);
         return unavailable('workspace-protection');
       }
     }
@@ -1972,6 +2087,7 @@ export function createSessionConfinement(
 
   return {
     detect,
+    ...(managedNodeTestMajor === undefined ? {} : { managedNodeTestMajor }),
     ...(options.managedMacos === undefined ? {} : { typedGitRead: 'separate' as const }),
     async commandAvailable(name, cwd) {
       const current = peek();

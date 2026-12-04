@@ -967,7 +967,14 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
           }
           workloadTask = verifyWorkload(pid, deadline)
             .then((verified) => {
-              if (!verified || opts.signal?.aborted === true || control.destroyed)
+              if (
+                !verified ||
+                opts.signal?.aborted === true ||
+                control.destroyed ||
+                performance.now() >= deadline ||
+                child.exitCode !== null ||
+                child.signalCode !== null
+              )
                 return native.stop();
               workloadVerified = true;
               control.end('G');
@@ -1157,7 +1164,10 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
                     !(proofPipe instanceof Readable) ||
                     !proofPipe.readableEnded ||
                     proofPipe.errored !== null ||
-                    workloadReceipt?.text() !== `R\nE${String(code)}\n`)))
+                    workloadReceipt?.text() !==
+                      (preparedLaunch.managedSingleProcess === true
+                        ? 'R\n'
+                        : `R\nE${String(code)}\n`))))
             ) {
               opts.confinement?.outcomeUnverified?.();
               reject(

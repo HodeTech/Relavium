@@ -3559,6 +3559,22 @@ remain unresolved. Automatic activation stays gated. The follow-up keeps
 uncertain command effects out of automatic continuation and prevents
 managed attachment teardown while the command lifetime is unconfirmed.
 
+### Limited managed macOS verification candidate
+
+Under [ADR-0183](../../../decisions/0183-macos-command-qualification-requires-complete-workload-custody.md),
+the mounted Auto fixture ran explicit in-process tests using signed Node 22.23.1
+on ARM64 Darwin 27.0.0 build 26A434. The verified Node process applied Seatbelt
+before test entry, received its launch grant and closed the startup channels.
+The test observed a refused ordinary subprocess, ran an in-process worker thread
+and published a checked file. An absent literal test file is refused before
+launch without invalidating the backend. Existing Verify-kind grants keep their scope.
+Reopening the SQLite connection preserved the result and confirmed-write count.
+The corresponding no-output warm control added 18.15 ms at p95. Node's
+test discovery precedes the bootstrap on these builds. The limited profile still
+needs exact-profile checks for startup, interruption recovery and distribution
+artifact custody before it can be enabled in settings. The general 18-of-20
+compatibility gate still applies to broad automatic confinement.
+
 ### MVP-5 close-out checks
 
 | Area | Evidence and remaining checks |

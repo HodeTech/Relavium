@@ -1881,7 +1881,35 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           '',
         ].join('\n'),
       );
-      git('add', '--', 'example.txt', 'example/input.txt', 'check.test.mjs', 'release.test.mjs');
+      await writeFile(
+        join(source, 'single.test.mjs'),
+        [
+          "import { strict as assert } from 'node:assert';",
+          "import { spawnSync } from 'node:child_process';",
+          "import { writeFileSync } from 'node:fs';",
+          "import { test } from 'node:test';",
+          "import { Worker } from 'node:worker_threads';",
+          "test('in-process project test denies ordinary subprocesses', async () => {",
+          "  assert.equal(spawnSync('/usr/bin/true').error?.code, 'EPERM');",
+          '  await new Promise((resolve, reject) => {',
+          "    const worker = new Worker(new URL('data:text/javascript,export%20%7B%7D'));",
+          "    worker.once('error', reject);",
+          "    worker.once('exit', (code) => code === 0 ? resolve() : reject(new Error('Worker test failed.')));",
+          '  });',
+          "  writeFileSync('in-process-result.txt', 'confirmed without subprocesses\\n');",
+          '});',
+          '',
+        ].join('\n'),
+      );
+      git(
+        'add',
+        '--',
+        'example.txt',
+        'example/input.txt',
+        'check.test.mjs',
+        'release.test.mjs',
+        'single.test.mjs',
+      );
       git(
         '-c',
         'user.name=Fixture',
@@ -1973,11 +2001,15 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               readOnly: false,
             });
             let replaceBeforeWriting = false;
+            let candidateRefusal: string | undefined;
             const confinement = createSessionConfinement(
               {
                 workspace: checkout,
                 home,
                 managedMacos: owned,
+                observeManagedCandidateRefusal: (phase) => {
+                  candidateRefusal = phase;
+                },
                 managedFs: () => ({
                   async prepareManagedWrite(output, cancellation) {
                     if (replaceBeforeWriting) {
@@ -2017,7 +2049,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               const detected = await confinement.detect(signal);
               if (detected.kind !== 'active')
                 throw new Error(
-                  `Expected managed candidate, observed ${JSON.stringify(detected)}.`,
+                  `Expected managed candidate, observed ${JSON.stringify(detected)}${candidateRefusal === undefined ? '' : ` in ${candidateRefusal}`}.`,
                 );
               expect(detected).toMatchObject({
                 mechanism: 'seatbelt',
@@ -2256,14 +2288,36 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 try {
                   runMigrations(client.db);
                   const store = createEffectJournalStore(client.db, journalDeps);
-                  const nodeTest = (file: string, slot: number) => {
+                  const isolationFlag = process.versions.node.startsWith('22.')
+                    ? '--experimental-test-isolation=none'
+                    : '--test-isolation=none';
+                  const missingTest = await processHost.prepareCommand?.(
+                    'node',
+                    ['--test', isolationFlag, 'missing.test.mjs'],
+                    {},
+                    { timeoutMs: 5_000 },
+                    signal,
+                  );
+                  if (missingTest === undefined)
+                    throw new Error('Expected a prepared Node command.');
+                  await expect(
+                    missingTest.dispatch(signal, { kind: 'require' }),
+                  ).rejects.toMatchObject({
+                    reason: 'confinement_start_failed',
+                  });
+                  expect(confinement.peek()?.kind).toBe('active');
+                  const nodeTest = (
+                    file: string,
+                    slot: number,
+                    extraArgs: readonly string[] = [],
+                  ) => {
                     const attempt = { providerAttempt: 0, toolCallId: `session-tool:1:${slot}` };
                     return registry.dispatch(
                       {
                         type: 'tool_call',
                         id: attempt.toolCallId,
                         name: 'run_command',
-                        args: { command: 'node', args: ['--test', file] },
+                        args: { command: 'node', args: ['--test', ...extraArgs, file] },
                       },
                       {
                         nodeId: 'managed-proof',
@@ -2289,7 +2343,19 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                   if (typeof output !== 'object' || output === null || !('stdout' in output))
                     throw new Error('Expected the verified command output.');
                   expect(output.stdout).toContain('ordinary project test');
-                  await expect(nodeTest('release.test.mjs', 1)).rejects.toMatchObject({
+                  const single = await nodeTest('single.test.mjs', 1, [isolationFlag]);
+                  expect(single.output).toMatchObject({ exitCode: 0 });
+                  if (
+                    typeof single.output !== 'object' ||
+                    single.output === null ||
+                    !('stdout' in single.output)
+                  )
+                    throw new Error('Expected the in-process test output.');
+                  expect(single.output.stdout).toContain('in-process project test');
+                  expect(await readFile(join(checkout, 'in-process-result.txt'), 'utf8')).toBe(
+                    'confirmed without subprocesses\n',
+                  );
+                  await expect(nodeTest('release.test.mjs', 2)).rejects.toMatchObject({
                     code: 'unverified',
                     recoverable: false,
                     managedProgress: { publication: 'complete', cleanup: 'unconfirmed' },
@@ -2307,6 +2373,18 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                     journalDeps,
                   ).readSessionDisclosureSnapshot('managed-proof');
                   expect(disclosures).toEqual([
+                    {
+                      toolId: 'run_command',
+                      state: 'committed',
+                      reason: 'turn_incomplete',
+                      managedCommand: {
+                        exitCode: 0,
+                        confirmedWrites: 1,
+                        pendingWrite: false,
+                        publication: 'complete',
+                        cleanup: 'released',
+                      },
+                    },
                     {
                       toolId: 'run_command',
                       state: 'committed',

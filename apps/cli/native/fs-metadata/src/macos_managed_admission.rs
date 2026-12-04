@@ -42,6 +42,57 @@ fn refused() -> Error {
     Error::new(Status::GenericFailure, "managed macOS admission refused")
 }
 
+// The fixed Node bootstrap applies Seatbelt to itself before any project code.
+// Unlike launching through sandbox-exec, this policy can deny every later exec.
+unsafe extern "C" {
+    fn sandbox_init_with_parameters(
+        profile: *const libc::c_char,
+        flags: u64,
+        parameters: *const *const libc::c_char,
+        error: *mut *mut libc::c_char,
+    ) -> libc::c_int;
+    fn sandbox_free_error(error: *mut libc::c_char);
+}
+
+#[napi]
+pub fn apply_macos_managed_workload_profile(
+    profile: String,
+    parameters: Vec<String>,
+) -> Result<()> {
+    if profile.is_empty()
+        || profile.len() > 32_768
+        || parameters.len() > 512
+        || parameters.len() % 2 != 0
+    {
+        return Err(refused());
+    }
+    let profile = CString::new(profile).map_err(|_| refused())?;
+    let parameters: Vec<CString> = parameters
+        .into_iter()
+        .map(|value| {
+            if value.is_empty() || value.len() > MAX_PATH {
+                return Err(refused());
+            }
+            CString::new(value).map_err(|_| refused())
+        })
+        .collect::<Result<_>>()?;
+    let mut pointers: Vec<_> = parameters.iter().map(|value| value.as_ptr()).collect();
+    pointers.push(std::ptr::null());
+    let mut diagnostic = std::ptr::null_mut();
+    // The C strings and their terminated pointer array outlive the call.
+    // Seatbelt applies this policy to the calling process only.
+    let result = unsafe {
+        sandbox_init_with_parameters(profile.as_ptr(), 0, pointers.as_ptr(), &mut diagnostic)
+    };
+    if !diagnostic.is_null() {
+        unsafe { sandbox_free_error(diagnostic) };
+    }
+    if result != 0 {
+        return Err(refused());
+    }
+    Ok(())
+}
+
 fn check_deadline(deadline: Instant) -> Result<()> {
     if Instant::now() >= deadline {
         return Err(refused());

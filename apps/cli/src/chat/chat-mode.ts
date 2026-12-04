@@ -28,6 +28,7 @@ import { commandCardFacts, type CommandCardFacts } from './command-facts.js';
 import {
   classifyCommand,
   DEFAULT_VERIFY_SCRIPTS,
+  inProcessNodeTestMajor,
   type CommandClassification,
   type CommandProject,
 } from './command-classifier.js';
@@ -161,7 +162,7 @@ interface DecisionTrace {
   shownAt: number | undefined;
   answeredAt: number | undefined;
   mode: ChatMode;
-  readonly classification: CommandClassification | undefined;
+  classification: CommandClassification | undefined;
   /** What the optional reviewer did about this command, for the decision row (ADR-0158 section 7); absent when it was not consulted. */
   reviewer: ApprovalReviewerOutcome | undefined;
   settleReviewer?: (used: boolean) => void;
@@ -604,6 +605,7 @@ function commandClassification(
   request: ToolApprovalRequest,
   argv: readonly string[],
   deps: TurnPolicyDeps,
+  managedNodeTestMajor?: '22' | '24',
 ): CommandClassification {
   return classifyCommand(argv, {
     // A command with no pinned directory runs in the work root, and the stops read it there (never the process's own directory, never `''`).
@@ -611,6 +613,7 @@ function commandClassification(
     executableTrusted: request.preparedCommand?.executableTrusted ?? false,
     operands: request.preparedCommand?.operands ?? 'unknown',
     verifyScripts: deps.verifyScripts ?? DEFAULT_VERIFY_SCRIPTS,
+    ...(managedNodeTestMajor === undefined ? {} : { managedNodeTestMajor }),
     ...deps.commandProject,
   });
 }
@@ -657,11 +660,24 @@ async function autoCommand(
   signal: AbortSignalLike | undefined,
 ): Promise<ToolApprovalDecision> {
   trace.scope = 'auto_pass';
-  if (classification.class !== 'C1' || request.preparedCommand === undefined)
+  const managedMajor =
+    argv[0] === 'node' && classification.class === 'C2'
+      ? inProcessNodeTestMajor(argv.slice(1))
+      : undefined;
+  if (
+    request.preparedCommand === undefined ||
+    (classification.class !== 'C1' &&
+      (managedMajor === undefined || deps.confinement?.managedNodeTestMajor !== managedMajor))
+  )
     return { outcome: 'approve' };
   const confinement = await deps.confinement?.detect(signal);
   throwIfAborted(signal);
   if (confinement?.kind !== 'active') return { outcome: 'approve' };
+  if (managedMajor !== undefined) {
+    const managed = commandClassification(request, argv, deps, managedMajor);
+    if (managed.class !== 'C1') return { outcome: 'approve' };
+    trace.classification = managed;
+  }
   const program = argv[0];
   const runtimeVerified =
     program !== undefined && (await deps.confinement?.commandAvailable?.(program, cwd)) !== false;

@@ -42,6 +42,7 @@ export interface ConfinementAvailability {
   readonly detect: (signal?: AbortSignalLike) => Promise<ConfinementState>;
   readonly peek: () => ConfinementState | undefined;
   readonly commandAvailable?: (executable: string, cwd: string) => Promise<boolean>;
+  readonly managedNodeTestMajor?: '22' | '24';
   readonly refresh?: () => Promise<ConfinementState>;
 }
 

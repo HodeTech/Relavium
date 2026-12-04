@@ -71,6 +71,7 @@ interface NativeMetadataProtocol {
   linuxOverlayEntryHasNoAttributes?: (fd: number) => unknown;
   linuxOverlayBookkeepingAttributesSupported?: (fd: number, role: number) => unknown;
   macosManagedAdmissionVersion?: () => unknown;
+  applyMacosManagedWorkloadProfile?: (profile: string, parameters: readonly string[]) => unknown;
   checkMacosImageBacking?: (fd: number, pid: number) => Promise<unknown>;
   openMacosManagedAdmission?: (request: MacosManagedAdmissionRequest) => Promise<unknown>;
   recheckMacosManagedAdmission?: (handle: unknown) => unknown;

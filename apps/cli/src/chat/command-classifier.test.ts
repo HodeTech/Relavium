@@ -39,11 +39,39 @@ describe('command classification before permission lookup', () => {
     ['pnpm', 'test', '../outside.ts'],
     ['vitest', 'watch'],
     ['node', '--test', '--watch'],
+    ['node', '--test', '--test-isolation=process'],
+    ['node', '--test', '--test-isolation=none', '--watch'],
     ['vitest', 'dev'],
     ['mv', 'a', 'b', 'c'],
   ])('uses C2 for an unadmitted shape %j', (...argv) => {
     expect(classifyCommand(argv, context)).toMatchObject({ class: 'C2' });
   });
+
+  it('checks only literal paths after the exact in-process Node switch', () => {
+    expect(commandOperands(['node', '--test', '--test-isolation=none', 'check.test.mjs'])).toEqual([
+      'check.test.mjs',
+    ]);
+  });
+
+  it.each([
+    ['22', '--experimental-test-isolation=none'],
+    ['24', '--test-isolation=none'],
+  ] as const)(
+    'classifies explicit in-process tests only with the managed Node %s profile',
+    (major, flag) => {
+      const argv = ['node', '--test', flag, 'check.test.mjs'];
+      expect(classifyCommand(argv, context).class).toBe('C2');
+      expect(classifyCommand(argv, { ...context, managedNodeTestMajor: major }).class).toBe('C1');
+      expect(
+        classifyCommand(argv, { ...context, managedNodeTestMajor: major === '22' ? '24' : '22' })
+          .class,
+      ).toBe('C2');
+      expect(
+        classifyCommand(argv, { ...context, managedNodeTestMajor: major, operands: 'unknown' })
+          .class,
+      ).toBe('C2');
+    },
+  );
 
   it('uses the same conservative class for unknown executable identity and carries physical refusals', () => {
     const argv = ['pnpm', 'test', 'src/a.ts'];
