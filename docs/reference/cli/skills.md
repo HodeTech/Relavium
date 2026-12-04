@@ -273,9 +273,9 @@ source leaves completed copies in place and is shown in the results.
 An abrupt exit before publication can leave a private `.relavium-skill-import-*`
 directory beside the destination. A new review can retry the copy without using
 that directory. In an existing folder, the next review first asks the native
-adapter to recover any abandoned file staging it can verify. The review waits
-while the folder still contains reserved staging. Each skill is limited to 80
-entries, eight path segments and
+adapter to recover any abandoned file staging it can verify. It skips that
+skill if reserved staging remains. Let any active copy finish before reviewing
+again. Each skill is limited to 80 entries, eight path segments and
 4 MiB of file data. `.relavium/skills`
 is outside discovery because `.relavium` is reserved for Relavium's private state.
 

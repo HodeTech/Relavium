@@ -197,7 +197,10 @@ export async function publishReviewedSkillImports(
       if (signal.aborted && !(cause instanceof SkillImportError)) break;
       results.push({
         candidate,
-        kind: 'failed',
+        kind:
+          cause instanceof SkillImportError && cause.code === 'unconfirmed'
+            ? 'unconfirmed'
+            : 'failed',
         reason: cause instanceof SkillImportError ? cause.message : 'Could not copy this skill.',
       });
     }
@@ -449,56 +452,72 @@ class ImportPublication {
       : await this.adapter.prepareNewMetadata(path, this.#mask);
     const nonce = manifest?.nonce ?? randomUUID().replaceAll('-', '');
     let published = false;
+    let released = false;
     try {
-      const witness = await runNativeStage({
-        adapter: this.adapter,
-        prepared,
-        before: null,
-        after: entry.bytes,
-        home: realpathSync.native(this.plan.home),
-        nonce,
-        stageMask: this.#mask,
-        creationMask: () => this.creationMask(),
-        beforePublish: () => {
-          this.checkChain(parent.path);
-          manifest?.beforePublish();
-          return Promise.resolve();
-        },
-        ...(manifest === undefined ? {} : { publish: manifest.publish }),
-        signal: this.signal,
-      });
-      published = true;
-      if (inPlace && manifest === undefined) this.#retainedCompanions = true;
-      let stat = lstatSync(path, { bigint: true });
+      try {
+        const witness = await runNativeStage({
+          adapter: this.adapter,
+          prepared,
+          before: null,
+          after: entry.bytes,
+          home: realpathSync.native(this.plan.home),
+          nonce,
+          stageMask: this.#mask,
+          creationMask: () => this.creationMask(),
+          beforePublish: () => {
+            this.checkChain(parent.path);
+            manifest?.beforePublish();
+            return Promise.resolve();
+          },
+          ...(manifest === undefined ? {} : { publish: manifest.publish }),
+          signal: this.signal,
+        });
+        published = true;
+        this.recordCopiedFile(parent, path, entry, witness, manifest !== undefined);
+      } finally {
+        await this.adapter.releaseNewMetadata(prepared);
+        released = true;
+      }
+    } catch (cause) {
       if (
-        !stat.isFile() ||
-        stat.nlink !== 1n ||
-        witness === undefined ||
-        !matches(stat, witness) ||
-        realpathSync.native(path) !== path
+        inPlace &&
+        (!released ||
+          (published && (manifest !== undefined || !(cause instanceof SkillImportError))))
       )
         throw new SkillImportError('unconfirmed');
-      let created = { path, parent, expected: objectVersion(stat), directory: false };
-      if (!inPlace) this.#created.push(created);
-      if (!inPlace && entry.executable && process.platform !== 'win32') {
+      throw cause;
+    }
+  }
+
+  private recordCopiedFile(
+    parent: NativeStructuralParent,
+    path: string,
+    entry: Extract<SkillImportEntry, { kind: 'file' }>,
+    witness: NativePublishedIdentity | undefined,
+    manifest: boolean,
+  ): void {
+    const inPlace = this.plan.existingDestination !== undefined;
+    if (inPlace && !manifest) this.#retainedCompanions = true;
+    let stat = lstatSync(path, { bigint: true });
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1n ||
+      witness === undefined ||
+      !matches(stat, witness) ||
+      realpathSync.native(path) !== path
+    )
+      throw new SkillImportError('unconfirmed');
+    let created = { path, parent, expected: objectVersion(stat), directory: false };
+    if (inPlace) this.checkCopiedContents(path, created.expected, entry);
+    else {
+      this.#created.push(created);
+      if (entry.executable && process.platform !== 'win32') {
         stat = setExecutable(path, created.expected);
         created = { ...created, expected: objectVersion(stat) };
         this.#created[this.#created.length - 1] = created;
       }
-      if (inPlace) this.checkCopiedContents(path, created.expected, entry);
-      this.#copied.set(path, created.expected);
-    } catch (cause) {
-      if (inPlace && published && (manifest !== undefined || !(cause instanceof SkillImportError)))
-        throw new SkillImportError('unconfirmed');
-      throw cause;
-    } finally {
-      try {
-        await this.adapter.releaseNewMetadata(prepared);
-      } catch (cause) {
-        if (inPlace) throw new SkillImportError('unconfirmed');
-        throw cause;
-      }
     }
+    this.#copied.set(path, created.expected);
   }
 
   private checkCopiedContents(

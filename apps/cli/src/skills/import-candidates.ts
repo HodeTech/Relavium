@@ -33,6 +33,7 @@ const IMPORT_MESSAGES = {
   bounds: 'The folder exceeds the skill import size or file limit.',
   header: 'SKILL.md is missing from the reviewed folder.',
   conflict: 'Destination already exists.',
+  manifest_exists: 'Destination already has SKILL.md.',
   destination_conflict:
     'An existing destination entry conflicts with the source. Check its type, name and contents.',
   pending_stage:
@@ -69,7 +70,12 @@ export class SkillImportError extends RelaviumError {
   }
 
   get destinationOccupied(): boolean {
-    return this.code === 'conflict' || this.code === 'destination_conflict';
+    return (
+      this.code === 'conflict' ||
+      this.code === 'manifest_exists' ||
+      this.code === 'destination_conflict' ||
+      (this.code === 'entry' && this.conflictPath !== undefined)
+    );
   }
 }
 
@@ -124,7 +130,7 @@ export interface SkillImportReview extends Omit<SkillImportPlan, 'entries'> {
 export type SkillImportOutcome =
   | { readonly kind: 'copied'; readonly candidate: SkillImportCandidate }
   | {
-      readonly kind: 'failed';
+      readonly kind: 'failed' | 'unconfirmed';
       readonly candidate: SkillImportCandidate;
       readonly reason: string;
     };
@@ -298,16 +304,21 @@ class ImportSource {
     for (const name of names.sort(byCodeUnit)) {
       const normalized = foldPathComponent(name);
       const path = join(directory, name);
+      const entryParts = [...parts, name];
       if (this.kept !== undefined && isFsStagePath(path))
         throw new SkillImportError('pending_stage');
       if (!safeComponent(name) || folded.has(normalized) || isProtectedPath(path))
-        throw new SkillImportError('entry');
+        throw this.unsupportedEntry(entryParts);
       folded.add(normalized);
-      this.readEntry(path, [...parts, name]);
+      this.readEntry(path, entryParts);
     }
     const after = checkedImportDirectory(directory, this.jail.directory.dev);
     if (!sameImportIdentity(before, after) || before.ctimeNs !== after.ctimeNs)
       throw new SkillImportError('changed');
+  }
+
+  private unsupportedEntry(parts: readonly string[]): SkillImportError {
+    return new SkillImportError('entry', undefined, this.kept === undefined ? undefined : parts);
   }
 
   private readEntry(path: string, parts: readonly string[]): void {
@@ -331,7 +342,7 @@ class ImportSource {
       route.stat.nlink !== 1n ||
       route.stat.dev !== this.jail.directory.dev
     )
-      throw new SkillImportError('entry');
+      throw this.unsupportedEntry(parts);
     const manifest = parts.length === 1 && basename(path) === 'SKILL.md';
     const edge = manifest ? SKILL_BOUNDS.manifestBytes : MAX_FILE_BYTES;
     const read = readCheckedInstruction(
@@ -381,7 +392,7 @@ export function readSkillImportDestination(
   if (jail === undefined) throw new SkillImportError('path');
   const root = checkedImportDirectory(destination, jail.directory.dev);
   if (lstatSync(join(destination, 'SKILL.md'), { throwIfNoEntry: false }) !== undefined)
-    throw new SkillImportError('conflict');
+    throw new SkillImportError('manifest_exists');
 
   const kept: SkillImportKeptEntry[] = [];
   const existing = new ImportSource(jail, kept);

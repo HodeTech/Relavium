@@ -87,6 +87,10 @@ function describe(entry: SkillPopupRow, status: string): string[] {
   return lines.flatMap((line) => wrapPopupText(line));
 }
 
+function importMayHavePublished(outcome: SkillImportOutcome): boolean {
+  return outcome.kind !== 'failed';
+}
+
 function importRefusalLines({
   candidate,
   reason,
@@ -118,7 +122,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
         readonly refused: readonly SkillImportRefusal[];
       }
     | undefined;
-  let copiedNotice: string | undefined;
+  let refreshNotice: string | undefined;
   let copyAbort: AbortController | undefined;
   let disposed = false;
   const imports = skills.imports;
@@ -368,11 +372,11 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
     notAttempted: number,
   ): void {
     const copied = outcomes.filter((outcome) => outcome.kind === 'copied');
-    const failed = outcomes.filter((outcome) => outcome.kind === 'failed');
+    const failed = outcomes.filter((outcome) => outcome.kind !== 'copied');
     const summary =
       `${copied.length} copied · ${refused.length} skipped · ${failed.length} need attention` +
       (notAttempted > 0 ? ` · ${notAttempted} stopped` : '');
-    copiedNotice = copied.length > 0 ? summary : undefined;
+    refreshNotice = outcomes.some(importMayHavePublished) ? summary : undefined;
     const lines = [
       summary,
       ...copied.map(({ candidate }) => `Copied · ${instructionDisplayPath(candidate.destination)}`),
@@ -391,8 +395,8 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
   }
 
   function finishImport(context: PopupContext): void {
-    const notice = copiedNotice;
-    copiedNotice = undefined;
+    const notice = refreshNotice;
+    refreshNotice = undefined;
     context.goToStep(LIST);
     if (notice === undefined) return;
     const refreshFailed = () => {
@@ -419,7 +423,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
   }
 
   function refreshClosedImport(): void {
-    copiedNotice = undefined;
+    refreshNotice = undefined;
     const refresh = imports?.refresh;
     if (refresh === undefined || disposed) return;
     startPopupWork(
@@ -453,7 +457,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
         }
         const outcomes = await imports.publish(plan.ready, signal);
         if (context.signal.aborted) {
-          if (outcomes.some(({ kind }) => kind === 'copied')) refreshClosedImport();
+          if (outcomes.some(importMayHavePublished)) refreshClosedImport();
           return;
         }
         if (abort.signal.aborted && outcomes.length === 0) {
@@ -598,7 +602,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
       },
       closed: (reason) => {
         disposed = reason === 'dispose';
-        if (copiedNotice !== undefined) refreshClosedImport();
+        if (refreshNotice !== undefined) refreshClosedImport();
       },
     },
   );

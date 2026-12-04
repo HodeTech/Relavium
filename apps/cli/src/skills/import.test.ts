@@ -301,9 +301,10 @@ it('verifies copied contents before adopting a companion version for publication
   const plan = prepareSkillImport(work, home, candidate);
   const adapter = await nativeMetadata.loadNativeMetadataWriteAdapter();
   const helper = join(candidate.destination, 'scripts', 'check.sh');
+  const edited = '#!/bin/sh\nexit 1\n';
   const publish: typeof adapter.publishMetadata = async (...args) => {
     const receipt = await adapter.publishMetadata(...args);
-    if (existsSync(helper)) writeFileSync(helper, 'Changed after the copy.');
+    if (existsSync(helper)) writeFileSync(helper, edited);
     return receipt;
   };
   vi.spyOn(nativeMetadata, 'loadNativeMetadataWriteAdapter').mockResolvedValueOnce(
@@ -316,14 +317,14 @@ it('verifies copied contents before adopting a companion version for publication
   await expect(publishSkillImport(plan, new AbortController().signal)).rejects.toMatchObject({
     code: 'incomplete',
   });
-  expect(readFileSync(helper, 'utf8')).toBe('Changed after the copy.');
+  expect(readFileSync(helper, 'utf8')).toBe(edited);
   expect(existsSync(join(candidate.destination, 'SKILL.md'))).toBe(false);
 });
 
 it('reports a failed check after the manifest is published as unconfirmed', async () => {
   const { work, home, candidate } = setup();
   mkdirSync(candidate.destination, { recursive: true });
-  const plan = prepareSkillImport(work, home, candidate);
+  const review = prepareSkillImportReview(work, home, candidate);
   const adapter = await nativeMetadata.loadNativeMetadataWriteAdapter();
   if (
     !nativeMetadata.supportsStructuralChanges(adapter) ||
@@ -343,9 +344,8 @@ it('reports a failed check after the manifest is published as unconfirmed', asyn
       },
     }),
   );
-  await expect(publishSkillImport(plan, new AbortController().signal)).rejects.toMatchObject({
-    code: 'unconfirmed',
-  });
+  const outcomes = await publishReviewedSkillImports([review], new AbortController().signal);
+  expect(outcomes).toMatchObject([{ kind: 'unconfirmed', candidate }]);
 });
 
 it('asks native recovery about reserved staging without adopting unowned entries', async () => {

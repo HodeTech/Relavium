@@ -187,7 +187,7 @@ describe('Skills popup on the real host', () => {
       )
         .lines.map(({ text }) => text)
         .join('\n');
-      expect(firstPage).toContain('Destination already exists.');
+      expect(firstPage).toContain('Destination already has SKILL.md.');
       expect(firstPage).toContain('Existing · .agents/skills/skill-installed');
       expect(firstPage).toContain('Quote descriptions');
 
@@ -277,47 +277,71 @@ describe('Skills popup on the real host', () => {
     expect(existsSync(join(cwd, '.agents', 'skills', name, 'SKILL.md'))).toBe(true);
   });
 
-  it('reviews and fills an existing folder without a manifest after approval', async () => {
-    const source = join(cwd, '.claude', 'skills', 'release');
-    mkdirSync(source, { recursive: true });
-    writeFileSync(join(source, 'SKILL.md'), '---\nname: release\ndescription: Test skill.\n---\n');
-    const rig = reportRig();
-    const port = createSkillImportPort(cwd, home);
-    const publish = vi.fn(port.publish);
-    openSkillsPopup({
-      host: rig.host,
-      origin: 'home',
-      skills: { read: inventory, imports: { ...port, publish } },
-      turnInFlight: () => false,
-    });
-    await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
-    for (let tab = 0; tab < 2; tab += 1) {
+  it.each(['copied', 'unconfirmed'])(
+    'reviews and fills an existing folder, then refreshes after a %s result',
+    async (result) => {
+      const source = join(cwd, '.claude', 'skills', 'release');
+      mkdirSync(source, { recursive: true });
+      writeFileSync(
+        join(source, 'SKILL.md'),
+        '---\nname: release\ndescription: Test skill.\n---\n',
+      );
+      const rig = reportRig();
+      const refresh = vi.fn(() => Promise.resolve());
+      const port = createSkillImportPort(cwd, home, refresh);
+      const publish = vi.fn<typeof port.publish>(async (reviews, signal) => {
+        const outcomes = await port.publish(reviews, signal);
+        if (result === 'copied') return outcomes;
+        return outcomes.map((outcome) =>
+          outcome.kind === 'copied'
+            ? {
+                ...outcome,
+                kind: 'unconfirmed',
+                reason: 'The import outcome could not be confirmed.',
+              }
+            : outcome,
+        );
+      });
+      openSkillsPopup({
+        host: rig.host,
+        origin: 'home',
+        skills: { read: inventory, imports: { ...port, publish } },
+        turnInFlight: () => false,
+      });
+      await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
+      for (let tab = 0; tab < 2; tab += 1) {
+        rig.show();
+        rig.clock.advance(650);
+        rig.press('', { rightArrow: true });
+      }
+      await vi.waitFor(() => expect(rig.words()).toContain('release'));
       rig.show();
       rig.clock.advance(650);
-      rig.press('', { rightArrow: true });
-    }
-    await vi.waitFor(() => expect(rig.words()).toContain('release'));
-    rig.show();
-    rig.clock.advance(650);
-    rig.press('', { return: true });
-    await vi.waitFor(() => expect(rig.words()).toContain('1 ready to copy · 0 skipped'));
-    expect(rig.words()).toContain('release · Add SKILL.md');
-    const identity = lstatSync(skill, { bigint: true });
-    expect(existsSync(join(skill, 'SKILL.md'))).toBe(false);
-    rig.show();
-    rig.clock.advance(900);
-    rig.press('', { return: true });
-    expect(publish).not.toHaveBeenCalled();
-    rig.show();
-    rig.clock.advance(2100);
-    rig.press('y', { ctrl: true });
-    await vi.waitFor(() => expect(rig.words()).toContain('1 copied'));
-    expect(publish).toHaveBeenCalledOnce();
-    expect(lstatSync(skill, { bigint: true }).ino).toBe(identity.ino);
-    expect(readFileSync(join(skill, 'SKILL.md'), 'utf8')).toBe(
-      readFileSync(join(source, 'SKILL.md'), 'utf8'),
-    );
-  });
+      rig.press('', { return: true });
+      await vi.waitFor(() => expect(rig.words()).toContain('1 ready to copy · 0 skipped'));
+      expect(rig.words()).toContain('release · Add SKILL.md');
+      const identity = lstatSync(skill, { bigint: true });
+      expect(existsSync(join(skill, 'SKILL.md'))).toBe(false);
+      rig.show();
+      rig.clock.advance(900);
+      rig.press('', { return: true });
+      expect(publish).not.toHaveBeenCalled();
+      rig.show();
+      rig.clock.advance(2100);
+      rig.press('y', { ctrl: true });
+      const summary = result === 'copied' ? '1 copied' : '0 copied · 0 skipped · 1 need attention';
+      await vi.waitFor(() => expect(rig.words()).toContain(summary));
+      expect(publish).toHaveBeenCalledOnce();
+      expect(lstatSync(skill, { bigint: true }).ino).toBe(identity.ino);
+      expect(readFileSync(join(skill, 'SKILL.md'), 'utf8')).toBe(
+        readFileSync(join(source, 'SKILL.md'), 'utf8'),
+      );
+      rig.show();
+      rig.clock.advance(900);
+      rig.press('', { return: true });
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    },
+  );
 
   it('inserts effective skill names and reserves built-ins across interactive surfaces', () => {
     manifest('Review the prepared checklist.');

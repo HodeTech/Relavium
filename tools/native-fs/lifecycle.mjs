@@ -15,6 +15,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -361,10 +362,12 @@ export async function runLifecycle(binary) {
     });
     const first = await stage();
     const reviewed = proof();
-    writeFileSync(helper, 'edited guide with different bytes');
+    const edited = 'modified guide';
+    writeFileSync(helper, edited);
+    utimesSync(helper, 1735689600, 1735689600);
     await assert.rejects(addon.publishSkillManifest(first, MASK, context.token, reviewed));
     assert.equal(existsSync(target), false);
-    assert.equal(readFileSync(helper, 'utf8'), 'edited guide with different bytes');
+    assert.equal(readFileSync(helper, 'utf8'), edited);
 
     const reviewedAgain = await stage();
     const receipt = await addon.publishSkillManifest(reviewedAgain, MASK, context.token, proof());
@@ -372,7 +375,7 @@ export async function runLifecycle(binary) {
     checkPublishedIdentity(receipt, installed);
     if (process.platform !== 'win32') assert.equal(installed.mode & 0o100n, 0o100n);
     assert.deepEqual(readFileSync(target), bytes);
-    assert.equal(readFileSync(helper, 'utf8'), 'edited guide with different bytes');
+    assert.equal(readFileSync(helper, 'utf8'), edited);
   });
   await run('private-new-directory-binding', async (context) => {
     const { root, home, token, own } = context;
