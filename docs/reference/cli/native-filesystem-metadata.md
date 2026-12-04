@@ -1627,10 +1627,13 @@ from the orderly teardown path.
 
 [ADR-0181](../../decisions/0181-managed-macos-provisioning-retains-the-checkout-destination.md)
 uses the enrolled native attachment for two checkout operations. Preparation
-starts the fixed signed Git image with its working directory selected by an
-open descriptor. It enumerates objects for the approved commit, imports that
-pack into a new local repository, checks the detached revision and flushes the
-staged tree. Its Git config, index and worktree stay outside the transfer. The
+starts the fixed signed Git image suspended. The adapter confirms its kernel
+working directory and signed executable before resuming it. A bounded local
+object snapshot is copied through retained source directories. Git reads that
+snapshot from the same checked staging directory as its clean configuration.
+It imports only objects for the approved commit, verifies the detached revision
+and flushes the staged tree. The source config, index and worktree stay outside
+the transfer. The
 host records the stage name's operation, the checkout identity and a digest
 of the checked tree. Publication rechecks the tree and uses Darwin's
 exclusive descriptor-relative rename. Recovery on the verified original

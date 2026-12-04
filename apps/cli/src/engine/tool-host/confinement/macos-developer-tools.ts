@@ -23,6 +23,7 @@ interface RouteEntry {
 
 interface DeveloperTool {
   readonly executable: string;
+  readonly fileIdentity: string;
   readonly privatePaths: readonly string[];
   readonly recheck: () => void;
 }
@@ -83,6 +84,7 @@ function sameFile(before: BigIntStats, after: BigIntStats): boolean {
   return (
     sameIdentity(before, after) &&
     before.nlink === after.nlink &&
+    before.birthtimeNs === after.birthtimeNs &&
     before.size === after.size &&
     before.mtimeNs === after.mtimeNs &&
     before.ctimeNs === after.ctimeNs
@@ -235,11 +237,14 @@ export function createMacDeveloperToolVerifier() {
         const image = join(directory, 'git');
         await copyCheckedGit(executable, source, image, signal);
         const privateRoute = privateImageRoute(image);
+        const signed = privateRoute[0]?.info;
+        if (signed === undefined) throw refusal('private-route');
         const privatePaths = privateRoute.map(({ path }) => path);
         if (!(await lookup.hasNoPrivatePathAcl(privatePaths))) throw refusal('private-route-acl');
         if (!(await lookup.verifyGitSignature(image))) throw refusal('signature');
         const tool = {
           executable: image,
+          fileIdentity: `${signed.dev}:${signed.ino}:${signed.birthtimeNs}:${signed.size}:${signed.mtimeNs}:${signed.ctimeNs}`,
           privatePaths,
           recheck: () => {
             try {

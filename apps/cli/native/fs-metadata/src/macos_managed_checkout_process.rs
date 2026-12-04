@@ -8,6 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
 
+#[path = "macos_managed_checkout_signature.rs"]
+mod signature;
+
 type AddFchdir =
     unsafe extern "C" fn(*mut libc::posix_spawn_file_actions_t, libc::c_int) -> libc::c_int;
 
@@ -73,7 +76,9 @@ impl SpawnSetup {
             .collect();
         // The fresh process group owns these fixed Git operations. Darwin closes
         // every unrelated descriptor after applying the explicit file actions.
-        let flags = libc::POSIX_SPAWN_SETPGROUP | libc::POSIX_SPAWN_CLOEXEC_DEFAULT;
+        let flags = libc::POSIX_SPAWN_SETPGROUP
+            | libc::POSIX_SPAWN_CLOEXEC_DEFAULT
+            | libc::POSIX_SPAWN_START_SUSPENDED;
         succeeded(unsafe { libc::posix_spawnattr_setflags(&mut self.attr, flags as i16) })?;
         succeeded(unsafe { libc::posix_spawnattr_setpgroup(&mut self.attr, 0) })?;
         succeeded(unsafe { fchdir(&mut self.actions, directory.as_raw_fd()) })?;
@@ -135,7 +140,11 @@ fn exited(pid: libc::pid_t) -> Result<bool> {
             )
         } == 0
         {
-            return Ok(unsafe { info.si_pid() } == pid);
+            return Ok(unsafe { info.si_pid() } == pid
+                && matches!(
+                    info.si_code,
+                    libc::CLD_EXITED | libc::CLD_KILLED | libc::CLD_DUMPED
+                ));
         }
         if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
             return Err(refused());
@@ -202,6 +211,7 @@ impl Drop for Group {
 
 pub(super) struct GitRun<'a> {
     pub(super) executable: &'a CStr,
+    pub(super) authenticate_git: bool,
     pub(super) directory: &'a File,
     pub(super) arguments: &'a [CString],
     pub(super) environment: &'a [CString],
@@ -209,6 +219,33 @@ pub(super) struct GitRun<'a> {
     pub(super) output_bound: usize,
     pub(super) deadline: Instant,
     pub(super) cancelled: &'a AtomicBool,
+}
+
+fn verify_directory(pid: libc::pid_t, directory: &File) -> Result<()> {
+    let mut reported = MaybeUninit::<libc::proc_vnodepathinfo>::uninit();
+    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            reported.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if read != size {
+        return Err(refused());
+    }
+    let child = unsafe { reported.assume_init() }.pvi_cdir.vip_vi.vi_stat;
+    let owned = file_stat(directory)?;
+    if child.vst_dev != owned.st_dev as u32
+        || child.vst_ino != owned.st_ino
+        || (child.vst_birthtime, child.vst_birthtimensec)
+            != (owned.st_birthtime, owned.st_birthtime_nsec)
+    {
+        return Err(refused());
+    }
+    Ok(())
 }
 
 // Retain the exact owned group until a successful retirement observation.
@@ -232,7 +269,18 @@ pub(super) fn run(request: GitRun<'_>, owner: &mut Option<Group>) -> Result<Vec<
     let group = owner.insert(Group { pid, reaped: None });
     drop(child_input);
     drop(child_output);
-    let bytes = exchange(&request, pid, &mut incoming, &mut outgoing);
+    let bytes = (|| {
+        verify_directory(pid, request.directory)?;
+        if request.authenticate_git {
+            signature::verify(pid, request.executable)?;
+        }
+        check_deadline(request.deadline)?;
+        if request.cancelled.load(Ordering::Acquire) || exited(pid)? {
+            return Err(refused());
+        }
+        succeeded(unsafe { libc::kill(pid, libc::SIGCONT) })?;
+        exchange(&request, pid, &mut incoming, &mut outgoing)
+    })();
     drop(incoming);
     drop(outgoing);
     let status = group.retire(Instant::now() + MAX_WORK_TIME)?;
@@ -318,6 +366,7 @@ mod tests {
         let output = run(
             GitRun {
                 executable: c"/bin/pwd",
+                authenticate_git: false,
                 directory: &directory,
                 arguments: &[],
                 environment: &[c"LANG=C".to_owned()],

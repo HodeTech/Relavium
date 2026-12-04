@@ -8,6 +8,8 @@ use super::inputs::DirectoryStream;
 use super::*;
 
 const MAX_OBJECT_FILES: usize = 65_536;
+const MAX_SOURCE_OBJECT_BYTES: u64 = 128 * 1024 * 1024;
+const SOURCE_OBJECTS: &CStr = c"relavium-source-objects";
 const MAX_SELECTED_OBJECTS: usize = 16_384;
 const MAX_CHECKOUT_ENTRIES: usize = 16_384;
 const MAX_CHECKOUT_BYTES: u64 = 128 * 1024 * 1024;
@@ -195,15 +197,55 @@ fn check_work(deadline: Instant, cancelled: &AtomicBool) -> Result<()> {
     Ok(())
 }
 
-fn check_objects(
-    directory: &File,
+fn make_directory(parent: &File, name: &CStr) -> Result<File> {
+    if unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
+        return Err(refused());
+    }
+    open_at(parent, name, DIR_FLAGS)
+}
+
+fn remove(parent: &File, name: &CStr, flags: libc::c_int) -> Result<()> {
+    if unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), flags) } != 0 {
+        return Err(refused());
+    }
+    Ok(())
+}
+
+struct ObjectSnapshot {
+    directory: File,
+    copied: Vec<(CString, Vec<CString>)>,
+}
+
+impl ObjectSnapshot {
+    fn remove(self, parent: &File) -> Result<()> {
+        for (name, files) in self.copied {
+            let child = open_at(&self.directory, &name, DIR_FLAGS)?;
+            for file in files {
+                remove(&child, &file, 0)?;
+            }
+            remove(&self.directory, &name, libc::AT_REMOVEDIR)?;
+        }
+        remove(parent, SOURCE_OBJECTS, libc::AT_REMOVEDIR)
+    }
+}
+
+fn copy_objects(
+    source: &File,
+    destination: &File,
     volume: &Filesystem,
     owner: libc::uid_t,
+    hash_length: usize,
     deadline: Instant,
     cancelled: &AtomicBool,
-) -> Result<()> {
+) -> Result<ObjectSnapshot> {
+    let mut snapshot = ObjectSnapshot {
+        directory: make_directory(destination, SOURCE_OBJECTS)?,
+        copied: Vec::new(),
+    };
     let mut count = 0;
-    let mut roots = DirectoryStream::open(directory)?;
+    let mut remaining = MAX_SOURCE_OBJECT_BYTES;
+    let before = file_stat(source)?;
+    let mut roots = DirectoryStream::open(source)?;
     while let Some(name) = roots.next()? {
         if !checked_name(&name) {
             continue;
@@ -216,8 +258,20 @@ fn check_objects(
         {
             return Err(refused());
         }
-        let child = open_at(directory, &name, DIR_FLAGS)?;
-        ordinary(&child, volume, owner, true)?;
+        let child = open_at(source, &name, DIR_FLAGS)?;
+        let stamp = ordinary(&child, volume, owner, true)?;
+        if crate::macos::capture_acl(child.as_raw_fd())
+            .map_err(|_| refused())?
+            .is_some()
+        {
+            return Err(refused());
+        }
+        let output = if label == b"info" {
+            None
+        } else {
+            Some(make_directory(&snapshot.directory, &name)?)
+        };
+        let mut copied = Vec::new();
         let mut files = DirectoryStream::open(&child)?;
         while let Some(file) = files.next()? {
             if !checked_name(&file) {
@@ -226,22 +280,100 @@ fn check_objects(
             check_work(deadline, cancelled)?;
             count += 1;
             let leaf = file.to_bytes();
-            let allowed = match label {
-                b"info" => matches!(leaf, b"packs" | b"commit-graph"),
+            let include = match label {
+                b"info" if matches!(leaf, b"packs" | b"commit-graph") => false,
                 b"pack" => {
-                    leaf.starts_with(b"pack-")
-                        && [b".pack".as_slice(), b".idx", b".rev", b".bitmap"]
-                            .iter()
-                            .any(|extension| leaf.ends_with(extension))
+                    let (index, extension) = leaf
+                        .strip_prefix(b"pack-")
+                        .and_then(|base| base.split_at_checked(hash_length))
+                        .ok_or_else(refused)?;
+                    if !hexadecimal(index, hash_length) {
+                        return Err(refused());
+                    }
+                    match extension {
+                        b".pack" | b".idx" => true,
+                        b".rev" | b".bitmap" => false,
+                        _ => return Err(refused()),
+                    }
                 }
-                _ => hexadecimal(leaf, 38) || hexadecimal(leaf, 62),
+                dir if dir != b"info" && hexadecimal(leaf, hash_length - 2) => true,
+                _ => return Err(refused()),
             };
-            if count > MAX_OBJECT_FILES || !allowed {
+            if count > MAX_OBJECT_FILES {
                 return Err(refused());
             }
-            let handle = open_at(&child, &file, FILE_FLAGS)?;
-            ordinary(&handle, volume, owner, false)?;
+            if include {
+                let target = output.as_ref().ok_or_else(refused)?;
+                let before = named_stat(&child, &file)?.ok_or_else(refused)?;
+                if !Binding::new(&before).is_regular() {
+                    return Err(refused());
+                }
+                let handle = open_at(&child, &file, FILE_FLAGS)?;
+                let current = ordinary(&handle, volume, owner, false)?;
+                if version(&before) != version(&current) {
+                    return Err(refused());
+                }
+                let size = u64::try_from(current.st_size).map_err(|_| refused())?;
+                remaining = remaining.checked_sub(size).ok_or_else(refused)?;
+                let fd = unsafe {
+                    libc::openat(
+                        target.as_raw_fd(),
+                        file.as_ptr(),
+                        libc::O_WRONLY
+                            | libc::O_CREAT
+                            | libc::O_EXCL
+                            | libc::O_CLOEXEC
+                            | libc::O_NOFOLLOW,
+                        0o600,
+                    )
+                };
+                if fd < 0 {
+                    return Err(refused());
+                }
+                let mut output = unsafe { File::from_raw_fd(fd) };
+                read_file(&handle, size, deadline, cancelled, |bytes| {
+                    output.write_all(bytes).map_err(|_| refused())
+                })?;
+                if version(&file_stat(&handle)?) != version(&current)
+                    || version(&named_stat(&child, &file)?.ok_or_else(refused)?)
+                        != version(&current)
+                {
+                    return Err(refused());
+                }
+                copied.push(file);
+            }
         }
+        if version(&file_stat(&child)?) != version(&stamp)
+            || version(&named_stat(source, &name)?.ok_or_else(refused)?) != version(&stamp)
+        {
+            return Err(refused());
+        }
+        if output.is_some() {
+            snapshot.copied.push((name, copied));
+        }
+    }
+    if version(&file_stat(source)?) != version(&before) {
+        return Err(refused());
+    }
+    Ok(snapshot)
+}
+
+fn read_file(
+    file: &File,
+    size: u64,
+    deadline: Instant,
+    cancelled: &AtomicBool,
+    mut write: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<()> {
+    let mut block = [0u8; 32 * 1024];
+    let mut reader = file.take(size);
+    while reader.limit() != 0 {
+        check_work(deadline, cancelled)?;
+        let length = reader.read(&mut block).map_err(|_| refused())?;
+        if length == 0 {
+            return Err(refused());
+        }
+        write(&block[..length])?;
     }
     Ok(())
 }
@@ -282,16 +414,9 @@ impl CheckoutScan<'_> {
                 return Err(refused());
             }
             self.digest.update(&size.to_be_bytes())?;
-            let mut block = [0u8; 32 * 1024];
-            let mut reader = file.take(size);
-            while reader.limit() != 0 {
-                check_work(self.deadline, self.cancelled)?;
-                let length = reader.read(&mut block).map_err(|_| refused())?;
-                if length == 0 {
-                    return Err(refused());
-                }
-                self.digest.update(&block[..length])?;
-            }
+            read_file(file, size, self.deadline, self.cancelled, |bytes| {
+                self.digest.update(bytes)
+            })?;
         }
         if self.flush {
             file.sync_all().map_err(|_| refused())?;
@@ -452,13 +577,7 @@ pub(super) fn prepare(
         {
             return Err(refused());
         }
-        check_objects(
-            &objects,
-            &source_root.filesystem,
-            owner,
-            deadline,
-            cancelled,
-        )
+        Ok(())
     };
     verify_source()?;
     let git_name = CString::new(request.git.as_bytes()).map_err(|_| refused())?;
@@ -472,10 +591,10 @@ pub(super) fn prepare(
     let git_dir = &git_route.dirs[git_parent];
     let git = open_at(&git_dir.file, git_leaf, FILE_FLAGS)?;
     let git_entry = ordinary(&git, &git_dir.filesystem, owner, false)?;
-    let git_binding = Binding::new(&git_entry);
-    if !matches_identity(git_binding, &request.git_identity) {
+    if git_identity(&git_entry) != request.git_identity || git_entry.st_mode & 0o777 != 0o500 {
         return Err(refused());
     }
+    check_work(deadline, cancelled)?;
     let name = stage_name(&request.operation)?;
     if named_stat(root, c"checkout")?.is_some()
         || unsafe { libc::mkdirat(root.as_raw_fd(), name.as_ptr(), 0o700) } != 0
@@ -508,7 +627,8 @@ pub(super) fn prepare(
         verify_mount()?;
         stage.verify(root)?;
         git_route.recheck(deadline)?;
-        if named_stat(&git_dir.file, git_leaf)?.map(|s| Binding::new(&s)) != Some(git_binding)
+        if named_stat(&git_dir.file, git_leaf)?.map(|s| version(&s)) != Some(version(&git_entry))
+            || version(&file_stat(&git)?) != version(&git_entry)
             || super::teardown::descriptor_path(&git)? != request.git.as_bytes()
         {
             return Err(refused());
@@ -531,24 +651,16 @@ pub(super) fn prepare(
             .collect::<Result<_>>()?;
         local_env.truncate(environment.len());
         if source_read {
-            // Git uses the clean staging config. The only source data it can
-            // address as its object directory is relative to the held cwd.
-            verify_source()?;
-            let path = super::teardown::descriptor_path(&stage.directory)?;
-            let mut git_dir = b"GIT_DIR=".to_vec();
-            git_dir.extend(path);
-            git_dir.extend(b"/.git");
-            local_env.push(CString::new(git_dir).map_err(|_| refused())?);
-            local_env.push(c"GIT_OBJECT_DIRECTORY=.".to_owned());
+            // Both the clean Git configuration and the object snapshot are
+            // reached from the same held working directory.
+            local_env.push(c"GIT_DIR=.git".to_owned());
+            local_env.push(c"GIT_OBJECT_DIRECTORY=.git/relavium-source-objects".to_owned());
         }
         checkout_process::run(
             GitRun {
                 executable: &git_name,
-                directory: if source_read {
-                    &objects
-                } else {
-                    &stage.directory
-                },
+                authenticate_git: true,
+                directory: &stage.directory,
                 arguments: &args,
                 environment: &local_env,
                 input,
@@ -570,6 +682,18 @@ pub(super) fn prepare(
         &[],
         4096,
     )?;
+    let git_data = open_at(&stage.directory, c".git", DIR_FLAGS)?;
+    ordinary(&git_data, &stage.volume, owner, true)?;
+    let snapshot = copy_objects(
+        &objects,
+        &git_data,
+        &source_root.filesystem,
+        owner,
+        rev.len(),
+        deadline,
+        cancelled,
+    )?;
+    verify_source()?;
     let ids = run(
         true,
         &[
@@ -608,8 +732,7 @@ pub(super) fn prepare(
         &ids,
         MAX_PACK_BYTES,
     )?;
-    verify_source()?;
-    let git_data = open_at(&stage.directory, c".git", DIR_FLAGS)?;
+    snapshot.remove(&git_data)?;
     let fd = unsafe {
         libc::openat(
             git_data.as_raw_fd(),
@@ -654,4 +777,17 @@ pub(super) fn prepare(
     verify_mount()?;
     stage.verify(root)?;
     Ok((stage, prepared))
+}
+
+fn git_identity(stat: &libc::stat) -> String {
+    let nanos = |seconds, subsecond| i128::from(seconds) * 1_000_000_000 + i128::from(subsecond);
+    format!(
+        "{}:{}:{}:{}:{}:{}",
+        stat.st_dev,
+        stat.st_ino,
+        nanos(stat.st_birthtime, stat.st_birthtime_nsec),
+        stat.st_size,
+        nanos(stat.st_mtime, stat.st_mtime_nsec),
+        nanos(stat.st_ctime, stat.st_ctime_nsec)
+    )
 }

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { lstat, mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 
 import type { NativeProcessController } from '../../../process/native-process-owner.js';
@@ -164,8 +164,7 @@ export async function withMacosProvisioningGit<T>(
     );
     if (tool === undefined) throw refused();
     tool.recheck();
-    const stat = await lstat(tool.executable, { bigint: true });
-    return await use(tool.executable, `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`);
+    return await use(tool.executable, tool.fileIdentity);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
