@@ -86,6 +86,8 @@ pub struct ManagedOutput {
     pub path: String,
     pub contents: String,
     pub parent: String,
+    pub mode: u32,
+    pub output: String,
     pub target: Option<String>,
 }
 
@@ -502,6 +504,8 @@ impl Outputs<'_> {
             path,
             contents: String::from_utf8(bytes).map_err(|_| refused())?,
             parent: parent.parent_receipt(),
+            mode: u32::from(binding.mode & 0o777),
+            output: now.target_receipt(),
             target: previous.map(|entry| entry.source.target_receipt()),
         });
         Ok(())

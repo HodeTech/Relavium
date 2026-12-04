@@ -413,8 +413,108 @@ struct Admission {
     private_routes: Vec<(usize, Option<Vec<u8>>)>,
     checkout: usize,
     view: usize,
+    view_anchor: Option<usize>,
     inputs: Option<inputs::Receipt>,
+    launch: Option<ManagedLaunch>,
     custody_valid: bool,
+}
+
+struct LaunchDirectory {
+    file: File,
+    binding: Binding,
+    name: CString,
+}
+
+impl LaunchDirectory {
+    fn open(parent: &File, name: CString, volume: &Filesystem) -> Result<Self> {
+        let file = open_at(parent, &name, DIR_FLAGS)?;
+        let binding = Binding::new(&file_stat(&file)?);
+        if binding.uid != unsafe { libc::geteuid() }
+            || binding.mode & 0o7022 != 0
+            || filesystem(&file)? != *volume
+            || entry(parent, &name)? != Some(binding)
+        {
+            return Err(refused());
+        }
+        private_metadata(&file)?;
+        Ok(Self {
+            file,
+            binding,
+            name,
+        })
+    }
+
+    fn verify(&self, parent: &File) -> Result<()> {
+        if Binding::new(&file_stat(&self.file)?) != self.binding
+            || entry(parent, &self.name)? != Some(self.binding)
+        {
+            return Err(refused());
+        }
+        Ok(())
+    }
+}
+
+struct ManagedLaunch {
+    cwd: Vec<LaunchDirectory>,
+    scratch: LaunchDirectory,
+    runtime: File,
+    executable: CString,
+    executable_binding: Binding,
+}
+
+impl ManagedLaunch {
+    fn runtime(path: &std::ffi::CStr) -> Result<File> {
+        let allowed = matches!(
+            path.to_bytes(),
+            b"/usr/bin/true" | b"/usr/bin/awk" | b"/bin/bash" | b"/bin/sh"
+        );
+        if !allowed {
+            return Err(refused());
+        }
+        let fd = unsafe { libc::open(path.as_ptr(), METADATA_FLAGS) };
+        if fd < 0 {
+            return Err(refused());
+        }
+        let file = unsafe { File::from_raw_fd(fd) };
+        let binding = Binding::new(&file_stat(&file)?);
+        if !binding.is_regular()
+            || binding.uid != 0
+            || binding.mode & 0o7022 != 0
+            || filesystem(&file)?.flags & libc::MNT_RDONLY as u32 == 0
+        {
+            return Err(refused());
+        }
+        Ok(file)
+    }
+
+    fn verify(&self, admission: &Admission, deadline: Instant) -> Result<()> {
+        let mut parent = &admission.graph.dirs[admission.view].file;
+        let anchor = admission.view_anchor.ok_or_else(refused)?;
+        self.scratch.verify(&admission.graph.dirs[anchor].file)?;
+        for directory in &self.cwd {
+            check_deadline(deadline)?;
+            directory.verify(parent)?;
+            parent = &directory.file;
+        }
+        if Binding::new(&file_stat(&self.runtime)?) != self.executable_binding
+            || Binding::new(&file_stat(&Self::runtime(&self.executable)?)?)
+                != self.executable_binding
+        {
+            return Err(refused());
+        }
+        Ok(())
+    }
+}
+
+#[napi(object)]
+pub struct ManagedLaunchReceipt {
+    pub cwd: String,
+    pub scratch: String,
+    pub executable: String,
+}
+
+fn child_stamp(binding: Binding) -> String {
+    format!("{}:{}:{}", binding.device, binding.inode, binding.birth.0)
 }
 
 impl Admission {
@@ -581,6 +681,15 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
     let view_route = graph.open_project_route(mount_index, &view_parts, &mount, deadline)?;
     let checkout_index = *checkout_route.last().ok_or_else(refused)?;
     let view_index = *view_route.last().ok_or_else(refused)?;
+    let view_anchor = view_parts
+        .len()
+        .checked_sub(2)
+        .filter(|&index| {
+            index == 0
+                && view_parts[index].as_bytes().starts_with(b".relavium-view-")
+                && view_parts[index + 1].as_c_str() == c"tree"
+        })
+        .map(|index| view_route[index]);
     let checkout = graph.dirs[checkout_index].binding;
     let view = graph.dirs[view_index].binding;
     // Comparing identities also covers alternate APFS case and normalization spellings.
@@ -626,7 +735,9 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
         private_routes,
         checkout: checkout_index,
         view: view_index,
+        view_anchor,
         inputs: None,
+        launch: None,
         custody_valid: true,
     };
     lease.recheck(deadline)?;
@@ -651,7 +762,111 @@ impl Task for OpenManagedAdmission {
 
 #[napi]
 pub fn macos_managed_admission_version() -> u32 {
-    14
+    15
+}
+
+pub struct PrepareManagedLaunch {
+    held: Arc<Mutex<Option<Admission>>>,
+    cwd: String,
+    executable: String,
+    deadline: Instant,
+}
+
+impl Task for PrepareManagedLaunch {
+    type Output = ManagedLaunchReceipt;
+    type JsValue = ManagedLaunchReceipt;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mut guard = self.held.try_lock().map_err(|_| refused())?;
+        let admission = guard.as_mut().ok_or_else(refused)?;
+        if admission.launch.is_some() || admission.inputs.is_none() {
+            return Err(refused());
+        }
+        admission.verify_routes(self.deadline)?;
+        let view = &admission.graph.dirs[admission.view];
+        let anchor = &admission.graph.dirs[admission.view_anchor.ok_or_else(refused)?];
+        let scratch = LaunchDirectory::open(&anchor.file, c"scratch".to_owned(), &view.filesystem)?;
+        if scratch.binding.mode & 0o7077 != 0 || !inputs::is_empty_directory(&scratch.file)? {
+            return Err(refused());
+        }
+        let parts = if self.cwd.is_empty() {
+            Vec::new()
+        } else {
+            path_parts(&self.cwd, false)?
+        };
+        if admission.graph.dirs.len() + parts.len() + 3 > MAX_DIRECTORIES + 1 {
+            return Err(refused());
+        }
+        let mut cwd: Vec<LaunchDirectory> = Vec::with_capacity(parts.len());
+        for name in parts {
+            check_deadline(self.deadline)?;
+            let parent = cwd.last().map_or(&view.file, |item| &item.file);
+            cwd.push(LaunchDirectory::open(parent, name, &view.filesystem)?);
+        }
+        let executable = CString::new(self.executable.as_bytes()).map_err(|_| refused())?;
+        let runtime = ManagedLaunch::runtime(&executable)?;
+        let executable_binding = Binding::new(&file_stat(&runtime)?);
+        let receipt = ManagedLaunchReceipt {
+            cwd: child_stamp(cwd.last().map_or(view.binding, |item| item.binding)),
+            scratch: child_stamp(scratch.binding),
+            executable: child_stamp(executable_binding),
+        };
+        let launch = ManagedLaunch {
+            cwd,
+            scratch,
+            runtime,
+            executable,
+            executable_binding,
+        };
+        launch.verify(admission, self.deadline)?;
+        admission.verify_routes(self.deadline)?;
+        admission.launch = Some(launch);
+        Ok(receipt)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[napi]
+pub fn prepare_macos_managed_launch(
+    handle: External<ManagedAdmissionHandle>,
+    cwd: String,
+    executable: String,
+) -> AsyncTask<PrepareManagedLaunch> {
+    AsyncTask::new(PrepareManagedLaunch {
+        held: Arc::clone(&handle.0),
+        cwd,
+        executable,
+        deadline: Instant::now() + MAX_WORK_TIME,
+    })
+}
+
+#[napi]
+pub fn recheck_macos_managed_launch(handle: External<ManagedAdmissionHandle>) -> bool {
+    let Ok(guard) = handle.0.try_lock() else {
+        return false;
+    };
+    let Some(admission) = guard.as_ref() else {
+        return false;
+    };
+    let deadline = Instant::now() + MAX_WORK_TIME;
+    admission.recheck(deadline).is_ok()
+        && admission
+            .launch
+            .as_ref()
+            .is_some_and(|launch| launch.verify(admission, deadline).is_ok())
+}
+
+#[napi]
+pub fn release_macos_managed_launch(handle: External<ManagedAdmissionHandle>) -> bool {
+    if let Ok(mut guard) = handle.0.try_lock() {
+        if let Some(admission) = guard.as_mut() {
+            return admission.launch.take().is_some();
+        }
+    }
+    false
 }
 
 pub struct ReadManagedOutputs {
@@ -687,10 +902,12 @@ impl Task for ReadManagedOutputs {
 #[napi]
 pub fn read_macos_managed_outputs(
     handle: External<ManagedAdmissionHandle>,
+    remaining_ms: u32,
 ) -> AsyncTask<ReadManagedOutputs> {
     AsyncTask::new(ReadManagedOutputs {
         held: Arc::clone(&handle.0),
-        deadline: Instant::now() + MAX_WORK_TIME,
+        deadline: Instant::now()
+            + MAX_WORK_TIME.min(Duration::from_millis(u64::from(remaining_ms))),
     })
 }
 

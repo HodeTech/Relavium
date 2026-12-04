@@ -2065,9 +2065,51 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               } finally {
                 replaceBeforeWriting = false;
               }
+              expect(preparationFailure).toMatchObject({ reason: 'stale_file' });
               expect(await readFile(join(checkout, 'created.txt'), 'utf8')).toBe(
                 'updated output\n',
               );
+              if ((process.umask() & 0o077) !== 0o077) {
+                const restrictedMode = await processHost.prepareCommand?.(
+                  '/bin/bash',
+                  ['-c', 'umask 077; printf "%s\n" "private fixture" > mode-result.txt'],
+                  {},
+                  { timeoutMs: 5_000 },
+                  signal,
+                );
+                if (restrictedMode === undefined) throw new Error('Expected a file mode fixture.');
+                await expect(restrictedMode.dispatch(signal, { kind: 'require' })).rejects.toThrow(
+                  'workspace changes could not be confirmed',
+                );
+                await expect(lstat(join(checkout, 'mode-result.txt'))).rejects.toMatchObject({
+                  code: 'ENOENT',
+                });
+              }
+              await chmod(join(checkout, 'example'), 0o555);
+              try {
+                const unwritableParent = await processHost.prepareCommand?.(
+                  '/usr/bin/awk',
+                  [
+                    '{ print "first output" > "a-output.txt"; print "second output" > "example/input.txt" }',
+                    'example.txt',
+                  ],
+                  {},
+                  { timeoutMs: 5_000 },
+                  signal,
+                );
+                if (unwritableParent === undefined) throw new Error('Expected a parent fixture.');
+                await expect(
+                  unwritableParent.dispatch(signal, { kind: 'require' }),
+                ).rejects.toThrow('workspace changes could not be confirmed');
+                await expect(lstat(join(checkout, 'a-output.txt'))).rejects.toMatchObject({
+                  code: 'ENOENT',
+                });
+                expect(await readFile(join(checkout, 'example', 'input.txt'), 'utf8')).toBe(
+                  'nested contents\n',
+                );
+              } finally {
+                await chmod(join(checkout, 'example'), 0o755);
+              }
               const control = await processHost.prepareCommand?.(
                 '/usr/bin/true',
                 [],

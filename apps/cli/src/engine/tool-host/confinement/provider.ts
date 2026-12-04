@@ -112,6 +112,7 @@ export interface ConfinedLaunch extends Launch {
   readonly publish?: (
     signal: AbortSignalLike | undefined,
     output: 'publish' | 'require-empty',
+    deadline: number,
   ) => Promise<void>;
   readonly cleanup?: () => Promise<void>;
 }
@@ -270,9 +271,10 @@ const managedSeatbeltProfile = `
 /** The fixed Seatbelt helper reports after the profile applies. It closes the side channel before exec. */
 const SEATBELT_STARTED = `printf 'relavium-ready\\n' >&3 || exit 125; exec 3>&-; exec "$@"`;
 const MANAGED_SEATBELT_STARTED = `
-cwd_stamp=$1; scratch_path=$2; scratch_stamp=$3; shift 3
+cwd_stamp=$1; scratch_path=$2; scratch_stamp=$3; executable_stamp=$4; shift 4
 if [ "$(/usr/bin/stat -f '%d:%i:%B' .)" != "$cwd_stamp" ] ||
-   [ "$(/usr/bin/stat -f '%d:%i:%B' "$scratch_path")" != "$scratch_stamp" ]; then
+   [ "$(/usr/bin/stat -f '%d:%i:%B' "$scratch_path")" != "$scratch_stamp" ] ||
+   [ "$(/usr/bin/stat -f '%d:%i:%B' "$1")" != "$executable_stamp" ]; then
     printf 'relavium-refused\\n' >&3
     exit 125
 fi
@@ -1343,11 +1345,9 @@ export function createSessionConfinement(
         managedView = { view, paths };
       }
       const { view } = managedView;
-      const cwd = join(view.path, relative(workspace.root, command.cwd));
-      const stamp = (current: BigIntStats) =>
-        `${current.dev}:${current.ino}:${current.birthtimeNs / 1_000_000_000n}`;
-      const expectedCwd = stamp(await lstat(cwd, { bigint: true }));
-      const expectedScratch = stamp(await lstat(view.scratch, { bigint: true }));
+      const relativeCwd = relative(workspace.root, command.cwd);
+      const cwd = join(view.path, relativeCwd);
+      const receipt = await view.prepareLaunch(relativeCwd, command.executable);
       const profileNames = blocked.map((_, index) => `PROTECTED_${index}`);
       const protectedRules = profileNames.map((name) => `(subpath (param "${name}"))`).join(' ');
       let reuse = false;
@@ -1382,25 +1382,30 @@ export function createSessionConfinement(
           '-c',
           MANAGED_SEATBELT_STARTED,
           'relavium',
-          expectedCwd,
+          receipt.cwd,
           view.scratch,
-          expectedScratch,
+          receipt.scratch,
+          receipt.executable,
           command.executable,
           ...command.args,
         ],
         verifyInputsBeforeSpawn: async () => view.verify(),
-        recheck,
-        publish: async (current, output) => {
+        recheck() {
+          recheck();
+          if (!view.recheckLaunch()) throw refuse();
+        },
+        publish: async (current, output, deadline) => {
           recheck();
           if (command.executable === '/usr/bin/true') {
             await view.verify();
             reuse = true;
           } else {
-            reuse = !(await view.publish(output === 'publish', current));
+            reuse = !(await view.publish(output === 'publish', deadline, current));
           }
         },
         cleanup: async () => {
           try {
+            view.releaseLaunch();
             if (reuse)
               reuse = await view.clearScratch().then(
                 () => true,
@@ -1773,7 +1778,7 @@ export function createSessionConfinement(
           await launch.verifyInputsBeforeSpawn?.(undefined);
           const checked = await run(work, launch.executable, launch.args, launch);
           if (!checked.verified || checked.code !== 0) return unavailable('start-failed');
-          await launch.publish?.(undefined, 'require-empty');
+          await launch.publish?.(undefined, 'require-empty', deadline);
         } finally {
           await launch.cleanup?.();
         }

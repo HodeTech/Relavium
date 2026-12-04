@@ -2389,7 +2389,12 @@ async function prepareWrite(
       if (managed !== undefined) {
         const verified =
           managed.target === undefined
-            ? await native.checkMacosManagedNewWrite?.(nativePrepared, managed.parent)
+            ? await native.checkMacosManagedNewWrite?.(
+                nativePrepared,
+                managed.parent,
+                managed.mode,
+                initialMask,
+              )
             : await native.checkMacosManagedExistingWrite?.(
                 nativePrepared,
                 managed.parent,

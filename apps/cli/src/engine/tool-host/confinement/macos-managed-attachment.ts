@@ -5,10 +5,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 
-import {
-  createNativeProcessController,
-  type NativeProcessController,
-} from '../../../process/native-process-owner.js';
+import type { NativeProcessController } from '../../../process/native-process-owner.js';
 import { EgressWorkScope } from '../../egress-work.js';
 import { HostDeniedError } from '../errors.js';
 import {
@@ -197,12 +194,22 @@ function withAttachmentCustody(
     recheck: () => checked(() => native.recheck()),
     prepareInputs: () => checked(() => native.prepareInputs()),
     recheckInputs: (scope) => checked(() => native.recheckInputs(scope)),
-    async readOutputs() {
+    async readOutputs(deadline, signal) {
+      const beforeDeadline = () => signal?.aborted !== true && performance.now() < deadline;
+      if (!beforeDeadline()) throw refused();
       if (!(await checkedRoute())) throw refused();
-      const output = await native.readOutputs();
-      if (!(await checkedRoute())) throw refused();
+      const output = await native.readOutputs(deadline, signal);
+      if (!beforeDeadline() || !(await checkedRoute()) || !beforeDeadline()) throw refused();
       return output;
     },
+    async prepareLaunch(cwd, executable) {
+      if (!(await checkedRoute())) throw refused();
+      const receipt = await native.prepareLaunch(cwd, executable);
+      if (!(await checkedRoute())) throw refused();
+      return receipt;
+    },
+    recheckLaunch: () => valid && native.recheckLaunch(),
+    releaseLaunch: () => native.releaseLaunch(),
     async release() {
       try {
         await native.release();
@@ -224,7 +231,7 @@ function canonicalPath(path: string): boolean {
   );
 }
 
-function inventoryDeviceNames(row: ImageInventory[number]): string[] {
+function inventoryDeviceNames(row: Pick<ImageInventory[number], 'system-entities'>): string[] {
   return row['system-entities'].map((entry) => entry['dev-entry']);
 }
 
@@ -773,18 +780,26 @@ async function attachManagedImage(
       );
     const confirmDetached = async (deadline: AbortSignal) => {
       // The utility inventory can briefly retain an entry after the native call returns.
-      // A terminating invocation seals regular dispatch. This one read-only observer is
-      // joined by the retained attachment close and shares its remaining time budget.
-      const shutdownInspector = createMacosAttachmentInspector(createNativeProcessController());
       let absent = false;
       for (;;) {
         deadline.throwIfAborted();
         if (!(await restored())) return false;
-        const inventoryInspector = callerSignal.aborted ? shutdownInspector : inspector;
-        const observedImages = await inventoryInspector.images(deadline).catch((cause: unknown) => {
-          if (!callerSignal.aborted || inventoryInspector === shutdownInspector) throw cause;
-          return shutdownInspector.images(deadline);
+        if (callerSignal.aborted) {
+          // Dispatch has sealed. Use the original validated OS attachment
+          // objects and backing owner, without starting another utility.
+          const gone =
+            (await mediaAbsent(facts.media, facts.backingOwner)) &&
+            (await devicesAbsent(inventoryDeviceNames(attached)));
+          if (gone && absent) return restored();
+          absent = gone;
+          await delay(100, undefined, { signal: deadline });
+          continue;
+        }
+        const observedImages = await inspector.images(deadline).catch((cause: unknown) => {
+          if (!callerSignal.aborted) throw cause;
+          return undefined;
         });
+        if (observedImages === undefined) continue;
         const { images: rows } = await currentInventory(
           imageRegistry.parse(observedImages).images,
           location,

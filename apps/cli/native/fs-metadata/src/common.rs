@@ -1845,6 +1845,20 @@ pub struct CheckManagedWriteReceipt {
     create: Option<SharedNew>,
     parent: String,
     target: Option<String>,
+    creation: Option<(u32, Option<u32>)>,
+}
+
+#[cfg(target_os = "macos")]
+fn managed_parent_writable(parent: &File) -> bool {
+    use std::os::fd::AsRawFd;
+    unsafe {
+        libc::faccessat(
+            parent.as_raw_fd(),
+            c".".as_ptr(),
+            libc::W_OK | libc::X_OK,
+            libc::AT_EACCESS,
+        ) == 0
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1859,12 +1873,17 @@ impl Task for CheckManagedWriteReceipt {
                 let guard = source.lock().map_err(|_| refusal())?;
                 let prepared = guard.as_ref().ok_or_else(refusal)?;
                 Ok(writer_parent_receipt(&prepared.parent)? == self.parent
-                    && writer_target_receipt(&prepared.source)? == *target)
+                    && writer_target_receipt(&prepared.source)? == *target
+                    && managed_parent_writable(&prepared.parent))
             }
             (None, Some(create), None) => {
                 let guard = create.lock().map_err(|_| refusal())?;
                 let prepared = guard.as_ref().ok_or_else(refusal)?;
-                Ok(writer_parent_receipt(&prepared.parent)? == self.parent)
+                let (mode, mask) = self.creation.ok_or_else(refusal)?;
+                let current_mask = crate::macos::observed_mask(mask).map_err(native_error)?;
+                Ok(mode == (0o666 & !current_mask)
+                    && writer_parent_receipt(&prepared.parent)? == self.parent
+                    && managed_parent_writable(&prepared.parent))
             }
             _ => Err(refusal()),
         }
@@ -1887,6 +1906,7 @@ pub fn check_macos_managed_existing_write(
         create: None,
         parent,
         target: Some(target),
+        creation: None,
     })
 }
 
@@ -1895,12 +1915,15 @@ pub fn check_macos_managed_existing_write(
 pub fn check_macos_managed_new_write(
     prepared: External<SharedNew>,
     parent: String,
+    mode: u32,
+    mask: Option<u32>,
 ) -> AsyncTask<CheckManagedWriteReceipt> {
     AsyncTask::new(CheckManagedWriteReceipt {
         source: None,
         create: Some(Arc::clone(prepared.as_ref())),
         parent,
         target: None,
+        creation: Some((mode, mask)),
     })
 }
 

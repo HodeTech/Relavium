@@ -964,7 +964,7 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     if (publish !== undefined && deadline !== undefined) {
       try {
         await runConfinementWork(deadline, opts.signal, (signal) =>
-          publish(signal, opts.readDeadline === undefined ? 'publish' : 'require-empty'),
+          publish(signal, opts.readDeadline === undefined ? 'publish' : 'require-empty', deadline),
         );
       } catch {
         throwIfAborted(opts.signal);

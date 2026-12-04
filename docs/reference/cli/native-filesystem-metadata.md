@@ -1536,7 +1536,7 @@ and independent review remain required.
 ## macOS managed volume admission
 
 [ADR-0178](../../decisions/0178-managed-macos-admission-retains-native-descriptors.md)
-adds an optional, host-private Darwin capability, currently at managed version 13.
+adds an optional, host-private Darwin capability, currently at managed version 15.
 The host supplies canonical absolute backing-image and mount paths after it
 checks the owned image's association with the attached APFS volume. The host
 verification requires the fresh receipt from the owner that attached the
@@ -1579,11 +1579,28 @@ The managed-admission capability has a separate revision check. It requires
 expected-identity support for enrolled directory claims and an asynchronous
 backing observer. An older or incomplete addon leaves it unavailable.
 Invalid facts, ambiguous paths or inspection failures produce a closed host
-error. A refused recheck invalidates the host lease. Release waits for the
-outstanding recheck before closing the descriptors. The owner awaits release
+error. A refused recheck invalidates the host lease. Release joins outstanding
+route, launch and output checks before closing the descriptors. The owner awaits release
 before detaching the attachment, after all consumers have finished.
 An unconfirmed native release retains the admission handle for retry. Full
-production mount recovery and identity-bound teardown are still pending.
+production platform qualification remains pending.
+
+[ADR-0182](../../decisions/0182-managed-macos-commands-bind-launch-and-publication-receipts.md)
+binds each candidate launch to its working directory below the retained view,
+its empty scratch directory and its selected Apple system executable. The
+checks currently cover `true`, `awk`, `bash` and `sh`. The launch helper checks
+the actual working directory, scratch and executable before returning a ready
+receipt. The host retires these launch descriptors before scratch cleanup.
+
+Output observation starts at the retained view directory. The native receipt
+provides bounded UTF-8 file contents, the source parent identity, the expected
+existing target version or absence, and the version of each changed view file.
+The existing checked writer compares these facts against its own retained
+parent and target. A new output must have the writer's normal creation mode.
+Every destination parent must admit write and search access before the first
+write, and the host rechecks the complete output plan against the view after
+write preparation. Native output scanning uses the remaining command budget
+with a three-second upper bound.
 The [ADR-0179](../../decisions/0179-managed-macos-cleanup-targets-a-retained-disk-object.md)
 candidate owns its teardown separately from a command's admission. On a host
 with descriptor-based unmount, it keeps the APFS root open for events and

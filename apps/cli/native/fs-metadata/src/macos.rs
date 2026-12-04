@@ -376,7 +376,9 @@ pub(crate) fn get_creation_mask() -> Option<libc::mode_t> {
     Some(unsafe { get() })
 }
 
-fn observed_mask(host_mask: Option<u32>) -> Result<u32, crate::profile_api::NativeFailure> {
+pub(crate) fn observed_mask(
+    host_mask: Option<u32>,
+) -> Result<u32, crate::profile_api::NativeFailure> {
     use crate::profile_api::NativeFailure;
     if host_mask.is_some_and(|mask| mask > 0o777) {
         return Err(NativeFailure::Unsupported);

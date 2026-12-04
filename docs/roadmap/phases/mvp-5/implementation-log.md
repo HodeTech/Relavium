@@ -3526,9 +3526,14 @@ the native adapter now obtains changed bytes from the admitted view and supplies
 the checkout parent and existing target version to the checked writer. The
 mounted production-path fixture confirmed creation and replacement, refused an
 operator replacement with identical bytes, and prevented a generated instruction
-file below an existing subdirectory. Its twelve paired warm sample had 13.25 ms
-of added p95 latency on the small fixture. This candidate run leaves ordinary C1
-eligibility, interrupted-view recovery, and platform qualification open.
+file below an existing subdirectory. Review corrections verify the new file mode
+and each destination parent's access before the first write. When the second
+destination parent was read-only, neither planned write was published. The
+native launch receipt holds the private working directory, scratch and selected
+Apple system executable until the command has finished. Twelve paired warm
+`/usr/bin/true` calls added 16.35 ms at p95 on the small fixture. That sample
+exercises launches without publication. Ordinary C1 eligibility,
+interrupted-view recovery and platform qualification remain open.
 
 ### MVP-5 close-out checks
 
