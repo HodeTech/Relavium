@@ -146,10 +146,11 @@ function refused(): HostDeniedError {
 }
 
 class MacosMountObservationUnconfirmed extends HostDeniedError {
-  constructor(
-    readonly stage: 'image inventory' | 'volume mapping' | 'physical store' | 'attach receipt',
-  ) {
+  readonly stage: 'image inventory' | 'volume mapping' | 'physical store' | 'attach receipt';
+
+  constructor(stage: MacosMountObservationUnconfirmed['stage']) {
     super('managed macOS project attachment could not be verified');
+    this.stage = stage;
   }
 }
 
@@ -165,18 +166,23 @@ async function assertBackingOwner(
 
 /** The attachment owner keeps custody until disposing this handle has succeeded. */
 export class MacosAttachmentReleaseUnconfirmed extends HostDeniedError {
-  constructor(readonly admission: MacosManagedAdmission) {
+  readonly admission: MacosManagedAdmission;
+
+  constructor(admission: MacosManagedAdmission) {
     super('managed macOS project attachment release is unconfirmed');
+    this.admission = admission;
   }
 }
 
 /** The OS may have attached the image. A fresh observation must precede any cleanup. */
 export class MacosManagedAttachmentUnconfirmed extends HostDeniedError {
-  constructor(
-    readonly attachment: MacosAttachmentLocation | undefined,
-    readonly stage: string,
-  ) {
+  readonly attachment: MacosAttachmentLocation | undefined;
+  readonly stage: string;
+
+  constructor(attachment: MacosAttachmentLocation | undefined, stage: string) {
     super('managed macOS project attachment could not be confirmed');
+    this.attachment = attachment;
+    this.stage = stage;
   }
 }
 
