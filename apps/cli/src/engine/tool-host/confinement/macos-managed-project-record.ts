@@ -50,20 +50,22 @@ const origin = z
   .strict();
 
 const enrollment = origin.extend({ version: z.literal(1), projectIdentity: identity });
-const attachmentFacts = z
+const attachmentMedia = z
   .object({
-    mountIdentity: identity,
     backingOwner: z.string().regex(/^\d{1,10}:\d{1,20}:\d{1,6}$/u),
     wholeDisk: z.string().regex(/^\/dev\/disk\d{1,10}$/u),
     media: z.string().regex(/^[0-9a-f-]{36}(?::\d{1,20}){3}$/iu),
   })
   .strict();
+const attachmentFacts = attachmentMedia.extend({ mountIdentity: identity });
+export const MAX_RETIRED_MACOS_IMAGES = 4;
 const attachmentFields = z
   .object({
     operation: z.string().uuid(),
     boot: z.string().uuid().optional(),
     mountBefore: identity,
     imageIdentity: identity,
+    retired: z.array(attachmentMedia).max(MAX_RETIRED_MACOS_IMAGES).optional(),
   })
   .strict();
 const attachment = z.discriminatedUnion('phase', [
@@ -83,6 +85,7 @@ const attachmentRecord = z
 type EnrollmentOrigin = z.infer<typeof origin>;
 type Enrollment = z.infer<typeof enrollment>;
 export type MacosAttachmentReceipt = z.infer<typeof attachment>;
+export type MacosAttachmentMedia = z.infer<typeof attachmentMedia>;
 
 function validAttachmentTransition(
   previous: MacosAttachmentReceipt | undefined,
@@ -101,7 +104,12 @@ function validAttachmentTransition(
       next.boot !== undefined &&
       previous.boot.toLowerCase() !== next.boot.toLowerCase()
     );
-  if (previous.operation !== next.operation || previous.boot !== next.boot) return false;
+  if (
+    previous.operation !== next.operation ||
+    previous.boot !== next.boot ||
+    JSON.stringify(previous.retired) !== JSON.stringify(next.retired)
+  )
+    return false;
   if (previous.phase === 'attaching')
     return (
       next.phase === 'mounted' ||

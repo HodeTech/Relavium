@@ -1233,11 +1233,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             phase: 'attaching',
           });
           const reopened = await attachEnrolledMacosProject(record, inspectionProcesses, signal);
-          const outputPath = join(reopened.attachment.mountPath, 'checkout', 'result.txt');
+          const outputPath = join(record.directory, MANAGED_MACOS_MOUNT, 'checkout', 'result.txt');
           try {
-            expect(reopened.attachment.volumeUuid).toBe(attached.facts.VolumeUUID);
             expect(identity(await lstat(enrolled, { bigint: true }))).toBe(backing);
-            expect(await readFile(outputPath, 'utf8')).toBe('operator edit\n');
             const active = await record.readAttachment();
             if (active?.phase !== 'mounted') throw new Error('Missing mounted receipt.');
             expect(await record.mediaAbsent?.(active.facts.media, active.facts.backingOwner)).toBe(
@@ -1248,7 +1246,28 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             ).rejects.toBeInstanceOf(HostDeniedError);
             const busyFile = await open(outputPath, constants.O_RDONLY | constants.O_NOFOLLOW);
             try {
-              await expect(reopened.close()).rejects.toBeInstanceOf(MacosManagedAttachmentBusy);
+              let finishCommand: () => void = () => undefined;
+              const joined = new Promise<void>((resolve) => {
+                finishCommand = resolve;
+              });
+              const work = reopened.withAttachment(async (attachment) => {
+                await joined;
+                expect(attachment.volumeUuid).toBe(attached.facts.VolumeUUID);
+                return readFile(outputPath, 'utf8');
+              });
+              const firstClose = expect(reopened.close()).rejects.toBeInstanceOf(
+                MacosManagedAttachmentBusy,
+              );
+              try {
+                await expect(reopened.withAttachment(async () => undefined)).rejects.toBeInstanceOf(
+                  HostDeniedError,
+                );
+                expect((await record.readAttachment())?.phase).toBe('mounted');
+              } finally {
+                finishCommand();
+              }
+              expect(await work).toBe('operator edit\n');
+              await firstClose;
               await expect(reopened.close()).rejects.toBeInstanceOf(MacosManagedAttachmentBusy);
               expect((await record.readAttachment())?.phase).toBe('unmounting');
             } finally {
@@ -1265,6 +1284,19 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         );
 
         if (reopening === true) {
+          for (let attempt = 0; attempt < 4; attempt += 1) {
+            await withMacosManagedProjectRecord(home, name, false, async (record) => {
+              const reopened = await attachEnrolledMacosProject(
+                record,
+                inspectionProcesses,
+                signal,
+              );
+              await reopened.close();
+              const receipt = await record.readAttachment();
+              expect(receipt?.phase).toBe('detached');
+              expect(receipt?.retired).toHaveLength(attempt + 1);
+            });
+          }
           await withMacosManagedProjectRecord(home, name, false, async (record) => {
             const settled = await record.readAttachment();
             if (settled?.phase !== 'detached') throw new Error('Missing fixture teardown receipt.');

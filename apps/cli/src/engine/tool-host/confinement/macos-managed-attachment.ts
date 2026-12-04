@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 
 import type { NativeProcessController } from '../../../process/native-process-owner.js';
+import { EgressWorkScope } from '../../egress-work.js';
 import { HostDeniedError } from '../errors.js';
 import {
   checkedPermissionStateSync,
@@ -19,7 +20,9 @@ import {
   createMacosAttachmentInspector,
 } from './macos-attachment-inspector.js';
 import {
+  MAX_RETIRED_MACOS_IMAGES,
   MacosAttachmentReceiptUnconfirmed,
+  type MacosAttachmentMedia,
   type MacosAttachmentReceipt,
   type MacosManagedProjectRecord,
 } from './macos-managed-project-record.js';
@@ -51,7 +54,7 @@ const attachedImage = attachmentEntities.extend({
 });
 const imageRegistry = z.object({ images: boundedArray(128).pipe(z.array(attachedImage)) });
 type ImageInventory = z.infer<typeof imageRegistry>['images'];
-const retiredInventoryEntry = Symbol('retired managed image inventory entry');
+const retiredInventoryEntries = Symbol('retired managed image inventory entries');
 
 function claimsAttachment(
   row: z.infer<typeof attachedImage>,
@@ -85,7 +88,7 @@ interface MacosAttachmentLocation {
   readonly volumeUuid: string;
   readonly mountedDevice: string;
   readonly mountIdentity: string;
-  readonly [retiredInventoryEntry]?: string;
+  readonly [retiredInventoryEntries]?: readonly string[];
 }
 
 export interface OwnedMacosAttachment extends MacosAttachmentLocation {
@@ -193,15 +196,16 @@ function currentInventory(
   origin: MacosAttachmentLocation,
   confirmAbsent = false,
 ) {
-  const retired = origin[retiredInventoryEntry];
+  const retired = origin[retiredInventoryEntries];
   if (retired === undefined) return images;
-  const stale = images.filter((row) => JSON.stringify(row) === retired);
-  const retiredRow = stale[0];
-  return stale.length === 1 &&
-    retiredRow !== undefined &&
-    (!confirmAbsent || missingInventoryDevices(retiredRow))
-    ? images.filter((row) => row !== retiredRow)
-    : images;
+  const rows = images.map((row) => ({ row, encoded: JSON.stringify(row) }));
+  return rows
+    .filter(({ row, encoded }) => {
+      if (!retired.includes(encoded) || (confirmAbsent && !missingInventoryDevices(row)))
+        return true;
+      return rows.filter((other) => other.encoded === encoded).length !== 1;
+    })
+    .map(({ row }) => row);
 }
 
 async function observe(
@@ -288,8 +292,9 @@ export const MANAGED_MACOS_MOUNT = 'volume';
 const MAX_TEARDOWN_ATTEMPTS = 3;
 
 export interface MountedMacosManagedProject {
-  readonly attachment: OwnedMacosAttachment;
-  /** Join all admitted users before closing. An unconfirmed detach retains custody for retry. */
+  /** Keep the entire invocation and its publication inside this lifetime. */
+  withAttachment<T>(use: (attachment: OwnedMacosAttachment) => Promise<T>): Promise<T>;
+  /** Stop admission and join existing work before attempting teardown. */
   close(): Promise<void>;
 }
 
@@ -335,6 +340,8 @@ export async function attachEnrolledMacosProject(
   let teardown: MacosManagedTeardown | undefined;
   let cleanup: Promise<void> | undefined;
   let closed = false;
+  let finishing = false;
+  const users = new EgressWorkScope();
   let forget: (() => void) | undefined;
   const release = async () => {
     teardown?.release();
@@ -358,6 +365,9 @@ export async function attachEnrolledMacosProject(
   };
   try {
     forget = record.holdAttachment(async () => {
+      finishing = true;
+      users.seal();
+      await users.done;
       await cleanup?.catch(() => undefined);
       await release();
       if (dispatched && !settled) throw new MacosManagedAttachmentUnconfirmed(observed, phase);
@@ -393,23 +403,6 @@ export async function attachEnrolledMacosProject(
     const mountBeforeIdentity = macosAttachmentIdentity(mountBefore);
     const claims = (rows: ImageInventory) =>
       rows.filter((row) => claimsAttachment(row, imagePath, mountPath));
-    const gone = async (
-      remaining: ImageInventory,
-      facts: Extract<MacosAttachmentReceipt, { facts: unknown }>['facts'],
-      priorBootOnly = false,
-    ) => {
-      if (!(await mediaAbsent(facts.media, facts.backingOwner, priorBootOnly))) return false;
-      if (remaining.length === 0) return true;
-      const stale = remaining[0];
-      return (
-        remaining.length === 1 &&
-        stale !== undefined &&
-        stale['image-path'] === imagePath &&
-        String(stale['hdid-pid']) === facts.backingOwner.split(':')[0] &&
-        wholeDisk(stale) === facts.wholeDisk &&
-        missingInventoryDevices(stale)
-      );
-    };
     if (
       previous !== undefined &&
       (previous.imageIdentity !== saved.imageIdentity ||
@@ -420,13 +413,40 @@ export async function attachEnrolledMacosProject(
     const priorBootOnly = prior?.phase === 'mounted' || prior?.phase === 'unmounting';
     const previousFacts =
       prior?.facts ?? (previous?.phase === 'not-started' ? previous.previousFacts : undefined);
-    const previousIsGone = (rows: ImageInventory) => {
-      const matching = claims(rows);
-      return previousFacts === undefined
-        ? matching.length === 0
-        : gone(matching, previousFacts, priorBootOnly);
+    const history = new Map<string, MacosAttachmentMedia>(
+      (previous?.retired ?? []).map((witness) => [witness.media, witness]),
+    );
+    if (previousFacts !== undefined) history.set(previousFacts.media, previousFacts);
+    const verifiedRetired = async (rows: ImageInventory) => {
+      if (
+        previousFacts !== undefined &&
+        !(await mediaAbsent(previousFacts.media, previousFacts.backingOwner, priorBootOnly))
+      )
+        return undefined;
+      const found = new Map<string, ImageInventory[number]>();
+      for (const row of claims(rows)) {
+        if (row['image-path'] !== imagePath || !missingInventoryDevices(row)) return undefined;
+        const disk = wholeDisk(row);
+        const witnesses = [...history.values()].filter(
+          (receipt) =>
+            String(row['hdid-pid']) === receipt.backingOwner.split(':')[0] &&
+            disk === receipt.wholeDisk,
+        );
+        const witness = witnesses[0];
+        if (witnesses.length !== 1 || witness === undefined || found.has(witness.media))
+          return undefined;
+        if (
+          witness.media !== previousFacts?.media &&
+          !(await mediaAbsent(witness.media, witness.backingOwner))
+        )
+          return undefined;
+        found.set(witness.media, row);
+      }
+      return found;
     };
-    if (!(await previousIsGone(registry))) throw new MacosAttachmentReceiptUnconfirmed();
+    const beforeIntent = await verifiedRetired(registry);
+    if (beforeIntent === undefined || beforeIntent.size > MAX_RETIRED_MACOS_IMAGES)
+      throw new MacosAttachmentReceiptUnconfirmed();
     if (prior !== undefined && prior.phase !== 'detached') {
       await record.saveAttachment({ ...prior, phase: 'detached' });
     }
@@ -435,21 +455,32 @@ export async function attachEnrolledMacosProject(
     await fileIdentity();
     if (macosAttachmentIdentity(await lstat(mountPath, { bigint: true })) !== mountBeforeIdentity)
       throw refused();
+    // Retain the rows still shown first. Keep the most recent other witnesses
+    // in case the system inventory returns an older image on the next read.
+    const retireOrder = [...new Set([...beforeIntent.keys(), ...[...history.keys()].reverse()])];
+    const retired = retireOrder.slice(0, MAX_RETIRED_MACOS_IMAGES).flatMap((key) => {
+      const witness = history.get(key);
+      if (witness === undefined) return [];
+      const { media, backingOwner, wholeDisk } = witness;
+      return [{ media, backingOwner, wholeDisk }];
+    });
     const receipt = {
       operation: randomUUID(),
       boot,
       mountBefore: mountBeforeIdentity,
       imageIdentity: saved.imageIdentity,
+      ...(retired.length === 0 ? {} : { retired }),
     };
     signal.throwIfAborted();
     const declaredIntent = { ...receipt, phase: 'attaching' as const, previousFacts };
     await record.saveAttachment(declaredIntent);
     intent = declaredIntent;
-    const afterIntent = await readRegistry();
-    if (!(await previousIsGone(afterIntent))) throw refused();
-    // At most one matching row can survive the old helper, kernel services and
-    // device nodes. Carry that exact observation through the new attachment.
-    const retired = claims(afterIntent)[0];
+    const afterIntent = await verifiedRetired(await readRegistry());
+    if (
+      afterIntent === undefined ||
+      [...afterIntent.keys()].some((key) => !retired.some(({ media }) => media === key))
+    )
+      throw refused();
     signal.throwIfAborted();
     phase = 'attach utility';
     const attached = attachmentEntities.parse(
@@ -470,7 +501,11 @@ export async function attachEnrolledMacosProject(
       volumeUuid: saved.volumeUuid,
       mountedDevice: entity['dev-entry'],
       mountIdentity: macosAttachmentIdentity(mountNow),
-      ...(retired === undefined ? {} : { [retiredInventoryEntry]: JSON.stringify(retired) }),
+      ...(afterIntent.size === 0
+        ? {}
+        : {
+            [retiredInventoryEntries]: [...afterIntent.values()].map((row) => JSON.stringify(row)),
+          }),
     });
     observed = location;
     phase = 'mounted image proof';
@@ -520,7 +555,16 @@ export async function attachEnrolledMacosProject(
           true,
         );
         const remaining = claims(rows);
-        if (await gone(remaining, facts)) {
+        const stale = remaining[0];
+        if (
+          remaining.length <= 1 &&
+          (stale === undefined ||
+            (stale['image-path'] === imagePath &&
+              String(stale['hdid-pid']) === facts.backingOwner.split(':')[0] &&
+              wholeDisk(stale) === facts.wholeDisk &&
+              missingInventoryDevices(stale))) &&
+          (await mediaAbsent(facts.media, facts.backingOwner))
+        ) {
           if (absent) return restored();
           absent = true;
         } else {
@@ -536,6 +580,9 @@ export async function attachEnrolledMacosProject(
       return false;
     };
     const close = async () => {
+      finishing = true;
+      users.seal();
+      await users.done;
       if (uncertain) throw new MacosManagedAttachmentUnconfirmed(location, phase);
       await record.verify();
       await fileIdentity();
@@ -593,7 +640,10 @@ export async function attachEnrolledMacosProject(
       signal.throwIfAborted();
     }
     return {
-      attachment,
+      async withAttachment(use) {
+        if (finishing) throw refused();
+        return users.retainWork(() => use(attachment));
+      },
       close() {
         cleanup ??= close().catch((error: unknown) => {
           cleanup = undefined;
