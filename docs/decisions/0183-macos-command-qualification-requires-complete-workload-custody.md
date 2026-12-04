@@ -78,3 +78,6 @@ retirement for every process it admits.
 
 - [Node 22 command-line test isolation](https://nodejs.org/download/release/v22.23.1/docs/api/cli.html#--experimental-test-isolationmode)
 - [Node 24 command-line test isolation](https://nodejs.org/download/release/v24.22.3/docs/api/cli.html#--test-isolationmode)
+
+> Amended 2026-12-04 by [ADR-0184](0184-enable-the-first-managed-node-confinement-profiles.md).
+> The maintainer authorized the first listed opt-in profiles on the available evidence.

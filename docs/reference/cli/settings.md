@@ -59,9 +59,9 @@ changed explicitly. New chats and model reseats check the selection again.
 **Confinement for Node tests** starts Off. A qualified managed macOS checkout
 can enable it for the next managed chat. Use `node --test --experimental-test-isolation=none`
 with Node 22 or `node --test --test-isolation=none` with Node 24. Test files share
-one Node process. The exact signed Node version must match the qualified
-profile. `/mode`, `/permissions`, and `/doctor` show confinement status.
-The production qualification list is currently empty.
+one Node process. The signed Node version and macOS build must match a
+[supported profile](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md).
+`/mode`, `/permissions`, and `/doctor` show confinement status.
 [Supported scope](command-permissions.md#confinement-in-auto)
 
 ## Installation and maintenance

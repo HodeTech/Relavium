@@ -1009,15 +1009,15 @@ The maintainer's ruling of 2026-12-03 (OD-U9-39), recorded in [ADR-0174](../../d
 The card of the escalation, the toolchain offer and the reactive offer of unit 8 §3.8 and §3.9 do not exist in `auto`; their reason codes (`escalation`, `auto_no_confinement`, `auto_unverified_toolchain`) leave the closed set with them ([below](#the-reason-row-after-unit-9)). Unit 8's `/permissions` Confinement section and its two notices that say `auto asks` change to say what is true here: `Confinement · on`, with the body `Verify commands run confined: no network, writes only inside the project.`, or, where it is not active, no notice at all because `auto` does not ask. A test that needs the network or a tool cache outside the workspace fails confined, and the model reports it. Confinement is **not counted as a protection** in the disclosure: a flag outside the verification grammar makes the command ineligible for confinement. `/permissions` keeps `Confinement · unavailable (<reason>)` where it applies, as information; it no longer says `auto asks`.
 
 [ADR-0183](../../decisions/0183-macos-command-qualification-requires-complete-workload-custody.md)
-defines a limited managed macOS candidate for explicit in-process Node tests.
+defines limited managed macOS confinement for explicit in-process Node tests.
 Its managed Auto route accepts `node --test --experimental-test-isolation=none`
 on Node 22 and `node --test --test-isolation=none` on Node 24, with optional literal
 workspace operands. This mode shares one Node process across test files. The
-candidate denies subprocess creation and executable replacement before tests
+profile denies subprocess creation and executable replacement before tests
 start. The signed runtime must also report the exact qualified Node version
-before tests start. The operator enables this scope under **Models & permissions**
-in `/settings`. Existing Verify-kind grants keep their scope. Exact platform
-qualification is still required before operator activation.
+before tests start. Operators can opt in under **Models & permissions** in
+`/settings` on the [supported profiles](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md).
+Existing Verify-kind grants keep their scope.
 
 ### The hard stops
 

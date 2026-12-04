@@ -748,6 +748,9 @@ lifecycle, detection, and repeatability checks still govern activation. The
 18-of-20 requirement below remains the general profile's workload gate.
 [Limited profile evidence](implementation-log.md#limited-managed-macos-verification-candidate)
 
+The first production entries follow the rollout exception in
+[ADR-0184](../../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md).
+
 1. **A1** Results JSON for every gate leg are committed to the evidence record; ADR-0156 is Accepted for the families that passed, with G1–G6 stated per family.
 2. **A2** Every M row of the hostile corpus is blocked on every gate leg of an active family, each with a valid control; every K row's observed result is recorded in the ADR's "does not promise".
 3. **A3** At least 18 of 20 verify commands pass identically on every gate leg; the others fail with a closed signature.

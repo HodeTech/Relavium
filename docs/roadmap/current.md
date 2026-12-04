@@ -171,13 +171,14 @@ receipt reopened from SQLite. The maintainer accepted the separate limited
 macOS option in [ADR-0183](../decisions/0183-macos-command-qualification-requires-complete-workload-custody.md)
 on 2026-12-04. Its [local candidate](phases/mvp-5/implementation-log.md#limited-managed-macos-verification-candidate)
 ran an explicit in-process Node test, refused an ordinary subprocess and
-published a checked file. Settings exposes the opt-in for a qualified managed
-checkout and the CLI shows its exact command. The production list has no
-qualified profiles yet. Activation requires bounded interruption recovery and
-exact-profile qualification. General automatic confinement also requires the
-broader runtime comparison.
+published a checked file. The maintainer authorized the first opt-in rollout
+on the exact signed Node and macOS profiles in
+[ADR-0184](../decisions/0184-enable-the-first-managed-node-confinement-profiles.md).
+Settings exposes the option on an eligible managed checkout and the CLI shows
+its exact command. General automatic confinement requires the broader
+runtime comparison.
 The [close-out checks](phases/mvp-5/implementation-log.md#mvp-5-close-out-checks)
-record local unit acceptance and the evidence still due before the phase PR.
+record local unit acceptance and the remaining evidence for PR review.
 
 **PR #103 merged (2026-11-28, `79479a62`): MVP-11 (one surface language for the CLI) is complete on `main`, and MVP-5 (context and parity) is next.** The [PR #103 merge checkpoint](phases/phase-2.6-conversational-authoring.md#pr-103-merge-checkpoint-2026-11-28) records what the PR carried (units 1 to 10, the answers to the external review, the CI findings of its first heads, the README), its final-head evidence (**no CI run on `66e362a7` is claimed: its run and the merge commit's had not finished**; SonarCloud's gate on the pull request is OK) and what is still owed: every live row of the Windows runbook on real terminals, the usability protocol, the maintainer decisions the register lists, and the final-head CI read. [PR #103](https://github.com/HodeTech/Relavium/pull/103) was opened on 2026-11-28 with units 1 to 10. The [close-out evidence](phases/mvp-11/closeout-evidence.md) records the 17 acceptance criteria (met, partly met or owed) and the repository measures, the [implementation log](phases/mvp-11/implementation-log.md) the units and the decisions the maintainer is asked to confirm, and [surface-language.md](../reference/cli/surface-language.md) the language as built. npm still serves `0.1.1`; no publication is claimed. The dated blocks below keep the wording they had when written, so a block that says "MVP-11 is next" is older than this one.
 

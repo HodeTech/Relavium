@@ -3682,12 +3682,23 @@ The full CLI rerun passed 31,933 tests. The acceptance-tool suite passed all
 1,194 tests after the permanently collected usage cohort was pinned to the
 597 cases Vitest now collects.
 
+### First managed Node confinement rollout
+
+[ADR-0184](../../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md)
+records the maintainer's direction to enable the three exact signed Node
+profiles and open the MVP-5 PR on the available evidence. The hosted macOS 26
+ARM64 checkout passed on build `25G332` with Node 24.22.3. It added 66.14 ms
+at p95 over 200 warm launch pairs. The local checkout passed with Node 22.23.1
+and 24.22.3 on build `26A434`. Operators can opt in under
+**Models & permissions** in Settings.
+[Passing hosted checkout step](https://github.com/HodeTech/Relavium/actions/runs/47320419578/job/144998178882)
+
 ### MVP-5 close-out checks
 
 | Area | Evidence and remaining checks |
 | --- | --- |
 | U1–U7 | Each unit has a local acceptance record above. The [waiting-message follow-up](#u7-single-follow-up-turn) and [opt-in limits](#opt-in-session-and-tool-round-limits) govern the latest queue and composer behavior. |
-| U8 | The implementation closed under [ADR-0168](../../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md). The [limited macOS option](#limited-managed-macos-verification-candidate) exercised the Auto command and checked publication in the managed checkout locally. Automatic activation still requires bounded interruption recovery and [exact-profile qualification](unit-8-os-confinement.md#8-acceptance-criteria). |
+| U8 | [The first managed Node profiles](#first-managed-node-confinement-rollout) are available for opt-in. [Exact-profile qualification](unit-8-os-confinement.md#8-acceptance-criteria) still governs expansion and general automatic confinement. |
 | U9 | [Implementation and review](#u9-cumulative-review-and-local-evidence) passed local validation. The [reviewer harness](../../../../tools/reviewer-eval/README.md) verifies the offline pipeline. A real-provider measurement needs a selected model and its configured credential. Reviewer defaults to Off. |
 | U10 | [Operator settings and maintenance](#u10-maintenance-acceptance) passed local acceptance. The [settings reference](../../../reference/cli/settings.md) describes the available actions and platform limits. |
 | Final gate | The [phase exit criteria](../mvp-5.md#9-acceptance-and-exit-criteria) require the final-head gate and hosted checks. The [Windows terminal runbook](../../../runbooks/windows-interrupt-evidence.md) and the [manual usability protocol](../mvp-5.md#24-success-measures) hold the real-terminal and participant evidence requirements. |
