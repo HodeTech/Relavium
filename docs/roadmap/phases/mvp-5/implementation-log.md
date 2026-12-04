@@ -3598,6 +3598,22 @@ recovered the view on a second verified attach. A physical restart and the full
 exact-profile acceptance remain open. The local no-output warm control added
 18.88 ms at p95.
 
+The packaged CLI also exercised the attachment through separate processes on
+local ARM64 Darwin 27.0.0 build 26A434. It restored the original mount directory
+on a normal managed chat `SIGTERM`, left a same-boot uncertain receipt held, and
+recovered the bound registered APFS image from a simulated earlier-boot receipt
+in a fresh CLI process. The checkout file survived unchanged and the final
+attachment receipt was `detached`. The boot value was fixture data. This run
+exercised the separate-process and physical-media paths without rebooting macOS.
+
+The operator opt-in now has a settings row under **Models & permissions**. It
+starts Off, checks the verified managed macOS profile before publication, and
+applies to the next eligible managed chat. The runtime checks the exact platform
+and Node version again, then limits Auto admission to the explicit in-process
+verification form. The `/mode`, `/permissions`, and `/doctor` readouts distinguish
+the limited profile. The production qualification list is empty while acceptance
+continues.
+
 The [macOS 26 hosted run](https://github.com/HodeTech/Relavium/actions/runs/47306300819)
 exhausted three attempts to acquire the unmounted image's raw media for eject.
 The native path now drops the retired filesystem descriptor after confirmed

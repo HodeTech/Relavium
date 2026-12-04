@@ -200,7 +200,9 @@ function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
         section('confinement', `Confinement · on · ${mechanism}`),
         ...sentence(
           'confinement-body',
-          "Verify commands run confined: no network, writes only inside the project and the session's scratch folder.",
+          state.nodeTestsOnly === true
+            ? 'Explicit in-process Node tests run confined. They share one process. The OS blocks subprocesses and network access.'
+            : "Verify commands run confined: no network, writes only inside the project and the session's scratch folder.",
         ),
       ];
     }

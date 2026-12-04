@@ -673,6 +673,8 @@ async function autoCommand(
   const confinement = await deps.confinement?.detect(signal);
   throwIfAborted(signal);
   if (confinement?.kind !== 'active') return { outcome: 'approve' };
+  if (confinement.nodeTestsOnly === true && managedMajor === undefined)
+    return { outcome: 'approve' };
   if (managedMajor !== undefined) {
     const managed = commandClassification(request, argv, deps, managedMajor);
     if (managed.class !== 'C1') return { outcome: 'approve' };

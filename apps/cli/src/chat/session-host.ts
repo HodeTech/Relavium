@@ -685,6 +685,7 @@ function buildSessionRuntime(
           home: opts.operatorHomeDir,
           operatorConfigPath: opts.operatorConfigPath,
           preference: opts.chat.confinement,
+          nodeTestOptIn: opts.chat.nodeTestConfinement,
           nativeProcesses: opts.nativeProcesses,
           ...(opts.managedMacos === undefined
             ? {}

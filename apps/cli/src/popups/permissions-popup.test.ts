@@ -270,6 +270,14 @@ describe('the lists (the sheet’s content, in a popup)', () => {
     expect(active).toContain(
       'Verify commands run confined: no network, writes only inside the project',
     );
+    const limited = wordsOf({
+      kind: 'active',
+      mechanism: 'seatbelt',
+      version: '24H232',
+      nodeTestsOnly: true,
+    });
+    expect(limited).toContain('Explicit in-process Node tests run confined.');
+    expect(limited).not.toContain('Verify commands run confined');
     const unavailable = wordsOf({ kind: 'unavailable', reason: 'bubblewrap-missing' });
     expect(unavailable).toContain('Confinement · unavailable');
     expect(unavailable).toContain('/doctor has the details.');

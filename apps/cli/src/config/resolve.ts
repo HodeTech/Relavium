@@ -39,6 +39,7 @@ export interface ResolvedChatConfig {
   readonly attentionBell?: boolean | undefined;
   readonly verifyScripts?: readonly string[] | undefined;
   readonly confinement?: 'auto' | 'off' | undefined;
+  readonly nodeTestConfinement?: boolean | undefined;
   /** `[preferences].command_timeout_seconds` — how long a model's command may run in this session (ADR-0174 §3.6). Absent ⇒ 120. */
   readonly commandTimeoutSeconds?: number | undefined;
   /** Strict project > workspace > operator > ask starting preference (ADR-0116). */
@@ -414,6 +415,9 @@ function resolveChat(
     ...(global?.preferences?.confinement === undefined
       ? {}
       : { confinement: global.preferences.confinement }),
+    ...(global?.preferences?.node_test_confinement === undefined
+      ? {}
+      : { nodeTestConfinement: global.preferences.node_test_confinement }),
     ...(global?.preferences?.command_timeout_seconds === undefined
       ? {}
       : { commandTimeoutSeconds: global.preferences.command_timeout_seconds }),

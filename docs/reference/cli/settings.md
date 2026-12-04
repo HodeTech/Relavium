@@ -56,6 +56,13 @@ saved model that is unavailable for the current provider can be kept as-is or
 changed explicitly. New chats and model reseats check the selection again.
 [Configuration contract](../contracts/config-spec.md#reviewer)
 
+**Confinement for Node tests** starts Off. A qualified managed macOS checkout
+can enable it for the next managed chat. Use `node --test --experimental-test-isolation=none`
+with Node 22 or `node --test --test-isolation=none` with Node 24. Test files share
+one Node process. `/mode`, `/permissions`, and `/doctor` show confinement status.
+The production qualification list is currently empty.
+[Supported scope](command-permissions.md#confinement-in-auto)
+
 ## Installation and maintenance
 
 `This install` shows the running version first. A bundled CLI reports its package version,

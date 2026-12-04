@@ -42,6 +42,7 @@ type EditableFields = {
     | 'copy_on_select'
     | 'show_banner'
     | 'attention_bell'
+    | 'node_test_confinement'
     | 'prompt_cache';
   instructions: 'enabled' | 'load_global';
   notes: 'capture';
@@ -265,8 +266,18 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
       { value: 'off', label: 'Off' },
     ],
   },
-  // The optional second model (ADR-0158 section 9). Operator-only: these rows write the operator's own file, never a repository's. The model's list is not
-  // static (a model id is valid only for the provider a chat is using), so its row opens a picker the session builds from the catalog.
+  {
+    section: 'models',
+    table: 'preferences',
+    name: 'node_test_confinement',
+    label: 'Confinement for Node tests',
+    detail:
+      'Use OS confinement for explicit in-process Node tests on a verified managed macOS checkout.',
+    kind: 'toggle',
+    default: false,
+    timing: 'chat',
+  },
+  // The reviewer model picker uses the catalog for this chat's provider (ADR-0158 §9).
   {
     section: 'models',
     table: 'reviewer',
@@ -417,6 +428,10 @@ export function settingEffect(
     case 'preferences.prompt_cache':
       return after === 'auto'
         ? 'Supported model providers can retain a reusable prefix from your requests.'
+        : undefined;
+    case 'preferences.node_test_confinement':
+      return after === true
+        ? 'Supported test files share one Node process. The OS blocks subprocesses and network access. The next managed chat uses this setting.'
         : undefined;
     case 'undo.enabled':
       return after === true

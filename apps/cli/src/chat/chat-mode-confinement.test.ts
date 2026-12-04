@@ -34,6 +34,7 @@ function setup(
   state: ConfinementState = ACTIVE,
   cache = new ApprovalCache(),
   commandAvailable?: ConfinementAvailability['commandAvailable'],
+  managedNodeTestMajor?: '22' | '24',
 ) {
   const prompt = vi.fn<ApprovalPrompt>(() =>
     Promise.resolve({ outcome: 'approve', scope: 'once' }),
@@ -57,6 +58,7 @@ function setup(
       detect,
       peek: () => state,
       ...(commandAvailable === undefined ? {} : { commandAvailable }),
+      ...(managedNodeTestMajor === undefined ? {} : { managedNodeTestMajor }),
     },
   });
   if (policy.confirm === undefined) throw new Error('Expected an approval hook.');
@@ -70,6 +72,27 @@ function required(decision: ToolApprovalDecision) {
 }
 
 describe.skipIf(!posix)('confinement in auto', () => {
+  it('confines only the explicit version-matched tests on a limited profile', async () => {
+    const { confirm, prompt } = setup(
+      { ...ACTIVE, nodeTestsOnly: true },
+      new ApprovalCache(),
+      undefined,
+      '22',
+    );
+    required(
+      await confirm(
+        request(['node', '--test', '--experimental-test-isolation=none', 'check.test.mjs']),
+      ),
+    );
+    for (const argv of [VERIFY, ['node', '--test'], ['node', '--test', '--test-isolation=none']]) {
+      await expect(confirm(request(argv))).resolves.toMatchObject({
+        outcome: 'approve',
+        commandDisposition: { kind: 'release' },
+      });
+    }
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
   it('confines a verify command where a profile is active and its runtime is verified, with no card', async () => {
     const { confirm, prompt, enqueue } = setup();
     const disposition = required(await confirm(request(VERIFY)));

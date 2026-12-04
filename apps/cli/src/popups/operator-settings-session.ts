@@ -24,7 +24,10 @@ import {
   type PreparedOperatorSetting,
   type PreparedPreferenceRestore,
 } from '../config/write.js';
-import { confinementDetail } from '../engine/tool-host/confinement/state.js';
+import {
+  canEnableNodeTestConfinement,
+  confinementDetail,
+} from '../engine/tool-host/confinement/state.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { CliError } from '../process/cli-error.js';
 import { displayPath } from '../render/notation.js';
@@ -104,6 +107,7 @@ interface PendingSave {
   readonly draft: Draft;
   readonly prepared: PreparedOperatorSetting;
   readonly summary: PopupContent;
+  readonly value: SettingValue | undefined;
 }
 
 function valueLabel(row: OperatorSetting, value: SettingValue | undefined): string {
@@ -296,11 +300,17 @@ export function openOperatorSettings(
     return undefined;
   };
 
+  const nodeTestConfinementAvailable = () =>
+    canEnableNodeTestConfinement(request.port.permissions?.confinement?.peek());
   const rowView = (row: OperatorSetting, search = false): PopupListRow => {
     const configured = configuredSetting(config(), row);
     const tail = configured === undefined ? '' : ' · saved';
     const on =
       row.kind === 'count' && row.default === undefined && configured !== undefined ? 'On · ' : '';
+    const awaitingNodeProfile =
+      row.name === 'node_test_confinement' &&
+      configured !== true &&
+      !nodeTestConfinementAvailable();
     const common = {
       id: settingId(row),
       detail: `${on}${valueLabel(row, configured ?? row.default)}${tail}`,
@@ -335,6 +345,9 @@ export function openOperatorSettings(
     return {
       ...common,
       label: row.label,
+      ...(awaitingNodeProfile
+        ? { enabled: false, reason: 'Requires a qualified managed macOS checkout. See /doctor.' }
+        : {}),
       effect: `${row.detail} ${timing(row)}`,
       effectDetails: extra,
       enterVerb: row.kind === 'toggle' ? 'toggle' : 'edit',
@@ -752,9 +765,21 @@ export function openOperatorSettings(
     context: PopupContext,
     current: Draft,
     prepared: PreparedOperatorSetting,
+    value: SettingValue | undefined,
   ): void => {
     try {
-      const { durability } = prepared.publish(() => assertAdmitting(context));
+      const { durability } = prepared.publish(() => {
+        assertAdmitting(context);
+        if (
+          current.row.name === 'node_test_confinement' &&
+          value === true &&
+          !nodeTestConfinementAvailable()
+        )
+          throw new CliError(
+            'invalid_invocation',
+            'The managed macOS Node profile is unavailable. See /doctor.',
+          );
+      });
       result =
         durability === 'confirmed'
           ? `Saved ${current.row.label} to ${fileLabel}. ${timing(current.row)}`
@@ -769,6 +794,14 @@ export function openOperatorSettings(
 
   const commit = (context: PopupContext, current: Draft, value: SettingValue | null): void => {
     if (loaded === undefined) return;
+    if (
+      current.row.name === 'node_test_confinement' &&
+      value === true &&
+      !nodeTestConfinementAvailable()
+    ) {
+      fail(context, current, 'The managed macOS Node profile is unavailable. See /doctor.');
+      return;
+    }
     let prepared: PreparedOperatorSetting;
     try {
       assertAdmitting(context);
@@ -805,13 +838,13 @@ export function openOperatorSettings(
       const summary = needsReview
         ? report([...disclosure, `${targetSummary} (path reviewed)`])
         : full;
-      pending = { draft: current, prepared, summary };
+      pending = { draft: current, prepared, summary, value: next };
       if (needsReview)
         context.setContent(current.steps.confirm, { ...full, page: true }, [], 'review save');
       else context.setContent(current.steps.confirm, summary, [], false);
       context.goToStep(current.steps.confirm);
       if (!needsReview) context.armReviewedChord();
-    } else publish(context, current, prepared);
+    } else publish(context, current, prepared, next);
   };
 
   /** The reviewer's model list for the provider in play (a chat's, or the one new chats start on); `undefined` when it cannot be known here. */
@@ -1043,7 +1076,7 @@ export function openOperatorSettings(
         const save = pending;
         pending = undefined;
         if (save !== undefined && context.stepIndex() === save.draft.steps.confirm)
-          publish(context, save.draft, save.prepared);
+          publish(context, save.draft, save.prepared, save.value);
       },
       stepChanged: (context, from) => {
         if (from === restore) {

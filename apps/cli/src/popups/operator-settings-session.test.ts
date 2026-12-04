@@ -61,6 +61,7 @@ describe('operator Settings', () => {
       surface?: SettingsPort['surface'];
       openDoctor?: () => Promise<void>;
       history?: HistoryMaintenancePort;
+      permissions?: SettingsPort['permissions'];
     } = {},
   ) => {
     const state = settingsRig();
@@ -75,7 +76,12 @@ describe('operator Settings', () => {
     const opened = openOperatorSettings(
       {
         host: state.host,
-        port: { surface: options.surface ?? 'home', operator: port, announce: () => {} },
+        port: {
+          surface: options.surface ?? 'home',
+          operator: port,
+          announce: () => {},
+          ...(options.permissions === undefined ? {} : { permissions: options.permissions }),
+        },
         command: 'operator',
         section,
         origin: options.surface === undefined ? 'home' : 'chat',
@@ -132,6 +138,40 @@ describe('operator Settings', () => {
     expect(
       [...OPERATOR_SETTINGS.map(settingId), ...Object.keys(OTHER_OPERATOR_SETTINGS)].sort(),
     ).toEqual(paths.sort());
+  });
+
+  it('offers the Node confinement opt-in only with a verified managed profile', () => {
+    const unavailable = rig('models');
+    const content = unavailable.step().state.content;
+    expect(content.kind).toBe('list');
+    if (content.kind !== 'list') throw new Error('Expected settings rows.');
+    expect(content.rows.find(({ label }) => label === 'Confinement for Node tests')).toMatchObject({
+      enabled: false,
+    });
+    expect(existsSync(globalConfigPath(home))).toBe(false);
+
+    const ready = { kind: 'unavailable', reason: 'node-test-opt-in' } as const;
+    const available = rig('models', {
+      surface: 'standalone-chat',
+      permissions: {
+        port: {
+          surface: 'chat',
+          load: () => ({ session: [] }),
+          withdraw: () => ({ tone: 'note', text: 'No approval.' }),
+        },
+        confinement: { peek: () => ready, detect: () => Promise.resolve(ready) },
+      },
+    });
+    for (let index = 0; index < 20; index += 1) {
+      const selected = available.step().state;
+      if (visibleRows(selected)[selected.selected]?.label === 'Confinement for Node tests') break;
+      available.key('', DOWN);
+    }
+    available.key('', ENTER);
+    expect(available.lines().join(' ')).toContain('Supported test files share one Node process.');
+    expect(existsSync(globalConfigPath(home))).toBe(false);
+    available.answer();
+    expect(available.stored()?.preferences?.node_test_confinement).toBe(true);
   });
 
   it('opens and discards a number without a write, then saves and removes the operator limit', () => {

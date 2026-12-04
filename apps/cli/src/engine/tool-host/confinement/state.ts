@@ -14,6 +14,7 @@ const UNAVAILABLE = {
   'macos-version': 'macOS 15 or later is required for confinement',
   'macos-version-unknown': 'the macOS version could not be verified',
   'qualification-pending': 'confinement verification is pending on this platform',
+  'node-test-opt-in': 'in-process Node tests can use confinement after you enable it in settings',
   'seatbelt-missing': 'sandbox-exec is missing',
   'bubblewrap-missing': 'bubblewrap is not installed',
   'overlay-unavailable': 'bubblewrap does not support the required copy-on-write workspace',
@@ -34,6 +35,8 @@ export type ConfinementState =
       readonly kind: 'active';
       readonly mechanism: 'seatbelt' | 'bubblewrap';
       readonly version: string;
+      readonly nodeTestsOnly?: true;
+      readonly nodeTestProfileReady?: true;
     }
   | { readonly kind: 'unavailable'; readonly reason: keyof typeof UNAVAILABLE }
   | { readonly kind: 'off' };
@@ -44,6 +47,12 @@ export interface ConfinementAvailability {
   readonly commandAvailable?: (executable: string, cwd: string) => Promise<boolean>;
   readonly managedNodeTestMajor?: '22' | '24';
   readonly refresh?: () => Promise<ConfinementState>;
+}
+
+export function canEnableNodeTestConfinement(state: ConfinementState | undefined): boolean {
+  return state?.kind === 'active'
+    ? state.nodeTestProfileReady === true
+    : state?.kind === 'unavailable' && state.reason === 'node-test-opt-in';
 }
 
 export function unavailableDetail(
@@ -59,6 +68,7 @@ export function confinementDetail(state: ConfinementState): string {
     case 'unavailable':
       return `unavailable, ${unavailableDetail(state)}`;
     case 'active':
+      if (state.nodeTestsOnly === true) return 'active, in-process Node tests only';
       return state.mechanism === 'seatbelt'
         ? 'active, Seatbelt'
         : `active, bubblewrap ${state.version}`;

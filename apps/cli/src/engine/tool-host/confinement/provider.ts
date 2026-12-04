@@ -1296,6 +1296,8 @@ interface Qualification {
   readonly arch: string;
   readonly kernel: string;
   readonly version: string;
+  /** An exact signed Node version denotes the limited profile. Other entries qualify the general profile. */
+  readonly nodeVersion?: string;
 }
 
 // Production activation requires evidence for the host and wrapper combination.
@@ -1308,6 +1310,7 @@ export function createSessionConfinement(
     readonly home?: string | undefined;
     readonly operatorConfigPath?: string | undefined;
     readonly preference?: 'auto' | 'off' | undefined;
+    readonly nodeTestOptIn?: boolean | undefined;
     readonly onStopped?: (reason: StoppedReason) => void;
     readonly nativeProcesses?: NativeProcessController | undefined;
     readonly extraInstructionPaths?: readonly string[];
@@ -1962,15 +1965,21 @@ export function createSessionConfinement(
       options.managedMacos === undefined
     )
       return unavailable('workspace-protection');
+    const matches = qualifications.filter(
+      ({ mechanism, arch, kernel, version }) =>
+        mechanism === found.mechanism &&
+        arch === process.arch &&
+        kernel === release() &&
+        version === found.version,
+    );
+    const generalQualified = matches.some(({ nodeVersion }) => nodeVersion === undefined);
+    let nodeTestQualified =
+      managedNodeTestMajor !== undefined &&
+      matches.some(({ nodeVersion }) => nodeVersion === process.versions.node);
+    const nodeTestsOnly = candidateMechanisms === undefined && options.nodeTestOptIn === true;
     if (
       candidateMechanisms === undefined &&
-      !qualifications.some(
-        ({ mechanism, arch, kernel, version }) =>
-          mechanism === found.mechanism &&
-          arch === process.arch &&
-          kernel === release() &&
-          version === found.version,
-      )
+      (nodeTestsOnly ? !nodeTestQualified : !generalQualified && !nodeTestQualified)
     )
       return unavailable('qualification-pending');
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
@@ -2049,9 +2058,40 @@ export function createSessionConfinement(
         return unavailable('workspace-write-unverified');
       }
     }
+    if (nodeTestQualified) {
+      const view = managedView?.view;
+      if (view === undefined) return unavailable('workspace-protection');
+      try {
+        if (
+          typeof (await loadNativeMetadataProtocol()).applyMacosManagedWorkloadProfile !==
+          'function'
+        )
+          return unavailable('qualification-pending');
+        const executable = await realpath(process.execPath);
+        await view.prepareLaunch('', executable, true, deadline);
+      } catch {
+        nodeTestQualified = false;
+        if (nodeTestsOnly || !generalQualified) return unavailable('qualification-pending');
+      }
+      if (nodeTestQualified) {
+        try {
+          view.releaseLaunch();
+        } catch {
+          return unavailable('workspace-protection');
+        }
+      }
+    }
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
+    if (candidateMechanisms === undefined && !generalQualified && !nodeTestsOnly)
+      return unavailable('node-test-opt-in');
     backend = found;
-    return { kind: 'active', mechanism: found.mechanism, version: found.version };
+    return {
+      kind: 'active',
+      mechanism: found.mechanism,
+      version: found.version,
+      ...(nodeTestsOnly ? { nodeTestsOnly: true } : {}),
+      ...(nodeTestQualified ? { nodeTestProfileReady: true } : {}),
+    };
   }
 
   function peek(): ConfinementState | undefined {
@@ -2149,8 +2189,18 @@ export function createSessionConfinement(
     /* Cached reads never start a subprocess. */
     peek,
     wrap: async (command, signal, deadline) => {
-      if (closed || peek()?.kind !== 'active' || workspace === undefined || backend === undefined)
+      const ready = peek();
+      if (closed || ready?.kind !== 'active' || workspace === undefined || backend === undefined)
         throw new Error('Confinement is unavailable.');
+      if (
+        ready.nodeTestsOnly === true &&
+        (basename(command.canonicalExecutable ?? command.executable) !== 'node' ||
+          managedNodeTestMajor === undefined ||
+          inProcessNodeTestMajor(command.args) !== managedNodeTestMajor)
+      )
+        throw new ConfinementToolchainUnavailableError(
+          'This profile supports explicit in-process Node tests.',
+        );
       let launch: ConfinedLaunch;
       try {
         const root = workspace.root;
