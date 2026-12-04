@@ -2031,8 +2031,14 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 workspace: checkout,
                 home,
                 managedMacos: owned,
-                observeManagedCandidateRefusal: (phase) => {
-                  candidateRefusal = phase;
+                observeManagedCandidateRefusal: (phase, cause) => {
+                  const detail =
+                    cause instanceof Error
+                      ? cause.cause instanceof Error
+                        ? `${cause.message} (${cause.cause.message})`
+                        : cause.message
+                      : 'unknown refusal';
+                  candidateRefusal = `${phase}: ${detail}`;
                 },
                 managedFs: () => ({
                   async prepareManagedWrite(output, cancellation) {

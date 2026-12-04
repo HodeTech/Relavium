@@ -1,4 +1,5 @@
 import type { AbortSignalLike } from '@relavium/shared';
+import { inProcessNodeTestCommand } from '../../../chat/command-classifier.js';
 
 /** The host refused the installed runtime before entering a confined child. */
 export class ConfinementToolchainUnavailableError extends Error {}
@@ -36,23 +37,33 @@ export type ConfinementState =
       readonly mechanism: 'seatbelt' | 'bubblewrap';
       readonly version: string;
       readonly nodeTestsOnly?: true;
-      readonly nodeTestProfileReady?: true;
+      readonly nodeTestMajor?: '22' | '24' | undefined;
+      readonly nodeTestExecution?: '22' | '24';
     }
-  | { readonly kind: 'unavailable'; readonly reason: keyof typeof UNAVAILABLE }
+  | {
+      readonly kind: 'unavailable';
+      readonly reason: keyof typeof UNAVAILABLE;
+      readonly nodeTestMajor?: '22' | '24' | undefined;
+    }
   | { readonly kind: 'off' };
 
 export interface ConfinementAvailability {
   readonly detect: (signal?: AbortSignalLike) => Promise<ConfinementState>;
   readonly peek: () => ConfinementState | undefined;
   readonly commandAvailable?: (executable: string, cwd: string) => Promise<boolean>;
-  readonly managedNodeTestMajor?: '22' | '24';
   readonly refresh?: () => Promise<ConfinementState>;
 }
 
 export function canEnableNodeTestConfinement(state: ConfinementState | undefined): boolean {
   return state?.kind === 'active'
-    ? state.nodeTestProfileReady === true
+    ? state.nodeTestMajor !== undefined
     : state?.kind === 'unavailable' && state.reason === 'node-test-opt-in';
+}
+
+export function qualifiedNodeTestCommand(state: ConfinementState | undefined): string | undefined {
+  return state === undefined || state.kind === 'off' || state.nodeTestMajor === undefined
+    ? undefined
+    : inProcessNodeTestCommand(state.nodeTestMajor);
 }
 
 export function unavailableDetail(
@@ -62,13 +73,17 @@ export function unavailableDetail(
 }
 
 export function confinementDetail(state: ConfinementState): string {
+  const command = qualifiedNodeTestCommand(state);
   switch (state.kind) {
     case 'off':
       return 'off, turned off in your settings';
     case 'unavailable':
-      return `unavailable, ${unavailableDetail(state)}`;
+      return `unavailable, ${unavailableDetail(state)}${command === undefined ? '' : `. Once enabled, Auto can confine ${command}. Tests share one process`}`;
     case 'active':
-      if (state.nodeTestsOnly === true) return 'active, in-process Node tests only';
+      if (state.nodeTestsOnly === true)
+        return command === undefined
+          ? 'active in Auto for explicit in-process Node tests'
+          : `active in Auto for ${command}. Tests share one process`;
       return state.mechanism === 'seatbelt'
         ? 'active, Seatbelt'
         : `active, bubblewrap ${state.version}`;

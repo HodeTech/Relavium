@@ -74,16 +74,22 @@ const CARGO_VERIFY_FLAGS: ReadonlySet<string> = new Set([
 const JEST_VERIFY_FLAGS: ReadonlySet<string> = new Set(['--runInBand', '--silent']);
 const PYTEST_VERIFY_FLAGS: ReadonlySet<string> = new Set(['-q', '-x', '-v']);
 const NO_FLAGS: ReadonlySet<string> = new Set();
-const NODE_IN_PROCESS_TEST_FLAGS: ReadonlyMap<string, '22' | '24'> = new Map([
-  ['--experimental-test-isolation=none', '22'],
-  ['--test-isolation=none', '24'],
-]);
+const NODE_IN_PROCESS_TEST_FLAGS = {
+  '22': '--experimental-test-isolation=none',
+  '24': '--test-isolation=none',
+} as const;
+
+export function inProcessNodeTestCommand(major: '22' | '24'): string {
+  return `node --test ${NODE_IN_PROCESS_TEST_FLAGS[major]}`;
+}
 
 /** An explicit Node test mode that runs all of the requested tests in the same process. */
 export function inProcessNodeTestMajor(args: readonly string[]): '22' | '24' | undefined {
   if (args[0] !== '--test' || args[1] === undefined || !operandsAndFlags(args.slice(2), NO_FLAGS))
     return undefined;
-  return NODE_IN_PROCESS_TEST_FLAGS.get(args[1]);
+  if (args[1] === NODE_IN_PROCESS_TEST_FLAGS['22']) return '22';
+  if (args[1] === NODE_IN_PROCESS_TEST_FLAGS['24']) return '24';
+  return undefined;
 }
 const PRIVILEGE: ReadonlySet<string> = new Set([
   'sudo',

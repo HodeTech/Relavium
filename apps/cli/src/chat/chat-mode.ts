@@ -666,8 +666,7 @@ async function autoCommand(
       : undefined;
   if (
     request.preparedCommand === undefined ||
-    (classification.class !== 'C1' &&
-      (managedMajor === undefined || deps.confinement?.managedNodeTestMajor !== managedMajor))
+    (classification.class !== 'C1' && managedMajor === undefined)
   )
     return { outcome: 'approve' };
   const confinement = await deps.confinement?.detect(signal);
@@ -676,6 +675,7 @@ async function autoCommand(
   if (confinement.nodeTestsOnly === true && managedMajor === undefined)
     return { outcome: 'approve' };
   if (managedMajor !== undefined) {
+    if (confinement.nodeTestExecution !== managedMajor) return { outcome: 'approve' };
     const managed = commandClassification(request, argv, deps, managedMajor);
     if (managed.class !== 'C1') return { outcome: 'approve' };
   }

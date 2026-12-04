@@ -27,6 +27,7 @@ import {
 import {
   canEnableNodeTestConfinement,
   confinementDetail,
+  qualifiedNodeTestCommand,
 } from '../engine/tool-host/confinement/state.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { CliError } from '../process/cli-error.js';
@@ -300,8 +301,12 @@ export function openOperatorSettings(
     return undefined;
   };
 
-  const nodeTestConfinementAvailable = () =>
-    canEnableNodeTestConfinement(request.port.permissions?.confinement?.peek());
+  const confinement = request.port.permissions?.confinement;
+  const nodeTestConfinementAvailable = () => canEnableNodeTestConfinement(confinement?.peek());
+  const nodeTestConfinementHint = () => {
+    const command = qualifiedNodeTestCommand(confinement?.peek());
+    return command === undefined ? undefined : `In Auto use ${command}.`;
+  };
   const rowView = (row: OperatorSetting, search = false): PopupListRow => {
     const configured = configuredSetting(config(), row);
     const tail = configured === undefined ? '' : ' · saved';
@@ -329,6 +334,7 @@ export function openOperatorSettings(
     const extra = [
       resolved,
       special,
+      row.name === 'node_test_confinement' ? nodeTestConfinementHint() : undefined,
       row.kind === 'count'
         ? `Range: ${String(row.bounds.min)}–${String(row.bounds.max)}`
         : undefined,
@@ -346,7 +352,13 @@ export function openOperatorSettings(
       ...common,
       label: row.label,
       ...(awaitingNodeProfile
-        ? { enabled: false, reason: 'Requires a qualified managed macOS checkout. See /doctor.' }
+        ? {
+            enabled: false,
+            reason:
+              confinement !== undefined && confinement.peek() === undefined
+                ? 'Checking this checkout for confinement.'
+                : 'Requires a qualified managed macOS checkout. See /doctor.',
+          }
         : {}),
       effect: `${row.detail} ${timing(row)}`,
       effectDetails: extra,
@@ -824,9 +836,14 @@ export function openOperatorSettings(
     const next = value === null ? current.row.default : value;
     const effect = settingEffect(settingId(current.row), prepared.previous, next);
     if (effect !== undefined || prepared.reformats === true) {
+      const nodeHint =
+        current.row.name === 'node_test_confinement' && next === true
+          ? nodeTestConfinementHint()
+          : undefined;
       const disclosure = [
         `Save ${current.row.label} as ${valueLabel(current.row, next)}?`,
         ...(effect === undefined ? [] : [effect]),
+        ...(nodeHint === undefined ? [] : [nodeHint]),
         ...(prepared.reformats === true
           ? ['Saving reformats this file and can remove comments and key order.']
           : []),
@@ -1090,6 +1107,25 @@ export function openOperatorSettings(
         context.notify('Save was not confirmed. Choose the setting again to retry.'),
     },
   );
-  if (opened.opened) read(opened.context);
+  if (opened.opened) {
+    const { context } = opened;
+    if (read(context) && confinement !== undefined && confinement.peek() === undefined) {
+      const redraw = () => {
+        if (context.signal.aborted) return;
+        for (const { section, list } of sectionSteps.values()) {
+          if (section === 'models' || section === 'install')
+            context.setContent(list, sectionView(section));
+        }
+      };
+      startPopupWork(
+        request.port.workOwner,
+        async () => {
+          await confinement.detect(context.signal);
+          redraw();
+        },
+        redraw,
+      );
+    }
+  }
   return opened;
 }

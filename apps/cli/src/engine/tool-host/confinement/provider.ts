@@ -337,7 +337,7 @@ const stamp = (path) => {
 };
 let ready = false;
 try {
-  if (process.versions.node.split('.')[0] !== startup.major ||
+  if (process.versions.node !== startup.nodeVersion ||
       stamp('.') !== startup.cwd || stamp(startup.scratchPath) !== startup.scratch ||
       stamp(process.execPath) !== startup.executable) throw new Error('startup identity mismatch');
   const loaderFile = lstatSync(startup.loader);
@@ -1319,7 +1319,7 @@ export function createSessionConfinement(
     readonly managedFs?: () => Pick<NodeFsCapability, 'prepareManagedWrite'> | undefined;
     readonly hasExtraFilesystemRoots?: () => boolean;
     readonly managedMacos?: OwnedMacosAttachment;
-    readonly observeManagedCandidateRefusal?: (phase: ManagedProbePhase) => void;
+    readonly observeManagedCandidateRefusal?: (phase: ManagedProbePhase, cause: unknown) => void;
   },
   candidateMechanisms?: ReadonlySet<Mechanism>,
 ): SessionConfinement {
@@ -1533,7 +1533,7 @@ export function createSessionConfinement(
       const preload =
         bootstrap !== undefined
           ? {
-              major: inProcessMajor,
+              nodeVersion: process.versions.node,
               loader: join(bootstrap, 'loader.cjs'),
               loaderDigest: FS_NATIVE_LOADER_SHA256,
               profile,
@@ -1976,11 +1976,7 @@ export function createSessionConfinement(
     let nodeTestQualified =
       managedNodeTestMajor !== undefined &&
       matches.some(({ nodeVersion }) => nodeVersion === process.versions.node);
-    const nodeTestsOnly = candidateMechanisms === undefined && options.nodeTestOptIn === true;
-    if (
-      candidateMechanisms === undefined &&
-      (nodeTestsOnly ? !nodeTestQualified : !generalQualified && !nodeTestQualified)
-    )
+    if (candidateMechanisms === undefined && !generalQualified && !nodeTestQualified)
       return unavailable('qualification-pending');
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
     candidate = found;
@@ -2027,8 +2023,9 @@ export function createSessionConfinement(
             phase = previousPhase;
           }
         }
-      } catch {
-        if (candidateMechanisms !== undefined) options.observeManagedCandidateRefusal?.(phase);
+      } catch (cause) {
+        if (candidateMechanisms !== undefined)
+          options.observeManagedCandidateRefusal?.(phase, cause);
         return unavailable('workspace-protection');
       }
     }
@@ -2066,12 +2063,12 @@ export function createSessionConfinement(
           typeof (await loadNativeMetadataProtocol()).applyMacosManagedWorkloadProfile !==
           'function'
         )
-          return unavailable('qualification-pending');
+          throw new Error('The native in-process profile is unavailable.');
         const executable = await realpath(process.execPath);
         await view.prepareLaunch('', executable, true, deadline);
       } catch {
         nodeTestQualified = false;
-        if (nodeTestsOnly || !generalQualified) return unavailable('qualification-pending');
+        if (!generalQualified) return unavailable('qualification-pending');
       }
       if (nodeTestQualified) {
         try {
@@ -2082,15 +2079,25 @@ export function createSessionConfinement(
       }
     }
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
-    if (candidateMechanisms === undefined && !generalQualified && !nodeTestsOnly)
-      return unavailable('node-test-opt-in');
+    const nodeTestExecution =
+      candidateMechanisms !== undefined || (nodeTestQualified && options.nodeTestOptIn === true)
+        ? managedNodeTestMajor
+        : undefined;
+    const nodeTestsOnly = candidateMechanisms === undefined && !generalQualified;
+    if (nodeTestsOnly && nodeTestExecution === undefined)
+      return {
+        kind: 'unavailable',
+        reason: 'node-test-opt-in',
+        nodeTestMajor: managedNodeTestMajor,
+      };
     backend = found;
     return {
       kind: 'active',
       mechanism: found.mechanism,
       version: found.version,
       ...(nodeTestsOnly ? { nodeTestsOnly: true } : {}),
-      ...(nodeTestQualified ? { nodeTestProfileReady: true } : {}),
+      ...(nodeTestQualified ? { nodeTestMajor: managedNodeTestMajor } : {}),
+      ...(nodeTestExecution === undefined ? {} : { nodeTestExecution }),
     };
   }
 
@@ -2139,7 +2146,6 @@ export function createSessionConfinement(
 
   return {
     detect,
-    ...(managedNodeTestMajor === undefined ? {} : { managedNodeTestMajor }),
     ...(options.managedMacos === undefined ? {} : { typedGitRead: 'separate' as const }),
     async commandAvailable(name, cwd) {
       const current = peek();
@@ -2192,11 +2198,13 @@ export function createSessionConfinement(
       const ready = peek();
       if (closed || ready?.kind !== 'active' || workspace === undefined || backend === undefined)
         throw new Error('Confinement is unavailable.');
+      const nodeTests =
+        basename(command.canonicalExecutable ?? command.executable) === 'node'
+          ? inProcessNodeTestMajor(command.args)
+          : undefined;
       if (
-        ready.nodeTestsOnly === true &&
-        (basename(command.canonicalExecutable ?? command.executable) !== 'node' ||
-          managedNodeTestMajor === undefined ||
-          inProcessNodeTestMajor(command.args) !== managedNodeTestMajor)
+        (ready.nodeTestsOnly === true || nodeTests !== undefined) &&
+        (nodeTests === undefined || nodeTests !== ready.nodeTestExecution)
       )
         throw new ConfinementToolchainUnavailableError(
           'This profile supports explicit in-process Node tests.',

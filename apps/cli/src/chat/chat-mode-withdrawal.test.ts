@@ -37,7 +37,11 @@ afterEach(() => {
   rmSync(workspace, { recursive: true, force: true });
 });
 
-const ACTIVE: ConfinementState = { kind: 'active', mechanism: 'seatbelt', version: '24H232' };
+const ACTIVE: Extract<ConfinementState, { kind: 'active' }> = {
+  kind: 'active',
+  mechanism: 'seatbelt',
+  version: '24H232',
+};
 
 const write = (): ToolApprovalRequest => ({
   toolId: 'write_file',
@@ -191,13 +195,20 @@ describe('a call that is being decided when the record is withdrawn', () => {
       confinement: {
         detect,
         peek: () => ACTIVE,
-        ...(managedNodeTestMajor === undefined ? {} : { managedNodeTestMajor }),
       },
       decisionLog: { enqueue: log, turnIndex: () => 1 },
       onAutoLost,
     });
     applyChatMode(env, 'auto');
-    const release = () => gate.resolve(ACTIVE);
+    const release = () =>
+      gate.resolve(
+        managedNodeTestMajor === undefined
+          ? ACTIVE
+          : {
+              ...ACTIVE,
+              nodeTestExecution: managedNodeTestMajor,
+            },
+      );
     return {
       stub,
       prompt,

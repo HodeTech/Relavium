@@ -21,6 +21,7 @@ import { openModels } from './models-session.js';
 import {
   MODE_NOT_COMPLETED,
   MODE_STARTUP_KEY,
+  modeContent,
   modeOfRow,
   modeSpec,
   startupAlreadyAnnouncement,
@@ -236,6 +237,19 @@ function openMode(request: SettingsOpenRequest): PopupOpenResult {
           answered(context, picked, true);
       },
     });
+    const confinement = port.permissions?.confinement;
+    if (opened.opened && confinement !== undefined && confinement.peek() === undefined) {
+      const { context } = opened;
+      startPopupWork(
+        port.workOwner,
+        async () => {
+          const checked = await confinement.detect(context.signal);
+          if (!context.signal.aborted)
+            context.setContent(0, modeContent({ ...facts, confinement: checked }));
+        },
+        () => undefined,
+      );
+    }
     // A typed `/mode auto` without the acceptance opens the list with `Risks` over it (ADR-0174 §3): the same popup, the same steps.
     if (
       opened.opened &&

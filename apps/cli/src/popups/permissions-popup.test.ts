@@ -275,8 +275,12 @@ describe('the lists (the sheet’s content, in a popup)', () => {
       mechanism: 'seatbelt',
       version: '24H232',
       nodeTestsOnly: true,
+      nodeTestMajor: '22',
+      nodeTestExecution: '22',
     });
-    expect(limited).toContain('Explicit in-process Node tests run confined.');
+    expect(limited).toContain(
+      'In Auto, node --test --experimental-test-isolation=none can run confined.',
+    );
     expect(limited).not.toContain('Verify commands run confined');
     const unavailable = wordsOf({ kind: 'unavailable', reason: 'bubblewrap-missing' });
     expect(unavailable).toContain('Confinement · unavailable');

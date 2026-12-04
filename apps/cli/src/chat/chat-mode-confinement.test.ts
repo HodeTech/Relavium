@@ -34,7 +34,6 @@ function setup(
   state: ConfinementState = ACTIVE,
   cache = new ApprovalCache(),
   commandAvailable?: ConfinementAvailability['commandAvailable'],
-  managedNodeTestMajor?: '22' | '24',
 ) {
   const prompt = vi.fn<ApprovalPrompt>(() =>
     Promise.resolve({ outcome: 'approve', scope: 'once' }),
@@ -58,7 +57,6 @@ function setup(
       detect,
       peek: () => state,
       ...(commandAvailable === undefined ? {} : { commandAvailable }),
-      ...(managedNodeTestMajor === undefined ? {} : { managedNodeTestMajor }),
     },
   });
   if (policy.confirm === undefined) throw new Error('Expected an approval hook.');
@@ -73,12 +71,7 @@ function required(decision: ToolApprovalDecision) {
 
 describe.skipIf(!posix)('confinement in auto', () => {
   it('confines only the explicit version-matched tests on a limited profile', async () => {
-    const { confirm, prompt } = setup(
-      { ...ACTIVE, nodeTestsOnly: true },
-      new ApprovalCache(),
-      undefined,
-      '22',
-    );
+    const { confirm, prompt } = setup({ ...ACTIVE, nodeTestsOnly: true, nodeTestExecution: '22' });
     required(
       await confirm(
         request(['node', '--test', '--experimental-test-isolation=none', 'check.test.mjs']),
@@ -91,6 +84,18 @@ describe.skipIf(!posix)('confinement in auto', () => {
       });
     }
     expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it('requires the separate opt-in on a generally qualified profile', async () => {
+    const argv = ['node', '--test', '--experimental-test-isolation=none', 'check.test.mjs'];
+    const broad = setup({ ...ACTIVE, nodeTestMajor: '22' });
+    required(await broad.confirm(request(VERIFY)));
+    await expect(broad.confirm(request(argv))).resolves.toMatchObject({
+      outcome: 'approve',
+      commandDisposition: { kind: 'release' },
+    });
+    const combined = setup({ ...ACTIVE, nodeTestMajor: '22', nodeTestExecution: '22' });
+    required(await combined.confirm(request(argv)));
   });
 
   it('confines a verify command where a profile is active and its runtime is verified, with no card', async () => {

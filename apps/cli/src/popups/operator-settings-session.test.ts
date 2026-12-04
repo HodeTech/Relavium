@@ -140,7 +140,7 @@ describe('operator Settings', () => {
     ).toEqual(paths.sort());
   });
 
-  it('offers the Node confinement opt-in only with a verified managed profile', () => {
+  it('offers the Node confinement opt-in after the managed profile check settles', async () => {
     const unavailable = rig('models');
     const content = unavailable.step().state.content;
     expect(content.kind).toBe('list');
@@ -150,7 +150,8 @@ describe('operator Settings', () => {
     });
     expect(existsSync(globalConfigPath(home))).toBe(false);
 
-    const ready = { kind: 'unavailable', reason: 'node-test-opt-in' } as const;
+    const ready = { kind: 'unavailable', reason: 'node-test-opt-in', nodeTestMajor: '22' } as const;
+    let live: typeof ready | undefined;
     const available = rig('models', {
       surface: 'standalone-chat',
       permissions: {
@@ -159,8 +160,25 @@ describe('operator Settings', () => {
           load: () => ({ session: [] }),
           withdraw: () => ({ tone: 'note', text: 'No approval.' }),
         },
-        confinement: { peek: () => ready, detect: () => Promise.resolve(ready) },
+        confinement: {
+          peek: () => live,
+          async detect() {
+            await Promise.resolve();
+            live = ready;
+            return ready;
+          },
+        },
       },
+    });
+    expect(available.rows().all.join(' ')).toContain('Confinement for Node tests');
+    await vi.waitFor(() => {
+      const content = available.step().state.content;
+      if (content.kind !== 'list') throw new Error('Expected settings rows.');
+      const row = content.rows.find(({ label }) => label === 'Confinement for Node tests');
+      expect(row?.enabled).not.toBe(false);
+      expect(row?.effectDetails).toContain(
+        'In Auto use node --test --experimental-test-isolation=none.',
+      );
     });
     for (let index = 0; index < 20; index += 1) {
       const selected = available.step().state;
@@ -169,6 +187,7 @@ describe('operator Settings', () => {
     }
     available.key('', ENTER);
     expect(available.lines().join(' ')).toContain('Supported test files share one Node process.');
+    expect(available.lines().join(' ')).toContain('node --test --experimental-test-isolation=none');
     expect(existsSync(globalConfigPath(home))).toBe(false);
     available.answer();
     expect(available.stored()?.preferences?.node_test_confinement).toBe(true);

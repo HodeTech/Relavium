@@ -30,7 +30,11 @@ import {
   reviewerPermissionsHeading,
   type ReviewerFacts,
 } from '../chat/reviewer-surfaces.js';
-import { unavailableDetail, type ConfinementState } from '../engine/tool-host/confinement/state.js';
+import {
+  qualifiedNodeTestCommand,
+  unavailableDetail,
+  type ConfinementState,
+} from '../engine/tool-host/confinement/state.js';
 import { AUTO_RISKS_VERSION, type ChatMode } from '@relavium/shared';
 
 import type {
@@ -196,12 +200,13 @@ function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
   switch (state.kind) {
     case 'active': {
       const mechanism = state.mechanism === 'seatbelt' ? 'macOS Seatbelt' : 'bubblewrap';
+      const nodeCommand = qualifiedNodeTestCommand(state);
       return [
         section('confinement', `Confinement · on · ${mechanism}`),
         ...sentence(
           'confinement-body',
           state.nodeTestsOnly === true
-            ? 'Explicit in-process Node tests run confined. They share one process. The OS blocks subprocesses and network access.'
+            ? `In Auto, ${nodeCommand ?? 'explicit in-process Node tests'} can run confined. Tests share one process. The OS blocks subprocesses and network access.`
             : "Verify commands run confined: no network, writes only inside the project and the session's scratch folder.",
         ),
       ];
