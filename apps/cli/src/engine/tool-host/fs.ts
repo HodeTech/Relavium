@@ -435,7 +435,7 @@ async function guarded<T>(op: () => Promise<T>): Promise<T> {
  * ADR-0057 security-review record in docs/roadmap/deferred-tasks.md.
  */
 function isPnpmStorePath(absolutePath: string): boolean {
-  const folded = absolutePath.split(sep).map(foldPathComponent);
+  const folded = absolutePath.split(sep).map((component) => foldPathComponent(component));
   // Match the REAL virtual-store layout ONLY: `…/node_modules/.pnpm/<name>@<version>/node_modules/<name>/…`.
   // Requiring the `<name>@<version>` segment (it always contains `@`) followed by a nested `node_modules`
   // rejects a hard link planted DIRECTLY under `.pnpm/` (e.g. `.pnpm/evil`, or `.pnpm/x/y`), which the looser
@@ -1034,7 +1034,7 @@ export function isProtectedPath(absoluteTarget: string): boolean {
  * as well and returns with the same text (ADR-0174 §3.6); every check made after a path is resolved stays fatal.
  */
 export function isProtectedLexicalPath(absoluteTarget: string): boolean {
-  const folded = absoluteTarget.split(/[\\/]/).map(foldPathComponent);
+  const folded = absoluteTarget.split(/[\\/]/).map((component) => foldPathComponent(component));
   if (folded.some((segment) => PROTECTED_DIR_SEGMENTS.has(segment))) return true;
   if (PROTECTED_DIR_RUNS.some((run) => hasSegmentRun(folded, run))) return true;
   return PROTECTED_RC_BASENAMES.has(folded.at(-1) ?? '');
@@ -1167,7 +1167,7 @@ const SENSITIVE_READ_BASENAMES: ReadonlySet<string> = new Set([
 export function isSensitiveReadPath(absoluteTarget: string): boolean {
   if (isFsStagePath(absoluteTarget)) return true;
   const raw = absoluteTarget.split(/[\\/]/);
-  const folded = raw.map(foldPathComponent);
+  const folded = raw.map((component) => foldPathComponent(component));
   for (const segment of folded) {
     if (SENSITIVE_READ_DIR_SEGMENTS.has(segment)) return true;
   }

@@ -19,7 +19,7 @@ export interface WorkRoot {
 function policyParts(path: string): readonly string[] {
   const root = parse(path).root;
   const tail = path.slice(root.length).split(sep).filter(Boolean);
-  return [root.toLowerCase(), ...tail.map(foldPathComponent)];
+  return [root.toLowerCase(), ...tail.map((component) => foldPathComponent(component))];
 }
 
 /** Conservative root comparison for home boundaries and policy names. */

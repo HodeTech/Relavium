@@ -143,10 +143,10 @@ describe('the typed window', () => {
     expect(only?.endsWith('END')).toBe(true);
   });
   it('passes every message through the model-bound sanitiser: a control character never reaches the frame', () => {
-    const [only] = selectTypedWindow(entries('force\u0007push‮it'), 0);
+    const [only] = selectTypedWindow(entries('force\u0007push\u202eit'), 0);
     expect(only).toBeDefined();
     expect(only).not.toContain('\u0007');
-    expect(only).not.toContain('‮');
+    expect(only).not.toContain('\u202e');
   });
   it('drops a message that is empty after trimming', () => {
     expect(selectTypedWindow(entries('  ', 'push it', '\n'), 0)).toEqual(['push it']);

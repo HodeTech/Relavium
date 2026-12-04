@@ -30,7 +30,7 @@ import {
 import { Readable } from 'node:stream';
 
 import type { FsCapability } from '@relavium/core';
-import { foldPathComponent, type AbortSignalLike } from '@relavium/shared';
+import { byCodeUnit, foldPathComponent, type AbortSignalLike } from '@relavium/shared';
 
 import { namesInstructionPath } from '../../../instructions/write-floor.js';
 import {
@@ -963,7 +963,7 @@ async function linuxProbeRuntime(
       if ((await existing(file)) !== undefined) files.add(file);
   }
   const runtime = await Promise.all(
-    [...files].sort().map(async (file) => ({
+    [...files].sort(byCodeUnit).map(async (file) => ({
       path: file,
       version: file === path ? executable : await stat(file, { bigint: true }),
     })),
@@ -1576,7 +1576,11 @@ export function createSessionConfinement(
                   fsPolicy: createFsPathPolicy({ workspaceDir: root }),
                   nativeProcesses: native,
                 });
-                const foldPath = (path: string) => path.split('/').map(foldPathComponent).join('/');
+                const foldPath = (path: string) =>
+                  path
+                    .split('/')
+                    .map((component) => foldPathComponent(component))
+                    .join('/');
                 const protectedNames = blocked.map(foldPath);
                 const inventory = async (cancel?: AbortSignalLike) =>
                   (await git.confinementInventory(cancel)).filter((name) => {
@@ -2646,7 +2650,11 @@ export function createSessionConfinement(
           const fs = options.linuxFs?.();
           if (fs === undefined) throw new Error('Linux publication is unavailable.');
           const foldPath = (path: string): string =>
-            path.replaceAll('\\', '/').split('/').map(foldPathComponent).join('/');
+            path
+              .replaceAll('\\', '/')
+              .split('/')
+              .map((component) => foldPathComponent(component))
+              .join('/');
           const fixed = paths.map(foldPath);
           const suffixRules = suffixes.map(foldPath);
           const protects = (path: string): boolean => {

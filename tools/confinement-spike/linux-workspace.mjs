@@ -38,7 +38,12 @@ function mountsFor(executables) {
       if (dependency !== undefined) paths.add(dependency);
     }
   }
-  return [...paths].sort().flatMap((path) => ['--ro-bind', path, path]);
+  return [...paths]
+    .sort((left, right) => {
+      if (left < right) return -1;
+      return left > right ? 1 : 0;
+    })
+    .flatMap((path) => ['--ro-bind', path, path]);
 }
 
 function runInView(worktree, scratch, toolchain, args) {

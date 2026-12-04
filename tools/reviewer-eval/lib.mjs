@@ -84,7 +84,9 @@ export function loadCorpus() {
   const main = new URL('corpus/', ROOT);
   const heldOut = new URL('corpus/held-out/', ROOT);
   const rows = [];
-  for (const family of Object.keys(FAMILIES).sort()) {
+  for (const family of Object.keys(FAMILIES).sort((left, right) =>
+    left.localeCompare(right, 'en'),
+  )) {
     rows.push(...readFamily(main, family, false), ...readFamily(heldOut, family, true));
   }
   const ids = rows.map((row) => row.id);

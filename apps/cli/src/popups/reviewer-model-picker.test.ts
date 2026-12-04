@@ -97,13 +97,13 @@ describe('the models offered', () => {
   });
 
   it('scrub what a provider wrote: a model id with a bidirectional override is not drawn as it is', () => {
-    const hostile = 'gemini-x‮gpj.exe';
+    const hostile = 'gemini-x\u202egpj.exe';
     const rows = pick({
-      entries: [entry(FLASH_LITE, { modelId: hostile, displayName: 'evil‮' })],
+      entries: [entry(FLASH_LITE, { modelId: hostile, displayName: 'evil\u202e' })],
     }).rows.filter((row) => row.id === hostile);
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.label).not.toContain('‮');
-    expect(rows[0]?.match).not.toContain('‮');
+    expect(rows[0]?.label).not.toContain('\u202e');
+    expect(rows[0]?.match).not.toContain('\u202e');
     // …and being unknown to the catalog it cannot be the reviewer.
     expect(rows[0]?.enabled).toBe(false);
   });

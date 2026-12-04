@@ -252,7 +252,10 @@ export function composeFsPathPolicyScratch(
 
 function foldedNativePath(path: string): string {
   const normalized = process.platform === 'win32' ? path.replaceAll('\\', '/') : path;
-  return normalized.split('/').map(foldPathComponent).join('/');
+  return normalized
+    .split('/')
+    .map((component) => foldPathComponent(component))
+    .join('/');
 }
 
 /** A read floor can only narrow this descriptor. It supplies no filesystem roots. */

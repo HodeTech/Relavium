@@ -41,11 +41,20 @@ export const OPERATOR_CREDENTIAL_PATHS = [
 ];
 
 const foldedCredentialPaths = OPERATOR_CREDENTIAL_PATHS.map((path) =>
-  path.split('/').map(foldPathComponent).join('/'),
+  path
+    .split('/')
+    .map((component) => foldPathComponent(component))
+    .join('/'),
 );
 
 /** An admitted relative path can contain a credential store below any project directory. */
 export function namesProjectCredentialPath(path: string): boolean {
-  const candidate = '/' + path.split('/').map(foldPathComponent).join('/') + '/';
+  const candidate =
+    '/' +
+    path
+      .split('/')
+      .map((component) => foldPathComponent(component))
+      .join('/') +
+    '/';
   return foldedCredentialPaths.some((credential) => candidate.includes('/' + credential + '/'));
 }

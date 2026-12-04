@@ -70,7 +70,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends bubblewrap
       - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Rebuild the two allowlisted native dependencies
+        run: pnpm --recursive rebuild better-sqlite3 esbuild
       - name: Build the CLI and its dependencies
         id: build-cli
         run: pnpm exec turbo run build --filter=relavium...

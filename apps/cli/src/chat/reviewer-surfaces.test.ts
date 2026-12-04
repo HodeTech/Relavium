@@ -96,10 +96,10 @@ describe('/permissions', () => {
   });
 
   it('draws a model id through the popup scrub: a hostile id does not reach the frame', () => {
-    const hostile = facts({ modelLabel: 'm\u001b[31m‮[Enter]' });
+    const hostile = facts({ modelLabel: 'm\u001b[31m\u202e[Enter]' });
     const rows = labels(permissionsContent(snapshot(hostile), 'auto')).join('\n');
     expect(rows).not.toContain('\u001b');
-    expect(rows).not.toContain('‮');
+    expect(rows).not.toContain('\u202e');
     expect(rows).not.toContain('[Enter]');
   });
 });

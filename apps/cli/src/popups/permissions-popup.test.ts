@@ -366,7 +366,7 @@ describe('the withdrawal’s line', () => {
       'x',
       'word '.repeat(30),
       'a'.repeat(400),
-      `‮${'\u0007'.repeat(300)}`,
+      `\u202e${'\u0007'.repeat(300)}`,
       HOSTILE.repeat(8),
     ]) {
       const line = withdrawLineContent(session(text));
@@ -436,7 +436,7 @@ describe('a hostile command string through every sink', () => {
       geometry,
     );
     for (const line of lines) {
-      expect(line.text).not.toContain('‮');
+      expect(line.text).not.toContain('\u202e');
       expect(line.text).not.toContain('\u001b');
       expect(line.text).not.toContain('[Ctrl+Y]');
       expect(line.text).not.toContain(SECRET);

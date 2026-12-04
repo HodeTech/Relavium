@@ -93,7 +93,10 @@ function samePolicy(before, after) {
 function checkPublishedIdentity(receipt, stats) {
   // Some filesystems cannot report a birth time through the native handle.
   if (receipt === undefined || receipt === null) return;
-  assert.deepEqual(Object.keys(receipt).sort(), ['birthNs', 'dev', 'ino']);
+  assert.deepEqual(
+    Object.keys(receipt).sort((left, right) => left.localeCompare(right, 'en')),
+    ['birthNs', 'dev', 'ino'],
+  );
   assert.equal(receipt.dev, BigInt.asUintN(64, stats.dev).toString());
   assert.equal(receipt.ino, BigInt.asUintN(64, stats.ino).toString());
   assert.equal(receipt.birthNs, stats.birthtimeNs.toString());

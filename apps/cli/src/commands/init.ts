@@ -109,8 +109,13 @@ export const executeInit: CommandExecutor = async (input, deps) => {
       try {
         signal.throwIfAborted();
         await deps.io.writeOutAcknowledged(`${preview.join('\n')}\n`);
-        for await (const answer of reader) return answer.trim().toLowerCase() === 'yes';
-        return false;
+        const answers = reader[Symbol.asyncIterator]();
+        try {
+          const answer = await answers.next();
+          return answer.done !== true && answer.value.trim().toLowerCase() === 'yes';
+        } finally {
+          await answers.return?.();
+        }
       } finally {
         signal.removeEventListener('abort', stop);
       }

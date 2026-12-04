@@ -32,7 +32,10 @@ const MAX_COMMAND_PROBES = 16;
 const MAX_ROUTE_STEPS = 128;
 
 function foldedParts(path: string): readonly string[] {
-  return path.replaceAll('\\', '/').split('/').map(foldPathComponent);
+  return path
+    .replaceAll('\\', '/')
+    .split('/')
+    .map((component) => foldPathComponent(component));
 }
 
 export function namesInstructionPath(

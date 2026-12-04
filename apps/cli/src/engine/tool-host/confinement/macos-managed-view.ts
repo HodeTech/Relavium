@@ -336,7 +336,11 @@ export async function prepareMacosManagedView(options: {
         await options.liveProject?.verifyInventory(cancellation);
         options.liveProject?.checkGrant();
         const plan = await held.readOutputs(deadline, cancellation);
-        const fold = (path: string) => path.split('/').map(foldPathComponent).join('/');
+        const fold = (path: string) =>
+          path
+            .split('/')
+            .map((component) => foldPathComponent(component))
+            .join('/');
         const excluded =
           options.liveProject === undefined
             ? options.excludedOutputs

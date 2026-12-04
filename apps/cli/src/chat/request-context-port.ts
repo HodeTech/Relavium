@@ -524,11 +524,12 @@ export function createChatRequestContext(
   function projection(
     projectedBudget: InstructionBudget | undefined,
     projectedSections: readonly RequestContextSection[],
-    stable: RequestContextCapture,
+    initialCapture: RequestContextCapture,
     environment: ReturnType<typeof buildEnvironment>,
     notes?: ChatNotes,
     skills?: ChatSkills,
   ): ChatRequestContext {
+    let stable = initialCapture;
     let window: number | undefined;
     let environmentTokens = environment.first.tokens;
     let capturedNotesTokens: number | undefined;

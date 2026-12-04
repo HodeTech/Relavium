@@ -131,7 +131,10 @@ export function instructionIdentity(stat: BigIntStats, canonicalPath: string): s
   if (stat.ino !== 0n) return `${String(stat.dev)}:${String(stat.ino)}`;
   // The pathname fallback is for Windows stores that do not report a native file ID.
   return process.platform === 'win32'
-    ? canonicalPath.split(sep).map(foldPathComponent).join(sep)
+    ? canonicalPath
+        .split(sep)
+        .map((component) => foldPathComponent(component))
+        .join(sep)
     : canonicalPath;
 }
 

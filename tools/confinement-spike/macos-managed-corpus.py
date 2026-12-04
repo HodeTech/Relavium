@@ -27,7 +27,8 @@ if sys.version_info < (3, 11) or len(sys.argv) < 2:
 base = Path(sys.argv[1]).resolve(strict=True)
 root_stat = base.stat()
 if (
-    base.parent != Path("/private/tmp")
+    # The scratch directory has to be owned by the operator, private and empty before use.
+    base.parent != Path("/private/tmp")  # NOSONAR S5443: validate the private mktemp child below.
     or not re.fullmatch(r"relavium-managed-corpus\.[A-Za-z0-9]+", base.name)
     or not stat.S_ISDIR(root_stat.st_mode)
     or root_stat.st_uid != os.getuid()

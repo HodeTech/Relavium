@@ -65,7 +65,7 @@ const fileHash = (files) => {
 export function corpusHash() {
   return fileHash(
     Object.keys(FAMILIES)
-      .sort()
+      .sort((left, right) => left.localeCompare(right, 'en'))
       .flatMap((name) => [`corpus/${name}.json`, `corpus/held-out/${name}.json`]),
   );
 }

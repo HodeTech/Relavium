@@ -2,7 +2,7 @@ import { lstat, opendir, realpath, stat } from 'node:fs/promises';
 import { basename, delimiter, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import type { GitInspectRequest, GitInspectResult, GitReadCapability } from '@relavium/core';
-import type { AbortSignalLike } from '@relavium/shared';
+import { byCodeUnit, type AbortSignalLike } from '@relavium/shared';
 
 import { findOnPath } from '../find-on-path.js';
 import { trustedExecutableRoute, windowsExecutablePath } from './executable-route.js';
@@ -789,7 +789,7 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
         return finish(
           entries.result,
           start,
-          [...new Set(paths.filter((path) => !missing.has(path)))].sort().join('\0'),
+          [...new Set(paths.filter((path) => !missing.has(path)))].sort(byCodeUnit).join('\0'),
         );
       }
       if (request.op === 'status')

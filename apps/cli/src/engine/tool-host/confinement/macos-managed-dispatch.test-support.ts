@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { expect, vi } from 'vitest';
 
-import type { AbortSignalLike } from '@relavium/shared';
+import { byCodeUnit, type AbortSignalLike } from '@relavium/shared';
 
 import { throwIfAborted } from '../errors.js';
 import { createNodeFsCapability } from '../fs.js';
@@ -140,11 +140,11 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
   const sourceNames = ['.git', 'input.txt', 'managed-control.txt'];
   const viewNames = ['input.txt', 'managed-control.txt'];
   const verifyNames = (sourceHasOutput: boolean, viewHasOutput: boolean) => {
-    expect(readdirSync(checkout).sort()).toEqual(
-      sourceHasOutput ? [...sourceNames, outputName].sort() : sourceNames,
+    expect(readdirSync(checkout).sort(byCodeUnit)).toEqual(
+      sourceHasOutput ? [...sourceNames, outputName].sort(byCodeUnit) : sourceNames,
     );
-    expect(readdirSync(view).sort()).toEqual(
-      viewHasOutput ? [...viewNames, outputName].sort() : viewNames,
+    expect(readdirSync(view).sort(byCodeUnit)).toEqual(
+      viewHasOutput ? [...viewNames, outputName].sort(byCodeUnit) : viewNames,
     );
   };
   const fs = createNodeFsCapability({
