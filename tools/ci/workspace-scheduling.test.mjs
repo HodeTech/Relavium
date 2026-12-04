@@ -611,6 +611,7 @@ const WORKSPACE_COMMANDS = [
   'pnpm ci:workspaces',
   'pnpm typecheck:tools',
   'pnpm turbo run build',
+  'pnpm test:reviewer-eval',
   'pnpm lint:bundle-closure',
   'pnpm smoke:cli-bootstrap',
   'pnpm db:sync-check',
@@ -637,6 +638,8 @@ function checkWorkspaceSteps(workflow) {
     const steps = work.steps.filter((step) => step.run === command);
     assert.equal(steps.length, 1, `${command} must be exactly one step of the workspace job`);
   }
+  const indexOf = (command) => work.steps.findIndex((step) => step.run === command);
+  assert.ok(indexOf('pnpm turbo run build') < indexOf('pnpm test:reviewer-eval'));
   // The root ci script's own steps (less the controls, the acceptance tools and CI's package checks) are all among them.
   const chain = packageJson.scripts.ci.split(' && ');
   const owned = new Set(['smoke:cli-package', 'check:map-controls', 'test:acceptance-tools']);

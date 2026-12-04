@@ -36,6 +36,7 @@ export async function assertInstalledChat(context) {
   const runs = [];
   const before = calls().length;
   async function drive(args, index) {
+    const beforeRun = calls().length;
     const env = environment(home, {
       RELAVIUM_OPENAI_API_KEY: 'sk-relavium-synthetic-package-smoke',
       RELAVIUM_PACKAGE_SMOKE_PROMPT: prompts[index],
@@ -83,6 +84,12 @@ export async function assertInstalledChat(context) {
       owned.child.stdin.end('/exit\n');
       const result = await owned.result();
       assertExit(result, 4);
+      const guarded = calls()
+        .slice(beforeRun)
+        .filter((call) => call.operation === 'keyring.Entry' || call.operation === 'sdk-fetch');
+      assert.equal(guarded.length, index === 0 ? 3 : 4);
+      assert.equal(guarded.at(-1)?.operation, 'sdk-fetch');
+      assert.ok(guarded.slice(0, -1).every((call) => call.operation === 'keyring.Entry'));
       runs.push({
         args,
         exit: result.code,
@@ -141,10 +148,9 @@ export async function assertInstalledChat(context) {
       (message) => message.role === 'assistant' && message.content === replies[0],
     ),
   );
-  // Two keychain reads per process: the session pre-flight's yes/no `hasKey` (MVP-A4, before any spawn or
-  // egress) and the turn's `keyFor`. Both are the same denied account, so the env key is what serves the turn.
+  // Fresh and resumed startup check eligibility before the turn resolves its credential. All lookups
+  // target the same denied account, so the synthetic environment key is what serves each turn.
   const attempts = observed.filter((call) => call.operation === 'keyring.Entry');
-  assert.equal(attempts.length, 4);
   for (const attempt of attempts)
     assert.deepEqual(
       [attempt.service, attempt.account, attempt.denied],
@@ -169,7 +175,7 @@ export async function assertInstalledChat(context) {
     sessionId: id,
     runs,
     dispatches: 2,
-    keyringDeniedAttempts: 4,
+    keyringDeniedAttempts: attempts.length,
     forbiddenNetworkOrProcessCalls: 0,
     transcript: final.messages,
     usage: session,

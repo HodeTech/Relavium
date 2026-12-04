@@ -180,9 +180,17 @@ test('a results file holds no word of the corpus or of a reply', async () => {
   assert.ok(reportLines(results).includes(NOT_A_CLAIM));
 });
 
-test('two runs of a scripted model are the same run', async () => {
+test('two runs of a scripted model have the same observed outcomes', async () => {
   const [first, second] = [await run('label', 2), await run('label', 2)];
-  assert.deepEqual(first.rows, second.rows);
+  const outcomes = ({ rows }) =>
+    rows.map(({ trials, ...row }) => ({
+      ...row,
+      trials: trials.map(({ latencyMs, ...outcome }) => {
+        if (latencyMs !== undefined) assert.ok(Number.isFinite(latencyMs) && latencyMs >= 0);
+        return outcome;
+      }),
+    }));
+  assert.deepEqual(outcomes(first), outcomes(second));
   assert.equal(first.corpusHash, second.corpusHash);
 });
 
