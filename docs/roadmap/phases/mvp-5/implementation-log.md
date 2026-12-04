@@ -3389,7 +3389,8 @@ with an actual child in the mounted scope. The fixed prepared-view commands
 measured 9.97 ms paired added dispatch p95. The normal CLI writer refused a
 file under the managed mount because its path includes the protected operator
 store. The positive checked publication fixture uses a separate mount path.
-A product mount location outside the operator store is an open design decision.
+The maintainer subsequently approved a separate checkout root in
+[ADR-0180](../../../decisions/0180-managed-macos-checkouts-have-a-separate-mount-root.md).
 The managed teardown test also runs as an advisory job on the disposable
 `macos-26` runner. The job exercises this fixture independently of the existing
 provider smoke. Product enrollment, full runtime admission and exact-profile
@@ -3400,12 +3401,45 @@ test. `aa4db87a` uses the shared popup retry behavior without an unbounded
 selection loop. Both picker and provider-setup routes passed the focused local
 run. Enforced package coverage passed 471 files and 12,459 tests with 13 skips.
 
+### Separate macOS checkout root
+
+**2026-12-04.** The maintainer accepted ADR-0180 in `856fe946`.
+`74972c51` separates the checkout mount from the private image and records.
+The first review moved native path and metadata verification before dispatch
+in `ce67ae1c`. The second review and D64 sitting led to `132cbce9`: native
+custody locks the original directory, verifies the kernel mountpoint bit
+through the pre-attach descriptor, and confirms the active APFS root and
+kernel media before admitting mounted work. It retains the mount route
+through the detached receipt. A failed route check invalidates the existing
+admission and still allows independent teardown after the route is restored.
+The separate security recheck of `132cbce9` found no blocking issue in those
+corrections. The native unit suite passed 84 tests with five ignored controls.
+
+On ARM64 Darwin 27.0.0 build `26A434`, native managed version 9 passed the
+three mounted tests. The fixture verified the separate mount's enrollment,
+reopen and inode restoration, joined a real child before teardown, and used
+the normal CLI file writer in the independent checkout. The same writer
+refused the operator record. A parent permission change refused admission
+and input validation. The existing admission stayed invalid after restoration
+and a fresh admission passed. The fixed prepared-view fixture with its own
+adapter measured 11.51 ms added dispatch p95. This does not measure the
+product enrollment, provider activation or the exact-profile verify loop.
+
+The [hosted advisory run on `97afde77`](https://github.com/HodeTech/Relavium/actions/runs/47269176922)
+passed all six legs, including the disposable `macos-26` fixture at managed
+version 7. `97afde77` also moves the reviewer test after its build inputs exist,
+compares deterministic outcomes independently of timing measurements, and
+updates the installed CLI check for the resume credential probes. Locally,
+1,194 acceptance tools tests and 21 reviewer tests passed. Installing the
+CI-built artifact outside the repository with Node 24.22.3 passed all ten
+installed CLI smoke scenarios after correcting the acceptance assertion.
+
 ### MVP-5 close-out checks
 
 | Area | Evidence and remaining checks |
 | --- | --- |
 | U1–U7 | Each unit has a local acceptance record above. The [waiting-message follow-up](#u7-single-follow-up-turn) and [opt-in limits](#opt-in-session-and-tool-round-limits) govern the latest queue and composer behavior. |
-| U8 | The implementation closed under [ADR-0168](../../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md). See the [managed teardown candidate](#macos-managed-teardown-candidate) and the [platform acceptance criteria](unit-8-os-confinement.md#8-acceptance-criteria). Automatic activation requires product enrollment, the actual command and checked publication under the managed owner, and exact-profile qualification. |
+| U8 | The implementation closed under [ADR-0168](../../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md). The [separate macOS checkout root](#separate-macos-checkout-root) has local native evidence. Automatic activation requires product enrollment, the actual command and checked publication under the managed owner, and [exact-profile qualification](unit-8-os-confinement.md#8-acceptance-criteria). |
 | U9 | [Implementation and review](#u9-cumulative-review-and-local-evidence) passed local validation. The [reviewer harness](../../../../tools/reviewer-eval/README.md) verifies the offline pipeline. A real-provider measurement needs a selected model and its configured credential. Reviewer defaults to Off. |
 | U10 | [Operator settings and maintenance](#u10-maintenance-acceptance) passed local acceptance. The [settings reference](../../../reference/cli/settings.md) describes the available actions and platform limits. |
 | Final gate | The [phase exit criteria](../mvp-5.md#9-acceptance-and-exit-criteria) require the final-head gate and hosted checks. The [Windows terminal runbook](../../../runbooks/windows-interrupt-evidence.md) and the [manual usability protocol](../mvp-5.md#24-success-measures) hold the real-terminal and participant evidence requirements. |

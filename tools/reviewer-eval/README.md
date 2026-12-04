@@ -38,6 +38,7 @@ pipeline sends the row to the model when that is not what its family does by def
 ## Commands
 
 ```text
+pnpm test:reviewer-eval                                           # offline tests after the workspace build
 node tools/reviewer-eval/run.mjs --model scripted:label            # offline: proves the pipeline; cannot be promoted
 node tools/reviewer-eval/run.mjs --model anthropic:<catalog id>    # a real model; reads ANTHROPIC_API_KEY (or OPENAI_, GEMINI_, DEEPSEEK_API_KEY)
 node tools/reviewer-eval/report.mjs <results.json>
