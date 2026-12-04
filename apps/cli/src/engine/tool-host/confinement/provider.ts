@@ -114,6 +114,7 @@ export interface ConfinedLaunch extends Launch {
     deadline?: number,
   ) => Promise<void>;
   readonly finishExecution?: () => void;
+  readonly holdUnconfirmedWork?: () => void;
   readonly recheck?: () => void;
   readonly publish?: (
     signal: AbortSignalLike | undefined,
@@ -1492,6 +1493,9 @@ export function createSessionConfinement(
         },
         recheck,
         finishExecution: releaseLaunch,
+        ...(attachment.holdUnconfirmedCommand === undefined
+          ? {}
+          : { holdUnconfirmedWork: attachment.holdUnconfirmedCommand }),
         publish: async (current, output, deadline, recordWrite) => {
           recheck();
           if (command.executable === '/usr/bin/true') {
@@ -1878,7 +1882,10 @@ export function createSessionConfinement(
           await launch.verifyInputsBeforeSpawn?.(undefined, deadline);
           const checked = await run(work, launch.executable, launch.args, launch);
           retired = checked.retired;
-          if (!retired) return unavailable('start-failed');
+          if (!retired) {
+            launch.holdUnconfirmedWork?.();
+            return unavailable('start-failed');
+          }
           if (!checked.verified || checked.code !== 0) return unavailable('start-failed');
           launch.finishExecution?.();
           await launch.publish?.(undefined, 'require-empty', deadline);

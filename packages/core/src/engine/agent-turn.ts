@@ -513,7 +513,9 @@ function commandStoppedText(err: ToolCommandStoppedError): string {
     err.code === 'timed_out'
       ? `[host: the command did not finish within ${String(err.limitSeconds ?? 0)} s and was stopped. A command that never exits (a server, a watch mode) cannot run here.]`
       : err.code === 'unverified'
-        ? '[host: the command ran inside OS confinement and its outcome could not be verified]'
+        ? err.managedProgress === undefined
+          ? '[host: the command ran inside OS confinement and its outcome could not be verified]'
+          : `[host: ${err.message} Inspect the workspace before repeating the command.]`
         : '[host: the command could not be started]';
   return err.output === '' ? note : `${err.output}\n${note}`;
 }

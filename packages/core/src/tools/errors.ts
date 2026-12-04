@@ -279,6 +279,7 @@ export class ToolCommandStoppedError extends ToolDispatchError {
   /** The limit that was applied, in whole seconds (`timed_out` only). */
   readonly limitSeconds: number | undefined;
   readonly managedProgress: ManagedCommandProgress | undefined;
+  readonly managed: boolean;
 
   constructor(
     toolId: ToolId | undefined,
@@ -287,6 +288,7 @@ export class ToolCommandStoppedError extends ToolDispatchError {
       readonly output?: string;
       readonly limitSeconds?: number;
       readonly managedProgress?: ManagedCommandProgress;
+      readonly managed?: boolean;
     } = {},
     cause?: unknown,
   ) {
@@ -305,16 +307,20 @@ export class ToolCommandStoppedError extends ToolDispatchError {
                 ...(detail.managedProgress.cleanup === 'released'
                   ? []
                   : ['Workspace cleanup needs verification.']),
+                ...(detail.managedProgress.pendingWrite
+                  ? ['One later write needs verification.']
+                  : []),
               ].join(' ')
           : 'the command could not be started',
       toolId,
       cause,
-      true,
+      detail.managed !== true && detail.managedProgress === undefined,
     );
     this.code = kind;
     this.output = detail.output ?? '';
     this.limitSeconds = detail.limitSeconds;
     this.managedProgress = detail.managedProgress;
+    this.managed = detail.managed === true || detail.managedProgress !== undefined;
     this.name = 'ToolCommandStoppedError';
   }
 
@@ -327,6 +333,7 @@ export class ToolCommandStoppedError extends ToolDispatchError {
       output,
       ...(this.limitSeconds === undefined ? {} : { limitSeconds: this.limitSeconds }),
       ...(this.managedProgress === undefined ? {} : { managedProgress: this.managedProgress }),
+      ...(this.managed ? { managed: true } : {}),
     });
   }
 }

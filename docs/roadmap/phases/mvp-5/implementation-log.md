@@ -3552,6 +3552,12 @@ through the same Auto policy, closed the SQLite connection and reopened the
 published-write receipt. The small fixture's paired no-output control added
 15.53 ms at p95 in that run. The broader 20-workload comparison, exact-profile
 containment corpus and fresh-process interrupted-view recovery remain open.
+Independent review confirmed a further release blocker. The signed starter
+and its original process group can be verified on this candidate. The
+ordinary Node runner's later process identities and complete retirement
+remain unresolved. Automatic activation stays gated. The follow-up keeps
+uncertain command effects out of automatic continuation and prevents
+managed attachment teardown while the command lifetime is unconfirmed.
 
 ### MVP-5 close-out checks
 

@@ -1872,7 +1872,16 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           '',
         ].join('\n'),
       );
-      git('add', '--', 'example.txt', 'example/input.txt', 'check.test.mjs');
+      await writeFile(
+        join(source, 'release.test.mjs'),
+        [
+          "import { writeFileSync } from 'node:fs';",
+          "import { test } from 'node:test';",
+          "test('managed writer release', () => writeFileSync('release-result.txt', 'confirmed\\n'));",
+          '',
+        ].join('\n'),
+      );
+      git('add', '--', 'example.txt', 'example/input.txt', 'check.test.mjs', 'release.test.mjs');
       git(
         '-c',
         'user.name=Fixture',
@@ -1978,6 +1987,16 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                       await rename(replacement, target);
                     }
                     const write = await fs.prepareManagedWrite(output, cancellation);
+                    if (output.path === 'release-result.txt')
+                      return {
+                        ...write,
+                        async release() {
+                          await write.release();
+                          throw new Error(
+                            'The fixture could not confirm the checked writer release.',
+                          );
+                        },
+                      };
                     if (output.path !== 'partial-second.txt') return write;
                     return {
                       ...write,
@@ -2229,7 +2248,6 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                   sessionId: 'managed-proof',
                   turn: 1,
                 };
-                const attempt = { providerAttempt: 0, toolCallId: 'session-tool:1:0' };
                 const registry = createToolRegistry({
                   tools: BUILTIN_TOOLS,
                   host: { process: processHost },
@@ -2237,13 +2255,15 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 const client = createClient(journalPath);
                 try {
                   runMigrations(client.db);
-                  const checked = await registry
-                    .dispatch(
+                  const store = createEffectJournalStore(client.db, journalDeps);
+                  const nodeTest = (file: string, slot: number) => {
+                    const attempt = { providerAttempt: 0, toolCallId: `session-tool:1:${slot}` };
+                    return registry.dispatch(
                       {
                         type: 'tool_call',
                         id: attempt.toolCallId,
                         name: 'run_command',
-                        args: { command: 'node', args: ['--test', 'check.test.mjs'] },
+                        args: { command: 'node', args: ['--test', file] },
                       },
                       {
                         nodeId: 'managed-proof',
@@ -2252,26 +2272,31 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                         toolPolicy: { allowedCommands: [] },
                         fsScope: 'sandboxed',
                         gateApproved: false,
-                        effects: createEffectJournalPort(
-                          createEffectJournalStore(client.db, journalDeps),
-                          session,
-                          attempt,
-                        ),
-                        effectSlot: 0,
+                        effects: createEffectJournalPort(store, session, attempt),
+                        effectSlot: slot,
                         approval: { confirm },
                         signal,
                       },
-                    )
-                    .catch((cause: unknown) => {
-                      const observed = preparationFailure ?? cause;
-                      if (observed instanceof Error) throw observed;
-                      throw new Error('The Node verification failed.');
-                    });
+                    );
+                  };
+                  const checked = await nodeTest('check.test.mjs', 0).catch((cause: unknown) => {
+                    const observed = preparationFailure ?? cause;
+                    if (observed instanceof Error) throw observed;
+                    throw new Error('The Node verification failed.');
+                  });
                   expect(checked.output).toMatchObject({ exitCode: 0 });
                   const output = checked.output;
                   if (typeof output !== 'object' || output === null || !('stdout' in output))
                     throw new Error('Expected the verified command output.');
                   expect(output.stdout).toContain('ordinary project test');
+                  await expect(nodeTest('release.test.mjs', 1)).rejects.toMatchObject({
+                    code: 'unverified',
+                    recoverable: false,
+                    managedProgress: { publication: 'complete', cleanup: 'unconfirmed' },
+                  });
+                  expect(await readFile(join(checkout, 'release-result.txt'), 'utf8')).toBe(
+                    'confirmed\n',
+                  );
                 } finally {
                   client.sqlite.close();
                 }
@@ -2292,6 +2317,18 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                         pendingWrite: false,
                         publication: 'complete',
                         cleanup: 'released',
+                      },
+                    },
+                    {
+                      toolId: 'run_command',
+                      state: 'ambiguous',
+                      reason: 'unresolved',
+                      managedCommand: {
+                        exitCode: 0,
+                        confirmedWrites: 1,
+                        pendingWrite: false,
+                        publication: 'complete',
+                        cleanup: 'unconfirmed',
                       },
                     },
                   ]);

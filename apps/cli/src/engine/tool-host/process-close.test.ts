@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { ToolCommandStoppedError } from '@relavium/core';
-import type { AbortSignalLike } from '@relavium/shared';
+import type { AbortSignalLike, ManagedCommandProgress } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createCliInvocation } from '../../process/invocation.js';
@@ -88,6 +88,71 @@ function start(signal?: AbortSignal): Promise<unknown> {
 }
 
 describe('native child resource lifetime after an error (ADR-0103)', () => {
+  it.skipIf(process.platform === 'win32')(
+    'keeps a verified managed exit when cancellation arrives before close',
+    async () => {
+      const cancelled = new AbortController();
+      vi.mocked(spawn).mockImplementationOnce((command, args, options) => {
+        const child = native.spawn(command, args, options);
+        child.once('exit', () => cancelled.abort());
+        return child;
+      });
+      const active = {
+        kind: 'active' as const,
+        mechanism: 'seatbelt' as const,
+        version: 'fixture',
+      };
+      const publish = vi.fn<() => Promise<void>>(() => Promise.resolve());
+      const progress: ManagedCommandProgress[] = [];
+      const host = createNodeProcessCapability({
+        workspaceDir: workspace,
+        confinement: {
+          peek: () => active,
+          detect: () => Promise.resolve(active),
+          wrap: (command) =>
+            Promise.resolve({
+              ...command,
+              mechanism: 'seatbelt',
+              managedMacosReceipt: true,
+              publish,
+            }),
+          startFailed: () => undefined,
+          close: () => Promise.resolve(),
+        },
+      });
+      const prepared = await host.prepareCommand?.(
+        process.execPath,
+        [
+          '-e',
+          'require("node:fs").writeSync(3, "relavium-ready\\n"); process.stdout.write("verified");',
+        ],
+        {},
+        {},
+      );
+      if (prepared === undefined) throw new Error('Expected the prepared managed fixture.');
+      await expect(
+        prepared.dispatch(cancelled.signal, {
+          kind: 'require',
+          recordManagedProgress: (receipt) => {
+            progress.push(receipt);
+            return Promise.resolve();
+          },
+        }),
+      ).rejects.toMatchObject({
+        code: 'unverified',
+        recoverable: false,
+        output: 'stdout:\nverified',
+      });
+      expect(progress.at(-1)).toMatchObject({
+        exitCode: 0,
+        confirmedWrites: 0,
+        publication: 'refused',
+        cleanup: 'released',
+      });
+      expect(publish).not.toHaveBeenCalled();
+    },
+  );
+
   it('validates the prepared executable after acquiring the native reservation', async () => {
     const real = nativeProcessesForInvocation(createCliInvocation());
     if (real === undefined) throw new Error('explicit invocation missing');

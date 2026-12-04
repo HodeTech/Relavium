@@ -141,6 +141,7 @@ export class ProcessStoppedError extends ProcessCapabilityError {
   readonly output: string;
   readonly limitSeconds: number | undefined;
   readonly managedProgress: ManagedCommandProgress | undefined;
+  readonly managed: boolean;
   constructor(
     message: string,
     kind: 'timed_out' | 'start_failed' | 'unverified',
@@ -148,6 +149,7 @@ export class ProcessStoppedError extends ProcessCapabilityError {
       readonly output?: string;
       readonly limitSeconds?: number;
       readonly managedProgress?: ManagedCommandProgress;
+      readonly managed?: boolean;
     } = {},
   ) {
     super(message);
@@ -155,6 +157,7 @@ export class ProcessStoppedError extends ProcessCapabilityError {
     this.output = detail.output ?? '';
     this.limitSeconds = detail.limitSeconds;
     this.managedProgress = detail.managedProgress;
+    this.managed = detail.managed === true || detail.managedProgress !== undefined;
   }
 }
 
@@ -171,6 +174,7 @@ async function asModelCommand<T>(run: () => Promise<T>): Promise<T> {
         output: error.output,
         ...(error.limitSeconds === undefined ? {} : { limitSeconds: error.limitSeconds }),
         ...(error.managedProgress === undefined ? {} : { managedProgress: error.managedProgress }),
+        ...(error.managed ? { managed: true } : {}),
       },
       error,
     );
@@ -572,7 +576,11 @@ export function commandStop(
   modelCommand: boolean | undefined,
   kind: 'timed_out' | 'start_failed' | 'unverified',
   message: string,
-  detail?: () => { readonly output: string; readonly limitSeconds: number },
+  detail?: () => {
+    readonly output?: string;
+    readonly limitSeconds?: number;
+    readonly managed?: boolean;
+  },
 ): Error {
   if (modelCommand === true) return new ProcessStoppedError(message, kind, detail?.());
   return kind === 'unverified'
@@ -614,6 +622,7 @@ async function settleManagedCommand(
       return undefined;
     });
     launchRetired = await confirmNativeGroupAbsent(groupIsAbsent, deadline);
+    if (!launchRetired) launch.holdUnconfirmedWork?.();
     if (capture !== undefined)
       await record({
         exitCode: capture.result.exitCode,
@@ -622,7 +631,9 @@ async function settleManagedCommand(
         publication: 'pending',
         cleanup: 'pending',
       });
-    if (!launchRetired) throw new Error('The managed command process group is unconfirmed.');
+    if (!launchRetired) {
+      throw new Error('The managed command process group is unconfirmed.');
+    }
     launch.finishExecution?.();
     if (capture === undefined) {
       if (failure?.cause instanceof Error) throw failure.cause;
@@ -630,6 +641,7 @@ async function settleManagedCommand(
     }
     const publish = launch.publish;
     if (publish !== undefined) {
+      throwIfAborted(opts.signal);
       await runConfinementWork(deadline, opts.signal, (signal) =>
         publish(
           signal,
@@ -666,9 +678,21 @@ async function settleManagedCommand(
   }
   if (capture === undefined) {
     if (cleanupUnconfirmed)
-      throw commandStop(opts.modelCommand, 'unverified', CONFINEMENT_UNKNOWN_OUTCOME);
+      throw commandStop(opts.modelCommand, 'unverified', CONFINEMENT_UNKNOWN_OUTCOME, () => ({
+        managed: true,
+      }));
+    if (failure?.cause instanceof ProcessStoppedError)
+      throw new ProcessStoppedError(failure.cause.message, failure.cause.kind, {
+        output: failure.cause.output,
+        managed: true,
+        ...(failure.cause.limitSeconds === undefined
+          ? {}
+          : { limitSeconds: failure.cause.limitSeconds }),
+      });
     if (failure !== undefined) throw failure.cause;
-    throw commandStop(opts.modelCommand, 'unverified', CONFINEMENT_UNKNOWN_OUTCOME);
+    throw commandStop(opts.modelCommand, 'unverified', CONFINEMENT_UNKNOWN_OUTCOME, () => ({
+      managed: true,
+    }));
   }
   if (progress !== undefined) {
     await record({
@@ -679,6 +703,7 @@ async function settleManagedCommand(
   if (failure === undefined && !cleanupUnconfirmed && !reportFailed) return capture;
   const { stdout, stderr } = capture.result;
   throw new ProcessStoppedError(CONFINEMENT_UNKNOWN_OUTCOME, 'unverified', {
+    managed: true,
     output: stoppedOutput(
       stdout,
       stderr,
@@ -965,12 +990,21 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     });
 
     const timer = setTimeout(() => {
-      if (child.exitCode !== null || child.signalCode !== null) return;
+      if (child.exitCode !== null || child.signalCode !== null) {
+        if (preparedLaunch?.managedMacosReceipt === true) {
+          // Release our side of any stream still open after the retired
+          // leader. The command deadline still prohibits publication.
+          for (const stream of child.stdio) stream?.destroy();
+        }
+        return;
+      }
       timedOut = true;
       void native.stop();
     }, timeoutMs);
 
     const onAbort = (): void => {
+      if (preparedLaunch?.managedMacosReceipt === true && typeof child.exitCode === 'number')
+        return;
       aborted = true;
       void native.stop();
     };

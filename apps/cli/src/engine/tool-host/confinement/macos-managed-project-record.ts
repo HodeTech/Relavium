@@ -34,8 +34,8 @@ const IMAGE_INTENT = 'image-allocation.json';
 const PROVISION_NAME = 'provisioning.json';
 const ATTACHMENT_NAME = 'attachment.json';
 const MAX_RECORD_BYTES = 8192;
-// One retained native owner per exact project whose checkout child is still live.
-const pendingCheckoutReleases = new Map<string, () => Promise<void>>();
+// One retained native owner per exact project with an unconfirmed command lifetime.
+const pendingProjectReleases = new Map<string, () => Promise<void>>();
 const projectName = z
   .string()
   .max(48)
@@ -336,6 +336,19 @@ export class MacosAttachmentReceiptUnconfirmed extends HostDeniedError {
   }
 }
 
+export class MacosManagedCommandRetirementUnconfirmed extends HostDeniedError {
+  constructor() {
+    super('managed macOS command retirement could not be confirmed');
+  }
+}
+
+function holdsManagedCommand(error: unknown): boolean {
+  return (
+    error instanceof MacosCheckoutChildUnconfirmed ||
+    error instanceof MacosManagedCommandRetirementUnconfirmed
+  );
+}
+
 function refused() {
   return new HostDeniedError('managed macOS project enrollment is unavailable');
 }
@@ -379,7 +392,7 @@ export async function withMacosManagedProjectOutcome<T>(
   syncStateDirectory(records, verifyDirectory);
   const project = instructionStateChild(records, name, create);
   if (project === undefined) return undefined;
-  await pendingCheckoutReleases.get(project.path)?.();
+  await pendingProjectReleases.get(project.path)?.();
   const projectIdentity = macosAttachmentIdentity(project.stat);
   const lease = await claimMacosProjectDirectory(project.path, projectIdentity);
   if (lease === undefined) return undefined;
@@ -840,7 +853,7 @@ export async function withMacosManagedProjectOutcome<T>(
     attachmentReleased = true;
   } catch (cause) {
     // The pending receipt retains the attachment state for the next owner.
-    childUnconfirmed = cause instanceof MacosCheckoutChildUnconfirmed;
+    childUnconfirmed = holdsManagedCommand(cause);
   } finally {
     available = false;
   }
@@ -851,13 +864,13 @@ export async function withMacosManagedProjectOutcome<T>(
       try {
         await attachmentRelease?.();
       } catch (cause) {
-        if (cause instanceof MacosCheckoutChildUnconfirmed) throw cause;
+        if (holdsManagedCommand(cause)) throw cause;
         // The child has retired. The attachment receipt still owns its teardown disposition.
       }
       await lease.release();
-      pendingCheckoutReleases.delete(project.path);
+      pendingProjectReleases.delete(project.path);
     };
-    pendingCheckoutReleases.set(project.path, () => {
+    pendingProjectReleases.set(project.path, () => {
       retry ??= release().finally(() => {
         retry = undefined;
       });

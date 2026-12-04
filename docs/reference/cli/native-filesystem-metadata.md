@@ -1599,7 +1599,8 @@ The Node path requires a matching publisher signature and the supported
 system library bindings. The signed Node startup reports over a private
 pipe and waits for the host to verify the kernel's process identity before
 starting the tests. The startup also reports the observed test process exit
-code. System library access and the read-only OS identity queried by Node's
+code. The qualification of processes started by the test runner remains open.
+System library access and the read-only OS identity queried by Node's
 `uname` call are explicitly listed in its Seatbelt profile. Metadata reads
 allow the runtime to traverse only ancestors of the admitted paths. Node uses
 the managed scratch directory and a fixed empty OpenSSL configuration.

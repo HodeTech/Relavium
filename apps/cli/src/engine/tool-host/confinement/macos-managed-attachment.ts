@@ -25,6 +25,7 @@ import {
 import {
   MAX_RETIRED_MACOS_IMAGES,
   MacosAttachmentReceiptUnconfirmed,
+  MacosManagedCommandRetirementUnconfirmed,
   previousAttachmentFacts,
   type MacosAttachmentMedia,
   type MacosAttachmentReceipt,
@@ -105,6 +106,7 @@ interface MacosAttachmentLocation {
 
 export interface OwnedMacosAttachment extends MacosAttachmentLocation {
   readonly backingOwner: string;
+  readonly holdUnconfirmedCommand?: () => void;
   readonly [enrolledMountRoute]?: () => Promise<boolean>;
 }
 
@@ -499,6 +501,7 @@ async function attachManagedImage(
   let cleanup: Promise<void> | undefined;
   let closed = false;
   let finishing = false;
+  let commandRetirementUnconfirmed = false;
   const users = new EgressWorkScope();
   let forget: (() => void) | undefined;
   const releaseAttachment = async () => {
@@ -534,6 +537,7 @@ async function attachManagedImage(
       finishing = true;
       users.seal();
       await users.done;
+      if (commandRetirementUnconfirmed) throw new MacosManagedCommandRetirementUnconfirmed();
       await cleanup?.catch(() => undefined);
       await release();
       if (dispatched && !settled) throw new MacosManagedAttachmentUnconfirmed(observed, phase);
@@ -729,6 +733,9 @@ async function attachManagedImage(
     const attachment: OwnedMacosAttachment = Object.freeze({
       ...location,
       backingOwner,
+      holdUnconfirmedCommand() {
+        commandRetirementUnconfirmed = true;
+      },
       [enrolledMountRoute]: verifyMountedRoute,
     });
     const facts = {
@@ -839,6 +846,8 @@ async function attachManagedImage(
       finishing = true;
       users.seal();
       await users.done;
+      if (commandRetirementUnconfirmed)
+        throw new MacosManagedAttachmentUnconfirmed(location, 'managed command retirement');
       if (settled) {
         await release();
         forget?.();
@@ -1021,7 +1030,7 @@ async function attachManagedImage(
     }
     return {
       async withAttachment(use) {
-        if (finishing) throw refused();
+        if (finishing || commandRetirementUnconfirmed) throw refused();
         return users.retainWork(async () => {
           await verifyMountedAttachment();
           return use(attachment);
