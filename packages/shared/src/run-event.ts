@@ -211,6 +211,17 @@ export const RunStartedEventSchema = z.object({
   executionMode: z.enum(EXECUTION_MODES),
 });
 
+/**
+ * ADR-0195: the state-bearing downgrade barrier for a host-admitted execution
+ * contract. Version 1 is the sole current writer; an integer version is
+ * independently checked against the persisted host marker before continuation.
+ */
+export const RunAdmissionContractEventSchema = z.object({
+  type: z.literal('run:admission_contract'),
+  ...runBase,
+  version: positiveInt.max(Number.MAX_SAFE_INTEGER),
+});
+
 export const NodeStartedEventSchema = z.object({
   type: z.literal('node:started'),
   ...runBase,
@@ -916,6 +927,7 @@ export type CostUsageDispositionEvent = z.infer<typeof CostUsageDispositionEvent
 /** The run-event variants, discriminated on `type` (exposed via `RunEventSchema.innerType()`). */
 const RunEventUnionSchema = z.discriminatedUnion('type', [
   RunStartedEventSchema,
+  RunAdmissionContractEventSchema,
   NodeStartedEventSchema,
   AgentTokenEventSchema,
   AgentReasoningEventSchema,
@@ -1407,6 +1419,7 @@ export type RunOrSessionEvent = RunEvent | SessionEvent;
 // rest of the per-variant exports — a few (CostUpdatedEvent, the HumanGate* events, SessionContext)
 // are exported inline next to their schemas above; this trailing block is NOT the exhaustive set.
 export type RunStartedEvent = z.infer<typeof RunStartedEventSchema>;
+export type RunAdmissionContractEvent = z.infer<typeof RunAdmissionContractEventSchema>;
 export type NodeStartedEvent = z.infer<typeof NodeStartedEventSchema>;
 export type AgentTokenEvent = z.infer<typeof AgentTokenEventSchema>;
 export type AgentToolCallEvent = z.infer<typeof AgentToolCallEventSchema>;

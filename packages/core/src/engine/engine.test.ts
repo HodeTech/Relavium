@@ -283,6 +283,111 @@ function stubMediaStore(): {
   return { store, puts };
 }
 
+describe('WorkflowEngine — host admission barrier (ADR-0195)', () => {
+  it('awaits the first owned durable event before any node dispatch', async () => {
+    const store = new InMemoryRunStore();
+    const host = createInMemoryHost({ store });
+    let markerFenced = false;
+    let markerPersisted = false;
+    const dispatchSawMarker: boolean[] = [];
+    let release = () => {};
+    let entered = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const markerEntered = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const wrapped: RunStore = {
+      resolveWorkflowId: (slug) => store.resolveWorkflowId(slug),
+      listInterruptedRuns: () => store.listInterruptedRuns(),
+      readWorkflowSnapshot: (runId) => store.readWorkflowSnapshot(runId),
+      persistEvent: async (event, ctx) => {
+        if (event.type === 'run:admission_contract') {
+          markerFenced = ctx?.fence !== undefined;
+          expect(ctx?.expectedLastSequenceNumber).toBe(0);
+          entered();
+          await held;
+        }
+        await store.persistEvent(event, ctx);
+        if (event.type === 'run:admission_contract')
+          markerPersisted = store.eventsFor(event.runId).includes(event);
+      },
+    };
+    const handler = (): NodeOutcome => {
+      dispatchSawMarker.push(markerPersisted);
+      return { kind: 'completed', output: 'done' };
+    };
+    const engine = engineWith(
+      { start: handler, work: handler, done: handler },
+      { ...host, store: wrapped },
+    );
+    const handle = engine.start({ workflow: workflow(SEQUENTIAL), catalogAdmissionVersion: 1 });
+    await markerEntered;
+    // The starter is durable and the marker is not yet acknowledged. This is
+    // not a gate/media checkpoint, so even a legacy reader cannot resume it.
+    const prefix = store.eventsFor(handle.runId);
+    expect(typesIn(prefix)).toEqual(['run:started']);
+    expect(await store.listInterruptedRuns()).toMatchObject([
+      { runId: handle.runId, resumable: false },
+    ]);
+    expect(dispatchSawMarker).toEqual([]);
+    release();
+    const events = await drain(handle);
+    expect(markerFenced).toBe(true);
+    expect(dispatchSawMarker).toEqual([true, true, true]);
+    expect(events[0]?.type).toBe('run:started');
+    expect(events[1]).toMatchObject({
+      type: 'run:admission_contract',
+      sequenceNumber: 1,
+      version: 1,
+    });
+    expect(store.eventsFor(handle.runId)[1]).toEqual(events[1]);
+    expect(reconstructCheckpointState(store.eventsFor(handle.runId))?.catalogAdmissionVersion).toBe(
+      1,
+    );
+    expect(terminalsIn(events)[0]?.type).toBe('run:completed');
+  });
+
+  it('never dispatches or parks if the admission event cannot be persisted', async () => {
+    const store = new InMemoryRunStore();
+    const host = createInMemoryHost({ store });
+    let dispatches = 0;
+    const wrapped: RunStore = {
+      resolveWorkflowId: (slug) => store.resolveWorkflowId(slug),
+      listInterruptedRuns: () => store.listInterruptedRuns(),
+      readWorkflowSnapshot: (runId) => store.readWorkflowSnapshot(runId),
+      persistEvent: (event, ctx) =>
+        event.type === 'run:admission_contract'
+          ? Promise.reject(new Error('fixture unavailable'))
+          : store.persistEvent(event, ctx),
+    };
+    const count = (): NodeOutcome => {
+      dispatches++;
+      return { kind: 'completed', output: 'done' };
+    };
+    const engine = engineWith(
+      { start: count, work: count, done: count },
+      { ...host, store: wrapped },
+    );
+    const handle = engine.start({ workflow: workflow(SEQUENTIAL), catalogAdmissionVersion: 1 });
+    const events = await drain(handle);
+    expect(dispatches).toBe(0);
+    expect(typesIn(events)).not.toContain('node:started');
+    expect(typesIn(events)).not.toContain('run:paused');
+    expect(terminalsIn(events)[0]?.type).toBe('run:failed');
+    expect(
+      store.eventsFor(handle.runId).some((event) => event.type === 'run:admission_contract'),
+    ).toBe(false);
+  });
+
+  it('does not add a barrier to a historical unmarked fresh start', async () => {
+    const events = await drain(engineWith().start({ workflow: workflow(SEQUENTIAL) }));
+    expect(typesIn(events)).not.toContain('run:admission_contract');
+    expect(events[1]?.type).toBe('cost:coverage_started');
+  });
+});
+
 describe('WorkflowEngine — the event stream', () => {
   it('runs a sequential plan, streaming a gap-free, monotonic sequenceNumber and ending in run:completed', async () => {
     const engine = engineWith({

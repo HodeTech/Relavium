@@ -25,6 +25,8 @@ export type SchemaVersion = typeof SCHEMA_VERSION;
  */
 export const RUN_EVENT_TYPES = [
   'run:started',
+  // Durable host admission contract; older strict replay readers refuse the new discriminator (ADR-0195).
+  'run:admission_contract',
   'node:started',
   'agent:token',
   // A streaming reasoning ("thinking") delta from an agent turn (EA6, 2.5.H). A dual-envelope event like

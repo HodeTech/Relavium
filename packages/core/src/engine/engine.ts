@@ -261,8 +261,18 @@ export interface StartInput {
   readonly inputs?: Readonly<Record<string, unknown>>;
   /** The execution mode stamped on `run:started` (default `local`). */
   readonly executionMode?: ExecutionMode;
+  /** Host-only attestation of exact effective-graph admission (ADR-0195); never derived from YAML. */
+  readonly catalogAdmissionVersion?: 1;
   /** Forwarded to {@link buildRunPlan} (e.g. the resolved-agent registry). */
   readonly planOptions?: BuildRunPlanOptions;
+}
+
+function currentCatalogAdmissionVersion(version: unknown): 1 | undefined {
+  if (version === undefined || version === 1) return version;
+  throw new EngineStateError(
+    'admission_record_unreadable',
+    'this engine cannot emit the supplied admission contract version',
+  );
 }
 
 /**
@@ -583,6 +593,7 @@ class RunExecution {
   readonly #secretInputNames: ReadonlySet<string>;
   readonly #provenance: WorkflowProvenance;
   readonly #executionMode: ExecutionMode;
+  readonly #catalogAdmissionVersion: 1 | undefined;
   readonly #eventConsumption: EventConsumption;
   readonly #host: ExecutionHost;
   readonly #executor: NodeExecutor;
@@ -817,6 +828,7 @@ class RunExecution {
     workflow: WorkflowDefinition;
     inputs: Readonly<Record<string, unknown>>;
     executionMode: ExecutionMode;
+    catalogAdmissionVersion?: 1;
     eventConsumption: EventConsumption;
     host: ExecutionHost;
     executor: NodeExecutor;
@@ -857,6 +869,7 @@ class RunExecution {
     this.#workflow = params.workflow;
     this.#inputs = params.inputs;
     this.#executionMode = params.executionMode;
+    this.#catalogAdmissionVersion = params.catalogAdmissionVersion;
     this.#eventConsumption = params.eventConsumption;
     this.#host = params.host;
     this.#executor = params.executor;
@@ -1174,6 +1187,16 @@ class RunExecution {
       // An acquisition already entered before cancellation still owes exact-fence cleanup. Keep
       // that returned claim for retirement, but do not enter context or dispatch after it resolves.
       if (this.#settled || this.#abort.signal.aborted) return;
+      if (this.#catalogAdmissionVersion !== undefined) {
+        const acknowledgement = await this.#emitDurable({
+          type: 'run:admission_contract',
+          runId: this.runId,
+          version: this.#catalogAdmissionVersion,
+        });
+        if (acknowledgement.kind !== 'persisted')
+          throw new DurableAppendNotPersistedError(acknowledgement);
+        if (this.#settled || this.#abort.signal.aborted) return;
+      }
       await this.#startUsageCoverage('complete');
     } catch (error) {
       // Could not even start the run (e.g. the store rejected) — close with the single terminal event
@@ -5965,6 +5988,7 @@ export class WorkflowEngine {
    * consumer can attach lazily without a race).
    */
   start(input: StartInput): RunHandle {
+    const catalogAdmissionVersion = currentCatalogAdmissionVersion(input.catalogAdmissionVersion);
     const plan = buildRunPlan(input.workflow, input.planOptions);
     // **Admission runs BEFORE the run id and before the first event** (ADR-0083 §1). That ordering is the
     // decision, not an implementation detail: a rejected run must leave no `runId`, no `run:started` and no
@@ -5996,6 +6020,7 @@ export class WorkflowEngine {
       // (§7). Mutating the caller's object after `start()` returns cannot reach the run.
       inputs: admitted.inputs,
       executionMode: input.executionMode ?? 'local',
+      ...(catalogAdmissionVersion === undefined ? {} : { catalogAdmissionVersion }),
       eventConsumption: input.eventConsumption ?? 'iterated',
       host: this.#host,
       executor: this.#executor,

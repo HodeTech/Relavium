@@ -1,4 +1,9 @@
-import { AllowanceQuoteResultSchema, RunEventSchema, type RunEvent } from '@relavium/shared';
+import {
+  AllowanceQuoteResultSchema,
+  CorruptRunEventError,
+  RunEventSchema,
+  type RunEvent,
+} from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
 import { reconstructCheckpointState } from './checkpoint.js';
@@ -21,6 +26,34 @@ const completed = (seq: number, nodeId: string, output: unknown): RunEvent => ({
   output,
   tokensUsed: { input: 0, output: 0 },
   durationMs: 1,
+});
+
+describe('admission contract reconstruction (ADR-0195)', () => {
+  const marker = (sequenceNumber: number, version = 1): RunEvent => ({
+    ...base(sequenceNumber),
+    type: 'run:admission_contract',
+    version,
+  });
+
+  it('preserves historical absence and the actual recorded integer version', () => {
+    expect(reconstructCheckpointState([started])?.catalogAdmissionVersion).toBeUndefined();
+    expect(
+      reconstructCheckpointState([started, marker(1), completed(2, 'a', 1)])
+        ?.catalogAdmissionVersion,
+    ).toBe(1);
+    expect(reconstructCheckpointState([started, marker(1, 2)])?.catalogAdmissionVersion).toBe(2);
+  });
+
+  it.each([
+    [marker(1)],
+    [started, marker(2)],
+    [started, completed(1, 'a', 1), marker(2)],
+    [started, marker(1), marker(2)],
+    [started, { ...marker(1), runId: 'other' }],
+    [started, marker(1), { ...started, sequenceNumber: 2 }],
+  ])('refuses a misplaced, mismatched or repeated state-bearing record', (...events) => {
+    expect(() => reconstructCheckpointState(events)).toThrow(CorruptRunEventError);
+  });
 });
 
 describe('reconstructCheckpointState', () => {

@@ -29,6 +29,7 @@ import type {
 } from '@relavium/shared';
 
 import {
+  CorruptRunEventError,
   UsageCoverageFold,
   type UsageCoverageSnapshot,
   RunSuspensionReducer,
@@ -137,6 +138,8 @@ export interface CheckpointState {
    */
   readonly admittedInputs: Readonly<Record<string, unknown>>;
   readonly executionMode: ExecutionMode;
+  /** Durable admission event (ADR-0195); absent for historical unmarked runs. */
+  readonly catalogAdmissionVersion?: number;
   /** Per-vertex settled/paused state; a vertex absent here is `pending` (never started, or running at crash). */
   readonly nodeStates: ReadonlyMap<string, CheckpointNodeState>;
   /** Convenience projection of the `completed` vertices (the engine derives `pending` from the plan). */
@@ -444,9 +447,38 @@ export function createCheckpointReconstructor(): {
     nodeLife: new NodeLifeClockReducer(),
   };
 
+  let catalogAdmissionVersion: number | undefined;
+  let eventCount = 0;
   let ledgerUnpricedCalls = 0;
   let snapshotUnpricedCalls = 0;
   const apply = (event: RunEvent): void => {
+    if (event.type === 'run:admission_contract') {
+      if (
+        eventCount !== 1 ||
+        !acc.started ||
+        acc.runId !== event.runId ||
+        acc.lastSequenceNumber !== 0 ||
+        event.sequenceNumber !== 1 ||
+        !Number.isSafeInteger(event.version) ||
+        event.version < 1 ||
+        catalogAdmissionVersion !== undefined
+      )
+        throw new CorruptRunEventError(
+          event.runId,
+          event.sequenceNumber,
+          event.type,
+          new Error('the admission contract must be the contiguous event after the run start'),
+        );
+      catalogAdmissionVersion = event.version;
+    } else if (event.type === 'run:started' && catalogAdmissionVersion !== undefined) {
+      throw new CorruptRunEventError(
+        event.runId,
+        event.sequenceNumber,
+        event.type,
+        new Error('the admission contract cannot be followed by a second run start'),
+      );
+    }
+    eventCount++;
     if (event.type === 'cost:attempt_settled' && event.priced === false) ledgerUnpricedCalls++;
     snapshotUnpricedCalls = Math.max(snapshotUnpricedCalls, event.cumulativeUnpricedCalls ?? 0);
     coverage.apply(event);
@@ -519,6 +551,7 @@ export function createCheckpointReconstructor(): {
       startedAtMs: acc.startedAtMs,
       admittedInputs: acc.admittedInputs,
       executionMode: acc.executionMode,
+      ...(catalogAdmissionVersion === undefined ? {} : { catalogAdmissionVersion }),
       nodeStates: acc.nodeStates,
       completedNodeIds,
       pendingGates: acc.suspensions.pendingGates(acc.runId).map((gate) => ({
