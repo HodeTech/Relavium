@@ -14,7 +14,10 @@ import { workflowSourceDigest } from '../run-core/source-digest.js';
 import type { ArtifactDraft, DraftHostOptions, DraftRoute } from './draft.js';
 import { advisoryLines, withAuthoringFacts } from './preflight.js';
 
-export interface PrivateDraftOptions extends Pick<DraftHostOptions, 'home' | 'route' | 'generate'> {
+export interface PrivateDraftOptions extends Pick<
+  DraftHostOptions,
+  'home' | 'route' | 'generate' | 'providers'
+> {
   /** Trusted host facts, not a request/model argument. */
   readonly parentGrants: () => ReadonlySet<string>;
   readonly assertAdmitting: () => void;
@@ -48,8 +51,10 @@ export function preparePrivateDraft(
   options.assertAdmitting();
   if (Buffer.byteLength(content, 'utf8') > MAX_BYTES || scrubSecrets(content) !== content)
     refuse('The draft is too large or contains a recognized credential shape.');
-  const prepared = withAuthoringFacts(options.home, (facts) =>
-    validateReviewedDraft(kind, content, facts, options.parentGrants()),
+  const prepared = withAuthoringFacts(
+    options.home,
+    (facts) => validateReviewedDraft(kind, content, facts, options.parentGrants()),
+    options.providers,
   );
   if (
     Buffer.byteLength(prepared.content, 'utf8') > MAX_BYTES ||
@@ -108,13 +113,15 @@ export async function generatePrivateDraft(
     refuse('Select a configured model in /models before authoring.');
   const route = { ...selected };
   try {
-    withAuthoringFacts(options.home, (facts) =>
-      assertReviewedRoute(route.provider, route.model, false, facts),
+    withAuthoringFacts(
+      options.home,
+      (facts) => assertReviewedRoute(route.provider, route.model, false, facts),
+      options.providers,
     );
   } catch (error) {
     if (error instanceof GeneratedPolicyError)
       refuse(
-        'Selected route lacks installed verified text capabilities. Use /models to choose another route.',
+        'Local authoring could not verify text support for the selected route. No authoring request was sent. Choose a verified official text model in /models.',
       );
     throw error;
   }
@@ -139,10 +146,11 @@ export async function generatePrivateDraft(
         request: userSelectedRequest,
         provider: route.provider,
         model: route.model,
+        allowedTools: [],
         correction:
           attempt === 0
             ? ''
-            : 'Return valid YAML of the selected kind using only the supplied provider and model for every route, with inline definitions and explicit permitted tool lists.',
+            : 'Return valid YAML of the selected kind using only the supplied provider and model for every route, with inline definitions and tools: [] for every agent.',
       }),
     });
     signal.throwIfAborted();
@@ -163,7 +171,7 @@ export async function generatePrivateDraft(
           .trim()
           .replace(/^\x60{3}(?:yaml|yml)?\s*\n/u, '')
           .replace(/\n\x60{3}$/u, ''),
-        options,
+        { ...options, parentGrants: () => new Set<string>() },
         route,
       );
     } catch (error) {

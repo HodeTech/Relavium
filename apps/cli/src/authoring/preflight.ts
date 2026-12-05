@@ -31,7 +31,8 @@ import { isNull } from 'drizzle-orm';
 import { globalConfigDir } from '../config/paths.js';
 import { installCatalogFromDb } from '../engine/catalog-metadata.js';
 import { createWorkflowModelCatalog } from '../engine/media-wiring.js';
-import { KNOWN_PROVIDER_IDS } from '../engine/providers.js';
+import { KNOWN_PROVIDER_IDS, type ProviderResolver } from '../engine/providers.js';
+import { verifiedOfficialTextRoute } from '../engine/verified-text-route.js';
 import { unwiredToolArms } from '../engine/tool-host/assemble.js';
 import { CliError } from '../process/errors.js';
 import { resolveWorkflowAgents, type ResolvedWorkflowAgents } from '../workflows/catalog.js';
@@ -60,9 +61,35 @@ const offlineFacts: AuthoringFacts = {
 };
 
 /** Use the same local capability rows as run preparation, with no key access or migration. */
-export function withAuthoringFacts<T>(homeDir: string, action: (facts: AuthoringFacts) => T): T {
+export function withAuthoringFacts<T>(
+  homeDir: string,
+  action: (facts: AuthoringFacts) => T,
+  providers?: ProviderResolver,
+): T {
+  const withRoute = (
+    facts: AuthoringFacts,
+    mediaSurface?: (
+      model: string,
+      provider: Parameters<NonNullable<AuthoringFacts['customEndpoint']>>[0],
+    ) => string | undefined,
+  ): AuthoringFacts =>
+    providers === undefined
+      ? facts
+      : {
+          ...facts,
+          customEndpoint: (provider) =>
+            facts.customEndpoint?.(provider) === true ||
+            providers.endpointKind?.(provider) === 'custom',
+          // A sparse UI/pricing row is not a capability denial. The narrow fallback
+          // requires the actual official adapter and explicit shipped/current text
+          // metadata; a known generative surface still vetoes it.
+          verifiedTextChatRoute: (provider, model) =>
+            facts.customEndpoint?.(provider) !== true &&
+            mediaSurface?.(model, provider) !== 'generative' &&
+            verifiedOfficialTextRoute(providers, provider, model) !== undefined,
+        };
   const path = join(globalConfigDir(homeDir), 'history.db');
-  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return action(offlineFacts);
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return action(withRoute(offlineFacts));
   const client = openReadOnlyClient(path);
   try {
     // An older DB is still a valid source for subsequent normal migration, not a failed
@@ -89,18 +116,25 @@ export function withAuthoringFacts<T>(homeDir: string, action: (facts: Authoring
         .map(({ name }) => name),
     );
     const providerNames = new Map(routes.map(({ id, name }) => [id, name]));
-    const catalog = createWorkflowModelCatalog(
-      createModelCatalogStore(client.db, storeDeps),
-      undefined,
-      providerNames,
+    const store = createModelCatalogStore(client.db, storeDeps);
+    const catalog = createWorkflowModelCatalog(store, undefined, providerNames);
+    return action(
+      withRoute(
+        {
+          ...offlineFacts,
+          catalog,
+          customEndpoint: (provider) => custom.has(provider),
+        },
+        (model, provider) => {
+          const providerId = routes.find((entry) => entry.name === provider)?.id;
+          return providerId === undefined
+            ? undefined
+            : store.resolveMediaSurface(model, providerId);
+        },
+      ),
     );
-    return action({
-      ...offlineFacts,
-      catalog,
-      customEndpoint: (provider) => custom.has(provider),
-    });
   } catch (error) {
-    if (isLegacyCatalogSchemaError(error)) return action(offlineFacts);
+    if (isLegacyCatalogSchemaError(error)) return action(withRoute(offlineFacts));
     throw error;
   } finally {
     client.sqlite.close();

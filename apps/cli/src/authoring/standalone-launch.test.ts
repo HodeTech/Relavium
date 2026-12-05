@@ -9,12 +9,17 @@ import { createProviderResolver } from '../engine/providers.js';
 import { createCliInvocation } from '../process/invocation.js';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
 import { draftDestination, makeStarterDraft, saveDraft, type DraftHostOptions } from './draft.js';
-import { launchStandaloneDraft, waitAndShowHostedResult, waitForLeg } from './standalone-launch.js';
+import {
+  launchStandaloneDraft,
+  waitAndShowHostedResult,
+  waitForLeg,
+  workflowProgress,
+} from './standalone-launch.js';
 import type { RunHostSnapshot } from '../home/run-host.js';
 import * as dbModule from '@relavium/db';
 import { REPORT, REPORT_REQUEST, REPORT_WORKFLOW } from './report-fixture.test-support.js';
 import type { LlmProvider } from '@relavium/llm';
-import { createAuthoringPort, runAuthoringFlow } from './flow.js';
+import { createAuthoringPort, prepareForegroundDraft, runAuthoringFlow } from './flow.js';
 import * as preflight from './preflight.js';
 import { RunNotices } from '../home/run-notices.js';
 
@@ -248,14 +253,21 @@ describe('standalone authoring uses the normal run launch', () => {
       },
       channel.flow,
     );
-    const description = REPORT_REQUEST;
-    const operation = runAuthoringFlow(port, 'chat', true, undefined, {
-      kind: 'workflow',
-      description,
-    });
+    const description = `Projeye bir workflow oluştur. ${REPORT_REQUEST}`;
     try {
-      await choose('Create project workflow');
+      const prepared = await prepareForegroundDraft(
+        port,
+        { kind: 'workflow', description },
+        new AbortController().signal,
+      );
+      expect(prepared.kind).toBe('prepared');
+      expect(generate).toHaveBeenCalledOnce();
+      expect(channel.ui.getSnapshot().kind).toBe('idle');
+      expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+      expect(launch).not.toHaveBeenCalled();
+      expect(client.sqlite.prepare('select count(*) as n from runs').get()).toEqual({ n: 0 });
       expect(streamObserved).not.toHaveBeenCalled();
+      const operation = runAuthoringFlow(port, 'chat', true, 'resume');
       await vi.waitFor(() => expect(channel.ui.getSnapshot().message).toContain('validated YAML'));
       if (!channel.ui.getSnapshot().options.some((option) => option.value === 'save')) {
         await choose('Review destination to save');
@@ -503,5 +515,44 @@ it('does not read a stale result identity while another Home leg is active', asy
     reader.mockRestore();
     channel.ui.dispose();
     client.sqlite.close();
+  }
+});
+
+it('reports the current parallel node attempts rather than counting failed retries twice', () => {
+  expect(
+    workflowProgress([
+      { nodeId: 'summary', attemptNumber: 1, status: 'failed' },
+      { nodeId: 'summary', attemptNumber: 2, status: 'running' },
+      { nodeId: 'input', attemptNumber: 1, status: 'completed' },
+      { nodeId: 'questions', attemptNumber: 1, status: 'running' },
+    ]),
+  ).toEqual({ headline: 'Workflow · 1 done · 2 active', note: 'Active: summary, questions' });
+});
+
+it('publishes progress only while the selected leg remains active', async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AbortController();
+    const progress = vi.fn();
+    const cancel = vi.fn();
+    let runId = 'selected';
+    const host = {
+      snapshot: (): RunHostSnapshot => ({
+        active: { runId, leg: 'start', cancelling: false },
+        launching: false,
+        last: undefined,
+      }),
+      cancel,
+    };
+    const waiting = waitForLeg(host, controller.signal, { runId, leg: 'start' }, true, progress);
+    expect(progress).toHaveBeenCalledOnce();
+    runId = 'successor';
+    await vi.advanceTimersByTimeAsync(80);
+    expect(await waiting).toBe(false);
+    expect(progress).toHaveBeenCalledOnce();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
   }
 });

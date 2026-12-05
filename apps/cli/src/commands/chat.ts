@@ -1,5 +1,9 @@
-import { createAuthoringPort, runAuthoringFlow } from '../authoring/flow.js';
-import { directAuthoringRequest } from '../authoring/direct-request.js';
+import {
+  createAuthoringPort,
+  prepareForegroundDraft,
+  runAuthoringFlow,
+} from '../authoring/flow.js';
+import { directAuthoringRequest, reviewCurrentDraftRequest } from '../authoring/direct-request.js';
 import type { SavedDraft } from '../authoring/draft.js';
 import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { homedir } from 'node:os';
@@ -2530,6 +2534,7 @@ export function createChatLineHandler(
     | 'startingModes'
     | 'modelCatalog'
     | 'autoAcceptance'
+    | 'authoringServices'
   >,
   deps: ChatReplDeps,
 ): ChatLineHandler {
@@ -2570,6 +2575,7 @@ export function createChatLineHandler(
     store.setContextWindow?.(built.contextWindowTokens);
   let stop = false;
   let cancelled = false;
+  let foregroundDraftAbort: AbortController | undefined;
   // Set by `/clear` (ADR-0062 §7): the loop stopped to SWAP the session, not to end the REPL — `stopReason` reports
   // it so the surface (the standalone re-drive loop, or the Home) rebuilds a fresh session instead of exiting.
   let clearRequested = false;
@@ -2580,6 +2586,7 @@ export function createChatLineHandler(
   const cancelOnce = (): void => {
     if (!cancelled) {
       cancelled = true;
+      foregroundDraftAbort?.abort();
       if (built.hostOwner === undefined) built.session.cancel();
       else built.hostOwner.cancel(); // Publish the real cooperative terminal before stopping output admission.
     }
@@ -3417,28 +3424,77 @@ export function createChatLineHandler(
       await handleSlashCommand(line);
       return;
     }
-    // A literal, individually submitted creation request is offered to the
-    // person before the chat provider sees it. Expanded attachments and queue
-    // batches are never silently sent into the isolated authoring request.
-    const direct =
-      authoring !== undefined &&
+    // A literal, individually submitted request can prepare an in-memory
+    // draft. No hidden context, attached data, queued batch or model output
+    // can request preparation, publication or execution.
+    const literal =
       !stop &&
       admit === undefined &&
       (display === undefined || display.trim() === line) &&
       (source === undefined ||
         (source.text.trim() === line &&
           (source.fileMarkers?.length ?? 0) === 0 &&
-          (source.fileTouches?.length ?? 0) === 0))
-        ? directAuthoringRequest(source?.text ?? raw)
-        : undefined;
+          (source.fileTouches?.length ?? 0) === 0));
+    if (
+      literal &&
+      authoring !== undefined &&
+      authoring.current() !== undefined &&
+      reviewCurrentDraftRequest(line)
+    ) {
+      await runAuthoringFlow(authoring, 'chat', true, 'resume');
+      return;
+    }
+    const direct =
+      literal && authoring !== undefined ? directAuthoringRequest(source?.text ?? raw) : undefined;
     if (direct !== undefined && authoring !== undefined) {
       const refusal = wiring.sendGuard?.();
       if (refusal !== undefined) {
         emitOutput(refusal);
         return;
       }
-      const result = await runAuthoringFlow(authoring, 'chat', true, undefined, direct);
-      if (result.kind !== 'send-chat') return;
+      if (foregroundDraftAbort !== undefined) {
+        emitOutput('A draft is already being prepared.');
+        return;
+      }
+      const controller = new AbortController();
+      foregroundDraftAbort = controller;
+      const signal =
+        workOwner === undefined
+          ? controller.signal
+          : AbortSignal.any([controller.signal, workOwner.signal]);
+      try {
+        const result = await prepareForegroundDraft(authoring, direct, signal, () =>
+          emitOutput(`Preparing ${direct.kind} draft… · Esc stop`),
+        );
+        if (result.kind === 'existing') {
+          emitOutput(
+            'A draft is already open. Say “review draft”, or “replace draft: ” followed by the new creation request.',
+          );
+        } else if (result.kind === 'cancelled') {
+          emitOutput('Draft preparation stopped. The previous draft was kept.');
+        } else {
+          const draft = result.draft;
+          emitOutput(
+            [
+              `${draft.kind === 'workflow' ? 'Workflow' : 'Agent'} draft ready · ${flowText(draft.slug)}`,
+              ...draft.routes.map((route) => `Model: ${flowText(route)}`),
+              'Tools: none · no file written · not executed',
+              draft.reviewOnly === true
+                ? 'Say “review draft” to inspect or keep it privately. Temporary execution is not available.'
+                : 'Say “review draft” to inspect, save to the project, and independently confirm a run.',
+            ].join('\n'),
+          );
+        }
+      } catch (cause) {
+        if (signal.aborted && cause === signal.reason)
+          emitOutput('Draft preparation stopped. The previous draft was kept.');
+        else if (cause instanceof CliError)
+          emitOutput(`Could not prepare the draft. ${flowText(toUserFacing(cause).message)}`);
+        else throw cause;
+      } finally {
+        foregroundDraftAbort = undefined;
+      }
+      return;
     }
     await sendUserTurn(line, display, source, undefined, admit);
   };
@@ -3531,6 +3587,7 @@ export function createChatLineHandler(
             ownerSessionId: built.sessionId,
             configPath: deps.global.configPath,
             route: () => ({ provider: built.agent.provider, model: built.agent.model }),
+            providers: wiring.authoringServices?.providers,
             generate: (input) => built.session.runAuxiliaryRequest(input),
             canSave: () => store.getSnapshot().mode !== 'plan',
             assertAdmitting: () => built.workOwner?.assertAdmitting(),
@@ -3581,7 +3638,10 @@ export function createChatLineHandler(
     setAnnouncer: (next) => {
       announcer = next;
     },
-    onAbort: modeControl.onAbort,
+    onAbort: () => {
+      if (foregroundDraftAbort !== undefined) foregroundDraftAbort.abort();
+      else modeControl.onAbort();
+    },
     onModeChange: modeControl.onModeChange,
     beforeTurn: modeControl.beforeTurn,
     onSetEffort: modeControl.onSetEffort,

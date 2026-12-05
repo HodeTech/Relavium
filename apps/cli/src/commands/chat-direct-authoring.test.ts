@@ -1,17 +1,19 @@
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { AUTHORING_EXAMPLE } from '@relavium/core';
 import { createClient, createSessionStore, runMigrations, type DbClient } from '@relavium/db';
-import type { LlmRequest } from '@relavium/llm';
+import type { LlmProvider, LlmRequest } from '@relavium/llm';
 import type { Key } from 'ink';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import * as preflight from '../authoring/preflight.js';
+import { DEFAULT_CHAT_MODEL } from '../chat/default-agent.js';
+import { scriptedProvider, textTurn } from '../chat/test-support.js';
 import type { QueuedTurnAdmission } from '../render/tui/queue-host.js';
-import { captureIo } from '../test-support.js';
+import { captureIo, CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { chatCommand, type ChatDriveContext } from './chat.js';
-import { previewRows } from '../authoring/flow.js';
 
 const REQUEST = 'PR açıklamasını inceleyen bir workflow oluştur.';
 const NONE: Key = {
@@ -69,6 +71,16 @@ beforeEach(() => {
     saved.set(key, process.env[key]);
     process.env[key] = home;
   }
+  vi.spyOn(preflight, 'withAuthoringFacts').mockImplementation((_home, action) =>
+    action({
+      unwired: [],
+      maxOutputTokens: () => 4096,
+      catalog: (model, provider) =>
+        model === DEFAULT_CHAT_MODEL && provider === 'anthropic'
+          ? CHAT_TEXT_CAPABILITY_FLAGS
+          : undefined,
+    }),
+  );
   client = createClient(':memory:');
   runMigrations(client.db);
 });
@@ -88,19 +100,38 @@ async function chat(
   body: (ctx: ChatDriveContext, requests: readonly LlmRequest[]) => Promise<void>,
   interactive = true,
   json = false,
+  drafts: readonly (string | Promise<string>)[] = [],
 ): Promise<void> {
   const requests: LlmRequest[] = [];
   const { io } = captureIo();
   let id = 0;
+  let generatedCount = 0;
+  const provider: LlmProvider = {
+    ...scriptedProvider([textTurn('ordinary reply')], 'anthropic', (request) =>
+      requests.push(request),
+    ),
+    generate: async (request) => {
+      requests.push(request);
+      const reply = drafts[generatedCount++];
+      if (reply === undefined) throw new Error('unexpected draft generation');
+      return {
+        content: [{ type: 'text', text: await reply }],
+        stopReason: 'stop',
+        raw: undefined,
+        usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } },
+      };
+    },
+  };
   await chatCommand(
     { agent: undefined },
     {
       ...inertTerminal,
       io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
       global: { cwd, json, color: false, configPath: undefined, verbosity: 'normal' },
-      providers: scriptedResolver([textTurn('ordinary reply')], 'anthropic', (request) =>
-        requests.push(request),
-      ),
+      providers: {
+        resolveProvider: (id) => (id === 'anthropic' ? provider : undefined),
+        keyFor: () => 'test-key',
+      },
       openSessionStore: () => ({
         store: createSessionStore(client.db),
         db: client.db,
@@ -117,58 +148,112 @@ async function chat(
   );
 }
 
-it.each(['cancel', 'chat'] as const)(
-  'shows the literal creation request before any provider call; choosing %s settles the originating line',
-  async (choice) => {
-    await chat(async (ctx, requests) => {
+const generated = AUTHORING_EXAMPLE.replaceAll('claude-sonnet-4-6', DEFAULT_CHAT_MODEL);
+
+it('prepares a private draft directly from original literal text; opens review only on request', async () => {
+  await chat(
+    async (ctx, requests) => {
       const prompt = ctx.modePrompt;
       if (prompt === undefined) throw new Error('expected native prompt');
       prompt.ui.bindVisibility(() => true);
       prompt.ready(async (publish) => {
         await publish?.();
       });
-      // Home's landing submission passes a trimmed line and the original editor source.
-      const original = choice === 'cancel' ? `  ${REQUEST}  ` : REQUEST;
-      const work = ctx.processLine(REQUEST, REQUEST, { text: original });
-      await vi.waitFor(() => {
-        expect(prompt.ui.getSnapshot().message).toContain('Create a workflow from your message?');
-      });
-      const snapshot = prompt.ui.getSnapshot();
-      expect(snapshot.details.slice(0, -1)).toEqual(previewRows(original));
-      expect(requests).toHaveLength(0);
-      expect(ctx.reports?.author?.current()).toBeUndefined();
-      prompt.ui.shown(snapshot);
-      elapsed += 6000;
-      if (choice === 'cancel') {
-        prompt.ui.input('', { ...NONE, escape: true });
-      } else {
-        const target = snapshot.options.findIndex((option) => option.value === 'chat');
-        expect(target).toBeGreaterThanOrEqual(0);
-        for (
-          let step = 0;
-          step < snapshot.options.length && prompt.ui.getSnapshot().selected !== target;
-          step += 1
-        ) {
-          const selected = prompt.ui.getSnapshot().selected;
-          prompt.ui.input('', {
-            ...NONE,
-            downArrow: selected < target,
-            upArrow: selected > target,
-          });
-          prompt.ui.shown(prompt.ui.getSnapshot());
-        }
-        expect(prompt.ui.getSnapshot().selected).toBe(target);
-        elapsed += 6000;
-        prompt.ui.input('', { ...NONE, return: true });
-      }
-      await work;
+
+      // The host submits the trimmed line alongside the original editor text.
+      const original = `  ${REQUEST}  `;
+      await ctx.processLine(REQUEST, REQUEST, { text: original });
       expect(prompt.ui.getSnapshot().active).toBe(false);
-      expect(ctx.reports?.author?.current()).toBeUndefined();
-      expect(requests).toHaveLength(choice === 'chat' ? 1 : 0);
-      if (choice === 'chat') expect(JSON.stringify(requests[0]?.messages)).toContain(REQUEST);
-    });
-  },
-);
+
+      expect(requests).toHaveLength(1);
+      const request = requests[0];
+      expect(request?.messages).toEqual([
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                kind: 'workflow',
+                request: original,
+                provider: 'anthropic',
+                model: DEFAULT_CHAT_MODEL,
+                allowedTools: [],
+                correction: '',
+              }),
+            },
+          ],
+        },
+      ]);
+      expect(request?.tools ?? []).toEqual([]);
+      const draft = ctx.reports?.author?.current();
+      expect(draft).toMatchObject({ kind: 'workflow', reviewOnly: true, tools: [] });
+      expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+      const transcript = ctx.store.getSnapshot().state.transcript;
+      expect(transcript.every((entry) => entry.role === 'notice')).toBe(true);
+      expect(JSON.stringify(transcript)).toContain('not executed');
+
+      // A further create request cannot overwrite the existing preview.
+      await ctx.processLine('Create a workflow for supplied notes');
+      expect(ctx.reports?.author?.current()).toBe(draft);
+
+      expect(requests).toHaveLength(1);
+
+      const review = ctx.processLine('review draft');
+      await vi.waitFor(() => expect(prompt.ui.getSnapshot().active).toBe(true));
+      prompt.ui.shown(prompt.ui.getSnapshot());
+      elapsed += 6000;
+      prompt.ui.input('', { ...NONE, escape: true });
+      await review;
+      expect(ctx.reports?.author?.current()).toBe(draft);
+
+      expect(requests).toHaveLength(1);
+    },
+    true,
+    false,
+    [generated],
+  );
+});
+
+it('keeps an ordinary PR review request in chat', async () => {
+  await chat(async (ctx, requests) => {
+    const ordinary = 'Please review this PR description.';
+    await ctx.processLine(ordinary);
+    expect(ctx.modePrompt?.ui.getSnapshot().active).toBe(false);
+    expect(ctx.reports?.author?.current()).toBeUndefined();
+
+    expect(requests).toHaveLength(1);
+    expect(JSON.stringify(requests[0]?.messages)).toContain(ordinary);
+  });
+});
+
+it('Esc cancels preparation and leaves the previous draft intact', async () => {
+  let finishReplacement: (value: string) => void = () => undefined;
+  const replacement = new Promise<string>((resolve) => {
+    finishReplacement = resolve;
+  });
+  await chat(
+    async (ctx, requests) => {
+      await ctx.processLine(REQUEST);
+      const prior = ctx.reports?.author?.current();
+      expect(prior).toBeDefined();
+      const work = ctx.processLine('Replace draft: create a workflow for notes');
+      await vi.waitFor(() => expect(requests).toHaveLength(2));
+      ctx.onAbort?.();
+      finishReplacement(generated);
+      await work;
+      expect(ctx.reports?.author?.current()).toBe(prior);
+      expect(ctx.modePrompt?.ui.getSnapshot().active).toBe(false);
+      expect(ctx.shouldStop()).toBe(false);
+      expect(JSON.stringify(ctx.store.getSnapshot().state.transcript)).toContain(
+        'preparation stopped',
+      );
+    },
+    true,
+    false,
+    [generated, replacement],
+  );
+});
 
 function queued(): QueuedTurnAdmission {
   return {
@@ -196,6 +281,7 @@ it.each(['expanded', 'attachment-marker', 'queue', 'plain', 'json'] as const)(
           source === 'queue' ? queued() : undefined,
         );
         expect(ctx.modePrompt?.ui.getSnapshot().active ?? false).toBe(false);
+
         expect(requests).toHaveLength(1);
         expect(JSON.stringify(requests[0]?.messages)).toContain(REQUEST);
       },

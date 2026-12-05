@@ -106,6 +106,7 @@ describe('private draft preview', () => {
       request: 'Summarize text',
       provider: 'anthropic',
       model: 'claude-sonnet-4-6',
+      allowedTools: [],
       correction: '',
     });
     expect(generate.mock.calls[1]?.[0].user).not.toContain('invalid untrusted result');

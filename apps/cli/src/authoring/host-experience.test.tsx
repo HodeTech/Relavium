@@ -4,6 +4,9 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { AUTHORING_EXAMPLE } from '@relavium/core';
+import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
+import * as preflight from './preflight.js';
 import {
   mountHostedChat,
   mountStandaloneChat,
@@ -12,9 +15,14 @@ import {
 import { KEYS } from '../render/tui/surface-matrix/home-host.js';
 import type { Variant } from '../render/tui/surface-matrix/variants.js';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
-import { createAuthoringPort, runAuthoringFlow, type AuthoringPort } from './flow.js';
-import { directAuthoringRequest } from './direct-request.js';
-import { makeStarterDraft, renameDraft } from './draft.js';
+import {
+  createAuthoringPort,
+  prepareForegroundDraft,
+  runAuthoringFlow,
+  type AuthoringPort,
+} from './flow.js';
+import { directAuthoringRequest, reviewCurrentDraftRequest } from './direct-request.js';
+import { makeStarterDraft, renameDraft, type DraftHostOptions } from './draft.js';
 
 const variant: Variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } };
 
@@ -82,11 +90,11 @@ it.each(['home-chat', 'standalone'] as const)(
   20_000,
 );
 
-/** Render the production direct-offer flow in both real Ink hosts. The matrix's
+/** Render the production foreground preparation flow in both real Ink hosts. The matrix's
  * fake session forwards submissions to this callback; chat-direct-authoring.test.ts
  * separately exercises the real shared line handler and its provider boundary. */
 it.each(['home-chat', 'standalone'] as const)(
-  '%s displays a literal direct authoring offer at 80×24 and restores the composer on cancellation',
+  '%s prepares a literal draft without a modal at 80×24 and opens only explicit review',
   async (host) => {
     const root = mkdtempSync(join(tmpdir(), 'relavium-direct-authoring-host-'));
     const cwd = join(root, 'project');
@@ -95,10 +103,27 @@ it.each(['home-chat', 'standalone'] as const)(
     mkdirSync(home);
     const fallback = createNativePromptChannel();
     let mount: ChatMount | undefined;
-    const generate = vi.fn(() => {
-      throw new Error('Generation is not consented to in this test');
+    const facts = vi.spyOn(preflight, 'withAuthoringFacts').mockImplementation((_home, action) =>
+      action({
+        unwired: [],
+        maxOutputTokens: () => 4096,
+        catalog: () => CHAT_TEXT_CAPABILITY_FLAGS,
+      }),
+    );
+    const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>().mockResolvedValue({
+      kind: 'completed',
+      stopReason: 'stop',
+      text: AUTHORING_EXAMPLE,
+      content: [],
+      usage: { input: 1, output: 1 },
     });
-    const options = { cwd, home, generate, canSave: () => false };
+    const options = {
+      cwd,
+      home,
+      generate,
+      canSave: () => false,
+      route: () => ({ provider: 'anthropic' as const, model: 'claude-sonnet-4-6' }),
+    };
     const port = createAuthoringPort(options, fallback.flow);
     const bound: AuthoringPort = {
       ...port,
@@ -109,13 +134,16 @@ it.each(['home-chat', 'standalone'] as const)(
     const original = 'PR inceleyen bir workflow oluştur.';
     const ordinary: string[] = [];
     const afterSubmit = async (message: string): Promise<void> => {
+      if (reviewCurrentDraftRequest(message)) {
+        await runAuthoringFlow(bound, 'chat', true, 'resume');
+        return;
+      }
       const offer = directAuthoringRequest(message);
       if (offer === undefined) {
         ordinary.push(message);
         return;
       }
-      const outcome = await runAuthoringFlow(bound, 'chat', true, undefined, offer);
-      if (outcome.kind === 'send-chat') ordinary.push(message);
+      await prepareForegroundDraft(bound, offer, new AbortController().signal);
     };
     try {
       const surface = host === 'home-chat' ? ('home-chat' as const) : ('standalone-chat' as const);
@@ -134,27 +162,32 @@ it.each(['home-chat', 'standalone'] as const)(
       await m.typeLine(original);
       await vi.waitFor(
         () => {
-          expect(m.text()).toContain(original);
-          expect(m.text()).toContain('Create a workflow from your message?');
+          expect(m.submitted).toContain(original);
+          expect(port.current()).toMatchObject({ kind: 'workflow', reviewOnly: true });
         },
         { timeout: 5000 },
       );
-      expect(m.text()).toContain('Prepare private workflow');
-      expect(m.channel?.ui.getSnapshot().active).toBe(true);
-      expect(generate).not.toHaveBeenCalled();
+      expect(m.channel?.ui.getSnapshot().active).toBe(false);
+      expect(generate).toHaveBeenCalledOnce();
       expect(ordinary).toEqual([]);
+      await m.typeLine('review draft');
+      await vi.waitFor(() => expect(m.text()).toContain('Inspect YAML'), { timeout: 5000 });
+      expect(m.channel?.ui.getSnapshot().active).toBe(true);
+      expect(m.text()).not.toContain('Save to project');
+      await new Promise((resolve) => setTimeout(resolve, 800));
       m.key(KEYS.escape);
       await vi.waitFor(() => expect(m.channel?.ui.getSnapshot().active).toBe(false), {
         timeout: 5000,
       });
-      expect(port.current()).toBeUndefined();
-      expect(generate).not.toHaveBeenCalled();
+      expect(port.current()).toBeDefined();
+      expect(generate).toHaveBeenCalledOnce();
       await m.typeLine('ordinary follow-up');
       expect(ordinary).toEqual(['ordinary follow-up']);
-      expect(m.submitted).toEqual([original, 'ordinary follow-up']);
+      expect(m.submitted).toEqual([original, 'review draft', 'ordinary follow-up']);
     } finally {
       mount?.unmount();
       fallback.ui.dispose();
+      facts.mockRestore();
       rmSync(root, { recursive: true, force: true });
     }
   },

@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import {
   createClient,
   createEffectJournalStore,
+  createModelCatalogStore,
   createRunHistoryStore,
   createProviderStore,
   createRunPinStore,
@@ -37,7 +38,12 @@ import {
   type ReasoningEffort,
   type RunEvent,
 } from '@relavium/shared';
-import type { AskUserDelegate, AskUserRequest, ToolRoundLimitHook } from '@relavium/core';
+import {
+  AUTHORING_EXAMPLE,
+  type AskUserDelegate,
+  type AskUserRequest,
+  type ToolRoundLimitHook,
+} from '@relavium/core';
 import type { LlmProvider, LlmRequest, StreamChunk } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -59,7 +65,11 @@ import {
   textTurn,
 } from '../chat/test-support.js';
 import { createConsentGate, type ConsentSubject } from '../engine/mcp-consent-gate.js';
-import type { ProviderResolver } from '../engine/providers.js';
+import {
+  createProviderResolver,
+  KNOWN_PROVIDERS,
+  type ProviderResolver,
+} from '../engine/providers.js';
 import { findProjectConfigDir, projectStateRoot } from '../config/paths.js';
 import type { ChatStoreController } from '../render/tui/chat-store.js';
 import { APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
@@ -1962,6 +1972,120 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C);
     expect(await drivePromise).toBe(EXIT_CODES.success);
+  });
+
+  it('prepares an explicit private draft in Home chat using an official sparse catalog route', async () => {
+    // The preflight reads the operator's history.db independently of the live DB handle.
+    client.sqlite.close();
+    client = createClient(join(testHomeDir, '.relavium', 'history.db'));
+    runMigrations(client.db);
+    const model = 'claude-haiku-5-5';
+    const storeDeps = { uuid: randomUUID, now: Date.now };
+    const providerId = createProviderStore(client.db, storeDeps).upsert({
+      name: 'anthropic',
+      displayName: 'Anthropic',
+      baseUrl: KNOWN_PROVIDERS.anthropic.baseUrl,
+    }).id;
+    createModelCatalogStore(client.db, storeDeps).upsert({
+      providerId,
+      modelId: model,
+      displayName: 'Claude Haiku 5.5',
+      capabilities: {},
+      mediaSurface: 'chat',
+    });
+    const configPath = join(testHomeDir, 'config.toml');
+    writeFileSync(
+      configPath,
+      `[preferences]\ndefault_model = "${model}"\ndefault_provider = "anthropic"\n`,
+      { mode: 0o600 },
+    );
+    const requests: LlmRequest[] = [];
+    const script = scriptedProvider([textTurn('Hello.')], 'anthropic', (request) => {
+      requests.push(request);
+    });
+    const provider: LlmProvider = {
+      ...script,
+      generate: (request) => {
+        requests.push(request);
+        return Promise.resolve({
+          content: [
+            { type: 'text', text: AUTHORING_EXAMPLE.replaceAll('claude-sonnet-4-6', model) },
+          ],
+          stopReason: 'stop',
+          usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } },
+        });
+      },
+    };
+    // Real pinned endpoint observations, but the model call is completely scripted.
+    const pinned = createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' });
+    const providers: ProviderResolver = {
+      ...pinned,
+      resolveProvider: (id) => (id === 'anthropic' ? provider : undefined),
+    };
+    let captured: RootAppProps | undefined;
+    const { deps, signalHandlers } = makeDeps((props) => (captured = props), {
+      global: { ...global, configPath },
+      providers,
+    });
+    const running = driveHome(deps);
+    const props = captured;
+    if (props === undefined) throw new Error('the injected render was never invoked');
+    try {
+      type(props, 'hello');
+      props.controller.handleKey('', ENTER);
+      await vi.waitFor(
+        () => {
+          expect(props.controller.getSnapshot().mode).toBe('chat');
+          expect(props.controller.getSnapshot().submitBusy).toBe(false);
+        },
+        { timeout: WAIT_MS },
+      );
+      const chat = props.controller.getSnapshot().session;
+      if (chat === undefined) throw new Error('missing chat');
+      const request = 'Create a workflow that summarizes supplied text.';
+      const chooserFrames: string[] = [];
+      const native = props.nativePrompt;
+      if (native === undefined) throw new Error('missing native prompt host');
+      const unsubscribe = native.subscribe(() => {
+        const frame = native.getSnapshot();
+        if (frame.kind === 'select') chooserFrames.push(frame.kind);
+      });
+      try {
+        type(props, request);
+        props.controller.handleKey('', ENTER);
+        await vi.waitFor(
+          () => {
+            expect(props.controller.getSnapshot().submitBusy).toBe(false);
+          },
+          { timeout: WAIT_MS },
+        );
+        const notices = chat.store
+          .getSnapshot()
+          .state.transcript.flatMap((entry) => (entry.role === 'notice' ? [entry.text] : []));
+        expect(notices.join('\n')).toContain('Workflow draft ready · short-summary');
+        expect(chooserFrames).toEqual([]);
+        expect(requests).toHaveLength(2);
+        expect(requests[1]?.model).toBe(model);
+        expect(requests[1]?.tools ?? []).toEqual([]);
+        expect(JSON.stringify(requests[1]?.messages)).toContain(request);
+        expect(JSON.stringify(requests[1]?.messages)).not.toContain('Hello.');
+        expect(client.sqlite.prepare('SELECT COUNT(*) AS count FROM runs').get()).toEqual({
+          count: 0,
+        });
+        expect(findProjectConfigDir(cwd, testHomeDir)).toBeUndefined();
+        expect(
+          client.sqlite
+            .prepare('SELECT capabilities FROM model_catalog WHERE model_id = ?')
+            .get(model),
+        ).toEqual({ capabilities: '{}' });
+      } finally {
+        unsubscribe();
+      }
+    } finally {
+      // A simulated termination avoids leaking a real Home drive if any assertion fails.
+      signalHandlers[0]?.(15);
+      await running;
+    }
   });
 
   it('ADR-0145 §7: the chat the Home hosts prints its own commands in /help and in the unknown-slash hint, the rows its palette shows', async () => {

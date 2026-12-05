@@ -6,7 +6,12 @@ import { join } from 'node:path';
 import type { Key } from 'ink';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
-import { createAuthoringPort, previewRows, runAuthoringFlow } from './flow.js';
+import {
+  createAuthoringPort,
+  prepareForegroundDraft,
+  previewRows,
+  runAuthoringFlow,
+} from './flow.js';
 import * as draftModule from './draft.js';
 import * as preflight from './preflight.js';
 
@@ -133,7 +138,7 @@ describe('authoring native review', () => {
   });
 
   it.each(['project', 'private'] as const)(
-    'reviews a direct %s workflow request before generation and never saves or runs implicitly',
+    'prepares a direct %s workflow request without a popup and never saves or runs implicitly',
     async (destination) => {
       let now = 0;
       const channel = createNativePromptChannel({ now: () => now });
@@ -199,7 +204,10 @@ workflow:
         },
         channel.flow,
       );
-      const description = '  Bir workflow oluştur. PR açıklamasını incele.  ';
+      const description =
+        destination === 'project'
+          ? '  Projeye bir workflow oluştur. PR açıklamasını incele.  '
+          : '  Bir workflow oluştur. PR açıklamasını incele.  ';
       const direct = { kind: 'workflow' as const, description };
       const acknowledge = () => {
         now += 1000;
@@ -227,42 +235,66 @@ workflow:
       try {
         const prior = draftModule.makeStarterDraft({ home, cwd });
         port.setCurrent(prior);
-        const cancelled = runAuthoringFlow(port, 'home', true, undefined, direct);
-        await vi.waitFor(() =>
-          expect(channel.ui.getSnapshot().message).toContain(
-            'Create a workflow from your message?',
-          ),
-        );
+        const cancelled = new AbortController();
+        cancelled.abort();
+        const replacement = {
+          ...direct,
+          description: `Taslağı değiştir: ${description}`,
+        };
+        expect(await prepareForegroundDraft(port, replacement, cancelled.signal)).toEqual({
+          kind: 'cancelled',
+        });
         expect(generate).not.toHaveBeenCalled();
-        await choose('Cancel');
-        expect(await cancelled).toEqual({ kind: 'closed' });
         expect(port.current()).toBe(prior);
 
-        const declined = runAuthoringFlow(port, 'home', true, undefined, direct);
-        const action =
-          destination === 'project' ? 'Create project workflow' : 'Prepare private workflow';
-        await choose(action);
-        await vi.waitFor(() => expect(channel.ui.getSnapshot().message).toContain('Replace it?'));
+        const signal = new AbortController().signal;
+        expect(await prepareForegroundDraft(port, direct, signal)).toEqual({ kind: 'existing' });
         expect(generate).not.toHaveBeenCalled();
-        await choose('Keep existing draft');
-        expect(await declined).toEqual({ kind: 'closed' });
         expect(port.current()).toBe(prior);
+        expect(channel.ui.getSnapshot().kind).toBe('idle');
 
-        const accepted = runAuthoringFlow(port, 'home', true, undefined, direct);
-        await choose(action);
-        await choose('Replace with new draft');
-        await vi.waitFor(() =>
-          expect(channel.ui.getSnapshot().message).toContain('validated YAML'),
+        const inFlight = new AbortController();
+        generate.mockImplementationOnce(() => {
+          inFlight.abort(new Error('Stopped by user'));
+          return Promise.resolve({
+            kind: 'completed',
+            stopReason: 'stop',
+            text: '',
+            content: [],
+            usage: { input: 1, output: 1 },
+          });
+        });
+        await expect(prepareForegroundDraft(port, replacement, inFlight.signal)).rejects.toThrow(
+          'Stopped by user',
         );
+        expect(port.current()).toBe(prior);
+        expect(channel.ui.getSnapshot().kind).toBe('idle');
+        expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+        expect(existsSync(join(home, '.relavium'))).toBe(false);
+        expect(launch).not.toHaveBeenCalled();
+        generate.mockClear();
+
+        const accepted = await prepareForegroundDraft(port, replacement, signal);
+        expect(accepted.kind).toBe('prepared');
         expect(generate).toHaveBeenCalledTimes(1);
         expect(generate.mock.calls[0]?.[0]).toMatchObject({ prompt: 'authoring', model });
         expect(JSON.parse(generate.mock.calls[0]?.[0].user ?? '{}')).toEqual({
           kind: 'workflow',
-          request: description,
+          request: replacement.description,
           provider,
           model,
+          allowedTools: [],
           correction: '',
         });
+        expect(channel.ui.getSnapshot().kind).toBe('idle');
+        expect(port.current()).not.toBe(prior);
+        expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+        expect(existsSync(join(home, '.relavium'))).toBe(false);
+        expect(launch).not.toHaveBeenCalled();
+        const review = runAuthoringFlow(port, 'home', true, 'resume');
+        await vi.waitFor(() =>
+          expect(channel.ui.getSnapshot().message).toContain('validated YAML'),
+        );
         expect(port.current()?.routes).toEqual([`${provider} / ${model}`]);
         expect(port.current()?.reviewOnly === true).toBe(destination === 'private');
         const labels = channel.ui.getSnapshot().options.map((option) => option.label);
@@ -279,7 +311,7 @@ workflow:
         await choose(
           destination === 'private' ? 'Keep in memory and close' : 'Keep draft and close',
         );
-        expect(await accepted).toEqual({ kind: 'closed' });
+        expect(await review).toEqual({ kind: 'closed' });
       } finally {
         facts.mockRestore();
         channel.ui.dispose();

@@ -1170,6 +1170,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             doctorProbes: chatDoctorProbes,
             startingModes,
             sendGuard,
+            authoringServices: { providers, mcpSecretResolver },
           },
           {
             ...deps,
@@ -2198,6 +2199,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       };
       const homeAuthoring = createAuthoringPort(
         {
+          providers,
           cwd: deps.global.cwd,
           home: homeDir,
           configPath: deps.global.configPath,

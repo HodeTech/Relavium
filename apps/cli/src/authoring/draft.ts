@@ -1,3 +1,4 @@
+import type { ProviderResolver } from '../engine/providers.js';
 import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
 import {
   observePathIdentity,
@@ -101,6 +102,8 @@ export interface DraftHostOptions {
   readonly home: string;
   readonly configPath?: string | undefined;
   readonly route?: (() => DraftRoute) | undefined;
+  /** Keyless facts of the actual session adapter, for strict text-route preparation. */
+  readonly providers?: ProviderResolver | undefined;
   readonly generate?: (
     input: Parameters<AgentSession['runAuxiliaryRequest']>[0],
   ) => ReturnType<AgentSession['runAuxiliaryRequest']>;
