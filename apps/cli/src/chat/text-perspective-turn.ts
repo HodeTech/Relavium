@@ -25,8 +25,7 @@ export function textPerspectiveTurnOptions(input: {
   if (!interactive || mode !== 'auto' || queued || skill || !isBuiltInChatAgent(agent))
     return undefined;
   if (
-    source === undefined ||
-    source.text.trim() !== line ||
+    source?.text.trim() !== line ||
     (display !== undefined && display.trim() !== line) ||
     (source.fileMarkers?.length ?? 0) !== 0 ||
     (source.fileTouches?.length ?? 0) !== 0
@@ -51,10 +50,12 @@ export function textPerspectiveTurnOptions(input: {
         notice(
           `Perspective ${event.index}/${event.count} · ${event.perspective} · ${event.status.replace('_', ' ')}`,
         );
-      else
+      else {
+        const remaining = event.notStarted === 0 ? '' : ` · ${event.notStarted} not started`;
         notice(
-          `Text perspectives · ${event.status} · ${event.completed}/${event.count} complete${event.notStarted === 0 ? '' : ` · ${event.notStarted} not started`}`,
+          `Text perspectives · ${event.status} · ${event.completed}/${event.count} complete${remaining}`,
         );
+      }
     },
   };
 }

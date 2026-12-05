@@ -124,6 +124,9 @@ export function mountInk(
     for (let i = 0; i < maxFlushes; i += 1) {
       if (predicate()) return true;
       await flush();
+      // A report may be waiting on a host macrotask with no Ink render
+      // scheduled yet. A microtask-only flush loop can starve that work.
+      await new Promise<void>((resolve) => setImmediate(resolve));
     }
     return predicate();
   };

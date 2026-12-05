@@ -49,6 +49,7 @@ import { nativeWriteFailureFacts } from '../engine/tool-host/fs-native-write.js'
 import { canTestDraft, testDraftOnText } from './draft-sample.js';
 import {
   bundledTemplates,
+  type BundledTemplate,
   canPrepareBundledTemplate,
   canPreparePersonalAgentOnSelectedModel,
   prepareBundledTemplate,
@@ -541,6 +542,33 @@ function librarySearchText(text: string): string {
 }
 const MAX_LIBRARY_SEARCH_CHARS = 128;
 
+function selectLibraryPage(
+  flow: FramedChordFlow,
+  source: 'Bundled' | 'Personal',
+  matched: readonly LibraryRow[],
+  filter: string,
+  page: number,
+  pages: number,
+) {
+  const matchLabel = matched.length === 1 ? 'match' : 'matches';
+  const matchSummary = filter === '' ? '' : ` · ${matched.length} ${matchLabel}`;
+  return flow.at(1).select({
+    message: `${source} library · ${page + 1}/${pages}${matchSummary}`,
+    ...(matched.length === 0 ? { details: ['No matching personal definitions.'] } : {}),
+    options: [
+      ...matched.slice(page * LIBRARY_PAGE_SIZE, (page + 1) * LIBRARY_PAGE_SIZE).map((row) => ({
+        value: `item:${row.id}`,
+        label: row.label,
+      })),
+      ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
+      ...(page + 1 < pages ? [{ value: 'next', label: 'Next page' }] : []),
+      ...(source === 'Personal' ? [{ value: 'search', label: 'Search personal definitions' }] : []),
+      ...(filter === '' ? [] : [{ value: 'clear-filter', label: 'Clear search filter' }]),
+      { value: 'close', label: 'Close library' },
+    ],
+  });
+}
+
 /** Fixed page size keeps each list answerable on a compact viewport. */
 async function pickLibraryRow(
   flow: FramedChordFlow,
@@ -560,23 +588,7 @@ async function pickLibraryRow(
     const matched =
       filter === '' ? rows : rows.filter((row) => row.searchText?.includes(filter) === true);
     const pages = Math.max(1, Math.ceil(matched.length / LIBRARY_PAGE_SIZE));
-    const answer = await flow.at(1).select({
-      message: `${source} library · ${page + 1}/${pages}${filter === '' ? '' : ` · ${matched.length} match${matched.length === 1 ? '' : 'es'}`}`,
-      ...(matched.length === 0 ? { details: ['No matching personal definitions.'] } : {}),
-      options: [
-        ...matched.slice(page * LIBRARY_PAGE_SIZE, (page + 1) * LIBRARY_PAGE_SIZE).map((row) => ({
-          value: `item:${row.id}`,
-          label: row.label,
-        })),
-        ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
-        ...(page + 1 < pages ? [{ value: 'next', label: 'Next page' }] : []),
-        ...(source === 'Personal'
-          ? [{ value: 'search', label: 'Search personal definitions' }]
-          : []),
-        ...(filter === '' ? [] : [{ value: 'clear-filter', label: 'Clear search filter' }]),
-        { value: 'close', label: 'Close library' },
-      ],
-    });
+    const answer = await selectLibraryPage(flow, source, matched, filter, page, pages);
     if (answer === 'previous') page--;
     else if (answer === 'next') page++;
     else if (answer === 'search') {
@@ -608,6 +620,85 @@ function personalCopyEligible(record: PersonalLibraryRecord, options: DraftHostO
   }
 }
 
+function librarySelectedModel(options: DraftHostOptions): DraftRoute | undefined {
+  let currentModel: ReturnType<NonNullable<DraftHostOptions['route']>> | undefined;
+  try {
+    currentModel = options.route?.();
+  } catch (cause) {
+    // An unavailable current route must not hide the stored personal copy
+    // or its independently confirmed discard action.
+    if (!isCliError(cause)) throw cause;
+  }
+  return currentModel === undefined ? undefined : { ...currentModel };
+}
+
+function librarySelectionDetails(
+  selected: BundledTemplate | PersonalLibraryRecord,
+  canLoadBundled: boolean,
+  canCopyModel: boolean,
+  selectedModelLabel: string,
+): string[] {
+  return 'description' in selected
+    ? [
+        ...wrapLogicalLine(flowLine(selected.description), 44).slice(0, 2),
+        ...wrapLogicalLine(flowLine(selectedModelLabel), 44).slice(0, 3),
+        ...(!canLoadBundled
+          ? ['Cannot load on this route. Choose a compatible verified text model in /models.']
+          : []),
+      ]
+    : [
+        ...personalModelDetails(selected),
+        'Exact stored copy; model is not changed.',
+        ...(selected.kind === 'agent' && !canCopyModel
+          ? ['Current-model copy unavailable for this definition.']
+          : []),
+      ];
+}
+
+async function reviewLibrarySelection(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  source: 'bundled' | 'personal',
+  selected: BundledTemplate | PersonalLibraryRecord,
+) {
+  const personal = 'digest' in selected ? selected : undefined;
+  const title = 'title' in selected ? overview(selected.title) : personalLabel(selected);
+  const selectedModel = librarySelectedModel(port.options);
+  const canLoadBundled =
+    personal === undefined &&
+    selectedModel !== undefined &&
+    canPrepareBundledTemplate(selected.id, port.options);
+  const canCopyModel =
+    personal !== undefined &&
+    selectedModel !== undefined &&
+    personalCopyEligible(personal, port.options);
+  const selectedModelLabel =
+    selectedModel === undefined
+      ? 'No selected model. Choose a verified route.'
+      : `Selected model: ${selectedModel.provider} / ${selectedModel.model}`;
+  const action = await flow.at(1).select({
+    message: `${source === 'bundled' ? 'Bundled' : 'Personal'} · ${title}`,
+    details: librarySelectionDetails(selected, canLoadBundled, canCopyModel, selectedModelLabel),
+    options: [
+      ...(personal !== undefined || canLoadBundled
+        ? [
+            {
+              value: 'review',
+              label:
+                personal === undefined ? 'Load with selected model' : 'Review exact stored model',
+            },
+          ]
+        : []),
+      ...(canCopyModel ? [{ value: 'copy-model', label: 'Copy with current model' }] : []),
+      ...(personal !== undefined && port.options.canSave?.() !== false
+        ? [{ value: 'discard', label: 'Discard personal definition' }]
+        : []),
+      { value: 'close', label: 'Close' },
+    ],
+  });
+  return { action, personal, selectedModel, canLoadBundled, canCopyModel, selectedModelLabel };
+}
+
 async function browseLibrary(
   port: AuthoringPort,
   flow: FramedChordFlow,
@@ -634,64 +725,8 @@ async function browseLibrary(
   );
   const selected = entries.find((entry) => entry.id === id);
   if (signal.aborted || selected === undefined) return undefined;
-  const personal = 'digest' in selected ? selected : undefined;
-  const title = 'title' in selected ? overview(selected.title) : personalLabel(selected);
-  let currentModel: ReturnType<NonNullable<DraftHostOptions['route']>> | undefined;
-  try {
-    currentModel = port.options.route?.();
-  } catch (cause) {
-    // An unavailable current route must not hide the stored personal copy
-    // or its independently confirmed discard action.
-    if (!isCliError(cause)) throw cause;
-  }
-  const selectedModel = currentModel === undefined ? undefined : { ...currentModel };
-  const canLoadBundled =
-    personal === undefined &&
-    selectedModel !== undefined &&
-    canPrepareBundledTemplate(selected.id, port.options);
-  const canCopyModel =
-    personal !== undefined &&
-    selectedModel !== undefined &&
-    personalCopyEligible(personal, port.options);
-  const selectedModelLabel =
-    selectedModel === undefined
-      ? 'No selected model. Choose a verified route.'
-      : `Selected model: ${selectedModel.provider} / ${selectedModel.model}`;
-  const action = await flow.at(1).select({
-    message: `${source === 'bundled' ? 'Bundled' : 'Personal'} · ${title}`,
-    details:
-      'description' in selected
-        ? [
-            ...wrapLogicalLine(flowLine(selected.description), 44).slice(0, 2),
-            ...wrapLogicalLine(flowLine(selectedModelLabel), 44).slice(0, 3),
-            ...(!canLoadBundled
-              ? ['Cannot load on this route. Choose a compatible verified text model in /models.']
-              : []),
-          ]
-        : [
-            ...personalModelDetails(selected),
-            'Exact stored copy; model is not changed.',
-            ...(personal?.kind === 'agent' && !canCopyModel
-              ? ['Current-model copy unavailable for this definition.']
-              : []),
-          ],
-    options: [
-      ...(personal !== undefined || canLoadBundled
-        ? [
-            {
-              value: 'review',
-              label:
-                personal === undefined ? 'Load with selected model' : 'Review exact stored model',
-            },
-          ]
-        : []),
-      ...(canCopyModel ? [{ value: 'copy-model', label: 'Copy with current model' }] : []),
-      ...(personal !== undefined && port.options.canSave?.() !== false
-        ? [{ value: 'discard', label: 'Discard personal definition' }]
-        : []),
-      { value: 'close', label: 'Close' },
-    ],
-  });
+  const { action, personal, selectedModel, canLoadBundled, canCopyModel, selectedModelLabel } =
+    await reviewLibrarySelection(port, flow, source, selected);
   if (signal.aborted) return undefined;
   if (action === 'discard' && personal !== undefined) {
     await confirmPersonalDiscard(port, flow, signal, personal);
@@ -868,6 +903,61 @@ async function loadSelectedLibraryDraft(
   return draft;
 }
 
+async function reopenKeptDraft(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+): Promise<ArtifactDraft | undefined> {
+  const drafts = port.privateStore?.list() ?? [];
+  if (drafts.length === 0) {
+    await flow.fail(1, 'No kept drafts.', 'This session has no privately kept definitions.');
+    return undefined;
+  }
+  const selected = await flow.at(1).select({
+    message: 'Choose a privately kept definition.',
+    options: drafts.map((item) => ({ value: item.id, label: keptDraftLabel(item) })),
+  });
+  const draft = drafts.find((item) => item.id === selected);
+  if (signal.aborted || draft === undefined) return undefined;
+  const action = await flow.at(1).select({
+    message: keptDraftLabel(draft),
+    options: [
+      { value: 'review', label: 'Revalidate and review' },
+      ...(port.options.canSave?.() === false
+        ? []
+        : [{ value: 'discard', label: 'Discard kept draft' }]),
+      { value: 'close', label: 'Close' },
+    ],
+  });
+  if (signal.aborted) return undefined;
+  if (action === 'discard') {
+    await discardKept(port, flow, signal, draft);
+    return undefined;
+  }
+  if (action !== 'review' || !(await confirmsReplacement(port, flow, signal))) return undefined;
+  // A different process may have discarded the selection while the popup awaited an answer.
+  const fresh = port.privateStore
+    ?.list()
+    .find((item) => item.id === draft.id && item.digest === draft.digest);
+  if (signal.aborted) return undefined;
+  if (fresh === undefined) {
+    await flow.fail(1, 'Kept draft changed.', 'Reopen the list to see current definitions.');
+    return undefined;
+  }
+  const reopened = preparePrivateDraft(fresh.kind, fresh.content, privateOptions(port));
+  if (signal.aborted) return undefined;
+  if (reopened.digest !== fresh.digest) {
+    await flow.fail(
+      1,
+      'Kept definition needs a fresh review.',
+      'Canonical bytes changed. Discard or validate a new definition explicitly.',
+    );
+    return undefined;
+  }
+  port.setCurrent(reopened.draft, fresh.id);
+  return reopened.draft;
+}
+
 async function prepareDraft(
   port: AuthoringPort,
   flow: FramedChordFlow,
@@ -909,56 +999,8 @@ async function prepareDraft(
       return previewPrivate(port, flow, signal, 'agent');
     case 'validate-yaml':
       return validatePasted(port, flow, signal);
-    case 'reopen-private': {
-      const drafts = port.privateStore?.list() ?? [];
-      if (drafts.length === 0) {
-        await flow.fail(1, 'No kept drafts.', 'This session has no privately kept definitions.');
-        return undefined;
-      }
-      const selected = await flow.at(1).select({
-        message: 'Choose a privately kept definition.',
-        options: drafts.map((item) => ({ value: item.id, label: keptDraftLabel(item) })),
-      });
-      const draft = drafts.find((item) => item.id === selected);
-      if (signal.aborted || draft === undefined) return undefined;
-      const action = await flow.at(1).select({
-        message: keptDraftLabel(draft),
-        options: [
-          { value: 'review', label: 'Revalidate and review' },
-          ...(port.options.canSave?.() === false
-            ? []
-            : [{ value: 'discard', label: 'Discard kept draft' }]),
-          { value: 'close', label: 'Close' },
-        ],
-      });
-      if (signal.aborted) return undefined;
-      if (action === 'discard') {
-        await discardKept(port, flow, signal, draft);
-        return undefined;
-      }
-      if (action !== 'review' || !(await confirmsReplacement(port, flow, signal))) return undefined;
-      // A different process may have discarded the selection while the popup awaited an answer.
-      const fresh = port.privateStore
-        ?.list()
-        .find((item) => item.id === draft.id && item.digest === draft.digest);
-      if (signal.aborted) return undefined;
-      if (fresh === undefined) {
-        await flow.fail(1, 'Kept draft changed.', 'Reopen the list to see current definitions.');
-        return undefined;
-      }
-      const reopened = preparePrivateDraft(fresh.kind, fresh.content, privateOptions(port));
-      if (signal.aborted) return undefined;
-      if (reopened.digest !== fresh.digest) {
-        await flow.fail(
-          1,
-          'Kept definition needs a fresh review.',
-          'Canonical bytes changed. Discard or validate a new definition explicitly.',
-        );
-        return undefined;
-      }
-      port.setCurrent(reopened.draft, fresh.id);
-      return reopened.draft;
-    }
+    case 'reopen-private':
+      return reopenKeptDraft(port, flow, signal);
     case 'wizard':
       return wizardDraft(port, flow, signal);
     case 'starter':
@@ -1018,20 +1060,42 @@ function reviewDetails(
   needsReview: boolean,
 ): string[] {
   const { draft } = state;
+  const disclosures: string[] = [];
+  if (draft.reviewOnly === true) disclosures.push('Review only: cannot publish or execute.');
+  else if (draft.generated)
+    disclosures.push('Model may receive project data; no commands or writes.');
   return [
     destination.ok ? overview(destination.value.display) : overview(destination.reason),
     draft.routes.length === 0
       ? 'No model required'
       : `Model routes: ${draft.routes.length} · tools: ${draft.tools.length}`,
-    ...(draft.reviewOnly === true
-      ? ['Review only: cannot publish or execute.']
-      : draft.generated
-        ? ['Model may receive project data; no commands or writes.']
-        : []),
+    ...disclosures,
     ...(draft.notices.length === 0 ? [] : [`${draft.notices.length} advisories · review details`]),
     ...(plan ? ['Plan mode: draft and inspect only.'] : []),
     ...(needsReview && !plan ? ['Review the full destination before saving.'] : []),
   ];
+}
+function privateKeepChoices(port: AuthoringPort, draft: ArtifactDraft, plan: boolean) {
+  if (draft.reviewOnly !== true || port.privateStore === undefined || plan) return [];
+  if (port.currentIsKept())
+    return [
+      {
+        value: 'discard-privately',
+        label: 'Discard kept draft',
+        hint: 'Remove this private definition',
+      },
+    ];
+  return [
+    {
+      value: 'keep-privately',
+      label: 'Keep privately',
+      hint: 'Store reviewed definition outside project',
+    },
+  ];
+}
+function reviewCloseLabel(port: AuthoringPort, draft: ArtifactDraft, plan: boolean): string {
+  if (port.currentIsKept()) return 'Close';
+  return draft.reviewOnly === true || plan ? 'Keep in memory and close' : 'Keep draft and close';
 }
 async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: ReviewState) {
   const destination = reviewDestination(state.draft, port);
@@ -1063,23 +1127,7 @@ async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: R
         : []),
       ...(writable ? [{ value: 'save', label: 'Save to project' }] : []),
       ...(state.draft.reviewOnly === true ? [] : [{ value: 'rename', label: 'Rename draft' }]),
-      ...(state.draft.reviewOnly === true && port.privateStore !== undefined && !plan
-        ? port.currentIsKept()
-          ? [
-              {
-                value: 'discard-privately',
-                label: 'Discard kept draft',
-                hint: 'Remove this private definition',
-              },
-            ]
-          : [
-              {
-                value: 'keep-privately',
-                label: 'Keep privately',
-                hint: 'Store reviewed definition outside project',
-              },
-            ]
-        : []),
+      ...privateKeepChoices(port, state.draft, plan),
       ...(canKeepLibraryDefinition(port, state.draft, port.currentReceipt())
         ? [{ value: 'keep-library', label: 'Keep a copy in library' }]
         : []),
@@ -1089,11 +1137,7 @@ async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: R
       },
       {
         value: 'close',
-        label: port.currentIsKept()
-          ? 'Close'
-          : state.draft.reviewOnly === true || plan
-            ? 'Keep in memory and close'
-            : 'Keep draft and close',
+        label: reviewCloseLabel(port, state.draft, plan),
       },
     ],
   });
@@ -1334,16 +1378,132 @@ function sampleResultRows(text: string): readonly string[] {
   return rows.length === 0 ? ['No text was returned.'] : rows;
 }
 
+interface DraftSampleSelection {
+  readonly step: number;
+  readonly draft: ArtifactDraft;
+  readonly receipt: string;
+  readonly sample: string;
+  readonly resultStep?: number;
+}
+
+async function showFullDraftSample(
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  selection: DraftSampleSelection,
+  stillCurrent: () => boolean,
+  route: string,
+  guidance: string,
+): Promise<boolean> {
+  const { step, draft, sample } = selection;
+  const rows = previewRows(
+    `Agent: ${draft.slug}\nModel: ${route}\nInstructions:\n${guidance}\nSample:\n${sample}`,
+  );
+  const pages = pageCount(rows);
+  let page = 0;
+  while (!signal.aborted && stillCurrent()) {
+    const answer = await flow.at(step).select({
+      message: `Review exact guidance and sample · ${page + 1}/${pages}`,
+      initialValue: page + 1 < pages ? 'next' : 'confirm',
+      details: rows.slice(page * REVIEW_PAGE_SIZE, (page + 1) * REVIEW_PAGE_SIZE),
+      options: [
+        ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
+        ...(page + 1 < pages
+          ? [{ value: 'next', label: 'Next page' }]
+          : [{ value: 'confirm', label: 'Continue to confirmation' }]),
+        { value: 'close', label: 'Cancel sample test' },
+      ],
+    });
+    if (answer === 'previous') page--;
+    else if (answer === 'next') page++;
+    else if (answer === 'confirm') return true;
+    else return false;
+  }
+  return false;
+}
+
+async function showDraftSampleResult(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  selection: DraftSampleSelection,
+  stillCurrent: () => boolean,
+  result: Extract<Awaited<ReturnType<typeof testDraftOnText>>, { kind: 'completed' }>,
+): Promise<void> {
+  const { step, draft, receipt, resultStep = step } = selection;
+  const rows = sampleResultRows(result.text);
+  const pages = Math.max(1, Math.ceil(rows.length / (REVIEW_PAGE_SIZE - 1)));
+  let page = 0;
+  while (!signal.aborted && stillCurrent()) {
+    const selected = await flow.at(resultStep).select({
+      message: `Sample result · ${page + 1}/${pages}`,
+      details: [
+        ...rows.slice(page * (REVIEW_PAGE_SIZE - 1), (page + 1) * (REVIEW_PAGE_SIZE - 1)),
+        `Tokens: ${result.usage.input} in · ${result.usage.output} out`,
+      ],
+      options: [
+        ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
+        ...(page + 1 < pages ? [{ value: 'next', label: 'Next page' }] : []),
+        ...(canKeepLibraryDefinition(port, draft, receipt)
+          ? [{ value: 'keep-library', label: 'Keep agent definition in library' }]
+          : []),
+        { value: 'close', label: 'Close sample result' },
+      ],
+    });
+    if (selected === 'previous') page--;
+    else if (selected === 'next') page++;
+    else if (selected === 'keep-library')
+      await confirmKeepLibraryCopy(port, flow, signal, resultStep, draft, receipt, true);
+    else return;
+  }
+}
+
+async function runConfirmedDraftSample(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  selection: DraftSampleSelection,
+  stillCurrent: () => boolean,
+): Promise<void> {
+  const { step, draft, sample } = selection;
+  port.options.assertAdmitting?.();
+  flow.at(step).busy('Testing draft on text…');
+  try {
+    const result = await testDraftOnText(draft, sample, port.options, signal);
+    if (signal.aborted || result.kind === 'cancelled' || !stillCurrent()) return;
+    port.options.assertAdmitting?.();
+    await showDraftSampleResult(port, flow, signal, selection, stillCurrent, result);
+  } catch (cause) {
+    if (signal.aborted && cause === signal.reason) return;
+    if (signal.aborted || !isCliError(cause)) throw cause;
+    await flow.fail(step, 'Sample test did not complete.', flowText(toUserFacing(cause).message), {
+      escape: 'back',
+    });
+  }
+}
+
+function needsFullSamplePreview(
+  slug: string,
+  route: string,
+  guidanceLine: string,
+  inputLine: string,
+): boolean {
+  return (
+    overview(slug, 44) !== slug ||
+    overview(route, 44) !== route ||
+    overview(guidanceLine, 44) !== guidanceLine ||
+    flowLine(guidanceLine) !== guidanceLine ||
+    overview(inputLine, 44) !== inputLine ||
+    flowLine(inputLine) !== inputLine
+  );
+}
+
 async function confirmDraftSample(
   port: AuthoringPort,
   flow: FramedChordFlow,
   signal: AbortSignal,
-  step: number,
-  draft: ArtifactDraft,
-  receipt: string,
-  sample: string,
-  resultStep = step,
+  selection: DraftSampleSelection,
 ): Promise<void> {
+  const { step, draft, receipt, sample } = selection;
   const stillCurrent = (): boolean => port.current() === draft && port.currentReceipt() === receipt;
   const issue = sampleTextIssue(sample);
   if (signal.aborted) return;
@@ -1367,37 +1527,10 @@ async function confirmDraftSample(
   const guidance = parsed.definition.system_prompt;
   const guidanceLine = `Instructions: ${guidance}`;
   const inputLine = `Sample: ${sample}`;
-  const fullPreview =
-    overview(draft.slug, 44) !== draft.slug ||
-    overview(route, 44) !== route ||
-    overview(guidanceLine, 44) !== guidanceLine ||
-    flowLine(guidanceLine) !== guidanceLine ||
-    overview(inputLine, 44) !== inputLine ||
-    flowLine(inputLine) !== inputLine;
+  const fullPreview = needsFullSamplePreview(draft.slug, route, guidanceLine, inputLine);
   if (fullPreview) {
-    const rows = previewRows(
-      `Agent: ${draft.slug}\nModel: ${route}\nInstructions:\n${guidance}\nSample:\n${sample}`,
-    );
-    const pages = pageCount(rows);
-    let page = 0;
-    while (!signal.aborted && stillCurrent()) {
-      const answer = await flow.at(step).select({
-        message: `Review exact guidance and sample · ${page + 1}/${pages}`,
-        initialValue: page + 1 < pages ? 'next' : 'confirm',
-        details: rows.slice(page * REVIEW_PAGE_SIZE, (page + 1) * REVIEW_PAGE_SIZE),
-        options: [
-          ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
-          ...(page + 1 < pages
-            ? [{ value: 'next', label: 'Next page' }]
-            : [{ value: 'confirm', label: 'Continue to confirmation' }]),
-          { value: 'close', label: 'Cancel sample test' },
-        ],
-      });
-      if (answer === 'previous') page--;
-      else if (answer === 'next') page++;
-      else if (answer === 'confirm') break;
-      else return;
-    }
+    if (!(await showFullDraftSample(flow, signal, selection, stillCurrent, route, guidance)))
+      return;
     if (signal.aborted || !stillCurrent() || !canTestDraft(draft, port.options)) return;
   }
   const answer = await flow.at(step).chord({
@@ -1420,44 +1553,7 @@ async function confirmDraftSample(
     });
     return;
   }
-  port.options.assertAdmitting?.();
-  flow.at(step).busy('Testing draft on text…');
-  try {
-    const result = await testDraftOnText(draft, sample, port.options, signal);
-    if (signal.aborted || result.kind === 'cancelled' || !stillCurrent()) return;
-    port.options.assertAdmitting?.();
-    const rows = sampleResultRows(result.text);
-    const pages = Math.max(1, Math.ceil(rows.length / (REVIEW_PAGE_SIZE - 1)));
-    let page = 0;
-    while (!signal.aborted && stillCurrent()) {
-      const selected = await flow.at(resultStep).select({
-        message: `Sample result · ${page + 1}/${pages}`,
-        details: [
-          ...rows.slice(page * (REVIEW_PAGE_SIZE - 1), (page + 1) * (REVIEW_PAGE_SIZE - 1)),
-          `Tokens: ${result.usage.input} in · ${result.usage.output} out`,
-        ],
-        options: [
-          ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
-          ...(page + 1 < pages ? [{ value: 'next', label: 'Next page' }] : []),
-          ...(canKeepLibraryDefinition(port, draft, receipt)
-            ? [{ value: 'keep-library', label: 'Keep agent definition in library' }]
-            : []),
-          { value: 'close', label: 'Close sample result' },
-        ],
-      });
-      if (selected === 'previous') page--;
-      else if (selected === 'next') page++;
-      else if (selected === 'keep-library')
-        await confirmKeepLibraryCopy(port, flow, signal, resultStep, draft, receipt, true);
-      else return;
-    }
-  } catch (cause) {
-    if (signal.aborted && cause === signal.reason) return;
-    if (signal.aborted || !isCliError(cause)) throw cause;
-    await flow.fail(step, 'Sample test did not complete.', flowText(toUserFacing(cause).message), {
-      escape: 'back',
-    });
-  }
+  await runConfirmedDraftSample(port, flow, signal, selection, stillCurrent);
 }
 
 /** Explicit literal composer action, bound to the current reviewed private
@@ -1481,10 +1577,102 @@ export async function runDraftSampleFlow(port: AuthoringPort, sample: string): P
       );
       return;
     }
-    await confirmDraftSample(port, flow, signal, 0, draft, receipt, sample, 1);
+    await confirmDraftSample(port, flow, signal, {
+      step: 0,
+      draft,
+      receipt,
+      sample,
+      resultStep: 1,
+    });
   } finally {
     await flow.end();
   }
+}
+
+async function promptReviewSample(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  draft: ArtifactDraft,
+): Promise<void> {
+  const receipt = port.currentReceipt();
+  if (receipt === undefined || !canTestDraft(draft, port.options)) return;
+  const sample = await flow.at(2).text({
+    message: 'Sample text (one line). For multiline text, use “test draft:” in chat.',
+    validate: sampleTextIssue,
+    escape: 'back',
+  });
+  if (typeof sample === 'string') {
+    try {
+      await confirmDraftSample(port, flow, signal, { step: 2, draft, receipt, sample });
+    } catch (cause) {
+      throw new SampleInfrastructureFailure(cause);
+    }
+  }
+}
+
+async function promptKeepReviewedPrivate(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  draft: ArtifactDraft,
+): Promise<void> {
+  const id = port.currentReceipt();
+  if (
+    id !== undefined &&
+    draft.reviewOnly === true &&
+    !port.currentIsKept() &&
+    port.options.canSave?.() !== false &&
+    port.privateStore !== undefined
+  ) {
+    const answer = await flow.at(2).chord({
+      message: 'Keep this reviewed definition in private local storage?',
+      details: ['No project files, provider requests or execution.'],
+      allow: 'Keep privately',
+      deny: 'Do not keep',
+    });
+    if (
+      answer === 'allow' &&
+      !signal.aborted &&
+      port.current() === draft &&
+      !port.currentIsKept() &&
+      port.currentReceipt() === id
+    ) {
+      port.privateStore.keep({
+        id,
+        draft: draft,
+        digest: workflowSourceDigest(draft.content),
+      });
+      port.markCurrentKept(id);
+      flow.note('Definition kept privately.');
+    }
+  }
+}
+
+async function promptDiscardReviewedPrivate(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  draft: ArtifactDraft,
+): Promise<boolean> {
+  const id = port.currentReceipt();
+  const store = port.privateStore;
+  if (
+    id === undefined ||
+    store === undefined ||
+    draft.reviewOnly !== true ||
+    !port.currentIsKept() ||
+    port.options.canSave?.() === false ||
+    port.current() !== draft
+  )
+    return false;
+  return discardKept(
+    port,
+    flow,
+    signal,
+    { id, digest: workflowSourceDigest(draft.content) },
+    () => port.current() === draft && port.currentReceipt() === id && port.currentIsKept(),
+  );
 }
 
 async function reviewDraft(
@@ -1502,82 +1690,18 @@ async function reviewDraft(
     );
     if (typeof selected !== 'string' || selected === 'close' || signal.aborted) return undefined;
     switch (selected) {
-      case 'test-sample': {
-        const receipt = port.currentReceipt();
-        if (receipt === undefined || !canTestDraft(state.draft, port.options)) break;
-        const sample = await flow.at(2).text({
-          message: 'Sample text (one line). For multiline text, use “test draft:” in chat.',
-          validate: sampleTextIssue,
-          escape: 'back',
-        });
-        if (typeof sample === 'string') {
-          try {
-            await confirmDraftSample(port, flow, signal, 2, state.draft, receipt, sample);
-          } catch (cause) {
-            throw new SampleInfrastructureFailure(cause);
-          }
-        }
+      case 'test-sample':
+        await promptReviewSample(port, flow, signal, state.draft);
         break;
-      }
       case 'keep-library':
         await confirmKeepLibraryCopy(port, flow, signal, 2, state.draft, port.currentReceipt());
         break;
-      case 'keep-privately': {
-        const id = port.currentReceipt();
-        if (
-          id !== undefined &&
-          state.draft.reviewOnly === true &&
-          !port.currentIsKept() &&
-          port.options.canSave?.() !== false &&
-          port.privateStore !== undefined
-        ) {
-          const answer = await flow.at(2).chord({
-            message: 'Keep this reviewed definition in private local storage?',
-            details: ['No project files, provider requests or execution.'],
-            allow: 'Keep privately',
-            deny: 'Do not keep',
-          });
-          if (
-            answer === 'allow' &&
-            !signal.aborted &&
-            port.current() === state.draft &&
-            !port.currentIsKept() &&
-            port.currentReceipt() === id
-          ) {
-            port.privateStore.keep({
-              id,
-              draft: state.draft,
-              digest: workflowSourceDigest(state.draft.content),
-            });
-            port.markCurrentKept(id);
-            flow.note('Definition kept privately.');
-          }
-        }
+      case 'keep-privately':
+        await promptKeepReviewedPrivate(port, flow, signal, state.draft);
         break;
-      }
-      case 'discard-privately': {
-        const id = port.currentReceipt();
-        const store = port.privateStore;
-        if (
-          id === undefined ||
-          store === undefined ||
-          state.draft.reviewOnly !== true ||
-          !port.currentIsKept() ||
-          port.options.canSave?.() === false ||
-          port.current() !== state.draft
-        )
-          break;
-        const discarded = await discardKept(
-          port,
-          flow,
-          signal,
-          { id, digest: workflowSourceDigest(state.draft.content) },
-          () =>
-            port.current() === state.draft && port.currentReceipt() === id && port.currentIsKept(),
-        );
-        if (discarded) return undefined;
+      case 'discard-privately':
+        if (await promptDiscardReviewedPrivate(port, flow, signal, state.draft)) return undefined;
         break;
-      }
       case 'rename':
         await renameReview(port, flow, state);
         break;
@@ -1635,6 +1759,10 @@ export type ForegroundDraftResult =
   | { readonly kind: 'existing' }
   | { readonly kind: 'cancelled' };
 
+function draftSuffix(kind: AuthoredKind): string {
+  return kind === 'agent' ? '.agent.yaml' : '.relavium.yaml';
+}
+
 /** ADR-0197: explicit literal user preparation, not a model tool or execution grant. */
 export async function prepareForegroundDraft(
   port: AuthoringPort,
@@ -1668,11 +1796,7 @@ export async function prepareForegroundDraft(
     throw new CliError('invalid_invocation', 'Plan mode can prepare private previews only.');
   const draft = project
     ? draftFromParsed(
-        detectAndParse(
-          candidate.draft.content,
-          'generated artifact',
-          request.kind === 'agent' ? '.agent.yaml' : '.relavium.yaml',
-        ),
+        detectAndParse(candidate.draft.content, 'generated artifact', draftSuffix(request.kind)),
         true,
         port.options,
       )
@@ -1683,14 +1807,40 @@ export async function prepareForegroundDraft(
   return { kind: 'prepared', draft };
 }
 
+async function selectAuthoringAction(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  authorOnly: boolean,
+  choice: AuthoringChoice | undefined,
+): Promise<AuthoringChoice | 'open-author' | undefined> {
+  const value =
+    choice ??
+    (await flow.at(0).select({
+      message: 'Choose an authoring action',
+      options: authoringChoices(port, authorOnly),
+    }));
+  if (!accepted(value)) return undefined;
+  if (value === 'describe' && port.options.generate === undefined) return 'open-author';
+  if (
+    value !== 'resume' &&
+    value !== 'reopen-private' &&
+    !isLibraryChoice(value) &&
+    !(await confirmsReplacement(port, flow, signal))
+  )
+    return undefined;
+  return value;
+}
+
 export async function runAuthoringFlow(
   port: AuthoringPort,
   origin: NativePopupDescriptor['origin'],
   authorOnly = false,
   choice?: AuthoringChoice,
 ): Promise<AuthoringResult> {
+  const title = authorOnly ? '/author' : '/create';
   const flow = framedFlow(port.flow, {
-    title: isLibraryChoice(choice) ? '/library' : authorOnly ? '/author' : '/create',
+    title: isLibraryChoice(choice) ? '/library' : title,
     origin,
     stepNames: ['Choose', 'Draft', 'Review', 'Done'],
     progress: 'manual',
@@ -1699,21 +1849,9 @@ export async function runAuthoringFlow(
   let saved: SavedDraft | undefined;
   let launch = false;
   try {
-    const value =
-      choice ??
-      (await flow.at(0).select({
-        message: 'Choose an authoring action',
-        options: authoringChoices(port, authorOnly),
-      }));
-    if (!accepted(value)) return closed;
-    if (value === 'describe' && port.options.generate === undefined) return { kind: 'open-author' };
-    if (
-      value !== 'resume' &&
-      value !== 'reopen-private' &&
-      !isLibraryChoice(value) &&
-      !(await confirmsReplacement(port, flow, signal))
-    )
-      return closed;
+    const value = await selectAuthoringAction(port, flow, signal, authorOnly, choice);
+    if (value === undefined) return closed;
+    if (value === 'open-author') return { kind: 'open-author' };
     const draft = await prepareDraft(port, flow, signal, value);
     if (
       draft === undefined ||

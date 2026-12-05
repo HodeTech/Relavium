@@ -6,6 +6,12 @@ import { toUserFacing } from '../process/errors.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { abandonProtectedDispatch } from '../run-core/abandon-dispatch.js';
 
+function dispatchHoldReason(hold: DispatchHoldDisplay | undefined): string {
+  if (hold?.reason === 'authority_changed') return 'workspace authority changed';
+  if (hold?.reason === 'route_changed') return 'a model route changed';
+  return 'model capability verification is unavailable';
+}
+
 /** A closed prompt and its default No never change the run. */
 export async function reviewDispatchAbandon(
   db: Db,
@@ -16,6 +22,7 @@ export async function reviewDispatchAbandon(
     readonly hold?: DispatchHoldDisplay;
   },
   assertAdmitting?: () => void,
+  changed?: () => void,
 ): Promise<string | undefined> {
   assertAdmitting?.();
   let signal: AbortSignal;
@@ -25,16 +32,10 @@ export async function reviewDispatchAbandon(
     return 'A prompt is already open. The run is retained.';
   }
   try {
-    const reason =
-      request.hold?.reason === 'authority_changed'
-        ? 'workspace authority changed'
-        : request.hold?.reason === 'route_changed'
-          ? 'a model route changed'
-          : 'model capability verification is unavailable';
-    const affected =
-      request.hold === undefined
-        ? ''
-        : ` (${request.hold.nodes.length} waiting node${request.hold.nodes.length === 1 ? '' : 's'})`;
+    const reason = dispatchHoldReason(request.hold);
+    const count = request.hold?.nodes.length;
+    const noun = count === 1 ? 'node' : 'nodes';
+    const affected = count === undefined ? '' : ` (${count} waiting ${noun})`;
     const answer = await flow.confirm(
       `Run ${shortRunId(request.runId)} is paused: ${reason}${affected}. Close it permanently? History stays; no new model calls.`,
       false,
@@ -44,6 +45,7 @@ export async function reviewDispatchAbandon(
     assertAdmitting?.();
     flow.busy('Closing the retained run…');
     await abandonProtectedDispatch(db, request, signal);
+    changed?.();
     return 'Run cancelled. Its history has been retained.';
   } catch (cause) {
     if (signal.aborted) return undefined;

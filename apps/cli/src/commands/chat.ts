@@ -4,11 +4,13 @@ import {
   prepareForegroundDraft,
   runDraftSampleFlow,
   runAuthoringFlow,
+  type AuthoringPort,
 } from '../authoring/flow.js';
 import {
   directAuthoringRequest,
   directDraftSample,
   reviewCurrentDraftRequest,
+  type DirectAuthoringRequest,
 } from '../authoring/direct-request.js';
 import { canTestDraft } from '../authoring/draft-sample.js';
 import type { ArtifactDraft, DraftHostOptions, SavedDraft } from '../authoring/draft.js';
@@ -272,7 +274,13 @@ import {
   formatToolCall,
   projectDenialExplanation,
 } from '../render/tui/chat-projection.js';
-import { redactSourceExcerpt, sanitizeInline, stripTerminalControls } from '../render/sanitize.js';
+import {
+  redactSourceExcerpt,
+  sanitizeInline,
+  stripTerminalControls,
+  sanitizeUntrustedInline,
+  stringifyJsonLine,
+} from '../render/sanitize.js';
 import { agentNotice } from '../chat/agent-notice.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import { withGlyphForm } from '../render/tui/glyphs.js';
@@ -284,7 +292,6 @@ import {
 } from '../instructions/options.js';
 import { createMentionReader, type MentionReader } from '../render/tui/mention.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
-import { sanitizeUntrustedInline, stringifyJsonLine } from '../render/sanitize.js';
 import { instructionDisplayPath } from '../render/tui/instruction-consent-card.js';
 import { NESTED_NOT_OFFERED_NOTICE, nestedDeferredNotice } from '../chat/instruction-session.js';
 import {
@@ -2532,7 +2539,7 @@ function foregroundDraftNextAction(draft: ArtifactDraft, options: DraftHostOptio
   if (draft.reviewOnly !== true)
     return draft.kind === 'workflow'
       ? 'Say “review draft” to inspect, save to the project, and independently confirm a run.'
-      : 'Say “review draft” to inspect and save the project agent. Open /agents from Home to start it.';
+      : 'Say “review draft” to inspect and save the project agent. Return to the Home and open /agents to start it.';
   if (canTestDraft(draft, options))
     return 'Test on text: say “test draft: <sample>”. Or “review draft” to inspect, keep privately or copy to your library. Text sample only; no private runtime.';
   if (draft.kind === 'workflow')
@@ -3439,6 +3446,106 @@ export function createChatLineHandler(
     }
   }
 
+  async function prepareLiteralDraft(
+    port: AuthoringPort,
+    direct: DirectAuthoringRequest,
+  ): Promise<void> {
+    // A foreground draft is an auxiliary request, not an ordinary persisted
+    // turn. Still show the person's submitted prompt in the live transcript.
+    if (interactive && !noticesStopped()) store.appendUser(redactSourceExcerpt(direct.description));
+    const refusal = wiring.sendGuard?.();
+    if (refusal !== undefined) {
+      emitOutput(refusal);
+      return;
+    }
+    if (foregroundDraftAbort !== undefined) {
+      emitOutput('A draft is already being prepared.');
+      return;
+    }
+    const controller = new AbortController();
+    foregroundDraftAbort = controller;
+    const signal =
+      workOwner === undefined
+        ? controller.signal
+        : AbortSignal.any([controller.signal, workOwner.signal]);
+    try {
+      const result = await prepareForegroundDraft(port, direct, signal, () =>
+        emitOutput(`Preparing ${direct.kind} draft… · Esc stop`),
+      );
+      if (result.kind === 'existing') {
+        emitOutput(
+          'A draft is already open. Say “review draft”, or “replace draft: ” followed by the new creation request.',
+        );
+      } else if (result.kind === 'cancelled') {
+        emitOutput('Draft preparation stopped. The previous draft was kept.');
+      } else {
+        const draft = result.draft;
+        emitOutput(
+          [
+            `${draft.kind === 'workflow' ? 'Workflow' : 'Agent'} draft ready · ${flowText(draft.slug)}`,
+            ...draft.routes.map((route) => `Model: ${flowText(route)}`),
+            'Tools: none · no file written · not executed',
+            foregroundDraftNextAction(draft, port.options),
+          ].join('\n'),
+        );
+      }
+    } catch (cause) {
+      if (signal.aborted && cause === signal.reason)
+        emitOutput('Draft preparation stopped. The previous draft was kept.');
+      else if (cause instanceof CliError)
+        emitOutput(
+          `Could not prepare the draft. ${flowText(toUserFacing(cause).message)} · ↑ recall request`,
+        );
+      else throw cause;
+    } finally {
+      foregroundDraftAbort = undefined;
+    }
+  }
+
+  async function handleLiteralAuthoring(
+    port: AuthoringPort,
+    text: string,
+    line: string,
+  ): Promise<boolean> {
+    if (port.current() !== undefined && reviewCurrentDraftRequest(line)) {
+      await runAuthoringFlow(port, 'chat', true, 'resume');
+      return true;
+    }
+    const sample = directDraftSample(text);
+    if (sample !== undefined) {
+      if (interactive && !noticesStopped()) store.appendUser(redactSourceExcerpt(text));
+      const refusal = wiring.sendGuard?.();
+      if (refusal !== undefined) emitOutput(refusal);
+      else if (port.current() === undefined)
+        emitOutput('Prepare a text agent draft before testing it. No request was sent.');
+      else await runDraftSampleFlow(port, sample);
+      return true;
+    }
+    const direct = directAuthoringRequest(text);
+    if (direct === undefined) return false;
+    await prepareLiteralDraft(port, direct);
+    return true;
+  }
+
+  function isLiteralAuthoringSource(
+    line: string,
+    display: string | undefined,
+    source: SubmittedNoteSource | undefined,
+    admit: QueuedTurnAdmission | undefined,
+  ): boolean {
+    // No hidden context, attached data, queued batch or model output can
+    // request preparation, publication or execution.
+    return (
+      !stop &&
+      admit === undefined &&
+      (display === undefined || display.trim() === line) &&
+      (source === undefined ||
+        (source.text.trim() === line &&
+          (source.fileMarkers?.length ?? 0) === 0 &&
+          (source.fileTouches?.length ?? 0) === 0))
+    );
+  }
+
   const processLine = async (
     raw: string,
     display?: string,
@@ -3460,94 +3567,12 @@ export function createChatLineHandler(
       await handleSlashCommand(line);
       return;
     }
-    // A literal, individually submitted request can prepare an in-memory
-    // draft. No hidden context, attached data, queued batch or model output
-    // can request preparation, publication or execution.
-    const literal =
-      !stop &&
-      admit === undefined &&
-      (display === undefined || display.trim() === line) &&
-      (source === undefined ||
-        (source.text.trim() === line &&
-          (source.fileMarkers?.length ?? 0) === 0 &&
-          (source.fileTouches?.length ?? 0) === 0));
     if (
-      literal &&
       authoring !== undefined &&
-      authoring.current() !== undefined &&
-      reviewCurrentDraftRequest(line)
-    ) {
-      await runAuthoringFlow(authoring, 'chat', true, 'resume');
+      isLiteralAuthoringSource(line, display, source, admit) &&
+      (await handleLiteralAuthoring(authoring, source?.text ?? raw, line))
+    )
       return;
-    }
-    const sample =
-      literal && authoring !== undefined ? directDraftSample(source?.text ?? raw) : undefined;
-    if (sample !== undefined && authoring !== undefined) {
-      if (interactive && !noticesStopped())
-        store.appendUser(redactSourceExcerpt(source?.text ?? raw));
-      const refusal = wiring.sendGuard?.();
-      if (refusal !== undefined) emitOutput(refusal);
-      else if (authoring.current() === undefined)
-        emitOutput('Prepare a text agent draft before testing it. No request was sent.');
-      else await runDraftSampleFlow(authoring, sample);
-      return;
-    }
-    const direct =
-      literal && authoring !== undefined ? directAuthoringRequest(source?.text ?? raw) : undefined;
-    if (direct !== undefined && authoring !== undefined) {
-      // A foreground draft is an auxiliary request, not an ordinary persisted
-      // turn. Still show the person's submitted prompt in the live transcript.
-      if (interactive && !noticesStopped())
-        store.appendUser(redactSourceExcerpt(direct.description));
-      const refusal = wiring.sendGuard?.();
-      if (refusal !== undefined) {
-        emitOutput(refusal);
-        return;
-      }
-      if (foregroundDraftAbort !== undefined) {
-        emitOutput('A draft is already being prepared.');
-        return;
-      }
-      const controller = new AbortController();
-      foregroundDraftAbort = controller;
-      const signal =
-        workOwner === undefined
-          ? controller.signal
-          : AbortSignal.any([controller.signal, workOwner.signal]);
-      try {
-        const result = await prepareForegroundDraft(authoring, direct, signal, () =>
-          emitOutput(`Preparing ${direct.kind} draft… · Esc stop`),
-        );
-        if (result.kind === 'existing') {
-          emitOutput(
-            'A draft is already open. Say “review draft”, or “replace draft: ” followed by the new creation request.',
-          );
-        } else if (result.kind === 'cancelled') {
-          emitOutput('Draft preparation stopped. The previous draft was kept.');
-        } else {
-          const draft = result.draft;
-          emitOutput(
-            [
-              `${draft.kind === 'workflow' ? 'Workflow' : 'Agent'} draft ready · ${flowText(draft.slug)}`,
-              ...draft.routes.map((route) => `Model: ${flowText(route)}`),
-              'Tools: none · no file written · not executed',
-              foregroundDraftNextAction(draft, authoring.options),
-            ].join('\n'),
-          );
-        }
-      } catch (cause) {
-        if (signal.aborted && cause === signal.reason)
-          emitOutput('Draft preparation stopped. The previous draft was kept.');
-        else if (cause instanceof CliError)
-          emitOutput(
-            `Could not prepare the draft. ${flowText(toUserFacing(cause).message)} · ↑ recall request`,
-          );
-        else throw cause;
-      } finally {
-        foregroundDraftAbort = undefined;
-      }
-      return;
-    }
     await sendUserTurn(line, display, source, undefined, admit);
   };
 

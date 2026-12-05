@@ -7,7 +7,7 @@
  * that every one of those would be reached by a start that was not refused.
  */
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -45,6 +45,7 @@ import {
   type PrivateTextRunPreparation,
   type PrepareRunRequest,
 } from './prepare-run.js';
+import { observePathIdentity } from './artifact-identity.js';
 import type { RunTerminalView } from './run-lifetime.js';
 import { RunResources } from './run-resources.js';
 import {
@@ -478,6 +479,29 @@ describe('a prepared run starts one run', () => {
     expect(engineStart, 'no second leg off one preparation').toHaveBeenCalledTimes(1);
     expect(r.adoptHandle, 'and one handle adopted').toHaveBeenCalledTimes(1);
     await drain(handle);
+    await r.cleanup();
+  });
+
+  it('consumes a preparation when the reviewed artifact is no longer present', async () => {
+    const path = writeWorkflow(PLAIN);
+    const workspace = observePathIdentity(root, 'directory');
+    const r = rig();
+    const prepared = await r.prepare({
+      workflow: path,
+      rawInputs: {},
+      expectedArtifactIdentity: {
+        artifact: observePathIdentity(path, 'file'),
+        project: workspace,
+        workspace,
+      },
+    });
+    const engineStart = vi.spyOn(prepared.engine, 'start');
+    const moved = path + '.moved';
+    renameSync(path, moved);
+    expect(() => prepared.start()).toThrow(/identity changed/);
+    renameSync(moved, path);
+    expect(() => prepared.start()).toThrow(PREPARED_RUN_REUSED);
+    expect(engineStart).not.toHaveBeenCalled();
     await r.cleanup();
   });
 

@@ -1236,34 +1236,29 @@ workflow:
       });
       const { runId } = await setupPausedRun(incapableGated, {});
       const { io } = captureIo();
-      if (custom) {
-        // The custom endpoint may serve different capabilities under the same model id.
-        // An injected closed handle observes admission without contacting a provider.
-        const resume = vi.fn(() => Promise.resolve(emptyHandle(runId)));
-        const code = await gateCommand(
-          { runId, approve: true },
-          {
+      // Custom routes defer official model metadata, but the actual chat adapter
+      // cannot produce text+image either. Neither route should enter the engine.
+      const resume = vi.fn(() => Promise.resolve(emptyHandle(runId)));
+      const resumeDeps = custom
+        ? {
             ...deps(io),
             providers: {
-              endpointKind: () => 'custom',
+              endpointKind: () => 'custom' as const,
               resolveProvider: () => undefined,
               keyFor: () => {
                 throw new Error('not used');
               },
             },
             buildEngine: () => Promise.resolve(stubEngine(resume)),
-          },
-        );
-        expect(code).toBe(EXIT_CODES.success);
-        expect(resume).toHaveBeenCalledOnce();
-        return;
-      }
+          }
+        : deps(io);
       let caught: unknown;
       try {
-        await gateCommand({ runId, approve: true }, deps(io));
+        await gateCommand({ runId, approve: true }, resumeDeps);
       } catch (err) {
         caught = err;
       }
+      expect(resume).not.toHaveBeenCalled();
       expect(isCliError(caught)).toBe(true);
       if (isCliError(caught)) {
         expect(caught.code).toBe('invalid_invocation');

@@ -13,6 +13,7 @@ export const TEMPORARY_NAMESPACE = 'temporary-runs';
 export const TEMPORARY_YAML = 'workflow.relavium.yaml';
 export const TEMPORARY_RECEIPT = 'receipt.json';
 export const TEMPORARY_ASSOCIATION = 'association.json';
+export const TEMPORARY_ASSOCIATION_STAGE = '.association.stage';
 // Every association has exactly this encoded size (the run ID is a UUID).
 export const PRIVATE_ASSOCIATION_BYTES = Buffer.byteLength(
   JSON.stringify({ version: 1, runId: '00000000-0000-0000-0000-000000000000' }),
@@ -35,13 +36,19 @@ export function assertPrivateArtifactQuota(usage: PrivateArtifactUsage): void {
  */
 export function measureTemporaryArtifact(artifact: InstructionStateDirectory): number {
   const contents = opendirSync(artifact.path);
-  let bytes = PRIVATE_ASSOCIATION_BYTES;
+  let bytes = 0;
+  let associationBytes = 0;
   try {
     const names = new Set<string>();
     for (let child = contents.readSync(); child !== null; child = contents.readSync()) {
       if (
-        names.size >= 3 ||
-        ![TEMPORARY_YAML, TEMPORARY_RECEIPT, TEMPORARY_ASSOCIATION].includes(child.name)
+        names.size >= 4 ||
+        ![
+          TEMPORARY_YAML,
+          TEMPORARY_RECEIPT,
+          TEMPORARY_ASSOCIATION,
+          TEMPORARY_ASSOCIATION_STAGE,
+        ].includes(child.name)
       )
         throw new Error('Private artifact recovery is pending.');
       names.add(child.name);
@@ -50,16 +57,15 @@ export function measureTemporaryArtifact(artifact: InstructionStateDirectory): n
         throw new Error('Private artifact recovery is pending.');
       // Keep association space reserved until it actually occupies disk. An incomplete
       // association cannot make its remaining capacity available to another allocation.
-      bytes +=
-        child.name === TEMPORARY_ASSOCIATION
-          ? Math.max(0, Number(size) - PRIVATE_ASSOCIATION_BYTES)
-          : Number(size);
+      if (child.name === TEMPORARY_ASSOCIATION || child.name === TEMPORARY_ASSOCIATION_STAGE)
+        associationBytes += Number(size);
+      else bytes += Number(size);
     }
   } finally {
     contents.closeSync();
   }
   assertStateDirectory(artifact);
-  return bytes;
+  return bytes + Math.max(PRIVATE_ASSOCIATION_BYTES, associationBytes);
 }
 
 /** Scan bounded known entries beneath the checked shared claim. Never trust a path from a model. */

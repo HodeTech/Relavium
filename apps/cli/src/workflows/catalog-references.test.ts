@@ -90,13 +90,20 @@ describe('resolveWorkflowAgents', () => {
     }
   });
 
-  it('uses workflow interpretation of the system prompt in referenced agents', () => {
+  it('rejects undeclared session literals in references and preserves a valid literal workflow prompt', () => {
     const literalPrompt = 'Example notation: {{ctx.example}}';
     const yaml =
       AGENT.replace('Summarize the input.', JSON.stringify(literalPrompt)) +
       'session_context: {}\n';
     expect(() => parseAgent(yaml)).toThrow(/session_context literal is not declared/);
     writeFileSync(join(agents, 'summary.agent.yaml'), yaml);
+    expect(() => resolveWorkflowAgents(parseWorkflow(WORKFLOW), source, home)).toThrow(
+      /could not be admitted|session_context literal is not declared/,
+    );
+    writeFileSync(
+      join(agents, 'summary.agent.yaml'),
+      yaml.replace('session_context: {}', 'session_context: { example: sample }'),
+    );
     const result = resolveWorkflowAgents(parseWorkflow(WORKFLOW), source, home);
     expect(result.definition.workflow.agents?.[0]).toMatchObject({ system_prompt: literalPrompt });
     expect(parseWorkflow(serializeWorkflow(result.definition)).workflow.agents?.[0]).toMatchObject({

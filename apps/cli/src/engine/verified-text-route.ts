@@ -28,7 +28,8 @@ export function verifiedOfficialTextRoute(
     providers.endpointContext === undefined
   )
     return undefined;
-  const endpoint = KNOWN_PROVIDERS[provider].baseUrl;
+  const endpoint = providers.endpointBaseIdentity?.(provider);
+  if (endpoint !== KNOWN_PROVIDERS[provider].baseUrl) return undefined;
   if (providerEndpointOrigin(providers, provider) !== new URL(endpoint).origin) return undefined;
   return {
     provider,

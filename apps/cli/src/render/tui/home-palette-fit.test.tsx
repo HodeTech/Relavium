@@ -160,7 +160,7 @@ describe.each([
     expect(frame.at(-1)).toBe(FOOTER);
     // The palette is half the terminal, as a chat's is (12 rows at 24): the prompt row, the rule, the legend and a window of nine lines, eight
     // entries and the marker. (OB72: 13 entries and `v 2 more` fitted when the full-screen head gave its gap up; page 1 now stays where it is.)
-    expect(markersOf(frame)).toEqual(['  v 12 more']);
+    expect(markersOf(frame)).toEqual(['  v 13 more']);
     expect(entriesOf(frame)).toEqual(
       HOME_PALETTE_COMMANDS.slice(0, 8).map((command) => command.name),
     );
@@ -212,7 +212,7 @@ describe.each([
     expect(entriesOf(frame)).toEqual(
       HOME_PALETTE_COMMANDS.slice(0, 8).map((command) => command.name),
     );
-    expect(markersOf(frame), '/clear and /exit are behind the marker').toEqual(['  v 12 more']);
+    expect(markersOf(frame), '/clear and /exit are behind the marker').toEqual(['  v 13 more']);
     expect(
       highlightedOf(frame),
       'there is something to resume, so /resume is the default row',
@@ -268,7 +268,7 @@ describe.each([
     expect(entriesOf(frame)).toEqual(
       HOME_PALETTE_COMMANDS.slice(0, 11).map((command) => command.name),
     );
-    expect(markersOf(frame)).toEqual(['  v 9 more']);
+    expect(markersOf(frame)).toEqual(['  v 10 more']);
     expect(frame.at(-1)).toBe(FOOTER);
     expect(gapsOf(frame), 'no room for a gap: the entries are windowed').toBe(0);
     // `/exit` is the farthest entry: reachable with ↓ (below) and by typing `/ex`.
@@ -280,16 +280,16 @@ describe.each([
 
   // All or none (MVP-11 Step 2 review, C9c): a list with one group set apart and the others run together says nothing about the groups. The three
   // blank rows are drawn when ALL of them fit and not at all otherwise, and a gap never costs an entry its row. The palette is half the terminal
-  // (the budget of a chat's), so the twenty entries, three gaps and chrome (26 rows) fit from 52 rows. At 46 through 51 every entry fits
+  // (the budget of a chat's), so the twenty-one entries, three gaps and chrome (27 rows) fit from 54 rows. At 48 through 53 every entry fits
   // without any gaps.
   it.each([
-    [46, 0],
-    [47, 0],
     [48, 0],
     [49, 0],
     [50, 0],
     [51, 0],
-    [52, 3],
+    [52, 0],
+    [53, 0],
+    [54, 3],
   ])(
     'at 80×%i the gaps are all or nothing, never an entry: %i of the three blank rows are drawn',
     async (rows, gaps) => {
@@ -438,8 +438,8 @@ describe.each([
     for (const char of 'agent') m.controller.handleKey(char, {});
     await settleFrames();
     const frame = m.frame();
-    // `/agents` starts with the query; the wizard and init match by description.
-    expect(entriesOf(frame)).toEqual(['agents', 'create', 'init']);
+    // `/agents` starts with the query; the wizard, library and init match by description.
+    expect(entriesOf(frame)).toEqual(['agents', 'create', 'library', 'init']);
     expect(markersOf(frame)).toEqual([]);
     expect(frame[promptRowOf(frame)]?.trimEnd(), 'the query is typed on the prompt row').toBe(
       '> /agent',

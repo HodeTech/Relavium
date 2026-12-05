@@ -421,6 +421,125 @@ function durableEngineOptions(input: DurableWiringInput): {
   };
 }
 
+function assertPrivatePreparationContext(
+  request: PrepareRunRequest,
+  deps: PrepareRunDeps,
+  config: ResolvedConfig,
+  homeDir: string,
+  privateText: PrivateTextRunPreparation,
+  privateSource: PrivateTemporaryRunSource,
+): void {
+  if (
+    request.expectedArtifactIdentity !== undefined ||
+    request.expectedReferenceDigest !== undefined ||
+    (config.fsScope ?? 'sandboxed') !== 'sandboxed' ||
+    projectRootOf(deps.global.cwd) !== privateSource.binding.workspace.path ||
+    deps.providers === undefined ||
+    projectRootOf(homeDir) !== projectRootOf(privateText.store.options.home)
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'The approved private workspace, scope or route is unavailable.',
+    );
+}
+
+function assertPrivateDefinition(
+  privateSource: PrivateTemporaryRunSource,
+  authored: WorkflowDefinition,
+  resolver: ProviderResolver | undefined,
+  homeDir: string,
+): void {
+  if (resolver === undefined)
+    throw new CliError('invalid_invocation', 'A verified private route is required.');
+  const inspected = inspectMarkedTextProfile(privateSource.content, homeDir, resolver);
+  if (
+    inspected.parsed.kind !== 'workflow' ||
+    JSON.stringify(authored) !== privateSource.definitionJson ||
+    !isDeepStrictEqual(inspected.routes, privateSource.binding.routes)
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'The private definition or route changed. Review it again.',
+    );
+}
+
+function resolvePreparationSource(
+  request: PrepareRunRequest,
+  deps: PrepareRunDeps,
+  loaded: Pick<ReturnType<typeof loadResolvedConfig>, 'config' | 'projectConfigDir' | 'homeDir'>,
+  privateText?: PrivateTextRunPreparation,
+) {
+  const { config, projectConfigDir, homeDir } = loaded;
+  const privateSource = privateText === undefined ? undefined : refreshPrivateText(privateText);
+  if (privateText !== undefined) assertFreshPrivateLaunch(privateText);
+  if (privateText !== undefined && privateSource !== undefined)
+    assertPrivatePreparationContext(request, deps, config, homeDir, privateText, privateSource);
+  // Never send a private pathname through the ordinary project resolver.
+  const source =
+    privateSource === undefined
+      ? resolveWorkflowSource(request.workflow, {
+          cwd: deps.global.cwd,
+          projectConfigDir,
+          homeDir,
+        })
+      : { path: privateSource.binding.source.path, yaml: privateSource.content };
+
+  assertConfirmedStart(request, config, source.yaml);
+  if (request.expectedArtifactIdentity !== undefined)
+    assertAuthoredLaunchIdentity(request.expectedArtifactIdentity, source.path, deps.global.cwd);
+
+  const authored = parseOrRefuse(
+    source.yaml,
+    privateSource === undefined
+      ? sourceLabel(deps.global.cwd, source.path)
+      : 'reviewed private workflow',
+  );
+  if (privateSource !== undefined)
+    assertPrivateDefinition(privateSource, authored, deps.providers, homeDir);
+  const prepared =
+    privateSource === undefined
+      ? resolveAuthoredWorkflow(authored, source.path, homeDir)
+      : { definition: authored, referenceDigest: undefined };
+  if (
+    (request.expectedSourceDigest !== undefined || request.expectedReferenceDigest !== undefined) &&
+    request.expectedReferenceDigest !== prepared.referenceDigest
+  ) {
+    throw new CliError(
+      'invalid_invocation',
+      'A referenced agent changed after you confirmed. Open the list again.',
+    );
+  }
+  const def = prepared.definition;
+  return { privateSource, source, authored, def };
+}
+
+function privateDispatchAdmission(
+  privateText: PrivateTextRunPreparation,
+  providers: ProviderResolver,
+): NonNullable<BuildEngineOptions['checkDispatchAdmission']> {
+  return (_nodeId, agentConfig, candidate) => {
+    try {
+      refreshPrivateText(privateText);
+      const agent = agentConfig.resolvedAgent;
+      if (
+        agent === undefined ||
+        (agent.tools?.length ?? 0) !== 0 ||
+        (agentConfig.node.tools?.length ?? 0) !== 0
+      )
+        return 'authority_changed';
+      const model = candidate?.model ?? agentConfig.node.model ?? agent.model;
+      const provider = candidate?.provider ?? agent.provider;
+      const route = verifiedOfficialTextRoute(providers, provider, model);
+      return route !== undefined &&
+        privateText.source.binding.routes.some((approved) => isDeepStrictEqual(approved, route))
+        ? true
+        : 'route_changed';
+    } catch {
+      return 'authority_changed';
+    }
+  };
+}
+
 /**
  * The part of `relavium run` that does not depend on how the process is hosted
  * ([ADR-0139](../../../../docs/decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) §1): resolve and
@@ -451,71 +570,12 @@ export async function prepareRun(
     ...(deps.home === undefined ? {} : { home: deps.home }),
   });
 
-  const privateSource = privateText === undefined ? undefined : refreshPrivateText(privateText);
-  if (privateText !== undefined) assertFreshPrivateLaunch(privateText);
-  if (
-    privateText !== undefined &&
-    privateSource !== undefined &&
-    (request.expectedArtifactIdentity !== undefined ||
-      request.expectedReferenceDigest !== undefined ||
-      (config.fsScope ?? 'sandboxed') !== 'sandboxed' ||
-      projectRootOf(deps.global.cwd) !== privateSource.binding.workspace.path ||
-      deps.providers === undefined ||
-      projectRootOf(homeDir) !== projectRootOf(privateText.store.options.home))
-  )
-    throw new CliError(
-      'invalid_invocation',
-      'The approved private workspace, scope or route is unavailable.',
-    );
-  // Never send a private pathname through the ordinary project resolver.
-  const source =
-    privateSource === undefined
-      ? resolveWorkflowSource(request.workflow, {
-          cwd: deps.global.cwd,
-          projectConfigDir,
-          homeDir,
-        })
-      : { path: privateSource.binding.source.path, yaml: privateSource.content };
-
-  assertConfirmedStart(request, config, source.yaml);
-  if (request.expectedArtifactIdentity !== undefined)
-    assertAuthoredLaunchIdentity(request.expectedArtifactIdentity, source.path, deps.global.cwd);
-
-  const authored = parseOrRefuse(
-    source.yaml,
-    privateSource === undefined
-      ? sourceLabel(deps.global.cwd, source.path)
-      : 'reviewed private workflow',
+  const { privateSource, source, authored, def } = resolvePreparationSource(
+    request,
+    deps,
+    { config, projectConfigDir, homeDir },
+    privateText,
   );
-  if (privateSource !== undefined) {
-    const resolver = deps.providers;
-    if (resolver === undefined)
-      throw new CliError('invalid_invocation', 'A verified private route is required.');
-    const inspected = inspectMarkedTextProfile(privateSource.content, homeDir, resolver);
-    if (
-      inspected.parsed.kind !== 'workflow' ||
-      JSON.stringify(authored) !== privateSource.definitionJson ||
-      !isDeepStrictEqual(inspected.routes, privateSource.binding.routes)
-    )
-      throw new CliError(
-        'invalid_invocation',
-        'The private definition or route changed. Review it again.',
-      );
-  }
-  const prepared =
-    privateSource === undefined
-      ? resolveAuthoredWorkflow(authored, source.path, homeDir)
-      : { definition: authored, referenceDigest: undefined };
-  if (
-    (request.expectedSourceDigest !== undefined || request.expectedReferenceDigest !== undefined) &&
-    request.expectedReferenceDigest !== prepared.referenceDigest
-  ) {
-    throw new CliError(
-      'invalid_invocation',
-      'A referenced agent changed after you confirmed. Open the list again.',
-    );
-  }
-  const def = prepared.definition;
   assertOrdinaryInputsAllowed(def, rawInputs);
   const secretInputs = privateSource === undefined ? await ports.secretInputs(def) : {};
   lifetime.checkpoint();
@@ -552,7 +612,7 @@ export async function prepareRun(
   // that are guaranteed needed (see neededProviderIds): a fallback-chain or `$ref` agent's key is
   // conditional and still surfaces at runtime, so the pre-flight never false-fails a valid run. The key
   // is read only to confirm presence here — never logged, stored, or rendered.
-  for (const id of neededProviderIds(authored)) {
+  for (const id of neededProviderIds(authored, def)) {
     lifetime.checkpoint();
     providers.keyFor(id);
   }
@@ -657,29 +717,7 @@ export async function prepareRun(
     ...(privateText === undefined
       ? { toolEnv }
       : {
-          checkDispatchAdmission: (_nodeId, agentConfig, candidate) => {
-            try {
-              refreshPrivateText(privateText);
-              const agent = agentConfig.resolvedAgent;
-              if (
-                agent === undefined ||
-                (agent.tools?.length ?? 0) !== 0 ||
-                (agentConfig.node.tools?.length ?? 0) !== 0
-              )
-                return 'authority_changed';
-              const model = candidate?.model ?? agentConfig.node.model ?? agent.model;
-              const provider = candidate?.provider ?? agent.provider;
-              const route = verifiedOfficialTextRoute(providers, provider, model);
-              return route !== undefined &&
-                privateText.source.binding.routes.some((approved) =>
-                  isDeepStrictEqual(approved, route),
-                )
-                ? true
-                : 'route_changed';
-            } catch {
-              return 'authority_changed';
-            }
-          },
+          checkDispatchAdmission: privateDispatchAdmission(privateText, providers),
         }),
     onEffortWithheld,
     noticeSurface: deps.noticeSurface,
@@ -721,17 +759,17 @@ export async function prepareRun(
     mediaCasRoot,
     mediaGcGraceMs: config.mediaGcGraceMs,
     start: () => {
+      // One preparation, one run (the `RunResources` rule: a reuse is a host bug, named by fixed text). The flag is set before anything
+      // else can throw, so a start that failed (a stop, a plan refusal) cannot be retried into a second leg off the same engine,
+      // lease and frozen definition.
+      if (started) throw new CliError('internal', PREPARED_RUN_REUSED);
+      started = true;
       if (request.expectedArtifactIdentity !== undefined)
         assertAuthoredLaunchIdentity(
           request.expectedArtifactIdentity,
           source.path,
           deps.global.cwd,
         );
-      // One preparation, one run (the `RunResources` rule: a reuse is a host bug, named by fixed text). The flag is set before anything
-      // else can throw, so a start that failed (a stop, a plan refusal) cannot be retried into a second leg off the same engine,
-      // lease and frozen definition.
-      if (started) throw new CliError('internal', PREPARED_RUN_REUSED);
-      started = true;
       // The AUGMENTED workflow — the same one the store froze above, so the durable snapshot and the executed
       // graph are one thing rather than two that happen to be close.
       // `toolGrantsFinal`: the MCP servers were connected and the workflow rewritten above, so every inline

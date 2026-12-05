@@ -179,13 +179,18 @@ describe('explicit protected hold abandonment', () => {
       busy: () => undefined,
       end: () => Promise.resolve(),
     };
-    expect(await reviewDispatchAbandon(client.db, flow, request)).toBeUndefined();
+    const changed = vi.fn();
+    expect(
+      await reviewDispatchAbandon(client.db, flow, request, undefined, changed),
+    ).toBeUndefined();
+    expect(changed).not.toHaveBeenCalled();
     expect(confirm.mock.calls[0]?.[1]).toBe(false);
     expect(store.loadRunEventLogForReplay(runId)).toEqual(before);
     confirm.mockResolvedValueOnce(true);
-    expect(await reviewDispatchAbandon(client.db, flow, request)).toContain(
+    expect(await reviewDispatchAbandon(client.db, flow, request, undefined, changed)).toContain(
       'history has been retained',
     );
     expect(store.loadRun(runId)?.status).toBe('cancelled');
+    expect(changed).toHaveBeenCalledOnce();
   });
 });

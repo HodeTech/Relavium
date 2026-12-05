@@ -220,12 +220,18 @@ export function readActiveParkCounts(
       if (entry.media !== undefined) counts.media.set(run.id, entry.media);
     }
   }
-  if (cache !== undefined) {
-    // A run no longer listed leaves the cache, so it is read when it comes back.
-    const listed = new Set(listedRuns.map((run) => run.id));
-    for (const runId of cache.keys()) if (!listed.has(runId)) cache.delete(runId);
-  }
+  pruneParkCache(cache, listedRuns);
   return counts;
+}
+
+function pruneParkCache(
+  cache: GateCountCache | undefined,
+  listedRuns: readonly RunSummaryRecord[],
+): void {
+  if (cache === undefined) return;
+  // A run no longer listed leaves the cache, so it is read when it comes back.
+  const listed = new Set(listedRuns.map((run) => run.id));
+  for (const runId of cache.keys()) if (!listed.has(runId)) cache.delete(runId);
 }
 
 /** The pending gate count of each paused run of this project whose log could be read: {@link readActiveParkCounts}'s gate half. */

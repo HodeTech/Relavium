@@ -90,6 +90,7 @@ function publish(
   folder: InstructionStateDirectory,
   current: Stored | undefined,
   drafts: readonly Kept[],
+  allocating: boolean,
 ): void {
   if (drafts.length > MAX_RECORDS)
     throw new CliError(
@@ -104,11 +105,15 @@ function publish(
       'invalid_invocation',
       'Private draft capacity reached. Discard a kept draft first.',
     );
-  const temporary = measureTemporaryArtifacts(folder);
-  assertPrivateArtifactQuota({
-    records: drafts.length + temporary.records,
-    bytes: Number(current?.stat.size ?? 0n) + bytes.length + temporary.bytes,
-  });
+  // Owner-checked retirement reduces retained custody; another interrupted temporary
+  // artifact must not prevent it. New allocations still require the shared quota scan.
+  if (allocating) {
+    const temporary = measureTemporaryArtifacts(folder);
+    assertPrivateArtifactQuota({
+      records: drafts.length + temporary.records,
+      bytes: Number(current?.stat.size ?? 0n) + bytes.length + temporary.bytes,
+    });
+  }
   stage(folder, bytes);
 }
 
@@ -168,7 +173,7 @@ export class PrivateDraftStore {
         return;
       }
       if (folder === undefined) unavailable();
-      publish(folder, current, [...records, draft]);
+      publish(folder, current, [...records, draft], true);
     });
   }
 
@@ -189,6 +194,7 @@ export class PrivateDraftStore {
         folder,
         current,
         records.filter((draft) => draft.id !== matching.id),
+        false,
       );
     });
   }

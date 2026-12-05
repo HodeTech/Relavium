@@ -1,4 +1,4 @@
-import { renameSync, type BigIntStats } from 'node:fs';
+import { renameSync, unlinkSync, type BigIntStats } from 'node:fs';
 import { join } from 'node:path';
 import {
   appendStateFile,
@@ -37,6 +37,7 @@ export function checkedDefinitionSnapshots<State extends { readonly before: stri
   spec: SnapshotSpec<State>,
 ) {
   type Stored = CheckedDefinitionSnapshot<State>;
+  const staged = `${spec.pending}.stage`;
   function readSnapshot(folder: InstructionStateDirectory, name: string): Stored | undefined {
     return withStateFile(folder, name, 'read', (file) => {
       const { bytes, stat } = readStateFile(file, spec.maxBytes);
@@ -61,7 +62,16 @@ export function checkedDefinitionSnapshots<State extends { readonly before: stri
       spec.unavailable();
   }
 
+  function discardStage(folder: InstructionStateDirectory): void {
+    withStateFile(folder, staged, 'read', (file) => {
+      assertStateFilePath(folder, file.path, file.stat);
+      unlinkSync(file.path);
+      syncStateDirectory(folder);
+    });
+  }
+
   function settle(folder: InstructionStateDirectory, allowRecovery = true): Stored | undefined {
+    if (allowRecovery) discardStage(folder);
     const current = readSnapshot(folder, spec.current);
     const pending = readSnapshot(folder, spec.pending);
     if (pending === undefined) return current;
@@ -81,9 +91,24 @@ export function checkedDefinitionSnapshots<State extends { readonly before: stri
   /** The caller owns its capacity calculation and state schema. The stage
    * itself is exclusive, flushed and verified again before replacement. */
   function stage(folder: InstructionStateDirectory, bytes: Uint8Array): void {
-    withStateFile(folder, spec.pending, 'new', (file) =>
+    // An interrupted write of these bytes is not a committed recovery intent.
+    // Reuse only the checked stage name, under the namespace claim.
+    discardStage(folder);
+    const written = withStateFile(folder, staged, 'new', (file) =>
       appendStateFile(file, file.stat, [bytes]),
     );
+    if (written === undefined) spec.unavailable();
+    syncStateDirectory(folder);
+    if (readSnapshot(folder, spec.pending) !== undefined) spec.unavailable();
+    if (
+      !sameStateFileSnapshot(
+        written,
+        assertStateFilePath(folder, join(folder.path, staged), written),
+      )
+    )
+      spec.unavailable();
+    renameSync(join(folder.path, staged), join(folder.path, spec.pending));
+    syncStateDirectory(folder);
     settle(folder);
   }
 

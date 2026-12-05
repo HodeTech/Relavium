@@ -16,10 +16,13 @@ export function openAuthoringPopup(
   libraryOnly = false,
 ): PopupOpenResult {
   const choices = libraryOnly ? libraryChoices(port) : authoringChoices(port, authorOnly);
+  let id: 'library' | 'author' | 'create' = 'create';
+  if (libraryOnly) id = 'library';
+  else if (authorOnly) id = 'author';
   return request.host.openForUser(
     {
-      id: libraryOnly ? 'library' : authorOnly ? 'author' : 'create',
-      title: libraryOnly ? '/library' : authorOnly ? '/author' : '/create',
+      id,
+      title: `/${id}`,
       origin: request.origin,
       steps: [
         {

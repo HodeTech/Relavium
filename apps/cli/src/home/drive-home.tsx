@@ -2607,6 +2607,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               hold,
             },
             assertHomeAdmitting,
+            changeProbe.bump,
           ),
         continueMedia: (runId) =>
           runMediaContinue(

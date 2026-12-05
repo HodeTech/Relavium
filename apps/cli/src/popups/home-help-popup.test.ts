@@ -36,6 +36,7 @@ describe('the page', () => {
       '/workflows',
       '/create',
       '/author',
+      '/library',
       '/agents',
       '/skills',
       '/notes',

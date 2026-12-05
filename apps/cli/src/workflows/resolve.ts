@@ -5,6 +5,7 @@ import {
   lstatSync,
   openSync,
   readSync,
+  realpathSync,
   statSync,
   type BigIntStats,
 } from 'node:fs';
@@ -51,7 +52,7 @@ export function resolveWorkflowSource(
     kind: 'workflow',
     subdir: 'workflows',
     projectConfigDir: opts.projectConfigDir,
-    idSuffixes: ['.relavium.yaml', '.relavium.yml', '.yaml', '.yml'],
+    idSuffixes: ['.relavium.yaml', '.yaml', '.relavium.yml', '.yml'],
     homeDir: opts.homeDir,
   });
 }
@@ -188,9 +189,14 @@ function assertOutsidePrivateSource(
   admitted: BigIntStats,
   faults: ReadFaults,
 ): void {
-  const target = canonicalProjectPath(path);
+  let target: string;
+  try {
+    target = realpathSync.native(path);
+  } catch {
+    throw faults.unreadable();
+  }
   const privateRoot = canonicalProjectPath(root);
-  if (target === undefined || privateRoot === undefined) throw faults.unreadable();
+  if (privateRoot === undefined) throw faults.unreadable();
   // Consider both spellings, including a relocated global configuration directory.
   if (isWithinFsRoot(root, target) || isWithinFsRoot(privateRoot, target)) refusePrivateSource();
   try {

@@ -7,6 +7,7 @@ import {
   type AuthoringFacts,
   type AuthoredKind,
 } from '@relavium/authoring';
+import { byCodeUnit } from '@relavium/shared';
 import { AgentParseError, WorkflowParseError } from '@relavium/core';
 import { DbOpenError, isOwnedStorageFailure } from '@relavium/db';
 import Database from 'better-sqlite3';
@@ -86,20 +87,7 @@ function candidateGuidance(kind: AuthoredKind, error: unknown): string {
     return 'The draft did not satisfy the tool-free text policy. Use explicit tools: [], no external references, MCP, or effectful settings.';
   }
   const cause = error instanceof AuthoringError ? error.cause : error;
-  if (cause instanceof AgentParseError) {
-    if (cause.code === 'agent_syntax')
-      return 'The agent YAML syntax was invalid. Return a single valid YAML mapping.';
-    const fields = [
-      ...new Set(
-        cause.fields
-          .map((field) => field.split('.')[0])
-          .filter((field): field is string => field !== undefined && AGENT_FIELDS.has(field)),
-      ),
-    ].slice(0, 6);
-    return fields.length === 0
-      ? 'The agent definition used unsupported fields or an incorrect top-level structure. Use the example mapping.'
-      : `The agent definition failed validation for: ${fields.join(', ')}. Use the example mapping and correct these fields.`;
-  }
+  if (cause instanceof AgentParseError) return agentCandidateGuidance(cause);
   if (cause instanceof WorkflowParseError) {
     if (kind === 'agent')
       return 'The agent definition failed local model or schema validation. Use the selected text model and omit unrequested optional fields.';
@@ -108,6 +96,21 @@ function candidateGuidance(kind: AuthoredKind, error: unknown): string {
       : 'The workflow definition or graph was invalid. Use declared inline agents, nodes and edges and ordinary data inputs.';
   }
   return `The ${kind} definition failed local validation. Use the requested schema and explicit empty tool grants.`;
+}
+
+function agentCandidateGuidance(cause: AgentParseError): string {
+  if (cause.code === 'agent_syntax')
+    return 'The agent YAML syntax was invalid. Return a single valid YAML mapping.';
+  const fields = [
+    ...new Set(
+      cause.fields
+        .map((field) => field.split('.')[0])
+        .filter((field): field is string => field !== undefined && AGENT_FIELDS.has(field)),
+    ),
+  ].slice(0, 6);
+  return fields.length === 0
+    ? 'The agent definition used unsupported fields or an incorrect top-level structure. Use the example mapping.'
+    : `The agent definition failed validation for: ${fields.join(', ')}. Use the example mapping and correct these fields.`;
 }
 
 function sameRoute(candidate: DraftRoute | undefined, expected: DraftRoute): boolean {
@@ -221,24 +224,20 @@ export function preparePrivateDraft(
       content: prepared.content,
       generated: true,
       reviewOnly: true,
-      tools: Object.freeze([...new Set(agents.flatMap((agent) => agent.tools ?? []))].sort()),
-      routes: Object.freeze([...routes].sort()),
+      tools: Object.freeze(
+        [...new Set(agents.flatMap((agent) => agent.tools ?? []))].sort(byCodeUnit),
+      ),
+      routes: Object.freeze([...routes].sort(byCodeUnit)),
       notices: Object.freeze(advisoryLines(prepared.advisories)),
     }),
   };
 }
 
-/** Accept only the person's explicitly selected request and kind. The injected auxiliary port owns budget/accounting. */
-export async function generatePrivateDraft(
-  kind: AuthoredKind,
+function assertGenerationRequest(
   userSelectedRequest: string,
+  route: DraftRoute,
   options: PrivateDraftOptions,
-  signal: AbortSignal,
-): Promise<PrivateDraft> {
-  const selected = options.route?.();
-  if (selected === undefined || options.generate === undefined)
-    refuse('Select a configured model in /models before authoring.');
-  const route = { ...selected };
+): void {
   if (userSelectedRequest.trim() === '' || userSelectedRequest.length > MAX_REQUEST)
     refuse('Describe the artifact in 1–4,096 characters.');
   if (redactSourceExcerpt(userSelectedRequest) !== userSelectedRequest)
@@ -254,6 +253,20 @@ export async function generatePrivateDraft(
       );
     throw error;
   }
+}
+
+/** Accept only the person's explicitly selected request and kind. The injected auxiliary port owns budget/accounting. */
+export async function generatePrivateDraft(
+  kind: AuthoredKind,
+  userSelectedRequest: string,
+  options: PrivateDraftOptions,
+  signal: AbortSignal,
+): Promise<PrivateDraft> {
+  const selected = options.route?.();
+  if (selected === undefined || options.generate === undefined)
+    refuse('Select a configured model in /models before authoring.');
+  const route = { ...selected };
+  assertGenerationRequest(userSelectedRequest, route, options);
   const assertSelected = () => {
     if (!sameRoute(options.route?.(), route)) refuse(ROUTE_REMEDY);
   };

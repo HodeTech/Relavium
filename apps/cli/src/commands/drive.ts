@@ -140,6 +140,7 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
         /** The decision this card returned, once it has: the resumed event that carries it is the card's own. */
         answered?: { readonly decision: string; readonly decidedBy: string };
         decided?: string;
+        held?: boolean;
       }
     | undefined;
   /**
@@ -316,6 +317,7 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
         if (event.type === 'run:paused') pause = event;
         if (event.type === 'run:dispatch_blocked') {
           dispatchBlocked = true;
+          if (openCard !== undefined) openCard.held = true;
           activePrompt?.abort();
         } else if (event.type === 'run:dispatch_released') {
           dispatchBlocked = false;
@@ -464,6 +466,7 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
                 signal: controller.signal,
                 runPrompt: (invoke) => terminal.runPrompt(invoke),
                 decidedElsewhere: () => card.decided,
+                held: () => card.held === true,
                 answered: (decision) => {
                   card.answered = { decision: decision.decision, decidedBy: decision.decidedBy };
                 },
@@ -479,10 +482,10 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
             ),
             controller.signal,
           );
-          if (handled) {
+          if (handled === true) {
             handledGates.add(gate.gateId);
             gates.delete(gate.gateId);
-          } else inlineRefused = true;
+          } else if (handled === false) inlineRefused = true;
           // A card closed under the user can leave keys in flight that the next card would take as its answer
           // (Clack's `y` approves outright), so this run's later gates are left for the command its summary names.
           if (card.decided !== undefined) inlineRefused = true;
@@ -498,15 +501,11 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
       const wantsDeparture =
         streamEnded ||
         isTerminalOutcome(outcome) ||
+        dispatchBlocked ||
         (!cancelRequested &&
           !inlineTerminating &&
-          (dispatchBlocked ||
-            (pause !== undefined &&
-              shouldBreakOnPause(
-                pause,
-                gatePrompter !== undefined && !inlineRefused,
-                handledGates,
-              ))));
+          pause !== undefined &&
+          shouldBreakOnPause(pause, gatePrompter !== undefined && !inlineRefused, handledGates));
       if (wantsDeparture) {
         if (!(await releaseInput())) {
           await progressAfter(seen);
@@ -613,6 +612,8 @@ interface InlineGateLifecycle {
   ) => ReturnType<GatePrompter['prompt']>;
   /** How the gate was decided while its card was open, when something other than the card decided it. */
   readonly decidedElsewhere: () => string | undefined;
+  /** A dispatch hold closed this card without deciding its gate. */
+  readonly held: () => boolean;
   /** Record the decision the card returned, so the resumed event that carries it is not taken for another's. */
   readonly answered: (decision: GateDecision) => void;
   readonly failed: (cause: unknown) => void;
@@ -646,7 +647,7 @@ async function resolveGateInline(
   event: HumanGatePausedEvent,
   io: CliIo,
   budget?: BudgetPromptContext,
-): Promise<boolean> {
+): Promise<boolean | 'pending'> {
   let decision: Awaited<ReturnType<GatePrompter['prompt']>>;
   let reported = false;
   /** Say, once, that nothing from this terminal was recorded because something else decided the gate first. */
@@ -666,7 +667,8 @@ async function resolveGateInline(
     throw error;
   }
   try {
-    if (!lifecycle.mayPrompt()) return true;
+    if (!lifecycle.mayPrompt())
+      return lifecycle.held() && lifecycle.decidedElsewhere() === undefined ? 'pending' : true;
     decision = await promptUntilStopped(
       () => lifecycle.runPrompt(() => prompter.prompt(event, budget, lifecycle.signal)),
       lifecycle.signal,
@@ -693,7 +695,7 @@ async function resolveGateInline(
   if (lifecycle.signal.aborted) {
     // The deadline may have decided the gate after the prompt returned, aborting this card too.
     reportDecidedElsewhere();
-    return true;
+    return lifecycle.held() && lifecycle.decidedElsewhere() === undefined ? 'pending' : true;
   }
   if (decision === null) {
     lifecycle.requestCancellation();

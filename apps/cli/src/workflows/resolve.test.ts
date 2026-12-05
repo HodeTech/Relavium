@@ -135,6 +135,18 @@ describe('resolveWorkflowSource', () => {
     expect(src.path).toBe(join(dir, 'greet.yaml'));
   });
 
+  it('keeps the established YAML preference and discovers new YML suffixes', () => {
+    const dir = join(root, '.relavium', 'workflows');
+    mkdirSync(dir, { recursive: true });
+    const options = { cwd: root, homeDir: home, projectConfigDir: join(root, '.relavium') };
+    writeFileSync(join(dir, 'report.relavium.yml'), YAML);
+    expect(resolveWorkflowSource('report', options).path).toBe(join(dir, 'report.relavium.yml'));
+    writeFileSync(join(dir, 'report.yaml'), YAML);
+    expect(resolveWorkflowSource('report', options).path).toBe(join(dir, 'report.yaml'));
+    writeFileSync(join(dir, 'report.relavium.yaml'), YAML);
+    expect(resolveWorkflowSource('report', options).path).toBe(join(dir, 'report.relavium.yaml'));
+  });
+
   it('throws a clean exit-2 miss listing the candidate paths', () => {
     let caught: unknown;
     try {

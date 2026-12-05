@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, rmdirSync, unlinkSync } from 'node:fs';
+import { mkdirSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { serializeAuthored } from '@relavium/authoring';
 import type { RunPrivateAuthorityBinding } from '@relavium/db';
@@ -36,6 +36,7 @@ import {
   measureTemporaryArtifacts,
   PRIVATE_ASSOCIATION_BYTES,
   TEMPORARY_ASSOCIATION,
+  TEMPORARY_ASSOCIATION_STAGE,
   TEMPORARY_NAMESPACE,
   TEMPORARY_RECEIPT,
   TEMPORARY_YAML,
@@ -159,10 +160,21 @@ function readFile(folder: InstructionStateDirectory, name: string, limit: number
     return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes), stat };
   });
 }
-function writeFile(folder: InstructionStateDirectory, name: string, text: string): void {
-  withStateFile(folder, name, 'new', (file) =>
+function writeFile(folder: InstructionStateDirectory, name: string, text: string) {
+  const written = withStateFile(folder, name, 'new', (file) =>
     appendStateFile(file, file.stat, [Buffer.from(text, 'utf8')]),
   );
+  if (written === undefined) unavailable();
+  return written;
+}
+function removeCheckedFile(folder: InstructionStateDirectory, name: string): void {
+  withStateFile(folder, name, 'read', (file) => {
+    assertStateFilePath(folder, file.path, file.stat);
+    unlinkSync(file.path);
+  });
+}
+function retirementName(artifactId: string): string {
+  return `.retire-${ID.parse(artifactId)}.json`;
 }
 function sameRoutes(a: readonly VerifiedRoute[], b: readonly VerifiedRoute[]): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -223,7 +235,7 @@ export class PrivateRunSourceStore {
     if (answer.kind !== 'run-temporarily' || review === undefined || answer.review !== review)
       refuse('Open the current private review and confirm it explicitly.');
     const current = this.options.currentDraft();
-    if (current === undefined || current.id !== review.draftId || current.digest !== review.digest)
+    if (current?.id !== review.draftId || current.digest !== review.digest)
       refuse('The private draft changed. Review it again.');
     this.#assertCurrent(current);
     const content = current.draft.content;
@@ -312,7 +324,18 @@ export class PrivateRunSourceStore {
         // The shared measurement already reserves this association's exact encoded size.
         bytes: temporary.bytes + kept.bytes,
       });
-      writeFile(opened.artifact, TEMPORARY_ASSOCIATION, metadata);
+      // Only the final name constitutes an association. A discarded stage
+      // cannot authorize a run; its checked bytes can be replaced under the claim.
+      removeCheckedFile(opened.artifact, TEMPORARY_ASSOCIATION_STAGE);
+      const staged = writeFile(opened.artifact, TEMPORARY_ASSOCIATION_STAGE, metadata);
+      syncStateDirectory(opened.artifact);
+      const stagePath = join(opened.artifact.path, TEMPORARY_ASSOCIATION_STAGE);
+      if (
+        readFile(opened.artifact, TEMPORARY_ASSOCIATION, MAX_METADATA_BYTES) !== undefined ||
+        !sameStateFileSnapshot(staged, assertStateFilePath(opened.artifact, stagePath, staged))
+      )
+        unavailable();
+      renameSync(stagePath, join(opened.artifact.path, TEMPORARY_ASSOCIATION));
       syncStateDirectory(opened.artifact);
       const persisted = this.#open(folder, artifactId, digest, true);
       if (persisted.association?.runId !== runId) unavailable();
@@ -340,33 +363,88 @@ export class PrivateRunSourceStore {
     this.#assertWrite();
     if (answer.kind !== 'discard-unlaunched') unavailable();
     this.#access(false, (folder) => {
-      const opened = this.#open(folder, answer.artifactId, answer.digest, false);
       if (folder === undefined) unavailable();
-      // Check only this target's layout before touching it. A different interrupted stage
-      // is not evidence that this complete, owner-checked source cannot be retired.
-      measureTemporaryArtifact(opened.artifact);
-      if (opened.association !== undefined)
-        refuse('The private source is associated with a run. Keep it until durable settlement.');
-      for (const [name, snapshot] of [
-        [TEMPORARY_YAML, opened.yaml],
-        [TEMPORARY_RECEIPT, opened.metadata],
-      ] as const) {
-        const path = join(opened.artifact.path, name);
+      const store = instructionStateChild(folder, TEMPORARY_NAMESPACE, false);
+      if (store === undefined) unavailable();
+      const name = retirementName(answer.artifactId);
+      if (readFile(store, name, MAX_METADATA_BYTES) === undefined) {
+        const opened = this.#open(folder, answer.artifactId, answer.digest, false);
+        // Only the exact owner-checked target may acquire a retirement intent.
+        measureTemporaryArtifact(opened.artifact);
+        if (opened.association !== undefined)
+          refuse('The private source is associated with a run. Keep it until durable settlement.');
+        const metadataPath = join(opened.artifact.path, TEMPORARY_RECEIPT);
         if (
           !sameStateFileSnapshot(
-            snapshot.stat,
-            assertStateFilePath(opened.artifact, path, snapshot.stat),
+            opened.metadata.stat,
+            assertStateFilePath(opened.artifact, metadataPath, opened.metadata.stat),
           )
+        )
+          unavailable();
+        assertStateDirectory(store);
+        // Move the complete receipt into the store parent. Its final name is
+        // the durable retirement intent, retained even if the directory is gone.
+        renameSync(metadataPath, join(store.path, name));
+        syncStateDirectory(store);
+        syncStateDirectory(opened.artifact);
+      }
+      this.#finishRetirement(store, answer.artifactId, answer.digest, name);
+    });
+  }
+
+  #finishRetirement(
+    store: InstructionStateDirectory,
+    artifactId: string,
+    digest: string,
+    name: string,
+  ): void {
+    const intent = readFile(store, name, MAX_METADATA_BYTES);
+    if (intent === undefined) unavailable();
+    const receipt = Receipt.parse(JSON.parse(intent.text));
+    if (
+      receipt.owner !== this.#owner ||
+      receipt.artifactId !== artifactId ||
+      receipt.digest !== digest ||
+      !samePathIdentity(frozenIdentity(store.path, 'directory'), receipt.storeRoot)
+    )
+      unavailable();
+    // A retry can observe an intent published just before a failed directory
+    // sync. Establish its durability before removing any more source bytes.
+    syncStateDirectory(store);
+    const artifact = instructionStateChild(store, artifactId, false);
+    if (artifact !== undefined) {
+      if (!samePathIdentity(frozenIdentity(artifact.path, 'directory'), receipt.directory))
+        unavailable();
+      measureTemporaryArtifact(artifact);
+      if (
+        readFile(artifact, TEMPORARY_RECEIPT, MAX_METADATA_BYTES) !== undefined ||
+        readFile(artifact, TEMPORARY_ASSOCIATION, MAX_METADATA_BYTES) !== undefined
+      )
+        unavailable();
+      syncStateDirectory(artifact);
+      const yaml = readFile(artifact, TEMPORARY_YAML, MAX_YAML_BYTES);
+      if (yaml !== undefined) {
+        const path = join(artifact.path, TEMPORARY_YAML);
+        if (
+          workflowSourceDigest(yaml.text) !== digest ||
+          !samePathIdentity(frozenIdentity(path, 'file'), receipt.source) ||
+          !sameStateFileSnapshot(yaml.stat, assertStateFilePath(artifact, path, yaml.stat))
         )
           unavailable();
         unlinkSync(path);
       }
-      syncStateDirectory(opened.artifact);
-      assertStateDirectory(opened.artifact);
-      assertStateDirectory(opened.store);
-      rmdirSync(opened.artifact.path);
-      syncStateDirectory(opened.store);
-    });
+      removeCheckedFile(artifact, TEMPORARY_ASSOCIATION_STAGE);
+      syncStateDirectory(artifact);
+      assertStateDirectory(artifact);
+      assertStateDirectory(store);
+      rmdirSync(artifact.path);
+      syncStateDirectory(store);
+    }
+    const path = join(store.path, name);
+    if (!sameStateFileSnapshot(intent.stat, assertStateFilePath(store, path, intent.stat)))
+      unavailable();
+    unlinkSync(path);
+    syncStateDirectory(store);
   }
 
   #inspect(content: string) {

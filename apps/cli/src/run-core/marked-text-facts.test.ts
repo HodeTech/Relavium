@@ -19,6 +19,35 @@ describe('positive text route facts', () => {
     expect(route?.endpointIdentity).toMatch(/^[a-f0-9]{64}$/u);
     expect(keyFor).not.toHaveBeenCalled();
   });
+  it('binds the official API path and accepts an equivalent trailing slash', () => {
+    const resolver = createProviderResolver({});
+    const expectedRoute = verifiedOfficialTextRoute(resolver, 'openai', 'gpt-5.4');
+    expect(expectedRoute).toBeDefined();
+    const make = (baseUrl: string) =>
+      createProviderResolver({}, undefined, {
+        providerStore: {
+          list: () => [
+            {
+              id: 'id-openai',
+              name: 'openai',
+              displayName: 'OpenAI',
+              baseUrl,
+              defaultHeaders: {},
+              isActive: true,
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-01-01T00:00:00Z',
+            },
+          ],
+        },
+      });
+    expect(
+      verifiedOfficialTextRoute(make('https://api.openai.com/v1/'), 'openai', 'gpt-5.4'),
+    ).toEqual(expectedRoute);
+    expect(
+      verifiedOfficialTextRoute(make('https://api.openai.com/another-api'), 'openai', 'gpt-5.4'),
+    ).toBeUndefined();
+  });
+
   it('refuses unknown, wrong-provider, unverified and custom endpoint routes', () => {
     const resolver = createProviderResolver({});
     expect(verifiedOfficialTextRoute(resolver, 'anthropic', 'unknown-model')).toBeUndefined();

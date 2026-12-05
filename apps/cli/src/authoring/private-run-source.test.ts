@@ -220,6 +220,34 @@ describe('private temporary workflow source custody', () => {
     expect(keyFor).not.toHaveBeenCalled();
   });
 
+  it('does not treat an incomplete association stage as a committed association', () => {
+    const owner = store();
+    const source = owner.confirm({ kind: 'run-temporarily', review: owner.review(current) });
+    const staged = join(folder(), 'temporary-runs', source.artifactId, '.association.stage');
+    writeFileSync(staged, '{"version":', { mode: 0o600 });
+    const runId = randomUUID();
+    const associated = owner.associate(source.artifactId, source.digest, runId);
+    expect(isIssuedPrivateSourceForRun(associated, runId)).toBe(true);
+    expect(existsSync(staged)).toBe(false);
+  });
+
+  it('finishes a previously checked retirement after an interrupted removal', () => {
+    const owner = store();
+    const source = owner.confirm({ kind: 'run-temporarily', review: owner.review(current) });
+    const parent = join(folder(), 'temporary-runs');
+    const artifact = join(parent, source.artifactId);
+    // Model the completed intent publication and first removal of this same source.
+    renameSync(join(artifact, 'receipt.json'), join(parent, `.retire-${source.artifactId}.json`));
+    rmSync(source.binding.source.path);
+    owner.discardUnlaunched({
+      kind: 'discard-unlaunched',
+      artifactId: source.artifactId,
+      digest: source.digest,
+    });
+    expect(existsSync(artifact)).toBe(false);
+    expect(existsSync(join(parent, `.retire-${source.artifactId}.json`))).toBe(false);
+  });
+
   it('enforces the shared operator-wide quota in both temporary and kept custody', () => {
     const kept = new PrivateDraftStore({
       home,

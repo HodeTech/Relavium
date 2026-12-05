@@ -41,7 +41,10 @@ const RECORD = z
     kind: z.enum(['workflow', 'agent']),
     // Inventory-only display metadata; the selected definition is parsed
     // again before preparation, when this slug must agree with the bytes.
-    slug: z.string().max(MAX_DEFINITION_CHARS).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u),
+    slug: z
+      .string()
+      .max(MAX_DEFINITION_CHARS)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u),
     content: z.string().max(MAX_DEFINITION_CHARS),
     digest: DIGEST,
     origin: ORIGIN,
@@ -104,12 +107,20 @@ function validateTemplate(record: PersonalLibraryRecord): void {
   validateGeneratedArtifact(parsed);
   if (parsed.kind === 'agent') {
     if (parsed.definition.tools?.length !== 0) unavailable();
-  } else {
-    for (const agent of parsed.definition.workflow.agents ?? [])
-      if ('$ref' in agent || agent.tools?.length !== 0) unavailable();
-    for (const node of parsed.definition.workflow.nodes)
-      if (node.type === 'agent' && (node.tools?.length ?? 0) !== 0) unavailable();
+    return;
   }
+  if (
+    (parsed.definition.workflow.agents ?? []).some(
+      (agent) => '$ref' in agent || agent.tools?.length !== 0,
+    )
+  )
+    unavailable();
+  if (
+    parsed.definition.workflow.nodes.some(
+      (node) => node.type === 'agent' && (node.tools?.length ?? 0) !== 0,
+    )
+  )
+    unavailable();
 }
 
 const { settle, stage } = checkedDefinitionSnapshots<State>({
@@ -230,17 +241,29 @@ export class PersonalDraftLibrary {
     this.#access(false, (folder, current) => {
       this.#assertWrite();
       const records = current?.state.drafts ?? [];
-      const matching = records.find((record) => record.id === id && record.digest === expectedDigest);
+      const matching = records.find(
+        (record) => record.id === id && record.digest === expectedDigest,
+      );
       if (folder === undefined || matching === undefined)
-        throw new CliError('invalid_invocation', 'The personal template changed or is unavailable.');
-      publish(folder, current, records.filter((record) => record.id !== matching.id));
+        throw new CliError(
+          'invalid_invocation',
+          'The personal template changed or is unavailable.',
+        );
+      publish(
+        folder,
+        current,
+        records.filter((record) => record.id !== matching.id),
+      );
     });
   }
 
   #assertWrite(): void {
     this.#options.assertAdmitting();
     if (!this.#options.canKeep())
-      throw new CliError('invalid_invocation', 'Plan mode cannot keep or discard personal templates.');
+      throw new CliError(
+        'invalid_invocation',
+        'Plan mode cannot keep or discard personal templates.',
+      );
   }
 
   #access<T>(
@@ -250,7 +273,8 @@ export class PersonalDraftLibrary {
     this.#options.assertAdmitting();
     try {
       const owner = instructionStateDirectory(this.#options.home, create);
-      const folder = owner === undefined ? undefined : instructionStateChild(owner, NAMESPACE, create);
+      const folder =
+        owner === undefined ? undefined : instructionStateChild(owner, NAMESPACE, create);
       if (folder === undefined) return action(undefined, undefined);
       if (create && owner !== undefined) syncStateDirectory(owner);
       // An inspect-only reader must not create or repair a missing coordinator.

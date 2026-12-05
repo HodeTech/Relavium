@@ -377,7 +377,7 @@ it('prepares an explicitly requested project agent without a private receipt or 
       expect(requests).toHaveLength(1);
       expect(existsSync(join(cwd, '.relavium'))).toBe(false);
       expect(JSON.stringify(ctx.store.getSnapshot().state.transcript)).toContain(
-        'Open /agents from Home',
+        'Return to the Home and open /agents',
       );
     },
     true,

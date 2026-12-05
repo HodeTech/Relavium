@@ -175,26 +175,28 @@ describe('operator-owned personal template custody', () => {
     expect(readFileSync(current(), 'utf8')).toBe(before);
   });
 
-  it('refuses symlinked namespace and snapshot paths without altering their targets', () => {
-    if (process.platform === 'win32') return;
-    const operator = join(home, '.relavium');
-    const outside = join(home, 'outside');
-    mkdirSync(operator, { mode: 0o700 });
-    mkdirSync(outside, { mode: 0o700 });
-    symlinkSync(outside, folder(), 'dir');
-    expect(() => library().list()).toThrow(/unavailable/);
-    expect(() => library().keep('session-a', receipt())).toThrow(/unavailable/);
-    expect(existsSync(join(outside, 'templates.json'))).toBe(false);
-    rmSync(folder());
-    library().keep('session-a', receipt());
-    const target = join(outside, 'outside.json');
-    writeFileSync(target, 'outside fixture', { mode: 0o600 });
-    rmSync(current());
-    symlinkSync(target, current());
-    expect(() => library().list()).toThrow(/unavailable/);
-    expect(() => library().keep('session-a', receipt())).toThrow(/unavailable/);
-    expect(readFileSync(target, 'utf8')).toBe('outside fixture');
-  });
+  it.skipIf(process.platform === 'win32')(
+    'refuses symlinked namespace and snapshot paths without altering their targets',
+    () => {
+      const operator = join(home, '.relavium');
+      const outside = join(home, 'outside');
+      mkdirSync(operator, { mode: 0o700 });
+      mkdirSync(outside, { mode: 0o700 });
+      symlinkSync(outside, folder(), 'dir');
+      expect(() => library().list()).toThrow(/unavailable/);
+      expect(() => library().keep('session-a', receipt())).toThrow(/unavailable/);
+      expect(existsSync(join(outside, 'templates.json'))).toBe(false);
+      rmSync(folder());
+      library().keep('session-a', receipt());
+      const target = join(outside, 'outside.json');
+      writeFileSync(target, 'outside fixture', { mode: 0o600 });
+      rmSync(current());
+      symlinkSync(target, current());
+      expect(() => library().list()).toThrow(/unavailable/);
+      expect(() => library().keep('session-a', receipt())).toThrow(/unavailable/);
+      expect(readFileSync(target, 'utf8')).toBe('outside fixture');
+    },
+  );
 
   it('refuses new private and personal retention of recognized credential-shaped data consistently', () => {
     const suspicious = receipt(

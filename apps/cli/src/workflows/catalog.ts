@@ -375,6 +375,15 @@ function referenceDirectoryGuard(root: ReferenceDirectoryIdentity, target: strin
   return () => directories.every(referenceDirectoryMatches);
 }
 
+function admittedCatalogArtifact(canonical: string, homeDir: string): boolean {
+  try {
+    assertProjectArtifactPath(canonical, homeDir);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The file half of a catalog read, shared by every kind and by {@link discoverAgentDefinitions}: admit the path (a project
  * artifact, inside the catalog root), require a regular file under the size ceiling, charge its size to the scan's byte budget, open its
@@ -398,11 +407,8 @@ function readCatalogText(
   if (budget.spent()) return refused(path, rel, budget.reason);
   try {
     const canonical = realpathSync.native(path);
-    try {
-      assertProjectArtifactPath(canonical, homeDir);
-    } catch {
+    if (!admittedCatalogArtifact(canonical, homeDir))
       return refused(path, rel, 'not an admitted project artifact; check global catalog links');
-    }
     if (!isWithinFsRoot(root, canonical)) return refused(path, rel, 'outside the project catalog');
     if (referenceRoot !== undefined && !allowedReferencePath(referenceRoot.path, canonical))
       return refused(path, rel, 'outside the admitted project catalog');

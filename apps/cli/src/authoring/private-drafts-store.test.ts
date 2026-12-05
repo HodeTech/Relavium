@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrivateDraftStore } from './private-drafts-store.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
 import { preparePrivateDraft, type PrivateDraftReceipt } from './private-drafts.js';
+import * as quota from './private-artifact-quota.js';
 import * as sanitize from '../render/sanitize.js';
 
 const content =
@@ -90,6 +91,35 @@ describe('kept private definition custody', () => {
       expect(store.list()).toEqual([]);
     } finally {
       nextFilter.mockRestore();
+    }
+  });
+
+  it('ignores an interrupted uncommitted snapshot stage', () => {
+    const first = receipt();
+    const store = owner('session-a');
+    store.keep(first);
+    const staged = join(home, '.relavium', 'artifacts-v1', '.kept-drafts.pending.stage');
+    writeFileSync(staged, '{"version":', { mode: 0o600 });
+    expect(store.list()).toHaveLength(1);
+    store.keep(receipt());
+    expect(store.list()).toHaveLength(2);
+    expect(existsSync(staged)).toBe(false);
+  });
+
+  it('permits retirement despite an unavailable unrelated temporary quota scan', () => {
+    const first = receipt();
+    const store = owner('session-a');
+    store.keep(first);
+    // A storage read failure is represented without changing any draft or authority.
+    const scanFailure = vi.spyOn(quota, 'measureTemporaryArtifacts').mockImplementation(() => {
+      throw new Error('unavailable');
+    });
+    try {
+      expect(() => store.keep(receipt())).toThrow(/recovery/);
+      store.discard(first.id, first.digest);
+      expect(store.list()).toHaveLength(0);
+    } finally {
+      scanFailure.mockRestore();
     }
   });
 

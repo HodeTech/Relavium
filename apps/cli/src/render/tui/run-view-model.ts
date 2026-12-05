@@ -545,8 +545,8 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
       return { ...base, summary: { outcome: 'paused', dispatchBlocked: true } };
     case 'run:dispatch_released': {
       if (base.summary?.dispatchBlocked !== true) return base;
-      const { summary, ...active } = base;
-      void summary;
+      const active = { ...base };
+      delete active.summary;
       return active;
     }
 
