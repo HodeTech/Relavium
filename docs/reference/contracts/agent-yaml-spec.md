@@ -92,6 +92,8 @@ also govern CLI selectors and route ambiguity.
 > Session interpolation is opt-in under ADR-0060.
 
 The presence of `session_context` opts the agent into direct session-system lookups.
+Opted-in declarations are validated for standalone and workflow-referenced agents;
+workflow execution still uses the referenced agent prompt literally.
 This mapping contains at most 64 distinct names matching `[A-Za-z_][A-Za-z0-9_-]{0,63}`.
 Each value is a string literal of at most 4,096 UTF-16 code units.
 The sum of key and value lengths is at most 16,384 code units.

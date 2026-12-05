@@ -18,8 +18,9 @@ Generation sends only the person's
 selected description, artifact kind and current selected model route through
 the isolated auxiliary request. Local validation accepts the native field's
 single-line YAML flow form or JSON, not ordinary multiline paste yet.
-Neither operation is a launch grant. The operator-confirmed [text sample test](chat-session.md#create-and-describe-an-artifact) is not private execution or a durable artifact result. The selected model and verified routes
-are checked before generation or review. If the local capability-cache
+Neither operation is a launch grant. The operator-confirmed [text sample test](chat-session.md#create-and-describe-an-artifact) is not private execution or a durable artifact result. The selected generation route is checked before a generation request and all
+returned candidates must match it. A pasted definition instead checks its own
+declared routes against verified current capabilities before review. If the local capability-cache
 row is sparse, a tool-free preview may use separately verified explicit
 shipped/current text support and the actual official adapter route; this
 does not confer tool or media capability. A conflicting generative surface,
@@ -27,13 +28,18 @@ custom endpoint or unknown route still refuses (ADR-0197).
 
 Session-owned **Keep privately** is distinct from **Keep in memory and close**.
 The checked operator directory `~/.relavium/artifacts-v1/` carries
-`kept-drafts.json`, an exclusively claimed recoverable pending snapshot and
+`kept-drafts.json`, an exclusively claimed recoverable pending snapshot (published atomically
+from a flushed stage; incomplete, uncommitted stages do not count as recovery
+intents) and
 bounded canonical definitions (128 records operator-wide, at most 48,000
 characters / 192,000 UTF-8 bytes per definition, 32 MiB publication bound,
 64 MiB bounded recovery read). Each record binds its owner session, opaque
 id, artifact kind and digest; replacement and discard need explicit user
-decisions. Reopen validates current owner and exact identity; an obsolete,
-unverifiable definition remains discardable. Plan cannot durably keep or
+decisions. Reopen validates current owner and exact identity; an obsolete
+definition that no longer qualifies for preparation remains discardable if
+its inventory record passes integrity checks. A digest mismatch rejects the
+entire snapshot before listing or discarding; that record cannot be removed
+through this flow. Plan cannot durably keep or
 discard. New private preparation and retention use the same source credential
 screening as personal copies. Legacy private inventory parsing preserves the
 previous screening contract so a definition that fails current preparation can
@@ -87,13 +93,18 @@ checks the original directory and file identity, definition digest and
 current verified routes; the association is not a new authorization.
 Incomplete publication stages retain their existing bytes and count against
 the shared quota. Association capacity is reserved from the first source
-publication. An explicitly discarded, never-associated complete source can
-be removed without deleting unrelated incomplete stages. Associated sources
+publication. In the internal store, an explicitly discarded, never-associated complete source can
+be removed without deleting unrelated incomplete stages. Its durable retirement
+intent permits finishing the same removal after an interruption; incomplete
+source publications without such an intent remain unavailable for discard.
+An unresolved retirement intent must be settled before new allocations. There is
+no production CLI recovery action for this operation yet. Associated sources
 remain retained until durable settlement and dependency-aware retirement
 are qualified.
 
 This is an internal custody mechanism, not a model-accessible directory or
-a presently available chat or library launch action.
+a presently available chat or library launch action. Production activation must
+include the custody recovery path.
 
 ## Text/data profile and recovery
 

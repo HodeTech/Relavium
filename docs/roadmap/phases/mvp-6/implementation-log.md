@@ -484,3 +484,60 @@ All 21 final workspace lint/typecheck/build tasks passed.
 The requests were scripted offline; no live provider-output quality claim is
 made. General orchestration, private workflow launch and child session
 qualification remain distinct open items.
+
+#### PR #105 review and CI corrections (2026-12-05)
+
+The two supplied independent review reports were checked against the current
+development tree. Corrections cover exact launch receipts and one-use
+preparation, deterministic catalog selection and current effective model
+routes, selected-branch provider availability, referenced-agent context
+validation, adapter capability checks, and durable private inventory
+publication and retirement. Generated and pasted definitions retain distinct
+route validation rules, as documented in
+[artifact custody](../../../reference/cli/artifact-custody.md).
+The generated-route binding already in place was retained; the conflicting
+suggestion to bind an explicitly pasted definition to the generation route
+was not adopted.
+
+The run-event corrections preserve single-run replay identity, bounded retry
+metadata, starter ownership and elapsed-time accounting, pending human gates
+during dispatch holds, and durable departure. The first marked profile remains
+unavailable for production dispatch. Provider-entry admission/deadline
+revalidation, recovery of committed but not started continuations, and a
+durable representation of an entered but unsent attempt remain qualification
+requirements, not features enabled by this review. They need coherent
+execution and replay contracts rather than relaxing the existing fail-closed
+behavior. Private source retirement is an internal store operation, not an
+operator-facing launch or recovery action.
+
+The previous PR quality gate failed its new-code reliability condition.
+Both reported reliability bugs were deterministic ordering omissions in the
+private draft code. Explicit comparisons replace implicit sorts; related
+maintainability findings were addressed through bounded extraction without
+changing quality rules or thresholds. The previous CLI CI failures also
+included stale palette and tool-count expectations, an outdated remedy,
+and a test harness that could starve pending host work. The mounted export
+regression passed all four cases after the scheduling correction. The W8
+baseline failure was the same outdated headless tool count. Three serializer
+control jobs reported a workload count mismatch following an added test;
+their expected test cohort was corrected from 29 to 30 without weakening
+the controls or their witnesses.
+
+Two fresh independent review rounds checked the runtime, CLI, custody and CI
+changes. The additional marked replay identity correction passed its focused
+65-case suite; the second runtime review passed 745 focused package cases.
+The mixed human-gate and dispatch-hold terminal interaction still needs
+mounted acceptance coverage before marked dispatch is qualified. These
+corrections do not enable general chat-initiated child workflows or
+tool-capable arbitrary delegation. Remote CI and the quality gate must be
+evaluated on the pushed revision, not inferred from local tests.
+
+Local validation completed all 21 workspace lint/typecheck/build tasks.
+The full workspace test invocation passed all non-CLI tasks. The CLI run
+passed 32,261 cases (83 skipped) with two outdated assertions: the revised
+Home remedy and the old expectation that a custom chat adapter could emit a
+text/image output combination on resume. Both assertions were aligned with
+the actual behavior, and the two affected test files then passed all 95
+cases. The final checkpoint tests and affected type/lint checks also passed.
+This is a full-suite run plus focused corrections, not a second complete
+workspace test invocation.

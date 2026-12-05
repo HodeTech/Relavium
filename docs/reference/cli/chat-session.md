@@ -1054,7 +1054,11 @@ candidate receives one correction with bounded, value-free schema guidance.
 If it remains invalid, the host describes the last validation category
 and how to retry rather than suggesting the selected route is necessarily
 unsupported. Standalone agent authoring receives an example of the exact
-selected route and required top-level mapping (JSON is also valid).
+selected route and required top-level mapping (JSON is also valid). A generated
+preview is refused if an agent primary, fallback or node override differs from
+the selected chat route, even if the alternate route is verified. Pasted YAML
+is validated against its own declared routes and current capability facts,
+not constrained to the selected generation route.
 
 A prepared draft is in memory, not executed or written to a project.
 The default is private preview only. A request explicitly naming a
