@@ -19,8 +19,10 @@ selected description, artifact kind and current selected model route through
 the isolated auxiliary request. Local validation accepts the native field's
 single-line YAML flow form or JSON, not ordinary multiline paste yet.
 Neither operation is a launch grant. The operator-confirmed [text sample test](chat-session.md#create-and-describe-an-artifact) is not private execution or a durable artifact result. The selected generation route is checked before a generation request and all
-returned candidates must match it. A pasted definition instead checks its own
-declared routes against verified current capabilities before review. If the local capability-cache
+returned private candidates must match it. An explicitly requested project
+workflow can instead name multiple verified routes, with no tools and separate
+save and launch confirmation. A pasted definition checks its own declared
+routes against verified current capabilities before review. If the local capability-cache
 row is sparse, a tool-free preview may use separately verified explicit
 shipped/current text support and the actual official adapter route; this
 does not confer tool or media capability. A conflicting generative surface,

@@ -1055,8 +1055,10 @@ If it remains invalid, the host describes the last validation category
 and how to retry rather than suggesting the selected route is necessarily
 unsupported. Standalone agent authoring receives an example of the exact
 selected route and required top-level mapping (JSON is also valid). A generated
-preview is refused if an agent primary, fallback or node override differs from
-the selected chat route, even if the alternate route is verified. Pasted YAML
+private preview is refused if an agent primary, fallback or node override differs from
+the selected chat route, even if the alternate route is verified. Explicit
+project workflow preparation may declare multiple currently verified routes;
+it remains tool-free and uses separate save and launch reviews. Pasted YAML
 is validated against its own declared routes and current capability facts,
 not constrained to the selected generation route.
 
@@ -1159,7 +1161,9 @@ perspectives (`summary`, `clarity`, `questions`, `requirements`, `organization`,
 for a summary, clarity assessment and open questions. No slash command or
 YAML authoring is needed. The tool is not advertised for Plan, Ask,
 Accept Edits, authored agents, one-shot/headless, unsupported routes, attached
-or queued data, or when a literal source cannot be established. The limit is
+or queued data, or when a literal source cannot be established. A clean
+bracketed paste may qualify as literal text independently of Notes quote
+eligibility; a lossy or unmarked bulk input does not. The limit is
 16,000 UTF-8 bytes; recognized credential-shaped text refuses admission.
 
 Each worker is a separate single-attempt text inference on the bound
