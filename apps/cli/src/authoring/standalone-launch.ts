@@ -223,14 +223,16 @@ export async function launchStandaloneDraft(
     }),
   });
   const run = async (): Promise<string> => {
+    let runId: string | undefined;
     const message = await launch.open(saved.slug, saved.display, {
       expectedSourceDigest: saved.digest,
       expectedArtifactIdentity: saved.identity,
       requireSandboxed: saved.generated,
       leaveOnBack: true,
+      onStarted: (id) => {
+        runId = id;
+      },
     });
-    const snapshot = host.snapshot();
-    const runId = snapshot.active?.runId ?? snapshot.last?.runId;
     if (runId === undefined) return message;
     return waitAndShowHostedResult(host, runId, opts.db, opts.flow);
   };

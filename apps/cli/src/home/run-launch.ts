@@ -1077,7 +1077,7 @@ export interface LaunchOptions {
    * caller closes its stack on. Nothing the launch SAYS decides that: a refusal's sentence is the host's and the project's words, and may begin
    * with anything (review round 2, S2-4).
    */
-  readonly onStarted?: (() => void) | undefined;
+  readonly onStarted?: ((runId: string) => void) | undefined;
 }
 
 export interface RunLaunch {
@@ -1366,7 +1366,7 @@ function runSession(options: {
   /** Told once when the person leaves with `Ctrl+C` ({@link LaunchOptions.onLeave}). */
   readonly onLeave?: (() => void) | undefined;
   /** Told once when the host started a run ({@link LaunchOptions.onStarted}). */
-  readonly onStarted?: (() => void) | undefined;
+  readonly onStarted?: ((runId: string) => void) | undefined;
 }): SessionRun {
   const { flow, deps, hold, signal, preselect, skipped, leaveOnBack, onLeave, onStarted } = options;
   const { host, catalog } = deps;
@@ -1665,7 +1665,7 @@ function runSession(options: {
         });
       });
       const notice = launchNotice(choice, launch);
-      if (launch.kind === 'started') onStarted?.();
+      if (launch.kind === 'started') onStarted?.(launch.runId);
       if (launch.kind === 'started' || state.kind !== 'starting' || state.turn !== effect.turn)
         dispatch({ kind: 'launched', turn: effect.turn, notice });
       else closeFailed(notice);

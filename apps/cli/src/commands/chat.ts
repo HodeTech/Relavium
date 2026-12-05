@@ -3429,7 +3429,7 @@ export function createChatLineHandler(
         (source.text.trim() === line &&
           (source.fileMarkers?.length ?? 0) === 0 &&
           (source.fileTouches?.length ?? 0) === 0))
-        ? directAuthoringRequest(raw)
+        ? directAuthoringRequest(source?.text ?? raw)
         : undefined;
     if (direct !== undefined && authoring !== undefined) {
       const refusal = wiring.sendGuard?.();

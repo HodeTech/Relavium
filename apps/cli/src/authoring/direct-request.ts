@@ -14,7 +14,7 @@ export interface DirectAuthoringRequest {
  */
 export function directAuthoringRequest(text: string): DirectAuthoringRequest | undefined {
   if (text.length > MAX_AUTHORING_REQUEST_CHARS) return undefined;
-  const first = text.trim().split(/[.!?\n]/u, 1)[0] ?? '';
+  const first = (text.trim().split(/[.!?\n]/u, 1)[0] ?? '').replace(/[’‘]/gu, "'");
   if (
     first.length === 0 ||
     /^[/!>\x60"'“‘]/u.test(first) ||
@@ -29,7 +29,7 @@ export function directAuthoringRequest(text: string): DirectAuthoringRequest | u
       first,
     )?.[1];
   const english =
-    /\b(?:create|build|generate|make|draft)\b[^\n]{0,160}?\b(workflow|agent|assistant)\b/iu.exec(
+    /\b(?:create|build|generate|make|draft)\s+(?:(?!\b(?:of|about|for|using|with|from|on|in)\b)[\p{L}\p{N}_'-]+\s+){0,14}?(workflow|agent|assistant)\b(?![-\p{L}])/iu.exec(
       first,
     )?.[1];
   const noun = (turkish ?? english)?.toLocaleLowerCase('tr');

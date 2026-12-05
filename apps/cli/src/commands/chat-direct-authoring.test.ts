@@ -11,6 +11,7 @@ import { scriptedResolver, textTurn } from '../chat/test-support.js';
 import type { QueuedTurnAdmission } from '../render/tui/queue-host.js';
 import { captureIo } from '../test-support.js';
 import { chatCommand, type ChatDriveContext } from './chat.js';
+import { previewRows } from '../authoring/flow.js';
 
 const REQUEST = 'PR açıklamasını inceleyen bir workflow oluştur.';
 const NONE: Key = {
@@ -126,17 +127,14 @@ it.each(['cancel', 'chat'] as const)(
       prompt.ready(async (publish) => {
         await publish?.();
       });
-      const work = ctx.processLine(REQUEST, REQUEST, { text: REQUEST });
+      // Home's landing submission passes a trimmed line and the original editor source.
+      const original = choice === 'cancel' ? `  ${REQUEST}  ` : REQUEST;
+      const work = ctx.processLine(REQUEST, REQUEST, { text: original });
       await vi.waitFor(() => {
         expect(prompt.ui.getSnapshot().message).toContain('Create a workflow from your message?');
       });
       const snapshot = prompt.ui.getSnapshot();
-      expect(
-        snapshot.details
-          .slice(0, -1)
-          .map((row) => row.replace(/^(?:L1|\+) /u, ''))
-          .join(''),
-      ).toBe(REQUEST);
+      expect(snapshot.details.slice(0, -1)).toEqual(previewRows(original));
       expect(requests).toHaveLength(0);
       expect(ctx.reports?.author?.current()).toBeUndefined();
       prompt.ui.shown(snapshot);

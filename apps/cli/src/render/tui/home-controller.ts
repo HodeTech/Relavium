@@ -3781,6 +3781,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const startChatWith = (trimmed: string, draft: string, startSkill: boolean): void => {
     const taken = state.attachments;
     const { message, display, consumed } = outboundOf(trimmed, draft);
+    // Preserve a literal landing description for the chat's direct-authoring
+    // offer, even when Notes evidence was ineligible. The normal chat handler
+    // still trims its ordinary message and the attachment path is unchanged.
+    const submitted = consumed.length === 0 && !isSlashCommandLine(trimmed) ? draft : message;
     const source = withSubmittedFileTouches(notesSource(draft), consumed);
     submitEpoch += 1; // the draft is consumed: a `@` read still on its way must not splice its marker into the empty prompt
     // The message that starts the chat is recallable via Up in it (the input history is in memory only).
@@ -3803,7 +3807,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       (built) => {
         set({ session: built, mode: 'chat', submitBusy: true, exitGuard: undefined });
         activateSession(built, () => {
-          const send = () => sendChatLine(built, message, display, source);
+          const send = () => sendChatLine(built, submitted, display, source);
           const catalog = startSkill ? built.reports?.skills : undefined;
           if (catalog === undefined) {
             void send();

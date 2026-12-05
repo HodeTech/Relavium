@@ -1174,6 +1174,8 @@ describe('onStarted: only the host’s own fact says a run started, never a sent
     keys(r).ctrlY();
     expect(await opened).toMatch(/^Started host-happy · run /u);
     expect(onStarted).toHaveBeenCalledOnce();
+    const active = r.host.snapshot();
+    expect(onStarted).toHaveBeenCalledWith(active.active?.runId ?? active.last?.runId);
   });
 
   it('a refusal whose sentence begins with `Started ` never tells it, before the popup opens (a catalog that fails in the project’s words) or after (the host’s)', async () => {

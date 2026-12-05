@@ -2167,17 +2167,16 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       launchAuthored = async (draft) => {
         const fromChat = controller?.getSnapshot().mode === 'chat';
         const before = hostedRuns.snapshot();
+        let newRunId: string | undefined;
         const message = await runLaunch.open(draft.slug, draft.display, {
           expectedSourceDigest: draft.digest,
           expectedArtifactIdentity: draft.identity,
           requireSandboxed: draft.generated,
           leaveOnBack: true,
+          onStarted: (runId) => {
+            newRunId = runId;
+          },
         });
-        const after = hostedRuns.snapshot();
-        const newRunId =
-          !before.launching && before.active === undefined
-            ? (after.active?.runId ?? (after.last !== before.last ? after.last?.runId : undefined))
-            : undefined;
         if (fromChat && newRunId !== undefined) {
           // The chat owns the same already-started Home leg, never a second
           // executor. Keep its result display separate from the model history.
@@ -2193,7 +2192,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           if (result !== '') notifications.notify(result, homeAnnouncements);
           return result;
         }
-        controller?.afterAuthoredLaunch(before);
+        if (newRunId !== undefined) controller?.afterAuthoredLaunch(before);
         if (message !== '') notifications.notify(message, homeAnnouncements);
         return message;
       };
