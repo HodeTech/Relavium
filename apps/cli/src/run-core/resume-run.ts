@@ -67,6 +67,7 @@ import { sanitizeInline } from '../render/sanitize.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import type { RunLifetime } from './run-lifetime.js';
 import type { RunResources } from './run-resources.js';
+import { verifyResumeCatalogContract } from './resume-catalog-contract.js';
 
 /** How many held node ids the ADR-0074 §3 hold notice names before it elides — the same bound-the-diagnostic
  *  reasoning as `logs.ts`'s `MAX_REPORTED_SKIPS`: the COUNT is the signal, the first few ids are the lead. */
@@ -358,6 +359,17 @@ export async function resumeRun(
   // about a gate, a decision or a budget approval is asked of `answer` alone, so a media continue passes none of it and adds none of it.
   const { answer } = disposition;
   const resumeInvocation = resumeInvocationFor(answer, runId);
+  const rejectsBudget =
+    answer?.request.kind === 'budget' && answer.request.decision.decision === 'rejected';
+  const admission = verifyResumeCatalogContract(snapshot, parked.checkpoint, rejectsBudget);
+  // This build can read the new contract, but has not qualified the dispatch
+  // path (original authority, route custody and scheduler-time admission).
+  // Do not silently fall back to legacy execution for an attested history.
+  if (!rejectsBudget && admission === 'candidate-aware')
+    throw new CliError(
+      'invalid_invocation',
+      'This run requires a build with verified admission continuation. The run remains parked.',
+    );
   const inputs = await resolveSecretInputs(
     parseInputs(snapshot.inputJson, runId),
     request,
@@ -367,8 +379,6 @@ export async function resumeRun(
   lifetime.checkpoint();
   // A budget rejection is fatal and dispatches no agent: it needs no provider key and no tool server. A media continue DOES dispatch
   // (it polls the job's provider and runs what follows), so it resolves exactly what a gate answer resolves.
-  const rejectsBudget =
-    answer?.request.kind === 'budget' && answer.request.decision.decision === 'rejected';
   const keys = rejectsBudget ? undefined : deps.resolveKeys?.(db);
   lifetime.checkpoint();
   const providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
@@ -384,11 +394,17 @@ export async function resumeRun(
     saveToRoot,
     host.config,
     lifetime.notification((m: string) => deps.io.writeErr(`${m}\n`)),
+    providers.endpointKind,
   );
   // D15 catalog load-check on the resume path too (the SAME helper `run` uses) — re-validate the snapshot's
   // authored `output_modalities` against the CURRENT catalog, so a model that lost a capability between the
   // original run and this resume is rejected consistently (exit 2), not silently routed at runtime.
-  assertWorkflowCatalogValid(workflow, wiring.workflowModelCatalog);
+  // Rejecting a budget dispatches no model; a catalog change must not obstruct that choice.
+  if (!rejectsBudget)
+    assertWorkflowCatalogValid(workflow, wiring.workflowModelCatalog, {
+      legacyModalityAdmission: true,
+      customRoute: (provider) => providers.endpointKind?.(provider) === 'custom',
+    });
   // A budget rejection is fatal and dispatches no agent. Do not spawn tools merely to reject it.
   const mcpRuntime =
     workflowDeclaresMcp(workflow) && !rejectsBudget
@@ -459,7 +475,38 @@ async function loadParkedRun(ctx: ResumeContext): Promise<ParkedRun> {
       definitionJson: snapshot.workflowDefinitionSnapshot,
     },
   });
-  const checkpointer = createHistoryCheckpointer(store);
+  const rawCheckpointer = createHistoryCheckpointer(store);
+  let admittedSequence: number | undefined;
+  const checkpointer: Checkpointer = {
+    load: async (id) => {
+      const current = await rawCheckpointer.load(id);
+      if (current === undefined) return undefined;
+      const row = loadRunSnapshot(opened.db, id);
+      if (
+        row === undefined ||
+        row.workflowDefinitionSnapshot !== snapshot.workflowDefinitionSnapshot ||
+        row.inputJson !== snapshot.inputJson ||
+        row.projectRoot !== snapshot.projectRoot ||
+        row.catalogAdmissionVersion !== snapshot.catalogAdmissionVersion ||
+        row.privateAuthorityBindingJson !== snapshot.privateAuthorityBindingJson
+      )
+        throw new CliError(
+          'invalid_invocation',
+          'The frozen run record changed. Open the run again.',
+        );
+      // Even an unknown-version budget rejection must prove row/event agreement.
+      verifyResumeCatalogContract(row, current, true);
+      // The first read selects the leg; the engine subsequently loads under its
+      // lease. A changed checkpoint can change a budget rejection into ordinary
+      // continuation, so a marked leg must return to selection instead.
+      if (row.catalogAdmissionVersion !== null) {
+        if (admittedSequence !== undefined && admittedSequence !== current.lastSequenceNumber)
+          throw new CliError('invalid_invocation', 'The run advanced. Open it again.');
+        admittedSequence = current.lastSequenceNumber;
+      }
+      return current;
+    },
+  };
   const checkpoint = await checkpointer.load(runId);
   lifetime.checkpoint();
   if (checkpoint === undefined) {

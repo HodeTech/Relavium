@@ -1,3 +1,6 @@
+import { createAuthoringPort, runAuthoringFlow } from '../authoring/flow.js';
+import type { SavedDraft } from '../authoring/draft.js';
+import { resolveChatAgent } from '../chat/agent-source.js';
 import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { createSessionConfinement } from '../engine/tool-host/confinement/provider.js';
 import type { NotesExportAttention } from '../notes/notices.js';
@@ -211,6 +214,7 @@ import type { HomeStatusReader } from './home-status-facts.js';
 import { nextChatFacts, nextChatSettings, statusDirectory } from './next-chat-facts.js';
 import { RunHost } from './run-host.js';
 import { runMediaContinue } from './media-continue.js';
+import { reviewDispatchAbandon } from './dispatch-abandon.js';
 import { readRunGates } from './run-gates.js';
 import { createNativeConsentPrompter } from './consent-card.js';
 import { resolveHomeChatAgent, type HomeAgentRequest, type HomeChatAgent } from './agent-start.js';
@@ -422,6 +426,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   // One chord history for every card the Home shows (ADR-0139 §4): the MCP consent card (this channel), the gate and budget cards and the
   // exit guard (the controller). What one answered, the next is locked against, so a key held through an answer cannot answer the next card.
   const chordHistory = createChordHistory();
+  let launchAuthored: ((draft: SavedDraft) => Promise<string>) | undefined;
   const nativePrompt = createNativePromptChannel({ history: chordHistory });
   // The Home's one notification channel and its popup host (ADR-0148 §2): the popup host is built once the renderer is known (a popup is an
   // overlay in the alternate screen and a block in the flow inline), on the SAME chord history, which the chat stores share too, so a key
@@ -1165,6 +1170,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             doctorProbes: chatDoctorProbes,
             startingModes,
             sendGuard,
+            authoringServices: { providers, mcpSecretResolver },
           },
           {
             ...deps,
@@ -1216,6 +1222,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               );
             },
             notesFlow: nativePrompt.flow,
+            launchAuthored,
             onInterruptedNotesExport: recordEffectAttention,
             readStartupDefault: () => readStartupDefault(startingModes, built.context.workingDir),
           },
@@ -2158,6 +2165,67 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         catalog: launchCatalog,
         assertAdmitting: assertHomeAdmitting,
       });
+      launchAuthored = async (draft) => {
+        const fromChat = controller?.getSnapshot().mode === 'chat';
+        const before = hostedRuns.snapshot();
+        let newRunId: string | undefined;
+        const message = await runLaunch.open(draft.slug, draft.display, {
+          expectedSourceDigest: draft.digest,
+          expectedArtifactIdentity: draft.identity,
+          requireSandboxed: draft.generated,
+          leaveOnBack: true,
+          onStarted: (runId) => {
+            newRunId = runId;
+          },
+        });
+        if (fromChat && newRunId !== undefined) {
+          // The chat owns the same already-started Home leg, never a second
+          // executor. Keep its result display separate from the model history.
+          const { waitAndShowHostedResult } = await import('../authoring/standalone-launch.js');
+          const result = await waitAndShowHostedResult(
+            hostedRuns,
+            newRunId,
+            opened.db,
+            nativePrompt.flow,
+            true,
+          );
+          controller?.afterAuthoredLaunch(before);
+          if (result !== '') notifications.notify(result, homeAnnouncements);
+          return result;
+        }
+        if (newRunId !== undefined) controller?.afterAuthoredLaunch(before);
+        if (message !== '') notifications.notify(message, homeAnnouncements);
+        return message;
+      };
+      const homeAuthoring = createAuthoringPort(
+        {
+          providers,
+          cwd: deps.global.cwd,
+          home: homeDir,
+          configPath: deps.global.configPath,
+          route: () => {
+            const chat = readEffectiveChat();
+            const agent = resolveChatAgent(undefined, {
+              cwd: deps.global.cwd,
+              homeDir,
+              projectConfigDir: currentProjectConfigDir(),
+              defaultModel: chat.defaultModel,
+              ...(chat.defaultProvider === undefined
+                ? {}
+                : { defaultProvider: chat.defaultProvider }),
+              ...(chat.reasoningEffort === undefined
+                ? {}
+                : { reasoningEffort: chat.reasoningEffort }),
+              hasKey: (id) => providerHasKey(providers, id),
+            });
+            return { model: agent.model, provider: agent.provider };
+          },
+          assertAdmitting: assertHomeAdmitting,
+          processes: nativeProcesses,
+          launch: launchAuthored,
+        },
+        nativePrompt.flow,
+      );
       // The `/workflows` popup's catalogue (ADR-0140 §2, MVP-11 unit 8): the very catalog `/run` offers, and the project's workflow pins, read every time the
       // tab is entered. The pins are keyed by the project's real path; the project is found afresh, as the catalog's is.
       const definedPins = createRunPinStore(opened.db);
@@ -2502,6 +2570,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             }),
           );
         },
+        createArtifact: () => runAuthoringFlow(homeAuthoring, 'home'),
         importDefined: () =>
           runImportCard({
             flow: promptFlow,
@@ -2528,6 +2597,17 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         },
         // A run parked on media jobs alone has no gate to answer: `Enter` on it asks whether to continue it here (default No), and a Yes is the
         // run host's media resume, on the same prompt channel and the same single flight as a gate answer (ADR-0139 §3, the 2026-11-23 note).
+        abandonDispatch: (runId, hold) =>
+          reviewDispatchAbandon(
+            opened.db,
+            promptFlow,
+            {
+              runId,
+              reviewedBlockedSequence: hold.sequenceNumber,
+              hold,
+            },
+            assertHomeAdmitting,
+          ),
         continueMedia: (runId) =>
           runMediaContinue(
             { host: hostedRuns, flow: promptFlow, assertAdmitting: assertHomeAdmitting },

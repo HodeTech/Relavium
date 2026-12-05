@@ -4,6 +4,7 @@ import { RelaviumError } from './relavium-error.js';
 import type { BudgetAllowanceState, BudgetAuthorizationState } from './budget-authorization.js';
 import type {
   RunEvent,
+  RunDispatchBlockedEvent,
   HumanGatePausedEvent,
   HumanGateResumedEvent,
   MediaJobSubmittedEvent,
@@ -19,11 +20,16 @@ export type RunSuspensionCorruption =
   | 'gate_identity_conflict'
   | 'gate_state_conflict'
   | 'legacy_gate_join_missing'
-  | 'legacy_gate_join_ambiguous';
+  | 'legacy_gate_join_ambiguous'
+  | 'dispatch_hold_conflict';
 export class RunSuspensionCorruptionError extends RelaviumError {
   readonly code: RunSuspensionCorruption;
   constructor(code: RunSuspensionCorruption) {
-    super('the stored gate history is inconsistent');
+    super(
+      code === 'dispatch_hold_conflict'
+        ? 'the stored dispatch suspension history is inconsistent'
+        : 'the stored gate history is inconsistent',
+    );
     this.name = 'RunSuspensionCorruptionError';
     this.code = code;
   }
@@ -32,6 +38,12 @@ export interface PendingGateProjection extends Identity, Deadline {
   readonly isBudgetGate: boolean;
   readonly allowance?: BudgetAllowanceState;
 }
+/** A released dispatch has not yet consumed its exact recorded attempt basis. */
+export type DispatchContinuationBasis = Readonly<RunDispatchBlockedEvent['nodes'][number]> & {
+  readonly blockedSequenceNumber: number;
+  readonly releasedSequenceNumber: number;
+};
+
 export type GateTransition =
   | { readonly kind: 'paused'; readonly gate: PendingGateProjection }
   | {
@@ -54,8 +66,23 @@ interface GateHistory extends Identity {
   budgetPause?: BudgetPause;
   humanDecision?: HumanGateResumedEvent;
 }
+/** V2's actual entered node life; a retry announcement is not another start. */
+interface DispatchAttemptHistory {
+  readonly nodeType: Extract<RunEvent, { type: 'node:started' }>['nodeType'];
+  readonly startedAtMs: number;
+  attempt: number;
+  nextRetry?: number;
+  /** Once witnessed, subsequent holds during the same life must keep this exact deadline. */
+  deadlineEvidence?: { readonly deadlineAt: string | undefined };
+}
 function corrupt(): never {
   throw new RunSuspensionCorruptionError('gate_state_conflict');
+}
+function corruptDispatch(): never {
+  throw new RunSuspensionCorruptionError('dispatch_hold_conflict');
+}
+function copyHold(event: RunDispatchBlockedEvent): RunDispatchBlockedEvent {
+  return { ...event, nodes: event.nodes.map((node) => ({ ...node })) };
 }
 function mergeDeadline(prior: Deadline, next: Deadline): Deadline {
   if (
@@ -124,6 +151,14 @@ export class RunSuspensionReducer {
   readonly #gates = new Map<string, Map<string, GateHistory>>();
   readonly #media = new Map<string, Map<string, MediaJobSubmittedEvent>>();
   readonly #terminalRuns = new Set<string>();
+  readonly #lastEvent = new Map<string, Pick<RunEvent, 'type' | 'sequenceNumber'>>();
+  readonly #contractVersions = new Map<string, number>();
+  readonly #firstStarts = new Set<string>();
+  readonly #dispatchHolds = new Map<string, RunDispatchBlockedEvent>();
+  readonly #releasedDispatchBases = new Map<string, Map<string, DispatchContinuationBasis>>();
+  readonly #dispatchAttempts = new Map<string, Map<string, DispatchAttemptHistory>>();
+  /** A completed replay may not end after an abandon release without its cancellation. */
+  readonly #abandoning = new Map<string, number>();
   readonly #terminalNodes = new Map<string, Set<string>>();
   #find(identity: Identity): GateHistory | undefined {
     const history = this.#gates.get(identity.runId)?.get(identity.gateId);
@@ -304,7 +339,170 @@ export class RunSuspensionReducer {
     }
     return { kind: 'human_decided', gate: snapshot(history), event };
   }
+  #applyDispatchHistory(event: RunEvent): void {
+    const runId = event.runId;
+    // Some event families share the session/run envelope. A schema-valid run
+    // log has a run id; no run suspension may be derived from a session row.
+    if (runId === undefined) return;
+    const prior = this.#lastEvent.get(runId);
+    if (prior === undefined && event.type === 'run:started' && event.sequenceNumber === 0)
+      this.#firstStarts.add(runId);
+    this.#lastEvent.set(runId, { type: event.type, sequenceNumber: event.sequenceNumber });
+    if (event.type === 'run:admission_contract') {
+      const previousVersion = this.#contractVersions.get(runId);
+      if (
+        (event.version === 2 || previousVersion === 2) &&
+        (previousVersion !== undefined ||
+          !this.#firstStarts.has(runId) ||
+          prior?.type !== 'run:started' ||
+          prior.sequenceNumber !== 0 ||
+          event.sequenceNumber !== 1)
+      )
+        corruptDispatch();
+      this.#contractVersions.set(runId, event.version);
+    }
+    const version = this.#contractVersions.get(runId);
+    const hold = this.#dispatchHolds.get(runId);
+    const abandonment = this.#abandoning.get(runId);
+    const released = this.#releasedDispatchBases.get(runId);
+    if (abandonment !== undefined) {
+      if (event.type !== 'run:cancelled' || event.sequenceNumber <= abandonment) corruptDispatch();
+      this.#abandoning.delete(runId);
+    }
+    if (
+      version === 2 &&
+      (this.#terminalRuns.has(runId) ||
+        (prior !== undefined && event.sequenceNumber <= prior.sequenceNumber) ||
+        (event.type === 'run:started' && prior !== undefined))
+    )
+      corruptDispatch();
+    if (event.type === 'run:dispatch_blocked') {
+      if (version !== 2 || hold !== undefined) corruptDispatch();
+      const unique = new Set<string>();
+      const gates = this.#gates.get(runId);
+      const unavailable = new Set(
+        [...(gates?.values() ?? [])]
+          .filter(
+            (gate) => (gate.active && !isResolved(gate)) || (!gate.budget && isResolved(gate)),
+          )
+          .map((gate) => gate.nodeId),
+      );
+      for (const node of event.nodes) {
+        const basis = released?.get(node.nodeId);
+        const life = this.#dispatchAttempts.get(runId)?.get(node.nodeId);
+        // Only the frozen definition can verify the authored timeout's exact
+        // duration. History can prove prior entry/retry, reject a first-start
+        // deadline, and preserve the once-recorded absolute deadline unchanged.
+        if (
+          unique.has(node.nodeId) ||
+          this.#terminalNodes.get(runId)?.has(node.nodeId) === true ||
+          this.#media.get(runId)?.has(node.nodeId) === true ||
+          unavailable.has(node.nodeId) ||
+          (node.nextAttemptNumber === 1
+            ? life !== undefined || node.deadlineAt !== undefined
+            : life?.nodeType !== 'agent' ||
+              life.attempt !== node.nextAttemptNumber - 1 ||
+              life.nextRetry !== node.nextAttemptNumber ||
+              (node.deadlineAt !== undefined &&
+                !(Date.parse(node.deadlineAt) > life.startedAtMs)) ||
+              (life.deadlineEvidence !== undefined &&
+                life.deadlineEvidence.deadlineAt !== node.deadlineAt)) ||
+          (basis !== undefined &&
+            (basis.nextAttemptNumber !== node.nextAttemptNumber ||
+              basis.deadlineAt !== node.deadlineAt))
+        )
+          corruptDispatch();
+        if (life !== undefined) life.deadlineEvidence = { deadlineAt: node.deadlineAt };
+        unique.add(node.nodeId);
+      }
+      this.#dispatchHolds.set(runId, copyHold(event));
+    } else if (event.type === 'run:dispatch_released') {
+      if (
+        version !== 2 ||
+        hold === undefined ||
+        event.blockedSequenceNumber !== hold.sequenceNumber ||
+        event.sequenceNumber <= hold.sequenceNumber
+      )
+        corruptDispatch();
+      this.#dispatchHolds.delete(runId);
+      if (event.disposition === 'abandon') {
+        this.#abandoning.set(runId, event.sequenceNumber);
+      } else {
+        const bases = released ?? new Map<string, DispatchContinuationBasis>();
+        for (const node of hold.nodes)
+          bases.set(
+            node.nodeId,
+            Object.freeze({
+              ...node,
+              blockedSequenceNumber: hold.sequenceNumber,
+              releasedSequenceNumber: event.sequenceNumber,
+            }),
+          );
+        this.#releasedDispatchBases.set(runId, bases);
+      }
+    } else if (hold !== undefined) {
+      // No durable progress while the old owner is parked, including gate decisions,
+      // payment, a second hold, or terminal cancellation without the explicit release.
+      corruptDispatch();
+    } else if (event.type === 'node:started') {
+      const basis = released?.get(event.nodeId);
+      if (basis !== undefined) {
+        if ((event.attemptNumber ?? 1) !== basis.nextAttemptNumber) corruptDispatch();
+        released?.delete(event.nodeId);
+      }
+      if (version === 2) {
+        const attempts =
+          this.#dispatchAttempts.get(runId) ?? new Map<string, DispatchAttemptHistory>();
+        this.#dispatchAttempts.set(runId, attempts);
+        const life = attempts.get(event.nodeId);
+        const attempt = event.attemptNumber ?? 1;
+        const startedAtMs = Date.parse(event.timestamp);
+        if (this.#terminalNodes.get(runId)?.has(event.nodeId) === true) corruptDispatch();
+        if (life === undefined) {
+          if (attempt !== 1 || !Number.isFinite(startedAtMs)) corruptDispatch();
+          attempts.set(event.nodeId, { nodeType: event.nodeType, startedAtMs, attempt });
+        } else {
+          if (
+            life.nodeType !== event.nodeType ||
+            life.nextRetry !== attempt ||
+            attempt !== life.attempt + 1 ||
+            !Number.isFinite(startedAtMs)
+          )
+            corruptDispatch();
+          life.attempt = attempt;
+          delete life.nextRetry;
+        }
+      }
+    } else if (event.type === 'node:retrying' && version === 2) {
+      const life = this.#dispatchAttempts.get(runId)?.get(event.nodeId);
+      if (
+        life?.nodeType !== 'agent' ||
+        life.attempt !== event.attemptNumber ||
+        life.nextRetry !== undefined ||
+        !event.error.retryable ||
+        !Number.isSafeInteger(event.attemptNumber + 1)
+      )
+        corruptDispatch();
+      life.nextRetry = event.attemptNumber + 1;
+    } else if (
+      event.type === 'node:completed' ||
+      event.type === 'node:failed' ||
+      event.type === 'node:skipped'
+    ) {
+      released?.delete(event.nodeId);
+      this.#dispatchAttempts.get(runId)?.delete(event.nodeId);
+    } else if (
+      event.type === 'run:completed' ||
+      event.type === 'run:failed' ||
+      event.type === 'run:cancelled'
+    ) {
+      this.#releasedDispatchBases.delete(runId);
+      this.#dispatchAttempts.delete(runId);
+    }
+  }
+
   apply(event: RunEvent): GateTransition | undefined {
+    this.#applyDispatchHistory(event);
     if (event.type === 'budget:authorization') return this.#authority(event);
     if (event.type === 'budget:paused' || event.type === 'human_gate:paused')
       return this.#pause(event);
@@ -361,10 +559,26 @@ export class RunSuspensionReducer {
         .map((g) => Object.freeze({ nodeId: g.nodeId, gateId: g.gateId })),
     );
   }
+  /** The actual state-bearing suspension, separate from gate and media histories. */
+  pendingDispatchHold(runId: string): RunDispatchBlockedEvent | undefined {
+    const hold = this.#dispatchHolds.get(runId);
+    return hold === undefined ? undefined : copyHold(hold);
+  }
+  /** Continue is not itself a node start: retain exact state until its start/settlement. */
+  releasedDispatchBasis(runId: string): readonly DispatchContinuationBasis[] {
+    return Object.freeze([...(this.#releasedDispatchBases.get(runId)?.values() ?? [])]);
+  }
+  assertReplayComplete(runId: string): void {
+    if (this.#abandoning.has(runId)) corruptDispatch();
+  }
   isResumable(runId: string): boolean {
+    this.assertReplayComplete(runId);
     return (
       !this.#terminalRuns.has(runId) &&
-      (this.pendingGates(runId).length > 0 || this.pendingMediaJobs(runId).length > 0)
+      (this.pendingDispatchHold(runId) !== undefined ||
+        this.releasedDispatchBasis(runId).length > 0 ||
+        this.pendingGates(runId).length > 0 ||
+        this.pendingMediaJobs(runId).length > 0)
     );
   }
 }

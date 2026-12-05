@@ -291,6 +291,7 @@ export const GlobalConfigSchema = z
         compact_threshold: CompactThresholdSchema.optional(),
         default_mode: ChatModeSchema.optional(),
         default_mode_hint_shown: z.boolean().optional(),
+        export_hint: z.boolean().optional(),
         // The version of the text of `auto`'s risks the operator accepted (ADR-0174 §3). Operator-only like every `[preferences]` key; written
         // only by the closed acceptance setter, never by a flag, an environment variable, a repository file, a tool or a model.
         auto_risks_accepted: z.number().int().min(1).optional(),

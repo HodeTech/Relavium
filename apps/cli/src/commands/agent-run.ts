@@ -9,7 +9,9 @@ import { randomUUID } from 'node:crypto';
 import { readAllStdin } from '../process/read-stdin.js';
 export { readAllStdin } from '../process/read-stdin.js';
 
-import type { SessionStreamHandleEvent } from '@relavium/core';
+import { admitInvocationInputs, type SessionStreamHandleEvent } from '@relavium/core';
+import { admitSessionData, SESSION_CONTEXT_LIMITS } from '@relavium/shared';
+import { resolveChatAgentSource } from '../chat/agent-source.js';
 
 import { nonInteractiveApprovalPrompt } from '../chat/chat-mode.js';
 import { applyChatMode, makeChatModeEnv } from '../chat/chat-mode-host.js';
@@ -53,13 +55,13 @@ import type { UsageInvocation } from '@relavium/shared';
  * realized cost and effects (ADR-0104). Exit: the turn's outcome — `0` on
  * success, `1` on a classified turn error; an invocation fault (no prompt / unknown agent / bad cassette /
  * `--input`) is `2`. Unexpected infrastructure failure is `9`, with cleanup owned by the original invocation.
- * `--input` is **reserved** — rejected until session `{{ctx.*}}` prompt interpolation lands (deferred-tasks.md).
+ * Repeatable `--input` supplies bounded plaintext to the current user-role request (ADR-0060).
  */
 
 export interface AgentRunCommandArgs {
   /** `<agent>` (required) — a `.agent.yaml` path or a `.relavium/` agent id. */
   readonly agent: string;
-  /** `--input k=v` (repeatable) — RESERVED; currently rejected (session prompt interpolation is a pending engine change). */
+  /** `--input k=v` (repeatable) — transient plaintext for the current user message. */
   readonly input: readonly string[];
   /** `--fixture <path>` — replay a recorded LLM cassette (deterministic, offline). */
   readonly fixture?: string;
@@ -142,8 +144,20 @@ async function agentRunOwned(
 
     const fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
 
-    // Validate the invocation + read the one-shot prompt from stdin (the two pre-run faults live in the helper).
-    const message = await resolveOneShotInput(args, deps, lifetime);
+    // Named data must be admitted against the actual agent, before stdin, credentials or MCP.
+    const invocationInputs = parseNamedInputs(args.input);
+    const namedAgent =
+      args.input.length === 0
+        ? undefined
+        : resolveChatAgentSource(args.agent, {
+            cwd: deps.global.cwd,
+            homeDir,
+            projectConfigDir,
+            defaultModel: config.chat.defaultModel,
+          });
+    if (namedAgent !== undefined) admitInvocationInputs(namedAgent.agent, invocationInputs);
+    // Validate the invocation + read the one-shot prompt from stdin.
+    const message = await resolveOneShotInput(deps, lifetime);
     lifetime.work.assertAdmitting();
 
     // A `--fixture` replays a cassette (offline, no keychain) and takes precedence over any injected/real seam;
@@ -168,6 +182,7 @@ async function agentRunOwned(
     const built = await hostOwner.build((workOwner) =>
       (deps.buildSession ?? buildChatSession)({
         requestContext: 'none',
+        ...(namedAgent === undefined ? {} : { agent: namedAgent.agent, invocationInputs }),
         instructions: noInstructions,
         workOwner,
         operatorHomeDir: homeDir,
@@ -183,7 +198,7 @@ async function agentRunOwned(
         // **Consent before any stdio MCP spawn** (ADR-0084 §1). A one-shot `agent run` opens an agent artifact
         // — often an imported one — which is exactly the case the gate exists for; `--fixture` replays offline
         // and declares no servers, so the gate never fires there.
-        mcpArtifact: args.agent,
+        mcpArtifact: namedAgent?.artifact ?? args.agent,
         consentGate:
           deps.consentGate ??
           createConsentGate({
@@ -407,21 +422,23 @@ async function agentRunOwned(
 }
 
 /** Validate the one-shot invocation and read the prompt from stdin — the two pre-run faults (exit-2 CliError). */
+function parseNamedInputs(args: readonly string[]): Readonly<Record<string, string>> {
+  if (args.length > SESSION_CONTEXT_LIMITS.entries)
+    throw new CliError('invalid_invocation', '--input allows at most 64 entries.');
+  const entries = args.map((argument): [string, string] => {
+    const equals = argument.indexOf('=');
+    if (equals < 1) throw new CliError('invalid_invocation', '--input expects name=value.');
+    return [argument.slice(0, equals), argument.slice(equals + 1)];
+  });
+  const admitted = admitSessionData(entries);
+  if (!admitted.ok) throw new CliError('invalid_invocation', `--input: ${admitted.reason}.`);
+  return admitted.data;
+}
+
 async function resolveOneShotInput(
-  args: AgentRunCommandArgs,
   deps: AgentRunCommandDeps,
   lifetime: SessionSurfaceLifetime,
 ): Promise<string> {
-  // `--input k=v` is REJECTED for now: a session does not yet interpolate `{{ctx.*}}` into the agent prompt
-  // (the engine passes `system_prompt` verbatim; wiring `resolveTemplate` into the session turn core is a
-  // deferred, security-relevant change — it would also throw on existing prompts' unresolved placeholders).
-  // Exposing an inert flag is misleading, so fail loud until the interpolation wiring lands. *(deferred-tasks.md)*
-  if (args.input.length > 0) {
-    throw new CliError(
-      'invalid_invocation',
-      '`--input` is not supported yet — a session does not interpolate {{ctx.*}} into the agent prompt (a tracked engine follow-up). Omit it for now.',
-    );
-  }
   // The one-shot prompt is the piped stdin; an empty stdin is a clean invocation fault (nothing to run).
   if (deps.io.stdinIsTty) {
     deps.io.writeErr(`${STDIN_PROMPT_NOTE}\n`);

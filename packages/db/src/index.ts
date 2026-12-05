@@ -57,6 +57,7 @@ export type {
 
 export {
   createClient,
+  openReadOnlyClient,
   runMigrations,
   DbOpenError,
   type Db,
@@ -66,6 +67,13 @@ export {
   type RunMigrationsOptions,
 } from './client.js';
 export { isOwnedStorageFailure } from './storage-failure-facts.js';
+
+export {
+  RunAdmissionContractError,
+  type RunCatalogAdmission,
+  type RunPrivateAuthorityBinding,
+  type RunAuthorityPathIdentity,
+} from './run-admission.js';
 
 // Session persistence (1.X) — the directly-stored, append-only transcript layer over the
 // agent_sessions + session_messages tables. The domain ↔ row mappers double as the validation

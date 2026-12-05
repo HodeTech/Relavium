@@ -617,3 +617,23 @@ tools: [read_file]
     expect(parseAgent(yaml)).toEqual(agent);
   });
 });
+
+it('exports the materialized authored session prompt without invocation context or a second expansion', () => {
+  const agentSnapshot = AgentSchema.parse({
+    ...AGENT,
+    system_prompt: 'Focus on {{ctx.focus}}.',
+    session_context: { focus: '{{ctx.another}}' },
+  });
+  const record = session({
+    agentSnapshot,
+    context: { ...CTX, variables: { legacy: 'historical-marker' } },
+  });
+  const exported = sessionToWorkflow(record, []);
+  const yaml = serializeWorkflow(exported);
+  expect(parseWorkflow(yaml).workflow.agents).toEqual([
+    { ...AGENT, system_prompt: 'Focus on {{ctx.another}}.' },
+  ]);
+  expect(yaml).not.toContain('session_context');
+  expect(yaml).not.toContain('historical-marker');
+  expect(record.agentSnapshot?.session_context).toEqual({ focus: '{{ctx.another}}' });
+});

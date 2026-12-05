@@ -45,12 +45,13 @@ with CI once per commit and a coverage run narrowed to `packages/`; a separate s
 MVP-4 is complete and on `main` through PR #101 (`0a599a36`, merged 2026-11-21; ADR-0115, ADR-0118 and ADR-0136 accepted 2026-11-19, ADR-0137 2026-11-20, ADR-0138 2026-11-21); MVP-8 (the Home as hub) is complete and on `main` through [PR #102](https://github.com/HodeTech/Relavium/pull/102) (`c17e9763`, merged 2026-11-24; its independent review is answered in the phase record, and its [merge checkpoint](docs/roadmap/phases/phase-2.6-conversational-authoring.md#pr-102-merge-checkpoint-2026-11-24) lists what is still owed). MVP-11 (one surface language for the CLI: popups for reports and settings, sheets, an ordered palette, a speaker marker, the Home and the first run) followed MVP-8 and came before MVP-5 (its four ADRs, 0145 to 0148, are Accepted); the plan is [docs/roadmap/phases/mvp-11.md](docs/roadmap/phases/mvp-11.md). CLAUDE.md carries the full summary.
 MVP-11 (one surface language for the CLI) is complete and on `main` through [PR #103](https://github.com/HodeTech/Relavium/pull/103) (`79479a62`, merged 2026-11-28; its [merge checkpoint](docs/roadmap/phases/phase-2.6-conversational-authoring.md#pr-103-merge-checkpoint-2026-11-28) records the evidence and what is still owed): units 1 to 10 were built (unit 8: the sheets with a wait clock, the inspection popup, the Home's management popups and the Runs screen, the one-list `/mode`; unit 9: the transcript grid, a margin the host owns and a content column; unit 10: the close-out evidence and the pull request); see [docs/roadmap/current.md](docs/roadmap/current.md) and [docs/roadmap/phases/mvp-11/implementation-log.md](docs/roadmap/phases/mvp-11/implementation-log.md). The Home is the interactive product (ADR-0122).
 
-MVP-5 is in progress on `development`. Units 1–7 and 10 passed local acceptance.
-[Unit 9](docs/roadmap/phases/mvp-5/unit-9-reviewer.md) completed implementation and
-independent review. Unit 8 implementation closed under
-[ADR-0168](docs/decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md).
-Platform qualification governs automatic confinement activation. See the
+MVP-5 is complete on `main` through [PR #104](https://github.com/HodeTech/Relavium/pull/104)
+(`670c2386`); platform qualification governs automatic confinement activation. See the
 [MVP-5 implementation record](docs/roadmap/phases/mvp-5/implementation-log.md).
+MVP-6 (conversational authoring, ADR-0058 and ADR-0060) has completed all three implementation
+steps and independent review rounds on `development`. Hosted acceptance and maintainer review
+remain in [PR #105](https://github.com/HodeTech/Relavium/pull/105); the [MVP-6 implementation record](docs/roadmap/phases/mvp-6/implementation-log.md)
+owns the evidence.
 
 The interim release guard blocks npm publication until the pre-1.0 release ADR (D59) is Accepted. The acceptance bar is tiered (D64), with security-touching increments keeping a full review round and
 a separate security sitting. CLAUDE.md carries the full summary.

@@ -58,6 +58,7 @@ export function activeGroupOf(row: ActiveRow): ActiveGroup {
   if (row.stalled) return 'stalled';
   switch (row.class) {
     case 'other-paused-here':
+    case 'other-paused-admission':
     case 'other-paused-media':
     case 'paused-gate-unknown':
     case 'other-paused-elsewhere':
@@ -100,7 +101,8 @@ export interface ActiveTabState {
 export type ActiveStep =
   | { readonly kind: 'state'; readonly state: ActiveTabState }
   | { readonly kind: 'open-view'; readonly runId: string; readonly state: ActiveTabState }
-  | { readonly kind: 'open-gate'; readonly runId: string; readonly state: ActiveTabState };
+  | { readonly kind: 'open-gate'; readonly runId: string; readonly state: ActiveTabState }
+  | { readonly kind: 'open-admission'; readonly runId: string; readonly state: ActiveTabState };
 
 /** The keys the Active tab's legend names that are its own. The test presses every one of them. */
 export const ACTIVE_KEYS = {
@@ -235,6 +237,8 @@ function explain(row: ActiveRow): string {
       return row.stalled
         ? `No live owner: ${STALLED_REASON}. Read-only.`
         : 'Running in another process: read-only. There is no cross-process cancel.';
+    case 'other-paused-admission':
+      return `Model admission needs review. ${keyToken('Enter')} reviews closure of retained work.`;
     case 'other-paused-media':
       return row.actionable
         ? `Waiting for a media job. ${keyToken('Enter')} asks whether to continue it here.`
@@ -270,6 +274,8 @@ function enterRow(cleared: ActiveTabState, row: ActiveRow): ActiveStep {
   if (row.enter === 'reopen-view') return { kind: 'open-view', runId: row.runId, state: cleared };
   // A media park that can be continued is opened by the same request as a gate park: the host re-reads the run when it opens, and it
   // is the host that tells a gate card from the question a media park gets (it asks, and nothing is continued without a Yes).
+  if (row.enter === 'review-admission')
+    return { kind: 'open-admission', runId: row.runId, state: cleared };
   if (row.enter === 'open-gate-card' || row.enter === 'continue-media')
     return { kind: 'open-gate', runId: row.runId, state: cleared };
   return { kind: 'state', state: { ...cleared, message: readOnlyMessage(row) } };

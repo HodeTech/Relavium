@@ -1,7 +1,7 @@
 # Agent YAML Specification
 
 - **Status**: Stable
-- **File extension**: `.agent.yaml` (stored under a project's `.relavium/` directory, or inline in a workflow's `agents:` list)
+- **File extension**: `.agent.yaml` or `.agent.yml` (stored under a project's `.relavium/` directory, or inline in a workflow's `agents:` list)
 - **Validated by**: the `AgentSchema` Zod definition in `@relavium/shared`
 - **Related**: [workflow-yaml-spec.md](workflow-yaml-spec.md), [config-spec.md](config-spec.md), [../shared-core/built-in-tools.md](../shared-core/built-in-tools.md), [../shared-core/mcp-integration.md](../shared-core/mcp-integration.md), [../shared-core/llm-provider-seam.md](../shared-core/llm-provider-seam.md) (the `model`/`provider`/`fallback_chain` runtime contract), [../../architecture/multi-llm-providers.md](../../architecture/multi-llm-providers.md)
 
@@ -21,7 +21,9 @@ description: string         # what this agent does (used in UI and tool descript
 model: string               # required, e.g. 'claude-sonnet-4-6', 'gpt-4o', 'gemini-2.5-pro'
 provider: string            # required, e.g. 'anthropic' | 'openai' | 'gemini' | 'deepseek'
 
-system_prompt: string       # required; supports {{variable}} interpolation
+system_prompt: string       # required, literal authored text
+session_context:             # optional authored literal mapping (ADR-0060)
+  key: string                # authored plaintext literal
 temperature: number         # optional, default per-provider
 max_tokens: number          # optional output cap
 reasoning_effort: string    # optional: off | low | medium | high | max (ADR-0066); sent only to a reasoning-capable model
@@ -59,7 +61,8 @@ fallback_chain:             # ordered alternates tried after the primary is exha
 | `description` | recommended | Surfaced in pickers and, when the agent is exposed via MCP, in the tool description. |
 | `model` | yes | Provider model id. For the supported model matrix see [../../architecture/multi-llm-providers.md](../../architecture/multi-llm-providers.md). |
 | `provider` | yes | `anthropic`, `openai`, `gemini`, `deepseek`. The `gemini` adapter backs Google Gemini models — see [../shared-core/llm-provider-seam.md](../shared-core/llm-provider-seam.md). |
-| `system_prompt` | yes | Multiline YAML scalar; `{{ctx.*}}` / `{{inputs.*}}` interpolation supported. |
+| `system_prompt` | yes | Literal multiline YAML scalar. Session interpolation is opt-in through the [session context literals](#session-context-literals). Workflow node user prompts have their own [template fields](workflow-yaml-spec.md#context-and-interpolation). |
+| `session_context` | no | Optional authored literal mapping for session interpolation under [ADR-0060](../../decisions/0060-session-ctx-prompt-interpolation.md). |
 | `temperature` | no | Sampling temperature. |
 | `max_tokens` | no | Output token cap. |
 | `reasoning_effort` | no | Normalized reasoning-effort tier — `off` / `low` / `medium` / `high` / `max` ([ADR-0066](../../decisions/0066-normalized-reasoning-effort-control.md)). Each adapter maps it to its provider's native tier; sent only to a reasoning-capable model (else withheld). A chat surface can override it per-session via `/effort` / the `/models` picker without a reseat. |
@@ -83,6 +86,41 @@ An unavailable, retired or unrecognized id remains readable in history
 and produces a typed execution refusal with repair information. Shared
 [identity rules](../shared-core/provider-and-model-resolution.md#identity-and-lookup)
 also govern CLI selectors and route ambiguity.
+
+## Session context literals
+
+> Session interpolation is opt-in under ADR-0060.
+
+The presence of `session_context` opts the agent into direct session-system lookups.
+This mapping contains at most 64 distinct names matching `[A-Za-z_][A-Za-z0-9_-]{0,63}`.
+Each value is a string literal of at most 4,096 UTF-16 code units.
+The sum of key and value lengths is at most 16,384 code units.
+No settings, environment or invocation arguments supply these literals.
+Empty mappings are valid. Duplicate keys, non-string values and invalid names are
+authored errors. The template uses the existing engine grammar for complete references.
+Each reference must be a direct `ctx.<name>` lookup of a declared name, without a
+filter or further path access. Unmatched opening braces follow the existing
+template grammar's literal treatment. A literal value is substituted once and
+its contents are never reinterpreted as a second template. The expanded prompt
+must be nonempty and fit the existing prompt admission and context ceilings.
+
+For example, a standalone summarizer can declare:
+
+```yaml
+id: summarizer
+model: claude-sonnet-4-6
+provider: anthropic
+session_context:
+  focus_area: accessibility
+system_prompt: |
+  Summarize the input in three bullet points.
+  Focus on: {{ctx.focus_area}}
+```
+
+An agent without this mapping keeps its system prompt literally. A workflow
+node keeps the literal system-prompt behavior described in the
+[workflow contract](workflow-yaml-spec.md#context-and-interpolation).
+Invocation data is described in the [session contract](agent-session-spec.md#session-context).
 
 ## Turn limits
 
@@ -115,7 +153,7 @@ does not delete or rewrite either. [ADR-0095](../../decisions/0095-what-an-agent
 | Policy | Model-facing conversation | Automatic compaction permission | Manual history operations |
 |---|---|---|---|
 | omitted | The complete working transcript, with any standing summary as untrusted user-role data | `[chat].auto_compact` (absent means enabled) | `/compact` and `/trim` allowed |
-| `none` | Only the current user message, alongside the authored system prompt | Never | `/compact` and `/trim` refused with a policy reason |
+| `none` | Only the current user message, alongside the authored system prompt. Explicit named input will accompany this message under [ADR-0060](agent-session-spec.md#named-invocation-data-mvp-6-step-3). | Never | `/compact` and `/trim` refused with a policy reason |
 | `window` | Current user message plus the last `window_size` turns (a retained interrupted turn takes one slot, ADR-0119) | Never | `/compact` refused; `/trim` allowed |
 | `summary` | The complete working transcript, with any standing summary as untrusted user-role data | Permitted even when `[chat].auto_compact = false` | `/compact` and `/trim` allowed |
 
@@ -177,12 +215,12 @@ Declaring a server implicitly grants that agent its (allowlist-narrowed) discove
 # .relavium/agents/summarizer.agent.yaml
 id: summarizer
 name: Summarizer Agent
-description: Produces a concise 3-bullet summary focused on a context-supplied area.
+description: Produces a concise 3-bullet summary.
 model: claude-sonnet-4-6
 provider: anthropic
 system_prompt: |
   You are a concise summarizer. Summarize the input in 3 bullet points.
-  Focus on: {{ctx.focus_area}}
+  Focus on the key points.
 temperature: 0.3
 max_tokens: 512
 tools: []

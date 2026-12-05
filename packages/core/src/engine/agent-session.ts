@@ -61,6 +61,7 @@ import {
 import { WorkflowGraphError, type GraphIssue } from '../errors.js';
 import { collectAgentCeilingIssues, collectTurnLimitIssues } from '../limits.js';
 import { markUntrusted, unwrapUntrusted, type Untrusted } from '../tools/untrusted.js';
+import { admitInvocationInputs, invocationFrame } from './session-context.js';
 import { authoredSystemPrompt, type AuthoredSystemPrompt } from './authored-system-prompt.js';
 import { buildTurnMessages, type RequestMessageDecoration } from './turn-messages.js';
 import {
@@ -198,7 +199,7 @@ export interface MemoryPolicyRefusal {
  * The prompt is named by identity, never passed as text (ADR-0081); `user` is the only dynamic input and rides a user message.
  */
 export interface AuxiliaryRequestInput {
-  readonly prompt: 'reviewer';
+  readonly prompt: 'reviewer' | 'authoring';
   /** The user message: framed data, never instruction. */
   readonly user: string;
   /** A model of the session's own provider. */
@@ -557,8 +558,9 @@ export interface AgentSessionParams {
   readonly agentRef: string;
   /** The resolved agent config the session binds for its whole lifetime (no mid-session switching). */
   readonly agent: Agent;
-  /** The workspace situation the session runs against (fs-scope tier, working dir, ctx variables). */
+  /** The workspace situation the session runs against; legacy variables are transient on fresh sessions. */
   readonly context: SessionContext;
+  readonly invocationInputs?: Readonly<Record<string, string>>;
   readonly deps: SessionDeps;
 }
 
@@ -692,6 +694,9 @@ export class AgentSession {
 
   readonly #agentRef: string;
   readonly #agent: Agent;
+  readonly #authoredSystem: AuthoredSystemPrompt;
+  #nextInvocationData: Untrusted<string> | undefined;
+  #invocationData: Untrusted<string> | undefined;
   readonly #memory: Readonly<Memory> | undefined;
   readonly #automaticCompactionAllowed: boolean;
   readonly #context: SessionContext;
@@ -825,12 +830,21 @@ export class AgentSession {
     this.sessionId = params.sessionId;
     this.#agentRef = params.agentRef;
     this.#agent = params.agent;
+    this.#authoredSystem = authoredSystemPrompt({ kind: 'session-agent', agent: params.agent });
+    const { variables, ...context } = params.context;
+    this.#nextInvocationData = invocationFrame(
+      admitInvocationInputs(
+        params.agent,
+        params.invocationInputs,
+        opts?.admit === false ? undefined : variables,
+      ),
+    );
     this.#memory =
       params.agent.memory === undefined ? undefined : Object.freeze({ ...params.agent.memory });
     this.#automaticCompactionAllowed =
       this.#memory?.type === 'summary' ||
       (this.#memory === undefined && params.deps.autoCompact !== false);
-    this.#context = params.context;
+    this.#context = context;
     this.#deps = params.deps;
     this.#maxTokensEstimate = params.deps.maxTokensEstimate;
     // The host-supplied turn limits are ADMITTED, never clamped (ADR-0136 §1): outside its published bound a value is a
@@ -1047,6 +1061,8 @@ export class AgentSession {
    */
   async sendMessage(text: string): Promise<void> {
     this.#assertSendable();
+    const invocationData = this.#nextInvocationData;
+    this.#nextInvocationData = undefined;
 
     // Clear any stale EA7 abort marker BEFORE arming the turn, so an `abort()` a prior turn's synchronous
     // turn_started-emit sink set (which then took a pre-`try` early return, bypassing the `finally` reset)
@@ -1077,6 +1093,7 @@ export class AgentSession {
     // blocked turn completes loudly with turn_limit and never calls a provider.
     if (this.#completeIfTurnCapReached()) return;
 
+    this.#invocationData = invocationData;
     this.#pendingUser = { role: 'user', content: [{ type: 'text', text }] };
     this.#messages.push(this.#pendingUser);
     // Snapshot the reseat-less mode policy for the whole turn (ADR-0057): a mid-turn setTurnPolicy applies
@@ -1223,6 +1240,7 @@ export class AgentSession {
     } finally {
       this.#failedTurnAccounting = undefined;
       this.#pendingUser = undefined;
+      this.#invocationData = undefined;
       this.#requestContext = undefined;
       this.#requestSuffix = [];
       this.#cacheMarks = undefined;
@@ -1453,6 +1471,7 @@ export class AgentSession {
   cancel(): void {
     if (this.#status === 'cancelled') return;
     this.#status = 'cancelled';
+    this.#nextInvocationData = undefined;
     this.#abort?.abort();
     this.#abort = undefined;
     this.#deps.emit({ type: 'session:cancelled' });
@@ -1653,7 +1672,7 @@ export class AgentSession {
   }
 
   /**
-   * The per-turn system prompt: the agent's authored `system_prompt`, and nothing else.
+   * The frozen session system prompt: authored text and its admitted literal substitutions only.
    *
    * It used to concatenate the compaction summary here, XML-wrapped
    * ([ADR-0062](../../../../docs/decisions/0062-context-compaction-and-cli-history-commands.md) §1). That is
@@ -1663,7 +1682,7 @@ export class AgentSession {
    * dynamic string from reaching this field again.
    */
   #systemPrompt(): AuthoredSystemPrompt {
-    return authoredSystemPrompt({ kind: 'agent', agent: this.#agent });
+    return this.#authoredSystem;
   }
 
   #captureRequestContext(
@@ -1749,9 +1768,15 @@ export class AgentSession {
         .slice(0, (marks.regionIndex ?? -1) + 1)
         .reduce((sum, count) => sum + count, 0) ?? 0;
     const regionIndex = fixedTokens + regionTokens >= 2_048 ? marks.regionIndex : undefined;
+    const invocationTokens =
+      this.#invocationData === undefined
+        ? 0
+        : estimateTextTokens(
+            JSON.stringify({ type: 'text', text: unwrapUntrusted(this.#invocationData) }),
+          );
     const suffixTokens = this.#requestSuffix.reduce(
       (sum, text) => sum + estimateTextTokens(JSON.stringify({ type: 'text', text })),
-      0,
+      invocationTokens,
     );
     const pending = prepared.inputTokensEstimate - suffixTokens >= 2_048;
     if (regionIndex === marks.regionIndex && pending === marks.pending) return prepared;
@@ -1787,6 +1812,9 @@ export class AgentSession {
 
   #decorateMessages(context: RequestContextCapture | undefined): RequestMessageDecoration {
     return {
+      ...(this.#pendingUser === undefined || this.#invocationData === undefined
+        ? {}
+        : { invocationData: this.#invocationData }),
       ...(context === undefined
         ? {}
         : {
@@ -1856,7 +1884,7 @@ export class AgentSession {
   }
 
   /**
-   * Make one auxiliary request ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
+   * Make one isolated auxiliary request for the reviewer or authoring ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
    * section 10). Unlike {@link compact} it is callable WHILE a tool dispatch awaits its hook: it does not assert an idle session and does not arm
    * the turn controller (the caller's signal is the only abort), and it never starts beside another auxiliary request of this session.
    *
@@ -2513,7 +2541,9 @@ export class AgentSession {
     const params: AgentTurnParams = {
       ...initial,
       ...(tools === undefined ? {} : { tools }),
-      ...(this.#requestContext?.privateContext === true ? { privateContext: true } : {}),
+      ...(this.#requestContext?.privateContext === true || this.#invocationData !== undefined
+        ? { privateContext: true }
+        : {}),
       onRequestInvoked: ({ totalTokens, cacheEnabled }) => {
         // An adapter may settle after the turn ends. Its receipt belongs to its originating turn.
         if (this.#abort?.signal !== signal) return;

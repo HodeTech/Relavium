@@ -1,3 +1,10 @@
+import {
+  createAuthoringPort,
+  prepareForegroundDraft,
+  runAuthoringFlow,
+} from '../authoring/flow.js';
+import { directAuthoringRequest, reviewCurrentDraftRequest } from '../authoring/direct-request.js';
+import type { SavedDraft } from '../authoring/draft.js';
 import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { homedir } from 'node:os';
 import type { NotesExportAttention } from '../notes/notices.js';
@@ -258,7 +265,7 @@ import {
   formatToolCall,
   projectDenialExplanation,
 } from '../render/tui/chat-projection.js';
-import { sanitizeInline, stripTerminalControls } from '../render/sanitize.js';
+import { redactSourceExcerpt, sanitizeInline, stripTerminalControls } from '../render/sanitize.js';
 import { agentNotice } from '../chat/agent-notice.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import { withGlyphForm } from '../render/tui/glyphs.js';
@@ -747,6 +754,7 @@ interface ChatReplDeps {
    * could not be read. Wired with {@link saveStartupDefault}, by the same hosts.
    */
   readonly notesFlow?: import('../popups/notes-port.js').NotesPort['flow'];
+  readonly launchAuthored?: ((draft: SavedDraft) => Promise<string>) | undefined;
   readonly onInterruptedNotesExport?: ((message: NotesExportAttention) => void) | undefined;
   readonly readStartupDefault?: () => ChatMode | undefined;
   readonly afterTerminalRelease?: () => Promise<void>;
@@ -1326,6 +1334,7 @@ async function chatCommandBody(
 
       return {
         wiring: {
+          authoringServices: { providers, mcpSecretResolver },
           startingModes,
           built,
           opened,
@@ -1867,6 +1876,7 @@ async function chatResumeCommandBody(
     // re-emitting `session:started` would double a lifecycle event. Disclose only once the driver is active.
     return {
       wiring: {
+        authoringServices: { providers, mcpSecretResolver },
         startingModes,
         built,
         opened,
@@ -1958,6 +1968,10 @@ function missingKeyGuard(
 
 /** What the shared REPL loop needs: a built (fresh or resumed) session, its store/persister, and how to open it. */
 interface ReplWiring {
+  readonly authoringServices?: {
+    readonly providers: ProviderResolver;
+    readonly mcpSecretResolver: McpSecretResolver;
+  };
   readonly startingModes?: StartingModeRuntime;
   /**
    * The live acceptance of `auto`'s risks for a line handler built over a session with no starting-mode authority (a unit test of the handler
@@ -2520,6 +2534,7 @@ export function createChatLineHandler(
     | 'startingModes'
     | 'modelCatalog'
     | 'autoAcceptance'
+    | 'authoringServices'
   >,
   deps: ChatReplDeps,
 ): ChatLineHandler {
@@ -2560,6 +2575,7 @@ export function createChatLineHandler(
     store.setContextWindow?.(built.contextWindowTokens);
   let stop = false;
   let cancelled = false;
+  let foregroundDraftAbort: AbortController | undefined;
   // Set by `/clear` (ADR-0062 §7): the loop stopped to SWAP the session, not to end the REPL — `stopReason` reports
   // it so the surface (the standalone re-drive loop, or the Home) rebuilds a fresh session instead of exiting.
   let clearRequested = false;
@@ -2570,6 +2586,7 @@ export function createChatLineHandler(
   const cancelOnce = (): void => {
     if (!cancelled) {
       cancelled = true;
+      foregroundDraftAbort?.abort();
       if (built.hostOwner === undefined) built.session.cancel();
       else built.hostOwner.cancel(); // Publish the real cooperative terminal before stopping output admission.
     }
@@ -2587,6 +2604,15 @@ export function createChatLineHandler(
   // full-capability host is never live without the approval regime (unconfigured/headless `ask` denies governed).
   // The host's own notification channel (ADR-0148 §2), bound by the host through `setAnnouncer`; nothing is announced until it is, and
   // nothing after this invocation stopped publishing output.
+  let exportHintShown = built.session.completedTurnCount > 0;
+  const exportHintEnabled = (): boolean => {
+    try {
+      return readLiveConfig().globalConfig?.preferences?.export_hint !== false;
+    } catch {
+      // A preference read must not turn a successful exchange into a failure.
+      return false;
+    }
+  };
   let announcer: Announce | undefined;
   const announce: Announce = (text, topic) => {
     if (noticesStopped()) return;
@@ -3191,6 +3217,10 @@ export function createChatLineHandler(
       emitOutput(rejection);
       return;
     }
+    if (command.name === 'create' || command.name === 'author') {
+      emitOutput('Authoring requires an idle interactive chat. Open /create or /author there.');
+      return;
+    }
     await command.run(replCtx, tokens); // may be async (/cost, /doctor); never fire-and-forget
   };
 
@@ -3309,6 +3339,28 @@ export function createChatLineHandler(
         built.undo?.preparePromptLabel(undefined);
       }
       if (!cancelled()) await offerDeferredInstructions(admit?.signal);
+      if (
+        interactive &&
+        !exportHintShown &&
+        !cancelled() &&
+        sent() &&
+        store.getSnapshot().queue.items.length === 0
+      ) {
+        const latest = store
+          .getSnapshot()
+          .state.transcript.findLast((entry) => entry.role === 'assistant');
+        if (
+          latest?.role === 'assistant' &&
+          latest.text.length > 0 &&
+          latest.summary?.stopReason === 'stop' &&
+          exportHintEnabled()
+        ) {
+          exportHintShown = true;
+          announce(
+            'Tip: /export turns this conversation into a workflow scaffold. Change tips in /settings.',
+          );
+        }
+      }
       if (skillName !== undefined) {
         if (built.session.lastRequestComposition() !== priorRequest)
           emitOutput(`skill ${skillName} started · /skills`);
@@ -3368,8 +3420,89 @@ export function createChatLineHandler(
       emitOutput(KEY_SHAPED_COMMAND_NOTICE);
       return;
     }
-    if (isSlashCommandLine(line)) await handleSlashCommand(line);
-    else await sendUserTurn(line, display, source, undefined, admit);
+    if (isSlashCommandLine(line)) {
+      await handleSlashCommand(line);
+      return;
+    }
+    // A literal, individually submitted request can prepare an in-memory
+    // draft. No hidden context, attached data, queued batch or model output
+    // can request preparation, publication or execution.
+    const literal =
+      !stop &&
+      admit === undefined &&
+      (display === undefined || display.trim() === line) &&
+      (source === undefined ||
+        (source.text.trim() === line &&
+          (source.fileMarkers?.length ?? 0) === 0 &&
+          (source.fileTouches?.length ?? 0) === 0));
+    if (
+      literal &&
+      authoring !== undefined &&
+      authoring.current() !== undefined &&
+      reviewCurrentDraftRequest(line)
+    ) {
+      await runAuthoringFlow(authoring, 'chat', true, 'resume');
+      return;
+    }
+    const direct =
+      literal && authoring !== undefined ? directAuthoringRequest(source?.text ?? raw) : undefined;
+    if (direct !== undefined && authoring !== undefined) {
+      // A foreground draft is an auxiliary request, not an ordinary persisted
+      // turn. Still show the person's submitted prompt in the live transcript.
+      if (interactive && !noticesStopped())
+        store.appendUser(redactSourceExcerpt(direct.description));
+      const refusal = wiring.sendGuard?.();
+      if (refusal !== undefined) {
+        emitOutput(refusal);
+        return;
+      }
+      if (foregroundDraftAbort !== undefined) {
+        emitOutput('A draft is already being prepared.');
+        return;
+      }
+      const controller = new AbortController();
+      foregroundDraftAbort = controller;
+      const signal =
+        workOwner === undefined
+          ? controller.signal
+          : AbortSignal.any([controller.signal, workOwner.signal]);
+      try {
+        const result = await prepareForegroundDraft(authoring, direct, signal, () =>
+          emitOutput(`Preparing ${direct.kind} draft… · Esc stop`),
+        );
+        if (result.kind === 'existing') {
+          emitOutput(
+            'A draft is already open. Say “review draft”, or “replace draft: ” followed by the new creation request.',
+          );
+        } else if (result.kind === 'cancelled') {
+          emitOutput('Draft preparation stopped. The previous draft was kept.');
+        } else {
+          const draft = result.draft;
+          emitOutput(
+            [
+              `${draft.kind === 'workflow' ? 'Workflow' : 'Agent'} draft ready · ${flowText(draft.slug)}`,
+              ...draft.routes.map((route) => `Model: ${flowText(route)}`),
+              'Tools: none · no file written · not executed',
+              draft.reviewOnly === true
+                ? 'Say “review draft” to inspect or keep it privately. Temporary execution is not available.'
+                : 'Say “review draft” to inspect, save to the project, and independently confirm a run.',
+            ].join('\n'),
+          );
+        }
+      } catch (cause) {
+        if (signal.aborted && cause === signal.reason)
+          emitOutput('Draft preparation stopped. The previous draft was kept.');
+        else if (cause instanceof CliError)
+          emitOutput(
+            `Could not prepare the draft. ${flowText(toUserFacing(cause).message)} · ↑ recall request`,
+          );
+        else throw cause;
+      } finally {
+        foregroundDraftAbort = undefined;
+      }
+      return;
+    }
+    await sendUserTurn(line, display, source, undefined, admit);
   };
 
   function useSkillRow(entry: SkillPopupRow): { readonly used: boolean; readonly text: string } {
@@ -3451,6 +3584,33 @@ export function createChatLineHandler(
     };
   }
 
+  const authoring =
+    interactive && deps.notesFlow !== undefined
+      ? createAuthoringPort(
+          {
+            cwd: built.context.workingDir,
+            home: built.operatorHomeDir ?? homedir(),
+            ownerSessionId: built.sessionId,
+            configPath: deps.global.configPath,
+            route: () => ({ provider: built.agent.provider, model: built.agent.model }),
+            providers: wiring.authoringServices?.providers,
+            generate: (input) => built.session.runAuxiliaryRequest(input),
+            canSave: () => store.getSnapshot().mode !== 'plan',
+            assertAdmitting: () => built.workOwner?.assertAdmitting(),
+            processes: nativeProcessesForInvocation(deps.invocation),
+            launch:
+              deps.launchAuthored === undefined
+                ? undefined
+                : async (saved) => {
+                    const message = (await deps.launchAuthored?.(saved)) ?? '';
+                    if (deps.surface !== 'home-chat' && message !== '') announce(message);
+                    return message;
+                  },
+          },
+          deps.notesFlow,
+        )
+      : undefined;
+
   return {
     resumeAfterFailedClear: () => {
       if (clearRequested && !cancelled && reseatRequested === undefined) {
@@ -3484,7 +3644,10 @@ export function createChatLineHandler(
     setAnnouncer: (next) => {
       announcer = next;
     },
-    onAbort: modeControl.onAbort,
+    onAbort: () => {
+      if (foregroundDraftAbort !== undefined) foregroundDraftAbort.abort();
+      else modeControl.onAbort();
+    },
     onModeChange: modeControl.onModeChange,
     beforeTurn: modeControl.beforeTurn,
     onSetEffort: modeControl.onSetEffort,
@@ -3495,6 +3658,7 @@ export function createChatLineHandler(
     // The report popups' members (ADR-0148 §10): interactive only, where there is a popup host to open them on.
     reports: interactive
       ? {
+          ...(authoring === undefined ? {} : { create: authoring, author: authoring }),
           agent: boundAgent,
           cost: {
             // One snapshot of the rows and the total they are printed under (a concurrent process's cost write cannot land between them), and
@@ -3889,6 +4053,7 @@ async function buildFreshChatWiring(
   });
   return {
     startingModes: deps.startingModes,
+    authoringServices: { providers: deps.providers, mcpSecretResolver: deps.mcpSecretResolver },
     built,
     opened: deps.opened,
     store,
@@ -4256,6 +4421,7 @@ async function buildReseatWiring(
   );
   return {
     startingModes: deps.startingModes,
+    authoringServices: { providers: deps.providers, mcpSecretResolver: deps.mcpSecretResolver },
     built: resumed,
     opened: deps.opened,
     store: seeded.store,
@@ -4523,6 +4689,33 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
             );
           },
           notesFlow: native.flow,
+          ...(wiring.authoringServices === undefined ||
+          (deps.invocation ?? built.workOwner?.invocation) === undefined ||
+          built.workOwner === undefined
+            ? {}
+            : {
+                launchAuthored: async (draft: SavedDraft) => {
+                  const { launchStandaloneDraft } =
+                    await import('../authoring/standalone-launch.js');
+                  const services = wiring.authoringServices;
+                  const owner = built.workOwner;
+                  const invocation = deps.invocation ?? owner?.invocation;
+                  if (services === undefined || owner === undefined || invocation === undefined)
+                    throw new CliError('invalid_invocation', 'Workflow launch is unavailable.');
+                  return launchStandaloneDraft(draft, {
+                    ...services,
+                    invocation,
+                    db: wiring.opened.db,
+                    io: deps.io,
+                    global: deps.global,
+                    home: built.operatorHomeDir ?? homedir(),
+                    flow: native.flow,
+                    assertAdmitting: assertModeAdmitting,
+                    cleanupUncertain: owner.cleanupUncertain,
+                    notice: (text) => store.notice(text),
+                  });
+                },
+              }),
           readStartupDefault: () => readStartupDefault(runtime, built.context.workingDir),
         }),
   };

@@ -22,6 +22,8 @@ export interface TailObservation {
   readonly mode?: (typeof MODES)[number];
   /** `false` when no person can answer an approval or a question in this run (see {@link SessionTurnPolicy.canAnswer}); absent ⇒ one can. */
   readonly canAnswer?: boolean;
+  /** The interactive host has an explicit user-opened authoring surface. */
+  readonly authoringAvailable?: true;
 }
 
 export type HostNotice =
@@ -172,6 +174,9 @@ export function renderTail(tail: TailObservation): string | undefined {
     zone +
     '.' +
     mode +
+    (tail.authoringAvailable === true && tail.canAnswer !== false
+      ? ' Ordinary review and analysis requests are tasks for this conversation; carry them out with the existing admitted capabilities and ask only when an essential detail is missing. For a reusable agent or workflow, the attended host can prepare a reviewed draft from a literal creation request; /author and review draft open its review. No model-facing agent or workflow launcher is available. Do not invent YAML, claim delegation or execution, treat a description as runtime input, or use file or command tools to simulate authoring.'
+      : '') +
     ']'
   );
 }

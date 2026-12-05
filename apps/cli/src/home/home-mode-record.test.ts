@@ -228,13 +228,18 @@ describe('Shift+Tab in the chat the Home hosts (ADR-0148 §6)', () => {
       f.command('first message');
       await f.ready();
       expect(f.mode()).toBe('ask');
+      expect(f.notified.filter((text) => text.startsWith('Tip: /export'))).toHaveLength(1);
+      const priorNotices = f.notified.length;
       expect(f.modeRecords()).toEqual([]); // the chat's start is not a change
       for (const expected of ['plan', 'accept-edits', 'auto'] as const) {
         await f.shiftTab();
         expect(f.mode()).toBe(expected);
       }
       expect(f.modeRecords()).toEqual(['ask→plan', 'plan→accept-edits', 'accept-edits→auto']);
-      expect(f.notified).toEqual([modeChangedNotice('accept-edits'), modeChangedNotice('auto')]);
+      expect(f.notified.slice(priorNotices)).toEqual([
+        modeChangedNotice('accept-edits'),
+        modeChangedNotice('auto'),
+      ]);
       // A narrowing whose row is lost still applies, and says nothing about the row.
       vi.spyOn(f.store, 'writeTurn').mockImplementationOnce(() => {
         throw new Error('disk I/O error');
@@ -255,7 +260,7 @@ describe('Shift+Tab in the chat the Home hosts (ADR-0148 §6)', () => {
         'accept-edits→auto',
         'ask→plan',
       ]);
-      expect(f.notified).toEqual([
+      expect(f.notified.slice(priorNotices)).toEqual([
         modeChangedNotice('accept-edits'),
         modeChangedNotice('auto'),
         MODE_NOT_RECORDED_NOTICE,

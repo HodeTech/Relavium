@@ -35,6 +35,7 @@ export function renderFinalSummary(state: RunViewState): string {
       case 'cancelled':
         return 'run cancelled';
       case 'paused': {
+        if (summary.dispatchBlocked === true) return 'run paused · model admission needs review';
         const gates =
           summary.pausedGateIds === undefined || summary.pausedGateIds.length === 0
             ? ''
@@ -120,6 +121,8 @@ function continuationLines(state: RunViewState, runId: string): string[] {
   if (state.summary?.outcome !== 'paused') {
     return [`  run id ${id} — replay with ${relaviumRunCommand('logs', runId)}`];
   }
+  if (state.summary.dispatchBlocked === true)
+    return [`  run id ${id} — work retained; check it with ${status} before continuing`];
   const parked = state.summary.pausedGateIds ?? [];
   const budgetGates = new Set(
     state.pendingBudgetNotices.filter((gate) => gate.runId === runId).map((gate) => gate.gateId),

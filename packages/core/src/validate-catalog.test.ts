@@ -1,4 +1,4 @@
-import type { CapabilityFlags } from '@relavium/llm';
+import { supportsRequest, type CapabilityFlags } from '@relavium/llm';
 import type { OutputModality } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
@@ -49,13 +49,13 @@ describe('per-model TOOL capability at load time (CR-51, ADR-0071 §12)', () => 
     extra = '',
   ): WorkflowDefinition {
     return parseWorkflow(
-      `schema_version: '1.0'\nworkflow:\n  id: wf\n  agents:\n    - { id: writer, model: ${model}, provider: openai, system_prompt: hi, tools: ${agentTools}${extra} }\n  nodes:\n    - { id: n, type: agent, agent_ref: writer }\n  edges: []`,
+      `schema_version: '1.0'\nworkflow:\n  id: wf\n  agents:\n    - { id: writer, model: ${model}, provider: ${model.startsWith('gemini-') ? 'gemini' : 'anthropic'}, system_prompt: hi, tools: ${agentTools}${extra} }\n  nodes:\n    - { id: n, type: agent, agent_ref: writer }\n  edges: []`,
     );
   }
   const noCatalog: WorkflowModelCatalog = () => undefined;
   // The shipped snapshot's `requestCapabilities: { toolCall: false }` model. (`gpt-3.5-turbo` until the 2026-11-25
   // snapshot sync removed it, together with the second such model, `gemini-omni-flash-preview`.) The fixture's
-  // agent `provider:` stays arbitrary — the check keys on the model id alone, as `claude-opus-4-8` already shows.
+  // agent provider now names the route whose model capability is being checked.
   const TOOL_INCAPABLE = 'gemini-3.5-live-translate-preview';
 
   it('REFUSES at load when the model rejects tools and the node grants them', () => {
@@ -107,7 +107,7 @@ describe('per-model TOOL capability at load time (CR-51, ADR-0071 §12)', () => 
     // The override is the other half of `node.model ?? agent.model`: a tool-capable agent model must not
     // excuse a tool-incapable node override, and vice versa.
     const overridden = parseWorkflow(
-      `schema_version: '1.0'\nworkflow:\n  id: wf\n  agents:\n    - { id: writer, model: claude-opus-4-8, provider: openai, system_prompt: hi, tools: ['read_file'] }\n  nodes:\n    - { id: n, type: agent, agent_ref: writer, model: ${TOOL_INCAPABLE} }\n  edges: []`,
+      `schema_version: '1.0'\nworkflow:\n  id: wf\n  agents:\n    - { id: writer, model: claude-opus-4-8, provider: gemini, system_prompt: hi, tools: ['read_file'] }\n  nodes:\n    - { id: n, type: agent, agent_ref: writer, model: ${TOOL_INCAPABLE} }\n  edges: []`,
     );
     expect(() => validateWorkflowWithCatalog(overridden, noCatalog)).toThrow(
       /does not accept tool definitions/,
@@ -137,6 +137,31 @@ describe('per-model TOOL capability at load time (CR-51, ADR-0071 §12)', () => 
     expect(() => validateWorkflowWithCatalog(allIncapable, noCatalog)).toThrow(
       /no model in this node's plan/,
     );
+  });
+
+  it('matches runtime tool admission for a known capability on another official provider', () => {
+    const foreign = toolGrantingWorkflow(TOOL_INCAPABLE);
+    const inline = foreign.workflow.agents?.[0];
+    if (inline === undefined || '$ref' in inline) throw new Error('Expected inline agent');
+    const definition = {
+      ...foreign,
+      workflow: { ...foreign.workflow, agents: [{ ...inline, provider: 'openai' as const }] },
+    };
+    expect(() => validateWorkflowWithCatalog(definition, noCatalog)).toThrow(
+      /does not accept tool definitions/,
+    );
+    const request = {
+      model: TOOL_INCAPABLE,
+      messages: [],
+      tools: [{ name: 'read_file', parameters: { type: 'object' as const } }],
+    };
+    expect(supportsRequest(caps([['text']]), request)).toBe(false);
+    expect(supportsRequest(caps([['text']]), request, { catalogAuthoritative: false })).toBe(true);
+    expect(() =>
+      validateWorkflowWithCatalog(definition, noCatalog, {
+        customRoute: (provider) => provider === 'openai',
+      }),
+    ).not.toThrow();
   });
 
   it('DEFERS for a model the catalog cannot describe', () => {
@@ -226,7 +251,7 @@ describe('validateWorkflowWithCatalog (1.AF/D15 — output_modalities load-check
       expect(error).toBeInstanceOf(WorkflowValidationError);
       if (error instanceof WorkflowValidationError) {
         expect(error.issues[0]?.field).toBe('node `gen`.output_modalities');
-        expect(error.issues[0]?.message).toContain('m1');
+        expect(error.issues[0]?.message).not.toContain('m1');
       }
     }
   });
@@ -344,5 +369,124 @@ describe('run-path tool pre-flight for unwired host arms (2.6.A, MVP-1)', () => 
         runPath.unwired,
       ),
     ).toEqual([]);
+  });
+});
+
+describe('effective route authoring checks', () => {
+  const generative: CapabilityFlags = {
+    ...caps([['image']]),
+    media: { ...caps([['image']]).media, surface: 'generative' },
+  };
+  const lookup: WorkflowModelCatalog = (model) =>
+    model === 'fixture-image' ? generative : caps([['text']]);
+  const workflow = (primary: string, fallback: string, fields = '', agentTools = '[]') =>
+    parseWorkflow(
+      `schema_version: '1.0'
+workflow:
+  id: routes
+  agents:
+    - id: writer
+      provider: openai
+      model: ${primary}
+      system_prompt: Summarize this.
+      tools: ${agentTools}
+      fallback_chain:
+        - { provider: openai, model: ${fallback}, max_attempts: 1 }
+  nodes:
+    - { id: main, type: agent, agent_ref: writer${fields} }
+  edges: []
+`,
+    );
+
+  it('does not allow a chat fallback to repair a generative primary', () => {
+    const definition = workflow('fixture-image', 'fixture-chat');
+    expect(() => validateWorkflowWithCatalog(definition, lookup)).toThrow(/none were authored/);
+    expect(() =>
+      validateWorkflowWithCatalog(definition, lookup, { legacyModalityAdmission: true }),
+    ).not.toThrow();
+  });
+
+  it('does not count a generative fallback as a chat route', () => {
+    const definition = workflow('fixture-chat', 'fixture-image', ", output_modalities: ['image']");
+    expect(() => validateWorkflowWithCatalog(definition, lookup)).toThrow(/does not support/);
+  });
+
+  it('rejects a generative primary with a tool grant despite a capable fallback', () => {
+    const authored = workflow(
+      'fixture-image',
+      'fixture-chat',
+      ", output_modalities: ['image'], tools: ['read_file']",
+      "['read_file']",
+    );
+    expect(() => validateWorkflowWithCatalog(authored, lookup)).toThrow(
+      /generative primary cannot use tools/,
+    );
+    const narrowed = workflow(
+      'fixture-image',
+      'fixture-chat',
+      ", output_modalities: ['image'], tools: []",
+      "['read_file']",
+    );
+    expect(() => validateWorkflowWithCatalog(narrowed, lookup)).not.toThrow();
+  });
+
+  it('does not inherit a foreign generative surface on an explicitly custom route', () => {
+    const authored = workflow(
+      'fixture-image',
+      'fixture-chat',
+      ", tools: ['read_file']",
+      "['read_file']",
+    );
+    expect(() =>
+      validateWorkflowWithCatalog(authored, lookup, {
+        customRoute: (provider) => provider === 'openai',
+      }),
+    ).not.toThrow();
+  });
+
+  it('repairs only a known explicit legacy chat refusal with a jointly capable chat fallback', () => {
+    const authored = workflow(
+      'fixture-chat',
+      'fixture-alt',
+      ", model: fixture-chat, output_modalities: ['image'], tools: ['read_file']",
+      "['read_file']",
+    );
+    const options = { legacyModalityAdmission: true };
+    const altCatalog =
+      (alt: CapabilityFlags | undefined): WorkflowModelCatalog =>
+      (model) =>
+        model === 'fixture-chat' ? caps([['text']]) : alt;
+    expect(() =>
+      validateWorkflowWithCatalog(authored, altCatalog(caps([['image']])), options),
+    ).not.toThrow();
+    for (const alt of [
+      undefined,
+      generative,
+      { ...caps([['image']]), tools: false },
+      caps([['text']]),
+    ]) {
+      expect(() => validateWorkflowWithCatalog(authored, altCatalog(alt), options)).toThrow(
+        /does not support/,
+      );
+    }
+  });
+
+  it('consults each candidate with its provider and omits authored model text from diagnostics', () => {
+    const definition = workflow(
+      'private-inert-marker',
+      'fixture-chat',
+      ", output_modalities: ['image']",
+    );
+    const seen: unknown[] = [];
+    expect(() =>
+      validateWorkflowWithCatalog(definition, (model, provider) => {
+        seen.push([model, provider]);
+        return caps([['text']]);
+      }),
+    ).toThrow(/does not support/);
+    expect(seen).toEqual([
+      ['private-inert-marker', 'openai'],
+      ['fixture-chat', 'openai'],
+    ]);
   });
 });

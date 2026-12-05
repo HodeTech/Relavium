@@ -1066,6 +1066,22 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
     expect(made.lines).toEqual(['hello']); // the first turn streams in the chat region
   });
 
+  it('passes the literal first authoring description to the chat while keeping the loading preview compact', async () => {
+    const made = makeSession();
+    const c = createHomeController({
+      startChat: () => Promise.resolve(made.session),
+      homeStore,
+      onExit: vi.fn(),
+      onError: vi.fn(),
+    });
+    const literal = '  PR açıklamalarını inceleyen bir workflow oluştur.  ';
+    type(c, literal);
+    c.handleKey('', ENTER);
+    expect(c.getSnapshot().pendingMessage).toBe(literal.trim());
+    await flush();
+    expect(made.lines).toEqual([literal]);
+  });
+
   it('an empty / whitespace submit stays on the Home and never builds a chat', () => {
     const startChat = vi.fn();
     const c = createHomeController({
@@ -2017,7 +2033,7 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       expect(
         d.getSnapshot().palette?.state.index,
         '/exit is the last row; /clear above it is dim',
-      ).toBe(17);
+      ).toBe(19);
       d.handleKey('', ENTER);
       expect(walked).toHaveBeenCalledTimes(1);
     });

@@ -1025,6 +1025,80 @@ A `relavium chat` REPL ends with code **`4`** — the canonical **chat-session-e
 
 Provider keys are read from the **OS keychain** exactly as for `relavium run` — via `@napi-rs/keyring`, never plaintext, never in a session row, a message, or an event payload ([ADR-0019](../../decisions/0019-cli-node-keychain-library.md), [add-a-provider-key.md](../../runbooks/add-a-provider-key.md)). The user's own conversational content typed into a session is the user's data and is persisted in the CLI `history.db` (**unencrypted at rest**, guarded by `0600`/`0700` OS permissions per [ADR-0050](../../decisions/0050-cli-history-db-at-rest-posture.md); the desktop surface uses SQLCipher); it is not a managed secret (see [agent-session-spec.md](../contracts/agent-session-spec.md#tools-secrets-and-security-scope)). No key ever crosses the `@relavium/llm` seam into message history. _`read_media` input access (the in-chat media read tool, D12) is a separate, security-reviewed follow-up — it is not yet wired in 2.M._
 
+## Create and describe an artifact
+
+[ADR-0058](../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md)
+adds `/create` and `/author` to both interactive chat surfaces. Choose a manual
+agent/workflow wizard, a no-provider starter, a configured-model text summary
+starter, a configured-model agent template or a described workflow. The authoring request uses a product-owned
+guide and the selected chat model, without its transcript, repository context
+or tools. Invalid candidates receive at most one correction request with
+value-free guidance. The request uses the session's ordinary auxiliary-call
+budget and accounting.
+
+[ADR-0197](../../decisions/0197-explicit-chat-drafting-does-not-need-a-choice-popup.md)
+makes a clear, individually submitted literal creation request a foreground
+**draft preparation** action. It does not open another choice popup or
+ask the person to retype the description. The initial recognition is
+conservative (English and Turkish creation phrases); ordinary review and
+analysis requests stay in chat. No attachment expansion, queued batch,
+headless driver, assistant response or tool result becomes an authoring
+description. The existing isolated generator receives only the exact
+user-selected text and artifact kind, and validates the selected route and
+empty tool grant. The host echoes the submitted description as a user
+message in the live transcript, including on refusal or cancellation.
+Recognized credential shapes are redacted. This display-only entry does
+not become a durable session message or later ordinary model context.
+The host shows preparation and its outcome; Escape stops it. An invalid
+candidate receives one correction with bounded, value-free schema guidance.
+If it remains invalid, the host describes the last validation category
+and how to retry rather than suggesting the selected route is necessarily
+unsupported. Standalone agent authoring receives an example of the exact
+selected route and required top-level mapping (JSON is also valid).
+
+A prepared draft is in memory, not executed or written to a project.
+The default is private preview only. A request explicitly naming a
+**project workflow** chooses the existing project producer before
+generation, but still writes nothing until separate review and save.
+Say `review draft` or `taslağı incele` to inspect the current draft, or
+open `/author` manually. An existing draft is retained unless another
+creation request explicitly starts with `replace draft:` or
+`taslağı değiştir:`. Plan cannot publish or launch.
+There is no general model-facing execution or delegation tool.
+
+The private-preview increment of [ADR-0194](../../decisions/0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md)
+adds selected-kind drafting for agents and workflows and local **Validate YAML
+for review**. The latter accepts a single-line YAML flow mapping or JSON in the
+current input field (up to 4,096 characters), without a provider request.
+A private preview requires explicit grants (the current preview host admits
+none), a verified text-model route for every declared model and strict generated
+validation. Previewing does not need a project destination. It cannot publish or
+execute. An interactive chat can explicitly **Keep privately** and reopen its
+own retained definitions; Plan may inspect and retain a draft in memory but
+cannot keep it on disk. The existing project workflow authoring action remains
+separate. Private launch, result attachment and the library are not activated
+by this increment. See [artifact custody and qualified admission](artifact-custody.md) for the retained draft and protected-run contracts.
+
+Generated drafts allow inline, manually launched text workflows, ordinary data
+inputs and the read-only project tools named in the ADR. They refuse effectful
+grants, external references, credentials, indirect template filters and output
+files. The review summarizes the project destination, model routes, tools and advisory count.
+Choose **Inspect details** for the full path, model routes, tools and validation advisories.
+A destination that cannot fit faithfully in the summary offers **Review destination to save**;
+complete the full detail review before Save is offered. Inspect the paginated YAML. Lines changed by the safety renderer use reversible Unicode code-point notation; the saved content is the exact canonical YAML without display transformations. Saving always
+requires the native confirmation chord, never overwrites an artifact, provisions missing
+project catalog directories when needed, and is unavailable in Plan mode. Closing or declining keeps the draft in that live
+session. A generated draft requires sandboxed project scope. A saved workflow
+can be launched through the normal independent run confirmation;
+both chat surfaces display the selected run's bounded, durable node
+progress in its waiting view, allow stopping that exact leg, and show
+completed output in pages without adding the report to the model context. Parked and completed runs remain available from Home. See
+[Home authoring](home.md#creating-a-workflow-or-agent).
+
+The first successful new-chat exchange can offer a transient `/export` tip
+only when the queue is empty. Turn it off in `/settings terminal` (Workflow
+export hint). It is a notification, not a transcript message.
+
 ## Export to workflow
 
 `/export` (interactive) and `relavium chat-export <sessionId>` drive the **one** export contract: the session's assistant turns become a linear chain of `agent` nodes and the persisted text and content-free structural tool history are preserved as YAML metadata, for review before commit ([ADR-0026](../../decisions/0026-session-export-to-workflow.md)). The two differ in where they write — `/export` into the project's `workflows/` under the title slug (MVP-A3), `chat-export` into `<sessionId>.relavium.yaml` in cwd unless `--out` says otherwise — and in their provenance side-effect: `relavium chat-export` additionally marks the session row `status: exported` and records the written path (a durable provenance mark surfaced by `chat-list`); the in-REPL `/export` writes the scaffold but does **not** mark the row, since a later turn's persist would clobber the marker. The mapping is owned by [agent-session-spec.md](../contracts/agent-session-spec.md#export-to-workflow); it **produces** the format owned by [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md). Parallel / conditional / loop structure is not auto-inferred — the export is a **scaffold**.

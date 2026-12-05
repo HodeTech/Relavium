@@ -9,6 +9,7 @@ import {
   type WorkflowEngine,
   type ToolHostArm,
   type WorkflowModelCatalog,
+  type CatalogValidateOptions,
 } from '@relavium/core';
 import type {
   ErrorCode,
@@ -40,9 +41,10 @@ import { wireRunJobControl } from '../render/run-job-control.js';
 export function assertWorkflowCatalogValid(
   workflow: WorkflowDefinition,
   catalog: WorkflowModelCatalog,
+  options?: CatalogValidateOptions,
 ): void {
   try {
-    validateWorkflowWithCatalog(workflow, catalog);
+    validateWorkflowWithCatalog(workflow, catalog, options);
   } catch (err) {
     if (err instanceof WorkflowValidationError) {
       throw new CliError('invalid_invocation', err.message, { cause: err });
@@ -181,12 +183,14 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
     { readonly nodeId: string; readonly context: BudgetPromptContext }
   >();
   let pause: RunPausedEvent | undefined;
+  let dispatchBlocked = false;
   const mayPrompt = (): boolean =>
     !lifetime.stopped &&
     !terminal.sealed &&
     !cancelRequested &&
     !inlineRefused &&
     !inlineTerminating &&
+    !dispatchBlocked &&
     !isTerminalOutcome(outcome);
   const wake = (): void => {
     revision += 1;
@@ -310,6 +314,13 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
         if (event.runId !== handle.runId) continue;
         outcome = nextOutcome(outcome, event);
         if (event.type === 'run:paused') pause = event;
+        if (event.type === 'run:dispatch_blocked') {
+          dispatchBlocked = true;
+          activePrompt?.abort();
+        } else if (event.type === 'run:dispatch_released') {
+          dispatchBlocked = false;
+          pause = undefined;
+        }
         if (event.type === 'budget:authorization') {
           if (event.authorization.state === 'paused') {
             budgetContexts.set(event.gateId, {
@@ -489,8 +500,13 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
         isTerminalOutcome(outcome) ||
         (!cancelRequested &&
           !inlineTerminating &&
-          pause !== undefined &&
-          shouldBreakOnPause(pause, gatePrompter !== undefined && !inlineRefused, handledGates));
+          (dispatchBlocked ||
+            (pause !== undefined &&
+              shouldBreakOnPause(
+                pause,
+                gatePrompter !== undefined && !inlineRefused,
+                handledGates,
+              ))));
       if (wantsDeparture) {
         if (!(await releaseInput())) {
           await progressAfter(seen);
@@ -856,7 +872,10 @@ function nextOutcome(current: RunOutcome | undefined, event: RunEvent): RunOutco
     case 'run:cancelled':
       return 'cancelled';
     case 'run:paused':
+    case 'run:dispatch_blocked':
       return 'paused';
+    case 'run:dispatch_released':
+      return current === 'paused' ? undefined : current;
     default:
       return current;
   }

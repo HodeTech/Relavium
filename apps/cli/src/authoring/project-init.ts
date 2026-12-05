@@ -1,3 +1,4 @@
+import { normalizeNodeFsIdentity } from '../engine/tool-host/fs-stage-inventory.js';
 import { lstatSync, mkdirSync, rmdirSync, statSync, type BigIntStats } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -32,6 +33,9 @@ export interface ProjectInitResult {
   readonly status: 'created' | 'already-initialized';
   readonly projectConfigDir: string;
   readonly created: readonly string[];
+  readonly provisioned?:
+    | readonly { readonly path: string; readonly dev: string; readonly ino: string }[]
+    | undefined;
 }
 export interface PreparedProjectInit {
   readonly projectConfigDir: string;
@@ -60,6 +64,14 @@ function marker(path: string): BigIntStats | undefined {
   if (stats.isSymbolicLink()) throw new ProjectInitError('marker_link');
   if (!stats.isDirectory()) throw new ProjectInitError('marker_invalid');
   return stats;
+}
+/** Only provision missing children. Existing sibling entries are not adopted or followed. */
+function catalogAbsent(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) === undefined;
+  } catch (error) {
+    throw new ProjectInitError('cwd_invalid', error);
+  }
 }
 function inspect(cwd: string, home: string) {
   try {
@@ -115,25 +127,41 @@ function cleanCreated(entries: readonly CreatedDirectory[]): boolean {
 }
 
 /** Read-only preparation, shared by explicit shell init and Home's prewrite confirmation. */
-export function prepareProjectInit(cwd: string, home: string): PreparedProjectInit {
+export function prepareProjectInit(
+  cwd: string,
+  home: string,
+  options: { readonly repairCatalogs?: boolean } = {},
+): PreparedProjectInit {
   const workingDir = resolve(cwd);
   const planned = inspect(workingDir, home);
   const canonicalTarget = canonicalProjectPath(planned.target);
   if (canonicalTarget === undefined) throw new ProjectInitError('cwd_invalid');
-  const directories = planned.existing
-    ? []
-    : [planned.target, join(planned.target, 'workflows'), join(planned.target, 'agents')];
+  const existing = marker(planned.target);
+  const pin: CreatedDirectory | undefined =
+    existing === undefined
+      ? undefined
+      : { path: planned.target, identity: { dev: existing.dev, ino: existing.ino } };
+  const catalogs = [join(planned.target, 'workflows'), join(planned.target, 'agents')];
+  let directories: string[];
+  if (planned.existing) {
+    directories = options.repairCatalogs === true ? catalogs.filter(catalogAbsent) : [];
+  } else {
+    directories = [planned.target, ...catalogs];
+  }
   return {
     projectConfigDir: planned.target,
-    alreadyInitialized: planned.existing,
+    alreadyInitialized: directories.length === 0,
     directories,
     publish: (assertAdmitting = () => {}) => {
       assertAdmitting();
       const current = inspect(workingDir, home);
-      if (current.existing)
+      if (
+        current.existing &&
+        (options.repairCatalogs !== true || !planned.existing || directories.length === 0)
+      )
         return { status: 'already-initialized', projectConfigDir: current.target, created: [] };
       if (
-        planned.existing ||
+        (planned.existing && (pin === undefined || !sameDirectory(pin))) ||
         current.target !== planned.target ||
         canonicalProjectPath(current.target) !== canonicalTarget
       )
@@ -151,7 +179,7 @@ export function prepareProjectInit(cwd: string, home: string): PreparedProjectIn
       try {
         for (const path of directories) {
           admit();
-          const root = created[0];
+          const root = pin ?? created[0];
           if (root !== undefined && !sameDirectory(root)) throw new ProjectInitError('changed');
           // Recheck the global boundary before every mkdir, including a changed cwd alias.
           if (
@@ -162,7 +190,11 @@ export function prepareProjectInit(cwd: string, home: string): PreparedProjectIn
           try {
             mkdirSync(path);
           } catch (error) {
-            if (created.length === 0 && code(error) === 'EEXIST') {
+            if (
+              options.repairCatalogs !== true &&
+              created.length === 0 &&
+              code(error) === 'EEXIST'
+            ) {
               const winner = inspect(workingDir, home);
               if (winner.existing)
                 return {
@@ -176,12 +208,32 @@ export function prepareProjectInit(cwd: string, home: string): PreparedProjectIn
           // Record ownership even if the following identity read fails; cleanup
           // must then report uncertainty rather than forget a successful mkdir.
           created.push({ path });
+          if (root !== undefined && !sameDirectory(root)) throw new ProjectInitError('changed');
           const stats = marker(path);
           if (stats === undefined) throw new ProjectInitError('changed');
           created[created.length - 1] = { path, identity: { dev: stats.dev, ino: stats.ino } };
         }
-        if (created.some((entry) => !sameDirectory(entry))) throw new ProjectInitError('changed');
-        return { status: 'created', projectConfigDir: planned.target, created: directories };
+        if (
+          (pin !== undefined && !sameDirectory(pin)) ||
+          created.some((entry) => !sameDirectory(entry))
+        )
+          throw new ProjectInitError('changed');
+        return {
+          status: 'created',
+          projectConfigDir: planned.target,
+          created: directories,
+          ...(options.repairCatalogs !== true
+            ? {}
+            : {
+                provisioned: created.map((entry) => {
+                  if (entry.identity === undefined) throw new ProjectInitError('changed');
+                  const identity = normalizeNodeFsIdentity(entry.identity);
+                  const path = canonicalProjectPath(entry.path);
+                  if (path === undefined) throw new ProjectInitError('changed');
+                  return { path, dev: identity.dev.toString(), ino: identity.ino.toString() };
+                }),
+              }),
+        };
       } catch (error) {
         if (!cleanCreated(created)) throw new ProjectInitError('cleanup_incomplete', error);
         if (refused !== undefined && refused.error === error) throw error;

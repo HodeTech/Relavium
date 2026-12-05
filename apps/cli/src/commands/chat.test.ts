@@ -65,6 +65,7 @@ import {
 } from '../chat/test-support.js';
 import type { ResolvedChatConfig } from '../config/resolve.js';
 import { globalConfigDir } from '../config/paths.js';
+import { prepareOperatorSetting } from '../config/write.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
 import type { GlobalOptions } from '../process/options.js';
 import { ChatApp, selectChatDriver } from '../render/tui/chat-ink.js';
@@ -321,6 +322,41 @@ describe('chatCommand', () => {
     expect(full?.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
     expect(full?.messages[1]?.content[0]).toEqual({ type: 'text', text: 'hi there' });
   });
+
+  it.each([true, false])(
+    'offers the optional workflow-export hint once (preference %s)',
+    async (enabled) => {
+      prepareOperatorSetting('preferences.export_hint', enabled, { cwd, home }).publish();
+      const { d } = deps([], [textTurn('first answer'), textTurn('second answer')]);
+      const notices: string[] = [];
+      await chatCommand(
+        { agent: undefined },
+        {
+          ...d,
+          ...INERT_HOIST,
+          io: { ...d.io, stdinIsTty: true, stdoutIsTty: true },
+          drive: async (ctx) => {
+            const off = ctx.handle.subscribe((event) => ctx.store.apply(event));
+            ctx.setAnnouncer?.((text) => notices.push(text));
+            try {
+              ctx.startSession();
+              await ctx.onActivated?.(() => !ctx.shouldStop());
+              await ctx.processLine('first question');
+              await ctx.processLine('second question');
+              expect(notices.filter((text) => text.includes('Tip: /export'))).toHaveLength(
+                enabled ? 1 : 0,
+              );
+              await ctx.processLine('/exit');
+              return { kind: ctx.stopReason() };
+            } finally {
+              ctx.setAnnouncer?.(undefined);
+              off();
+            }
+          },
+        },
+      );
+    },
+  );
 
   it('prints one literal turn on a TTY, without reading an open stdin or mounting the REPL', async () => {
     const input = new PassThrough();

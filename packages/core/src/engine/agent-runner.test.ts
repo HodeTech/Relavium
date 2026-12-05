@@ -1413,6 +1413,33 @@ describe('createAgentNodeExecutor — generative media (1.AG Section C, generate
     expect(outcome).toMatchObject({ kind: 'failed', error: { code: 'validation' } });
   });
 
+  it('refuses an effective tool grant rather than silently discarding it on the generative route', async () => {
+    let submitted = false;
+    const provider = generativeProvider();
+    const exec = createAgentNodeExecutor(
+      genDeps({
+        ...provider,
+        generateMedia: () => {
+          submitted = true;
+          return Promise.resolve({ media: image, raw: {} });
+        },
+      }),
+    );
+    const outcome = await exec.execute(
+      ctxFor(
+        vertexFor({
+          kind: 'agent',
+          node: agentNode({ output_modalities: ['image'] }),
+          resolvedAgent: { ...AGENT, tools: ['read_file'] },
+        }),
+      ).ctx,
+    );
+    expect(outcome).toMatchObject({ kind: 'failed', error: { code: 'validation' } });
+    if (outcome.kind === 'failed')
+      expect(outcome.error.message).toContain('generative primary cannot use tools');
+    expect(submitted).toBe(false);
+  });
+
   it('gates pre-egress with maxTokens:0 + the media estimate → budget_exceeded (no generateMedia egress)', async () => {
     let called = false;
     let info: import('./agent-turn.js').PreEgressInfo | undefined;

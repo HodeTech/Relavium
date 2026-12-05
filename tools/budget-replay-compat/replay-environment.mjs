@@ -136,7 +136,7 @@ export function prepareReplayEnvironment({
     writeFileSync(target, bytes);
     producerFiles.push({ path, bytes: bytes.length, sha256: digest(bytes) });
   }
-  for (const name of ['shared', 'llm', 'core', 'db', 'mcp']) {
+  for (const name of ['shared', 'llm', 'core', 'authoring', 'db', 'mcp']) {
     snapshot(`packages/${name}/src`);
     copySource(`packages/${name}/package.json`);
   }

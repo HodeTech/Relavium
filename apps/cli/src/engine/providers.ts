@@ -496,9 +496,13 @@ function classifyValidationFailure(err: unknown): Exclude<ValidationReason, 'ok'
  *   (a retryable primary failure). A run whose primary succeeds never needs it — so it is **excluded**
  *   here (demanding it would false-fail that run); a genuinely-missing fallback key surfaces at runtime.
  * - A **`$ref`** / registry agent is **skipped**: the CLI cannot resolve external `.agent.yaml` agents
- *   until 2.M–2.Q, so its key (like a fallback's) surfaces at runtime instead.
+ *   from the authored graph at this boundary; the resolved agent key surfaces at runtime instead.
+ * - Conditional workflows defer key probes to the selected node; unused branches cannot block launch.
  */
 export function neededProviderIds(def: WorkflowDefinition): ProviderId[] {
+  // A condition can route away from a node; do not require credentials for a
+  // branch that may never run. The selected node checks its key at dispatch.
+  if (def.workflow.nodes.some((node) => node.type === 'condition')) return [];
   const referencedRefs = new Set<string>();
   for (const node of def.workflow.nodes) {
     if (node.type === 'agent') {

@@ -12,6 +12,8 @@ import {
   type UsageDispositionDraft,
   type SettledAttemptDraft,
   BudgetGovernor,
+  admitInvocationInputs,
+  validateSessionAgentPrompt,
   BUILTIN_TOOLS,
   createSessionEventSink,
   createSessionHandle,
@@ -271,10 +273,10 @@ export interface BuildChatSessionOptions {
   readonly refuseAgentStdio?: boolean;
   readonly quietInstructionNotices?: boolean;
   /**
-   * Session-scoped `{{ctx.*}}` variables (plaintext, NO secrets — agent-session-spec.md §Tools). `relavium
-   * agent run --input k=v` (2.Q) populates these; a bare `chat` leaves them unset.
+   * Legacy fresh invocation data; never persisted or used in system interpolation.
    */
   readonly variables?: Record<string, string>;
+  readonly invocationInputs?: Readonly<Record<string, string>>;
   /** One-shot callers disable only unused after-turn work; active authored summary permission survives. */
   readonly afterTurnCompaction?: boolean;
   /** Surface acknowledgement of an unknown-window disclosure before the first admitted call. */
@@ -1285,7 +1287,14 @@ function buildSessionRuntime(
               instructions?.bindWindow(input.firstAttempt.windowTokens) === true
             )
               requestFitChanged = true;
-            const request = requestContextState.source(input);
+            const captured = requestContextState.source(input);
+            const request =
+              input.operation === 'turn' &&
+              captured.tail !== undefined &&
+              opts.oneShot !== true &&
+              opts.askUser !== undefined
+                ? { ...captured, tail: { ...captured.tail, authoringAvailable: true as const } }
+                : captured;
             if (input.operation !== 'turn') return request;
             capturedStableContext = request.tokens > 0;
             const pending = undo?.pendingNote();
@@ -1743,16 +1752,7 @@ function assertSessionFsPolicy(
   assertChatWorkspaceAdmission(workspace, policy);
 }
 
-export async function buildChatSession(opts: BuildChatSessionOptions): Promise<BuiltChatSession> {
-  opts.workOwner?.assertAdmitting();
-  assertSessionFsPolicy(opts.fsPolicy, opts.cwd, opts.chat);
-  const sessionId = opts.uuid();
-  // One resolver for the default-model choice, the key pre-flight and the session runtime.
-  const providers = opts.providers ?? createProviderResolver();
-  // The default-model choice and the pre-flight ask the same question of the same provider; one answer per
-  // provider per build keeps them agreeing by construction and keeps the build at one keychain read per provider.
-  const hasKey = memoizedHasKey(providers);
-  const { agent, artifact } = bindChatAgent(opts, hasKey);
+function assertPrintAgentMcpAdmission(opts: BuildChatSessionOptions, agent: AgentDefinition): void {
   if (
     opts.refuseAgentStdio === true &&
     agent.mcp_servers?.some((server) =>
@@ -1768,6 +1768,50 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       'invalid_invocation',
       'chat: print mode does not allow agent-declared stdio MCP servers.',
     );
+}
+
+function freshSessionFeatures(runtime: ReturnType<typeof buildSessionRuntime>) {
+  const {
+    requestContextState,
+    projectConfinementObservation,
+    notes,
+    undo,
+    skills,
+    instructions,
+    instructionFloor,
+    confinement,
+    governor,
+  } = runtime;
+  return {
+    ...(requestContextState === undefined ? {} : { requestContextState }),
+    ...(projectConfinementObservation === undefined ? {} : { projectConfinementObservation }),
+    ...(notes === undefined ? {} : { notes }),
+    ...(undo === undefined ? {} : { undo }),
+    ...(skills === undefined ? {} : { skills }),
+    ...(instructions === undefined ? {} : { instructions }),
+    ...(instructionFloor === undefined ? {} : { instructionFloor }),
+    ...(confinement === undefined ? {} : { confinement }),
+    ...(governor === undefined ? {} : { governor }),
+  };
+}
+
+export async function buildChatSession(input: BuildChatSessionOptions): Promise<BuiltChatSession> {
+  // Runtime/MCP callbacks retain host options. Never include the transient inputs in those options.
+  const opts = { ...input };
+  delete opts.invocationInputs;
+  delete opts.variables;
+  opts.workOwner?.assertAdmitting();
+  assertSessionFsPolicy(opts.fsPolicy, opts.cwd, opts.chat);
+  const sessionId = opts.uuid();
+  // One resolver for the default-model choice, the key pre-flight and the session runtime.
+  const providers = opts.providers ?? createProviderResolver();
+  // The default-model choice and the pre-flight ask the same question of the same provider; one answer per
+  // provider per build keeps them agreeing by construction and keeps the build at one keychain read per provider.
+  const hasKey = memoizedHasKey(providers);
+  const { agent, artifact } = bindChatAgent(opts, hasKey);
+  validateSessionAgentPrompt(agent);
+  const invocationInputs = admitInvocationInputs(agent, input.invocationInputs, input.variables);
+  assertPrintAgentMcpAdmission(opts, agent);
   assertProviderKey(agent, hasKey, providers.credentialSurface);
   const mcpArtifact = opts.mcpArtifact ?? artifact;
   const context: SessionContext = {
@@ -1776,7 +1820,6 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
     // jails the host to, so the dispatch-context `fsScope` and the host jail stay consistent (ADR-0055), and
     // the persisted `SessionContext.fsScope` records what the session actually ran at (a resume re-reads it).
     fsScopeTier: clampChatTier(opts.chat.fsScope ?? DEFAULT_FS_SCOPE),
-    ...(opts.variables === undefined ? {} : { variables: opts.variables }),
   };
 
   // Connect the agent's inline stdio `mcp_servers` (2.R) — fail-loud (a connect/discovery failure throws a
@@ -1797,28 +1840,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       outputStore = await prepareSessionOutputStore(opts.operatorHomeDir, opts.outputStoreFactory);
     reportOutputStartupSweep(outputStore, opts.onListenerError);
     opts.workOwner?.assertAdmitting();
-    const {
-      attachUsageWriter,
-      whenHostSafeToClose,
-      confinement,
-      bus,
-      deps,
-      emit,
-      host,
-      governor,
-      attachDurabilityProbe,
-      attachEffectJournal,
-      attachEffectTurnAllocator,
-      projectConfinementObservation,
-      requestContextState,
-      notes,
-      undo,
-      skills,
-      instructions,
-      instructionFloor,
-      announceContextLoaded,
-      publishContextLoaded,
-    } = buildSessionRuntime(
+    const runtime = buildSessionRuntime(
       { ...opts, providers, binding: agent },
       sessionId,
       mcp,
@@ -1826,6 +1848,22 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       agent.memory?.type === 'none',
       outputStore,
     );
+    const {
+      attachUsageWriter,
+      whenHostSafeToClose,
+      bus,
+      deps,
+      emit,
+      host,
+      attachDurabilityProbe,
+      attachEffectJournal,
+      attachEffectTurnAllocator,
+      notes,
+      skills,
+      instructions,
+      announceContextLoaded,
+      publishContextLoaded,
+    } = runtime;
     // The session runs against the EFFECTIVE agent: its grant unioned with the discovered MCP tool ids (2.R)
     // and then narrowed by the 2.5.A advertise-filter to the tools whose ToolHost arm is actually wired (an
     // unwired tool is never offered). The ORIGINAL `agent` is what we return + persist (see {@link BuiltChatSession.agent}).
@@ -1856,6 +1894,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       agentRef: agent.id,
       agent: sessionAgent,
       context,
+      invocationInputs,
       deps: {
         ...deps,
         ...(opts.oneShot === true ? {} : chatAttemptDeadline(sessionAgent)),
@@ -1875,14 +1914,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       handle,
       sessionId,
       agent,
-      ...(requestContextState === undefined ? {} : { requestContextState }),
-      ...(projectConfinementObservation === undefined ? {} : { projectConfinementObservation }),
-      ...(notes === undefined ? {} : { notes }),
-      ...(undo === undefined ? {} : { undo }),
-      ...(skills === undefined ? {} : { skills }),
-      ...(instructions === undefined ? {} : { instructions }),
-      ...(instructionFloor === undefined ? {} : { instructionFloor }),
-      ...(confinement === undefined ? {} : { confinement }),
+      ...freshSessionFeatures(runtime),
       ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
       announceContextLoaded,
       publishContextLoaded,
@@ -1915,7 +1947,6 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       attachDurabilityProbe,
       attachEffectTurnAllocator,
       attachEffectJournal,
-      ...(governor === undefined ? {} : { governor }),
     };
   } catch (err) {
     // Self-clean: a post-connect construction fault (e.g. a duplicate-id `createToolRegistry` build) must not
@@ -2213,6 +2244,7 @@ export async function buildResumedChatSession(
       `session ${record.id} has no stored agent snapshot and cannot be resumed`,
     );
   }
+  validateSessionAgentPrompt(agent);
   const providers = opts.providers ?? createProviderResolver();
   const missingKeyProvider = providerHasKey(providers, agent.provider) ? undefined : agent.provider;
   if (missingKeyProvider !== undefined && opts.deferMissingKey !== true) {
@@ -2228,6 +2260,7 @@ export async function buildResumedChatSession(
     ...record.context,
     fsScopeTier: clampChatTier(record.context.fsScopeTier),
   };
+  delete context.variables; // Historical variables are never replayed.
   const resumeState = reconstructSessionState(record, messages);
 
   // Re-discover the frozen agent's `mcp_servers` fresh each resume (2.R) — the snapshot stored the author's

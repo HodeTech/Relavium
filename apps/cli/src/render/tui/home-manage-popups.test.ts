@@ -473,7 +473,7 @@ describe('`[r]` hands the controller a run, from /workflows', () => {
       // The host is idle again by the time it is read (the leg parked at a gate, or finished): only the launch's own fact (`onStarted`) says a run started.
       const launch = vi.fn(
         (_slug?: string, _path?: string, options?: LaunchOptions): Promise<string> => {
-          options?.onStarted?.();
+          options?.onStarted?.('run-0001');
           return Promise.resolve('Started code-review · run run-0001');
         },
       );

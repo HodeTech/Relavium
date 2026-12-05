@@ -542,7 +542,24 @@ nor normalized to evade its exact identity comparison.
 
 > **"The exact graph that ran" includes MCP-discovered tool grants.** A surface that augments the parsed workflow before starting the engine — `relavium run` unions each inline agent's `tools` grant with the tools its declared `mcp_servers` discovered — must freeze the **augmented** definition, not the authored one. It did not, until [ADR-0083](../../decisions/0083-input-admission-and-a-resume-that-verifies-its-own-identity.md) §5: on every workflow with `mcp_servers`, the column recorded a graph that never ran, and a cross-process `relavium gate` rebuilt the run from it. The grants are part of workflow identity, so an MCP server returning a different tool set on resume is a divergence — and one that can only be detected if what was frozen is what was executed.
 
-> **Logical `Run` vs persisted `RunRow`.** `@relavium/shared` exports `RunSchema` — the **narrow, engine-/surface-facing** view of a run (status, trigger, inputs/outputs, token + cost totals, timestamps). This `runs` table is the **persistence** shape and carries additional columns that are a database concern, modeled by `@relavium/db` as a distinct `RunRow` mirroring the DDL below: `workflow_definition_snapshot` (the frozen graph for replay/resume), `trigger_metadata`, `workflow_path`/`project_root`, and the `deleted_at` soft-delete cursor. Those are intentionally absent from the logical `RunSchema`; a consumer that needs them reads the `RunRow`. The split keeps the engine view free of storage details while `@relavium/db` owns the row ↔ column mapping. The logical validator permits missing legacy `startedAt`/`completedAt`, error and outputs; when present, `completedAt` requires completed/failed/cancelled status, `startedAt` is forbidden while pending, and `error` requires failed status. Existing temporal checks still apply. These are logical-view admission rules, not new SQL constraints, migrations or stricter persisted-row readers.
+> **Admission contract (migration 0028).** [ADR-0195](../../decisions/0195-workflow-resume-retains-the-admitted-catalog-contract.md) adds a typed, one-run arm to the history writer. The exact definition and marker are inserted with the starter; the first fenced append at sequence 1 is the matching admission event. A starter alone cannot progress or complete. Failure or cancellation can settle an interrupted starter. Historical rows and their input, definition and event bytes are not backfilled. The production CLI producer is not armed yet; the recovery and route checks remain implementation acceptance gates.
+
+> **Protected admission suspension (migration 0029).** [ADR-0196](../../decisions/0196-qualify-marked-workflow-admission-by-run-profile.md)
+> reserves v2 for the initial private tool-free text/data profile. A durable
+> `run:dispatch_blocked` event records a real paused remainder; it is not a
+> gate or media job. `active_run_dispatch_holds` derives the active state
+> from block/release events. SQLite guards protect active v2 run writes
+> and event history even for an already-open incompatible writer. The
+> internal table `run_admission_writes(run_id TEXT PRIMARY KEY NOT NULL)`
+> carries a current-writer witness only inside a history transaction and
+> is empty at commit; it is not an invocation grant or a replacement for
+> the exact lease and append checks. A release appends its verified event
+> before changing the derived status, in the same transaction. Explicit
+> abandonment appends release and `run:cancelled` atomically. No change
+> is made to legacy unmarked history. The v2 production producer and
+> dispatching resume are not yet activated.
+
+> **Logical `Run` vs persisted `RunRow`.** `@relavium/shared` exports `RunSchema` — the **narrow, engine-/surface-facing** view of a run (status, trigger, inputs/outputs, token + cost totals, timestamps). This `runs` table is the **persistence** shape and carries additional columns that are a database concern, modeled by `@relavium/db` as a distinct `RunRow` mirroring the DDL below: `workflow_definition_snapshot` (the frozen graph for replay/resume), `trigger_metadata`, `workflow_path`/`project_root`, the `catalog_admission_version` and `private_authority_binding_json` fields, and the `deleted_at` soft-delete cursor. Those are intentionally absent from the logical `RunSchema`; a consumer that needs them reads the `RunRow`. The split keeps the engine view free of storage details while `@relavium/db` owns the row ↔ column mapping. The logical validator permits missing legacy `startedAt`/`completedAt`, error and outputs; when present, `completedAt` requires completed/failed/cancelled status, `startedAt` is forbidden while pending, and `error` requires failed status. Existing temporal checks still apply. These are logical-view admission rules, not new SQL constraints, migrations or stricter persisted-row readers.
 
 | Column | Type | Constraints |
 |--------|------|-------------|
@@ -551,6 +568,8 @@ nor normalized to evade its exact identity comparison.
 | `workflow_path` | TEXT | NULL — source `.relavium.yaml` path |
 | `project_root` | TEXT | NULL — workspace that owned the run |
 | `workflow_definition_snapshot` | TEXT (JSON) | NOT NULL |
+| `catalog_admission_version` | INTEGER | NULL — historical unmarked run; 1 = unqualified staging; 2 = initial text/data contract; other values are distinct, unsupported versions |
+| `private_authority_binding_json` | TEXT (JSON) | NULL — bounded host-owned source, workspace, effective definition and route identity; an authority ceiling, not a grant |
 | `status` | TEXT | NOT NULL DEFAULT `'pending'` — `CHECK (status IN ('pending','running','paused','completed','failed','cancelled'))` |
 | `execution_mode` | TEXT | NOT NULL DEFAULT `'local'` — `CHECK (execution_mode IN ('local','cloud','managed'))`; which mode the run used (cost/billing attribution + history) |
 | `trigger_type` | TEXT | NOT NULL DEFAULT `'manual'`, no CHECK. The run-history store writes `'manual'` on every run it inserts; no writer records another value yet. The other trigger types the [workflow YAML spec](../contracts/workflow-yaml-spec.md#triggers) declares (`file_change`, `mcp_call`, and the Phase-2 `webhook` and `schedule`) are the values a trigger-started run would carry. |
@@ -853,8 +872,9 @@ share a shape family but must not be merged, because a session and a run have di
 
 #### `agent_sessions`
 
-One row per chat session. `context_json` freezes the `SessionContext` (active file, selection,
-session variables); `agent_snapshot` freezes the agent config the session ran against.
+One row per chat session. `context_json` freezes the workspace `SessionContext` (active file and
+selection); `agent_snapshot` freezes the agent config the session ran against. Historical variables
+remain readable; fresh named data follows the [transient invocation contract](../contracts/agent-session-spec.md#named-invocation-data-mvp-6-step-3).
 Its `AgentSnapshotSchema` retains the existing structural and MCP-identity checks.
 Fresh [agent authoring](../contracts/agent-yaml-spec.md#retry-vs-fallback) additionally
 rejects duplicate fallback model/provider tuples through `AgentSchema`; that new

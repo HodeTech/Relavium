@@ -380,6 +380,46 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     }),
   },
   {
+    name: 'create',
+    label: 'Create agent or workflow',
+    effect: 'write',
+    opener: 'home',
+    placements: {
+      home: {
+        group: 'work',
+        rank: 35,
+        description: 'Create an agent or workflow with a wizard, starter or model.',
+        surface: 'popup',
+      },
+      ...inChats({
+        group: 'takeaway',
+        rank: 21,
+        description: 'Create and review an agent or workflow.',
+        surface: 'popup',
+      }),
+    },
+  },
+  {
+    name: 'author',
+    label: 'Describe workflow',
+    effect: 'write',
+    opener: 'home',
+    placements: {
+      home: {
+        group: 'work',
+        rank: 36,
+        description: 'Describe a workflow, then review the YAML.',
+        surface: 'popup',
+      },
+      ...inChats({
+        group: 'takeaway',
+        rank: 22,
+        description: 'Draft a workflow with the current model; review before saving.',
+        surface: 'popup',
+      }),
+    },
+  },
+  {
     name: 'export',
     label: 'Export session',
     effect: 'write',

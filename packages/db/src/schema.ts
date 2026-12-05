@@ -305,6 +305,10 @@ export const runs = sqliteTable(
     projectRoot: text('project_root'),
     // The frozen graph that actually ran — for replay/resume after the YAML changes.
     workflowDefinitionSnapshot: jsonText('workflow_definition_snapshot').notNull(),
+    // Host-owned admission contract; NULL identifies historical runs, not a current default.
+    catalogAdmissionVersion: integer('catalog_admission_version'),
+    // Persisted-only authority ceiling for private/generated runs; never a grant by itself.
+    privateAuthorityBindingJson: jsonText('private_authority_binding_json'),
     status: text('status').$type<RunStatus>().notNull().default('pending'),
     executionMode: text('execution_mode').$type<ExecutionMode>().notNull().default('local'),
     // trigger_type carries NO strict CHECK (database-schema.md) — webhook/schedule are
@@ -462,6 +466,15 @@ export const runEvents = sqliteTable(
     index('idx_run_events_run_type').on(t.runId, t.eventType, t.ts),
   ],
 );
+
+/**
+ * ADR-0196: current-writer witness for an active marked run. A row exists
+ * only inside one guarded write transaction and is removed before commit.
+ * No FK: marked creation inserts the witness before its starter row.
+ */
+export const runAdmissionWrites = sqliteTable('run_admission_writes', {
+  runId: text('run_id').primaryKey(),
+});
 
 // --- 9. run_costs (-> runs CASCADE, model_catalog) ---
 

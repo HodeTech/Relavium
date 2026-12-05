@@ -765,15 +765,16 @@ here so the residue sits on a backlog rather than only inside an ADR's Negative 
 
 ## Phase 2.6.5 `W6` residuals — `CR-64` ([ADR-0094](../decisions/0094-a-tool-grant-is-checked-when-the-plan-is-built.md), 2026-09-02)
 
-> The plan-build narrowing check covers an INLINE agent completely. Two halves of the surface do not exist
-> yet, and both are stated here rather than implied by a closed item.
+> The CLI reference-resolution item is closed in MVP-6. The two existing engine-wide legacy resume
+> admission questions below are unchanged by ADR-0058: the dispatch-time grant floor still applies.
+> They are not claimed as closed by freezing referenced definitions in new snapshots.
 
-- [ ] **`$ref` agent resolution is unwired on EVERY surface.** `BuildRunPlanOptions.agents` is exported and
-      documented, and **nothing populates it** — not `relavium run`, not the engine's own call sites. So the
-      `dangling_ref` check (pre-existing) and the new `tool_grant_widened` check are both inert for an
-      external `$ref`'d agent: there is nothing to resolve against. Closing it means a host reading and
-      validating `.agent.yaml` files and passing the registry — a surface feature, not a check.
-      *(medium · apps/cli/src/commands/run.ts, packages/core/src/dag.ts; ADR-0094 §5)*
+- [x] **CLI `$ref` agent resolution — closed 2026-12-05 (MVP-6 Step 1).** The CLI resolves and
+      validates bounded project-relative files before preparation, confirms the effective reference digest,
+      and freezes inline definitions in new runs and portable exports. The shared core stays
+      host-independent. Desktop and VS Code consume the shared validation seam when their authoring
+      hosts are built. See [ADR-0058](../decisions/0058-relavium-authoring-package-and-conversational-authoring.md)
+      and the [MVP-6 implementation record](phases/mvp-6/implementation-log.md).
 - [ ] **`relavium gate` does not assert `toolGrantsFinal`, and it is the host that most safely could.**
       Not hypothetical, as an earlier wording of this item implied: `gate.ts` calls `resumeFromCheckpoint`
       with no `planOptions`, so on resume an MCP-declaring agent is skipped. The irony is that the gate path
@@ -1112,7 +1113,9 @@ so directly: these "should remain visible rather than disappear behind the green
   `run.outputs`/`read_file` references there (analogous to the secret-taint gate — do **not** drop the field
   from `nodeReferenceSites`, which would remove the existing secret-leak protection). A pinning test already
   asserts an untrusted `run.outputs` value never reaches the system string.
-  **Scheduled → 2.6.D.** *(medium · packages/core/src/interpolation/analyze.ts, collect.ts; SEC-1)*
+  **MVP-6 outcome:** session-only expansion is restricted at parse and construction by ADR-0060.
+  Workflow system fields remain literal; the future workflow-interpolation gate stays conditional
+  on that separate feature. *(medium · packages/core/src/interpolation/analyze.ts, collect.ts; SEC-1)*
 - [ ] **Multimodal tool-result through the adjacent-message + redaction paths** — all 1.O coverage exercises
   text/JSON tool args + content; confirm image/media tool-result blocks survive the Anthropic adjacent-role
   merge (no dropped blocks / no double-merge with `stripReasoningParts`) and the redaction path. *(low · packages/llm/src/adapters/anthropic.ts; 1.AF)*
@@ -1275,29 +1278,10 @@ model/provider/cost. If it's deliberately left out, that should be a stated deci
 - [ ] **Session `output_schema`.** 1.V ignores `agent.output_schema` (a chat session is free-form text);
   structured output stays a workflow concern. If a session ever needs it, lower it to `responseFormat` +
   validate node-side (as the AgentRunner does for an `agent` node). *(low · packages/core/src/engine/agent-session.ts)*
-- [ ] **Session `{{ctx.*}}` prompt interpolation (surfaced by 2.Q `agent run --input`).** `AgentSession.#runTurn`
-  passes the agent's `system_prompt` **verbatim** — it does NOT `resolveTemplate` it against
-  `#context.variables` the way the workflow `AgentRunner` interpolates an `agent` node's prompt. So
-  `relavium agent run --input k=v` (2.Q) carries the variables in `SessionContext` (visible on `session:started`)
-  but a `{{ctx.k}}` placeholder in the agent's prompt is sent to the model **literally**. Wire a `resolveTemplate`
-  pass over the session prompt against a `RunScope` built from `context.variables`. **Governed by
-  [ADR-0060](../decisions/0060-session-ctx-prompt-interpolation.md) (Proposed, Phase-2.6 / workstream 2.6.D)** —
-  it is NOT a plain `resolveTemplate` reuse: the safe implementation requires a **new per-variable
-  provenance/taint marker on `SessionContext`** (today a flat record) so `--input`-derived (untrusted) values
-  can never reach the `system` position, plus the ADR's **mandatory security review of the session-prompt taint
-  path before Accept**. **2.5-close decision (2026-07-08):** the phase-2.5 close-plan (Step 13, Batch C) proposed
-  landing this here; the maintainer chose to **DEFER to Phase 2.6 / 2.6.D** — where ADR-0060 is finalized
-  (Proposed→Accepted) with its taint-provenance marker + security review — rather than pull an unaccepted,
-  security-critical Phase-2.6 ADR forward into the consolidation close-out. Only the sibling
-  `AgentParseError` line/col half of Step 13 landed. *(medium · packages/core/src/engine/agent-session.ts;
-  ADR-0060)*
-
-## Phase 2.5.D (`@`-mention / input ergonomics) follow-ups
-
-> **2026-07-03 2.5.D ([ADR-0061](../decisions/0061-cli-input-layer-file-injection-and-shell-escape.md), Accepted).**
-> The `@`-mention file injection (dir-navigable completion + fs-jailed reader + nonce-fenced, size/line-bounded
-> untrusted injection) shipped. These bounded pieces were deliberately deferred (each is additive; the
-> confidentiality floor + jail + injection framing hold without them):
+- [x] **Session `{{ctx.*}}` prompt interpolation and `agent run --input` — closed 2026-12-05.**
+  [ADR-0060](../decisions/0060-session-ctx-prompt-interpolation.md) and [MVP-6 Step 3](phases/mvp-6/implementation-log.md)
+  delivered opt-in authored literals, bounded current-user-role invocation data, historical context
+  compatibility and the separate implementation security sitting.
 
 - [ ] **`@`-glob / directory expansion.** Single-file injection ships; `@src/**/*.ts` glob / whole-directory
   expansion is deferred (ADR-0061). **Scheduled → 2.6.E.** *(low · apps/cli/src/render/tui/mention.ts)*
@@ -1402,24 +1386,10 @@ model/provider/cost. If it's deliberately left out, that should be a stated deci
 > catalog special-file guard + the doc/contract corrections) and the cheap test/code nits landed in the PR.
 > The items below were verified-real but graded **fix-followup** — none blocks merge.
 
-- [ ] **`AgentParseError` diagnostics are invisible on the `chat --agent` / `agent run` surfaces** (surfaced by
-  the 2.5-close Step 13 Sonnet review, 2026-07-08). `resolveChatAgent` (agent-source.ts) deliberately surfaces
-  the RAW `AgentParseError` — pinned by `agent-source.test.ts` "surfaces an invalid .agent.yaml as a field-named
-  AgentParseError (not a silent default or CliError)" — and neither `buildChatSession` nor `agent-run.ts` catches
-  it, so a malformed-but-existing `.agent.yaml` reaches the top-level `renderError`/`toUserFacing` and is reduced
-  to exit **1** + the generic "An unexpected internal error occurred" (human AND `--json`). So the field-named,
-  position-enriched diagnostic Step 13 built only actually reaches a user via `list --agents` / `create` /
-  `import` (`catalog.ts` / `authoring.ts`, which DO catch it). **Pre-existing** (predates Step 13; the diff only
-  changed message CONTENT, not this catch-layer gap) and it **conflicts with the deliberate `isCliError === false`
-  test above**, so re-tagging is a cross-surface DESIGN decision, not a mechanical fix — deferred out of the
-  `fix(core)` close-out. Fix options (need a maintainer call on which): (a) wrap the `AgentParseError` into a
-  `CliError('invalid_invocation', err.message, { cause })` at `resolveChatAgent` / the `agent-run`/`chat` callers
-  (revising the pinned test), or (b) teach the top-level `renderError`/`toUserFacing` to render a typed
-  `AgentParseError` as an exit-2 invocation fault. Also relativize the `source` label at the `chat`/`agent run`
-  call site (`agent-source.ts` passes the ABSOLUTE `source.path`, unlike the catalog's workspace-relative `rel`;
-  no secret leak — it is the user-typed path — but it contradicts the parser docstring's "workspace-relative").
-  **Scheduled → 2.6.B** (the conversational-authoring loop needs these diagnostics visible).
-  *(medium · apps/cli/src/chat/agent-source.ts + session-host.ts + commands/agent-run.ts + run.ts)*
+- [x] **`AgentParseError` diagnostics on `chat --agent` / `agent run` — closed 2026-12-05.**
+  MVP-6 Step 1 promotes the typed parser error to a safe field-named exit-2 invocation diagnosis,
+  with relative source labels, in both human and machine-facing paths. The original parser error
+  remains typed (the error is not retagged at source resolution). See [MVP-6](phases/mvp-6.md).
 - [ ] **Residual read-command test pins.** A few low-risk coverage gaps remain after the PR's test additions:
   `pendingHumanGates` with `expiresAt` present and with multiple simultaneous gates; `list --json` no-project
   stderr + invalid-entry `error` machine-contract; the `status` "no node activity" fallback. The production code

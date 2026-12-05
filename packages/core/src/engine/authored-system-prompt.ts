@@ -19,6 +19,8 @@
 import type { Agent } from '@relavium/shared';
 
 import type { AgentPlanConfig } from '../run-plan.js';
+import { materializeSessionPrompt } from './session-context.js';
+import { authoringSystemPrompt } from './authoring-guide.js';
 import { REVIEWER_SYSTEM_PROMPT } from '../reviewer/prompt.js';
 
 /** The planned agent vertex, whose `system_prompt_append` is the only other authored source. */
@@ -37,11 +39,12 @@ export type AuthoredSystemPrompt = string & { readonly [AUTHORED]: true };
  * arm taking an arbitrary string would be the escape hatch the whole design forbids, so it takes a closed
  * union of identities and resolves each to an engine-owned constant.
  */
-export type EngineAuthoredPrompt = 'compaction' | 'reviewer';
+export type EngineAuthoredPrompt = 'compaction' | 'reviewer' | 'authoring';
 
 /** Where an authored system prompt may come from — a closed set, deliberately. */
 export type AuthoredSystemPromptSource =
   | { readonly kind: 'agent'; readonly agent: Agent; readonly node?: AgentNode }
+  | { readonly kind: 'session-agent'; readonly agent: Agent }
   | { readonly kind: 'engine'; readonly prompt: EngineAuthoredPrompt };
 
 /**
@@ -64,7 +67,7 @@ const COMPACTION_SYSTEM_PROMPT =
   'pleasantries and redundant back-and-forth. Write it as notes for an assistant that ' +
   'will continue the conversation — not as a message to the user. Output ONLY the summary.';
 
-const ENGINE_PROMPTS: Readonly<Record<EngineAuthoredPrompt, string>> = {
+const ENGINE_PROMPTS: Readonly<Record<Exclude<EngineAuthoredPrompt, 'authoring'>, string>> = {
   compaction: COMPACTION_SYSTEM_PROMPT,
   // The reviewer's rule and worked examples (ADR-0158 section 5); the person's words, the command and the stop ride a USER message, never this field.
   reviewer: REVIEWER_SYSTEM_PROMPT,
@@ -78,8 +81,11 @@ const ENGINE_PROMPTS: Readonly<Record<EngineAuthoredPrompt, string>> = {
  */
 export function authoredSystemPrompt(source: AuthoredSystemPromptSource): AuthoredSystemPrompt {
   if (source.kind === 'engine') {
-    return brand(ENGINE_PROMPTS[source.prompt]);
+    return brand(
+      source.prompt === 'authoring' ? authoringSystemPrompt() : ENGINE_PROMPTS[source.prompt],
+    );
   }
+  if (source.kind === 'session-agent') return brand(materializeSessionPrompt(source.agent));
   const append = source.node?.system_prompt_append;
   return brand(
     append === undefined || append.length === 0

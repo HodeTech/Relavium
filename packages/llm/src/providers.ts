@@ -2,9 +2,10 @@ import type { ProviderKind } from '@relavium/shared';
 
 import { createAnthropicAdapter } from './adapters/anthropic.js';
 import { createGeminiAdapter } from './adapters/gemini.js';
-import { createOpenAiAdapter } from './adapters/openai.js';
+import { createOpenAiAdapter, endpointKindFor } from './adapters/openai.js';
 import type { ProviderFetch } from './adapters/invocation-work.js';
 import type { LlmProvider, ProviderId } from './types.js';
+import type { EndpointKind } from './output-cap.js';
 
 /**
  * Build the default **keyless** provider adapter for every authored provider id (ADR-0011 /
@@ -66,4 +67,9 @@ export function createCustomOpenAiProvider(deps: {
     baseURL: deps.baseURL,
     ...(deps.fetch === undefined ? {} : { fetch: deps.fetch, fetchChecksBeforeDispatch: true }),
   });
+}
+
+/** Match adapter routing without constructing an adapter or opening credentials. */
+export function configuredEndpointKind(id: ProviderId, baseUrl?: string): EndpointKind {
+  return id === 'openai' || id === 'deepseek' ? endpointKindFor(id, baseUrl) : 'official';
 }

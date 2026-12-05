@@ -41,6 +41,12 @@ export * from './content.js';
 export * from './deadline.js';
 export * from './media-deinline.js';
 export * from './agent.js';
+export {
+  SESSION_CONTEXT_LIMITS,
+  admitSessionData,
+  SessionContextLiteralsSchema,
+} from './session-context-data.js';
+export type { SessionDataAdmission } from './session-context-data.js';
 export * from './node.js';
 export * from './edge.js';
 export * from './workflow.js';

@@ -1,3 +1,4 @@
+import { reviewWarnings } from '../authoring/preflight.js';
 import { lstatSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -344,7 +345,9 @@ export function createImportPort(deps: ImportPortDeps): ImportPort {
           target: sanitizeUntrustedInline(projectRelative(plan) ?? plan.targetDisplay),
           bytes: plan.bytes,
           // The command's own sentences (composed here, not read from the file), one row each: the trailing newline is the stream's.
-          warnings: plan.warnings.map((warning) => sanitizeInline(warning.trimEnd())),
+          warnings: reviewWarnings(plan.warnings).map((warning) =>
+            sanitizeInline(warning.trimEnd()),
+          ),
         },
         commit: commitOf(plan, deps),
       };

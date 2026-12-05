@@ -33,6 +33,7 @@ export interface ExportOffer {
   readonly destination: string;
   /** The bytes the file will take. */
   readonly bytes: number;
+  readonly warnings?: readonly string[];
 }
 
 /** What a commit left: the command's sentence for a file written, or the reason it did not write. */
@@ -91,6 +92,7 @@ export function exportCardText(offer: ExportOffer): ExportCardText {
       `${label('destination')}${shown(offer.destination, DESTINATION_COLUMNS)}`,
       `${label('size')}${bytesText(offer.bytes)}`,
       EXPORT_CANONICAL,
+      ...(offer.warnings ?? []).slice(0, 2).map((warning) => shown(warning, 160)),
     ],
     allow: EXPORT_ALLOW_LABEL,
     deny: EXPORT_DENY_LABEL,

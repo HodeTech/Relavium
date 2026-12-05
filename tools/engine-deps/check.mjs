@@ -62,6 +62,7 @@ const ENGINE_ALLOWLISTS = {
   // adopted by ADR-0034 rather than by a feature PR. `@relavium/shared` joined at ADR-0088 §1.2 (the
   // platform-free `AbortSignalLike` the SDK bridge converts from). A gate that did not cover this package
   // would have let that addition through unexamined, which is what prompted listing it.
+  'packages/authoring': ['@relavium/core', '@relavium/shared'],
   'packages/mcp': ['@modelcontextprotocol/sdk', '@relavium/core', '@relavium/shared', 'zod'],
 };
 

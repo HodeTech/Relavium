@@ -204,6 +204,8 @@ const STANDALONE_COMMANDS = [
   'help',
   'copy',
   'export',
+  'create',
+  'author',
   'edit',
   'scrollback',
   'clear',

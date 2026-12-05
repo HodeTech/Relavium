@@ -677,6 +677,7 @@ const PARKED_ENTER_VERB: Readonly<Record<ParkedRunKind, string>> = {
   budget: 'open',
   several: 'open',
   media: 'ask to continue',
+  admission: 'review closure',
   none: 'say why',
 };
 

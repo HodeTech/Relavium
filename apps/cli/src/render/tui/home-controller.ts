@@ -24,6 +24,7 @@ import {
   type ReplCommandContext,
 } from '../../commands/repl-commands.js';
 import { isSlashCommandLine } from '../../commands/slash-line.js';
+import { directAuthoringRequest } from '../../authoring/direct-request.js';
 import type { RefreshReport } from '../../engine/model-refresh.js';
 import { providerDisplayName } from '../../engine/providers.js';
 import { saveDefaultModel } from '../../chat/default-model-save.js';
@@ -851,6 +852,9 @@ export interface HomeControllerDeps {
    * unavailable in this session.
    */
   readonly importDefined?: (() => Promise<string | undefined>) | undefined;
+  readonly createArtifact?:
+    | (() => Promise<import('../../authoring/flow.js').AuthoringResult>)
+    | undefined;
   /**
    * `/pricing` at the landing (ADR-0140 §9): the popup that sets or clears the operator's own price for a model, records it only on a Yes and
    * ends in its Done step (ADR-0148 §6). It resolves with the ONE notification the Home shows (nothing was written), or `undefined` when the
@@ -892,6 +896,9 @@ export interface HomeControllerDeps {
    * `Esc`); it holds the native action for as long as the question is open. Absent ⇒ such a run says it cannot be continued here.
    */
   readonly continueMedia?: ((runId: string) => Promise<string | undefined>) | undefined;
+  readonly abandonDispatch?:
+    | ((runId: string, hold: NonNullable<RunGates['dispatchHold']>) => Promise<string | undefined>)
+    | undefined;
   /** How long a confirmed exit waits for the run to settle before it abandons it (default {@link HOSTED_RUN_EXIT_GRACE_MS}). */
   readonly exitGraceMs?: number;
   /**
@@ -1024,6 +1031,7 @@ type QueuedInput =
   | { readonly kind: 'paste'; readonly text: string };
 
 export interface HomeController {
+  readonly afterAuthoredLaunch: (before: RunHostSnapshot | undefined) => void;
   // Declared as function PROPERTIES (not methods) so a `useSyncExternalStore(c.subscribe, c.getSnapshot)`
   // unbound reference is sound (no `this`) — matching the chat store's read surface.
   readonly subscribe: (listener: () => void) => () => void;
@@ -2180,6 +2188,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     runId: string,
     back: GateCardScreen['back'],
     from: ScreenOrigin = 'landing',
+    requireAdmissionHold = false,
   ): boolean => {
     const port = deps.gateCards;
     if (port === undefined || !slotAdmits()) return false;
@@ -2202,6 +2211,30 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         back,
         from,
       );
+      return false;
+    }
+    if (requireAdmissionHold && run.dispatchHold === undefined) {
+      notParked(
+        runId,
+        'The admission suspension changed. Reopen the run to review its current state.',
+        back,
+        from,
+      );
+      return false;
+    }
+    if (run.dispatchHold !== undefined) {
+      const abandon = deps.abandonDispatch;
+      if (abandon === undefined || deps.hostedRuns?.snapshot().active?.runId === runId) {
+        notParked(runId, 'Model admission needs review. The run is retained.', back, from);
+        return false;
+      }
+      const hold = run.dispatchHold;
+      openNativeAction(async () => {
+        const notice = await abandon(runId, hold);
+        if (exiting) return;
+        set({ ...parkedPatch() });
+        if (notice !== undefined) notParked(runId, notice, back, from);
+      }, 'Review protected run');
       return false;
     }
     const gates = cardGatesOf(run);
@@ -2319,6 +2352,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     // A request of the Active tab: the tab is left as the key left it (and remembered, so `Esc` comes back to the same run).
     else if (step.kind === 'open-view') openActiveView(step.runId);
+    else if (step.kind === 'open-admission') openGateCard(step.runId, 'landing', 'tab-host', true);
     else if (step.kind === 'open-gate') openGateCard(step.runId, 'landing', 'tab-host');
     // A request of the History tab: its detail waits on the load (the tab says so), which lands only if the person is still waiting for it.
     else if (step.kind === 'open-detail') openHistoryDetail(step.runId);
@@ -3083,6 +3117,25 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * `/import` at the landing: the import popup. Typed and chosen from the palette it is this one function, so the two cannot drift. What the
    * popup writes, it writes only on a Yes; its Done step says what happened, and a No is one notification (ADR-0148 §6).
    */
+  const openCreateCard = (): void => {
+    const create = deps.createArtifact;
+    if (create === undefined) {
+      set({ notice: 'Create is unavailable in this session.' });
+      return;
+    }
+    let author = false;
+    openNativeAction(
+      async () => {
+        const result = await create();
+        author = result.kind === 'open-author';
+      },
+      'Create',
+      {},
+      () => {
+        if (author) startAgentChat(undefined, true);
+      },
+    );
+  };
   const openImportCard = (): void => {
     const importDefined = deps.importDefined;
     if (importDefined === undefined) {
@@ -3319,6 +3372,24 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       { argsNotice: '/providers accepts no arguments.', open: () => openProviderSetup() },
     ],
     ['init', { argsNotice: '/init accepts no arguments.', open: openProjectInit }],
+    [
+      'create',
+      {
+        argsNotice: '/create accepts no arguments. Choose a wizard or starter.',
+        open: openCreateCard,
+      },
+    ],
+    [
+      'author',
+      {
+        argsNotice: '/author accepts no arguments. Describe your workflow in the popup.',
+        open: () => {
+          if (deps.createArtifact === undefined)
+            set({ notice: 'Authoring is unavailable in this session.' });
+          else startAgentChat(undefined, true);
+        },
+      },
+    ],
     [
       'import',
       { argsNotice: '/import accepts no arguments. It asks for the path.', open: openImportCard },
@@ -3711,6 +3782,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const startChatWith = (trimmed: string, draft: string, startSkill: boolean): void => {
     const taken = state.attachments;
     const { message, display, consumed } = outboundOf(trimmed, draft);
+    // Preserve a literal landing description for the chat's direct-authoring
+    // preparation, even when Notes evidence was ineligible. Ordinary chat
+    // keeps its trimmed message and the attachment path is unchanged.
+    const submitted =
+      consumed.length === 0 && directAuthoringRequest(draft) !== undefined ? draft : message;
     const source = withSubmittedFileTouches(notesSource(draft), consumed);
     submitEpoch += 1; // the draft is consumed: a `@` read still on its way must not splice its marker into the empty prompt
     // The message that starts the chat is recallable via Up in it (the input history is in memory only).
@@ -3733,7 +3809,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       (built) => {
         set({ session: built, mode: 'chat', submitBusy: true, exitGuard: undefined });
         activateSession(built, () => {
-          const send = () => sendChatLine(built, message, display, source);
+          const send = () => sendChatLine(built, submitted, display, source);
           const catalog = startSkill ? built.reports?.skills : undefined;
           if (catalog === undefined) {
             void send();
@@ -3782,7 +3858,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * is out of date), its provider has no key, or a server it declares was not approved. A Home that is leaving, or a chat already in front,
    * starts nothing.
    */
-  const startAgentChat = (agent: HomeAgentRequest): void => {
+  const startAgentChat = (agent?: HomeAgentRequest, author = false): void => {
     // No guard on `nativeActionBusy` here: a key reaches a screen only through `handleKey`, which drops every key while one is set. A chat
     // in front or one already building has no agent detail to come from, and is not disturbed all the same.
     if (exiting || state.session !== undefined || state.mode !== 'home') return;
@@ -3804,7 +3880,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       deps.startChat(agent),
       (built) => {
         set({ session: built, mode: 'chat', submitBusy: true, exitGuard: undefined });
-        activateSession(built, () => set({ submitBusy: false }));
+        activateSession(built, () => {
+          set({ submitBusy: false });
+          if (author) overlayCommandFor(built, '/author')?.();
+        });
       },
       (err) => {
         set({
@@ -5003,7 +5082,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return;
     }
     if (row.role === 'parked') {
-      openGateCard(row.id, 'landing');
+      openGateCard(
+        row.id,
+        'landing',
+        'landing',
+        state.parkedRuns.find((run) => run.runId === row.id)?.kind === 'admission',
+      );
       return;
     }
     if (row.role === 'unreadable') {
@@ -5387,6 +5471,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   syncWordsTick();
 
   return {
+    afterAuthoredLaunch: (before) => {
+      if (exiting) return;
+      set({ ...parkedPatch() });
+      refreshHostedRun();
+      if (launchStartedRun(before)) {
+        if (state.mode === 'home') openRunView();
+        else deps.announce?.('Workflow started. Return Home to view or stop it.');
+      }
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

@@ -191,3 +191,71 @@ describe('parseAgent', () => {
     }
   });
 });
+
+describe('ADR-0060 session context admission', () => {
+  const prefix = 'id: summarizer\nprovider: anthropic\nmodel: claude-sonnet-4-6\n';
+  it('preserves a literal prompt without opt-in and admits declared context with opt-in', () => {
+    expect(parseAgent(prefix + 'system_prompt: "{{ctx.unbound}}"').system_prompt).toBe(
+      '{{ctx.unbound}}',
+    );
+    expect(
+      parseAgent(
+        prefix + 'system_prompt: "{{ctx.focus}}"\nsession_context:\n  focus: accessibility',
+      ).session_context,
+    ).toEqual({ focus: 'accessibility' });
+  });
+  it('leaves a workflow reference prompt to the effective workflow contract', () => {
+    const yaml = prefix + 'system_prompt: "{{ctx.focus}}"\nsession_context: {}';
+    expect(() => parseAgent(yaml)).toThrow(AgentParseError);
+    expect(parseAgent(yaml, { context: 'workflow' }).system_prompt).toBe('{{ctx.focus}}');
+    expect(() => parseAgent(INVALID_EXTRA_KEY, { context: 'workflow' })).toThrow(AgentParseError);
+  });
+  it.each(['{{ctx.absent}}', '{{ctx.focus.more}}', '{{ctx.focus | upper}}', '{{inputs.focus}}'])(
+    'refuses an invalid reference: %s',
+    (reference) => {
+      expect(() =>
+        parseAgent(
+          prefix + `system_prompt: "${reference}"\nsession_context:\n  focus: accessibility`,
+        ),
+      ).toThrow(/system_prompt:/);
+    },
+  );
+  it('keeps rejected literal keys and values out of errors', () => {
+    expect(() =>
+      parseAgent(prefix + 'system_prompt: hello\nsession_context:\n  "private.invalid": 42'),
+    ).toThrow(/session_context/);
+    try {
+      parseAgent(prefix + 'system_prompt: "{{ctx.private-marker}}"\nsession_context: {}');
+      expect.unreachable('expected authored admission to refuse');
+    } catch (cause) {
+      expect(cause).toBeInstanceOf(AgentParseError);
+      expect(String(cause)).not.toContain('private-marker');
+    }
+  });
+});
+
+it('ADR-0060 accepts empty values but rejects an empty or over-cap expanded system prompt', () => {
+  const prefix = 'id: summarizer\nprovider: anthropic\nmodel: example\n';
+  const emptyLiteral = '\nsession_context:\n  focus: ""';
+  expect(() => parseAgent(prefix + 'system_prompt: "{{ctx.focus}}"' + emptyLiteral)).toThrow(
+    /expanded prompt must not be empty/,
+  );
+  expect(() =>
+    parseAgent(prefix + 'system_prompt: "Focus: {{ctx.focus}}"' + emptyLiteral),
+  ).not.toThrow();
+  const literal = '\nsession_context:\n  focus: "' + 'x'.repeat(4096) + '"';
+  expect(() =>
+    parseAgent(
+      prefix + 'system_prompt: "' + '{{ctx.focus}}'.repeat(MAX_SOURCE_CHARS / 4096) + '"' + literal,
+    ),
+  ).not.toThrow();
+  expect(() =>
+    parseAgent(
+      prefix +
+        'system_prompt: "' +
+        '{{ctx.focus}}'.repeat(MAX_SOURCE_CHARS / 4096 + 1) +
+        '"' +
+        literal,
+    ),
+  ).toThrow(/expanded prompt exceeds/);
+});

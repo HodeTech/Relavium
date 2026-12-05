@@ -9,6 +9,9 @@ import type { CommandInput, DispatchCommand, DispatchContext } from './input.js'
 // These are route-boundary tests: executors are doubles, not eleven production DB-owner journeys.
 const PRICED = [
   'run',
+  'create',
+  'export',
+  'import',
   'chat',
   'chat-resume',
   'agent.run',
@@ -22,9 +25,6 @@ const UNPRICED = [
   'init',
   'chat-list',
   'chat-export',
-  'create',
-  'export',
-  'import',
   'gate.list',
   'list',
   'logs',

@@ -1,5 +1,6 @@
 import {
   AgentParseError,
+  SessionContextError,
   EngineStateError,
   TRANSIENT_ENGINE_STATE_CODES,
   WorkflowParseError,
@@ -110,7 +111,11 @@ function projectUserFacing(value: unknown): UserFacingError {
     return { code, message, exitCode: cliErrorExitCode(code) };
   }
   // Parser/graph messages carry validated source labels/identifiers, never authored values.
-  if (value instanceof AgentParseError || value instanceof WorkflowParseError) {
+  if (
+    value instanceof AgentParseError ||
+    value instanceof WorkflowParseError ||
+    value instanceof SessionContextError
+  ) {
     const message = ownData(value, 'message');
     if (typeof message !== 'string') return fixedFailure('cli_internal');
     return { code: 'invalid_invocation', message, exitCode: EXIT_CODES.invalidInvocation };

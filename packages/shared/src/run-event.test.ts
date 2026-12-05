@@ -26,6 +26,19 @@ const valid: Record<string, Record<string, unknown>> = {
     inputs: {},
     executionMode: 'local',
   },
+  'run:admission_contract': { type: 'run:admission_contract', ...env, version: 1 },
+  'run:dispatch_blocked': {
+    type: 'run:dispatch_blocked',
+    ...env,
+    reason: 'catalog_unavailable',
+    nodes: [{ nodeId: 'n', nextAttemptNumber: 1 }],
+  },
+  'run:dispatch_released': {
+    type: 'run:dispatch_released',
+    ...env,
+    blockedSequenceNumber: 6,
+    disposition: 'continue',
+  },
   'node:started': { type: 'node:started', ...env, nodeId: 'n', nodeType: 'agent' },
   'agent:token': {
     type: 'agent:token',
@@ -752,11 +765,14 @@ describe('RunEvent union — every variant', () => {
     }
   });
 
-  it('covers exactly the 29 canonical colon-namespaced names, pinned to a literal list', () => {
+  it('covers exactly the 32 canonical colon-namespaced names, pinned to a literal list', () => {
     // A hardcoded contract list — independent of RUN_EVENT_TYPES — so the union and the
     // constant cannot silently drift together.
     const CONTRACT_NAMES = [
       'run:started',
+      'run:admission_contract',
+      'run:dispatch_blocked',
+      'run:dispatch_released',
       'node:started',
       'agent:token',
       'agent:reasoning', // EA6 (2.5.H) — the reasoning counterpart of agent:token
@@ -1865,4 +1881,26 @@ describe('durable independent missing-price qualifier', () => {
       ).toBe(false);
     }
   });
+});
+
+describe('run admission contract event (ADR-0195)', () => {
+  it.each([undefined, 0, -1, 1.5, '1', Number.MAX_SAFE_INTEGER + 1])(
+    'refuses malformed versions (%s)',
+    (version) => {
+      expect(
+        RunEventSchema.safeParse({ ...env, type: 'run:admission_contract', version }).success,
+      ).toBe(false);
+    },
+  );
+
+  it.each([1, 2, 3])(
+    'retains integer version %s for the host to compare to its durable marker',
+    (version) => {
+      expect(parseStoredRunEvent({ ...env, type: 'run:admission_contract', version })).toEqual({
+        ...env,
+        type: 'run:admission_contract',
+        version,
+      });
+    },
+  );
 });

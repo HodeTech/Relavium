@@ -35,11 +35,11 @@ function fixture(failAt, stdout = `${BUILT}${FINALIZED}`) {
   };
 }
 
-test('fresh pipeline orders five mapped dependency emits before the sole candidate prepack and seal', async () => {
+test('fresh pipeline orders six mapped dependency emits before the sole candidate prepack and seal', async () => {
   const ports = fixture();
   assert.equal(await emitFreshPackage(ports), 'actual inspected receipt');
   const commands = ports.calls.filter((call) => call.args);
-  const packages = ['shared', 'llm', 'core', 'db', 'mcp'].map((name) =>
+  const packages = ['shared', 'llm', 'core', 'authoring', 'db', 'mcp'].map((name) =>
     join(ports.repository, 'packages', name),
   );
   assert.deepEqual(
@@ -51,8 +51,8 @@ test('fresh pipeline orders five mapped dependency emits before the sole candida
     packages,
   );
   assert.deepEqual(
-    commands.slice(0, 5).map((call) => call.args),
-    Array.from({ length: 5 }, () => [
+    commands.slice(0, packages.length).map((call) => call.args),
+    Array.from({ length: packages.length }, () => [
       'exec',
       'tsc',
       '-p',
@@ -69,14 +69,18 @@ test('fresh pipeline orders five mapped dependency emits before the sole candida
   // Each package's build state goes immediately before that package compiles, never after.
   assert.deepEqual(
     ports.calls
-      .slice(0, 10)
+      .slice(0, packages.length * 2)
       .map((call) => (call.remove ? `remove ${call.remove}` : `exec ${call.cwd}`)),
     packages.flatMap((path) => [`remove ${path}`, `exec ${path}`]),
   );
   // Only the sole prepack learns the private staging directory.
-  assert.ok(commands.slice(0, 5).every((call) => call.env === ports.env));
-  assert.deepEqual(commands[5].args, ['pack', '--pack-destination', ports.destination]);
-  assert.deepEqual(commands[5].env, {
+  assert.ok(commands.slice(0, packages.length).every((call) => call.env === ports.env));
+  assert.deepEqual(commands[packages.length].args, [
+    'pack',
+    '--pack-destination',
+    ports.destination,
+  ]);
+  assert.deepEqual(commands[packages.length].env, {
     HOME: 'synthetic',
     RELAVIUM_CLI_CANDIDATE_STAGING: ports.staging,
   });
@@ -84,7 +88,7 @@ test('fresh pipeline orders five mapped dependency emits before the sole candida
   assert.ok(commands.every((call) => !call.args.includes('turbo') && !call.args.includes('build')));
 });
 
-for (const failAt of [1, 2, 3, 4, 5, 6])
+for (const failAt of [1, 2, 3, 4, 5, 6, 7])
   test(`failure at emission ${failAt} prevents later work and seal`, async () => {
     const ports = fixture(failAt);
     await assert.rejects(emitFreshPackage(ports), /synthetic dependency or prepack failure/);

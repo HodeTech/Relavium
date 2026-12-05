@@ -4,6 +4,7 @@ import { RunEventSchema, type RunEvent } from './run-event.js';
 import { RunSuspensionReducer, RunSuspensionCorruptionError } from './run-suspension.js';
 const RUN = 'offline-run';
 const TS = '2026-10-03T00:00:00.000Z';
+const RETRY_DEADLINE = '2026-10-03T00:00:02.000Z';
 let seq = 0;
 const quoted = AllowanceQuoteResultSchema.parse({
   kind: 'quoted',
@@ -570,3 +571,343 @@ for (const legacy of [false, true])
     expect(r.pendingMediaJobs(RUN)).toEqual([]);
     expect(r.pendingGates(RUN)).toMatchObject([{ gateId: 'sibling' }]);
   });
+
+function markedDispatchRows(): {
+  readonly start: RunEvent;
+  readonly marker: RunEvent;
+  readonly block: RunEvent;
+  readonly release: (
+    disposition: 'continue' | 'abandon',
+    blockedSequenceNumber?: number,
+  ) => RunEvent;
+  readonly cancelled: RunEvent;
+} {
+  const start = row({
+    sequenceNumber: 0,
+    type: 'run:started',
+    workflowId: '00000000-0000-4000-8000-000000000001',
+    inputs: {},
+    executionMode: 'local',
+  });
+  const marker = row({ sequenceNumber: 1, type: 'run:admission_contract', version: 2 });
+  const block = row({
+    sequenceNumber: 2,
+    type: 'run:dispatch_blocked',
+    reason: 'catalog_unavailable',
+    nodes: [{ nodeId: 'agent', nextAttemptNumber: 1 }],
+  });
+  return {
+    start,
+    marker,
+    block,
+    release: (disposition, blockedSequenceNumber = 2) =>
+      row({
+        sequenceNumber: 3,
+        type: 'run:dispatch_released',
+        blockedSequenceNumber,
+        disposition,
+      }),
+    cancelled: row({ sequenceNumber: 4, type: 'run:cancelled' }),
+  };
+}
+
+it('recognizes a real v2 dispatch hold without synthetic gate or media jobs', () => {
+  const { start, marker, block, release } = markedDispatchRows();
+  const reducer = fold([start, marker, block]);
+  expect(reducer.pendingDispatchHold(RUN)).toEqual(block);
+  expect(reducer.pendingGates(RUN)).toEqual([]);
+  expect(reducer.pendingMediaJobs(RUN)).toEqual([]);
+  expect(reducer.isResumable(RUN)).toBe(true);
+  reducer.apply(release('continue'));
+  expect(reducer.pendingDispatchHold(RUN)).toBeUndefined();
+  expect(reducer.releasedDispatchBasis(RUN)).toEqual([
+    {
+      nodeId: 'agent',
+      nextAttemptNumber: 1,
+      blockedSequenceNumber: 2,
+      releasedSequenceNumber: 3,
+    },
+  ]);
+  expect(reducer.isResumable(RUN)).toBe(true);
+  reducer.apply(
+    row({ sequenceNumber: 4, type: 'node:started', nodeId: 'agent', nodeType: 'agent' }),
+  );
+  expect(reducer.releasedDispatchBasis(RUN)).toEqual([]);
+  expect(reducer.isResumable(RUN)).toBe(false);
+});
+
+it('refuses an unmarked, v1, or future version dispatch suspension', () => {
+  const { start, block } = markedDispatchRows();
+  corruption([start, block], 'dispatch_hold_conflict');
+  for (const version of [1, 3])
+    corruption(
+      [start, row({ sequenceNumber: 1, type: 'run:admission_contract', version }), block],
+      'dispatch_hold_conflict',
+    );
+});
+
+it('refuses repeated holds, wrong release identity, release without hold, and progression while held', () => {
+  const { start, marker, block, release, cancelled } = markedDispatchRows();
+  const prefix = [start, marker, block];
+  for (const event of [
+    { ...block, sequenceNumber: 3 },
+    release('continue', 1),
+    cancelled,
+    { ...completed(), sequenceNumber: 3 },
+    { ...humanPause(), sequenceNumber: 3 },
+  ])
+    corruption([...prefix, event], 'dispatch_hold_conflict');
+  corruption([start, marker, release('continue')], 'dispatch_hold_conflict');
+  corruption(
+    [...prefix, release('continue'), { ...release('continue'), sequenceNumber: 4 }],
+    'dispatch_hold_conflict',
+  );
+});
+
+it('requires abandonment to settle cancellation as its next durable event', () => {
+  const { start, marker, block, release, cancelled } = markedDispatchRows();
+  const reducer = fold([start, marker, block, release('abandon')]);
+  expect(() => reducer.assertReplayComplete(RUN)).toThrow(RunSuspensionCorruptionError);
+  expect(() => reducer.isResumable(RUN)).toThrow(RunSuspensionCorruptionError);
+  corruption(
+    [start, marker, block, release('abandon'), { ...completed(), sequenceNumber: 4 }],
+    'dispatch_hold_conflict',
+  );
+  reducer.apply(cancelled);
+  expect(reducer.isResumable(RUN)).toBe(false);
+  expect(reducer.pendingDispatchHold(RUN)).toBeUndefined();
+});
+
+it('keeps existing pending gates while holding separately runnable work', () => {
+  const { start, marker, block } = markedDispatchRows();
+  const gate = { ...humanPause('g1', 'review'), sequenceNumber: 2 };
+  const held = { ...block, sequenceNumber: 3 };
+  const reducer = fold([start, marker, gate, held]);
+  expect(reducer.pendingGates(RUN)).toMatchObject([{ nodeId: 'review', gateId: 'g1' }]);
+  expect(reducer.pendingDispatchHold(RUN)).toEqual(held);
+  expect(reducer.isResumable(RUN)).toBe(true);
+});
+
+it('refuses duplicate hold nodes, completed nodes, or still-parked nodes', () => {
+  const { start, marker, block } = markedDispatchRows();
+  const duplicate = row({
+    sequenceNumber: 2,
+    type: 'run:dispatch_blocked',
+    reason: 'authority_changed',
+    nodes: [
+      { nodeId: 'agent', nextAttemptNumber: 1 },
+      { nodeId: 'agent', nextAttemptNumber: 2 },
+    ],
+  });
+  corruption([start, marker, duplicate], 'dispatch_hold_conflict');
+  for (const exclusive of [completed(), humanPause()])
+    corruption(
+      [start, marker, { ...exclusive, sequenceNumber: 2 }, { ...block, sequenceNumber: 3 }],
+      'dispatch_hold_conflict',
+    );
+});
+
+function retryWitness(nodeId: string): readonly RunEvent[] {
+  return [
+    row({ sequenceNumber: 2, type: 'node:started', nodeId, nodeType: 'agent' }),
+    row({
+      sequenceNumber: 3,
+      type: 'node:retrying',
+      nodeId,
+      attemptNumber: 1,
+      error: { code: 'provider_unavailable', message: 'offline', retryable: true },
+      delayMs: 100,
+    }),
+  ];
+}
+
+it('requires an exact prior agent-start and retry witness before holding a later attempt', () => {
+  const { start, marker, block } = markedDispatchRows();
+  const held = (nextAttemptNumber: number, deadlineAt?: string): RunEvent =>
+    row({
+      sequenceNumber: 5,
+      type: 'run:dispatch_blocked',
+      reason: 'catalog_unavailable',
+      nodes: [
+        { nodeId: 'agent', nextAttemptNumber, ...(deadlineAt === undefined ? {} : { deadlineAt }) },
+      ],
+    });
+  const witness = retryWitness('agent');
+  corruption([start, marker, held(2, RETRY_DEADLINE)], 'dispatch_hold_conflict');
+  corruption([start, marker, ...witness.slice(0, 1), held(2)], 'dispatch_hold_conflict');
+  corruption([start, marker, ...witness.slice(0, 1), held(1)], 'dispatch_hold_conflict');
+  corruption([start, marker, held(1, RETRY_DEADLINE)], 'dispatch_hold_conflict');
+  corruption([start, marker, ...witness, held(3, RETRY_DEADLINE)], 'dispatch_hold_conflict');
+  corruption([start, marker, ...witness, held(2, TS)], 'dispatch_hold_conflict');
+  corruption(
+    [
+      start,
+      marker,
+      ...witness,
+      row({
+        sequenceNumber: 4,
+        type: 'node:started',
+        nodeId: 'agent',
+        nodeType: 'agent',
+        attemptNumber: 2,
+      }),
+      held(2),
+    ],
+    'dispatch_hold_conflict',
+  );
+  expect(
+    fold([start, marker, ...witness, held(2, RETRY_DEADLINE)]).pendingDispatchHold(RUN),
+  ).toBeDefined();
+  expect(fold([start, marker, block]).pendingDispatchHold(RUN)).toBeDefined();
+});
+
+it('does not reset a previously released attempt or original deadline on reblock or dispatch', () => {
+  const { start, marker, release } = markedDispatchRows();
+  const held = row({
+    sequenceNumber: 4,
+    type: 'run:dispatch_blocked',
+    reason: 'catalog_unavailable',
+    nodes: [{ nodeId: 'agent', nextAttemptNumber: 2, deadlineAt: RETRY_DEADLINE }],
+  });
+  const prefix = [
+    start,
+    marker,
+    ...retryWitness('agent'),
+    held,
+    { ...release('continue', 4), sequenceNumber: 5 },
+  ];
+  for (const node of [
+    { nodeId: 'agent', nextAttemptNumber: 1 },
+    { nodeId: 'agent', nextAttemptNumber: 2 },
+    { nodeId: 'agent', nextAttemptNumber: 2, deadlineAt: '2026-10-03T00:00:01.000Z' },
+  ])
+    corruption(
+      [
+        ...prefix,
+        row({
+          sequenceNumber: 6,
+          type: 'run:dispatch_blocked',
+          reason: 'route_changed',
+          nodes: [node],
+        }),
+      ],
+      'dispatch_hold_conflict',
+    );
+  corruption(
+    [
+      ...prefix,
+      row({
+        sequenceNumber: 6,
+        type: 'node:started',
+        nodeId: 'agent',
+        nodeType: 'agent',
+        attemptNumber: 1,
+      }),
+    ],
+    'dispatch_hold_conflict',
+  );
+  const r = fold([...prefix, { ...held, sequenceNumber: 6 }]);
+  expect(r.pendingDispatchHold(RUN)).toBeDefined();
+  r.apply({ ...release('continue', 6), sequenceNumber: 7 });
+  expect(r.releasedDispatchBasis(RUN)).toEqual([
+    {
+      nodeId: 'agent',
+      nextAttemptNumber: 2,
+      deadlineAt: RETRY_DEADLINE,
+      blockedSequenceNumber: 6,
+      releasedSequenceNumber: 7,
+    },
+  ]);
+  r.apply(
+    row({
+      sequenceNumber: 8,
+      type: 'node:started',
+      nodeId: 'agent',
+      nodeType: 'agent',
+      attemptNumber: 2,
+    }),
+  );
+  expect(r.releasedDispatchBasis(RUN)).toEqual([]);
+  r.apply(
+    row({
+      sequenceNumber: 9,
+      type: 'node:retrying',
+      nodeId: 'agent',
+      attemptNumber: 2,
+      error: { code: 'provider_unavailable', message: 'offline', retryable: true },
+      delayMs: 100,
+    }),
+  );
+  expect(() =>
+    r.apply(
+      row({
+        sequenceNumber: 10,
+        type: 'run:dispatch_blocked',
+        reason: 'catalog_unavailable',
+        nodes: [{ nodeId: 'agent', nextAttemptNumber: 3, deadlineAt: '2026-10-03T00:00:03.000Z' }],
+      }),
+    ),
+  ).toThrow(RunSuspensionCorruptionError);
+});
+
+it('retains independent released attempts until each corresponding node is started or settled', () => {
+  const { start, marker, release } = markedDispatchRows();
+  const held = row({
+    sequenceNumber: 4,
+    type: 'run:dispatch_blocked',
+    reason: 'authority_changed',
+    nodes: [
+      { nodeId: 'agent', nextAttemptNumber: 1 },
+      { nodeId: 'other', nextAttemptNumber: 2, deadlineAt: RETRY_DEADLINE },
+    ],
+  });
+  const r = fold([
+    start,
+    marker,
+    ...retryWitness('other'),
+    held,
+    { ...release('continue', 4), sequenceNumber: 5 },
+  ]);
+  r.apply({ ...completed('agent'), sequenceNumber: 6 });
+  expect(r.releasedDispatchBasis(RUN)).toMatchObject([
+    { nodeId: 'other', nextAttemptNumber: 2, deadlineAt: RETRY_DEADLINE },
+  ]);
+  expect(r.isResumable(RUN)).toBe(true);
+  r.apply(row({ sequenceNumber: 7, type: 'run:cancelled' }));
+  expect(r.releasedDispatchBasis(RUN)).toEqual([]);
+  expect(r.isResumable(RUN)).toBe(false);
+});
+
+it('does not alter sibling paid-job evidence while holding or releasing separate runnable work', () => {
+  const { start, marker, block, release } = markedDispatchRows();
+  const job = row({
+    sequenceNumber: 2,
+    type: 'media_job:submitted',
+    nodeId: 'media',
+    jobId: 'offline-job',
+    provider: 'openai',
+    model: 'offline',
+    modality: 'image',
+    startedAt: TS,
+    deadlineAt: '2026-10-03T00:01:00.000Z',
+    units: 2,
+    acceptedCostMicrocents: 10,
+  });
+  const reducer = fold([start, marker, job, { ...block, sequenceNumber: 3 }]);
+  expect(reducer.pendingMediaJobs(RUN)).toEqual([job]);
+  reducer.apply({ ...release('continue', 3), sequenceNumber: 4 });
+  expect(reducer.pendingMediaJobs(RUN)).toEqual([job]);
+});
+
+it('owns the blocked node evidence rather than aliasing caller-owned event objects', () => {
+  const { start, marker, block, release } = markedDispatchRows();
+  if (block.type !== 'run:dispatch_blocked') throw new Error('invalid test fixture');
+  const reducer = fold([start, marker, block]);
+  block.nodes.splice(0);
+  const observed = reducer.pendingDispatchHold(RUN);
+  observed?.nodes.splice(0);
+  reducer.apply(release('continue'));
+  expect(reducer.releasedDispatchBasis(RUN)).toMatchObject([
+    { nodeId: 'agent', nextAttemptNumber: 1 },
+  ]);
+});

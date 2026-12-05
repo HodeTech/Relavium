@@ -452,8 +452,8 @@ changes no permission; and know that the question and the answer are kept with t
 > `notify` its os arm. The CLI wires both only in the approval-gated chat host; `relavium run` (and `gate`) wire
 > neither, so a workflow whose agent node grants one of these four is refused before the run starts (exit `2`),
 > naming the tool, rather than failing with `tool_unavailable` partway through (2.6.A, MVP-1). The check reads the
-> grant in the workflow file: a node's `tools:`, or its inline agent's. A `$ref`'d agent's own grant is not
-> resolvable from the file and is not checked. MCP tools reach through their own arm and pass, but `relavium run`
+> grant in the effective workflow: a node's `tools:`, or its agent's. Explicit `$ref` entries are resolved and
+> checked before a fresh launch under [ADR-0058](../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md). MCP tools reach through their own arm and pass, but `relavium run`
 > wires that arm only when an inline agent declares `mcp_servers`, so `mcp_call` without a declared server still
 > fails at its first call. A run resumed by `relavium gate` or `budget resume` is not re-checked. `invoke_agent`
 > and `read_media` are outside this check: they need an engine delegate rather than a host arm, no path wires either

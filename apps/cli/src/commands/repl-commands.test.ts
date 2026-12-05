@@ -85,6 +85,8 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'help',
       'copy',
       'export',
+      'create',
+      'author',
       'edit',
       'scrollback',
       'clear',
@@ -225,7 +227,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
 
   it('replCommandList renders the slash hint, formatReplHelp lists every command', () => {
     expect(replCommandList()).toBe(
-      '/models, /mode, /effort, /thinking, /permissions, /settings, /context, /remember, /notes, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /doctor, /help, /copy, /export, /edit, /scrollback, /clear, /cancel, /exit',
+      '/models, /mode, /effort, /thinking, /permissions, /settings, /context, /remember, /notes, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /doctor, /help, /copy, /export, /create, /author, /edit, /scrollback, /clear, /cancel, /exit',
     );
     const help = formatReplHelp();
     for (const command of REPL_COMMANDS) {
@@ -262,6 +264,8 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     '  /help  List the available slash commands.',
     '  /copy  Copy the whole transcript to the system clipboard (OSC 52).',
     '  /export  Scaffold the session so far to a .relavium.yaml.',
+    '  /create  Create and review an agent or workflow.',
+    '  /author  Draft a workflow with the current model; review before saving.',
     '  /edit  Open the transcript in $EDITOR (read-only — to search or copy).',
     '  /scrollback  Dump the transcript into the terminal’s native scrollback (to copy or search).',
     '  /clear  End this conversation (saved + resumable) and start a fresh session.',
@@ -351,6 +355,8 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'help',
       'copy',
       'export',
+      'create',
+      'author',
       'edit',
       'scrollback',
       'clear',
@@ -370,6 +376,8 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'resume',
       'run',
       'workflows',
+      'create',
+      'author',
       'agents',
       'skills',
       'notes',
