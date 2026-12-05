@@ -2,6 +2,9 @@ import { mkdtempSync, rmSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DbOpenError } from '@relavium/db';
+import Database from 'better-sqlite3';
+import { DrizzleError } from 'drizzle-orm';
 import * as preflight from './preflight.js';
 import { generatePrivateDraft, preparePrivateDraft } from './private-drafts.js';
 import type { DraftHostOptions } from './draft.js';
@@ -183,6 +186,109 @@ workflow:
       ),
     ).rejects.toThrow(/\/models/);
     expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('refuses a credential-shaped synthetic request before generation using the CLI redaction floor', async () => {
+    const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>();
+    await expect(
+      generatePrivateDraft(
+        'agent',
+        'Create an agent. Example: https://example.invalid/?api_ key=opaque-test-value',
+        {
+          ...options(),
+          generate,
+          route: () => ({ provider: 'anthropic', model: 'claude-sonnet-4-6' }),
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/Remove recognized credential values/);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    new DbOpenError('open_failed', 'synthetic private failure', '/synthetic-private-path'),
+    new Database.SqliteError('synthetic private failure', 'SQLITE_BUSY'),
+    new DrizzleError({
+      cause: new Database.SqliteError('synthetic private failure', 'SQLITE_IOERR_READ'),
+    }),
+  ])('refuses a known local metadata read failure without provider egress', async (failure) => {
+    vi.mocked(preflight.withAuthoringFacts).mockImplementation(() => {
+      throw failure;
+    });
+    const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>();
+    await expect(
+      generatePrivateDraft(
+        'agent',
+        'Summarize text',
+        {
+          ...options(),
+          generate,
+          route: () => ({ provider: 'anthropic', model: 'claude-sonnet-4-6' }),
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({
+      code: 'invalid_invocation',
+      message: 'Local authoring could not read model metadata. Check local catalog access and retry.',
+      cause: failure,
+    });
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('does not pay for a correction when local metadata becomes unreadable after generation', async () => {
+    const failure = new DbOpenError('open_failed', 'synthetic private failure', '/synthetic-path');
+    const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>().mockImplementation(() => {
+      vi.mocked(preflight.withAuthoringFacts).mockImplementation(() => {
+        throw failure;
+      });
+      return Promise.resolve({
+        kind: 'completed',
+        stopReason: 'stop',
+        text: agent,
+        content: [],
+        usage: { input: 1, output: 1 },
+      });
+    });
+    await expect(
+      generatePrivateDraft(
+        'agent',
+        'Summarize text',
+        {
+          ...options(),
+          generate,
+          route: () => ({ provider: 'anthropic', model: 'claude-sonnet-4-6' }),
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({
+      code: 'invalid_invocation',
+      cause: failure,
+    });
+    expect(generate).toHaveBeenCalledOnce();
+  });
+
+  it('preserves unexpected metadata and auxiliary faults rather than treating them as refusals', async () => {
+    const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>();
+    const args = {
+      ...options(),
+      generate,
+      route: () => ({ provider: 'anthropic' as const, model: 'claude-sonnet-4-6' }),
+    };
+    const signal = new AbortController().signal;
+    const unexpected = new Error('synthetic programming fault');
+    vi.mocked(preflight.withAuthoringFacts).mockImplementationOnce(() => {
+      throw unexpected;
+    });
+    await expect(generatePrivateDraft('agent', 'Summarize text', args, signal)).rejects.toBe(
+      unexpected,
+    );
+    expect(generate).not.toHaveBeenCalled();
+    const accounting = new Error('synthetic money durability failure');
+    generate.mockRejectedValueOnce(accounting);
+    await expect(generatePrivateDraft('agent', 'Summarize text', args, signal)).rejects.toBe(
+      accounting,
+    );
+    expect(generate).toHaveBeenCalledOnce();
   });
 
   it('does not accept late output after the current route changes during generation', async () => {

@@ -4,12 +4,18 @@ import {
   validateReviewedDraft,
   assertReviewedRoute,
   GeneratedPolicyError,
+  type AuthoringFacts,
   type AuthoredKind,
 } from '@relavium/authoring';
 import { WorkflowParseError, WorkflowValidationError } from '@relavium/core';
+import { DbOpenError, isOwnedStorageFailure } from '@relavium/db';
 import { scrubSecrets } from '@relavium/llm';
+import Database from 'better-sqlite3';
+import { DrizzleError, DrizzleQueryError } from 'drizzle-orm';
+import { getSystemErrorName } from 'node:util';
 
 import { CliError } from '../process/errors.js';
+import { redactSourceExcerpt } from '../render/sanitize.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
 import type { ArtifactDraft, DraftHostOptions, DraftRoute } from './draft.js';
 import { advisoryLines, withAuthoringFacts } from './preflight.js';
@@ -41,6 +47,54 @@ function refuse(message: string): never {
   throw new CliError('invalid_invocation', message);
 }
 
+class LocalAuthoringMetadataError extends CliError {
+  constructor(cause: unknown) {
+    super(
+      'invalid_invocation',
+      'Local authoring could not read model metadata. Check local catalog access and retry.',
+      { cause },
+    );
+  }
+}
+
+/** This is a local read refusal, not a new source of storage-failure provenance. */
+function isLocalMetadataReadFailure(error: unknown): boolean {
+  if (
+    isOwnedStorageFailure(error) ||
+    (error instanceof DbOpenError && error.code === 'open_failed')
+  )
+    return true;
+  const cause =
+    error instanceof DrizzleError || error instanceof DrizzleQueryError ? error.cause : error;
+  if (cause instanceof Database.SqliteError)
+    return /^SQLITE_(?:BUSY|LOCKED|IOERR|CANTOPEN|CORRUPT|NOTADB|PERM|READONLY)(?:_|$)/u.test(
+      cause.code,
+    );
+  if (!(cause instanceof Error)) return false;
+  const code: unknown = Object.getOwnPropertyDescriptor(cause, 'code')?.value;
+  const errno: unknown = Object.getOwnPropertyDescriptor(cause, 'errno')?.value;
+  return (
+    Object.getOwnPropertyDescriptor(cause, 'syscall')?.value === 'lstat' &&
+    (code === 'EACCES' || code === 'EPERM' || code === 'EIO' || code === 'ELOOP' || code === 'ENOTDIR') &&
+    typeof errno === 'number' &&
+    Number.isSafeInteger(errno) &&
+    errno < 0 &&
+    getSystemErrorName(errno) === code
+  );
+}
+
+function withPrivateFacts<T>(
+  options: PrivateDraftOptions,
+  action: (facts: AuthoringFacts) => T,
+): T {
+  try {
+    return withAuthoringFacts(options.home, action, options.providers);
+  } catch (error) {
+    if (isLocalMetadataReadFailure(error)) throw new LocalAuthoringMetadataError(error);
+    throw error;
+  }
+}
+
 /** Selected-kind validation; no destination lookup, writes, providers, tools or MCP connection. */
 export function preparePrivateDraft(
   kind: AuthoredKind,
@@ -51,10 +105,9 @@ export function preparePrivateDraft(
   options.assertAdmitting();
   if (Buffer.byteLength(content, 'utf8') > MAX_BYTES || scrubSecrets(content) !== content)
     refuse('The draft is too large or contains a recognized credential shape.');
-  const prepared = withAuthoringFacts(
-    options.home,
+  const prepared = withPrivateFacts(
+    options,
     (facts) => validateReviewedDraft(kind, content, facts, options.parentGrants()),
-    options.providers,
   );
   if (
     Buffer.byteLength(prepared.content, 'utf8') > MAX_BYTES ||
@@ -112,11 +165,14 @@ export async function generatePrivateDraft(
   if (selected === undefined || options.generate === undefined)
     refuse('Select a configured model in /models before authoring.');
   const route = { ...selected };
+  if (userSelectedRequest.trim() === '' || userSelectedRequest.length > MAX_REQUEST)
+    refuse('Describe the artifact in 1–4,096 characters.');
+  if (redactSourceExcerpt(userSelectedRequest) !== userSelectedRequest)
+    refuse('Remove recognized credential values before authoring.');
   try {
-    withAuthoringFacts(
-      options.home,
+    withPrivateFacts(
+      options,
       (facts) => assertReviewedRoute(route.provider, route.model, false, facts),
-      options.providers,
     );
   } catch (error) {
     if (error instanceof GeneratedPolicyError)
@@ -128,10 +184,6 @@ export async function generatePrivateDraft(
   const assertSelected = () => {
     if (!sameRoute(options.route?.(), route)) refuse(ROUTE_REMEDY);
   };
-  if (userSelectedRequest.trim() === '' || userSelectedRequest.length > MAX_REQUEST)
-    refuse('Describe the artifact in 1–4,096 characters.');
-  if (scrubSecrets(userSelectedRequest) !== userSelectedRequest)
-    refuse('Remove recognized credential values before authoring.');
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     signal.throwIfAborted();
     options.assertAdmitting();
@@ -176,6 +228,7 @@ export async function generatePrivateDraft(
       );
     } catch (error) {
       if (
+        error instanceof LocalAuthoringMetadataError ||
         !(
           error instanceof AuthoringError ||
           error instanceof WorkflowParseError ||

@@ -94,7 +94,7 @@ it.each(['home-chat', 'standalone'] as const)(
  * fake session forwards submissions to this callback; chat-direct-authoring.test.ts
  * separately exercises the real shared line handler and its provider boundary. */
 it.each(['home-chat', 'standalone'] as const)(
-  '%s prepares a literal draft without a modal at 80×24 and opens only explicit review',
+  '%s shows foreground preparation, readiness and Escape stop at 80×24 before explicit review',
   async (host) => {
     const root = mkdtempSync(join(tmpdir(), 'relavium-direct-authoring-host-'));
     const cwd = join(root, 'project');
@@ -110,12 +110,20 @@ it.each(['home-chat', 'standalone'] as const)(
         catalog: () => CHAT_TEXT_CAPABILITY_FLAGS,
       }),
     );
-    const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>().mockResolvedValue({
-      kind: 'completed',
-      stopReason: 'stop',
-      text: AUTHORING_EXAMPLE,
-      content: [],
-      usage: { input: 1, output: 1 },
+    let finishGeneration: (() => void) | undefined;
+    let generationSignal: AbortSignal | undefined;
+    const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>((input) => {
+      generationSignal = input.signal;
+      return new Promise((resolve) => {
+        finishGeneration = () =>
+          resolve({
+            kind: 'completed',
+            stopReason: 'stop',
+            text: AUTHORING_EXAMPLE,
+            content: [],
+            usage: { input: 1, output: 1 },
+          });
+      });
     });
     const options = {
       cwd,
@@ -133,6 +141,8 @@ it.each(['home-chat', 'standalone'] as const)(
     };
     const original = 'PR inceleyen bir workflow oluştur.';
     const ordinary: string[] = [];
+    let preparing: AbortController | undefined;
+    const onAbort = (): void => preparing?.abort();
     const afterSubmit = async (message: string): Promise<void> => {
       if (reviewCurrentDraftRequest(message)) {
         await runAuthoringFlow(bound, 'chat', true, 'resume');
@@ -143,7 +153,32 @@ it.each(['home-chat', 'standalone'] as const)(
         ordinary.push(message);
         return;
       }
-      await prepareForegroundDraft(bound, offer, new AbortController().signal);
+      // The actual line-handler's notices and abort routing are tested in
+      // chat-direct-authoring.test.ts. Mirror the same display-only store
+      // notice port and stop signal here, under both mounted composers.
+      const controller = new AbortController();
+      preparing = controller;
+      try {
+        const result = await prepareForegroundDraft(bound, offer, controller.signal, () =>
+          mount?.store.notice(`Preparing ${offer.kind} draft… · Esc stop`),
+        );
+        if (result.kind === 'prepared')
+          mount?.store.notice(
+            [
+              `Workflow draft ready · ${result.draft.slug}`,
+              'Tools: none · no file written · not executed',
+              'Say “review draft” to inspect or keep it privately. Temporary execution is not available.',
+            ].join('\n'),
+          );
+        else if (result.kind === 'cancelled')
+          mount?.store.notice('Draft preparation stopped. The previous draft was kept.');
+      } catch (cause) {
+        if (controller.signal.aborted && cause === controller.signal.reason)
+          mount?.store.notice('Draft preparation stopped. The previous draft was kept.');
+        else throw cause;
+      } finally {
+        preparing = undefined;
+      }
     };
     try {
       const surface = host === 'home-chat' ? ('home-chat' as const) : ('standalone-chat' as const);
@@ -151,6 +186,8 @@ it.each(['home-chat', 'standalone'] as const)(
         nativePrompt: true,
         reports: { surface, create: bound, author: bound },
         afterSubmit,
+        standalone: { onAbort },
+        hosted: { session: { onAbort } },
       };
       mount =
         host === 'home-chat'
@@ -160,15 +197,34 @@ it.each(['home-chat', 'standalone'] as const)(
       await m.settle();
       ordinary.length = 0; // the Home fixture sends its own initial message to enter chat
       await m.typeLine(original);
+      await vi.waitFor(() => expect(m.text()).toContain('Preparing workflow draft'), {
+        timeout: 5000,
+      });
+      expect(m.text()).toContain('Esc stop');
+      expect(m.channel?.ui.getSnapshot().active).toBe(false);
+      expect(port.current()).toBeUndefined();
+      expect(generate).toHaveBeenCalledOnce();
+      finishGeneration?.();
       await vi.waitFor(
         () => {
-          expect(m.submitted).toContain(original);
+          expect(m.text()).toContain('Workflow draft ready');
           expect(port.current()).toMatchObject({ kind: 'workflow', reviewOnly: true });
         },
         { timeout: 5000 },
       );
+      expect(m.text()).toContain('not executed');
+      const prior = port.current();
+      const replacement = 'Replace draft: Create a workflow for notes.';
+      await m.typeLine(replacement);
+      await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(2), { timeout: 5000 });
       expect(m.channel?.ui.getSnapshot().active).toBe(false);
-      expect(generate).toHaveBeenCalledOnce();
+      m.key(KEYS.escape);
+      await vi.waitFor(() => expect(generationSignal?.aborted).toBe(true), { timeout: 5000 });
+      finishGeneration?.();
+      await vi.waitFor(() => expect(m.text()).toContain('Draft preparation stopped'), {
+        timeout: 5000,
+      });
+      expect(port.current()).toBe(prior);
       expect(ordinary).toEqual([]);
       await m.typeLine('review draft');
       await vi.waitFor(() => expect(m.text()).toContain('Inspect YAML'), { timeout: 5000 });
@@ -180,11 +236,13 @@ it.each(['home-chat', 'standalone'] as const)(
         timeout: 5000,
       });
       expect(port.current()).toBeDefined();
-      expect(generate).toHaveBeenCalledOnce();
+      expect(generate).toHaveBeenCalledTimes(2);
       await m.typeLine('ordinary follow-up');
       expect(ordinary).toEqual(['ordinary follow-up']);
-      expect(m.submitted).toEqual([original, 'review draft', 'ordinary follow-up']);
+      expect(m.submitted).toEqual([original, replacement, 'review draft', 'ordinary follow-up']);
     } finally {
+      onAbort();
+      finishGeneration?.();
       mount?.unmount();
       fallback.ui.dispose();
       facts.mockRestore();
