@@ -148,6 +148,9 @@ describe('kept private definition custody', () => {
       }),
       { mode: 0o600 },
     );
+    expect(() => owner('session-a', false).list()).toThrow(/recovery/);
+    expect(existsSync(pending)).toBe(true);
+    expect(readFileSync(current, 'utf8')).toBe(saved);
     expect(owner('session-a').list()).toHaveLength(2);
     expect(existsSync(pending)).toBe(false);
     const corrupt = JSON.stringify({ version: 1, before: '0'.repeat(64), drafts: [] });

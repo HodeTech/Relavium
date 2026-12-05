@@ -26,6 +26,8 @@ export function textPerspectiveTurnOptions(input: {
     return undefined;
   if (
     source?.text.trim() !== line ||
+    (source.reviewerEligible === false &&
+      (source.literalEligible !== true || source.noteEligible !== false)) ||
     (display !== undefined && display.trim() !== line) ||
     (source.fileMarkers?.length ?? 0) !== 0 ||
     (source.fileTouches?.length ?? 0) !== 0

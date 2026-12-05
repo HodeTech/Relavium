@@ -1591,21 +1591,27 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (stripFocus !== undefined) state = { ...state, stripFocus };
   };
   let noteEvidenceIneligible = false;
+  let literalEvidenceIneligible = false;
+  const invalidateNoteInput = (): void => {
+    noteEvidenceIneligible = true;
+    literalEvidenceIneligible = true;
+  };
   let reviewerBulkInput = false;
   const noteMarkers = new NoteDraftMarkers();
   const set = (patch: Partial<HomeControllerState>): void => {
     const noticeRevision = state.noticeRevision + ('notice' in patch ? 1 : 0);
     const before = state;
     state = { ...state, ...patch, noticeRevision };
-    if (!noteMarkers.edit(before.input, state.input)) noteEvidenceIneligible = true;
+    if (!noteMarkers.edit(before.input, state.input)) invalidateNoteInput();
     if (state.input.text === '') {
       noteEvidenceIneligible = false;
+      literalEvidenceIneligible = false;
       reviewerBulkInput = false;
     } else if (
       patch.input !== undefined &&
       (before.mode !== state.mode || patch.session !== undefined)
     )
-      noteEvidenceIneligible = true;
+      invalidateNoteInput();
     // The attachments pending on the draft are the ones it still names (ADR-0061; round 2 sitting #3): after every change to the draft or to
     // the list, a file whose `@path` marker left the draft is dropped for good (`attachmentsOfDraft`), on the landing, the work page's docked
     // prompt and the chat in front alike, so the chip bar and the next send read the same list and a marker typed later is plain text.
@@ -1626,7 +1632,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           ),
       )
     )
-      noteEvidenceIneligible = true;
+      invalidateNoteInput();
     if ('snapshot' in patch || 'parkedRuns' in patch) followRows(patch);
     if (before.screen !== undefined && state.screen === undefined) restoreRowFocus(patch);
     // A screen or a card that opens or closes ends the swallowed `Enter` (see `focusJustDropped`): the first key after the landing comes
@@ -3854,7 +3860,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         // The message comes back to the prompt and the failure is shown WHOLE, in the notice area that wraps and pages: the one-row line it
         // used to be cut the remedy off at 80 columns (observed). A draft that looks like a key never gets here: it was refused above.
         const restorable = state.input.text === '';
-        if (restorable) noteEvidenceIneligible = source === undefined;
+        if (restorable) {
+          noteEvidenceIneligible = source === undefined || source.noteEligible === false;
+          literalEvidenceIneligible = source === undefined;
+          reviewerBulkInput = source?.reviewerEligible === false && source.literalEligible !== true;
+        }
         set({
           notice: `Couldn’t start the chat: ${failureLine(err)}`,
           ...(restorable ? { input: editorFromText(draft), attachments: taken } : {}),
@@ -4289,7 +4299,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         return;
       case 'draft': {
         const clean = draftText(step.text);
-        if (clean !== step.text) noteEvidenceIneligible = true;
+        if (clean !== step.text) invalidateNoteInput();
         if (step.unmarkedBulk === true) reviewerBulkInput = true;
         set({ palette: undefined, input: editorFromText(clean), notice: undefined });
         return;
@@ -4385,7 +4395,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           ...(canonicalTouch === undefined ? {} : { canonicalTouch }),
         });
         set({ input, attachments: list });
-        if (!noteMarkers.add(state.input.text, offset, marker)) noteEvidenceIneligible = true;
+        if (!noteMarkers.add(state.input.text, offset, marker)) invalidateNoteInput();
         if (dropped > 0) {
           owner.note(
             `pending attachment limit (${MAX_PENDING_ATTACHMENTS}) reached — oldest dropped`,
@@ -4542,7 +4552,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       set({ search: undefined });
     } else if (step.kind === 'accept') {
       history = resetHistoryNav(history); // the accepted entry is the live buffer, not a nav result (Down mustn't clobber it)
-      noteEvidenceIneligible = true;
+      invalidateNoteInput();
       set({
         search: undefined,
         input: editorFromText(step.text),
@@ -4600,7 +4610,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       action.motion === 'up' ? historyPrev(history, state.input.text) : historyNext(history);
     if (recall !== null) {
       history = recall.history;
-      noteEvidenceIneligible = true;
+      invalidateNoteInput();
       set({
         input: editorFromText(recall.text),
         attachments: state.attachments.filter((item) => item.kind === 'command'),
@@ -4672,16 +4682,19 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // whose `@marker` is present + all carried commands) into the outbound frame, show the compact form in the
   // transcript, and clear exactly the consumed attachments. The line leaves the editor on every path, and a FILE goes
   // with it (`set` keeps only the attachments the draft still names).
-  const notesSource = (text: string): SubmittedNoteSource | undefined =>
-    noteEvidenceIneligible
+  const notesSource = (text: string): SubmittedNoteSource | undefined => {
+    const cleanPaste = noteEvidenceIneligible && !literalEvidenceIneligible && !reviewerBulkInput;
+    return noteEvidenceIneligible && !cleanPaste
       ? undefined
       : {
           text,
-          ...(reviewerBulkInput ? { reviewerEligible: false } : {}),
+          ...(reviewerBulkInput || cleanPaste ? { reviewerEligible: false } : {}),
+          ...(cleanPaste ? { noteEligible: false, literalEligible: true } : {}),
           fileMarkers: state.attachments.flatMap((item) =>
             item.kind === 'file' ? [mentionMarker(item.path)] : [],
           ),
         };
+  };
 
   const applySubmitAction = (active: HomeChatSession, line: string): void => {
     if (line === '' && state.attachments.length === 0 && pumpQueue(active, true)) {
@@ -4968,7 +4981,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       case 'newline':
       case 'kill': {
         if (action.kind === 'append') {
-          if (hasLossyNoteInput(raw, action.char)) noteEvidenceIneligible = true;
+          if (hasLossyNoteInput(raw, action.char)) invalidateNoteInput();
           if (isUnmarkedBulkInput(raw)) reviewerBulkInput = true;
         }
         const next = applyEditorAction(state.input, action);
@@ -5061,6 +5074,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           attachments: restoreQueuedAttachments(item.attachments),
         });
         noteEvidenceIneligible = !item.noteEligible;
+        literalEvidenceIneligible = !item.noteEligible || item.reviewerEligible === false;
         reviewerBulkInput = item.reviewerEligible === false;
         return;
       }
@@ -5205,7 +5219,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       key.meta !== true &&
       exampleIsShown(state.homePage === 'start', state.input.text)
     ) {
-      noteEvidenceIneligible = true;
+      invalidateNoteInput();
       set({ input: editorFromText(EXAMPLE_PROMPT), notice: undefined });
       return;
     }
@@ -5231,7 +5245,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         // cursor key at a boundary — applyEditorAction returns the SAME reference) must not clear a visible notice
         // the person is reading; only a real change does (the first real edit means the user has moved on).
         if (action.kind === 'append') {
-          if (hasLossyNoteInput(input, action.char)) noteEvidenceIneligible = true;
+          if (hasLossyNoteInput(input, action.char)) invalidateNoteInput();
           if (isUnmarkedBulkInput(input)) reviewerBulkInput = true;
         }
         const next = applyEditorAction(state.input, action);
@@ -5340,14 +5354,16 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // the old bracketed-paste gate and additionally refuses a pending approval (the fail-closed floor, ADR-0057)
     // and a card. Type-ahead behind a busy/overlay state is deferred (2.5.B).
     const pasted = draftText(text);
-    const ineligible = oversizedNotePaste(text) || hasLossyNoteInput(text, pasted);
+    const lossy = hasLossyNoteInput(text, pasted);
+    const ineligible = oversizedNotePaste(text) || lossy;
     // An open `ask_user` card owns a paste (ADR-0132): it goes into the card's own-answer field or is dropped.
     if (pasted.length > 0 && state.session?.store.pasteIntoQuestion(pasted, ineligible) === true)
       return;
     if (state.session?.store.getSnapshot().queueControls !== undefined) return;
     const path = pathPastedInPalette(state.palette, pasted);
     if (pasted.length === 0 || !pasteEditable(path !== undefined)) return;
-    if (ineligible) noteEvidenceIneligible = true;
+    if (lossy) invalidateNoteInput();
+    else if (ineligible) noteEvidenceIneligible = true;
     if (path !== undefined && state.palette?.state.unmarkedBulk === true) reviewerBulkInput = true;
     // An append clears a stale notice, like a typed edit.
     history = resetHistoryNav(history); // a paste is a real edit ⇒ end history nav (parity with append/backspace/kill)

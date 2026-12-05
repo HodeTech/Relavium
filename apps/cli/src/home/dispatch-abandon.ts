@@ -7,8 +7,9 @@ import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { abandonProtectedDispatch } from '../run-core/abandon-dispatch.js';
 
 function dispatchHoldReason(hold: DispatchHoldDisplay | undefined): string {
-  if (hold?.reason === 'authority_changed') return 'workspace authority changed';
-  if (hold?.reason === 'route_changed') return 'a model route changed';
+  if (hold === undefined) return 'the run is suspended';
+  if (hold.reason === 'authority_changed') return 'workspace authority changed';
+  if (hold.reason === 'route_changed') return 'a model route changed';
   return 'model capability verification is unavailable';
 }
 

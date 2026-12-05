@@ -261,12 +261,12 @@ export async function generatePrivateDraft(
   userSelectedRequest: string,
   options: PrivateDraftOptions,
   signal: AbortSignal,
+  projectWorkflow = false,
 ): Promise<PrivateDraft> {
   const selected = options.route?.();
   if (selected === undefined || options.generate === undefined)
     refuse('Select a configured model in /models before authoring.');
   const route = { ...selected };
-  assertGenerationRequest(userSelectedRequest, route, options);
   const assertSelected = () => {
     if (!sameRoute(options.route?.(), route)) refuse(ROUTE_REMEDY);
   };
@@ -275,6 +275,7 @@ export async function generatePrivateDraft(
     signal.throwIfAborted();
     options.assertAdmitting();
     assertSelected();
+    assertGenerationRequest(userSelectedRequest, route, options);
     const result = await options.generate({
       prompt: 'authoring',
       model: route.model,
@@ -286,6 +287,9 @@ export async function generatePrivateDraft(
         provider: route.provider,
         model: route.model,
         allowedTools: [],
+        ...(projectWorkflow && kind === 'workflow'
+          ? { routePolicy: 'Use only explicitly requested verified project routes.' }
+          : {}),
         ...(kind === 'agent'
           ? {
               schemaExample: {
@@ -319,7 +323,7 @@ export async function generatePrivateDraft(
           .replace(/^\x60{3}(?:yaml|yml)?\s*\n/u, '')
           .replace(/\n\x60{3}$/u, ''),
         { ...options, parentGrants: () => new Set<string>() },
-        route,
+        projectWorkflow && kind === 'workflow' ? undefined : route,
       );
     } catch (error) {
       if (

@@ -2025,15 +2025,21 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // folded buffer, never a stale capture.
   const editorRef = useRef<EditorState>(emptyEditor());
   const noteEvidenceIneligible = useRef(false);
+  const literalEvidenceIneligible = useRef(false);
+  const invalidateNoteInput = () => {
+    noteEvidenceIneligible.current = true;
+    literalEvidenceIneligible.current = true;
+  };
   const reviewerBulkInput = useRef(false);
   const [noteMarkers] = useState(() => new NoteDraftMarkers());
   const applyEditor = (next: (current: EditorState) => EditorState): void => {
     const previous = editorRef.current;
     const value = next(previous);
     editorRef.current = value;
-    if (!noteMarkers.edit(previous, value)) noteEvidenceIneligible.current = true;
+    if (!noteMarkers.edit(previous, value)) invalidateNoteInput();
     if (value.text === '') {
       noteEvidenceIneligible.current = false;
+      literalEvidenceIneligible.current = false;
       reviewerBulkInput.current = false;
     }
     setEditor(value);
@@ -2297,7 +2303,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           !kept.some((candidate) => candidate.kind === 'file' && candidate.path === item.path),
       )
     )
-      noteEvidenceIneligible.current = true;
+      invalidateNoteInput();
     attachmentsRef.current = kept;
     setAttachments(kept);
   };
@@ -2357,8 +2363,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           historyRef.current = resetHistoryNav(historyRef.current); // a real edit ends history navigation
           return insertAtCursor(current, `${marker} `);
         });
-        if (!noteMarkers.add(editorRef.current.text, offset, marker))
-          noteEvidenceIneligible.current = true;
+        if (!noteMarkers.add(editorRef.current.text, offset, marker)) invalidateNoteInput();
         addAttachment({
           kind: 'file',
           path,
@@ -2644,7 +2649,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (!activationReady.current) return;
     // Line breaks normalised and control characters dropped, as a typed chunk is (`draftText`, MVP-11 unit 7 round 2: F6).
     const pasted = draftText(text);
-    const ineligible = oversizedNotePaste(text) || hasLossyNoteInput(text, pasted);
+    const lossy = hasLossyNoteInput(text, pasted);
+    const ineligible = oversizedNotePaste(text) || lossy;
     if (text.length === 0) return;
     disarmInterrupt();
     pickEnter.typed(); // a paste is typing: the next `Enter` is the person's
@@ -2666,7 +2672,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       paletteOpen: path === undefined && overlayPaste.paletteOpen,
     });
     if (!editable) return;
-    if (ineligible) noteEvidenceIneligible.current = true;
+    if (lossy) invalidateNoteInput();
+    else if (ineligible) noteEvidenceIneligible.current = true;
     if (path !== undefined) {
       if (paletteRef.current?.state.unmarkedBulk === true) reviewerBulkInput.current = true;
       applyPalette(undefined);
@@ -3010,7 +3017,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           // The accepted entry becomes the live buffer, NOT a history-nav result — reset nav (idempotent) so a
           // subsequent Down doesn't clobber it with the stale pre-search draft, and a subsequent Up saves it fresh.
           historyRef.current = resetHistoryNav(historyRef.current);
-          noteEvidenceIneligible.current = true;
+          invalidateNoteInput();
           applyAttachments(attachmentsRef.current.filter((item) => item.kind === 'command'));
           return editorFromText(step.text); // history never owns a picker selection
         });
@@ -3026,7 +3033,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       const step = foldPaletteKey(char, key, paletteNow);
       if (step.kind === 'draft') {
         const clean = draftText(step.text);
-        if (clean !== step.text) noteEvidenceIneligible.current = true;
+        if (clean !== step.text) invalidateNoteInput();
         if (step.unmarkedBulk === true) reviewerBulkInput.current = true;
         applyPalette(undefined);
         applyEditor(() => editorFromText(clean));
@@ -3161,6 +3168,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         applyEditor(() => editorFromText(item.text));
         applyAttachments(restoreQueuedAttachments(item.attachments));
         noteEvidenceIneligible.current = !item.noteEligible;
+        literalEvidenceIneligible.current = !item.noteEligible || item.reviewerEligible === false;
         reviewerBulkInput.current = item.reviewerEligible === false;
         return;
       }
@@ -3168,7 +3176,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const action = reduceChatKey(char, key, editorRef.current.text, isRunning);
     switch (action.kind) {
       case 'append':
-        if (hasLossyNoteInput(char, action.char)) noteEvidenceIneligible.current = true;
+        if (hasLossyNoteInput(char, action.char)) invalidateNoteInput();
         if (isUnmarkedBulkInput(char)) reviewerBulkInput.current = true;
         applyEditor((current) => applyEditorAction(current, action));
         return;
@@ -3199,7 +3207,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
               : historyNext(historyRef.current);
           if (recall === null) return current;
           historyRef.current = recall.history;
-          noteEvidenceIneligible.current = true;
+          invalidateNoteInput();
           applyAttachments(attachmentsRef.current.filter((item) => item.kind === 'command'));
           return editorFromText(recall.text);
         });
@@ -3239,15 +3247,21 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           runShell(parsed); // a `!command` → the shell escape (carried outputs stay pending; a file goes with the line)
           return;
         }
-        const source: SubmittedNoteSource | undefined = noteEvidenceIneligible.current
-          ? undefined
-          : {
-              text: action.line,
-              ...(reviewerBulkInput.current ? { reviewerEligible: false } : {}),
-              fileMarkers: attachmentsRef.current.flatMap((item) =>
-                item.kind === 'file' ? [mentionMarker(item.path)] : [],
-              ),
-            };
+        const cleanPaste =
+          noteEvidenceIneligible.current &&
+          !literalEvidenceIneligible.current &&
+          !reviewerBulkInput.current;
+        const source: SubmittedNoteSource | undefined =
+          noteEvidenceIneligible.current && !cleanPaste
+            ? undefined
+            : {
+                text: action.line,
+                ...(reviewerBulkInput.current || cleanPaste ? { reviewerEligible: false } : {}),
+                ...(cleanPaste ? { noteEligible: false, literalEligible: true } : {}),
+                fileMarkers: attachmentsRef.current.flatMap((item) =>
+                  item.kind === 'file' ? [mentionMarker(item.path)] : [],
+                ),
+              };
         if (isSlashCommandLine(trimmed) || attachmentsRef.current.length === 0) {
           // a slash command, or a plain message with no attachments — the simple path (message === display)
           historyRef.current = recordHistory(historyRef.current, action.line);

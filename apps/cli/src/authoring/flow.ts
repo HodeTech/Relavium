@@ -298,7 +298,7 @@ export function previewRows(content: string): string[] {
       // Preserve every distinction lost by the terminal safety projection. Escaped lines
       // show their precise Unicode code points, with explicit line and continuation markers.
       const safe = flowLine(line);
-      const encoded = safe !== line;
+      const encoded = safe !== line || /[ \t]$/u.test(line);
       const shown = encoded
         ? Array.from(
             line,
@@ -1492,6 +1492,8 @@ function needsFullSamplePreview(
     overview(route, 44) !== route ||
     overview(guidanceLine, 44) !== guidanceLine ||
     flowLine(guidanceLine) !== guidanceLine ||
+    /[ \t]$/u.test(guidanceLine) ||
+    /[ \t]$/u.test(inputLine) ||
     overview(inputLine, 44) !== inputLine ||
     flowLine(inputLine) !== inputLine
   );
@@ -1789,6 +1791,7 @@ export async function prepareForegroundDraft(
     request.description,
     privateOptions(port),
     signal,
+    project && request.kind === 'workflow',
   );
   if (signal.aborted || port.current() !== prior) return { kind: 'cancelled' };
   port.options.assertAdmitting?.();

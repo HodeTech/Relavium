@@ -123,6 +123,10 @@ describe('private reviewed agent sample confirmation', () => {
       }
       expect(reviewed.join(' ')).toContain('Summarize text.');
       expect(reviewed.join(' ')).toContain('first line');
+      // The second line ends in two significant spaces; the exact-review
+      // representation is labelled as code points rather than trimming them.
+      expect(reviewed.join(' ')).toContain('U+73 U+65 U+63 U+6F U+6E U+64');
+      expect(reviewed.join(' ')).toContain('U+20 U+20');
       await f.settle('chord');
       expect(f.test).not.toHaveBeenCalled();
       expect(f.channel.ui.getSnapshot().details.join(' ')).toContain('tools: none');
@@ -259,6 +263,15 @@ describe('private reviewed agent sample confirmation', () => {
       });
     });
     const operation = runDraftSampleFlow(f.port, 'sample');
+    let settled = false;
+    void operation.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
     try {
       await f.settle('chord');
       f.press('y', { ...none, ctrl: true });
@@ -266,6 +279,8 @@ describe('private reviewed agent sample confirmation', () => {
       await vi.waitFor(() => expect(f.test).toHaveBeenCalledOnce());
       f.press('', { ...none, escape: true });
       expect(observedSignal?.aborted).toBe(true);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(settled).toBe(false);
       finish?.();
       await operation;
       expect(f.channel.ui.getSnapshot().active).toBe(false);

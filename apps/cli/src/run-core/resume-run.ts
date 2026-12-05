@@ -404,6 +404,13 @@ export async function resumeRun(
     assertWorkflowCatalogValid(workflow, wiring.workflowModelCatalog, {
       legacyModalityAdmission: true,
       pollingMediaNodeIds: new Set(parked.checkpoint.pendingMediaJobs.map((job) => job.nodeId)),
+      settledNodeIds: new Set(
+        [...parked.checkpoint.nodeStates].flatMap(([id, state]) =>
+          state.status === 'completed' || state.status === 'failed' || state.status === 'skipped'
+            ? [id]
+            : [],
+        ),
+      ),
       customRoute: (provider) => providers.endpointKind?.(provider) === 'custom',
     });
   // A budget rejection is fatal and dispatches no agent. Do not spawn tools merely to reject it.

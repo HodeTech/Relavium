@@ -100,6 +100,19 @@ describe('resolveWorkflowSource', () => {
     },
   );
 
+  it.skipIf(process.platform === 'win32')(
+    'reads an ordinary workflow when the custody entry is dangling',
+    () => {
+      mkdirSync(join(home, '.relavium'), { recursive: true });
+      symlinkSync(join(home, 'missing-custody'), join(home, '.relavium', 'artifacts-v1'));
+      const ordinary = join(root, 'ordinary.yaml');
+      writeFileSync(ordinary, YAML);
+      expect(
+        resolveWorkflowSource(ordinary, { cwd: root, homeDir: home, projectConfigDir: undefined }),
+      ).toEqual({ path: ordinary, yaml: YAML });
+    },
+  );
+
   it('reads an explicit relative path against the cwd', () => {
     writeFileSync(join(root, 'flow.yaml'), YAML);
     const src = resolveWorkflowSource('./flow.yaml', {

@@ -14,49 +14,55 @@ function creationClause(text: string): string {
   return (request.split(/[.!?\n:]/u, 1)[0] ?? '').replace(/[’‘]/gu, "'");
 }
 
-/**
- * Deliberately recognize clear creation requests rather than guessing intent
- * from a whole transcript. Ambiguous requests stay in ordinary chat.
- * The original text is retained unchanged; a clear user request can prepare a draft, never start a run.
- */
-export function directAuthoringRequest(text: string): DirectAuthoringRequest | undefined {
-  if (text.length > MAX_AUTHORING_REQUEST_CHARS) return undefined;
-  const first = creationClause(text);
+const ENGLISH_CREATION =
+  /^(?:(?:please|(?:can|could|would|will)\s+you|i\s+(?:want|need)\s+you\s+to)\s+)?(?:create|build|generate|make|draft)\s+(?:(?:a|an|the)\s+)?(?:(?!\b(?:a|an|the|to|of|about|for|using|with|from|on|in|explaining|describing|discussing|create|build|generate|make|draft)\b)[\p{L}\p{N}_'-]+\s+){0,14}?(workflow|agent|assistant)(?:\s+(?:for|that|which|with|to|using|called|named|in|from)\b|\s*$)/iu;
+const TURKISH_CREATION =
+  /(?:^|\s)(workflow|iş akışı|agent|ajan)\s+(?:oluştur(?:un|abilir\s+misin)?|hazırla(?:yın|yabilir\s+misin)?|tasarla(?:yın|yabilir\s+misin)?)(?:\s+lütfen)?\s*$/iu;
+
+function selectedCreation(
+  description: string,
+): { readonly kind: AuthoredKind; readonly project: boolean } | undefined {
+  const first = creationClause(description);
   if (
     first.length === 0 ||
     /^[/!>']/u.test(first) ||
     /[\x60"“”«»]/u.test(first) ||
     /(?:örnek cümle|alıntı|\bdedi\b|\bdiyor\b)/iu.test(first) ||
-    /\b(?:how|why|what|explain|don't|do not|never)\b|(?:nasıl|neden|nedir|oluşturma|hazırlama)/iu.test(
-      first,
-    )
+    /\b(?:don't|don’t|do not|never)\s+(?:create|build|generate|make|draft)\b/iu.test(description) ||
+    /(?:^|\s)(?:oluşturma|hazırlama|tasarlama)(?:[.!?\s]|$)/iu.test(description)
   )
     return undefined;
-
-  const turkish =
-    /\b(workflow|iş akışı|agent|ajan)\s+(?:oluştur(?:abilir|ur|un)?|hazırla(?:yabilir|r|yın)?|tasarla(?:yabilir|r|yın)?)(?:\s+(?:mısın|misin|musun|lütfen))?\s*$/iu.exec(
-      first,
-    )?.[1];
-  const english =
-    /^(?:(?:please|(?:can|could|would|will)\s+you|i\s+(?:want|need)\s+you\s+to)\s+)?(?:create|build|generate|make|draft)\s+(?:(?:a|an|the)\s+)?(?:(?!\b(?:a|an|the|to|of|about|for|using|with|from|on|in|explaining|describing|discussing|create|build|generate|make|draft)\b)[\p{L}\p{N}_'-]+\s+){0,14}?(workflow|agent|assistant)(?:\s+(?:for|that|which|with|to|using|called|named|in|from)\b|\s*$)/iu.exec(
-      first,
-    )?.[1];
-  const noun = (turkish ?? english)?.toLocaleLowerCase('tr');
-  if (noun === undefined) return undefined;
-  const kind = noun === 'workflow' || noun === 'iş akışı' ? 'workflow' : 'agent';
-  return { kind, description: text };
+  const english = ENGLISH_CREATION.exec(first);
+  if (english !== null) {
+    return {
+      kind: english[1]?.toLowerCase() === 'workflow' ? 'workflow' : 'agent',
+      project: /\bproject\s+(?:workflow|agent|assistant)\b/iu.test(english[0]),
+    };
+  }
+  if (/\b(?:how|why|what|explain)\b|(?:nasıl|neden|nedir)/iu.test(first)) return undefined;
+  const turkish = TURKISH_CREATION.exec(first);
+  const noun = turkish?.[1]?.toLocaleLowerCase('tr');
+  if (noun === undefined || turkish === null) return undefined;
+  return {
+    kind: noun === 'workflow' || noun === 'iş akışı' ? 'workflow' : 'agent',
+    project: /(?:^|\s)projeye(?:\s+bir)?$/iu.test(first.slice(0, turkish.index).trimEnd()),
+  };
 }
 
-/** Explicit destination and replacement intent, never inferred from model text. */
+/**
+ * Recognize an explicit creation action, never a request to execute.
+ * Preserve the complete original description for review.
+ */
+export function directAuthoringRequest(text: string): DirectAuthoringRequest | undefined {
+  if (text.length > MAX_AUTHORING_REQUEST_CHARS) return undefined;
+  const selected = selectedCreation(text);
+  return selected === undefined ? undefined : { kind: selected.kind, description: text };
+}
+
+/** Destination must belong to the same first creation action. */
 export function explicitProjectArtifact(request: DirectAuthoringRequest): boolean {
-  const first = creationClause(request.description);
-  const noun =
-    /\b(?:create|build|generate|make|draft)\s+(?:(?:a|an|new)\s+)*project\s+(workflow|agent|assistant)\b|\bprojeye\s+(?:bir\s+)?(workflow|iş akışı|agent|ajan)\s+(?:oluştur|hazırla|tasarla)/iu.exec(
-      first,
-    );
-  const matched = (noun?.[1] ?? noun?.[2])?.toLocaleLowerCase('tr');
-  if (matched === undefined) return false;
-  return request.kind === (matched === 'workflow' || matched === 'iş akışı' ? 'workflow' : 'agent');
+  const selected = selectedCreation(request.description);
+  return selected?.kind === request.kind && selected.project;
 }
 
 /** Deliberately exact user-owned prefix. Consume at most one formatting space/tab; preserve the sample, including additional indentation and newlines. */

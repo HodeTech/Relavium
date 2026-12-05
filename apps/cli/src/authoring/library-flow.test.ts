@@ -95,12 +95,19 @@ describe('native source-qualified library review', () => {
       );
       const get = () => channel.ui.getSnapshot();
       const wanted = get().options.findIndex((entry) => entry.value === value);
-      while (get().selected !== wanted)
+      for (
+        let attempt = 0;
+        get().selected !== wanted && attempt < get().options.length + 1;
+        attempt++
+      )
         press('', {
           ...none,
           downArrow: get().selected < wanted,
           upArrow: get().selected > wanted,
         });
+      expect(get().selected, `Could not select ${value}; current selection ${get().selected}`).toBe(
+        wanted,
+      );
       press('', { ...none, return: true });
     };
     return {

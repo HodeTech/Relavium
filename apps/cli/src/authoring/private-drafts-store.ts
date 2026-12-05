@@ -135,8 +135,11 @@ export class PrivateDraftStore {
   }
 
   list(): readonly Kept[] {
-    return this.#access(false, (_folder, current) =>
-      (current?.state.drafts ?? []).filter((draft) => draft.owner === this.#owner),
+    return this.#access(
+      false,
+      (_folder, current) =>
+        (current?.state.drafts ?? []).filter((draft) => draft.owner === this.#owner),
+      !this.options.canKeep(),
     );
   }
 
@@ -208,15 +211,22 @@ export class PrivateDraftStore {
   #access<T>(
     create: boolean,
     action: (folder: InstructionStateDirectory | undefined, current: Stored | undefined) => T,
+    inspectionOnly = false,
   ): T {
     this.options.assertAdmitting();
+    if (!inspectionOnly) this.#assertWrite();
     try {
       const owner = instructionStateDirectory(this.options.home, create);
       const folder =
         owner === undefined ? undefined : instructionStateChild(owner, 'artifacts-v1', create);
       if (folder === undefined) return action(undefined, undefined);
       if (create && owner !== undefined) syncStateDirectory(owner);
+      // Plan inspection never opens or creates the writer claim. The bounded
+      // checked read refuses a pending recovery and never publishes it.
+      if (inspectionOnly) return action(folder, settle(folder, false));
+      this.#assertWrite();
       return withOwnedStateClaim(folder, CLAIM, () => {
+        this.#assertWrite();
         const current = settle(folder);
         return action(folder, current);
       });

@@ -715,10 +715,16 @@ function foldAuthorText(text: string): string {
 export function authorLine(text: string): string {
   // Host glyphs and card-drawing characters, none of which an author's text may carry: the core's refusal set, the box-drawing block and
   // every glyph of the table, so a gate's message cannot draw a status, a marker or a rule of the host's own (ADR-0145 §5, "Host glyphs").
-  return blankHostGlyphs(screenText(foldAuthorText(sanitizeUntrustedInline(text)))).replace(
-    CHORD_TOKENS,
-    '[chord]',
-  );
+  return projectAuthorLine(sanitizeUntrustedInline(text));
+}
+
+/** Terminal/legend projection of rows whose individual output leaves were already redacted. */
+export function authorLineFromMaskedOutput(text: string): string {
+  return projectAuthorLine(sanitizeInline(text));
+}
+
+function projectAuthorLine(text: string): string {
+  return blankHostGlyphs(screenText(foldAuthorText(text))).replace(CHORD_TOKENS, '[chord]');
 }
 
 /** The same author-text floor for review surfaces that also carry live keyboard legends. */

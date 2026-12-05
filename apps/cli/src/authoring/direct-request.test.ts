@@ -12,6 +12,8 @@ describe('direct authoring request', () => {
     ['PR açıklamalarını inceleyen bir workflow oluştur. İki agent paralel çalışsın.', 'workflow'],
     ['  Ürün hikayelerini inceleyen bir agent oluşturabilir misin?\nYalnızca metin.  ', 'agent'],
     ['Create a workflow with one agent. Use my selected model.', 'workflow'],
+    ['Create a workflow that explains how to summarize meeting notes.', 'workflow'],
+    ['Create a workflow. Do not run it yet.', 'workflow'],
     ['Create an assistant-guided workflow.', 'workflow'],
     ['Create a PR description review workflow.', 'workflow'],
     ['Could you create a workflow for text summaries?', 'workflow'],
@@ -28,6 +30,9 @@ describe('direct authoring request', () => {
     'Workflow nasıl oluşturulur?',
     'Explain how to create a workflow.',
     'Do not create an agent.',
+    'Bu araç bir workflow oluşturur.',
+    'Bu araç bir workflow oluşturabilir.',
+    "Create a workflow. Don't create anything yet; just explain the options.",
     'Don’t create a workflow.',
     'Create a summary of this workflow.',
     'Create a tutorial to build a workflow.',
@@ -109,4 +114,11 @@ it('recognizes only literal sample commands and preserves multiline text data', 
   expect(directDraftSample('test draft:\t\tindented')).toBe('\tindented');
   expect(directDraftSample('Please explain test draft: text')).toBeUndefined();
   expect(directDraftSample('> test draft: text')).toBeUndefined();
+});
+
+it('binds the project destination to the first creation clause', () => {
+  const nested = 'Create a workflow that explains how to create a project workflow.';
+  const project = 'Create a project workflow from supplied notes.';
+  expect(explicitProjectArtifact({ kind: 'workflow', description: nested })).toBe(false);
+  expect(explicitProjectArtifact({ kind: 'workflow', description: project })).toBe(true);
 });

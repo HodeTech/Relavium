@@ -182,6 +182,23 @@ function refusePrivateSource(): never {
   );
 }
 
+function verifiedDanglingCustody(root: string): boolean {
+  try {
+    const before = lstatSync(root, { bigint: true });
+    if (!before.isSymbolicLink()) return false;
+    try {
+      realpathSync.native(root);
+      return false;
+    } catch (cause) {
+      if (errnoCode(cause) !== 'ENOENT') return false;
+    }
+    const after = lstatSync(root, { bigint: true });
+    return after.isSymbolicLink() && before.dev === after.dev && before.ino === after.ino;
+  } catch {
+    return false;
+  }
+}
+
 /** Bind the canonical membership observation to the exact admitted file, before the descriptor read. */
 function assertOutsidePrivateSource(
   path: string,
@@ -196,9 +213,17 @@ function assertOutsidePrivateSource(
     throw faults.unreadable();
   }
   const privateRoot = canonicalProjectPath(root);
-  if (privateRoot === undefined) throw faults.unreadable();
-  // Consider both spellings, including a relocated global configuration directory.
-  if (isWithinFsRoot(root, target) || isWithinFsRoot(privateRoot, target)) refusePrivateSource();
+  if (privateRoot === undefined && !verifiedDanglingCustody(root))
+    throw new CliError(
+      'invalid_invocation',
+      'The private artifact custody location could not be verified.',
+    );
+  // A verified dangling custody entry has no live canonical target.
+  if (
+    isWithinFsRoot(root, target) ||
+    (privateRoot !== undefined && isWithinFsRoot(privateRoot, target))
+  )
+    refusePrivateSource();
   try {
     const observed = lstatSync(target, { bigint: true });
     if (!observed.isFile() || observed.dev !== admitted.dev || observed.ino !== admitted.ino)

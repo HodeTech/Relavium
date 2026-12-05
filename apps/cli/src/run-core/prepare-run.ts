@@ -612,7 +612,7 @@ export async function prepareRun(
   // that are guaranteed needed (see neededProviderIds): a fallback-chain or `$ref` agent's key is
   // conditional and still surfaces at runtime, so the pre-flight never false-fails a valid run. The key
   // is read only to confirm presence here — never logged, stored, or rendered.
-  for (const id of neededProviderIds(authored, def)) {
+  for (const id of neededProviderIds(authored, def, providers)) {
     lifetime.checkpoint();
     providers.keyFor(id);
   }

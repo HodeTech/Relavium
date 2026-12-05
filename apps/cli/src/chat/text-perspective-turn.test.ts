@@ -48,6 +48,7 @@ describe('text perspective turn admission', () => {
       { queued: true },
       { skill: true },
       { source: undefined },
+      { source: { text: input, reviewerEligible: false } },
       { source: { text: 'different' } },
       { source: { text: input, fileMarkers: ['@file'] } },
       { source: { text: input, fileTouches: ['file'] } },

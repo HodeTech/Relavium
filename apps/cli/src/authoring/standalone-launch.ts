@@ -13,6 +13,9 @@ import { RunHost } from '../home/run-host.js';
 import { createProjectCatalog, createRunLaunch } from '../home/run-launch.js';
 import { FLOW_CLOSE_LABEL, flowText } from '../render/tui/flow-text.js';
 import { formatRunOutputs } from '../render/run-outputs.js';
+import { sanitizeUntrusted } from '../render/sanitize.js';
+import { authorLineFromMaskedOutput } from '../render/tui/run-card-model.js';
+import { inertLegendText } from '../render/tui/legend.js';
 import { wrapLogicalLine } from '../render/tui/viewport.js';
 import { clipLine } from '../render/tui/sheet-frame.js';
 import { CliError } from '../process/errors.js';
@@ -141,10 +144,15 @@ function resultRows(db: Db, runId: string): string[] {
     const outputs: unknown = JSON.parse(detail.outputJson);
     if (outputs === null || typeof outputs !== 'object' || Array.isArray(outputs))
       return ['The recorded output could not be displayed.'];
-    const formatted = formatRunOutputs(Object.fromEntries(Object.entries(outputs)), '');
+    const formatted = formatRunOutputs(
+      Object.fromEntries(Object.entries(outputs)),
+      '',
+      undefined,
+      sanitizeUntrusted,
+    );
     const rows: string[] = [];
     for (const line of formatted) {
-      for (const row of wrapLogicalLine(flowText(line), 44)) {
+      for (const row of wrapLogicalLine(inertLegendText(authorLineFromMaskedOutput(line)), 44)) {
         if (rows.length === RESULT_MAX_ROWS)
           return [...rows, 'More output is available in the full run detail.'];
         rows.push(row);

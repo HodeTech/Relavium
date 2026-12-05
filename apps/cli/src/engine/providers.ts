@@ -1,9 +1,11 @@
 import { buildRunPlan, type WorkflowDefinition } from '@relavium/core';
 import type { EgressWorkOptions, ProviderStore } from '@relavium/db';
 import {
+  catalogModel,
   createCustomOpenAiProvider,
   defaultProviders,
   InvalidBaseUrlError,
+  modelAccepts,
   isRetryable,
   type EndpointKind,
   LlmProviderError,
@@ -504,28 +506,54 @@ function classifyValidationFailure(err: unknown): Exclude<ValidationReason, 'ok'
 export function neededProviderIds(
   def: WorkflowDefinition,
   effective: WorkflowDefinition = def,
+  resolver?: ProviderResolver,
 ): ProviderId[] {
   // The caller's resolved definition supplies implicit dependency edges, but
   // only authored inline agent bindings participate in credential preflight.
   const guaranteed = def.workflow.nodes.some((node) => node.type === 'condition')
     ? unconditionallyReachableNodes(effective)
     : undefined;
-  const referencedRefs = new Set<string>();
-  for (const node of def.workflow.nodes) {
-    if (node.type === 'agent' && (guaranteed === undefined || guaranteed.has(node.id))) {
-      referencedRefs.add(node.agent_ref);
-    }
-  }
   const inlineAgents = (def.workflow.agents ?? []).filter((agent): agent is Agent => 'id' in agent);
   const needed = new Set<ProviderId>();
-  for (const ref of referencedRefs) {
-    const agent = inlineAgents.find((candidate) => candidate.id === ref);
-    if (agent === undefined) {
-      continue; // a `$ref` / registry agent — not resolvable in the CLI yet; let it fall through to runtime
-    }
-    needed.add(agent.provider); // primary only — a fallback key is conditional (see the doc above)
+  for (const node of def.workflow.nodes) {
+    if (node.type !== 'agent' || (guaranteed !== undefined && !guaranteed.has(node.id))) continue;
+    const agent = inlineAgents.find((candidate) => candidate.id === node.agent_ref);
+    if (agent === undefined) continue;
+    // An incompatible primary may be skipped before credentials at runtime.
+    if (resolver !== undefined && !eligiblePrimaryForKeyProbe(agent, node, resolver)) continue;
+    needed.add(agent.provider);
   }
   return [...needed];
+}
+
+function eligiblePrimaryForKeyProbe(
+  agent: Agent,
+  node: Extract<WorkflowDefinition['workflow']['nodes'][number], { type: 'agent' }>,
+  resolver: ProviderResolver,
+): boolean {
+  const provider = resolver.resolveProvider(agent.provider);
+  if (provider === undefined || resolver.endpointKind?.(agent.provider) === 'custom') return false;
+  const model = node.model ?? agent.model;
+  if (catalogModel(model) === undefined) return false;
+  if (
+    !provider.supports.media.outputCombinations.some(
+      (combination) => combination.length === 1 && combination[0] === 'text',
+    )
+  )
+    return false;
+  const tools = node.tools ?? agent.tools ?? [];
+  if (
+    tools.length > 0 &&
+    (!provider.supports.tools ||
+      !modelAccepts(node.model ?? agent.model, 'toolCall', {
+        catalogAuthoritative: resolver.endpointKind?.(agent.provider) !== 'custom',
+      }))
+  )
+    return false;
+  // Output media capability is also evaluated by the runtime adapter and catalog.
+  // Defer a non-text request here rather than demanding the key for a skipped candidate.
+  if (node.output_modalities?.some((modality) => modality !== 'text') === true) return false;
+  return true;
 }
 
 /**
@@ -543,13 +571,24 @@ function unconditionallyReachableNodes(def: WorkflowDefinition): ReadonlySet<str
       (vertex.dependencies.length === 0 &&
         !(vertex.config.kind === 'agent' && vertex.config.resolvedAgent === undefined)) ||
       vertex.dependencies.some(
-        (dependency) =>
-          reachable.has(dependency) && plan.vertices.get(dependency)?.type !== 'condition',
+        (dependency) => reachable.has(dependency) && conditionAlwaysSelects(def, dependency, id),
       )
     )
       reachable.add(id);
   }
   return reachable;
+}
+
+function conditionAlwaysSelects(
+  def: WorkflowDefinition,
+  dependency: string,
+  target: string,
+): boolean {
+  const node = def.workflow.nodes.find((candidate) => candidate.id === dependency);
+  return (
+    node?.type !== 'condition' ||
+    (node.default === target && node.branches.every((branch) => branch.target_node === target))
+  );
 }
 
 /** Options threading the provider registry (for custom endpoints) into the resolver — all optional so the pre-S9
@@ -752,6 +791,7 @@ function applyCustomEndpointForRow(
 
 /** Only an exact, credential-free official API base is a profile identity. */
 function officialBaseIdentity(id: ProviderId, effectiveBase: string): string | undefined {
+  if (/[?#]/u.test(effectiveBase)) return undefined;
   const effective = new URL(effectiveBase);
   if (effective.username || effective.password || effective.search || effective.hash)
     return undefined;

@@ -265,6 +265,21 @@ workflow:
         ),
       ).rejects.toThrow(/different model or provider/);
       expect(generate).toHaveBeenCalledTimes(2);
+      if (kind === 'workflow') {
+        const project = await generatePrivateDraft(
+          kind,
+          'Create a project workflow using the specified models',
+          {
+            ...options(),
+            generate,
+            route: () => ({ provider: 'anthropic', model: 'claude-sonnet-4-6' }),
+          },
+          new AbortController().signal,
+          true,
+        );
+        expect(project.draft.tools).toEqual([]);
+        expect(project.draft.routes).toHaveLength(2);
+      }
     },
   );
 

@@ -15,6 +15,9 @@ export interface SubmittedNoteSource {
   readonly text: string;
   /** A bulk terminal input can reach Notes without being eligible for a reviewer request. */
   readonly reviewerEligible?: false;
+  /** A clean bracketed paste can be literal without qualifying as a Notes quote. */
+  readonly noteEligible?: false;
+  readonly literalEligible?: true;
   readonly fileMarkers?: readonly string[];
   /** Host-private canonical paths of the file attachments that were sent. */
   readonly fileTouches?: readonly string[];
@@ -128,7 +131,12 @@ export class NoteDraftMarkers {
   }
 }
 
-export function eligibleNoteSegments({ text, fileMarkers = [] }: SubmittedNoteSource): string[] {
+export function eligibleNoteSegments({
+  text,
+  fileMarkers = [],
+  noteEligible,
+}: SubmittedNoteSource): string[] {
+  if (noteEligible === false) return [];
   const ranges: { start: number; end: number }[] = [];
   for (const match of text.matchAll(/^.+$/gmu)) {
     // Match the shell entry's whitespace rules within each original line.

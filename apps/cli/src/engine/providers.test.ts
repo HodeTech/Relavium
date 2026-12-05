@@ -151,6 +151,20 @@ ${OUTPUT}`,
     expect(neededProviderIds(def)).toEqual(['anthropic', 'gemini']);
   });
 
+  it('preflights the target selected by every condition branch and its explicit default', () => {
+    const def = parse(
+      `  agents:
+    - { id: summary, model: claude-sonnet-4-6, provider: anthropic, system_prompt: Summarize }`,
+      `${INPUT}
+    - { id: choose, type: condition, expression: 'true', branches: [{ when: true, target_node: a }, { when: false, target_node: a }], default: a }
+    - { id: a, type: agent, agent_ref: summary }
+${OUTPUT}`,
+      `    - { from: start, to: choose }
+    - { from: a, to: out }`,
+    );
+    expect(neededProviderIds(def)).toEqual(['anthropic']);
+  });
+
   it('returns no providers for a workflow with no agent nodes', () => {
     const def = parse(
       '',
@@ -505,6 +519,8 @@ describe('createProviderResolver custom endpoints (2.5.G S9 / ADR-0065 §3–4)'
       make('https://api.openai.com/another-api').endpointBaseIdentity?.('openai'),
     ).toBeUndefined();
     expect(make('https://example.test/v1').endpointBaseIdentity?.('openai')).toBeUndefined();
+    expect(make('https://api.openai.com/v1?').endpointBaseIdentity?.('openai')).toBeUndefined();
+    expect(make('https://api.openai.com/v1#').endpointBaseIdentity?.('openai')).toBeUndefined();
   });
 
   /** A fake validated fetch that records the request URLs + returns a valid OpenAI models-list payload. */
