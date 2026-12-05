@@ -92,7 +92,7 @@ export async function createCommand(
     return EXIT_CODES.success;
   }
 
-  const parsed = buildAuthored(spec); // build + validate (a bad combination is a typed exit-2 CliError)
+  const draft = buildAuthored(spec); // build + validate (a bad combination is a typed exit-2 CliError)
   // The asynchronous wizard may outlive a project-marker change. Resolve again
   // at publication instead of retaining a now-global alias from before the prompt.
   const projectConfigDir = resolveProjectConfigDir(cwd, home);
@@ -100,13 +100,13 @@ export async function createCommand(
   assertSlugAvailable({
     projectConfigDir,
     cwd,
-    kind: parsed.kind,
-    slug: parsed.slug,
+    kind: draft.kind,
+    slug: draft.slug,
     force: args.force,
     homeDir: home,
   });
 
-  const catalogTarget = catalogPath(projectConfigDir, parsed.kind, parsed.slug);
+  const catalogTarget = catalogPath(projectConfigDir, draft.kind, draft.slug);
   assertProjectArtifactPath(catalogTarget, home);
   // A catalog directory that is a link out of the project would take the file with it: the write goes where the link leads, shown as such.
   const { writeTarget, targetDisplay } = confineCatalogTarget({
@@ -115,11 +115,12 @@ export async function createCommand(
     target: catalogTarget,
   });
   // Written through the canonical directory the confinement computed, which must still resolve to itself at the write.
-  const prepared = prepareAuthoredDocument(parsed, writeTarget, home);
-  writeAuthoredFile(writeTarget, targetDisplay, serializeAuthored(prepared.parsed), args.force, {
+  const prepared = prepareAuthoredDocument(draft, writeTarget, home);
+  const parsed = prepared.parsed;
+  writeAuthoredFile(writeTarget, targetDisplay, serializeAuthored(parsed), args.force, {
     pinDirectory: true,
   });
-  warnSnapshotLiterals(prepared.parsed.definition, deps.io);
+  warnSnapshotLiterals(parsed.definition, deps.io);
   for (const line of advisoryLines(prepared.advisories)) deps.io.writeErr(line);
   // The destination is spelled from the directory names under the project, which a link inside it can make anything: one row, no controls.
   deps.io.writeOut(`Created ${parsed.kind} '${parsed.slug}' at ${sanitizeInline(targetDisplay)}\n`);
