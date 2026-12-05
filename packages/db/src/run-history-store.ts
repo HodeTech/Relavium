@@ -1707,17 +1707,6 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
           .run();
         return;
       }
-      // **Exhaustive by construction (ADR-0140 §4).** Every `RunEvent` type is named below, so a new durable type
-      // added to the union without a decision here fails to COMPILE (the `assertNever` at the end). The previous
-      // bare `default` swallowed a new money event silently: a `run_events` row, no derived write, no compile
-      // error, no failing test. Each no-op arm says why it writes nothing; add the next type to the side of the
-      // line it belongs on, deliberately.
-      case 'agent:token':
-      case 'agent:reasoning':
-      case 'agent:tool_call':
-      case 'agent:tool_result':
-        // The streamed firehose goes through the bus, never `persistEvent`; a stored one is log-only.
-        return;
       case 'run:dispatch_blocked':
         tx.update(runs).set({ status: 'paused', updatedAt: ts }).where(eq(runs.id, runId)).run();
         return;
@@ -1728,6 +1717,17 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
           .set({ status: dispatchStatus, updatedAt: ts })
           .where(eq(runs.id, runId))
           .run();
+        return;
+      // **Exhaustive by construction (ADR-0140 §4).** Every `RunEvent` type is named below, so a new durable type
+      // added to the union without a decision here fails to COMPILE (the `assertNever` at the end). The previous
+      // bare `default` swallowed a new money event silently: a `run_events` row, no derived write, no compile
+      // error, no failing test. Each no-op arm says why it writes nothing; add the next type to the side of the
+      // line it belongs on, deliberately.
+      case 'agent:token':
+      case 'agent:reasoning':
+      case 'agent:tool_call':
+      case 'agent:tool_result':
+        // The streamed firehose goes through the bus, never `persistEvent`; a stored one is log-only.
         return;
       case 'run:admission_contract':
         // The immutable marker lives on `runs`; the contiguous barrier is state-bearing only in replay.
