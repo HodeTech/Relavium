@@ -568,7 +568,14 @@ async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: R
             ]
         : []),
       { value: 'details', label: 'Inspect details' },
-      { value: 'close', label: 'Keep draft and close' },
+      {
+        value: 'close',
+        label: port.currentIsKept()
+          ? 'Close'
+          : state.draft.reviewOnly === true || plan
+            ? 'Keep in memory and close'
+            : 'Keep draft and close',
+      },
     ],
   });
   return { selected, destination, requiresDetails, writable };

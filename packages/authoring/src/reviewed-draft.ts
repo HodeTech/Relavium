@@ -7,7 +7,7 @@ import {
 } from './document.js';
 import { GeneratedPolicyError, validateGeneratedArtifact } from './generated.js';
 import type { AuthoringFacts } from './validation.js';
-import type { AgentDefinition } from '@relavium/core';
+import type { AgentDefinition, WorkflowIssue } from '@relavium/core';
 
 export const REVIEWED_DRAFT_MAX_CHARS = 48_000;
 
@@ -17,14 +17,18 @@ export function validateReviewedDraft(
   content: string,
   facts: AuthoringFacts,
   parentGrants: ReadonlySet<string>,
-): { readonly parsed: ParsedAuthored; readonly content: string } {
+): {
+  readonly parsed: ParsedAuthored;
+  readonly content: string;
+  readonly advisories: readonly WorkflowIssue[];
+} {
   if (content.length > REVIEWED_DRAFT_MAX_CHARS) throw new AuthoringError('Use a smaller draft.');
   const parsed = detectAndParse(
     content,
     'draft',
     kind === 'agent' ? '.agent.yaml' : '.relavium.yaml',
   );
-  validateGeneratedArtifact(parsed, facts);
+  const advisories = validateGeneratedArtifact(parsed, facts);
   const agents =
     parsed.kind === 'agent'
       ? [parsed.definition]
@@ -61,7 +65,7 @@ export function validateReviewedDraft(
   }
   const canonical = serializeAuthored(parsed);
   if (canonical.length > REVIEWED_DRAFT_MAX_CHARS) throw new AuthoringError('Use a smaller draft.');
-  return { parsed, content: canonical };
+  return { parsed, content: canonical, advisories };
 }
 
 export function assertReviewedRoute(

@@ -12,7 +12,7 @@ import { scrubSecrets } from '@relavium/llm';
 import { CliError } from '../process/errors.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
 import type { ArtifactDraft, DraftHostOptions, DraftRoute } from './draft.js';
-import { withAuthoringFacts } from './preflight.js';
+import { advisoryLines, withAuthoringFacts } from './preflight.js';
 
 export interface PrivateDraftOptions extends Pick<DraftHostOptions, 'home' | 'route' | 'generate'> {
   /** Trusted host facts, not a request/model argument. */
@@ -91,7 +91,7 @@ export function preparePrivateDraft(
       reviewOnly: true,
       tools: Object.freeze([...new Set(agents.flatMap((agent) => agent.tools ?? []))].sort()),
       routes: Object.freeze([...routes].sort()),
-      notices: Object.freeze([]),
+      notices: Object.freeze(advisoryLines(prepared.advisories)),
     }),
   };
 }

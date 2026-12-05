@@ -21,6 +21,7 @@ describe('private draft preview', () => {
     vi.spyOn(preflight, 'withAuthoringFacts').mockImplementation((_home, action) =>
       action({
         unwired: [],
+        maxOutputTokens: () => 1024,
         catalog: (model, provider) =>
           (provider === 'anthropic' && ['claude-sonnet-4-6', 'claude-haiku-4-5'].includes(model)) ||
           (provider === 'openai' && model === 'gpt-4.1')
@@ -61,6 +62,14 @@ describe('private draft preview', () => {
     expect(() => renameDraft(prepared.draft, 'Another', { home, cwd })).toThrow(/private preview/);
     expect(existsSync(join(home, '.relavium'))).toBe(false);
     expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+  });
+
+  it('preserves existing deterministic value-free output-ceiling advisories for review', () => {
+    const prepared = preparePrivateDraft('agent', agent + 'max_tokens: 2048\n', options());
+    expect(prepared.draft.notices).toEqual([
+      'warning: max_tokens: The requested maximum exceeds a known route ceiling (1024 tokens). The runtime clamps per route.\n',
+    ]);
+    expect(prepared.draft.notices.join(' ')).not.toContain('Summarize text only.');
   });
 
   it('uses only the explicit request and selected kind; correction does not echo invalid output', async () => {

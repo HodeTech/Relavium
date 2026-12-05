@@ -1,4 +1,9 @@
-import { parseTemplate, type AgentDefinition, type WorkflowDefinition } from '@relavium/core';
+import {
+  parseTemplate,
+  type AgentDefinition,
+  type WorkflowDefinition,
+  type WorkflowIssue,
+} from '@relavium/core';
 import { AuthoringError, type ParsedAuthored } from './document.js';
 import {
   validateAuthoredAgent,
@@ -139,11 +144,13 @@ function checkNodes(workflow: GeneratedWorkflow): void {
 }
 
 /** No reference resolution or effects occur before this policy validates the parsed generated draft. */
-export function validateGeneratedArtifact(parsed: ParsedAuthored, facts?: AuthoringFacts): void {
+export function validateGeneratedArtifact(
+  parsed: ParsedAuthored,
+  facts?: AuthoringFacts,
+): readonly WorkflowIssue[] {
   if (parsed.kind === 'agent') {
     checkAgent(parsed.definition, 'agent');
-    validateAuthoredAgent(parsed.definition, facts);
-    return;
+    return validateAuthoredAgent(parsed.definition, facts);
   }
   const { workflow } = parsed.definition;
   if (workflow.trigger !== undefined && workflow.trigger.type !== 'manual')
@@ -159,5 +166,5 @@ export function validateGeneratedArtifact(parsed: ParsedAuthored, facts?: Author
   if ((workflow.context?.length ?? 0) > 0)
     refuse('workflow.context', 'Use direct data references in node prompts.');
   checkNodes(workflow);
-  validateAuthoredWorkflow(parsed.definition, facts);
+  return validateAuthoredWorkflow(parsed.definition, facts);
 }

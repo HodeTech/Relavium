@@ -107,6 +107,9 @@ describe('authoring native review', () => {
         expect(snapshot.message).toContain('validated YAML');
         expect(snapshot.options.map((option) => option.label)).not.toContain('Save new file');
         expect(snapshot.options.map((option) => option.label)).toContain('Keep privately');
+        expect(snapshot.options.map((option) => option.label)).toContain(
+          'Keep in memory and close',
+        );
       });
       expect(generate).not.toHaveBeenCalled();
       expect(existsSync(join(cwd, '.relavium'))).toBe(false);
@@ -304,6 +307,10 @@ describe('authoring native review', () => {
       );
       expect(port.currentReceipt()).toBe(id);
       expect(port.currentIsKept()).toBe(true);
+      expect(channel.ui.getSnapshot().options.map((item) => item.label)).toContain('Close');
+      expect(channel.ui.getSnapshot().options.map((item) => item.label)).not.toContain(
+        'Keep in memory and close',
+      );
       store.discard(id, digest);
       expect(channel.ui.getSnapshot().options.map((item) => item.label)).not.toContain(
         'Keep privately',
@@ -326,6 +333,34 @@ describe('authoring native review', () => {
       );
       expect(port.privateStore).toBeUndefined();
       expect(port.current()).toBeUndefined();
+    } finally {
+      channel.ui.dispose();
+    }
+  });
+
+  it('labels an unkept Plan draft as memory only', async () => {
+    let now = 0;
+    const channel = createNativePromptChannel({ now: () => now });
+    channel.ui.bindVisibility((snapshot) => snapshot === channel.ui.getSnapshot());
+    const port = createAuthoringPort(
+      { cwd, home, ownerSessionId: 'plan-session', canSave: () => false },
+      channel.flow,
+    );
+    const operation = runAuthoringFlow(port, 'home', false, 'starter');
+    try {
+      await vi.waitFor(() => {
+        const labels = channel.ui.getSnapshot().options.map((item) => item.label);
+        expect(labels).toContain('Keep in memory and close');
+        expect(labels).not.toContain('Save new file');
+        expect(labels).not.toContain('Keep privately');
+      });
+      now += 1000;
+      channel.ui.shown(channel.ui.getSnapshot());
+      now += 1500;
+      channel.ui.input('', { ...none, escape: true });
+      expect(await operation).toEqual({ kind: 'closed' });
+      expect(port.current()).toBeDefined();
+      expect(existsSync(join(home, '.relavium'))).toBe(false);
     } finally {
       channel.ui.dispose();
     }
