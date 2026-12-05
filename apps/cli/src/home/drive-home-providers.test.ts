@@ -411,6 +411,9 @@ describe('driveHome native provider setup', () => {
             for (const char of '/create') p.controller.handleKey(char, {});
             p.controller.handleKey('', { return: true });
             await choose(ui, template);
+            // Closing the first review keeps its draft. Starting a different
+            // template now requires an explicit replacement choice.
+            if (template === 'agent-starter') await choose(ui, 'replace');
             await choose(ui, 'details');
             const shown: string[] = [];
             for (let page = 0; page < 12; page++) {
