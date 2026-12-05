@@ -1171,7 +1171,8 @@ function verifyAdmissionAppend(
     return;
   }
   if (second === undefined) {
-    if (TERMINAL_EVENT_TYPES.has(event.type)) return;
+    if (event.sequenceNumber > 0 && (event.type === 'run:failed' || event.type === 'run:cancelled'))
+      return;
     refuse();
   }
   if (second === undefined || second.seq !== 1 || second.eventType !== 'run:admission_contract')

@@ -207,6 +207,20 @@ describe('durable run admission contract', () => {
     await store.persistEvent(started);
     const ctx = ownedFirstEvent();
     await expect(store.persistEvent(progress, ctx)).rejects.toThrow(RunAdmissionContractError);
+    await expect(
+      store.persistEvent(
+        {
+          ...envelope,
+          type: 'run:completed',
+          sequenceNumber: 1,
+          outputs: {},
+          totalTokensUsed: { input: 0, output: 0 },
+          totalCostMicrocents: 0,
+          durationMs: 0,
+        },
+        ctx,
+      ),
+    ).rejects.toThrow(RunAdmissionContractError);
     expect(await store.listInterruptedRuns()).toEqual([
       expect.objectContaining({ runId, resumable: false }),
     ]);
