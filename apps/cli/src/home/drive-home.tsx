@@ -2575,11 +2575,15 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         },
         // A run parked on media jobs alone has no gate to answer: `Enter` on it asks whether to continue it here (default No), and a Yes is the
         // run host's media resume, on the same prompt channel and the same single flight as a gate answer (ADR-0139 §3, the 2026-11-23 note).
-        abandonDispatch: (runId, reviewedBlockedSequence) =>
+        abandonDispatch: (runId, hold) =>
           reviewDispatchAbandon(
             opened.db,
             promptFlow,
-            { runId, reviewedBlockedSequence },
+            {
+              runId,
+              reviewedBlockedSequence: hold.sequenceNumber,
+              hold,
+            },
             assertHomeAdmitting,
           ),
         continueMedia: (runId) =>

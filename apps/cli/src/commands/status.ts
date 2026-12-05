@@ -8,7 +8,8 @@ import { loadResolvedConfig } from '../config/load.js';
 import {
   decidedGateNodes,
   humanGateResumeHints,
-  pendingGateDisplays,
+  pendingParkDisplays,
+  type DispatchHoldDisplay,
   type PendingGate,
   type PendingBudgetGate,
 } from '../gate/pending.js';
@@ -93,6 +94,7 @@ interface ActiveRunStatus {
   readonly steps: readonly StepRecord[];
   readonly pendingGates: readonly PendingGate[];
   readonly pendingBudgetGates: readonly PendingBudgetGate[];
+  readonly dispatchHold?: DispatchHoldDisplay;
   /** The nodes whose human gate was decided, read from the log (empty when it could not be read). */
   readonly decidedGateNodes: ReadonlySet<string>;
   /** `true` when this run's event log could not be read, so `pendingGates` is a stand-in (#W15-15). */
@@ -213,6 +215,7 @@ function requireRun(reader: RunHistoryReader, runId: string): RunRecord {
 interface RunGates {
   readonly pendingGates: readonly PendingGate[];
   readonly pendingBudgetGates: readonly PendingBudgetGate[];
+  readonly dispatchHold?: DispatchHoldDisplay;
   readonly decidedGateNodes: ReadonlySet<string>;
 }
 
@@ -237,7 +240,7 @@ function gatesOf(
           : reader.loadRunEvents(run.id);
       const pending = finished
         ? { pendingGates: [], pendingBudgetGates: [] }
-        : pendingGateDisplays(events);
+        : pendingParkDisplays(events);
       return { ...pending, decidedGateNodes: decidedGateNodes(events) };
     },
   );
@@ -276,6 +279,7 @@ function toJson(status: ActiveRunStatus): unknown {
     ...(status.gatesUnavailable
       ? { gatesUnavailable: true, gatesUnavailableReason: 'corrupt_event_log' }
       : {}),
+    ...(status.dispatchHold === undefined ? {} : { dispatchHold: status.dispatchHold }),
     pendingBudgetGates: status.pendingBudgetGates.map((gate) => ({
       gateId: budgetIdentifier(gate.gateId),
       nodeId: budgetIdentifier(gate.nodeId),
@@ -337,6 +341,15 @@ function renderRun(io: CliIo, status: ActiveRunStatus): void {
     io.writeOut(
       `  ${glyph('warning')} pending gates unavailable — this run's event log could not be read\n`,
     );
+  }
+  if (status.dispatchHold !== undefined) {
+    const hold = status.dispatchHold;
+    io.writeOut(
+      `  ${glyph('paused')} model admission needs review — ${sanitizeInline(hold.reason)}\n` +
+        `    affected nodes: ${hold.nodes.map((node) => sanitizeInline(node.nodeId)).join(', ')}\n` +
+        '    Work retained; continuation is unavailable in this build. Review closure in Home, Runs > Active (a: all).\n',
+    );
+    return;
   }
   renderPendingGates(io, status);
 }

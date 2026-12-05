@@ -896,7 +896,7 @@ export interface HomeControllerDeps {
    */
   readonly continueMedia?: ((runId: string) => Promise<string | undefined>) | undefined;
   readonly abandonDispatch?:
-    | ((runId: string, reviewedSequence: number) => Promise<string | undefined>)
+    | ((runId: string, hold: NonNullable<RunGates['dispatchHold']>) => Promise<string | undefined>)
     | undefined;
   /** How long a confirmed exit waits for the run to settle before it abandons it (default {@link HOSTED_RUN_EXIT_GRACE_MS}). */
   readonly exitGraceMs?: number;
@@ -2187,6 +2187,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     runId: string,
     back: GateCardScreen['back'],
     from: ScreenOrigin = 'landing',
+    requireAdmissionHold = false,
   ): boolean => {
     const port = deps.gateCards;
     if (port === undefined || !slotAdmits()) return false;
@@ -2211,15 +2212,24 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       );
       return false;
     }
+    if (requireAdmissionHold && run.dispatchHold === undefined) {
+      notParked(
+        runId,
+        'The admission suspension changed. Reopen the run to review its current state.',
+        back,
+        from,
+      );
+      return false;
+    }
     if (run.dispatchHold !== undefined) {
       const abandon = deps.abandonDispatch;
       if (abandon === undefined || deps.hostedRuns?.snapshot().active?.runId === runId) {
         notParked(runId, 'Model admission needs review. The run is retained.', back, from);
         return false;
       }
-      const sequence = run.dispatchHold.sequenceNumber;
+      const hold = run.dispatchHold;
       openNativeAction(async () => {
-        const notice = await abandon(runId, sequence);
+        const notice = await abandon(runId, hold);
         if (exiting) return;
         set({ ...parkedPatch() });
         if (notice !== undefined) notParked(runId, notice, back, from);
@@ -2341,6 +2351,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     // A request of the Active tab: the tab is left as the key left it (and remembered, so `Esc` comes back to the same run).
     else if (step.kind === 'open-view') openActiveView(step.runId);
+    else if (step.kind === 'open-admission') openGateCard(step.runId, 'landing', 'tab-host', true);
     else if (step.kind === 'open-gate') openGateCard(step.runId, 'landing', 'tab-host');
     // A request of the History tab: its detail waits on the load (the tab says so), which lands only if the person is still waiting for it.
     else if (step.kind === 'open-detail') openHistoryDetail(step.runId);
@@ -5065,7 +5076,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return;
     }
     if (row.role === 'parked') {
-      openGateCard(row.id, 'landing');
+      openGateCard(
+        row.id,
+        'landing',
+        'landing',
+        state.parkedRuns.find((run) => run.runId === row.id)?.kind === 'admission',
+      );
       return;
     }
     if (row.role === 'unreadable') {

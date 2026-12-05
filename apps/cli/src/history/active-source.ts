@@ -19,7 +19,7 @@ import { isProjectRootHere } from './project-root.js';
  *   "N more" and not just "more": the count is exact up to a page and `N+` past it.
  * - **Leases in chunks of {@link ACTIVE_LEASE_CHUNK}.** `loadRunLeases` refuses a longer id list, so the rows read are asked about in
  *   chunks, and a run with no lease is simply absent from the answer.
- * - **Gates and media jobs through `gatesOfRun`, per run, kept per run.** A paused run of THIS project is read for its pending human and
+ * - **Park state through `gatesOfRun`, per run, kept per run.** Each paused run is read for its admission hold; for THIS project also count its pending human and
  *   budget gates and its media jobs in flight, one isolated read each: a run whose log cannot be read is NOT counted (it would read as zero gates, and a run with no gate reads as "waiting
  *   for a media job", which is a false thing to say about a damaged log). It is left out of the counts, so the model labels it `gate state
  *   not read` and offers it no card. The count is kept per run id under a key of the run's own row (its status and `updated_at`, which every
@@ -73,6 +73,7 @@ interface GateCountEntry {
   readonly key: string;
   readonly count: number | undefined;
   readonly media: number | undefined;
+  readonly admission?: true;
   /** Epoch milliseconds of the read: an entry is trusted for at most one lease TTL. */
   readonly at: number;
 }
@@ -148,22 +149,24 @@ function readLeases(
 /** The key a run's row gives its gate count: a gate event moves `updated_at` and the status, and nothing else makes the log change. */
 const gateKeyOf = (run: RunSummaryRecord): string => `${run.status}|${run.updatedAt}`;
 
-/** What the Active tab knows of the paused runs of this project: each readable run's open gates and its media jobs in flight. */
+/** What the Active tab knows of paused runs: admission holds across projects and local gate/media counts. */
 export interface ActiveParkCounts {
   readonly gates: Map<string, number>;
   readonly media: Map<string, number>;
+  readonly admission: Set<string>;
 }
 
 /** What the park read says of one run: its open gates and its media jobs in flight, `undefined` for each when its log could not be read. */
 function readParkEntry(
   reader: ActiveSourceReader,
   run: RunSummaryRecord,
-): Pick<GateCountEntry, 'count' | 'media'> {
+): Pick<GateCountEntry, 'count' | 'media' | 'admission'> {
   const read = gatesOfRun(reader, run);
   if (read.degraded) return { count: undefined, media: undefined };
   return {
     count: read.gates.length + read.budgetGates.length,
     media: read.pendingMediaJobNodeIds?.length ?? 0,
+    ...(read.dispatchHold === undefined ? {} : { admission: true as const }),
   };
 }
 
@@ -197,11 +200,9 @@ export function readActiveParkCounts(
     readonly maxAgeMs?: number;
   } = {},
 ): ActiveParkCounts | undefined {
-  const here = paused
-    .filter((run) => isProjectRootHere(run.projectRoot, projectRoot))
-    .slice(0, ACTIVE_STATUS_LIMIT);
+  const listedRuns = paused.slice(0, ACTIVE_STATUS_LIMIT);
   const { cache } = options;
-  if (here.length === 0) {
+  if (listedRuns.length === 0) {
     cache?.clear();
     return undefined;
   }
@@ -209,15 +210,19 @@ export function readActiveParkCounts(
   const counts: ActiveParkCounts = {
     gates: new Map<string, number>(),
     media: new Map<string, number>(),
+    admission: new Set<string>(),
   };
-  for (const run of here) {
+  for (const run of listedRuns) {
     const entry = parkEntryOf(reader, run, cache, clock);
-    if (entry.count !== undefined) counts.gates.set(run.id, entry.count);
-    if (entry.media !== undefined) counts.media.set(run.id, entry.media);
+    if (entry.admission === true) counts.admission.add(run.id);
+    if (isProjectRootHere(run.projectRoot, projectRoot)) {
+      if (entry.count !== undefined) counts.gates.set(run.id, entry.count);
+      if (entry.media !== undefined) counts.media.set(run.id, entry.media);
+    }
   }
   if (cache !== undefined) {
     // A run no longer listed leaves the cache, so it is read when it comes back.
-    const listed = new Set(here.map((run) => run.id));
+    const listed = new Set(listedRuns.map((run) => run.id));
     for (const runId of cache.keys()) if (!listed.has(runId)) cache.delete(runId);
   }
   return counts;
@@ -269,7 +274,11 @@ export function readActive(input: ActiveSourceInput): ActiveRead {
     leaseTtlMs: input.leaseTtlMs,
     ...(parkCounts === undefined
       ? {}
-      : { pendingGateCounts: parkCounts.gates, pendingMediaJobCounts: parkCounts.media }),
+      : {
+          pendingGateCounts: parkCounts.gates,
+          pendingMediaJobCounts: parkCounts.media,
+          dispatchHeldRunIds: parkCounts.admission,
+        }),
     workflowLabels: readLabels(reader, runs),
     ...optionalPaths(input.paths),
   });
