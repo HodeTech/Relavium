@@ -44,6 +44,7 @@ import {
   MEDIA_JOB_POLL_DEFAULTS,
   RETRYABLE_ERROR_CODES,
   RunEventSchema,
+  RunSchema,
   collectDurableMediaHandles,
   collectMediaForAdmission,
   MediaAdmissionError,
@@ -267,6 +268,8 @@ export interface StartInput {
   readonly executionMode?: ExecutionMode;
   /** Host-only attestation of exact effective-graph admission (ADR-0195); never derived from YAML. */
   readonly catalogAdmissionVersion?: CatalogAdmissionVersion;
+  /** Host-reserved run identity for the exact v2 private custody/admission association. Never authored YAML. */
+  readonly admittedRunId?: string;
   /** Forwarded to {@link buildRunPlan} (e.g. the resolved-agent registry). */
   readonly planOptions?: BuildRunPlanOptions;
 }
@@ -320,6 +323,8 @@ export interface ResumeFromCheckpointInput {
    */
   readonly gateId?: string;
   readonly decision?: GateDecision;
+  /** Explicit continuation of this exact durable v2 admission hold (not a gate answer). */
+  readonly dispatchHoldSequenceNumber?: number;
 }
 
 /**
@@ -329,6 +334,19 @@ export interface ResumeFromCheckpointInput {
  * out of `resumeFromCheckpoint` so the entry stays within the cognitive-complexity budget.
  */
 function assertValidResumeInput(input: ResumeFromCheckpointInput): void {
+  if (
+    input.dispatchHoldSequenceNumber !== undefined &&
+    (!Number.isSafeInteger(input.dispatchHoldSequenceNumber) ||
+      input.dispatchHoldSequenceNumber < 0 ||
+      input.gateId !== undefined ||
+      input.decision !== undefined)
+  ) {
+    throw new EngineStateError(
+      'invalid_decision',
+      'a dispatch-hold continuation requires its exact sequence and no gate answer',
+      { runId: input.runId },
+    );
+  }
   if ((input.gateId === undefined) !== (input.decision === undefined)) {
     throw new EngineStateError(
       'invalid_decision',
@@ -375,6 +393,87 @@ function restoredNodeClockBases(
     result.set(nodeId, life.startedAtMs - checkpoint.startedAtMs);
   }
   return result;
+}
+
+/** Merge an intervening re-hold with still-unentered bases from earlier releases. */
+function heldResumeNodes(
+  checkpoint: CheckpointState,
+  hold: RunDispatchBlockedEvent,
+  runId: string,
+): readonly RunDispatchBlockedEvent['nodes'][number][] {
+  const bases = new Map<string, RunDispatchBlockedEvent['nodes'][number]>();
+  for (const node of [...(checkpoint.releasedDispatchBasis ?? []), ...hold.nodes]) {
+    const prior = bases.get(node.nodeId);
+    if (
+      prior !== undefined &&
+      (prior.nextAttemptNumber !== node.nextAttemptNumber || prior.deadlineAt !== node.deadlineAt)
+    )
+      throw new EngineStateError(
+        'admission_record_unreadable',
+        'the dispatch continuation basis disagrees with prior durable release',
+        { runId },
+      );
+    bases.set(node.nodeId, {
+      nodeId: node.nodeId,
+      nextAttemptNumber: node.nextAttemptNumber,
+      ...(node.deadlineAt === undefined ? {} : { deadlineAt: node.deadlineAt }),
+    });
+  }
+  return [...bases.values()];
+}
+
+/** The hold's recorded retry/deadline must agree with the frozen agent and first-start evidence. */
+function restoredDispatchClockBases(
+  runId: string,
+  plan: RunPlan,
+  checkpoint: CheckpointState,
+  hold: RunDispatchBlockedEvent,
+  nowMs: number,
+): ReadonlyMap<string, number> {
+  const clocks = new Map(restoredNodeClockBases(runId, plan, checkpoint));
+  const refuse = (): never => {
+    throw new EngineStateError(
+      'admission_record_unreadable',
+      'the dispatch hold has an invalid or expired attempt/deadline basis; retain it for compatible recovery',
+      { runId },
+    );
+  };
+  if (
+    !Number.isFinite(nowMs) ||
+    !Number.isFinite(checkpoint.startedAtMs) ||
+    nowMs < Date.parse(hold.timestamp) ||
+    (plan.timeoutMs !== undefined && nowMs >= checkpoint.startedAtMs + plan.timeoutMs)
+  )
+    refuse();
+  for (const node of heldResumeNodes(checkpoint, hold, runId)) {
+    const vertex = plan.vertices.get(node.nodeId);
+    if (vertex?.config.kind !== 'agent') return refuse();
+    if (node.nextAttemptNumber === 1) {
+      if (node.deadlineAt !== undefined || checkpoint.nodeLifeClocks.has(node.nodeId)) refuse();
+      continue;
+    }
+    const retry = vertex.config.node.retry ?? vertex.config.resolvedAgent?.retry;
+    const life = checkpoint.nodeLifeClocks.get(node.nodeId);
+    if (
+      retry === undefined ||
+      node.nextAttemptNumber > retry.max + 1 ||
+      life?.kind !== 'valid' ||
+      !Number.isFinite(life.startedAtMs) ||
+      life.startedAtMs < checkpoint.startedAtMs
+    )
+      return refuse();
+    const timeoutMs = vertex.config.node.timeout_ms;
+    if (timeoutMs === undefined) {
+      if (node.deadlineAt !== undefined) refuse();
+    } else if (
+      node.deadlineAt === undefined ||
+      Date.parse(node.deadlineAt) !== life.startedAtMs + timeoutMs ||
+      nowMs >= Date.parse(node.deadlineAt)
+    )
+      refuse();
+    clocks.set(node.nodeId, life.startedAtMs - checkpoint.startedAtMs);
+  }
+  return clocks;
 }
 
 /** Construction dependencies for the engine — the injected host and node-executor seams. */
@@ -730,6 +829,8 @@ class RunExecution {
   #dispatchHoldWork: Promise<void> | undefined;
   #publishingDispatchHold = false;
   #dispatchHoldPublished = false;
+  /** Released but not yet started: retain this exact attempt if admission changes again. */
+  readonly #continuationDispatchBases = new Map<string, RunDispatchBlockedEvent['nodes'][number]>();
   /**
    * Serializes the run's durable APPEND, its write and its DELIVERY, in that order (ADR-0078 §1).
    *
@@ -837,6 +938,8 @@ class RunExecution {
   /** Ends the handle's iteration without a terminal — the fenced path only (ADR-0079 §5). */
   #closeStream: (() => void) | undefined;
   #startEpochMs = 0;
+  /** Latest wall-clock observation at marked admission boundaries; backwards clocks refuse new work. */
+  #v2AdmissionClockMs = 0;
   /**
    * Node dispatches this run has made — ADR-0086 §4's runtime backstop, and the one W3 ceiling that cannot
    * be checked at admission because it is a property of what a run DOES, not of what it says.
@@ -1179,6 +1282,8 @@ class RunExecution {
         executionMode: this.#executionMode,
       });
       if (this.#settled || this.#abort.signal.aborted) return;
+      if (this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData)
+        this.#armRunTimeout(); // The ACKed durable start now owns the marked run's epoch.
       // **Ownership is taken right AFTER `run:started`, not before it — a deviation from ADR-0079 §3 that
       // the FK forced, recorded rather than quietly absorbed.** §3 said the lease row is created inside the
       // same transaction as the fold; `run_leases.run_id` references `runs.id`, and that row only exists
@@ -1826,6 +1931,106 @@ class RunExecution {
       );
     this.#resumeAdmitted = true;
     return true;
+  }
+
+  /** The hold's context is empty by contract. No tool capability or secret is resolved here. */
+  async prepareHeldResume(): Promise<void> {
+    const refuse = (): never => {
+      throw new EngineStateError(
+        'admission_record_unreadable',
+        'the dispatch hold cannot be continued under the current local admission contract',
+        { runId: this.runId },
+      );
+    };
+    const checkpoint = this.#checkpoint;
+    const hold = checkpoint?.pendingDispatchHold;
+    if (
+      checkpoint === undefined ||
+      hold === undefined ||
+      this.#executionMode !== 'local' ||
+      this.#checkDispatchAdmission === undefined ||
+      this.#secretInputNames.size !== 0 ||
+      (this.#workflow.workflow.context?.length ?? 0) > 0
+    )
+      return refuse();
+    this.#resolvedContext = this.#provenance.qualifyContext({});
+    // Refuse unresolved effect history even though this profile grants no effects.
+    // Unlike the generic resume refusal, a held refusal does not settle the run.
+    if (!(await this.#effectResumeGateOrFail())) refuse();
+    for (const node of heldResumeNodes(checkpoint, hold, this.runId)) {
+      const vertex = this.#plan.vertices.get(node.nodeId);
+      if (
+        vertex?.config.kind !== 'agent' ||
+        this.#states.get(node.nodeId)?.status !== 'pending' ||
+        !this.#allDepsSettled(vertex) ||
+        !this.#hasLiveEdge(vertex)
+      )
+        refuse();
+      this.#continuationDispatchBases.set(node.nodeId, { ...node });
+      if (node.nextAttemptNumber > 1)
+        this.#lastAttemptByVertex.set(node.nodeId, node.nextAttemptNumber - 1);
+    }
+  }
+
+  /** Call only immediately after exact-fence confirmation; no await is allowed in this proof. */
+  verifyHeldResumeAdmission(): void {
+    const checkpoint = this.#checkpoint;
+    const hold = checkpoint?.pendingDispatchHold;
+    const refuse = (): never => {
+      throw new EngineStateError(
+        'admission_record_unreadable',
+        'current local dispatch admission was not established; the run remains held',
+        { runId: this.runId },
+      );
+    };
+    if (
+      checkpoint === undefined ||
+      hold === undefined ||
+      this.#abort.signal.aborted ||
+      this.#cancelling
+    )
+      return refuse();
+    const now = Date.parse(this.#host.clock.now());
+    restoredDispatchClockBases(this.runId, this.#plan, checkpoint, hold, now);
+    this.#v2AdmissionClockMs = now;
+    for (const vertex of this.#plan.vertices.values()) {
+      if (
+        this.#states.get(vertex.id)?.status === 'pending' &&
+        this.#allDepsSettled(vertex) &&
+        this.#hasLiveEdge(vertex) &&
+        this.#dispatchRefusal(vertex) !== undefined
+      )
+        refuse();
+    }
+    if (this.#abort.signal.aborted || this.#cancelling) refuse();
+  }
+
+  /** Publish the exact release first. If the ACK is refused, retire without a terminal append. */
+  async beginHeldResume(): Promise<void> {
+    const hold = this.#checkpoint?.pendingDispatchHold;
+    if (hold === undefined || this.#abort.signal.aborted || this.#cancelling)
+      throw new EngineStateError(
+        'admission_record_unreadable',
+        'the dispatch hold is unavailable',
+        { runId: this.runId },
+      );
+    this.#publishingDispatchHold = true;
+    const acknowledgement = await this.#emitDurable({
+      type: 'run:dispatch_released',
+      runId: this.runId,
+      blockedSequenceNumber: hold.sequenceNumber,
+      disposition: 'continue',
+    });
+    if (acknowledgement.kind !== 'persisted')
+      throw new EngineStateError(
+        'admission_record_unreadable',
+        'the dispatch hold release could not be confirmed; inspect current history',
+        { runId: this.runId },
+      );
+    this.#publishingDispatchHold = false;
+    await this.#startUsageCoverage('legacy_unverified');
+    this.#activateCheckpoint();
+    this.#schedule();
   }
 
   /** The sole ordered writer still owns a refused resume's terminal and paid-job accounting. */
@@ -2566,11 +2771,13 @@ class RunExecution {
         }
         if (this.#noNewDispatch || this.#settled || this.#abort.signal.aborted) return;
         if (!this.#admitPendingDispatch(vertex)) return;
+        const continuation = this.#continuationDispatchBases.get(vertex.id);
+        const firstAttempt = continuation?.nextAttemptNumber ?? 1;
         unstarted.delete(vertex.id);
         this.#unstartedClaims.delete(vertex.id);
         this.#nodeDispatches += 1;
         // An approved redispatch opens attempt 1 before its start append can yield to grace.
-        this.#lastAttemptByVertex.set(vertex.id, 1);
+        this.#lastAttemptByVertex.set(vertex.id, firstAttempt);
         // A fresh attempt starts a fresh tool trace (ADR-0140 §4).
         this.#toolActivity.reset(vertex.id);
         try {
@@ -2579,7 +2786,9 @@ class RunExecution {
             runId: this.runId,
             nodeId: vertex.id,
             nodeType: vertex.type,
+            ...(firstAttempt === 1 ? {} : { attemptNumber: firstAttempt }),
           });
+          this.#continuationDispatchBases.delete(vertex.id);
         } catch {
           // Stamping/host faults precede the ordered writer's own store-fault handler.
           // This start is entered, so preserve its attempt-1 basis even without a stamped event.
@@ -2590,7 +2799,7 @@ class RunExecution {
               message: 'the node start could not be published',
               retryable: false,
             },
-            1,
+            firstAttempt,
           );
           return;
         }
@@ -2606,7 +2815,7 @@ class RunExecution {
               message: 'node execution was cancelled before dispatch',
               retryable: false,
             },
-            1,
+            firstAttempt,
           );
           return;
         }
@@ -2614,7 +2823,7 @@ class RunExecution {
         // causes stay private: even string conversion may run caller code and throw while reporting.
         void this.#hostWork.invoke(async () => {
           try {
-            await this.#dispatch(vertex, 1);
+            await this.#dispatch(vertex, firstAttempt);
           } catch {
             await this.#settleFailedOrBackstop(
               vertex,
@@ -2761,7 +2970,10 @@ class RunExecution {
   #admitPendingDispatch(vertex: PlanVertex): boolean {
     const reason = this.#dispatchRefusal(vertex);
     if (reason === undefined) return true;
-    this.#recordBlockedDispatch(reason, { nodeId: vertex.id, nextAttemptNumber: 1 });
+    this.#recordBlockedDispatch(
+      reason,
+      this.#continuationDispatchBases.get(vertex.id) ?? { nodeId: vertex.id, nextAttemptNumber: 1 },
+    );
     return false;
   }
 
@@ -2786,6 +2998,35 @@ class RunExecution {
   #failEnteredDispatchAdmission(vertexId: string): NodeFailure {
     const error = this.#dispatchAdmissionFailure();
     this.#failure ??= { nodeId: vertexId, error };
+    this.#abort.abort();
+    this.#schedule();
+    return error;
+  }
+
+  /** A due absolute bound must refuse new v2 work even if its timer has not fired yet. */
+  #v2DeadlineFailure(vertex: PlanVertex): NodeFailure | undefined {
+    if (this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData) return undefined;
+    const observed = Date.parse(this.#host.clock.now());
+    const now = observed - this.#startEpochMs;
+    const started = this.#nodeDeadlineStartMs.get(vertex.id);
+    const nodeTimeout = vertex.config.kind === 'agent' ? vertex.config.node.timeout_ms : undefined;
+    if (
+      Number.isFinite(now) &&
+      observed >= this.#v2AdmissionClockMs &&
+      now >= 0 &&
+      (started === undefined || now >= started) &&
+      (this.#plan.timeoutMs === undefined || now < this.#plan.timeoutMs) &&
+      (nodeTimeout === undefined || (started !== undefined && now < started + nodeTimeout))
+    ) {
+      this.#v2AdmissionClockMs = observed;
+      return undefined;
+    }
+    const error: NodeFailure = {
+      code: 'run_timeout',
+      message: 'the admitted absolute workflow or node deadline elapsed before dispatch',
+      retryable: false,
+    };
+    this.#failure ??= { nodeId: vertex.id, error };
     this.#abort.abort();
     this.#schedule();
     return error;
@@ -3253,7 +3494,10 @@ class RunExecution {
     let attempt = firstAttempt;
     // The node holds its slot from the FIRST attempt's node:started; the terminal durationMs measures the
     // whole node (all attempts + backoffs), not just the final attempt — consistent with that first start.
-    const startedAtMs = this.#elapsedMs();
+    const startedAtMs =
+      this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData && firstAttempt > 1
+        ? (this.#nodeDeadlineStartMs.get(vertex.id) ?? this.#elapsedMs())
+        : this.#elapsedMs();
     for (;;) {
       this.#lastAttemptByVertex.set(vertex.id, attempt);
       const firstPreparation = preparation;
@@ -3328,6 +3572,16 @@ class RunExecution {
         return;
       }
       const refusal = this.#dispatchRefusal(vertex);
+      const deadlineFailure = this.#v2DeadlineFailure(vertex);
+      if (deadlineFailure !== undefined) {
+        await this.#onOutcome(
+          vertex,
+          { kind: 'failed', error: deadlineFailure },
+          startedAtMs,
+          attempt,
+        );
+        return;
+      }
       if (
         this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
         (this.#dispatchAdmissionBlocked !== undefined || refusal !== undefined)
@@ -3522,6 +3776,12 @@ class RunExecution {
                         'the run stopped waiting on this dispatch',
                         { runId: this.runId },
                       );
+                    if (this.#v2DeadlineFailure(vertex) !== undefined)
+                      throw new EngineStateError(
+                        'invalid_decision',
+                        'the admitted dispatch deadline elapsed',
+                        { runId: this.runId },
+                      );
                   }
                   return preEgress?.(info);
                 },
@@ -3550,6 +3810,9 @@ class RunExecution {
         }
         const stoppedAfterAdmission = this.#stoppedAttemptOutcome(vertex.id, dispatchId);
         if (stoppedAfterAdmission !== undefined) return Promise.resolve(stoppedAfterAdmission);
+        const deadlineFailure = this.#v2DeadlineFailure(vertex);
+        if (deadlineFailure !== undefined)
+          return Promise.resolve<NodeOutcome>({ kind: 'failed', error: deadlineFailure });
         return this.#effectHealth.invocation(
           () => Reflect.apply(execute, receiver, [ctx]),
           (outcome) => this.#effectHealth.observeOutcome(outcome),
@@ -5882,6 +6145,28 @@ class RunExecution {
         }
       }
       if (acknowledgement.kind === 'persisted') {
+        if (
+          this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+          event.type === 'run:started'
+        ) {
+          // Live and replayed marked runs share one absolute workflow deadline basis.
+          this.#startEpochMs = Date.parse(event.timestamp);
+          this.#v2AdmissionClockMs = this.#startEpochMs;
+        }
+        // In the marked profile the durable first node start is the unique
+        // absolute timeout basis: a restart cannot grant extra time.
+        if (
+          this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+          event.type === 'node:started' &&
+          event.nodeType === 'agent' &&
+          (event.attemptNumber ?? 1) === 1 &&
+          !this.#nodeDeadlineStartMs.has(event.nodeId)
+        ) {
+          this.#nodeDeadlineStartMs.set(
+            event.nodeId,
+            Date.parse(event.timestamp) - this.#startEpochMs,
+          );
+        }
         // Fold accounting before any observer sees this ACKed event or the next writer stamps its
         // envelope. Caller continuations run later and must not own publication's coverage state.
         this.#usageCoverage.apply(event);
@@ -5910,7 +6195,11 @@ class RunExecution {
 
   /** A failed accounting ask remains observable under ADR-0078, but is not a coverage ACK. */
   #deliverDurableAsk(event: RunEvent, acknowledged: boolean): void {
-    if (event.type === 'run:dispatch_blocked' && !acknowledged) return;
+    if (
+      (event.type === 'run:dispatch_blocked' || event.type === 'run:dispatch_released') &&
+      !acknowledged
+    )
+      return;
     this.#bus.deliver(
       !acknowledged && event.type.startsWith('cost:')
         ? { ...event, usageCoverage: this.#usageCoverage.snapshot().coverage }
@@ -6300,6 +6589,27 @@ export class WorkflowEngine {
    */
   start(input: StartInput): RunHandle {
     const catalogAdmissionVersion = currentCatalogAdmissionVersion(input.catalogAdmissionVersion);
+    const admittedRunId = input.admittedRunId;
+    if (
+      admittedRunId !== undefined &&
+      (catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData ||
+        !RunSchema.innerType().shape.id.safeParse(admittedRunId).success)
+    ) {
+      throw new EngineStateError(
+        'admission_record_unreadable',
+        'a host-reserved UUID is available only to the text/data admission contract',
+      );
+    }
+    if (
+      admittedRunId !== undefined &&
+      (this.#runs.has(admittedRunId) || this.#resumingRuns.has(admittedRunId))
+    ) {
+      throw new EngineStateError(
+        'run_already_active',
+        'the admitted run identity is already in use',
+        { runId: admittedRunId },
+      );
+    }
     if (
       catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
       (input.executionMode ?? 'local') !== 'local'
@@ -6330,7 +6640,7 @@ export class WorkflowEngine {
         { issues: admitted.issues },
       );
     }
-    const runId = this.#host.ids.newId();
+    const runId = admittedRunId ?? this.#host.ids.newId();
     const bus = new RunEventBus({ now: this.#host.clock.now, validate: this.#validateEvents });
     const execution: RunExecution = new RunExecution({
       runId,
@@ -6461,6 +6771,7 @@ export class WorkflowEngine {
   ): Promise<RunHandle> {
     // A gate resume supplies gateId + decision; a media-ONLY resume (1.AG Section D) supplies neither.
     const isGateResume = input.gateId !== undefined && input.decision !== undefined;
+    const heldSequence = input.dispatchHoldSequenceNumber;
     assertValidResumeInput(input); // a half-supplied pair, or a malformed decision, is a caller misuse
     if (this.#runs.has(input.runId)) {
       throw new EngineStateError(
@@ -6524,6 +6835,26 @@ export class WorkflowEngine {
         { runId: input.runId },
       );
     }
+    const held = heldSequence === undefined ? undefined : checkpoint.pendingDispatchHold;
+    if (
+      heldSequence !== undefined &&
+      (checkpoint.catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData ||
+        checkpoint.executionMode !== 'local' ||
+        checkpoint.runStatus !== 'paused' ||
+        held?.sequenceNumber !== heldSequence ||
+        checkpoint.lastSequenceNumber !== heldSequence ||
+        checkpoint.pendingMediaJobs.length > 0 ||
+        checkpoint.budgetRejections.length > 0 ||
+        (input.workflow.workflow.context?.length ?? 0) > 0 ||
+        (input.workflow.workflow.inputs ?? []).some((field) => field.type === 'secret'))
+    ) {
+      await this.#releaseReconcileClaim(input.runId, fence);
+      throw new EngineStateError(
+        'admission_record_unreadable',
+        'the selected dispatch hold is no longer the current compatible local suspension',
+        { runId: input.runId },
+      );
+    }
     if (TERMINAL_RUN_STATUSES.has(checkpoint.runStatus)) {
       // The run already settled in the prior process — re-delivery is a safe no-op (the terminal event
       // is in the persisted log). Returning a closed handle avoids re-emitting/re-persisting a terminal.
@@ -6538,7 +6869,10 @@ export class WorkflowEngine {
     // The initial v2 hook does not yet implement explicit durable hold release,
     // gate admission or retry reconstruction. Never let a v2 checkpoint
     // accidentally resume through the ordinary historical scheduler.
-    if (checkpoint.catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData) {
+    if (
+      checkpoint.catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+      held === undefined
+    ) {
       await this.#releaseReconcileClaim(input.runId, fence);
       throw new EngineStateError(
         'admission_record_unreadable',
@@ -6554,6 +6888,14 @@ export class WorkflowEngine {
     const frozenWorkflow = await this.#releaseFenceOnThrow(input.runId, fence, () =>
       this.#host.store.readWorkflowSnapshot(input.runId),
     );
+    if (held !== undefined && frozenWorkflow === undefined) {
+      await this.#releaseReconcileClaim(input.runId, fence);
+      throw new EngineStateError(
+        'admission_record_unreadable',
+        'the dispatch hold has no frozen workflow snapshot to verify',
+        { runId: input.runId },
+      );
+    }
     if (frozenWorkflow !== undefined) {
       // Wrapped like every other call in this region — not because it is async (it is not) but because the
       // region's obligation is about THROWS, and a synchronous one leaks exactly as thoroughly. This was the
@@ -6600,14 +6942,29 @@ export class WorkflowEngine {
     // `buildRunPlan` was wrapped while the constructor sat bare. Constructor seeding is now passive,
     // but malformed derived state can still throw and must not strand the acquired fence.
     const plan = await this.#releaseFenceOnThrow(input.runId, fence, () =>
-      buildRunPlan(input.workflow, input.planOptions),
+      buildRunPlan(
+        input.workflow,
+        held === undefined
+          ? input.planOptions
+          : {
+              // Only frozen inline definitions are eligible. A caller's new agent
+              // registry cannot widen the admitted effective graph on continuation.
+              agents: new Map(),
+              toolGrantsFinal: true,
+            },
+      ),
     );
     const restoredNodeDeadlineStarts = await this.#releaseFenceOnThrow(input.runId, fence, () =>
-      restoredNodeClockBases(input.runId, plan, checkpoint),
+      held === undefined
+        ? restoredNodeClockBases(input.runId, plan, checkpoint)
+        : restoredDispatchClockBases(input.runId, plan, checkpoint, held, this.#nowMs()),
     );
-    const resumePreparation = await this.#releaseFenceOnThrow(input.runId, fence, () =>
-      this.#prepareCheckpointGate(input, checkpoint, plan, identity.inputs, preparingSignal),
-    );
+    const resumePreparation =
+      held === undefined
+        ? await this.#releaseFenceOnThrow(input.runId, fence, () =>
+            this.#prepareCheckpointGate(input, checkpoint, plan, identity.inputs, preparingSignal),
+          )
+        : undefined;
     const bus = new RunEventBus({ now: this.#host.clock.now, validate: this.#validateEvents });
     const execution: RunExecution = await this.#releaseFenceOnThrow(
       input.runId,
@@ -6628,6 +6985,12 @@ export class WorkflowEngine {
           // the mode, this is the line that has to be right, which is why it is the recorded value and not a
           // default.
           executionMode: identity.executionMode,
+          ...(held === undefined
+            ? {}
+            : { catalogAdmissionVersion: CATALOG_ADMISSION_VERSIONS.textData }),
+          ...(held === undefined || this.#checkDispatchAdmission === undefined
+            ? {}
+            : { checkDispatchAdmission: this.#checkDispatchAdmission }),
           eventConsumption,
           ownerId: this.#ownerId,
           ...(this.#effectJournalFactory === undefined
@@ -6667,7 +7030,10 @@ export class WorkflowEngine {
     preparingSignal.addEventListener('abort', cancelPreparation);
     if (preparingSignal.aborted) cancelPreparation();
     try {
-      const admitted = await execution.prepareResumeAdmission();
+      const admitted =
+        held === undefined
+          ? await execution.prepareResumeAdmission()
+          : await execution.prepareHeldResume().then(() => true);
       // Passive admission can outlive the lease TTL. Renew the EXACT acquired fence after every
       // preparation/context/effect await, before registration, checkpoint activation or any key/poll.
       // A second acquire would mint a generation and could replace a successor's claim. Heartbeat
@@ -6693,6 +7059,13 @@ export class WorkflowEngine {
           'run ownership changed during resume preparation; retry the resume',
           { runId: input.runId },
         );
+      if (held !== undefined) {
+        execution.verifyHeldResumeAdmission();
+        this.#runs.set(input.runId, execution);
+        execution.adoptLease(fence);
+        await execution.beginHeldResume();
+        return execution.handle;
+      }
       if (!admitted || preparingSignal.aborted) {
         execution.adoptLease(fence, false);
         await execution.refuseResume();
