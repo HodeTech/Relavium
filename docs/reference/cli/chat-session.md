@@ -1030,7 +1030,7 @@ Provider keys are read from the **OS keychain** exactly as for `relavium run` â€
 [ADR-0058](../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md)
 adds `/create` and `/author` to both interactive chat surfaces. Choose a manual
 agent/workflow wizard, a no-provider starter, a configured-model text summary
-starter or a described workflow. The authoring request uses a product-owned
+starter, a configured-model agent template or a described workflow. The authoring request uses a product-owned
 guide and the selected chat model, without its transcript, repository context
 or tools. Invalid candidates receive at most one correction request with
 value-free guidance. The request uses the session's ordinary auxiliary-call
@@ -1040,13 +1040,12 @@ Generated drafts allow inline, manually launched text workflows, ordinary data
 inputs and the read-only project tools named in the ADR. They refuse effectful
 grants, external references, credentials, indirect template filters and output
 files. The review names the project destination, models, tools and validation
-advisories. Inspect the paginated safely rendered YAML; the saved content is
-the canonical reviewed YAML, without display transformations. Saving always
+advisories. Inspect the paginated YAML. Lines changed by the safety renderer use reversible Unicode code-point notation; the saved content is the exact canonical YAML without display transformations. Saving always
 requires the native confirmation chord, never overwrites an artifact, and is
 unavailable in Plan mode. Closing or declining keeps the draft in that live
 session. A generated draft requires sandboxed project scope. A saved workflow
 can be launched from the Home through the normal independent run confirmation;
-standalone chat directs the person to the Home to run it. See
+standalone chat uses the same launch machine in a modal until the leg settles; parked and completed runs are available from Home. See
 [Home authoring](home.md#creating-a-workflow-or-agent).
 
 The first successful new-chat exchange can offer a transient `/export` tip

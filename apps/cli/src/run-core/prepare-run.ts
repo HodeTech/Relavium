@@ -1,3 +1,4 @@
+import { assertAuthoredLaunchIdentity, type AuthoredLaunchIdentity } from './artifact-identity.js';
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -114,6 +115,7 @@ export interface PrepareRunRequest {
    */
   readonly expectedSourceDigest?: string | undefined;
   readonly expectedReferenceDigest?: string | undefined;
+  readonly expectedArtifactIdentity?: AuthoredLaunchIdentity | undefined;
   /**
    * The file scope tier (`[defaults].fs_scope`, `sandboxed` when none is set) a person confirmed before this start, because it was named
    * in what they confirmed. Absent, nothing is bound. Present, the tier THIS start resolves must be the same one, or the start is refused
@@ -387,6 +389,8 @@ export async function prepareRun(
   });
 
   assertConfirmedStart(request, config, source.yaml);
+  if (request.expectedArtifactIdentity !== undefined)
+    assertAuthoredLaunchIdentity(request.expectedArtifactIdentity, source.path, deps.global.cwd);
 
   const prepared = resolveAuthoredWorkflow(
     parseOrRefuse(source.yaml, sourceLabel(deps.global.cwd, source.path)),
@@ -566,6 +570,12 @@ export async function prepareRun(
     mediaCasRoot,
     mediaGcGraceMs: config.mediaGcGraceMs,
     start: () => {
+      if (request.expectedArtifactIdentity !== undefined)
+        assertAuthoredLaunchIdentity(
+          request.expectedArtifactIdentity,
+          source.path,
+          deps.global.cwd,
+        );
       // One preparation, one run (the `RunResources` rule: a reuse is a host bug, named by fixed text). The flag is set before anything
       // else can throw, so a start that failed (a stop, a plan refusal) cannot be retried into a second leg off the same engine,
       // lease and frozen definition.

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Key } from 'ink';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
-import { createAuthoringPort, runAuthoringFlow } from './flow.js';
+import { createAuthoringPort, previewRows, runAuthoringFlow } from './flow.js';
 
 const none: Key = {
   upArrow: false,
@@ -44,6 +44,13 @@ describe('authoring native review', () => {
     mkdirSync(home);
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it('uses reversible code points when terminal safety would change a YAML line', () => {
+    expect(previewRows('value: Ａ')).toEqual(
+      expect.arrayContaining([expect.stringContaining('U+FF21')]),
+    );
+    expect(previewRows('value: A')).toEqual(['L1 value: A']);
+  });
 
   it('keeps the draft on denial; a later visible save writes once and run stays separate', async () => {
     let now = 0;

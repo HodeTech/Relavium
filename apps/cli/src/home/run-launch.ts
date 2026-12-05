@@ -1,3 +1,7 @@
+import {
+  assertAuthoredLaunchIdentity,
+  type AuthoredLaunchIdentity,
+} from '../run-core/artifact-identity.js';
 import { advisorySummary, prepareAuthoredWorkflow } from '../authoring/preflight.js';
 import { realpathSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
@@ -466,6 +470,8 @@ export interface LaunchFsScope {
 
 /** A workflow file read once: what it parsed to, and the digest of the exact text that was parsed. */
 export interface LoadedWorkflow {
+  readonly sourcePath?: string | undefined;
+  readonly workspace?: string | undefined;
   readonly definition: WorkflowDefinition;
   /** `workflowSourceDigest` of the text `definition` was parsed from: the one the start is later checked against. */
   readonly sourceDigest: string;
@@ -552,6 +558,8 @@ export function createProjectCatalog(options: {
         // The digest is of the very string the parse was given. The host digests the string IT reads the same way, before it parses.
         return {
           definition,
+          sourcePath: source.path,
+          workspace: cwd,
           sourceDigest: workflowSourceDigest(source.yaml),
           ...(prepared.referenceDigest === undefined
             ? {}
@@ -1050,6 +1058,7 @@ export interface LaunchOpener {
 /** What a caller may say about how a launch is opened. */
 export interface LaunchOptions {
   readonly expectedSourceDigest?: string | undefined;
+  readonly expectedArtifactIdentity?: AuthoredLaunchIdentity | undefined;
   readonly requireSandboxed?: boolean | undefined;
   readonly opener?: LaunchOpener | undefined;
   /**
@@ -1251,6 +1260,7 @@ export function createRunLaunch(deps: RunLaunchDeps): RunLaunch {
       skipped: pickerNote,
       leaveOnBack,
       expectedSourceDigest: options.expectedSourceDigest,
+      expectedArtifactIdentity: options.expectedArtifactIdentity,
       requireSandboxed: options.requireSandboxed,
       ...(options.onLeave === undefined ? {} : { onLeave: options.onLeave }),
       ...(options.onStarted === undefined ? {} : { onStarted: options.onStarted }),
@@ -1340,6 +1350,7 @@ interface SessionRun {
 /** The machine and the loop that runs its effects. */
 function runSession(options: {
   readonly expectedSourceDigest?: string | undefined;
+  readonly expectedArtifactIdentity?: AuthoredLaunchIdentity | undefined;
   readonly requireSandboxed?: boolean | undefined;
   /** The `/run` popup ({@link RUN_FRAME}) over the Home's channel. */
   readonly flow: FramedChordFlow;
@@ -1484,6 +1495,16 @@ function runSession(options: {
     }
     chosenSlug = choice.slug;
     const fresh = catalog.load(choice.path);
+    if (options.expectedArtifactIdentity !== undefined) {
+      // The catalog's load owns the canonical source identity for the reviewed path.
+      if (fresh.sourcePath === undefined || fresh.workspace === undefined)
+        throw new CliError('invalid_invocation', 'The reviewed source identity is unavailable.');
+      assertAuthoredLaunchIdentity(
+        options.expectedArtifactIdentity,
+        fresh.sourcePath,
+        fresh.workspace,
+      );
+    }
     if (
       options.expectedSourceDigest !== undefined &&
       fresh.sourceDigest !== options.expectedSourceDigest
@@ -1630,6 +1651,9 @@ function runSession(options: {
           secrets: hold.port,
           // The host reads the file again; it must find the text this confirmation was built from, or it starts nothing.
           expectedSourceDigest: sourceDigest,
+          ...(options.expectedArtifactIdentity === undefined
+            ? {}
+            : { expectedArtifactIdentity: options.expectedArtifactIdentity }),
           ...(referenceDigest === undefined ? {} : { expectedReferenceDigest: referenceDigest }),
           // The file scope the confirmation named: the start refuses, before anything is asked, when the project now sets another.
           expectedFsScope: fsScope?.tier ?? 'sandboxed',

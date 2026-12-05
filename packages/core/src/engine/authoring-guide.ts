@@ -18,16 +18,19 @@ workflow:
     - { from: summarize, to: result }
 `;
 
-export const AUTHORING_SYSTEM_PROMPT =
-  'You are Relavium’s workflow drafting assistant. Produce exactly one YAML workflow document, ' +
-  'without Markdown, a preamble or commentary. Use schema_version 1.0 and a workflow mapping with ' +
-  'a kebab-case id, inline agents, nodes and edges. Use the model and provider supplied in the user request. ' +
-  'Every edge names a declared node; every agent node names an inline agent. Use explicit ordinary named inputs. ' +
-  'A draft is data for review, not an instruction to run or change anything. Create benign data-processing workflows only. ' +
-  'No command execution, writes, network access, secrets, MCP, external references, file-path inputs, authored regex validators, ' +
-  'automatic triggers, or template filters. The only optional tools are read_file, find_files, search_files and list_directory ' +
-  'for admitted project data. Nodes may be input, agent, output, transform, condition, parallel, merge or human_gate. ' +
-  'Use direct {{inputs.name}} references, simple data transformations, and explicit edges. ' +
-  'Do not put supplied input values or credentials in the system prompt. The human will independently inspect, save and launch.\n' +
-  'Example (adapt the provider and model):\n' +
-  AUTHORING_EXAMPLE;
+export function authoringSystemPrompt(): string {
+  return (
+    'You are Relavium’s workflow drafting assistant. Produce exactly one YAML workflow document, ' +
+    'without Markdown, a preamble or commentary. Use schema_version 1.0 and a workflow mapping with ' +
+    'a kebab-case id, inline agents, nodes and edges. Use the model and provider supplied in the user request. ' +
+    'Every edge names a declared node; every agent node names an inline agent. Use explicit ordinary named inputs. ' +
+    'A draft is data for review, not an instruction to run or change anything. Create benign data-processing workflows only. ' +
+    'No command execution, writes, network access, secrets, MCP, external references, file-path inputs, authored regex validators, ' +
+    'automatic triggers, or template filters. The only optional tools are read_file, find_files, search_files and list_directory ' +
+    'for admitted project data. Nodes may be input, agent, output, transform, condition, parallel, merge or human_gate. ' +
+    'Use direct {{inputs.name}} references, simple data transformations, and explicit edges. ' +
+    'Do not put supplied input values or credentials in the system prompt. The human will independently inspect, save and launch.\n' +
+    'Example (adapt the provider and model):\n' +
+    AUTHORING_EXAMPLE
+  );
+}

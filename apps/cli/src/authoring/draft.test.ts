@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTHORING_EXAMPLE, parseWorkflow } from '@relavium/core';
 import {
   draftDestination,
+  renameDraft,
+  makeAgentStarterDraft,
+  makeModelStarterDraft,
   generateDraft,
   makeStarterDraft,
   saveDraft,
@@ -34,6 +37,22 @@ describe('reviewed authoring drafts', () => {
     expect(existsSync(join(options.cwd, '.relavium'))).toBe(false);
     expect(draftDestination(draft, options).display).toContain('first-workflow.relavium.yaml');
   });
+  it('offers configured-model examples and recovers a name collision by renaming', () => {
+    const configured = {
+      ...options,
+      route: () => ({ provider: 'openai' as const, model: 'fixture-model' }),
+    };
+    expect(makeModelStarterDraft(configured).routes).toEqual(['openai / fixture-model']);
+    expect(makeAgentStarterDraft(configured)).toMatchObject({
+      kind: 'agent',
+      routes: ['openai / fixture-model'],
+    });
+    const first = makeStarterDraft(options);
+    const renamed = renameDraft(first, 'Another workflow', options);
+    expect(parseWorkflow(renamed.content).workflow.id).toBe('another-workflow');
+    expect(draftDestination(renamed, options).display).toContain('another-workflow');
+  });
+
   it('uses only an auxiliary request, corrects once and retains exact canonical YAML', async () => {
     const generate = vi
       .fn<NonNullable<DraftHostOptions['generate']>>()

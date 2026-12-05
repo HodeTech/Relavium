@@ -506,7 +506,6 @@ async function prepareAgentDispatch(
   const primary = plan.entries[0];
   if (
     primary !== undefined &&
-    primary.provider.customEndpoint !== true &&
     (deps.resolveMediaSurface?.(primary.model, primary.provider.id) ?? 'chat') === 'generative'
   ) {
     const modality = singleBilledModality(node.output_modalities, node.id);

@@ -1027,6 +1027,7 @@ type QueuedInput =
   | { readonly kind: 'paste'; readonly text: string };
 
 export interface HomeController {
+  readonly afterAuthoredLaunch: (before: RunHostSnapshot | undefined) => void;
   // Declared as function PROPERTIES (not methods) so a `useSyncExternalStore(c.subscribe, c.getSnapshot)`
   // unbound reference is sound (no `this`) — matching the chat store's read surface.
   readonly subscribe: (listener: () => void) => () => void;
@@ -5430,6 +5431,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   syncWordsTick();
 
   return {
+    afterAuthoredLaunch: (before) => {
+      if (exiting) return;
+      set({ ...parkedPatch() });
+      refreshHostedRun();
+      if (launchStartedRun(before)) {
+        if (state.mode === 'home') openRunView();
+        else deps.announce?.('Workflow started. Return Home to view or stop it.');
+      }
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

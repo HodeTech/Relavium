@@ -19,7 +19,7 @@
 import type { Agent } from '@relavium/shared';
 
 import type { AgentPlanConfig } from '../run-plan.js';
-import { AUTHORING_SYSTEM_PROMPT } from './authoring-guide.js';
+import { authoringSystemPrompt } from './authoring-guide.js';
 import { REVIEWER_SYSTEM_PROMPT } from '../reviewer/prompt.js';
 
 /** The planned agent vertex, whose `system_prompt_append` is the only other authored source. */
@@ -65,11 +65,10 @@ const COMPACTION_SYSTEM_PROMPT =
   'pleasantries and redundant back-and-forth. Write it as notes for an assistant that ' +
   'will continue the conversation — not as a message to the user. Output ONLY the summary.';
 
-const ENGINE_PROMPTS: Readonly<Record<EngineAuthoredPrompt, string>> = {
+const ENGINE_PROMPTS: Readonly<Record<Exclude<EngineAuthoredPrompt, 'authoring'>, string>> = {
   compaction: COMPACTION_SYSTEM_PROMPT,
   // The reviewer's rule and worked examples (ADR-0158 section 5); the person's words, the command and the stop ride a USER message, never this field.
   reviewer: REVIEWER_SYSTEM_PROMPT,
-  authoring: AUTHORING_SYSTEM_PROMPT,
 };
 
 /**
@@ -80,7 +79,9 @@ const ENGINE_PROMPTS: Readonly<Record<EngineAuthoredPrompt, string>> = {
  */
 export function authoredSystemPrompt(source: AuthoredSystemPromptSource): AuthoredSystemPrompt {
   if (source.kind === 'engine') {
-    return brand(ENGINE_PROMPTS[source.prompt]);
+    return brand(
+      source.prompt === 'authoring' ? authoringSystemPrompt() : ENGINE_PROMPTS[source.prompt],
+    );
   }
   const append = source.node?.system_prompt_append;
   return brand(

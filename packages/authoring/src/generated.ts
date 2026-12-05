@@ -14,8 +14,39 @@ export const GENERATED_READ_TOOLS: ReadonlySet<string> = new Set([
   'list_directory',
 ]);
 
+export class GeneratedPolicyError extends AuthoringError {
+  constructor(
+    readonly field: string,
+    readonly reason: string,
+  ) {
+    super(`${field}: ${reason}`);
+  }
+}
+
 function refuse(field: string, reason: string): never {
-  throw new AuthoringError(`${field}: ${reason}`);
+  throw new GeneratedPolicyError(field, reason);
+}
+
+function checkSchema(schema: unknown, field: string): void {
+  const pending: unknown[] = [schema];
+  for (let count = 0; pending.length > 0; count++) {
+    if (count > 4096) refuse(field, 'Use a smaller schema without authored regex constraints.');
+    const value = pending.pop();
+    if (typeof value !== 'object' || value === null) continue;
+    if (Array.isArray(value)) {
+      for (const entry of value) pending.push(entry);
+      continue;
+    }
+    for (const [key, entry] of Object.entries(value)) {
+      if (
+        key === 'pattern' ||
+        key === 'patternProperties' ||
+        (key === 'format' && entry === 'regex')
+      )
+        refuse(field, 'Generated schemas cannot contain authored regex constraints.');
+      pending.push(entry);
+    }
+  }
 }
 
 function checkTools(tools: readonly string[] | undefined, field: string): void {
@@ -25,6 +56,8 @@ function checkTools(tools: readonly string[] | undefined, field: string): void {
 
 function checkAgent(agent: AgentDefinition, field: string): void {
   checkTools(agent.tools, `${field}.tools`);
+  checkSchema(agent.input_schema, `${field}.input_schema`);
+  checkSchema(agent.output_schema, `${field}.output_schema`);
   if ((agent.mcp_servers?.length ?? 0) > 0)
     refuse(`${field}.mcp_servers`, 'Generated drafts cannot connect MCP servers.');
 }
@@ -72,6 +105,7 @@ export function validateGeneratedArtifact(parsed: ParsedAuthored, facts?: Author
     refuse('workflow.context', 'Use direct data references in node prompts.');
   for (const [index, node] of workflow.nodes.entries()) {
     const field = `workflow.nodes[${index}]`;
+    if ('output_schema' in node) checkSchema(node.output_schema, `${field}.output_schema`);
     if (node.type === 'agent') {
       checkTools(node.tools, `${field}.tools`);
       checkTemplate(node.prompt_template, `${field}.prompt_template`);

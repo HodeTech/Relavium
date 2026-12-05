@@ -2164,11 +2164,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         assertAdmitting: assertHomeAdmitting,
       });
       launchAuthored = async (draft) => {
+        const before = hostedRuns.snapshot();
         const message = await runLaunch.open(draft.slug, draft.display, {
           expectedSourceDigest: draft.digest,
+          expectedArtifactIdentity: draft.identity,
           requireSandboxed: draft.generated,
           leaveOnBack: true,
         });
+        controller?.afterAuthoredLaunch(before);
         if (message !== '') notifications.notify(message, homeAnnouncements);
         return message;
       };

@@ -14,4 +14,8 @@ export {
   defaultAuthoringFacts,
   type AuthoringFacts,
 } from './validation.js';
-export { GENERATED_READ_TOOLS, validateGeneratedArtifact } from './generated.js';
+export {
+  GeneratedPolicyError,
+  GENERATED_READ_TOOLS,
+  validateGeneratedArtifact,
+} from './generated.js';

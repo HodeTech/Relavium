@@ -28,6 +28,29 @@ describe('generated artifact policy', () => {
       }),
     ).toThrow(/read-only/);
   });
+  it('refuses regex constraints inside generated output schemas', () => {
+    const agent = buildAuthored({
+      kind: 'agent',
+      name: 'Example',
+      provider: 'anthropic',
+      model: 'fixture-model',
+      systemPrompt: 'Describe a word.',
+      tools: [],
+    });
+    if (agent.kind !== 'agent') throw new Error('Expected agent');
+    expect(() =>
+      validateGeneratedArtifact({
+        ...agent,
+        definition: {
+          ...agent.definition,
+          output_schema: {
+            type: 'object',
+            properties: { word: { type: 'string', pattern: '^[a-z]+$' } },
+          },
+        },
+      }),
+    ).toThrow(/regex/);
+  });
   it('rejects references, output files and secret inputs at the effective graph boundary', () => {
     const parsed = example();
     if (parsed.kind !== 'workflow') throw new Error('Expected workflow');

@@ -1329,6 +1329,7 @@ async function chatCommandBody(
 
       return {
         wiring: {
+          authoringServices: { providers, mcpSecretResolver },
           startingModes,
           built,
           opened,
@@ -1870,6 +1871,7 @@ async function chatResumeCommandBody(
     // re-emitting `session:started` would double a lifecycle event. Disclose only once the driver is active.
     return {
       wiring: {
+        authoringServices: { providers, mcpSecretResolver },
         startingModes,
         built,
         opened,
@@ -1961,6 +1963,10 @@ function missingKeyGuard(
 
 /** What the shared REPL loop needs: a built (fresh or resumed) session, its store/persister, and how to open it. */
 interface ReplWiring {
+  readonly authoringServices?: {
+    readonly providers: ProviderResolver;
+    readonly mcpSecretResolver: McpSecretResolver;
+  };
   readonly startingModes?: StartingModeRuntime;
   /**
    * The live acceptance of `auto`'s risks for a line handler built over a session with no starting-mode authority (a unit test of the handler
@@ -3938,6 +3944,7 @@ async function buildFreshChatWiring(
   });
   return {
     startingModes: deps.startingModes,
+    authoringServices: { providers: deps.providers, mcpSecretResolver: deps.mcpSecretResolver },
     built,
     opened: deps.opened,
     store,
@@ -4305,6 +4312,7 @@ async function buildReseatWiring(
   );
   return {
     startingModes: deps.startingModes,
+    authoringServices: { providers: deps.providers, mcpSecretResolver: deps.mcpSecretResolver },
     built: resumed,
     opened: deps.opened,
     store: seeded.store,
@@ -4572,6 +4580,32 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
             );
           },
           notesFlow: native.flow,
+          ...(wiring.authoringServices === undefined ||
+          (deps.invocation ?? built.workOwner?.invocation) === undefined ||
+          built.workOwner === undefined
+            ? {}
+            : {
+                launchAuthored: async (draft: SavedDraft) => {
+                  const { launchStandaloneDraft } =
+                    await import('../authoring/standalone-launch.js');
+                  const services = wiring.authoringServices;
+                  const owner = built.workOwner;
+                  const invocation = deps.invocation ?? owner?.invocation;
+                  if (services === undefined || owner === undefined || invocation === undefined)
+                    throw new CliError('invalid_invocation', 'Workflow launch is unavailable.');
+                  return launchStandaloneDraft(draft, {
+                    ...services,
+                    invocation,
+                    db: wiring.opened.db,
+                    io: deps.io,
+                    global: deps.global,
+                    home: built.operatorHomeDir ?? homedir(),
+                    flow: native.flow,
+                    assertAdmitting: assertModeAdmitting,
+                    cleanupUncertain: owner.cleanupUncertain,
+                  });
+                },
+              }),
           readStartupDefault: () => readStartupDefault(runtime, built.context.workingDir),
         }),
   };

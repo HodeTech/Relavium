@@ -1,3 +1,13 @@
+import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
+import { WorkflowValidationError } from '@relavium/core';
+import {
+  observePathIdentity,
+  samePathIdentity,
+  type PathIdentity,
+  type AuthoredLaunchIdentity,
+} from '../run-core/artifact-identity.js';
+import { prepareProjectInit } from './project-init.js';
+import { GeneratedPolicyError, toSlug } from '@relavium/authoring';
 import { WorkflowParseError } from '@relavium/core';
 import { warnSnapshotLiterals } from './snapshot-notice.js';
 import { scrubSecrets } from '@relavium/llm';
@@ -51,7 +61,7 @@ import {
 import { CliError } from '../process/errors.js';
 
 const MAX_DRAFT_CHARS = 48_000;
-const MAX_REQUEST_CHARS = 8_000;
+export const MAX_AUTHORING_REQUEST_CHARS = 4096;
 const MAX_ATTEMPTS = 2;
 
 export type DraftRoute = Pick<AgentDefinition, 'provider' | 'model'>;
@@ -65,12 +75,15 @@ export interface ArtifactDraft {
   readonly notices: readonly string[];
 }
 export interface DraftDestination {
-  readonly rootIdentity: string;
+  readonly rootIdentity: PathIdentity;
+  readonly workspaceIdentity: PathIdentity;
+  readonly parentIdentity?: PathIdentity | undefined;
   readonly path: string;
   readonly display: string;
   readonly projectDirectory: string;
 }
 export interface SavedDraft {
+  readonly identity: AuthoredLaunchIdentity;
   readonly generated: boolean;
   readonly slug: string;
   readonly path: string;
@@ -140,7 +153,7 @@ export function draftFromParsed(
   );
   const prepared = prepareAuthoredDocument(parsed, target, options.home);
   const content = serializeAuthored(prepared.parsed);
-  if (generated && scrubSecrets(content) !== content)
+  if (scrubSecrets(content) !== content)
     throw new CliError(
       'invalid_invocation',
       'The draft contains a recognized credential shape. Remove secret values.',
@@ -203,23 +216,35 @@ export function draftDestination(
   });
   if (lstatSync(writeTarget, { throwIfNoEntry: false }) !== undefined)
     throw new CliError('invalid_invocation', 'The destination exists. Choose a different name.');
-  const root = realpathSync.native(dirname(projectDirectory));
-  const identity = lstatSync(root, { bigint: true });
-  if (!identity.isDirectory())
-    throw new CliError('invalid_invocation', 'The project root is unavailable.');
+  const rootIdentity = observePathIdentity(dirname(projectDirectory), 'directory');
+  const workspaceIdentity = observePathIdentity(cwd, 'directory');
+  // The native publication must remain beneath the actual project, not an aliased configuration root.
+  if (!isWithinFsRoot(rootIdentity.path, writeTarget))
+    throw new CliError('invalid_invocation', 'The catalog is outside the reviewed project.');
+  const parentPath = dirname(writeTarget);
+  const parentIdentity =
+    lstatSync(parentPath, { throwIfNoEntry: false }) === undefined
+      ? undefined
+      : observePathIdentity(parentPath, 'directory');
   return {
     path: writeTarget,
     display: targetDisplay,
     projectDirectory,
-    rootIdentity: `${root}:${identity.dev}:${identity.ino}`,
+    rootIdentity,
+    workspaceIdentity,
+    parentIdentity,
   };
 }
 
-function sameDestination(a: DraftDestination, b: DraftDestination): boolean {
+function sameDestination(a: DraftDestination, b: DraftDestination, created = false): boolean {
   return (
     a.path === b.path &&
     a.projectDirectory === b.projectDirectory &&
-    a.rootIdentity === b.rootIdentity
+    samePathIdentity(a.rootIdentity, b.rootIdentity) &&
+    samePathIdentity(a.workspaceIdentity, b.workspaceIdentity) &&
+    (b.parentIdentity === undefined
+      ? created || a.parentIdentity === undefined
+      : a.parentIdentity !== undefined && samePathIdentity(a.parentIdentity, b.parentIdentity))
   );
 }
 
@@ -230,12 +255,13 @@ export async function saveDraft(
   options: DraftHostOptions,
   signal: AbortSignal,
 ): Promise<SavedDraft> {
+  let initialized = false;
   const recheck = (): void => {
     signal.throwIfAborted();
     options.assertAdmitting?.();
     if (options.canSave?.() === false)
       throw new CliError('invalid_invocation', 'Switch out of Plan mode to save.');
-    if (!sameDestination(draftDestination(draft, options), destination))
+    if (!sameDestination(draftDestination(draft, options), destination, initialized))
       throw new CliError(
         'invalid_invocation',
         'The project destination changed. Review the draft again.',
@@ -252,7 +278,35 @@ export async function saveDraft(
   if (typeof adapter.preparePrivateNewMetadata !== 'function')
     throw new CliError('invalid_invocation', 'Safe publication is unavailable on this filesystem.');
   recheck();
-  mkdirSync(dirname(destination.path), { recursive: true, mode: 0o700 });
+  if (destination.parentIdentity === undefined) {
+    const init = prepareProjectInit(options.cwd, options.home);
+    if (init.projectConfigDir !== destination.projectDirectory)
+      throw new CliError('invalid_invocation', 'The project destination changed.');
+    if (!init.alreadyInitialized) {
+      const result = init.publish(() => {
+        signal.throwIfAborted();
+        options.assertAdmitting?.();
+      });
+      if (result.status !== 'created')
+        throw new CliError(
+          'invalid_invocation',
+          'The project was initialized elsewhere. Review the destination again.',
+        );
+    } else {
+      // Missing catalog inside an existing marker: create one child only, after binding its parent.
+      const marker = observePathIdentity(destination.projectDirectory, 'directory');
+      if (dirname(dirname(destination.path)) !== marker.path)
+        throw new CliError('invalid_invocation', 'The catalog directory is unavailable.');
+      recheck();
+      mkdirSync(dirname(destination.path), { mode: 0o700 });
+      if (!samePathIdentity(observePathIdentity(destination.projectDirectory, 'directory'), marker))
+        throw new CliError(
+          'invalid_invocation',
+          'The catalog directory changed. Inspect the project before retrying.',
+        );
+    }
+    initialized = true;
+  }
   const parentPath = dirname(destination.path);
   const parent = normalizeNodeFsIdentity(lstatSync(parentPath, { bigint: true }));
   const checkParent = (): void => {
@@ -276,9 +330,10 @@ export async function saveDraft(
     parent.dev.toString(),
     parent.ino.toString(),
   );
+  let published: Awaited<ReturnType<typeof runNativeStage>>;
   try {
     checkParent();
-    await runNativeStage({
+    published = await runNativeStage({
       adapter,
       prepared,
       before: null,
@@ -298,7 +353,21 @@ export async function saveDraft(
       throw nativeWriteAttentionFailure();
     });
   }
+  let artifact: PathIdentity;
+  try {
+    artifact = observePathIdentity(destination.path, 'file');
+  } catch (cause) {
+    throw nativeWriteAttentionFailure(cause);
+  }
+  if (published === undefined || published.dev !== artifact.dev || published.ino !== artifact.ino)
+    throw nativeWriteAttentionFailure();
+  const identity: AuthoredLaunchIdentity = {
+    artifact,
+    project: destination.rootIdentity,
+    workspace: destination.workspaceIdentity,
+  };
   return {
+    identity,
     kind: draft.kind,
     generated: draft.generated,
     slug: draft.slug,
@@ -335,6 +404,22 @@ workflow:
   );
 }
 
+function correctionFor(error: unknown): string {
+  if (error instanceof GeneratedPolicyError) return `${error.field}: ${error.reason}`;
+  const detail = error instanceof AuthoringError ? (error.cause ?? error) : error;
+  if (detail instanceof WorkflowValidationError) {
+    const fields = detail.issues.slice(0, 8).map(({ field }) => {
+      const known =
+        /(?:^|\.)(agents|nodes|edges|inputs|model|tools|agent_ref|output_modalities|system_prompt|max_tokens|schema_version)(?:$|[.\[])/u.exec(
+          field,
+        )?.[1];
+      return known === undefined ? 'workflow' : `workflow.${known}`;
+    });
+    return `Correct the fields ${[...new Set(fields)].join(', ')}. Use inline agents, declared nodes and edges, and ordinary data inputs.`;
+  }
+  return 'Return one valid YAML document with schema_version 1.0 and workflow id, nodes and edges. Use inline agents and no effectful tools.';
+}
+
 export async function generateDraft(
   request: string,
   options: DraftHostOptions,
@@ -346,8 +431,8 @@ export async function generateDraft(
       'invalid_invocation',
       'Open a chat with a configured model to describe a workflow.',
     );
-  if (request.trim() === '' || request.length > MAX_REQUEST_CHARS)
-    throw new CliError('invalid_invocation', 'Describe the workflow in 1–8,000 characters.');
+  if (request.trim() === '' || request.length > MAX_AUTHORING_REQUEST_CHARS)
+    throw new CliError('invalid_invocation', 'Describe the workflow in 1–4,096 characters.');
   let correction = '';
   for (let round = 0; round < MAX_ATTEMPTS; round++) {
     signal.throwIfAborted();
@@ -386,13 +471,12 @@ export async function generateDraft(
       )
         throw error;
       // Only fixed, value-free correction guidance goes back to the provider.
-      correction =
-        'The candidate did not meet the schema, graph, model or generated-effect policy. Return a smaller valid workflow using inline agents, ordinary data inputs, declared edges and no effectful tools.';
+      correction = correctionFor(error);
     }
   }
   throw new CliError(
     'invalid_invocation',
-    'The model could not produce a valid workflow in two attempts. Try a simpler description.',
+    `The model could not produce a valid workflow in two attempts. ${correction}`,
   );
 }
 
@@ -424,6 +508,47 @@ export function makeModelStarterDraft(options: DraftHostOptions): ArtifactDraft 
       definition: { ...definition, workflow: { ...definition.workflow, agents } },
     },
     false,
+    options,
+  );
+}
+
+export function renameDraft(
+  draft: ArtifactDraft,
+  name: string,
+  options: DraftHostOptions,
+): ArtifactDraft {
+  return preflightInvocation(() => {
+    const id = toSlug(name);
+    const parsed = parsedDraft(draft);
+    return draftFromParsed(
+      parsed.kind === 'agent'
+        ? { ...parsed, slug: id, definition: { ...parsed.definition, id, name: name.trim() } }
+        : {
+            ...parsed,
+            slug: id,
+            definition: {
+              ...parsed.definition,
+              workflow: { ...parsed.definition.workflow, id, name: name.trim() },
+            },
+          },
+      draft.generated,
+      options,
+    );
+  });
+}
+
+export function makeAgentStarterDraft(options: DraftHostOptions): ArtifactDraft {
+  const route = options.route?.();
+  if (route === undefined)
+    throw new CliError('invalid_invocation', 'Choose a model in a chat first.');
+  return makeManualDraft(
+    {
+      kind: 'agent',
+      name: 'Text reviewer',
+      ...route,
+      systemPrompt: 'Review the provided text for clarity and suggest concise improvements.',
+      tools: [],
+    },
     options,
   );
 }

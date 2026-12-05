@@ -70,6 +70,7 @@ export interface HostedStartRequest {
    */
   readonly expectedSourceDigest?: string | undefined;
   readonly expectedReferenceDigest?: string | undefined;
+  readonly expectedArtifactIdentity?: PrepareRunRequest['expectedArtifactIdentity'];
   /**
    * The file scope tier the confirmation named (`PrepareRunRequest.expectedFsScope`): the start is refused, before anything else, when
    * the project's configuration resolves another one now. Absent, nothing is bound.
@@ -1098,6 +1099,9 @@ export class RunHost {
         ...(request.expectedSourceDigest === undefined
           ? {}
           : { expectedSourceDigest: request.expectedSourceDigest }),
+        ...(request.expectedArtifactIdentity === undefined
+          ? {}
+          : { expectedArtifactIdentity: request.expectedArtifactIdentity }),
         ...(request.expectedReferenceDigest === undefined
           ? {}
           : { expectedReferenceDigest: request.expectedReferenceDigest }),

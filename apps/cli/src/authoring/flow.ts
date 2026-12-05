@@ -1,11 +1,14 @@
 import { framedFlow } from '../home/framed-flow.js';
-import { wrapLogicalLine } from '../render/tui/viewport.js';
+import { wrapLogicalLine, wrapWords } from '../render/tui/viewport.js';
 import { flowText } from '../render/tui/flow-text.js';
 import type { NativeChordPort, NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import type { NativePopupDescriptor } from '../render/tui/native-prompt-channel.js';
 import { createClackPrompter } from './create-prompter.js';
 import {
   draftDestination,
+  renameDraft,
+  makeAgentStarterDraft,
+  MAX_AUTHORING_REQUEST_CHARS,
   draftNextAction,
   generateDraft,
   makeManualDraft,
@@ -24,23 +27,37 @@ export interface AuthoringPort {
   readonly flow: NativePromptFlow & NativeChordPort;
   readonly current: () => ArtifactDraft | undefined;
   readonly setCurrent: (draft: ArtifactDraft | undefined) => void;
+  readonly lastRequest: () => string | undefined;
+  readonly rememberRequest: (request: string) => void;
 }
 export function createAuthoringPort(
   options: DraftHostOptions,
   flow: AuthoringPort['flow'],
 ): AuthoringPort {
   let current: ArtifactDraft | undefined;
+  let request: string | undefined;
   return {
     options,
     flow,
     current: () => current,
+    lastRequest: () => request,
+    rememberRequest: (value) => {
+      request = value;
+    },
     setCurrent: (draft) => {
       current = draft;
     },
   };
 }
 
-export type AuthoringChoice = 'wizard' | 'describe' | 'starter' | 'model-starter' | 'resume';
+export type AuthoringChoice =
+  | 'wizard'
+  | 'describe'
+  | 'starter'
+  | 'model-starter'
+  | 'agent-starter'
+  | 'retry-description'
+  | 'resume';
 export type AuthoringResult =
   | { readonly kind: 'closed' }
   | { readonly kind: 'open-author' }
@@ -51,6 +68,15 @@ export function authoringChoices(
   authorOnly = false,
 ): readonly { value: AuthoringChoice; label: string; hint?: string }[] {
   return [
+    ...(port.lastRequest() === undefined
+      ? []
+      : [
+          {
+            value: 'retry-description' as const,
+            label: 'Retry previous description',
+            hint: 'Generate again using the same description',
+          },
+        ]),
     ...(port.current() === undefined
       ? []
       : [{ value: 'resume' as const, label: 'Resume unsaved draft' }]),
@@ -80,7 +106,12 @@ export function authoringChoices(
             : [
                 {
                   value: 'model-starter' as const,
-                  label: 'Text summary starter',
+                  label: 'Text summary workflow',
+                  hint: 'Uses your configured model',
+                },
+                {
+                  value: 'agent-starter' as const,
+                  label: 'Text reviewer agent',
                   hint: 'Uses your configured model',
                 },
               ]),
@@ -93,15 +124,28 @@ function accepted(value: string | symbol): value is AuthoringChoice {
     value === 'describe' ||
     value === 'starter' ||
     value === 'model-starter' ||
+    value === 'agent-starter' ||
+    value === 'retry-description' ||
     value === 'resume'
   );
 }
 const closed: AuthoringResult = { kind: 'closed' };
 
-function previewRows(content: string): string[] {
-  return content.split('\n').flatMap((line) => {
+export function previewRows(content: string): string[] {
+  return content.split('\n').flatMap((line, index) => {
+    // Preserve every distinction lost by the terminal safety projection. Escaped lines
+    // show their precise Unicode code points, with explicit line and continuation markers.
     const safe = flowText(line);
-    return safe === '' ? [' '] : wrapLogicalLine(safe, 50);
+    const shown =
+      safe === line
+        ? line
+        : 'escaped ' +
+          Array.from(
+            line,
+            (char) => `U+${char.codePointAt(0)?.toString(16).toUpperCase() ?? '0'}`,
+          ).join(' ');
+    const parts = shown === line ? wrapLogicalLine(shown, 44) : wrapWords(shown, 44);
+    return parts.map((part, offset) => `${offset === 0 ? `L${index + 1} ` : '+ '}${part}`);
   });
 }
 
@@ -144,24 +188,30 @@ export async function runAuthoringFlow(
       draft = makeStarterDraft(port.options);
     } else if (value === 'model-starter') {
       draft = makeModelStarterDraft(port.options);
-    } else if (value === 'describe') {
-      const request = await flow.at(1).text({
-        message:
-          'Describe your workflow. Your words will be sent to the current model; no tools or chat history are sent.',
-        validate: (text) =>
-          text.trim().length === 0 || text.length > 8000
-            ? 'Describe the workflow in 1–8,000 characters.'
-            : undefined,
-      });
+    } else if (value === 'agent-starter') {
+      draft = makeAgentStarterDraft(port.options);
+    } else if (value === 'describe' || value === 'retry-description') {
+      const request =
+        value === 'retry-description'
+          ? port.lastRequest()
+          : await flow.at(1).text({
+              message:
+                'Describe your workflow. Your words will be sent to the current model; no tools or chat history are sent.',
+              validate: (text) =>
+                text.trim().length === 0 || text.length > MAX_AUTHORING_REQUEST_CHARS
+                  ? 'Describe the workflow in 1–4,096 characters.'
+                  : undefined,
+            });
       if (typeof request !== 'string' || signal.aborted) return closed;
+      port.rememberRequest(request);
       flow.at(1).busy('Drafting and validating YAML…');
       draft = await generateDraft(request, port.options, signal);
     }
     if (draft === undefined || signal.aborted) return closed;
     port.setCurrent(draft);
-    const rows = previewRows(draft.content);
     const pageSize = 5;
-    const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+    let rows = previewRows(draft.content);
+    let pages = Math.max(1, Math.ceil(rows.length / pageSize));
     let page = 0;
     for (;;) {
       const destination = (() => {
@@ -193,18 +243,51 @@ export async function runAuthoringFlow(
             hint: `${pages} page${pages === 1 ? '' : 's'}`,
           },
           ...(writable ? [{ value: 'save', label: 'Save new file' }] : []),
+          { value: 'rename', label: 'Rename draft' },
+          ...(draft.notices.length === 0 && draft.routes.length < 3
+            ? []
+            : [{ value: 'details', label: 'Inspect model routes and advisories' }]),
           { value: 'close', label: 'Keep draft and close' },
         ],
       });
       if (typeof selected !== 'string' || selected === 'close' || signal.aborted) return closed;
-      if (selected === 'inspect') {
+      if (selected === 'rename') {
+        const name = await flow.at(2).text({
+          message: 'New artifact name',
+          validate: (value) => (value.trim() === '' ? 'Name is required.' : undefined),
+        });
+        if (typeof name === 'string') {
+          try {
+            draft = renameDraft(draft, name, port.options);
+            port.setCurrent(draft);
+            rows = previewRows(draft.content);
+            pages = Math.max(1, Math.ceil(rows.length / pageSize));
+            page = 0;
+          } catch (cause) {
+            flow.note(flowText(toUserFacing(cause).message));
+          }
+        }
+        if (signal.aborted) return closed;
+        continue;
+      }
+      if (selected === 'inspect' || selected === 'details') {
+        const viewing =
+          selected === 'inspect'
+            ? rows
+            : [
+                ...draft.routes.map((route) => `Model: ${flowText(route)}`),
+                ...draft.notices.map((notice) => flowText(notice)),
+              ].flatMap((line) => wrapLogicalLine(line, 50));
+        const viewPages = Math.max(1, Math.ceil(viewing.length / pageSize));
+        if (selected === 'details') page = 0;
+        page = Math.min(page, viewPages - 1);
         for (;;) {
           const selectedPage = await flow.at(2).select({
-            message: `YAML preview · page ${page + 1}/${pages} · safe display`,
-            details: rows.slice(page * pageSize, (page + 1) * pageSize),
+            message: `${selected === 'inspect' ? 'YAML preview' : 'Model routes and advisories'} · page ${page + 1}/${viewPages}`,
+            details: viewing.slice(page * pageSize, (page + 1) * pageSize),
             options: [
               ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
-              ...(page + 1 < pages ? [{ value: 'next', label: 'Next page' }] : []),
+              ...(page + 1 < viewPages ? [{ value: 'next', label: 'Next page' }] : []),
               { value: 'review', label: 'Back to review' },
             ],
           });
@@ -221,6 +304,9 @@ export async function runAuthoringFlow(
         details: [
           flowText(destination.value.display),
           'No existing file will be replaced. Saving does not run the workflow.',
+          ...(destination.value.parentIdentity === undefined
+            ? ['The project catalog will be initialized if missing.']
+            : []),
         ],
         allow: 'Save draft',
         deny: 'Keep draft',
@@ -232,6 +318,8 @@ export async function runAuthoringFlow(
         port.setCurrent(undefined);
       } catch (cause) {
         const facts = nativeWriteFailureFacts(cause);
+        if (facts !== undefined && facts.primary === 'cancelled' && facts.cleanup !== 'uncertain')
+          return closed;
         if (facts !== undefined) {
           port.setCurrent(undefined);
           // Do not offer an automatic retry after a publication fault with uncertain effects.
