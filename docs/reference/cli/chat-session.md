@@ -1047,7 +1047,7 @@ execute. An interactive chat can explicitly **Keep privately** and reopen its
 own retained definitions; Plan may inspect and retain a draft in memory but
 cannot keep it on disk. The existing project workflow authoring action remains
 separate. Private launch, result attachment and the library are not activated
-by this increment.
+by this increment. See [artifact custody and qualified admission](artifact-custody.md) for the retained draft and protected-run contracts.
 
 Generated drafts allow inline, manually launched text workflows, ordinary data
 inputs and the read-only project tools named in the ADR. They refuse effectful

@@ -322,7 +322,7 @@ deliberate selections.
 
 ### `relavium create`
 
-The interactive Home and chat also offer [`/create` and `/author`](chat-session.md#create-and-describe-an-artifact), including reviewed starters and model-generated drafts. The shell wizard uses the same field normalization and typed artifact builder.
+The interactive Home and chat also offer [`/create` and `/author`](chat-session.md#create-and-describe-an-artifact), including reviewed starters and model-generated drafts. The shell wizard uses the same field normalization and typed artifact builder. See [artifact custody and qualified admission](artifact-custody.md) for private preview and protected-run recovery boundaries.
 
 Interactive scaffolder (`@clack/prompts`) that asks **kind** (an **agent** → `.agent.yaml`, or a **minimal single-agent workflow** → `.relavium.yaml`, i.e. an `input → agent → output` scaffold wrapping one inline agent), then **name → provider → model → system prompt → tools** (comma-separated, optional). The id is the slugified name; the file lands at `.relavium/agents/<id>.agent.yaml` or `.relavium/workflows/<id>.relavium.yaml`.
 
