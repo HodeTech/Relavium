@@ -219,3 +219,23 @@ export function useToolGroups(owner: ChatStoreController | undefined) {
     },
   };
 }
+
+/** A wheel may navigate a read-only details screen, never a pending approval. */
+export function scrollToolDetails(
+  store: ChatStoreController | undefined,
+  direction: 'up' | 'down',
+): boolean {
+  const snapshot = store?.getSnapshot();
+  if (
+    store === undefined ||
+    snapshot?.review?.kind !== 'details' ||
+    snapshot.approval !== undefined ||
+    snapshot.question !== undefined ||
+    snapshot.checkpoint !== undefined ||
+    snapshot.instructionConsent !== undefined
+  )
+    return false;
+  // Each navigation invalidates the measured page. One movement per physical wheel notch.
+  store.handleReviewInput('', direction === 'up' ? { upArrow: true } : { downArrow: true });
+  return true;
+}

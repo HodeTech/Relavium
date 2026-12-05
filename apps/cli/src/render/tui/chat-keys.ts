@@ -74,7 +74,7 @@ export const CHAT_KEYS = {
     ],
   },
   newline: {
-    keys: 'Ctrl+J',
+    keys: 'Shift+Enter / Ctrl+J',
     verb: 'add a line to what you are typing',
     presses: [{ input: 'j', key: { ctrl: true } }],
   },

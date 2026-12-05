@@ -1,3 +1,4 @@
+import { topCursor } from './tool-review-scroll.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
 import { approvalReasonWords } from '../../chat/approval-why.js';
 import { armApprovalBell } from './approval-bell.js';
@@ -295,11 +296,53 @@ export function ToolReviewHost(
   }
   // The full view and the call list: the large inspection popup the sheet owns (ADR-0148 §7), the page drawn inside its frame. The terminal
   // fits (checked above), so the popup's geometry exists.
+  const detail = review.kind === 'details' && review.screen === 'full';
+  const baseGeometry = inspectionGeometry(props.size, detail);
+  const top = review.document === undefined ? undefined : topCursor(review.document);
+  const compact =
+    detail &&
+    page !== undefined &&
+    page.next === undefined &&
+    top !== undefined &&
+    review.cursor.line === top.line &&
+    review.cursor.offset === top.offset &&
+    chrome !== undefined;
+  // A short read-only page already shows everything. Do not advertise inert
+  // paging controls; the same full page geometry still drives copy/search.
+  const omitScrollLegend =
+    compact &&
+    (chrome?.legends.nav.length ?? 0) > 0 &&
+    (review.document?.changeStarts.length ?? 0) === 0;
+  const shownChrome =
+    chrome === undefined || !omitScrollLegend
+      ? chrome
+      : {
+          ...chrome,
+          nav: chrome.nav.slice(1),
+          legends: { ...chrome.legends, nav: chrome.legends.nav.slice(1) },
+          rows: chrome.rows - 1,
+        };
+  const geometry =
+    compact && baseGeometry !== undefined && shownChrome !== undefined
+      ? {
+          ...baseGeometry,
+          box: {
+            ...baseGeometry.box,
+            height: Math.min(baseGeometry.box.height, shownChrome.rows + page.rows.length + 2),
+          },
+        }
+      : baseGeometry;
   return (
     <InspectionFrame
-      geometry={inspectionGeometry(props.size)}
+      geometry={geometry}
+      center={compact && props.waitClock === 'ticking'}
+      terminalRows={props.size.rows}
       columns={props.size.cols}
-      title={inspectionTitle(review.kind, review.facts !== undefined)}
+      title={
+        review.detailsOrigin === 'transcript'
+          ? 'Tool details'
+          : inspectionTitle(review.kind, review.facts !== undefined)
+      }
       origin={inspectionOrigin(review.kind)}
       color={props.color === true}
       plain={plain}
@@ -315,15 +358,16 @@ export function ToolReviewHost(
           plain={plain}
         />
       ) : (
-        chrome !== undefined && (
+        shownChrome !== undefined && (
           <ReviewScreen
             review={review}
             page={page}
-            chrome={chrome}
+            chrome={shownChrome}
             columns={pageSize.cols}
             rows={pageSize.rows}
             color={props.color === true}
             plain={plain}
+            compact={compact}
           />
         )
       )}
@@ -341,7 +385,9 @@ export function reviewPageSize(
   size: { readonly cols: number; readonly rows: number },
 ): { readonly cols: number; readonly rows: number } {
   if (review === undefined || review.screen === 'card') return size;
-  return inspectionGeometry(size)?.page ?? size;
+  return (
+    inspectionGeometry(size, review.kind === 'details' && review.screen === 'full')?.page ?? size
+  );
 }
 
 /**
@@ -356,6 +402,8 @@ function InspectionFrame(
     /** Absent below the popup's floor, where the host has drawn the refusal already: nothing is drawn. */
     geometry: InspectionGeometry | undefined;
     columns: number;
+    center?: boolean;
+    terminalRows?: number;
     title: string;
     origin: string;
     color: boolean;
@@ -374,6 +422,11 @@ function InspectionFrame(
     <Box
       width={box.width}
       height={box.height}
+      marginTop={
+        props.center === true
+          ? Math.max(0, Math.floor(((props.terminalRows ?? box.height) - box.height - 1) / 2))
+          : 0
+      }
       marginLeft={Math.max(0, Math.floor((props.columns - box.width) / 2))}
       flexDirection="column"
       flexShrink={0}
@@ -465,6 +518,7 @@ function buildFullChrome(
   return fullChrome({
     kind: review.kind,
     title: reviewTitle(review),
+    transcriptDetails: review.detailsOrigin === 'transcript',
     columns,
     document,
     identity: identity?.rows ?? [],
@@ -1057,10 +1111,12 @@ function ReviewScreen({
   rows,
   color,
   plain,
+  compact = false,
 }: Readonly<{
   review: ToolReviewState;
   page: ReviewPage | undefined;
   chrome: FullChrome;
+  compact?: boolean;
   columns: number;
   rows: number;
   color: boolean;
@@ -1070,8 +1126,8 @@ function ReviewScreen({
   const document = review.document;
   const target = chrome.hasTarget ? toolReviewTarget(review, columns, rows) : undefined;
   const targetText = withoutLabel(target?.rows[0] ?? '', 'target');
-  const body = fullBodyRows(rows, chrome.rows);
   const drawn = page?.rows.length ?? 0;
+  const body = compact ? drawn : fullBodyRows(rows, chrome.rows);
   const targetEllipsis = target?.next !== undefined || (target?.rows.length ?? 0) > 1 ? ' …' : '';
   return (
     <>

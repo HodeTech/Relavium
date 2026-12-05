@@ -127,8 +127,26 @@ describe('interactive tool groups in both chat hosts', () => {
       await click('list_directory');
       await chat.until(() => chat?.store.getSnapshot().review?.callId === 'two');
       expect(chat.store.getSnapshot().review?.screen).toBe('full');
-      chat.key('b');
-      await vi.waitFor(() => expect(chat?.store.getSnapshot().review?.screen).toBe('list'));
+      await vi.waitFor(() => expect(chat?.text()).toContain('Tool details'));
+      expect(chat.text()).toContain('Result summary');
+      expect(chat.text()).toContain('Esc close');
+      const frame = chat.frame();
+      const heading = frame.findIndex((row) => row.includes('Tool details'));
+      const result = frame.findIndex((row) => row.includes('Result summary'));
+      const unavailable = frame.findIndex((row) => row.includes('Preview unavailable'));
+      const footer = frame.findIndex((row) => row.includes('Esc close'));
+      expect(heading).toBeGreaterThan(0);
+      expect(result).toBeGreaterThan(heading);
+      expect(unavailable).toBeGreaterThan(result);
+      expect(footer - heading).toBeLessThan(16);
+      chat.key('/');
+      await vi.waitFor(() => expect(chat?.text()).toContain('Esc close search'));
+      chat.key('\x1b');
+      await vi.waitFor(() => {
+        expect(chat?.store.getSnapshot().review?.screen).toBe('full');
+        expect(chat?.store.getSnapshot().review?.searching).toBe(false);
+      });
+      // A direct opening returns to the same expanded transcript, not via the global list.
       chat.key('\x1b');
       await vi.waitFor(() => expect(chat?.store.getSnapshot().review).toBeUndefined());
       await chat.settle();
@@ -137,4 +155,36 @@ describe('interactive tool groups in both chat hosts', () => {
       expect(chat.text()).not.toContain('list_directory');
     },
   );
+  it('long read-only details scroll with wheel and b opens the call list', async () => {
+    chat = mountStandaloneChat(variant);
+    chat.store.applyToolLiveEvent({ phase: 'started', callId: 'long', toolId: 'read_file' });
+    chat.store.applyToolLiveEvent({
+      phase: 'preview',
+      callId: 'long',
+      toolId: 'read_file',
+      preview: {
+        kind: 'operation',
+        fields: Array.from({ length: 45 }, (_, i) => ({
+          name: `detail-row-${i}`,
+          value: 'Retained detail value',
+        })),
+      },
+    });
+    chat.store.applyToolLiveEvent({
+      phase: 'completed',
+      callId: 'long',
+      toolId: 'read_file',
+      outcome: 'success',
+      summary: 'Finished',
+    });
+    chat.store.openDetails('long');
+    await vi.waitFor(() => expect(chat?.text()).toContain('Tool details'));
+    const prior = chat.store.getSnapshot().review?.cursor;
+    await chat.settle();
+    chat.key('\x1b[<65;20;10M');
+    await vi.waitFor(() => expect(chat?.store.getSnapshot().review?.cursor).not.toEqual(prior));
+    chat.key('b');
+    await vi.waitFor(() => expect(chat?.store.getSnapshot().review?.screen).toBe('list'));
+    expect(chat.store.getSnapshot().review?.selected).toBe(0);
+  });
 });

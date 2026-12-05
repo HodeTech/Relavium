@@ -1,3 +1,4 @@
+import { CHAT_KEYBOARD_OPTIONS } from '../render/tui/composer-keyboard.js';
 import { createAuthoringPort, runAuthoringFlow } from '../authoring/flow.js';
 import type { SavedDraft } from '../authoring/draft.js';
 import { resolveChatAgent } from '../chat/agent-source.js';
@@ -2994,6 +2995,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               exitOnCtrlC: false, // the controller drives Ctrl-C, not ink's process.exit
               patchConsole: false,
               maxFps: Math.max(1, Math.round(1000 / FRAME_MS)),
+              ...(interactive ? { kittyKeyboard: CHAT_KEYBOARD_OPTIONS } : {}),
               // Share Relavium's output policy rather than Ink's different ambient CI predicate.
               // Noninteractive Ink buffers dynamic notices until unmount, too late for disclosure.
               interactive,

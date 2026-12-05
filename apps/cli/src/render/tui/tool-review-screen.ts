@@ -358,6 +358,10 @@ export const DETAILS_CLOSE_LEGEND: LegendRender = exitRow(
   [{ keys: 'b', verb: 'back to the list' }, { text: 'viewing never executes a tool' }],
   exitKey.step(),
 );
+const TRANSCRIPT_DETAILS_CLOSE_LEGEND: LegendRender = exitRow(
+  [{ keys: 'b', verb: 'all calls' }, { text: 'read-only details' }],
+  exitKey.close(),
+);
 export const DETAILS_CLOSE_NOTE = DETAILS_CLOSE_LEGEND.text;
 
 export interface FullChromeInput {
@@ -375,6 +379,7 @@ export interface FullChromeInput {
   /** The card's key input, for an approval; absent for a details screen. */
   readonly keys: CardKeyInput | undefined;
   readonly searching: boolean;
+  readonly transcriptDetails?: boolean;
   /** A command's facts (ADR-0118 §1); absent for any other call. */
   readonly commandFacts?: CommandCardFacts | undefined;
   readonly approvalNotes?: readonly string[] | undefined;
@@ -407,8 +412,17 @@ function fullAnswers(keys: CardKeyInput | undefined, searching: boolean): readon
 }
 
 /** The closing note of the full view: a details screen's, a command's, or the protected-path sentence of any other approval. */
-function fullNote(kind: ScreenKind, commandFacts: CommandCardFacts | undefined): LegendRender {
-  if (kind !== 'approval') return DETAILS_CLOSE_LEGEND;
+function fullNote(
+  kind: ScreenKind,
+  commandFacts: CommandCardFacts | undefined,
+  transcriptDetails = false,
+  searching = false,
+): LegendRender {
+  if (kind !== 'approval') {
+    if (transcriptDetails && searching)
+      return exitRow([{ text: 'read-only details' }], exitKey.close('Esc', 'close search'));
+    return transcriptDetails ? TRANSCRIPT_DETAILS_CLOSE_LEGEND : DETAILS_CLOSE_LEGEND;
+  }
   return sentenceRow(commandFacts === undefined ? FULL_PROTECTED_NOTE : FULL_COMMAND_NOTE);
 }
 
@@ -431,9 +445,12 @@ export function fullChrome(input: FullChromeInput): FullChrome {
     }),
     ...(input.approvalNotes ?? []),
   ];
-  const nav = fullNavRows({ ...input.nav, columns: input.columns });
+  const nav =
+    input.kind === 'details' && input.transcriptDetails === true && input.searching
+      ? []
+      : fullNavRows({ ...input.nav, columns: input.columns });
   const answers = fullAnswers(input.keys, input.searching);
-  const note = fullNote(input.kind, input.commandFacts);
+  const note = fullNote(input.kind, input.commandFacts, input.transcriptDetails, input.searching);
   const rows =
     header.length +
     (input.hasTarget ? 1 : 0) +
@@ -483,12 +500,15 @@ export interface InspectionGeometry {
  * required-target and identity computations and the copy"), or `undefined` below the popup's floor. The page is projected from `page`, so a page
  * fitted to one geometry is never drawn in another.
  */
-export function inspectionGeometry(size: {
-  readonly cols: number;
-  readonly rows: number;
-}): InspectionGeometry | undefined {
+export function inspectionGeometry(
+  size: {
+    readonly cols: number;
+    readonly rows: number;
+  },
+  details = false,
+): InspectionGeometry | undefined {
   const box = popupGeometry({
-    columns: size.cols,
+    columns: details ? Math.min(size.cols, 112) : size.cols,
     rows: size.rows,
     kind: 'inspection',
     placement: 'overlay',

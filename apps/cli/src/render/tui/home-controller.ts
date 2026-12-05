@@ -1,3 +1,4 @@
+import { createDoubleSpacePeriod, plainTypedSpace } from './composer-typing.js';
 import type { ProjectConfinementObservation } from '../../engine/tool-host/confinement/macos-current-project.js';
 import {
   NoteDraftMarkers,
@@ -1592,6 +1593,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   };
   let noteEvidenceIneligible = false;
   let literalEvidenceIneligible = false;
+  const doubleSpace = createDoubleSpacePeriod();
   const invalidateNoteInput = (): void => {
     noteEvidenceIneligible = true;
     literalEvidenceIneligible = true;
@@ -4988,7 +4990,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           if (hasLossyNoteInput(raw, action.char)) invalidateNoteInput();
           if (isUnmarkedBulkInput(raw)) reviewerBulkInput = true;
         }
-        const next = applyEditorAction(state.input, action);
+        const next =
+          action.kind === 'append' && plainTypedSpace(raw, key)
+            ? doubleSpace.append(state.input, action.char, raw, interruptNow())
+            : applyEditorAction(state.input, action);
         if (next === state.input) return; // a no-op edit must not reset the history draft or re-render
         history = resetHistoryNav(history); // a real text edit ends history navigation
         set({ input: next });
@@ -5252,7 +5257,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           if (hasLossyNoteInput(input, action.char)) invalidateNoteInput();
           if (isUnmarkedBulkInput(input)) reviewerBulkInput = true;
         }
-        const next = applyEditorAction(state.input, action);
+        const next =
+          action.kind === 'append' && plainTypedSpace(input, key)
+            ? doubleSpace.append(state.input, action.char, input, interruptNow())
+            : applyEditorAction(state.input, action);
         if (next === state.input) return;
         set({ input: next, notice: undefined });
         return;
@@ -5287,6 +5295,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // time): the `/` palette → the `/models` picker → the live chat → else the bare Home.
   const dispatchKey = (input: string, key: HomeKeyEvent): void => {
     // Any key ends "the focus was just dropped"; the landing's own handling below is told, once, whether this key was the first after it.
+    if (!plainTypedSpace(input, key)) doubleSpace.reset();
     const focusDropped = focusJustDropped;
     focusJustDropped = false;
     // Any key but `Enter` is the person typing: an `Enter` after it is theirs, never a repeat of the one that chose a file.
@@ -5322,7 +5331,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // In a chat its store stamps the keys (the line its palette sends included); every other key from here on is the landing's, or a list's
     // over it.
     if (state.mode !== 'chat' || state.session === undefined) landingKeys.stamp();
-    if (routeOverlayKey(input, key)) return;
+    if (routeOverlayKey(input, key)) {
+      doubleSpace.reset();
+      return;
+    }
     if (state.mode === 'chat' && state.session !== undefined) {
       handleChatKey(state.session, input, key);
       return;
@@ -5599,6 +5611,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       scheduleQueue();
     },
     handlePaste(text) {
+      doubleSpace.reset();
       if (state.mode === 'chat') state.session?.store.noteForeignInput();
       // While the pages slide the paste waits its turn behind the keys that came before it (MVP-11 unit 7).
       if (exiting || state.nativeActionBusy || queuedForSlide({ kind: 'paste', text })) return;

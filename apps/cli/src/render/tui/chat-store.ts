@@ -1059,7 +1059,11 @@ export function createChatStore(
         if (callId !== undefined) {
           const selected = toolDisplays.get(callId);
           if (selected !== undefined) {
-            review = initialToolReview('details', selected.callId, detailsDocument(selected));
+            review = {
+              ...initialToolReview('details', selected.callId, detailsDocument(selected)),
+              detailsOrigin: 'transcript',
+              selected: Math.max(0, [...toolDisplays.keys()].indexOf(selected.callId)),
+            };
             flush();
           }
           return;
@@ -2040,23 +2044,24 @@ function updateToolDisplay(
   return next;
 }
 function detailsDocument(selected: ToolDisplay) {
-  const preview = selected.document?.preview;
+  const preview = selected.document?.valid === true ? selected.document.preview : undefined;
   // Nothing to add to what the call already retained: it is the same document, not a second projection of it.
   // (An invalid one retains no preview, and its details are rebuilt from the empty one it carries.)
   if (selected.document?.valid === true && selected.summary === undefined) return selected.document;
-  return createReviewDocument(
+  const combined = createReviewDocument(
     {
       ...(preview ?? { kind: 'operation', fields: [] }),
       fields: [
+        ...(selected.summary === undefined
+          ? []
+          : [{ name: 'Result summary', value: selected.summary }]),
         ...(preview?.fields ?? []),
         ...(preview === undefined
           ? [{ name: 'Preview unavailable', value: 'Not retained for this call.' }]
           : []),
-        ...(selected.summary === undefined
-          ? []
-          : [{ name: 'Result summary', value: selected.summary }]),
       ],
     },
     { command: selected.toolId === 'run_command' },
   );
+  return !combined.valid && selected.document?.valid === true ? selected.document : combined;
 }

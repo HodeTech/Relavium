@@ -27,7 +27,7 @@ transcript. The emulator then forwards clicks to Relavium instead of running its
 runs the selection itself (2.6.F Step 6): **drag to select, release to copy**. The highlight shows exactly
 what will be copied, and that is the content a person sees: the speaker marker in the margin and the
 text form's leading `> ` are not part of it, and a press in the margin starts at the first column of the
-text ([the transcript grid](chat-session.md#selection-copy-and-the-documents)). The selection extends past a screenful by auto-scrolling at the viewport's edges, and
+text ([the transcript grid](chat-session.md#selection-copy-and-the-documents)). The selection extends past a screenful by holding the pointer at the viewport's edge (continuous, accelerating scroll) or scrolling the wheel while holding the selection, and
 the copy goes to the system clipboard over **OSC 52**, which works over SSH and inside a container.
 
 Copy-on-select is on by default. Turn it off with **`[preferences].copy_on_select = false`** and the highlight
@@ -222,3 +222,23 @@ scrollback and screen-reader support apply; plain output (no TTY or `CI=true`), 
 - [config-spec.md](../contracts/config-spec.md) — `[preferences].alt_screen`.
 - [commands.md](commands.md#global-options) — `--no-alt-screen`, `--no-color`.
 - [ADR-0068](../../decisions/0068-full-screen-tui-renderer-ink7-harness.md) — the full-screen renderer decision.
+
+
+## Terminal keyboard compatibility
+
+Use **Shift+Enter** for a new line and **Enter** to send. Ink requests enhanced keyboard input on interactive terminals and restores the previous mode when it finishes. Capable terminals distinguish the modifier; legacy terminals keep their existing key encoding. A terminal that
+encodes both keys as carriage return cannot distinguish them; **Ctrl+J** always
+remains available. In VS Code, if Shift+Enter still sends, an optional terminal
+keybinding can emit the distinct Shift+Enter sequence instead:
+
+```json
+{
+  "key": "shift+enter",
+  "command": "workbench.action.terminal.sendSequence",
+  "args": { "text": "\u001b[13;2u" },
+  "when": "terminalFocus"
+}
+```
+
+This is an editor-level setting, not a Relavium permission or automation setting.
+See [VS Code terminal keybindings](https://code.visualstudio.com/docs/terminal/advanced#_custom-sequence-keyboard-shortcuts).

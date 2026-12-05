@@ -75,6 +75,9 @@ import {
   reduceChatKey,
   type EditorState,
 } from './chat-input.js';
+import { useDragAutoScroll } from './selection-autoscroll.js';
+import { CHAT_KEYBOARD_OPTIONS } from './composer-keyboard.js';
+import { createDoubleSpacePeriod, plainTypedSpace } from './composer-typing.js';
 import { pressesOnly } from './chord-guard.js';
 import {
   discardQueuedDrafts,
@@ -275,13 +278,19 @@ import {
 import { TranscriptViewport } from './transcript-viewport.js';
 import { clipLine } from './sheet-frame.js';
 import { displayWidth, wrapText, wrapWords } from './viewport.js';
-import { groupToolCalls, useToolGroups, type ToolInteractionFrame } from './tool-groups.js';
+import {
+  groupToolCalls,
+  scrollToolDetails,
+  useToolGroups,
+  type ToolInteractionFrame,
+} from './tool-groups.js';
 import { createMouseReportReader, type MouseEvent as TerminalMouseEvent } from './mouse.js';
 import {
   normalizeSelection,
   type SelectionRange,
   type SelectionState,
   routeMouseSelection,
+  dragScrollMotion,
 } from './selection.js';
 import {
   effectiveOffset,
@@ -641,6 +650,7 @@ export function idleHint(
   interruptArmed: boolean,
   emptyDraft: boolean,
   host: ChatHost = 'standalone-chat',
+  columns = 0,
 ): string {
   if (interruptArmed) return legend([], leavesAgain(host));
   return emptyDraft
@@ -654,7 +664,7 @@ export function idleHint(
     : legend(
         [
           { keys: 'Enter', verb: 'send' },
-          { keys: 'Ctrl+J', verb: 'newline' },
+          { keys: columns >= 76 ? 'Shift+Enter/Ctrl+J' : 'Ctrl+J', verb: 'newline' },
         ],
         // Not a leaving key: with a draft the first `Ctrl+C` only clears it, so this stays the `close` class (the legend needs an exit key).
         exitKey.close('Ctrl+C', 'clear the draft'),
@@ -1008,7 +1018,7 @@ function hintFor(props: PromptBlockProps): string {
       optional.push({ item: { keys: 'Ctrl+C', verb: 'pause' }, priority: 3 });
     return legend(fitLegend(required, optional, exit, props.grid.text, displayWidth), exit);
   }
-  return idleHint(props.interruptArmed, empty, props.host);
+  return idleHint(props.interruptArmed, empty, props.host, props.grid.text);
 }
 
 /**
@@ -2038,6 +2048,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // shadows) and mirrors the result into React state for render, so a same-chunk edit→edit→Return reads the fully
   // folded buffer, never a stale capture.
   const editorRef = useRef<EditorState>(emptyEditor());
+  const [doubleSpace] = useState(createDoubleSpacePeriod);
   const noteEvidenceIneligible = useRef(false);
   const literalEvidenceIneligible = useRef(false);
   const invalidateNoteInput = () => {
@@ -2108,6 +2119,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // Whether a left-button gesture is in flight — set by a press inside the viewport, cleared on release. Distinct from
   // a retained highlight, so a stray click after a copy cannot re-copy it (Step 6h review).
   const gestureActiveRef = useRef(false);
+  const dragAutoScroll = useDragAutoScroll();
   // The mouse selection (2.6.F Step 6), held exactly like `scroll`: React state for the render, a ref so a coalesced
   // stdin chunk (a drag burst arrives as several reports in ONE read) reduces off the latest, not the render closure.
   const [selection, setSelection] = useState<SelectionState | undefined>(undefined);
@@ -2653,6 +2665,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // in flight, no keyboard-owning overlay/submode, and NO pending approval (read FRESH from the store). This also
   // closes the standalone-chat paste gap — it never enabled DECSET 2004 before; usePaste enables it natively now.
   usePaste((text) => {
+    doubleSpace.reset();
     // A paste goes into a popup's text field or nowhere: never to the composer behind it.
     if (popupReads()) {
       popups?.paste(text);
@@ -2712,39 +2725,85 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       props.store.getSnapshot().toolDisplays,
     );
 
-  const routeSelection = (event: TerminalMouseEvent): void => {
-    routeMouseSelection(event, {
-      geometry: () => {
-        const measured = scrollGeomRef.current;
-        const live = chatLiveGeom();
-        return {
-          top: measured.top,
-          left: measured.left,
-          height: live.height,
-          totalLines: live.totalLines,
-          offset: effectiveOffset(scrollRef.current, live),
-        };
+  const selectionGeometry = () => {
+    const measured = scrollGeomRef.current;
+    const live = chatLiveGeom();
+    return {
+      top: measured.top,
+      left: measured.left,
+      height: live.height,
+      totalLines: live.totalLines,
+      offset: effectiveOffset(scrollRef.current, live),
+    };
+  };
+  const routeSelection = (event: TerminalMouseEvent, scrollAtEdge = true): void => {
+    routeMouseSelection(
+      event,
+      {
+        geometry: selectionGeometry,
+        current: () => selectionRef.current,
+        setSelection: applySelection,
+        copy: copySelection,
+        scrollBy: (motion: 'line-up' | 'line-down') =>
+          applyScroll({
+            ...reduceScroll(scrollRef.current, motion, chatLiveGeom()),
+            following: false,
+          }),
+        pauseFollow: () => {
+          const scroll = scrollRef.current;
+          followedBeforeSelectionRef.current = scroll.following;
+          if (!scroll.following) return;
+          applyScroll({ offset: effectiveOffset(scroll, chatLiveGeom()), following: false });
+        },
+        restoreFollow: () => {
+          if (!followedBeforeSelectionRef.current) return;
+          applyScroll({ ...scrollRef.current, following: true });
+        },
+        gestureActive: () => gestureActiveRef.current,
+        setGestureActive: (active: boolean) => {
+          gestureActiveRef.current = active;
+        },
       },
-      current: () => selectionRef.current,
-      setSelection: applySelection,
-      copy: copySelection,
-      scrollBy: (motion: 'line-up' | 'line-down') =>
-        applyScroll(reduceScroll(scrollRef.current, motion, chatLiveGeom())),
-      pauseFollow: () => {
-        const scroll = scrollRef.current;
-        followedBeforeSelectionRef.current = scroll.following;
-        if (!scroll.following) return;
-        applyScroll({ offset: effectiveOffset(scroll, chatLiveGeom()), following: false });
+      scrollAtEdge,
+    );
+  };
+
+  const cancelSelectionDrag = (): void => {
+    dragAutoScroll.reset();
+    groups.cancelClick();
+    if (!gestureActiveRef.current) return;
+    gestureActiveRef.current = false;
+    applySelection(undefined);
+    if (followedBeforeSelectionRef.current) applyScroll({ ...scrollRef.current, following: true });
+  };
+
+  const observeSelectionDrag = (mouse: TerminalMouseEvent): void => {
+    const canDrag = () =>
+      gestureActiveRef.current &&
+      selectionRef.current !== undefined &&
+      props.inputEnabled?.() !== false &&
+      props.suspendPort?.isSuspended() !== true &&
+      !pointerBlocked(liveOverlays());
+    dragAutoScroll.observe(
+      mouse,
+      canDrag(),
+      mouse.kind === 'drag' && dragScrollMotion(mouse.row, selectionGeometry()) !== undefined,
+      {
+        step: (event) => {
+          if (!canDrag()) {
+            cancelSelectionDrag();
+            return false;
+          }
+          if (dragScrollMotion(event.row, selectionGeometry()) === undefined) return false;
+          const before = selectionGeometry().offset;
+          routeSelection(event);
+          return selectionGeometry().offset !== before;
+        },
+        wheel: (event) => {
+          if (canDrag()) routeSelection(event, false);
+        },
       },
-      restoreFollow: () => {
-        if (!followedBeforeSelectionRef.current) return;
-        applyScroll({ ...scrollRef.current, following: true });
-      },
-      gestureActive: () => gestureActiveRef.current,
-      setGestureActive: (active: boolean) => {
-        gestureActiveRef.current = active;
-      },
-    });
+    );
   };
 
   /**
@@ -2892,6 +2951,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       props.store.noteForeignInput();
       props.store.invalidateToolReview();
       popupAcknowledgement?.invalidate();
+      cancelSelectionDrag();
       props.onSuspend?.();
       return;
     }
@@ -2903,11 +2963,13 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   };
 
   const readChatKey = (char: string, key: Key): void => {
+    if (!plainTypedSpace(char, key) || overlayOwnsKeyboard(liveOverlays())) doubleSpace.reset();
     if (popupReads()) {
       routePopupKey(char, key);
       return;
     }
     if (!acceptsInput()) {
+      cancelSelectionDrag();
       if (props.inputEnabled?.() === false || props.modePrompt?.ui.getSnapshot().active !== true)
         props.store.noteForeignInput();
       return;
@@ -2917,6 +2979,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (char === '\x1a' || (key.ctrl === true && key.meta !== true && char.toLowerCase() === 'z')) {
       props.store.noteForeignInput();
       props.store.invalidateToolReview();
+      cancelSelectionDrag();
       props.onSuspend?.();
       return;
     }
@@ -2936,6 +2999,15 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       if (read.kind !== 'none') {
         if (read.kind === 'partial') return;
         const mouse = read.kind === 'event' ? read.event : undefined;
+        if (
+          mouse?.kind === 'wheel' &&
+          !popupReads() &&
+          props.modePrompt?.ui.getSnapshot().active !== true &&
+          scrollToolDetails(props.store, mouse.direction)
+        ) {
+          cancelSelectionDrag();
+          return;
+        }
         if (mouse !== undefined && !pointerBlocked(liveOverlays())) {
           if (mouse.kind === 'wheel') {
             groups.cancelClick();
@@ -2943,19 +3015,24 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             const motion = mouse.direction === 'up' ? 'line-up' : 'line-down';
             let next = scrollRef.current;
             for (let i = 0; i < WHEEL_LINES; i += 1) next = reduceScroll(next, motion, geom);
-            applyScroll(next);
+            applyScroll(gestureActiveRef.current ? { ...next, following: false } : next);
+            dragAutoScroll.wheel();
           } else {
             routeSelection(mouse);
+            observeSelectionDrag(mouse);
             const anchor = groups.routeClick(mouse, scrollGeomRef.current);
             if (anchor !== undefined) {
               applySelection(undefined);
               applyScroll({ offset: anchor, following: false });
             }
           }
-        } else groups.cancelClick();
+        } else {
+          cancelSelectionDrag();
+        }
         return; // CONSUMED in every state — a mouse report's raw bytes must never type into the prompt
       }
     }
+    cancelSelectionDrag();
     if (!interrupt) disarmInterrupt();
     // Any key but `Enter` is the person typing: an `Enter` after it is theirs, never a repeat of the one that chose a file.
     if (!key.return) pickEnter.typed();
@@ -3208,7 +3285,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       case 'append':
         if (hasLossyNoteInput(char, action.char)) invalidateNoteInput();
         if (isUnmarkedBulkInput(char)) reviewerBulkInput.current = true;
-        applyEditor((current) => applyEditorAction(current, action));
+        applyEditor((current) =>
+          plainTypedSpace(char, key)
+            ? doubleSpace.append(current, action.char, char, performance.now())
+            : applyEditorAction(current, action),
+        );
         return;
       case 'backspace':
       case 'newline':
@@ -3396,8 +3477,13 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // A resize re-wraps the transcript, so every display-line index the live selection holds moves. Drop it rather than
   // highlight — and copy — the wrong text (2.6.F Step 6).
   useEffect(() => {
+    cancelSelectionDrag();
     applySelection(undefined);
-  }, [windowSize.columns]);
+  }, [windowSize.columns, windowSize.rows, props.store, dragAutoScroll]);
+  const dragBlocked = pointerBlocked(renderedOverlays);
+  useEffect(() => {
+    if (dragBlocked) cancelSelectionDrag();
+  }, [dragBlocked, dragAutoScroll]);
   // A resize voids the popup's measured frame, and below the floor a step that holds a chord or a secret closes unanswered (ADR-0148 §4): the
   // slot does both, from `slotProps.size`, BEFORE it commits the frame at the new size (a passive effect here ran after that commit, voided the
   // new frame's acknowledgement as it was made, and left every popup unanswerable until something re-rendered).
@@ -4019,6 +4105,7 @@ export function driveInk(ctx: ChatDriveContext): Promise<ChatDriveOutcome> {
           exitOnCtrlC: false,
           patchConsole: false,
           maxFps: Math.max(1, Math.round(1000 / FRAME_MS)),
+          ...(outputMode === 'tui' ? { kittyKeyboard: CHAT_KEYBOARD_OPTIONS } : {}),
           // Ink's ambient CI predicate differs from ADR-0054. Own the selected mode so a flushed
           // dynamic disclosure is written before its evidence is swept, including CI='' opt-out.
           interactive: outputMode === 'tui',

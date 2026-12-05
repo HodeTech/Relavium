@@ -60,9 +60,15 @@ import {
   type TranscriptAcknowledgement,
 } from './transcript-acknowledgement.js';
 import type { EditorState } from './chat-input.js';
+import { useDragAutoScroll } from './selection-autoscroll.js';
 import { pressesOnly } from './chord-guard.js';
 import { isInterruptKey } from './interrupt-keymap.js';
-import { groupToolCalls, useToolGroups, type ToolInteractionFrame } from './tool-groups.js';
+import {
+  groupToolCalls,
+  scrollToolDetails,
+  useToolGroups,
+  type ToolInteractionFrame,
+} from './tool-groups.js';
 import {
   transcriptRows,
   transcriptScrollGeometry,
@@ -124,6 +130,7 @@ import {
   type SelectionRange,
   type SelectionState,
   routeMouseSelection,
+  dragScrollMotion,
 } from './selection.js';
 import {
   effectiveOffset,
@@ -743,6 +750,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // Whether a left-button gesture is in flight — set by a press inside the viewport, cleared on release. Distinct from
   // a retained highlight, so a stray click after a copy cannot re-copy it (Step 6h review).
   const gestureActiveRef = useRef(false);
+  const dragAutoScroll = useDragAutoScroll();
   // The copy-on-select confirmation toast (2.6.F Step 6i) — same as `relavium chat`.
   const { copied, flashCopied } = useCopiedToast();
   // The mouse selection (2.6.F Step 6) — held exactly like `scroll`: state for the render, a ref so a coalesced drag
@@ -837,39 +845,84 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
 
   /** Reduce one non-wheel mouse report into the in-Home chat's selection (2.6.F Step 6) — the same reducer, the same
    *  viewport facts, and therefore the same behaviour as `relavium chat`. */
-  const routeSelection = (event: TerminalMouseEvent): void => {
-    routeMouseSelection(event, {
-      geometry: () => {
-        const measured = scrollGeomRef.current;
-        const live = liveGeom();
-        return {
-          top: measured.top,
-          left: measured.left,
-          height: live.height,
-          totalLines: live.totalLines,
-          offset: effectiveOffset(scrollRef.current, live),
-        };
+  const selectionGeometry = () => {
+    const measured = scrollGeomRef.current;
+    const live = liveGeom();
+    return {
+      top: measured.top,
+      left: measured.left,
+      height: live.height,
+      totalLines: live.totalLines,
+      offset: effectiveOffset(scrollRef.current, live),
+    };
+  };
+  const routeSelection = (event: TerminalMouseEvent, scrollAtEdge = true): void => {
+    routeMouseSelection(
+      event,
+      {
+        geometry: selectionGeometry,
+        current: () => selectionRef.current,
+        setSelection: applySelection,
+        copy: copySelection,
+        scrollBy: (motion: 'line-up' | 'line-down') =>
+          applyScroll({ ...reduceScroll(scrollRef.current, motion, liveGeom()), following: false }),
+        pauseFollow: () => {
+          const scroll = scrollRef.current;
+          followedBeforeSelectionRef.current = scroll.following;
+          if (!scroll.following) return;
+          applyScroll({ offset: effectiveOffset(scroll, liveGeom()), following: false });
+        },
+        restoreFollow: () => {
+          if (!followedBeforeSelectionRef.current) return;
+          applyScroll({ ...scrollRef.current, following: true });
+        },
+        gestureActive: () => gestureActiveRef.current,
+        setGestureActive: (active: boolean) => {
+          gestureActiveRef.current = active;
+        },
       },
-      current: () => selectionRef.current,
-      setSelection: applySelection,
-      copy: copySelection,
-      scrollBy: (motion: 'line-up' | 'line-down') =>
-        applyScroll(reduceScroll(scrollRef.current, motion, liveGeom())),
-      pauseFollow: () => {
-        const scroll = scrollRef.current;
-        followedBeforeSelectionRef.current = scroll.following;
-        if (!scroll.following) return;
-        applyScroll({ offset: effectiveOffset(scroll, liveGeom()), following: false });
+      scrollAtEdge,
+    );
+  };
+
+  const cancelSelectionDrag = (): void => {
+    dragAutoScroll.reset();
+    groups.cancelClick();
+    if (!gestureActiveRef.current) return;
+    gestureActiveRef.current = false;
+    applySelection(undefined);
+    if (followedBeforeSelectionRef.current) applyScroll({ ...scrollRef.current, following: true });
+  };
+
+  const observeSelectionDrag = (mouse: TerminalMouseEvent): void => {
+    const canDrag = () =>
+      gestureActiveRef.current &&
+      selectionRef.current !== undefined &&
+      props.inputEnabled?.() !== false &&
+      props.suspendPort?.isSuspended() !== true &&
+      controller.getSnapshot().mode === 'chat' &&
+      controller.getSnapshot().session?.store === state.session?.store &&
+      !pointerBlocked(liveOverlays());
+    dragAutoScroll.observe(
+      mouse,
+      canDrag(),
+      mouse.kind === 'drag' && dragScrollMotion(mouse.row, selectionGeometry()) !== undefined,
+      {
+        step: (event) => {
+          if (!canDrag()) {
+            cancelSelectionDrag();
+            return false;
+          }
+          if (dragScrollMotion(event.row, selectionGeometry()) === undefined) return false;
+          const before = selectionGeometry().offset;
+          routeSelection(event);
+          return selectionGeometry().offset !== before;
+        },
+        wheel: (event) => {
+          if (canDrag()) routeSelection(event, false);
+        },
       },
-      restoreFollow: () => {
-        if (!followedBeforeSelectionRef.current) return;
-        applyScroll({ ...scrollRef.current, following: true });
-      },
-      gestureActive: () => gestureActiveRef.current,
-      setGestureActive: (active: boolean) => {
-        gestureActiveRef.current = active;
-      },
-    });
+    );
   };
 
   /** Copy on release. SILENT on success: a notice would append a transcript entry and shift the very lines the user
@@ -932,8 +985,17 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // A resize re-wraps the transcript, and a session swap (`/clear`, a reseat) replaces it — either way every
   // display-line index the selection holds moves. Drop it rather than highlight, and copy, the wrong text.
   useEffect(() => {
+    cancelSelectionDrag();
     applySelection(undefined);
-  }, [size.cols, state.session]);
+  }, [size.cols, size.rows, state.session, dragAutoScroll]);
+
+  const dragBlocked = pointerBlocked(flags);
+  useEffect(() => {
+    if (dragBlocked) cancelSelectionDrag();
+    return state.session?.store.subscribe(() => {
+      if (gestureActiveRef.current && pointerBlocked(liveOverlays())) cancelSelectionDrag();
+    });
+  }, [dragBlocked, state.session?.store, dragAutoScroll]);
 
   /** One wheel notch. Kept beside `routeSelection` so the two mouse verbs read alike. */
   const routeWheel = (direction: 'up' | 'down'): void => {
@@ -941,7 +1003,8 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     const motion = direction === 'up' ? 'line-up' : 'line-down';
     let next = scrollRef.current;
     for (let i = 0; i < WHEEL_LINES; i += 1) next = reduceScroll(next, motion, geom);
-    applyScroll(next);
+    applyScroll(gestureActiveRef.current ? { ...next, following: false } : next);
+    dragAutoScroll.wheel();
   };
 
   /**
@@ -955,6 +1018,17 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     if (read.kind === 'none') return false;
     if (read.kind === 'partial') return true;
     const mouse = read.kind === 'event' ? read.event : undefined;
+    const latest = controller.getSnapshot();
+    if (
+      mouse?.kind === 'wheel' &&
+      latest.mode === 'chat' &&
+      props.nativePrompt?.getSnapshot().active !== true &&
+      props.popups?.getSnapshot().open !== true &&
+      scrollToolDetails(latest.session?.store, mouse.direction)
+    ) {
+      cancelSelectionDrag();
+      return true;
+    }
     if (
       mouse !== undefined &&
       controller.getSnapshot().session?.store === state.session?.store &&
@@ -972,13 +1046,16 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         routeWheel(mouse.direction);
       } else {
         routeSelection(mouse);
+        observeSelectionDrag(mouse);
         const anchor = groups.routeClick(mouse, scrollGeomRef.current);
         if (anchor !== undefined) {
           applySelection(undefined);
           applyScroll({ offset: anchor, following: false });
         }
       }
-    } else groups.cancelClick();
+    } else {
+      cancelSelectionDrag();
+    }
     return true;
   };
 
@@ -1065,6 +1142,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   const readHomeKey = (input: string, key: Key): void => {
     const chatStore = controller.getSnapshot().session?.store;
     if (props.inputEnabled?.() === false) {
+      cancelSelectionDrag();
       chatStore?.noteForeignInput();
       return;
     }
@@ -1079,10 +1157,12 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       homeFrame.invalidate();
       cardFrame.invalidate();
       popupAcknowledgement?.invalidate();
+      cancelSelectionDrag();
       props.onSuspend?.();
       return;
     }
     if (props.nativePrompt?.getSnapshot().active === true) {
+      cancelSelectionDrag();
       if (consumeMouseReport(input)) return;
       if (chatStore?.consumeHeldQueueInput(input, key) === true) return;
       if (nativeAcknowledgement?.inputVisible(input, key) !== true) {
@@ -1118,6 +1198,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       return;
     }
     if (consumeMouseReport(input)) return;
+    cancelSelectionDrag();
     if (routeKeyThroughCards(controller, chatStore, input, key)) return;
     if (routeHomeInput(input, key)) return;
     if (altChat) {

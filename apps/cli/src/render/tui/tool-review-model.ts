@@ -169,6 +169,7 @@ export function approvalKeyRefusal(
 
 export interface ToolReviewState {
   readonly kind: 'approval' | 'details';
+  readonly detailsOrigin?: 'transcript' | undefined;
   readonly screen: 'card' | 'full' | 'list';
   readonly callId: string | undefined;
   readonly document: ReviewDocument | undefined;
@@ -695,8 +696,13 @@ function backToTheCard(state: ToolReviewState): ReviewKeyAction {
 /** `Esc`: one level back (see {@link reduceToolReviewKey}). */
 function reduceEscape(state: ToolReviewState): ReviewKeyAction {
   // `/details` (ADR-0148 §7): a call's view steps back to the list, and the list closes.
-  if (state.kind !== 'approval')
-    return state.screen === 'full' ? backToTheList(state) : { kind: 'close' };
+  if (state.kind !== 'approval') {
+    if (state.searching && state.detailsOrigin === 'transcript')
+      return reviewChange(state, { searching: false, query: undefined, message: '' });
+    return state.screen === 'full' && state.detailsOrigin !== 'transcript'
+      ? backToTheList(state)
+      : { kind: 'close' };
+  }
   if (state.denial !== undefined) return reviewChange(state, { denial: undefined, message: '' });
   if (state.searching)
     return reviewChange(state, { searching: false, query: undefined, message: '' });
@@ -708,6 +714,7 @@ function reduceEscape(state: ToolReviewState): ReviewKeyAction {
 function backToTheList(state: ToolReviewState): ReviewKeyAction {
   return reviewChange(state, {
     screen: 'list',
+    detailsOrigin: undefined,
     reveal: false,
     numeric: false,
     message: '',
