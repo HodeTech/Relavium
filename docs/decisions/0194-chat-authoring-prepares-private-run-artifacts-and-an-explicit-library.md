@@ -49,6 +49,12 @@ Private workflow execution depends on ADR-0195, including resume authority.
 
 ### A. Authoring and validation from a conversation
 
+> Amended 2026-12-05 by [ADR-0197](0197-explicit-chat-drafting-does-not-need-a-choice-popup.md):
+> a clear literal user creation request may prepare a foreground in-memory
+> draft directly. Review, retention, publication and execution remain
+> separate; the change does not activate model-started execution.
+
+
 - Keep the isolated auxiliary authoring request. A live interactive chat may
   offer an authoring action in response to the person's creation request; this
   is an intent hint, not a draft, model-facing file API or execution grant. At
