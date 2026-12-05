@@ -355,3 +355,19 @@ counts and the associated provenance assertion were synchronized (12 provenance
 tests passed). The controls and their semantic witnesses are unchanged. Hosted
 causal-control and combined CI results still require a new run; no hosted green
 result is claimed.
+
+#### Standalone agent diagnostics and live prompt visibility
+
+A user reported the two-attempt rejection for a standalone text agent and
+that the submitted prompt disappeared. The rejection proved that candidate
+validation failed, not that the selected model was unavailable; the actual
+rejected candidate was deliberately not retained. The shared foreground
+handler now renders the redacted description as a live user row before
+preparation, without creating an ordinary session message or including the
+request in subsequent model context. The generator supplies a selected-route
+standalone agent example, permits the equivalent JSON mapping, and returns
+closed, value-free validation guidance to the single correction attempt and
+then to the person. No validation rule, tool grant or launch admission is
+relaxed. Tested success, invalid candidates, cancellation, credential-shaped
+input, ordinary follow-up isolation and both compact chat surfaces; actual
+Home sparse-catalog fixture and core auxiliary-context checks passed.

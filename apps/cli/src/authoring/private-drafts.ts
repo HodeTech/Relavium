@@ -7,7 +7,7 @@ import {
   type AuthoringFacts,
   type AuthoredKind,
 } from '@relavium/authoring';
-import { WorkflowParseError, WorkflowValidationError } from '@relavium/core';
+import { AgentParseError, WorkflowParseError } from '@relavium/core';
 import { DbOpenError, isOwnedStorageFailure } from '@relavium/db';
 import { scrubSecrets } from '@relavium/llm';
 import Database from 'better-sqlite3';
@@ -38,6 +38,78 @@ const MAX_REQUEST = 4096;
 const MAX_ATTEMPTS = 2;
 const ROUTE_REMEDY =
   'Generated previews use the selected model route only. Select another route in /models and try again.';
+
+class DraftCandidateError extends CliError {
+  readonly issue: 'content' | 'route';
+  constructor(issue: 'content' | 'route') {
+    super(
+      'invalid_invocation',
+      issue === 'route'
+        ? 'The generated draft used a different model route from the selected one.'
+        : 'The draft was too large or contained recognized credential-shaped text.',
+    );
+    this.issue = issue;
+  }
+}
+
+// Closed, value-free diagnostic vocabulary. Model-authored unknown keys, graph
+// IDs, field paths, values and parser messages never become retry instructions.
+const AGENT_FIELDS = new Set([
+  'id',
+  'name',
+  'description',
+  'provider',
+  'model',
+  'system_prompt',
+  'tools',
+  'session_context',
+  'temperature',
+  'max_tokens',
+  'reasoning_effort',
+  'input_schema',
+  'output_schema',
+  'memory',
+  'limits',
+  'retry',
+  'fallback_chain',
+  'mcp_servers',
+]);
+function candidateGuidance(kind: AuthoredKind, error: unknown): string {
+  if (error instanceof DraftCandidateError)
+    return error.issue === 'route'
+      ? 'The draft used a different model or provider. Use the exact selected route, without alternate routes.'
+      : 'The draft was too large or contained credential-shaped text. Use a shorter definition without credentials.';
+  if (error instanceof GeneratedPolicyError) {
+    if (error.field === 'model')
+      return 'A generated model route was not verified for this draft. Use the exact selected text model.';
+    if (error.field === 'tools' || error.field.endsWith('.tools'))
+      return 'The draft omitted an explicit empty tool list or requested tools. Declare tools: [] on every agent.';
+    return 'The draft did not satisfy the tool-free text policy. Use explicit tools: [], no external references, MCP, or effectful settings.';
+  }
+  const cause = error instanceof AuthoringError ? error.cause : error;
+  if (cause instanceof AgentParseError) {
+    if (cause.code === 'agent_syntax')
+      return 'The agent YAML syntax was invalid. Return a single valid YAML mapping.';
+    const fields = [
+      ...new Set(
+        cause.fields
+          .map((field) => field.split('.')[0])
+          .filter((field): field is string => field !== undefined && AGENT_FIELDS.has(field)),
+      ),
+    ].slice(0, 6);
+    return fields.length === 0
+      ? 'The agent definition used unsupported fields or an incorrect top-level structure. Use the example mapping.'
+      : `The agent definition failed validation for: ${fields.join(', ')}. Use the example mapping and correct these fields.`;
+  }
+  if (cause instanceof WorkflowParseError) {
+    if (kind === 'agent')
+      return 'The agent definition failed local model or schema validation. Use the selected text model and omit unrequested optional fields.';
+    return cause.code === 'invalid_yaml'
+      ? 'The workflow YAML syntax was invalid. Return a single valid YAML document.'
+      : 'The workflow definition or graph was invalid. Use declared inline agents, nodes and edges and ordinary data inputs.';
+  }
+  return `The ${kind} definition failed local validation. Use the requested schema and explicit empty tool grants.`;
+}
 
 function sameRoute(candidate: DraftRoute | undefined, expected: DraftRoute): boolean {
   return candidate?.provider === expected.provider && candidate.model === expected.model;
@@ -75,7 +147,11 @@ function isLocalMetadataReadFailure(error: unknown): boolean {
   const errno: unknown = Object.getOwnPropertyDescriptor(cause, 'errno')?.value;
   return (
     Object.getOwnPropertyDescriptor(cause, 'syscall')?.value === 'lstat' &&
-    (code === 'EACCES' || code === 'EPERM' || code === 'EIO' || code === 'ELOOP' || code === 'ENOTDIR') &&
+    (code === 'EACCES' ||
+      code === 'EPERM' ||
+      code === 'EIO' ||
+      code === 'ELOOP' ||
+      code === 'ENOTDIR') &&
     typeof errno === 'number' &&
     Number.isSafeInteger(errno) &&
     errno < 0 &&
@@ -104,16 +180,15 @@ export function preparePrivateDraft(
 ): PrivateDraft {
   options.assertAdmitting();
   if (Buffer.byteLength(content, 'utf8') > MAX_BYTES || scrubSecrets(content) !== content)
-    refuse('The draft is too large or contains a recognized credential shape.');
-  const prepared = withPrivateFacts(
-    options,
-    (facts) => validateReviewedDraft(kind, content, facts, options.parentGrants()),
+    throw new DraftCandidateError('content');
+  const prepared = withPrivateFacts(options, (facts) =>
+    validateReviewedDraft(kind, content, facts, options.parentGrants()),
   );
   if (
     Buffer.byteLength(prepared.content, 'utf8') > MAX_BYTES ||
     scrubSecrets(prepared.content) !== prepared.content
   )
-    refuse('The canonical draft is too large or contains a recognized credential shape.');
+    throw new DraftCandidateError('content');
   const parsed = prepared.parsed;
   const agents =
     parsed.kind === 'agent'
@@ -135,7 +210,7 @@ export function preparePrivateDraft(
     expectedRoute !== undefined &&
     candidates.some((candidate) => !sameRoute(candidate, expectedRoute))
   )
-    refuse(ROUTE_REMEDY);
+    throw new DraftCandidateError('route');
   const routes = new Set(
     candidates.map((candidate) => `${candidate.provider} / ${candidate.model}`),
   );
@@ -170,9 +245,8 @@ export async function generatePrivateDraft(
   if (redactSourceExcerpt(userSelectedRequest) !== userSelectedRequest)
     refuse('Remove recognized credential values before authoring.');
   try {
-    withPrivateFacts(
-      options,
-      (facts) => assertReviewedRoute(route.provider, route.model, false, facts),
+    withPrivateFacts(options, (facts) =>
+      assertReviewedRoute(route.provider, route.model, false, facts),
     );
   } catch (error) {
     if (error instanceof GeneratedPolicyError)
@@ -184,6 +258,7 @@ export async function generatePrivateDraft(
   const assertSelected = () => {
     if (!sameRoute(options.route?.(), route)) refuse(ROUTE_REMEDY);
   };
+  let correction = '';
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     signal.throwIfAborted();
     options.assertAdmitting();
@@ -199,10 +274,18 @@ export async function generatePrivateDraft(
         provider: route.provider,
         model: route.model,
         allowedTools: [],
-        correction:
-          attempt === 0
-            ? ''
-            : 'Return valid YAML of the selected kind using only the supplied provider and model for every route, with inline definitions and tools: [] for every agent.',
+        ...(kind === 'agent'
+          ? {
+              schemaExample: {
+                id: 'short-summary',
+                provider: route.provider,
+                model: route.model,
+                system_prompt: 'Write a concise summary of the supplied text.',
+                tools: [],
+              },
+            }
+          : {}),
+        correction,
       }),
     });
     signal.throwIfAborted();
@@ -232,15 +315,16 @@ export async function generatePrivateDraft(
         !(
           error instanceof AuthoringError ||
           error instanceof WorkflowParseError ||
-          error instanceof WorkflowValidationError ||
-          error instanceof CliError
+          error instanceof DraftCandidateError
         )
       )
         throw error;
+      correction = candidateGuidance(kind, error);
     }
   }
-  refuse(
-    'No valid draft was produced in two attempts. Check the selected schema and tool grants; use /models to select another route.',
+  throw new CliError(
+    'invalid_invocation',
+    `The model could not produce a valid ${kind} draft in two attempts. ${correction} No draft was created. Edit your description and retry.`,
   );
 }
 

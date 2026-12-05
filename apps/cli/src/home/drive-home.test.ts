@@ -2063,6 +2063,10 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
           .getSnapshot()
           .state.transcript.flatMap((entry) => (entry.role === 'notice' ? [entry.text] : []));
         expect(notices.join('\n')).toContain('Workflow draft ready · short-summary');
+        expect(chat.store.getSnapshot().state.transcript).toContainEqual({
+          role: 'user',
+          text: request,
+        });
         expect(chooserFrames).toEqual([]);
         expect(requests).toHaveLength(2);
         expect(requests[1]?.model).toBe(model);

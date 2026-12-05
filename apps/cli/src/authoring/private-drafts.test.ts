@@ -110,9 +110,90 @@ describe('private draft preview', () => {
       provider: 'anthropic',
       model: 'claude-sonnet-4-6',
       allowedTools: [],
+      schemaExample: {
+        id: 'short-summary',
+        provider: 'anthropic',
+        model: 'claude-sonnet-4-6',
+        system_prompt: 'Write a concise summary of the supplied text.',
+        tools: [],
+      },
       correction: '',
     });
     expect(generate.mock.calls[1]?.[0].user).not.toContain('invalid untrusted result');
+    expect(JSON.parse(generate.mock.calls[1]?.[0].user ?? '{}')).toMatchObject({
+      correction: expect.stringContaining('agent'),
+    });
+  });
+
+  it('diagnoses invalid standalone agent fields and keeps arbitrary rejected keys out of correction and final errors', async () => {
+    const invalid = `id: invalid_id
+provider: anthropic
+model: claude-sonnet-4-6
+system_prompt: Summarize text.
+tools: []
+unexpected-rejected-key: DO_NOT_ECHO
+`;
+    const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>().mockResolvedValue({
+      kind: 'completed',
+      stopReason: 'stop',
+      text: invalid,
+      content: [],
+      usage: { input: 1, output: 1 },
+    });
+    const result = generatePrivateDraft(
+      'agent',
+      'Summarize text',
+      {
+        ...options(),
+        generate,
+        route: () => ({ provider: 'anthropic', model: 'claude-sonnet-4-6' }),
+      },
+      new AbortController().signal,
+    );
+    await expect(result).rejects.toThrow(/failed validation for: id/);
+    await expect(result).rejects.not.toThrow(/unexpected-rejected-key|DO_NOT_ECHO/);
+    expect(generate).toHaveBeenCalledTimes(2);
+    const retry = generate.mock.calls[1]?.[0].user ?? '{}';
+    expect(JSON.parse(retry)).toMatchObject({ correction: expect.stringContaining('id') });
+    expect(retry).not.toMatch(/unexpected-rejected-key|DO_NOT_ECHO/);
+  });
+
+  it('explains a missing empty tool grant, then accepts the corrected agent without widening it', async () => {
+    const resultFor = (text: string) => ({
+      kind: 'completed' as const,
+      stopReason: 'stop' as const,
+      text,
+      content: [],
+      usage: { input: 1, output: 1 },
+    });
+    const generate = vi
+      .fn<NonNullable<DraftHostOptions['generate']>>()
+      .mockResolvedValueOnce(resultFor(agent.replace('tools: []', '')))
+      .mockResolvedValueOnce(
+        resultFor(
+          JSON.stringify({
+            id: 'summary',
+            provider: 'anthropic',
+            model: 'claude-sonnet-4-6',
+            system_prompt: 'Summarize text only.\nWrite in Turkish.',
+            tools: [],
+          }),
+        ),
+      );
+    const result = await generatePrivateDraft(
+      'agent',
+      'Summarize text',
+      {
+        ...options(),
+        generate,
+        route: () => ({ provider: 'anthropic', model: 'claude-sonnet-4-6' }),
+      },
+      new AbortController().signal,
+    );
+    expect(result.draft).toMatchObject({ kind: 'agent', tools: [] });
+    expect(JSON.parse(generate.mock.calls[1]?.[0].user ?? '{}')).toMatchObject({
+      correction: expect.stringContaining('tools: []'),
+    });
   });
 
   it.each([
@@ -166,7 +247,7 @@ workflow:
           },
           new AbortController().signal,
         ),
-      ).rejects.toThrow(/\/models/);
+      ).rejects.toThrow(/different model or provider/);
       expect(generate).toHaveBeenCalledTimes(2);
     },
   );
@@ -229,7 +310,8 @@ workflow:
       ),
     ).rejects.toMatchObject({
       code: 'invalid_invocation',
-      message: 'Local authoring could not read model metadata. Check local catalog access and retry.',
+      message:
+        'Local authoring could not read model metadata. Check local catalog access and retry.',
       cause: failure,
     });
     expect(generate).not.toHaveBeenCalled();

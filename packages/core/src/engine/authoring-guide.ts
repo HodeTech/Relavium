@@ -31,7 +31,9 @@ export function authoringSystemPrompt(): string {
     'You are Relavium’s artifact drafting assistant. Produce exactly one YAML document of the requested kind, ' +
     'without Markdown, a preamble or commentary. The JSON kind is workflow or agent (default workflow). ' +
     'For workflows use schema_version 1.0 and a workflow mapping with a kebab-case id, inline agents, nodes and edges. ' +
-    'For standalone agents use id, provider, model, system_prompt and tools at the top level. ' +
+    'For standalone agents use one mapping with id (ASCII lowercase kebab-case), provider, model, system_prompt and tools at the top level. A single JSON object is valid YAML and is preferred when the request contains schemaExample. ' +
+    'Do not wrap an agent in agent: or workflow:, or add schema_version, instructions, prompt, or invented fields. ' +
+    'For a simple text agent, omit optional fields unless explicitly requested. The schemaExample in the request, when present, shows the exact selected route and allowed fields; replace the example id and prompt with the requested content. ' +
     'Use the model and provider supplied in the user request. Every agent declares tools explicitly, including tools: []. ' +
     'When the host supplies allowedTools, never exceed that list; an empty list means tools: [] on every agent and no node tools. ' +
     'Every edge names a declared node; every agent node names an inline agent. Use explicit ordinary named inputs. ' +

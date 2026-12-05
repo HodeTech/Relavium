@@ -1045,8 +1045,16 @@ analysis requests stay in chat. No attachment expansion, queued batch,
 headless driver, assistant response or tool result becomes an authoring
 description. The existing isolated generator receives only the exact
 user-selected text and artifact kind, and validates the selected route and
-empty tool grant. The host shows preparation and its outcome in the chat;
-Escape stops it.
+empty tool grant. The host echoes the submitted description as a user
+message in the live transcript, including on refusal or cancellation.
+Recognized credential shapes are redacted. This display-only entry does
+not become a durable session message or later ordinary model context.
+The host shows preparation and its outcome; Escape stops it. An invalid
+candidate receives one correction with bounded, value-free schema guidance.
+If it remains invalid, the host describes the last validation category
+and how to retry rather than suggesting the selected route is necessarily
+unsupported. Standalone agent authoring receives an example of the exact
+selected route and required top-level mapping (JSON is also valid).
 
 A prepared draft is in memory, not executed or written to a project.
 The default is private preview only. A request explicitly naming a

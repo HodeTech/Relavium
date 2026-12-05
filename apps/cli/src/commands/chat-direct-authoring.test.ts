@@ -190,7 +190,8 @@ it('prepares a private draft directly from original literal text; opens review o
       expect(draft).toMatchObject({ kind: 'workflow', reviewOnly: true, tools: [] });
       expect(existsSync(join(cwd, '.relavium'))).toBe(false);
       const transcript = ctx.store.getSnapshot().state.transcript;
-      expect(transcript.every((entry) => entry.role === 'notice')).toBe(true);
+      expect(transcript[0]).toEqual({ role: 'user', text: original });
+      expect(transcript.slice(1).every((entry) => entry.role === 'notice')).toBe(true);
       expect(JSON.stringify(transcript)).toContain('not executed');
 
       // A further create request cannot overwrite the existing preview.
@@ -213,6 +214,48 @@ it('prepares a private draft directly from original literal text; opens review o
     false,
     [generated],
   );
+});
+
+it('keeps the submitted agent prompt visible even when both generated candidates are invalid', async () => {
+  const original = 'Bir teknik dokümantasyon inceleme agent oluştur.\nAraç kullanmasın.';
+  await chat(
+    async (ctx, requests) => {
+      await ctx.processLine(original);
+      expect(ctx.reports?.author?.current()).toBeUndefined();
+      const transcript = ctx.store.getSnapshot().state.transcript;
+      expect(transcript[0]).toEqual({ role: 'user', text: original });
+      expect(JSON.stringify(transcript)).toContain(
+        'The model could not produce a valid agent draft',
+      );
+      expect(JSON.stringify(transcript)).toContain('agent definition failed validation');
+      expect(requests).toHaveLength(2);
+      expect(requests.every((request) => (request.tools ?? []).length === 0)).toBe(true);
+      expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+      expect(client.sqlite.prepare('SELECT COUNT(*) AS count FROM session_messages').get()).toEqual(
+        { count: 0 },
+      );
+      await ctx.processLine('ordinary follow-up');
+      expect(requests).toHaveLength(3);
+      expect(JSON.stringify(requests[2]?.messages)).not.toContain('Bir teknik dokümantasyon');
+      expect(JSON.stringify(requests[2]?.messages)).not.toContain('invalid_id');
+    },
+    true,
+    false,
+    ['id: invalid_id', 'id: invalid_id'],
+  );
+});
+
+it('shows a redacted submitted prompt on credential refusal without requesting a model', async () => {
+  const original = 'Create an agent. Example: https://example.invalid/?api_ key=opaque-test-value';
+  await chat(async (ctx, requests) => {
+    await ctx.processLine(original);
+    const transcript = ctx.store.getSnapshot().state.transcript;
+    expect(transcript[0]?.role).toBe('user');
+    expect(JSON.stringify(transcript)).toContain('[REDACTED]');
+    expect(JSON.stringify(transcript)).not.toContain('opaque-test-value');
+    expect(JSON.stringify(transcript)).toContain('Remove recognized credential values');
+    expect(requests).toHaveLength(0);
+  });
 });
 
 it('keeps an ordinary PR review request in chat', async () => {
@@ -248,6 +291,10 @@ it('Esc cancels preparation and leaves the previous draft intact', async () => {
       expect(JSON.stringify(ctx.store.getSnapshot().state.transcript)).toContain(
         'preparation stopped',
       );
+      expect(ctx.store.getSnapshot().state.transcript).toContainEqual({
+        role: 'user',
+        text: 'Replace draft: create a workflow for notes',
+      });
     },
     true,
     false,

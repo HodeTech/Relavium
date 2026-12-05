@@ -265,7 +265,7 @@ import {
   formatToolCall,
   projectDenialExplanation,
 } from '../render/tui/chat-projection.js';
-import { sanitizeInline, stripTerminalControls } from '../render/sanitize.js';
+import { redactSourceExcerpt, sanitizeInline, stripTerminalControls } from '../render/sanitize.js';
 import { agentNotice } from '../chat/agent-notice.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import { withGlyphForm } from '../render/tui/glyphs.js';
@@ -3447,6 +3447,10 @@ export function createChatLineHandler(
     const direct =
       literal && authoring !== undefined ? directAuthoringRequest(source?.text ?? raw) : undefined;
     if (direct !== undefined && authoring !== undefined) {
+      // A foreground draft is an auxiliary request, not an ordinary persisted
+      // turn. Still show the person's submitted prompt in the live transcript.
+      if (interactive && !noticesStopped())
+        store.appendUser(redactSourceExcerpt(direct.description));
       const refusal = wiring.sendGuard?.();
       if (refusal !== undefined) {
         emitOutput(refusal);
@@ -3489,7 +3493,9 @@ export function createChatLineHandler(
         if (signal.aborted && cause === signal.reason)
           emitOutput('Draft preparation stopped. The previous draft was kept.');
         else if (cause instanceof CliError)
-          emitOutput(`Could not prepare the draft. ${flowText(toUserFacing(cause).message)}`);
+          emitOutput(
+            `Could not prepare the draft. ${flowText(toUserFacing(cause).message)} · ↑ recall request`,
+          );
         else throw cause;
       } finally {
         foregroundDraftAbort = undefined;

@@ -156,6 +156,7 @@ it.each(['home-chat', 'standalone'] as const)(
       // The actual line-handler's notices and abort routing are tested in
       // chat-direct-authoring.test.ts. Mirror the same display-only store
       // notice port and stop signal here, under both mounted composers.
+      mount?.store.appendUser(offer.description);
       const controller = new AbortController();
       preparing = controller;
       try {
@@ -201,6 +202,7 @@ it.each(['home-chat', 'standalone'] as const)(
         timeout: 5000,
       });
       expect(m.text()).toContain('Esc stop');
+      expect(m.text()).toContain(original);
       expect(m.channel?.ui.getSnapshot().active).toBe(false);
       expect(port.current()).toBeUndefined();
       expect(generate).toHaveBeenCalledOnce();
