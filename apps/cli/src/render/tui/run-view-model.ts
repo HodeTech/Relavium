@@ -557,6 +557,10 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
         ),
       };
 
+    // The contract is durable admission metadata, not a visible node or approval.
+    case 'run:admission_contract':
+      return base;
+
     // Coverage is folded by the run store; approval is owned by the active gate prompter.
     case 'cost:coverage_started':
     case 'cost:usage_pending':
