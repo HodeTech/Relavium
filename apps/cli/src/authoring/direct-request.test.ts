@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   directAuthoringRequest,
-  explicitProjectWorkflow,
+  explicitProjectArtifact,
+  directDraftSample,
   explicitlyReplacesDraft,
   reviewCurrentDraftRequest,
 } from './direct-request.js';
@@ -18,6 +19,8 @@ describe('direct authoring request', () => {
     ['Taslağı değiştir: Bir agent oluştur.', 'agent'],
     ['Generate an agent to summarize a product description.', 'agent'],
     ['Bir iş akışı hazırla.', 'workflow'],
+    ['Projeye bir agent oluştur.', 'agent'],
+    ['Create a project agent for summaries.', 'agent'],
   ] as const)('recognizes a creation request without rewriting it: %s', (description, kind) => {
     expect(directAuthoringRequest(description)).toEqual({ kind, description });
   });
@@ -52,22 +55,37 @@ describe('direct authoring request', () => {
 
 it('chooses a project destination only from an explicit user request', () => {
   expect(
-    explicitProjectWorkflow({
+    explicitProjectArtifact({
       kind: 'workflow',
       description: 'Create a project workflow for a text summary.',
     }),
   ).toBe(true);
   expect(
-    explicitProjectWorkflow({ kind: 'workflow', description: 'Projeye bir workflow oluştur.' }),
+    explicitProjectArtifact({ kind: 'workflow', description: 'Projeye bir workflow oluştur.' }),
   ).toBe(true);
   expect(
-    explicitProjectWorkflow({
+    explicitProjectArtifact({
       kind: 'workflow',
       description: 'Create a workflow that summarizes project requirements.',
     }),
   ).toBe(false);
   expect(
-    explicitProjectWorkflow({ kind: 'agent', description: 'Create a project workflow.' }),
+    explicitProjectArtifact({ kind: 'agent', description: 'Create a project workflow.' }),
+  ).toBe(false);
+  expect(
+    explicitProjectArtifact({ kind: 'agent', description: 'Projeye bir agent oluştur.' }),
+  ).toBe(true);
+  expect(
+    explicitProjectArtifact({
+      kind: 'agent',
+      description: 'Create a project agent for supplied text.',
+    }),
+  ).toBe(true);
+  expect(
+    explicitProjectArtifact({
+      kind: 'agent',
+      description: 'Create an agent that explains a project.',
+    }),
   ).toBe(false);
 });
 
@@ -79,4 +97,14 @@ it('recognizes explicit replacement and review actions without matching a normal
   expect(reviewCurrentDraftRequest('review draft')).toBe(true);
   expect(reviewCurrentDraftRequest('review a PR draft')).toBe(false);
   expect(directAuthoringRequest('Bu PR’ı kapsamlı bir şekilde review et.')).toBeUndefined();
+});
+
+it('recognizes only literal sample commands and preserves multiline text data', () => {
+  expect(directDraftSample('taslağı dene: Birinci satır\nİkinci satır')).toBe(
+    'Birinci satır\nİkinci satır',
+  );
+  expect(directDraftSample('test draft:\nLine 1\nLine 2  ')).toBe('\nLine 1\nLine 2  ');
+  expect(directDraftSample('test draft:')).toBe('');
+  expect(directDraftSample('Please explain test draft: text')).toBeUndefined();
+  expect(directDraftSample('> test draft: text')).toBeUndefined();
 });

@@ -2009,7 +2009,19 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
         requests.push(request);
         return Promise.resolve({
           content: [
-            { type: 'text', text: AUTHORING_EXAMPLE.replaceAll('claude-sonnet-4-6', model) },
+            {
+              type: 'text',
+              text:
+                requests.length === 2
+                  ? AUTHORING_EXAMPLE.replaceAll('claude-sonnet-4-6', model)
+                  : JSON.stringify({
+                      id: 'summary-agent',
+                      provider: 'anthropic',
+                      model,
+                      system_prompt: 'Summarize the supplied text.',
+                      tools: [],
+                    }),
+            },
           ],
           stopReason: 'stop',
           usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } },
@@ -2082,6 +2094,21 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
             .prepare('SELECT capabilities FROM model_catalog WHERE model_id = ?')
             .get(model),
         ).toEqual({ capabilities: '{}' });
+
+        const agentRequest = 'Replace draft: Create an agent that summarizes supplied text.';
+        type(props, agentRequest);
+        props.controller.handleKey('', ENTER);
+        await vi.waitFor(() => expect(props.controller.getSnapshot().submitBusy).toBe(false), {
+          timeout: WAIT_MS,
+        });
+        const transcript = chat.store.getSnapshot().state.transcript;
+        expect(JSON.stringify(transcript)).toContain('Agent draft ready · summary-agent');
+        expect(JSON.stringify(transcript)).toContain('Test on text');
+        expect(requests).toHaveLength(3);
+        expect(requests[2]?.model).toBe(model);
+        expect(requests[2]?.tools ?? []).toEqual([]);
+        expect(chooserFrames).toEqual([]);
+        expect(findProjectConfigDir(cwd, testHomeDir)).toBeUndefined();
       } finally {
         unsubscribe();
       }

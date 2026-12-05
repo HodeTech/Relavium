@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as preflight from '../authoring/preflight.js';
 import { DEFAULT_CHAT_MODEL } from '../chat/default-agent.js';
 import { scriptedProvider, textTurn } from '../chat/test-support.js';
+import { createProviderResolver } from '../engine/providers.js';
 import type { QueuedTurnAdmission } from '../render/tui/queue-host.js';
 import { captureIo, CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { chatCommand, type ChatDriveContext } from './chat.js';
@@ -129,6 +130,7 @@ async function chat(
       io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
       global: { cwd, json, color: false, configPath: undefined, verbosity: 'normal' },
       providers: {
+        ...createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' }),
         resolveProvider: (id) => (id === 'anthropic' ? provider : undefined),
         keyFor: () => 'test-key',
       },
@@ -256,6 +258,111 @@ it('shows a redacted submitted prompt on credential refusal without requesting a
     expect(JSON.stringify(transcript)).toContain('Remove recognized credential values');
     expect(requests).toHaveLength(0);
   });
+});
+
+const TEXT_AGENT = JSON.stringify({
+  id: 'document-summary',
+  provider: 'anthropic',
+  model: DEFAULT_CHAT_MODEL,
+  system_prompt: 'Write a Turkish summary of supplied text.',
+  tools: [],
+});
+
+it('tests a reviewed agent on explicit multiline text through confirmation without storing model result in chat', async () => {
+  const sample = 'Birinci satır\nİkinci satır';
+  const result = 'Örnek metnin gerçek özeti.';
+  await chat(
+    async (ctx, requests) => {
+      const prompt = ctx.modePrompt;
+      if (prompt === undefined) throw new Error('expected native prompt');
+      prompt.ui.bindVisibility(() => true);
+      prompt.ready(async (publish) => {
+        await publish?.();
+      });
+      await ctx.processLine('Bir doküman özetleyen agent oluştur.');
+      const draft = ctx.reports?.author?.current();
+      expect(draft).toMatchObject({ kind: 'agent', reviewOnly: true, tools: [] });
+      expect(JSON.stringify(ctx.store.getSnapshot().state.transcript)).toContain('Test on text');
+      const reviewSample = async () => {
+        await vi.waitFor(() =>
+          expect(prompt.ui.getSnapshot().message).toContain('Review exact sample and model'),
+        );
+        expect(prompt.ui.getSnapshot().details.join(' ')).toContain('Birinci satır');
+        expect(prompt.ui.getSnapshot().details.join(' ')).toContain('İkinci satır');
+        prompt.ui.shown(prompt.ui.getSnapshot());
+        elapsed += 6000;
+        prompt.ui.input('', { ...NONE, return: true });
+        await vi.waitFor(() => expect(prompt.ui.getSnapshot().kind).toBe('chord'));
+        expect(requests).toHaveLength(1);
+        prompt.ui.shown(prompt.ui.getSnapshot());
+        elapsed += 6000;
+      };
+      const deny = ctx.processLine('taslağı dene: ' + sample);
+      await reviewSample();
+      prompt.ui.input('n', { ...NONE, ctrl: true });
+      await deny;
+      expect(requests).toHaveLength(1);
+      const run = ctx.processLine('taslağı dene: ' + sample);
+      await reviewSample();
+      prompt.ui.input('y', { ...NONE, ctrl: true });
+      await vi.waitFor(() => expect(prompt.ui.getSnapshot().message).toContain('Sample result'));
+      expect(prompt.ui.getSnapshot().details.join(' ')).toContain(result);
+      expect(requests).toHaveLength(2);
+      expect(requests[1]?.messages).toEqual([
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                agentPrompt: 'Write a Turkish summary of supplied text.',
+                sample,
+              }),
+            },
+          ],
+        },
+      ]);
+      expect(requests[1]?.tools ?? []).toEqual([]);
+      expect(JSON.stringify(ctx.store.getSnapshot().state.transcript)).not.toContain(result);
+      expect(client.sqlite.prepare('SELECT COUNT(*) AS count FROM session_messages').get()).toEqual(
+        { count: 0 },
+      );
+      expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+      prompt.ui.shown(prompt.ui.getSnapshot());
+      elapsed += 6000;
+      prompt.ui.input('', { ...NONE, escape: true });
+      await run;
+      expect(ctx.reports?.author?.current()).toBe(draft);
+      await ctx.processLine('ordinary follow-up');
+      expect(requests).toHaveLength(3);
+      expect(JSON.stringify(requests[2]?.messages)).not.toContain(sample);
+      expect(JSON.stringify(requests[2]?.messages)).not.toContain(result);
+    },
+    true,
+    false,
+    [TEXT_AGENT, result],
+  );
+});
+
+it('prepares an explicitly requested project agent without a private receipt or a file write', async () => {
+  await chat(
+    async (ctx, requests) => {
+      await ctx.processLine(
+        'Projeye bir agent oluştur. Verilen metni Türkçe özetlesin. Araç kullanmasın.',
+      );
+      expect(ctx.reports?.author?.current()).toMatchObject({ kind: 'agent', tools: [] });
+      expect(ctx.reports?.author?.current()?.reviewOnly).toBeUndefined();
+      expect(ctx.reports?.author?.currentReceipt()).toBeUndefined();
+      expect(requests).toHaveLength(1);
+      expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+      expect(JSON.stringify(ctx.store.getSnapshot().state.transcript)).toContain(
+        'Open /agents from Home',
+      );
+    },
+    true,
+    false,
+    [TEXT_AGENT],
+  );
 });
 
 it('keeps an ordinary PR review request in chat', async () => {

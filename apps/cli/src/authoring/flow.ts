@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import {
-  explicitProjectWorkflow,
+  explicitProjectArtifact,
   explicitlyReplacesDraft,
   type DirectAuthoringRequest,
 } from './direct-request.js';
 import { framedFlow, type FramedChordFlow } from '../home/framed-flow.js';
 import { displayWidth, wrapLogicalLine, wrapWords } from '../render/tui/viewport.js';
 import { clipLine } from '../render/tui/sheet-frame.js';
-import { flowText } from '../render/tui/flow-text.js';
+import { flowLine, flowText } from '../render/tui/flow-text.js';
 import type {
   NativeChordPort,
   NativePromptFlow,
@@ -45,6 +45,7 @@ import { detectAndParse, type AuthoredKind } from '@relavium/authoring';
 import { PrivateDraftStore } from './private-drafts-store.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
 import { nativeWriteFailureFacts } from '../engine/tool-host/fs-native-write.js';
+import { canTestDraft, testDraftOnText } from './draft-sample.js';
 
 export interface AuthoringPort {
   readonly options: DraftHostOptions;
@@ -223,7 +224,7 @@ export function previewRows(content: string): string[] {
     .flatMap((line, index) => {
       // Preserve every distinction lost by the terminal safety projection. Escaped lines
       // show their precise Unicode code points, with explicit line and continuation markers.
-      const safe = flowText(line);
+      const safe = flowLine(line);
       const encoded = safe !== line;
       const shown = encoded
         ? Array.from(
@@ -546,6 +547,7 @@ async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: R
       !sameDraftDestination(destination.value, state.reviewedDestination));
   const plan = port.options.canSave?.() === false;
   const writable = destination.ok && !needsReview && !plan;
+  const sampleTestAvailable = !plan && canTestDraft(state.draft, port.options);
   const selected = await flow.at(2).select({
     message: `${state.draft.kind} · ${overview(state.draft.slug, 23)} · validated YAML`,
     details: reviewDetails(state, destination, plan, needsReview),
@@ -555,6 +557,9 @@ async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: R
         label: 'Inspect YAML',
         hint: `${state.pages} page${state.pages === 1 ? '' : 's'}`,
       },
+      ...(sampleTestAvailable
+        ? [{ value: 'test-sample', label: 'Test reviewed agent on text' }]
+        : []),
       ...(writable ? [{ value: 'save', label: 'Save to project' }] : []),
       ...(state.draft.reviewOnly === true ? [] : [{ value: 'rename', label: 'Rename draft' }]),
       ...(state.draft.reviewOnly === true && port.privateStore !== undefined && !plan
@@ -722,6 +727,177 @@ async function confirmSave(
     return (await reportSaveFailure(port, flow, signal, cause)) ? 'retry' : undefined;
   }
 }
+
+const SAMPLE_RESULT_ROWS = 300;
+
+/** The surrounding legacy authoring flow displays general review faults.
+ * A sample request owns accounted model work, whose unexpected failures
+ * must instead reach its invocation owner even when a stop key races them. */
+class SampleInfrastructureFailure extends Error {
+  constructor(cause: unknown) {
+    super('Sample evaluation infrastructure failed.', { cause });
+  }
+}
+
+function sampleTextIssue(sample: string): string | undefined {
+  if (sample.trim() === '' || sample.length > MAX_AUTHORING_REQUEST_CHARS)
+    return 'Enter sample text in 1–4,096 characters.';
+  if (redactSourceExcerpt(sample) !== sample)
+    return 'Remove recognized credential values from the sample.';
+  return undefined;
+}
+
+/** The sample is display-only. Its untrusted result can never provide popup
+ * options, terminal commands, conversation context or a new draft. */
+function sampleResultRows(text: string): readonly string[] {
+  const rows: string[] = [];
+  for (const line of redactSourceExcerpt(text).split(/\r?\n/u)) {
+    for (const row of wrapLogicalLine(flowLine(line), 44)) {
+      if (rows.length === SAMPLE_RESULT_ROWS) return [...rows, 'Additional sample output omitted.'];
+      rows.push(row);
+    }
+  }
+  return rows.length === 0 ? ['No text was returned.'] : rows;
+}
+
+async function confirmDraftSample(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  step: number,
+  draft: ArtifactDraft,
+  receipt: string,
+  sample: string,
+  resultStep = step,
+): Promise<void> {
+  const stillCurrent = (): boolean => port.current() === draft && port.currentReceipt() === receipt;
+  const issue = sampleTextIssue(sample);
+  if (signal.aborted) return;
+  if (issue !== undefined) {
+    await flow.fail(step, 'Sample text not accepted.', issue, { escape: 'back' });
+    return;
+  }
+  if (!stillCurrent() || !canTestDraft(draft, port.options)) {
+    await flow.fail(
+      step,
+      'Sample test unavailable.',
+      'Review the current tool-free agent in a non-Plan mode.',
+      { escape: 'back' },
+    );
+    return;
+  }
+  port.options.assertAdmitting?.();
+  const route = draft.routes.join(', ');
+  const fullPreview =
+    overview(draft.slug, 44) !== draft.slug ||
+    overview(route, 44) !== route ||
+    overview(sample, 44) !== sample ||
+    flowLine(sample) !== sample;
+  if (fullPreview) {
+    const rows = previewRows(`Agent: ${draft.slug}\nModel: ${route}\nSample:\n${sample}`);
+    const pages = pageCount(rows);
+    let page = 0;
+    while (!signal.aborted && stillCurrent()) {
+      const answer = await flow.at(step).select({
+        message: `Review exact sample and model · ${page + 1}/${pages}`,
+        details: rows.slice(page * REVIEW_PAGE_SIZE, (page + 1) * REVIEW_PAGE_SIZE),
+        options: [
+          ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
+          ...(page + 1 < pages
+            ? [{ value: 'next', label: 'Next page' }]
+            : [{ value: 'confirm', label: 'Continue to confirmation' }]),
+          { value: 'close', label: 'Cancel sample test' },
+        ],
+      });
+      if (answer === 'previous') page--;
+      else if (answer === 'next') page++;
+      else if (answer === 'confirm') break;
+      else return;
+    }
+    if (signal.aborted || !stillCurrent() || !canTestDraft(draft, port.options)) return;
+  }
+  const answer = await flow.at(step).chord({
+    message: 'Test this reviewed agent on the supplied sample once?',
+    details: [
+      overview(draft.slug, 44),
+      overview(route, 44),
+      `Sample: ${sample.length} characters · tools: none`,
+      fullPreview ? 'Full sample and model reviewed.' : overview(sample, 44),
+      'Only draft instructions and sample sent.',
+      'Chat budget; no agent/workflow run or save.',
+    ],
+    allow: 'Test sample',
+    deny: 'Cancel',
+  });
+  if (answer !== 'allow' || signal.aborted) return;
+  if (!stillCurrent() || !canTestDraft(draft, port.options)) {
+    await flow.fail(step, 'Sample test unavailable.', 'The reviewed draft or route changed.', {
+      escape: 'back',
+    });
+    return;
+  }
+  port.options.assertAdmitting?.();
+  flow.at(step).busy('Testing draft on text…');
+  try {
+    const result = await testDraftOnText(draft, sample, port.options, signal);
+    if (signal.aborted || result.kind === 'cancelled' || !stillCurrent()) return;
+    port.options.assertAdmitting?.();
+    const rows = sampleResultRows(result.text);
+    const pages = Math.max(1, Math.ceil(rows.length / (REVIEW_PAGE_SIZE - 1)));
+    let page = 0;
+    while (!signal.aborted && stillCurrent()) {
+      const selected = await flow.at(resultStep).select({
+        message: `Sample result · ${page + 1}/${pages}`,
+        details: [
+          ...rows.slice(page * (REVIEW_PAGE_SIZE - 1), (page + 1) * (REVIEW_PAGE_SIZE - 1)),
+          `Tokens: ${result.usage.input} in · ${result.usage.output} out`,
+        ],
+        options: [
+          ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
+          ...(page + 1 < pages ? [{ value: 'next', label: 'Next page' }] : []),
+          { value: 'close', label: 'Close sample result' },
+        ],
+      });
+      if (selected === 'previous') page--;
+      else if (selected === 'next') page++;
+      else return;
+    }
+  } catch (cause) {
+    if (signal.aborted && cause === signal.reason) return;
+    if (signal.aborted || !isCliError(cause)) throw cause;
+    await flow.fail(step, 'Sample test did not complete.', flowText(toUserFacing(cause).message), {
+      escape: 'back',
+    });
+  }
+}
+
+/** Explicit literal composer action, bound to the current reviewed private
+ * agent. Confirmation still belongs to the native user-owned chord. */
+export async function runDraftSampleFlow(port: AuthoringPort, sample: string): Promise<void> {
+  const flow = framedFlow(port.flow, {
+    title: 'Test draft',
+    origin: 'chat',
+    stepNames: ['Confirm', 'Result'],
+    progress: 'manual',
+  });
+  const signal = flow.begin();
+  try {
+    const draft = port.current();
+    const receipt = port.currentReceipt();
+    if (draft === undefined || receipt === undefined || !canTestDraft(draft, port.options)) {
+      await flow.fail(
+        0,
+        'Sample test unavailable.',
+        'Review a tool-free agent in a non-Plan mode.',
+      );
+      return;
+    }
+    await confirmDraftSample(port, flow, signal, 0, draft, receipt, sample, 1);
+  } finally {
+    await flow.end();
+  }
+}
+
 async function reviewDraft(
   port: AuthoringPort,
   flow: FramedChordFlow,
@@ -737,6 +913,23 @@ async function reviewDraft(
     );
     if (typeof selected !== 'string' || selected === 'close' || signal.aborted) return undefined;
     switch (selected) {
+      case 'test-sample': {
+        const receipt = port.currentReceipt();
+        if (receipt === undefined || !canTestDraft(state.draft, port.options)) break;
+        const sample = await flow.at(2).text({
+          message: 'Sample text (one line). For multiline text, use “test draft:” in chat.',
+          validate: sampleTextIssue,
+          escape: 'back',
+        });
+        if (typeof sample === 'string') {
+          try {
+            await confirmDraftSample(port, flow, signal, 2, state.draft, receipt, sample);
+          } catch (cause) {
+            throw new SampleInfrastructureFailure(cause);
+          }
+        }
+        break;
+      }
       case 'keep-privately': {
         const id = port.currentReceipt();
         if (
@@ -861,7 +1054,7 @@ export async function prepareForegroundDraft(
   if (prior !== undefined && !explicitlyReplacesDraft(request.description))
     return { kind: 'existing' };
   if (signal.aborted) return { kind: 'cancelled' };
-  const project = explicitProjectWorkflow(request);
+  const project = explicitProjectArtifact(request);
   if (project) {
     if (port.options.canSave?.() === false)
       throw new CliError('invalid_invocation', 'Plan mode can prepare private previews only.');
@@ -883,7 +1076,11 @@ export async function prepareForegroundDraft(
     throw new CliError('invalid_invocation', 'Plan mode can prepare private previews only.');
   const draft = project
     ? draftFromParsed(
-        detectAndParse(candidate.draft.content, 'generated workflow', '.relavium.yaml'),
+        detectAndParse(
+          candidate.draft.content,
+          'generated artifact',
+          request.kind === 'agent' ? '.agent.yaml' : '.relavium.yaml',
+        ),
         true,
         port.options,
       )
@@ -930,6 +1127,7 @@ export async function runAuthoringFlow(
     saved = await reviewDraft(port, flow, signal, draft);
     if (saved !== undefined) launch = await showSaved(port, flow, signal, saved);
   } catch (cause) {
+    if (cause instanceof SampleInfrastructureFailure) throw cause.cause;
     if (!signal.aborted)
       await flow.fail(
         2,

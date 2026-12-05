@@ -48,12 +48,21 @@ export function directAuthoringRequest(text: string): DirectAuthoringRequest | u
 }
 
 /** Explicit destination and replacement intent, never inferred from model text. */
-export function explicitProjectWorkflow(request: DirectAuthoringRequest): boolean {
-  if (request.kind !== 'workflow') return false;
+export function explicitProjectArtifact(request: DirectAuthoringRequest): boolean {
   const first = creationClause(request.description);
-  return /\b(?:create|build|generate|make|draft)\s+(?:(?:a|an|new)\s+)*project\s+workflow\b|\bprojeye\s+(?:bir\s+)?(?:workflow|iş akışı)\s+(?:oluştur|hazırla|tasarla)/iu.test(
-    first,
-  );
+  const noun =
+    /\b(?:create|build|generate|make|draft)\s+(?:(?:a|an|new)\s+)*project\s+(workflow|agent|assistant)\b|\bprojeye\s+(?:bir\s+)?(workflow|iş akışı|agent|ajan)\s+(?:oluştur|hazırla|tasarla)/iu.exec(
+      first,
+    );
+  const matched = (noun?.[1] ?? noun?.[2])?.toLocaleLowerCase('tr');
+  if (matched === undefined) return false;
+  return request.kind === (matched === 'workflow' || matched === 'iş akışı' ? 'workflow' : 'agent');
+}
+
+/** Deliberately exact user-owned prefix. Preserve the sample, including newline content. */
+export function directDraftSample(text: string): string | undefined {
+  const match = /^\s*(?:test draft|taslağı dene):[ \t]*/iu.exec(text);
+  return match === null ? undefined : text.slice(match[0].length);
 }
 
 export function explicitlyReplacesDraft(description: string): boolean {

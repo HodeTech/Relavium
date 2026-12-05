@@ -1,10 +1,16 @@
 import {
   createAuthoringPort,
   prepareForegroundDraft,
+  runDraftSampleFlow,
   runAuthoringFlow,
 } from '../authoring/flow.js';
-import { directAuthoringRequest, reviewCurrentDraftRequest } from '../authoring/direct-request.js';
-import type { SavedDraft } from '../authoring/draft.js';
+import {
+  directAuthoringRequest,
+  directDraftSample,
+  reviewCurrentDraftRequest,
+} from '../authoring/direct-request.js';
+import { canTestDraft } from '../authoring/draft-sample.js';
+import type { ArtifactDraft, DraftHostOptions, SavedDraft } from '../authoring/draft.js';
 import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { homedir } from 'node:os';
 import type { NotesExportAttention } from '../notes/notices.js';
@@ -2521,6 +2527,18 @@ function chatModeSettings(
  * between turns; an unknown slash warns; anything else is appended + persisted + sent as a turn. The cancel/stop
  * state is internal — the caller reads it via `shouldStop` and fires the terminal via `cancelOnce` on teardown.
  */
+function foregroundDraftNextAction(draft: ArtifactDraft, options: DraftHostOptions): string {
+  if (draft.reviewOnly !== true)
+    return draft.kind === 'workflow'
+      ? 'Say “review draft” to inspect, save to the project, and independently confirm a run.'
+      : 'Say “review draft” to inspect and save the project agent. Open /agents from Home to start it.';
+  if (canTestDraft(draft, options))
+    return 'Test on text: say “test draft: <sample>”. Or “review draft” to inspect or keep it privately. Text sample only; no private runtime.';
+  if (draft.kind === 'workflow')
+    return 'Say “review draft” to inspect or keep it privately. To run a project workflow, start with “replace draft: Create a project workflow…”; save and launch are separate.';
+  return 'Say “review draft” to inspect or keep it privately. To create a project agent, start with “replace draft: Create a project agent…”.';
+}
+
 export function createChatLineHandler(
   wiring: Pick<
     ReplWiring,
@@ -3444,6 +3462,18 @@ export function createChatLineHandler(
       await runAuthoringFlow(authoring, 'chat', true, 'resume');
       return;
     }
+    const sample =
+      literal && authoring !== undefined ? directDraftSample(source?.text ?? raw) : undefined;
+    if (sample !== undefined && authoring !== undefined) {
+      if (interactive && !noticesStopped())
+        store.appendUser(redactSourceExcerpt(source?.text ?? raw));
+      const refusal = wiring.sendGuard?.();
+      if (refusal !== undefined) emitOutput(refusal);
+      else if (authoring.current() === undefined)
+        emitOutput('Prepare a text agent draft before testing it. No request was sent.');
+      else await runDraftSampleFlow(authoring, sample);
+      return;
+    }
     const direct =
       literal && authoring !== undefined ? directAuthoringRequest(source?.text ?? raw) : undefined;
     if (direct !== undefined && authoring !== undefined) {
@@ -3483,9 +3513,7 @@ export function createChatLineHandler(
               `${draft.kind === 'workflow' ? 'Workflow' : 'Agent'} draft ready · ${flowText(draft.slug)}`,
               ...draft.routes.map((route) => `Model: ${flowText(route)}`),
               'Tools: none · no file written · not executed',
-              draft.reviewOnly === true
-                ? 'Say “review draft” to inspect or keep it privately. Temporary execution is not available.'
-                : 'Say “review draft” to inspect, save to the project, and independently confirm a run.',
+              foregroundDraftNextAction(draft, authoring.options),
             ].join('\n'),
           );
         }
