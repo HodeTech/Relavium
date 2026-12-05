@@ -454,7 +454,7 @@ const searchFilesTool = defineBuiltin({
     fields: [{ name: 'pattern', value: args.pattern }],
   }),
   description:
-    'Search authorized UTF-8 text for a literal, with optional case and whole-word matching. Respects root ignore rules and refuses confidentiality paths. Scan, match and line limits are explicit: when stats.incomplete is true the matches are only a partial answer, so narrow path or glob before concluding that the literal is absent. Results do not confer read-before-edit evidence.',
+    'Search authorized UTF-8 text for a literal, with optional case and whole-word matching. The path is a directory, not a file. For one known file, use read_file, or search its containing directory with a filename glob. Respects root ignore rules and refuses confidentiality paths. Scan, match and line limits are explicit: when stats.incomplete is true the matches are only a partial answer, so narrow path or glob before concluding that the literal is absent. Results do not confer read-before-edit evidence.',
   args: z
     .object({
       path: utf8String(4096, 1).default('.'),
@@ -472,7 +472,8 @@ const searchFilesTool = defineBuiltin({
       path: {
         type: 'string',
         maxLength: 4096,
-        description: 'Scoped directory, at most 4096 UTF-8 bytes; defaults to the workspace.',
+        description:
+          'Scoped directory (not a file), at most 4096 UTF-8 bytes; defaults to the workspace. For one file use its directory and glob, or read_file.',
       },
       pattern: {
         type: 'string',
@@ -1022,7 +1023,8 @@ function requireGit(host: ToolHost, id: 'git_inspect' | 'git_status') {
 
 const gitInspectTool = defineBuiltin({
   id: 'git_inspect',
-  description: 'Read Git status, commit history, a diff, or a commit in the workspace.',
+  description:
+    'Read Git status, commit history, a diff, or a commit in the workspace. For a review, keep the requested commit fixed. If output is truncated, narrow inspection to literal changed paths and disclose any remaining incomplete coverage.',
   args: gitInspectArgs,
   llmVisibleParams: {
     type: 'object',

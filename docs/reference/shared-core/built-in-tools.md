@@ -130,7 +130,7 @@ Returned glob `sizeBytes` counts delivered text sources, excluding skipped ones.
 
 `find_files` accepts `glob` and optional `path` (default `.`). `search_files`
 accepts a nonempty `pattern`, optional `path`/`glob`, `caseSensitive` (default
-true) and `wholeWord` (default false). Paths/globs are at most 4,096 UTF-8 bytes;
+true) and `wholeWord` (default false). Both discovery tools take a directory as `path`, not a file. For a single known file use `read_file`, or narrow search to its containing directory and a filename glob. Paths/globs are at most 4,096 UTF-8 bytes;
 literal patterns are at most 1,024 and hold no line break. Case-insensitive search uses locale-independent
 per-code-point lowercase with source-offset mapping; it is not full Unicode
 case folding. Word boundaries are tested on the original source.
