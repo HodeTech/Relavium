@@ -379,7 +379,7 @@ describe('effective route authoring checks', () => {
   };
   const lookup: WorkflowModelCatalog = (model) =>
     model === 'fixture-image' ? generative : caps([['text']]);
-  const workflow = (primary: string, fallback: string, fields = '') =>
+  const workflow = (primary: string, fallback: string, fields = '', agentTools = '[]') =>
     parseWorkflow(
       `schema_version: '1.0'
 workflow:
@@ -389,6 +389,7 @@ workflow:
       provider: openai
       model: ${primary}
       system_prompt: Summarize this.
+      tools: ${agentTools}
       fallback_chain:
         - { provider: openai, model: ${fallback}, max_attempts: 1 }
   nodes:
@@ -408,6 +409,66 @@ workflow:
   it('does not count a generative fallback as a chat route', () => {
     const definition = workflow('fixture-chat', 'fixture-image', ", output_modalities: ['image']");
     expect(() => validateWorkflowWithCatalog(definition, lookup)).toThrow(/does not support/);
+  });
+
+  it('rejects a generative primary with a tool grant despite a capable fallback', () => {
+    const authored = workflow(
+      'fixture-image',
+      'fixture-chat',
+      ", output_modalities: ['image'], tools: ['read_file']",
+      "['read_file']",
+    );
+    expect(() => validateWorkflowWithCatalog(authored, lookup)).toThrow(
+      /generative primary cannot use tools/,
+    );
+    const narrowed = workflow(
+      'fixture-image',
+      'fixture-chat',
+      ", output_modalities: ['image'], tools: []",
+      "['read_file']",
+    );
+    expect(() => validateWorkflowWithCatalog(narrowed, lookup)).not.toThrow();
+  });
+
+  it('does not inherit a foreign generative surface on an explicitly custom route', () => {
+    const authored = workflow(
+      'fixture-image',
+      'fixture-chat',
+      ", tools: ['read_file']",
+      "['read_file']",
+    );
+    expect(() =>
+      validateWorkflowWithCatalog(authored, lookup, {
+        customRoute: (provider) => provider === 'openai',
+      }),
+    ).not.toThrow();
+  });
+
+  it('repairs only a known explicit legacy chat refusal with a jointly capable chat fallback', () => {
+    const authored = workflow(
+      'fixture-chat',
+      'fixture-alt',
+      ", model: fixture-chat, output_modalities: ['image'], tools: ['read_file']",
+      "['read_file']",
+    );
+    const options = { legacyModalityAdmission: true };
+    const altCatalog =
+      (alt: CapabilityFlags | undefined): WorkflowModelCatalog =>
+      (model) =>
+        model === 'fixture-chat' ? caps([['text']]) : alt;
+    expect(() =>
+      validateWorkflowWithCatalog(authored, altCatalog(caps([['image']])), options),
+    ).not.toThrow();
+    for (const alt of [
+      undefined,
+      generative,
+      { ...caps([['image']]), tools: false },
+      caps([['text']]),
+    ]) {
+      expect(() => validateWorkflowWithCatalog(authored, altCatalog(alt), options)).toThrow(
+        /does not support/,
+      );
+    }
   });
 
   it('consults each candidate with its provider and omits authored model text from diagnostics', () => {

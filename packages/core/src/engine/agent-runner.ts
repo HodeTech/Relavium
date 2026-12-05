@@ -508,6 +508,12 @@ async function prepareAgentDispatch(
     primary !== undefined &&
     (deps.resolveMediaSurface?.(primary.model, primary.provider.id) ?? 'chat') === 'generative'
   ) {
+    if (grantedToolIds.size > 0)
+      return failed(
+        'validation',
+        `agent node '${node.id}': a generative primary cannot use tools or fall back to a chat model`,
+        false,
+      );
     const modality = singleBilledModality(node.output_modalities, node.id);
     if (!modality.ok) return failed('validation', modality.message, false);
     if (prompt.text.length === 0)

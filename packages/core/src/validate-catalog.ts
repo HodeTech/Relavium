@@ -208,14 +208,49 @@ function nodeCatalogIssue(
   if (opts?.legacyModalityAdmission === true) {
     if (node.model === undefined || custom(primary)) return undefined;
     const caps = catalog(primary.model);
-    return caps === undefined ? undefined : modalityIssue(node, caps);
+    if (caps === undefined) return undefined;
+    if (caps.media.surface === 'generative')
+      return (
+        generativeToolIssue(node, workflow) ??
+        generativeModalityIssue(node.id, node.output_modalities)
+      );
+    const issue = modalityIssue(node, caps);
+    if (issue === undefined) return undefined;
+    // Old snapshots retain explicit-node admission. Repair a known refusal only
+    // with a known chat fallback that satisfies BOTH the modalities and grant.
+    // Unknown/custom routes cannot establish this compatibility exception.
+    const needsTools = grantedToolCount(node, workflow) > 0;
+    for (const candidate of candidates.slice(1)) {
+      if (custom(candidate)) continue;
+      const fallback = catalog(candidate.model, candidate.provider);
+      if (fallback === undefined || fallback.media.surface === 'generative') continue;
+      if (needsTools && (!fallback.tools || !acceptsTools(candidate.model))) continue;
+      if (modalityIssue(node, fallback) === undefined) return undefined;
+    }
+    return issue;
   }
   // The runner chooses the generative route solely from the primary. It never falls back.
   if (custom(primary)) return undefined;
   const primaryCaps = catalog(primary.model, primary.provider);
   if (primaryCaps?.media.surface === 'generative')
-    return generativeModalityIssue(node.id, node.output_modalities);
+    return (
+      generativeToolIssue(node, workflow) ??
+      generativeModalityIssue(node.id, node.output_modalities)
+    );
   return chatRouteIssue(node, candidates, primaryCaps, catalog, workflow, opts);
+}
+
+/** Generative submission takes no tool definitions and never reaches a fallback. */
+function generativeToolIssue(
+  node: WorkflowNode,
+  workflow: WorkflowDefinition,
+): WorkflowIssue | undefined {
+  if (grantedToolCount(node, workflow) === 0) return undefined;
+  return {
+    field: `node \`${node.id}\`.tools`,
+    message:
+      'A generative primary cannot use tools or fall back to a chat model — remove the grant or choose a chat primary.',
+  };
 }
 
 function chatRouteIssue(
