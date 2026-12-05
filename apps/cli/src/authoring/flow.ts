@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { DirectAuthoringRequest } from './direct-request.js';
 import { framedFlow, type FramedChordFlow } from '../home/framed-flow.js';
 import { displayWidth, wrapLogicalLine, wrapWords } from '../render/tui/viewport.js';
 import { clipLine } from '../render/tui/sheet-frame.js';
@@ -11,6 +12,7 @@ import type {
 import { createClackPrompter } from './create-prompter.js';
 import {
   draftDestination,
+  draftFromParsed,
   sameDraftDestination,
   renameDraft,
   makeAgentStarterDraft,
@@ -27,6 +29,7 @@ import {
   type SavedDraft,
 } from './draft.js';
 import { isCliError, toUserFacing } from '../process/errors.js';
+import { resolveProjectConfigDir } from './authoring.js';
 import { redactSourceExcerpt } from '../render/sanitize.js';
 import { ProjectInitError } from './project-init.js';
 import {
@@ -49,7 +52,7 @@ export interface AuthoringPort {
   readonly currentIsKept: () => boolean;
   readonly markCurrentKept: (id: string) => void;
   readonly lastRequest: () => string | undefined;
-  readonly rememberRequest: (request: string) => void;
+  readonly rememberRequest: (request: string | undefined) => void;
 }
 export function createAuthoringPort(
   options: DraftHostOptions,
@@ -108,6 +111,7 @@ export type AuthoringChoice =
 export type AuthoringResult =
   | { readonly kind: 'closed' }
   | { readonly kind: 'open-author' }
+  | { readonly kind: 'send-chat' }
   | { readonly kind: 'saved'; readonly draft: SavedDraft };
 
 export function authoringChoices(
@@ -134,7 +138,7 @@ export function authoringChoices(
         ]),
     {
       value: 'describe',
-      label: 'Describe a project workflow',
+      label: 'Create project workflow',
       hint:
         port.options.generate === undefined
           ? 'Open a chat with your configured model'
@@ -145,13 +149,13 @@ export function authoringChoices(
       : [
           {
             value: 'preview-workflow' as const,
-            label: 'Preview a private workflow',
-            hint: 'Validate only; cannot run or publish yet',
+            label: 'Prepare a private workflow',
+            hint: 'Review and keep a draft; private execution is not available yet',
           },
           {
             value: 'preview-agent' as const,
-            label: 'Preview a private agent',
-            hint: 'Validate only; cannot run or publish yet',
+            label: 'Prepare a private agent',
+            hint: 'Review and keep a draft; private execution is not available yet',
           },
         ]),
     {
@@ -491,7 +495,7 @@ function reviewDestination(draft: ArtifactDraft, port: AuthoringPort): ReviewDes
   if (draft.reviewOnly === true)
     return {
       ok: false,
-      reason: 'Private review only; not available for execution or publication.',
+      reason: 'No project files — private draft.',
     };
   try {
     return { ok: true, value: draftDestination(draft, port.options) };
@@ -524,9 +528,9 @@ function reviewDetails(
       : draft.generated
         ? ['Model may receive project data; no commands or writes.']
         : []),
-    ...(draft.notices.length === 0 ? [] : [`${draft.notices.length} advisories · Inspect details`]),
+    ...(draft.notices.length === 0 ? [] : [`${draft.notices.length} advisories · review details`]),
     ...(plan ? ['Plan mode: draft and inspect only.'] : []),
-    ...(needsReview ? ['Review the full destination in Details before saving.'] : []),
+    ...(needsReview && !plan ? ['Review the full destination before saving.'] : []),
   ];
 }
 async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: ReviewState) {
@@ -548,7 +552,7 @@ async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: R
         label: 'Inspect YAML',
         hint: `${state.pages} page${state.pages === 1 ? '' : 's'}`,
       },
-      ...(writable ? [{ value: 'save', label: 'Save new file' }] : []),
+      ...(writable ? [{ value: 'save', label: 'Save to project' }] : []),
       ...(state.draft.reviewOnly === true ? [] : [{ value: 'rename', label: 'Rename draft' }]),
       ...(state.draft.reviewOnly === true && port.privateStore !== undefined && !plan
         ? port.currentIsKept()
@@ -567,7 +571,10 @@ async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: R
               },
             ]
         : []),
-      { value: 'details', label: 'Inspect details' },
+      {
+        value: 'details',
+        label: needsReview && !plan ? 'Review destination to save' : 'Inspect details',
+      },
       {
         value: 'close',
         label: port.currentIsKept()
@@ -835,14 +842,121 @@ async function showSaved(
   return false;
 }
 
+/**
+ * Offer only the person's submitted request. No model response or previous
+ * turn supplies description text. The separate legacy project option retains
+ * its existing save/run review; it is not a conversion of a private receipt.
+ */
+async function reviewDirectRequest(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  request: DirectAuthoringRequest,
+): Promise<{ readonly description: string; readonly project: boolean } | 'chat' | undefined> {
+  let description = request.description;
+  let page = 0;
+  while (!signal.aborted) {
+    const rows = previewRows(description);
+    const generationAllowed = redactSourceExcerpt(description) === description;
+    let projectAvailable = request.kind === 'workflow' && port.options.canSave?.() !== false;
+    if (projectAvailable) {
+      try {
+        resolveProjectConfigDir(port.options.cwd, port.options.home);
+      } catch {
+        projectAvailable = false;
+      }
+    }
+    const pages = pageCount(rows);
+    page = Math.min(page, pages - 1);
+    const answer = await flow.at(0).select({
+      message: `Create a ${request.kind} from your message? · ${page + 1}/${pages}`,
+      details: [
+        ...rows.slice(page * REVIEW_PAGE_SIZE, (page + 1) * REVIEW_PAGE_SIZE),
+        generationAllowed
+          ? 'Only this description is sent to the selected model.'
+          : 'Remove sensitive-looking values before generating.',
+        ...(request.kind === 'workflow' && !projectAvailable
+          ? [
+              port.options.canSave?.() === false
+                ? 'Plan mode: review only.'
+                : 'No writable project selected.',
+            ]
+          : []),
+      ],
+      options: [
+        ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
+        ...(page + 1 < pages ? [{ value: 'next', label: 'Next page' }] : []),
+        ...(generationAllowed && projectAvailable
+          ? [
+              {
+                value: 'project',
+                label: 'Create project workflow',
+                hint: 'Review, save, then optionally run',
+              },
+            ]
+          : []),
+        ...(generationAllowed
+          ? [
+              {
+                value: 'private',
+                label: `Prepare private ${request.kind}`,
+                hint: 'Review and keep; not executable yet',
+              },
+            ]
+          : []),
+        { value: 'edit', label: 'Edit description' },
+        { value: 'chat', label: 'Send original message as chat' },
+        { value: 'cancel', label: 'Cancel' },
+      ],
+      initialValue:
+        page + 1 < pages
+          ? 'next'
+          : !generationAllowed
+            ? 'edit'
+            : projectAvailable
+              ? 'project'
+              : 'private',
+    });
+    if (answer === 'previous') {
+      page -= 1;
+      continue;
+    }
+    if (answer === 'next') {
+      page += 1;
+      continue;
+    }
+    if (answer === 'edit') {
+      const edited = await flow.at(0).text({
+        message: `New ${request.kind} description`,
+        validate: (value) =>
+          value.trim() === '' || value.length > MAX_AUTHORING_REQUEST_CHARS
+            ? 'Enter a description in 1–4,096 characters.'
+            : undefined,
+        escape: 'back',
+      });
+      if (typeof edited === 'string') {
+        description = edited;
+        page = 0;
+      }
+      continue;
+    }
+    if (answer === 'chat') return 'chat';
+    if (generationAllowed && (answer === 'project' || answer === 'private'))
+      return { description, project: answer === 'project' };
+    return undefined;
+  }
+  return undefined;
+}
+
 export async function runAuthoringFlow(
   port: AuthoringPort,
   origin: NativePopupDescriptor['origin'],
   authorOnly = false,
   choice?: AuthoringChoice,
+  direct?: DirectAuthoringRequest,
 ): Promise<AuthoringResult> {
   const flow = framedFlow(port.flow, {
-    title: authorOnly ? '/author' : '/create',
+    title: direct === undefined ? (authorOnly ? '/author' : '/create') : `Create ${direct.kind}`,
     origin,
     stepNames: ['Choose', 'Draft', 'Review', 'Done'],
     progress: 'manual',
@@ -851,12 +965,22 @@ export async function runAuthoringFlow(
   let saved: SavedDraft | undefined;
   let launch = false;
   try {
+    const directChoice =
+      direct === undefined ? undefined : await reviewDirectRequest(port, flow, signal, direct);
+    if (directChoice === 'chat') return { kind: 'send-chat' };
+    if (direct !== undefined && (directChoice === undefined || signal.aborted)) return closed;
     const value =
-      choice ??
-      (await flow.at(0).select({
-        message: 'Choose an authoring action',
-        options: authoringChoices(port, authorOnly),
-      }));
+      directChoice !== undefined
+        ? directChoice.project
+          ? 'describe'
+          : direct?.kind === 'agent'
+            ? 'preview-agent'
+            : 'preview-workflow'
+        : (choice ??
+          (await flow.at(0).select({
+            message: 'Choose an authoring action',
+            options: authoringChoices(port, authorOnly),
+          })));
     if (!accepted(value)) return closed;
     if (value === 'describe' && port.options.generate === undefined) return { kind: 'open-author' };
     if (
@@ -865,7 +989,29 @@ export async function runAuthoringFlow(
       !(await confirmsReplacement(port, flow, signal))
     )
       return closed;
-    const draft = await prepareDraft(port, flow, signal, value);
+    let draft: ArtifactDraft | undefined;
+    if (directChoice !== undefined && direct !== undefined) {
+      flow.at(1).busy('Creating and validating definition…');
+      // A directly submitted description replaces the retry intent. Do not leave
+      // a stale project retry that could generate a different previous request.
+      port.rememberRequest(undefined);
+      const candidate = await generatePrivateDraft(
+        direct.kind,
+        directChoice.description,
+        privateOptions(port),
+        signal,
+      );
+      if (directChoice.project) {
+        // The person selected the existing project producer before generation.
+        // Use the same strict reviewed definition; no private custody receipt
+        // is created, reopened or converted into an unmarked project launch.
+        draft = draftFromParsed(
+          detectAndParse(candidate.draft.content, 'generated workflow', '.relavium.yaml'),
+          true,
+          port.options,
+        );
+      } else draft = candidate.draft;
+    } else draft = await prepareDraft(port, flow, signal, value);
     if (draft === undefined || signal.aborted) return closed;
     port.setCurrent(draft);
     saved = await reviewDraft(port, flow, signal, draft);

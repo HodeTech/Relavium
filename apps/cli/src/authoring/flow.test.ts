@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
 import { createAuthoringPort, previewRows, runAuthoringFlow } from './flow.js';
 import * as draftModule from './draft.js';
+import * as preflight from './preflight.js';
 
 const none: Key = {
   upArrow: false,
@@ -105,7 +106,7 @@ describe('authoring native review', () => {
         const snapshot = channel.ui.getSnapshot();
         expect(snapshot.kind).toBe('select');
         expect(snapshot.message).toContain('validated YAML');
-        expect(snapshot.options.map((option) => option.label)).not.toContain('Save new file');
+        expect(snapshot.options.map((option) => option.label)).not.toContain('Save to project');
         expect(snapshot.options.map((option) => option.label)).toContain('Keep privately');
         expect(snapshot.options.map((option) => option.label)).toContain(
           'Keep in memory and close',
@@ -130,6 +131,161 @@ describe('authoring native review', () => {
       channel.ui.dispose();
     }
   });
+
+  it.each(['project', 'private'] as const)(
+    'reviews a direct %s workflow request before generation and never saves or runs implicitly',
+    async (destination) => {
+      let now = 0;
+      const channel = createNativePromptChannel({ now: () => now });
+      channel.ui.bindVisibility((snapshot) => snapshot === channel.ui.getSnapshot());
+      const model = 'claude-sonnet-4-6';
+      const provider = 'anthropic';
+      const facts = vi.spyOn(preflight, 'withAuthoringFacts').mockImplementation((_home, action) =>
+        action({
+          unwired: [],
+          catalog: (candidate, route) =>
+            candidate === model && route === provider
+              ? {
+                  tools: true,
+                  streaming: true,
+                  parallelToolCalls: true,
+                  vision: false,
+                  promptCache: false,
+                  reasoning: false,
+                  media: {
+                    input: { image: false, audio: false, video: false, document: false },
+                    outputCombinations: [],
+                  },
+                }
+              : undefined,
+        }),
+      );
+      const generate = vi
+        .fn<NonNullable<draftModule.DraftHostOptions['generate']>>()
+        .mockResolvedValue({
+          kind: 'completed',
+          stopReason: 'stop',
+          text: `schema_version: '1.0'
+workflow:
+  id: review-pr
+  inputs:
+    - { name: description, type: string, required: true }
+  agents:
+    - id: reviewer
+      provider: anthropic
+      model: claude-sonnet-4-6
+      system_prompt: Review supplied PR description.
+      tools: []
+  nodes:
+    - { id: start, type: input }
+    - { id: review, type: agent, agent_ref: reviewer }
+    - { id: result, type: output }
+  edges:
+    - { from: start, to: review }
+    - { from: review, to: result }
+`,
+          content: [],
+          usage: { input: 1, output: 1 },
+        });
+      const launch = vi.fn<NonNullable<draftModule.DraftHostOptions['launch']>>();
+      const port = createAuthoringPort(
+        {
+          cwd,
+          home,
+          generate,
+          launch,
+          route: () => ({ provider, model }),
+          ownerSessionId: 'direct-preview',
+        },
+        channel.flow,
+      );
+      const description = '  Bir workflow oluştur. PR açıklamasını incele.  ';
+      const direct = { kind: 'workflow' as const, description };
+      const acknowledge = () => {
+        now += 1000;
+        channel.ui.shown(channel.ui.getSnapshot());
+        now += 1500;
+      };
+      const choose = async (label: string) => {
+        await vi.waitFor(() => {
+          expect(channel.ui.getSnapshot().kind).toBe('select');
+          expect(channel.ui.getSnapshot().options.map((option) => option.label)).toContain(label);
+        });
+        const snapshot = channel.ui.getSnapshot();
+        const index = snapshot.options.findIndex((option) => option.label === label);
+        for (let step = snapshot.selected; step < index; step++) {
+          acknowledge();
+          channel.ui.input('', down);
+        }
+        for (let step = snapshot.selected; step > index; step--) {
+          acknowledge();
+          channel.ui.input('', { ...none, upArrow: true });
+        }
+        acknowledge();
+        channel.ui.input('', enter);
+      };
+      try {
+        const prior = draftModule.makeStarterDraft({ home, cwd });
+        port.setCurrent(prior);
+        const cancelled = runAuthoringFlow(port, 'home', true, undefined, direct);
+        await vi.waitFor(() =>
+          expect(channel.ui.getSnapshot().message).toContain(
+            'Create a workflow from your message?',
+          ),
+        );
+        expect(generate).not.toHaveBeenCalled();
+        await choose('Cancel');
+        expect(await cancelled).toEqual({ kind: 'closed' });
+        expect(port.current()).toBe(prior);
+
+        const declined = runAuthoringFlow(port, 'home', true, undefined, direct);
+        const action =
+          destination === 'project' ? 'Create project workflow' : 'Prepare private workflow';
+        await choose(action);
+        await vi.waitFor(() => expect(channel.ui.getSnapshot().message).toContain('Replace it?'));
+        expect(generate).not.toHaveBeenCalled();
+        await choose('Keep existing draft');
+        expect(await declined).toEqual({ kind: 'closed' });
+        expect(port.current()).toBe(prior);
+
+        const accepted = runAuthoringFlow(port, 'home', true, undefined, direct);
+        await choose(action);
+        await choose('Replace with new draft');
+        await vi.waitFor(() =>
+          expect(channel.ui.getSnapshot().message).toContain('validated YAML'),
+        );
+        expect(generate).toHaveBeenCalledTimes(1);
+        expect(generate.mock.calls[0]?.[0]).toMatchObject({ prompt: 'authoring', model });
+        expect(JSON.parse(generate.mock.calls[0]?.[0].user ?? '{}')).toEqual({
+          kind: 'workflow',
+          request: description,
+          provider,
+          model,
+          correction: '',
+        });
+        expect(port.current()?.routes).toEqual([`${provider} / ${model}`]);
+        expect(port.current()?.reviewOnly === true).toBe(destination === 'private');
+        const labels = channel.ui.getSnapshot().options.map((option) => option.label);
+        if (destination === 'private') {
+          expect(labels).not.toContain('Save to project');
+          expect(labels).toContain('Keep privately');
+        } else {
+          expect(labels).toContain('Save to project');
+          expect(labels).not.toContain('Keep privately');
+        }
+        expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+        expect(existsSync(join(home, '.relavium'))).toBe(false);
+        expect(launch).not.toHaveBeenCalled();
+        await choose(
+          destination === 'private' ? 'Keep in memory and close' : 'Keep draft and close',
+        );
+        expect(await accepted).toEqual({ kind: 'closed' });
+      } finally {
+        facts.mockRestore();
+        channel.ui.dispose();
+      }
+    },
+  );
 
   it('manages obsolete kept definitions without revalidation, refuses Plan and cancelled discard, preserves unrelated current draft', async () => {
     let now = 0;
@@ -351,7 +507,7 @@ describe('authoring native review', () => {
       await vi.waitFor(() => {
         const labels = channel.ui.getSnapshot().options.map((item) => item.label);
         expect(labels).toContain('Keep in memory and close');
-        expect(labels).not.toContain('Save new file');
+        expect(labels).not.toContain('Save to project');
         expect(labels).not.toContain('Keep privately');
       });
       now += 1000;
@@ -403,19 +559,19 @@ describe('authoring native review', () => {
     };
     const operation = runAuthoringFlow(port, 'home', false, 'starter');
     try {
-      await select('Inspect details');
+      await select('Review destination to save');
       observe.mockReturnValue({ ...reviewed, parentIdentity: { ...parentIdentity, ino: '4' } });
       await select('Back to review');
       await vi.waitFor(() => {
         const labels = channel.ui.getSnapshot().options.map((option) => option.label);
-        expect(labels).toContain('Inspect details');
-        expect(labels).not.toContain('Save new file');
+        expect(labels).toContain('Review destination to save');
+        expect(labels).not.toContain('Save to project');
       });
-      await select('Inspect details');
+      await select('Review destination to save');
       await select('Back to review');
       await vi.waitFor(() => {
         expect(channel.ui.getSnapshot().options.map((option) => option.label)).toContain(
-          'Save new file',
+          'Save to project',
         );
       });
       await select('Keep draft and close');
@@ -455,7 +611,7 @@ describe('authoring native review', () => {
         const current = channel.ui.getSnapshot();
         expect(current.kind).toBe('select');
         expect(current.options.map((option) => option.label)).toContain('Rename draft');
-        expect(current.options.map((option) => option.label)).not.toContain('Save new file');
+        expect(current.options.map((option) => option.label)).not.toContain('Save to project');
       });
       expect(port.current()?.content).toBe(content);
       expect(readFileSync(target, 'utf8')).toBe(content);

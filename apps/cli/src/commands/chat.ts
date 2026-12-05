@@ -1,4 +1,5 @@
-import { createAuthoringPort } from '../authoring/flow.js';
+import { createAuthoringPort, runAuthoringFlow } from '../authoring/flow.js';
+import { directAuthoringRequest } from '../authoring/direct-request.js';
 import type { SavedDraft } from '../authoring/draft.js';
 import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { homedir } from 'node:os';
@@ -3412,8 +3413,34 @@ export function createChatLineHandler(
       emitOutput(KEY_SHAPED_COMMAND_NOTICE);
       return;
     }
-    if (isSlashCommandLine(line)) await handleSlashCommand(line);
-    else await sendUserTurn(line, display, source, undefined, admit);
+    if (isSlashCommandLine(line)) {
+      await handleSlashCommand(line);
+      return;
+    }
+    // A literal, individually submitted creation request is offered to the
+    // person before the chat provider sees it. Expanded attachments and queue
+    // batches are never silently sent into the isolated authoring request.
+    const direct =
+      authoring !== undefined &&
+      !stop &&
+      admit === undefined &&
+      (display === undefined || display.trim() === line) &&
+      (source === undefined ||
+        (source.text.trim() === line &&
+          (source.fileMarkers?.length ?? 0) === 0 &&
+          (source.fileTouches?.length ?? 0) === 0))
+        ? directAuthoringRequest(raw)
+        : undefined;
+    if (direct !== undefined && authoring !== undefined) {
+      const refusal = wiring.sendGuard?.();
+      if (refusal !== undefined) {
+        emitOutput(refusal);
+        return;
+      }
+      const result = await runAuthoringFlow(authoring, 'chat', true, undefined, direct);
+      if (result.kind !== 'send-chat') return;
+    }
+    await sendUserTurn(line, display, source, undefined, admit);
   };
 
   function useSkillRow(entry: SkillPopupRow): { readonly used: boolean; readonly text: string } {

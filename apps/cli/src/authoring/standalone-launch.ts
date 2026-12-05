@@ -1,4 +1,4 @@
-import type { Db } from '@relavium/db';
+import { createRunHistoryReader, type Db } from '@relavium/db';
 import type { SavedDraft } from './draft.js';
 import type { CliInvocation } from '../process/invocation.js';
 import type { CliIo } from '../process/io.js';
@@ -11,7 +11,9 @@ import { createNativeConsentPrompter } from '../home/consent-card.js';
 import { framedFlow } from '../home/framed-flow.js';
 import { RunHost } from '../home/run-host.js';
 import { createProjectCatalog, createRunLaunch } from '../home/run-launch.js';
-import { flowText } from '../render/tui/flow-text.js';
+import { FLOW_CLOSE_LABEL, flowText } from '../render/tui/flow-text.js';
+import { formatRunOutputs } from '../render/run-outputs.js';
+import { wrapLogicalLine } from '../render/tui/viewport.js';
 import { CliError } from '../process/errors.js';
 
 export interface StandaloneAuthoringLaunchOptions {
@@ -33,7 +35,10 @@ export interface StandaloneAuthoringLaunchOptions {
 export function waitForLeg(
   host: Pick<RunHost, 'snapshot' | 'cancel'>,
   signal: AbortSignal,
-): Promise<void> {
+  expected?: { readonly runId: string; readonly leg: 'start' | 'resume' },
+  joinCancellation = false,
+): Promise<boolean> {
+  let cancellationRequested = false;
   return new Promise((resolve, reject) => {
     const finish = (): void => {
       clearInterval(timer);
@@ -41,13 +46,26 @@ export function waitForLeg(
     };
     const check = (): void => {
       try {
-        if (signal.aborted) host.cancel();
-        else {
-          const { active, launching } = host.snapshot();
-          if (active !== undefined || launching) return;
+        const { active, launching } = host.snapshot();
+        // A shared Home host can have moved to another leg. An old modal must
+        // neither wait for that leg nor forward its cancellation to it.
+        if (
+          expected !== undefined &&
+          (active?.runId !== expected.runId || active.leg !== expected.leg)
+        ) {
+          finish();
+          resolve(cancellationRequested);
+          return;
         }
+        if (signal.aborted) {
+          if (!cancellationRequested) {
+            host.cancel();
+            cancellationRequested = true;
+          }
+          if (joinCancellation && active !== undefined) return;
+        } else if (active !== undefined || launching) return;
         finish();
-        resolve();
+        resolve(cancellationRequested);
       } catch (error) {
         finish();
         reject(
@@ -59,6 +77,120 @@ export function waitForLeg(
     signal.addEventListener('abort', check, { once: true });
     check();
   });
+}
+
+const RESULT_PAGE_SIZE = 5;
+const RESULT_MAX_ROWS = 300;
+
+/** Read only the durable terminal result, never a live model message or a tool transcript. */
+function resultRows(db: Db, runId: string): string[] {
+  try {
+    const detail = createRunHistoryReader(db).loadRunDetail(runId);
+    if (detail === undefined || detail.status !== 'completed')
+      return ['Completed output is not available in the durable run record.'];
+    if (detail.outputJson === null)
+      return [
+        detail.outputByteLength === null
+          ? 'No output was recorded.'
+          : 'The output exceeds the display limit. Open Home for the full run detail.',
+      ];
+    const outputs: unknown = JSON.parse(detail.outputJson);
+    if (outputs === null || typeof outputs !== 'object' || Array.isArray(outputs))
+      return ['The recorded output could not be displayed.'];
+    const formatted = formatRunOutputs(Object.fromEntries(Object.entries(outputs)), '');
+    const rows: string[] = [];
+    for (const line of formatted) {
+      for (const row of wrapLogicalLine(flowText(line), 44)) {
+        if (rows.length === RESULT_MAX_ROWS)
+          return [...rows, 'More output is available in the full run detail.'];
+        rows.push(row);
+      }
+    }
+    return rows.length === 0 ? ['No output was recorded.'] : rows;
+  } catch {
+    // A read failure must not substitute model text, exception values or a fabricated result.
+    return ['The recorded output could not be read. Open Home for the full run detail.'];
+  }
+}
+
+/**
+ * Join an already user-started run and show its bounded, display-only result.
+ * The caller retains ownership of the host and must supply the run identity
+ * from its accepted launch, not an arbitrary historical run or stale last leg.
+ */
+export async function waitAndShowHostedResult(
+  host: Pick<RunHost, 'snapshot' | 'cancel' | 'notices'>,
+  runId: string,
+  db: Db,
+  flow: NativePromptFlow & NativeChordPort,
+  joinCancellation = false,
+): Promise<string> {
+  const waiting = framedFlow(flow, {
+    title: '/run',
+    origin: 'chat',
+    stepNames: ['Run', 'Done'],
+    progress: 'manual',
+  });
+  const signal = waiting.begin();
+  try {
+    const started = host.snapshot();
+    const selected = started.active ?? (started.launching ? undefined : started.last);
+    if (selected?.runId !== runId) return 'The launched run is no longer available in this view.';
+    waiting.at(0).busy('Running workflow…');
+    const cancellationRequested =
+      started.active === undefined
+        ? false
+        : await waitForLeg(host, signal, { runId, leg: selected.leg }, joinCancellation);
+    if (signal.aborted)
+      return cancellationRequested
+        ? 'Workflow stop requested. Its history is available from Home.'
+        : 'Workflow result view closed. Its history is available from Home.';
+    const finished = host.snapshot();
+    const end = finished.last;
+    if (
+      finished.active !== undefined ||
+      finished.launching ||
+      end?.runId !== runId ||
+      end.leg !== selected.leg
+    )
+      return 'The launched run is no longer available in this view.';
+    const lines = [
+      `Run ${flowText(end.runId)}`,
+      ...(host.notices.snapshot().length > 0 ? ['Run notices are available with the run.'] : []),
+      ...(end.handedOff
+        ? ['Open Home to answer the parked run.']
+        : ['Open Home for the full run detail.']),
+    ];
+    if (end.terminal.disposition !== 'completed') {
+      await waiting.done({
+        message: flowText(end.terminal.headline),
+        lines,
+        ...(end.terminal.disposition === 'failed' ? { tone: 'failed' as const } : {}),
+      });
+      return '';
+    }
+    const rows = resultRows(db, runId);
+    const pages = Math.max(1, Math.ceil(rows.length / RESULT_PAGE_SIZE));
+    let page = 0;
+    while (!signal.aborted) {
+      const selection = await waiting.at(1).select({
+        message: `${flowText(end.terminal.headline)} · ${page + 1}/${pages}`,
+        details: [...rows.slice(page * RESULT_PAGE_SIZE, (page + 1) * RESULT_PAGE_SIZE), ...lines],
+        options: [
+          ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
+          ...(page + 1 < pages ? [{ value: 'next', label: 'Next page' }] : []),
+          { value: 'close', label: FLOW_CLOSE_LABEL },
+        ],
+        initialValue: page + 1 < pages ? 'next' : 'close',
+      });
+      if (selection === 'next') page += 1;
+      else if (selection === 'previous') page -= 1;
+      else break;
+    }
+    return '';
+  } finally {
+    await waiting.end();
+  }
 }
 
 /** A standalone chat uses the SAME launch machine and durable run host.
@@ -97,34 +229,10 @@ export async function launchStandaloneDraft(
       requireSandboxed: saved.generated,
       leaveOnBack: true,
     });
-    if (host.snapshot().active === undefined && host.snapshot().last === undefined) return message;
-    const waiting = framedFlow(opts.flow, {
-      title: '/run',
-      origin: 'chat',
-      stepNames: ['Run', 'Done'],
-      progress: 'manual',
-    });
-    const signal = waiting.begin();
-    try {
-      waiting.at(0).busy('Running workflow…');
-      await waitForLeg(host, signal);
-      if (signal.aborted) return 'Workflow stop requested. Its history is available from Home.';
-      const end = host.snapshot().last;
-      if (end !== undefined)
-        await waiting.done({
-          message: flowText(end.terminal.headline),
-          lines: [
-            `Run ${flowText(end.runId)}`,
-            ...(host.notices.snapshot().length > 0 ? ['Run notices will appear in chat.'] : []),
-            ...(end.handedOff
-              ? ['Open Home to answer the parked run.']
-              : ['Open Home for the full run detail.']),
-          ],
-        });
-      return '';
-    } finally {
-      await waiting.end();
-    }
+    const snapshot = host.snapshot();
+    const runId = snapshot.active?.runId ?? snapshot.last?.runId;
+    if (runId === undefined) return message;
+    return waitAndShowHostedResult(host, runId, opts.db, opts.flow);
   };
   let cleanupError: CliError | undefined;
   let result: string;
