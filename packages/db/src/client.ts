@@ -106,11 +106,29 @@ export function openReadOnlyClient(path: string): DbClient {
   }
   let opened: Database.Database | undefined;
   try {
-    opened = new Database(path, { readonly: true, fileMustExist: true, timeout: 250 });
-    return { db: drizzle(opened, { schema }), sqlite: opened, path };
-  } catch {
-    if (opened?.open === true) opened.close();
-    throw new DbOpenError('open_failed', 'The local catalog could not be read.', path);
+    opened = withOwnedSqlite(
+      () => new Database(path, { readonly: true, fileMustExist: true, timeout: 250 }),
+    );
+    const db = drizzle(opened, { schema });
+    rememberOwnedClient(db, opened);
+    return { db, sqlite: opened, path };
+  } catch (cause) {
+    let cleanupFailure: { readonly cause: unknown } | undefined;
+    try {
+      if (opened?.open === true) opened.close();
+    } catch (error) {
+      cleanupFailure = { cause: error };
+    }
+    const failure = new DbOpenError('open_failed', 'The local catalog could not be read.', path, {
+      cause:
+        cleanupFailure === undefined
+          ? cause
+          : new AggregateError([cause, cleanupFailure.cause], 'SQLite catalog cleanup failed.', {
+              cause,
+            }),
+    });
+    if (cleanupFailure === undefined) transferStorageFailure(failure, cause);
+    throw failure;
   }
 }
 

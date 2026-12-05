@@ -15,6 +15,7 @@ import {
   runMigrations,
   type DbClient,
 } from './client.js';
+import { isOwnedStorageFailure } from './storage-failure-facts.js';
 import {
   mediaObjects,
   mediaReferences,
@@ -91,7 +92,13 @@ describe('@relavium/db migrations + client', () => {
       reader.sqlite.close();
     }
     const missing = join(tmpDir, 'absent.db');
-    expect(() => openReadOnlyClient(missing)).toThrow(DbOpenError);
+    try {
+      openReadOnlyClient(missing);
+      throw new Error('Expected a missing database refusal');
+    } catch (error) {
+      expect(error).toBeInstanceOf(DbOpenError);
+      expect(isOwnedStorageFailure(error)).toBe(true);
+    }
   });
 
   it('creates every Phase-1 table', () => {
