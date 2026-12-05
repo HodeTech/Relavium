@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { RelaviumError } from '@relavium/shared';
+import { RelaviumError, type CatalogAdmissionVersion } from '@relavium/shared';
 
 /** Persisted-only host metadata (ADR-0195), never an authored declaration or a grant. */
 export interface RunAuthorityPathIdentity {
@@ -32,7 +32,7 @@ export interface RunPrivateAuthorityBinding {
 }
 
 export interface RunCatalogAdmission {
-  readonly version: 1;
+  readonly version: CatalogAdmissionVersion;
   /** Exact frozen effective graph already admitted by the host. */
   readonly definitionJson: string;
   readonly privateAuthority?: RunPrivateAuthorityBinding;

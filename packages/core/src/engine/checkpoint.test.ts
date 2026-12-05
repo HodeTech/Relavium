@@ -1071,3 +1071,147 @@ describe('authority-witnessed optional-amount companions', () => {
     });
   }
 });
+
+describe('marked text dispatch suspension replay (ADR-0196)', () => {
+  const marker: RunEvent = { ...base(1), type: 'run:admission_contract', version: 2 };
+  const block: RunEvent = {
+    ...base(3),
+    type: 'run:dispatch_blocked',
+    reason: 'route_changed',
+    nodes: [{ nodeId: 'summary', nextAttemptNumber: 2, deadlineAt: TS }],
+  };
+  const release = (disposition: 'continue' | 'abandon'): RunEvent => ({
+    ...base(4),
+    type: 'run:dispatch_released',
+    blockedSequenceNumber: 3,
+    disposition,
+  });
+  const cancelled: RunEvent = { ...base(5), type: 'run:cancelled' };
+  const partial = [started, marker, completed(2, 'input', { notes: 'book notes' }), block];
+
+  it('reconstructs the exact hold, pausing without a fake node gate or media job', () => {
+    const cp = reconstructCheckpointState(partial);
+    expect(cp).toMatchObject({
+      catalogAdmissionVersion: 2,
+      runStatus: 'paused',
+      pendingDispatchHold: block,
+      completedNodeIds: ['input'],
+      pendingGates: [],
+      pendingMediaJobs: [],
+    });
+    expect(cp?.nodeStates.get('input')?.output).toEqual({ notes: 'book notes' });
+    expect(cp?.nodeStates.has('summary')).toBe(false);
+  });
+
+  it('clears the exact hold on continue, retaining settled outputs', () => {
+    const cp = reconstructCheckpointState([...partial, release('continue')]);
+    expect(cp?.pendingDispatchHold).toBeUndefined();
+    expect(cp?.runStatus).toBe('running');
+    expect(cp?.completedNodeIds).toEqual(['input']);
+    expect(cp?.releasedDispatchBasis).toEqual([
+      {
+        nodeId: 'summary',
+        nextAttemptNumber: 2,
+        deadlineAt: TS,
+        blockedSequenceNumber: 3,
+        releasedSequenceNumber: 4,
+      },
+    ]);
+    const next: RunEvent = {
+      ...base(5),
+      type: 'node:started',
+      nodeId: 'summary',
+      nodeType: 'agent',
+      attemptNumber: 2,
+    };
+    expect(
+      reconstructCheckpointState([...partial, release('continue'), next])?.releasedDispatchBasis,
+    ).toBeUndefined();
+  });
+
+  it('refuses orphaned abandon release and accepts its completed terminal cancellation', () => {
+    expect(() => reconstructCheckpointState([...partial, release('abandon')])).toThrow(
+      /dispatch suspension history/,
+    );
+    expect(reconstructCheckpointState([...partial, release('abandon'), cancelled])).toMatchObject({
+      runStatus: 'cancelled',
+      completedNodeIds: ['input'],
+    });
+  });
+
+  it('preserves the genuine sibling gate and its original deadline', () => {
+    const gate: RunEvent = {
+      ...base(2),
+      type: 'human_gate:paused',
+      nodeId: 'review',
+      gateId: 'review-gate',
+      gateType: 'review',
+      message: 'Review',
+      timeoutMs: 500,
+      timeoutAction: 'reject',
+      expiresAt: '2026-01-01T00:00:00.500Z',
+    };
+    const cp = reconstructCheckpointState([started, marker, gate, block, release('continue')]);
+    expect(cp?.pendingDispatchHold).toBeUndefined();
+    expect(cp?.runStatus).toBe('paused');
+    expect(cp?.pendingGates).toMatchObject([
+      { nodeId: 'review', gateId: 'review-gate', expiresAt: '2026-01-01T00:00:00.500Z' },
+    ]);
+  });
+});
+
+it('preserves logical first-start and durable dispatch accounting through a blocked retry', () => {
+  const marker: RunEvent = { ...base(1), type: 'run:admission_contract', version: 2 };
+  const first: RunEvent = {
+    ...base(2),
+    type: 'node:started',
+    nodeId: 'summary',
+    nodeType: 'agent',
+    attemptNumber: 1,
+  };
+  const retry = RunEventSchema.parse({
+    ...base(3),
+    type: 'node:retrying',
+    nodeId: 'summary',
+    attemptNumber: 1,
+    error: { code: 'provider_unavailable', message: 'Offline', retryable: true },
+    delayMs: 100,
+  });
+  const deadlineAt = '2026-01-01T00:00:02.000Z';
+  const held: RunEvent = {
+    ...base(4),
+    type: 'run:dispatch_blocked',
+    reason: 'catalog_unavailable',
+    nodes: [{ nodeId: 'summary', nextAttemptNumber: 2, deadlineAt }],
+  };
+  const release: RunEvent = {
+    ...base(5),
+    type: 'run:dispatch_released',
+    blockedSequenceNumber: 4,
+    disposition: 'continue',
+  };
+  const prefix = [started, marker, first, retry, held, release];
+  const before = reconstructCheckpointState(prefix);
+  expect(before?.nodeDispatches).toBe(1);
+  expect(before?.releasedDispatchBasis).toMatchObject([
+    { nodeId: 'summary', nextAttemptNumber: 2, deadlineAt },
+  ]);
+  expect(before?.nodeLifeClocks.get('summary')).toEqual({
+    kind: 'valid',
+    startedAtMs: Date.parse(TS),
+  });
+  const next: RunEvent = {
+    ...base(6),
+    type: 'node:started',
+    nodeId: 'summary',
+    nodeType: 'agent',
+    attemptNumber: 2,
+  };
+  const after = reconstructCheckpointState([...prefix, next]);
+  expect(after?.nodeDispatches).toBe(2);
+  expect(after?.releasedDispatchBasis).toBeUndefined();
+  expect(after?.nodeLifeClocks.get('summary')).toEqual({
+    kind: 'valid',
+    startedAtMs: Date.parse(TS),
+  });
+});

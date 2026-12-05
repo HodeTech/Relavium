@@ -13,6 +13,28 @@ export const SCHEMA_VERSION = '1.0';
 export type SchemaVersion = typeof SCHEMA_VERSION;
 
 /**
+ * Host-only admission contract identities (ADR-0195, ADR-0196).
+ * Version 1 denotes the unqualified staging contract; version 2 is reserved
+ * for text/data. Another profile must receive its own explicitly assigned
+ * version. Neither value alone proves execution qualification.
+ */
+export const CATALOG_ADMISSION_VERSIONS = {
+  staging: 1,
+  textData: 2,
+} as const;
+export type CatalogAdmissionVersion =
+  (typeof CATALOG_ADMISSION_VERSIONS)[keyof typeof CATALOG_ADMISSION_VERSIONS];
+
+/** The current marker writers accept only explicitly assigned versions. Readers retain integers. */
+export function isWritableCatalogAdmissionVersion(
+  value: unknown,
+): value is CatalogAdmissionVersion {
+  return (
+    value === CATALOG_ADMISSION_VERSIONS.staging || value === CATALOG_ADMISSION_VERSIONS.textData
+  );
+}
+
+/**
  * The canonical, **colon-namespaced** run-event type names (sse-event-schema.md).
  * Never the legacy dotted names (`node.started`), never `node:error`/`run:error`,
  * and the per-event ordinal is always `sequenceNumber`, never `seqNo`. Order mirrors the
@@ -27,6 +49,8 @@ export const RUN_EVENT_TYPES = [
   'run:started',
   // Durable host admission contract; older strict replay readers refuse the new discriminator (ADR-0195).
   'run:admission_contract',
+  'run:dispatch_blocked',
+  'run:dispatch_released',
   'node:started',
   'agent:token',
   // A streaming reasoning ("thinking") delta from an agent turn (EA6, 2.5.H). A dual-envelope event like

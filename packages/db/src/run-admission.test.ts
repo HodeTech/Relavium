@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { RunEvent } from '@relavium/shared';
+import type { CatalogAdmissionVersion, RunEvent } from '@relavium/shared';
 import { createClient, runMigrations, type DbClient } from './client.js';
 import { RunAdmissionContractError, type RunPrivateAuthorityBinding } from './run-admission.js';
 import {
@@ -56,15 +56,18 @@ describe('durable run admission contract', () => {
   });
   afterEach(() => client.sqlite.close());
 
-  function arm(privateAuthority?: RunPrivateAuthorityBinding): void {
+  function arm(
+    privateAuthority?: RunPrivateAuthorityBinding,
+    version: CatalogAdmissionVersion = 1,
+  ): void {
     store.armCatalogAdmission({
-      version: 1,
+      version,
       definitionJson: WORKFLOW.definitionJson,
       ...(privateAuthority === undefined ? {} : { privateAuthority }),
     });
   }
 
-  function binding(): RunPrivateAuthorityBinding {
+  function binding(version: CatalogAdmissionVersion = 1): RunPrivateAuthorityBinding {
     return {
       version: 1,
       source: {
@@ -79,8 +82,8 @@ describe('durable run admission contract', () => {
       workspace: { path: projectRoot, dev: '2', ino: '3' },
       project: { path: projectRoot, dev: '2', ino: '3' },
       fsScope: 'sandboxed',
-      tools: ['read_file'],
-      roots: [{ path: projectRoot, dev: '2', ino: '3' }],
+      tools: version === 2 ? [] : ['read_file'],
+      roots: version === 2 ? [] : [{ path: projectRoot, dev: '2', ino: '3' }],
       routes: [
         {
           provider: 'anthropic',
@@ -114,61 +117,108 @@ describe('durable run admission contract', () => {
     expect(store.loadRunEvents(runId)).toEqual([started]);
   });
 
-  it('arms only the exact graph once, publishes marker with the starter, and requires the contiguous owned barrier', async () => {
-    expect(() => store.armCatalogAdmission({ version: 1, definitionJson: '{}' })).toThrow(
-      RunAdmissionContractError,
-    );
-    arm();
-    expect(() => arm()).toThrow(RunAdmissionContractError);
-    await store.persistEvent(started, { expectedLastSequenceNumber: -1 });
-    expect(loadRunSnapshot(client.db, runId)).toEqual({
-      workflowDefinitionSnapshot: WORKFLOW.definitionJson,
-      inputJson: JSON.stringify(started.inputs),
-      projectRoot,
-      catalogAdmissionVersion: 1,
-      privateAuthorityBindingJson: null,
-    });
-    expect(store.loadRun(runId)).not.toHaveProperty('catalogAdmissionVersion');
-    expect(store.loadRun(runId)).not.toHaveProperty('privateAuthorityBindingJson');
-    await expect(store.persistEvent({ ...started, runId: 'another' })).rejects.toThrow(
-      RunAdmissionContractError,
-    );
-    const ctx = ownedFirstEvent();
-    await expect(store.persistEvent(progress, ctx)).rejects.toThrow(RunAdmissionContractError);
-    await expect(store.persistEvent(barrier)).rejects.toThrow(RunAdmissionContractError);
-    await expect(store.persistEvent({ ...barrier, version: 2 }, ctx)).rejects.toThrow(
-      RunAdmissionContractError,
-    );
-    await expect(store.persistEvent({ ...barrier, sequenceNumber: 2 }, ctx)).rejects.toThrow(
-      RunAdmissionContractError,
-    );
-    const row = client.db.select().from(runs).where(eq(runs.id, runId)).get();
-    await store.persistEvent(barrier, ctx);
-    expect(client.db.select().from(runs).where(eq(runs.id, runId)).get()).toEqual(row);
-    expect(store.loadRunEventLogForReplay(runId)).toEqual([started, barrier]);
-    await expect(
-      store.persistEvent(
-        { ...barrier, sequenceNumber: 3 },
-        { ...ctx, expectedLastSequenceNumber: 1 },
-      ),
-    ).rejects.toThrow(RunAdmissionContractError);
-    await store.persistEvent(progress, { ...ctx, expectedLastSequenceNumber: 1 });
-    expect(client.db.select().from(stepExecutions).all()).toHaveLength(1);
+  it.each([1, 2] as const)(
+    'arms only the exact graph once, publishes version %s with the starter, and requires the matching contiguous owned barrier',
+    async (version) => {
+      const matchingBarrier = { ...barrier, version };
+      const privateAuthority = version === 2 ? binding(version) : undefined;
+      expect(() => store.armCatalogAdmission({ version, definitionJson: '{}' })).toThrow(
+        RunAdmissionContractError,
+      );
+      arm(privateAuthority, version);
+      expect(() => arm(privateAuthority, version)).toThrow(RunAdmissionContractError);
+      await store.persistEvent(started, { expectedLastSequenceNumber: -1 });
+      expect(loadRunSnapshot(client.db, runId)).toEqual({
+        workflowDefinitionSnapshot: WORKFLOW.definitionJson,
+        inputJson: JSON.stringify(started.inputs),
+        projectRoot,
+        catalogAdmissionVersion: version,
+        privateAuthorityBindingJson:
+          privateAuthority === undefined ? null : JSON.stringify(privateAuthority),
+      });
+      expect(store.loadRun(runId)).not.toHaveProperty('catalogAdmissionVersion');
+      expect(store.loadRun(runId)).not.toHaveProperty('privateAuthorityBindingJson');
+      await expect(store.persistEvent({ ...started, runId: 'another' })).rejects.toThrow(
+        RunAdmissionContractError,
+      );
+      const ctx = ownedFirstEvent();
+      await expect(store.persistEvent(progress, ctx)).rejects.toThrow(RunAdmissionContractError);
+      await expect(store.persistEvent(matchingBarrier)).rejects.toThrow(RunAdmissionContractError);
+      await expect(
+        store.persistEvent({ ...barrier, version: version === 1 ? 2 : 1 }, ctx),
+      ).rejects.toThrow(RunAdmissionContractError);
+      await expect(
+        store.persistEvent({ ...matchingBarrier, sequenceNumber: 2 }, ctx),
+      ).rejects.toThrow(RunAdmissionContractError);
+      const row = client.db.select().from(runs).where(eq(runs.id, runId)).get();
+      await store.persistEvent(matchingBarrier, ctx);
+      expect(client.db.select().from(runs).where(eq(runs.id, runId)).get()).toEqual(row);
+      expect(store.loadRunEventLogForReplay(runId)).toEqual([started, matchingBarrier]);
+      await expect(
+        store.persistEvent(
+          { ...matchingBarrier, sequenceNumber: 3 },
+          { ...ctx, expectedLastSequenceNumber: 1 },
+        ),
+      ).rejects.toThrow(RunAdmissionContractError);
+      await store.persistEvent(progress, { ...ctx, expectedLastSequenceNumber: 1 });
+      expect(client.db.select().from(stepExecutions).all()).toHaveLength(1);
+    },
+  );
+
+  it('refuses an unassigned arm version before creating a run', () => {
+    expect(() =>
+      store.armCatalogAdmission({
+        // @ts-expect-error - exercise the runtime guard for an untyped host caller.
+        version: 3,
+        definitionJson: WORKFLOW.definitionJson,
+      }),
+    ).toThrow(RunAdmissionContractError);
+    expect(client.db.select().from(runs).all()).toEqual([]);
   });
 
-  it('persists a checked private ceiling only in run metadata and owns the original bytes at arm time', async () => {
-    const reviewed = binding();
-    const roots = [...reviewed.roots];
-    const mutable = { ...reviewed, roots };
-    arm(mutable);
-    roots.push({ path: '/other', dev: '3', ino: '4' });
-    await store.persistEvent(started);
-    await store.persistEvent(barrier, ownedFirstEvent());
-    const serialized = loadRunSnapshot(client.db, runId)?.privateAuthorityBindingJson;
-    expect(JSON.parse(serialized ?? '{}')).toEqual(reviewed);
-    expect(store.loadRunEvents(runId)).toEqual([started, barrier]);
-    expect(JSON.stringify(store.loadRun(runId))).not.toContain('/private/store');
+  it('requires an explicit no-tool official-route private binding to arm text/data version 2', () => {
+    expect(() => arm(undefined, 2)).toThrow(RunAdmissionContractError);
+    expect(() => arm(binding(), 2)).toThrow(RunAdmissionContractError);
+    const reviewed = binding(2);
+    const route = reviewed.routes[0];
+    if (route === undefined) throw new Error('Missing fixture route');
+    expect(() => arm({ ...reviewed, routes: [{ ...route, endpointKind: 'custom' }] }, 2)).toThrow(
+      RunAdmissionContractError,
+    );
+    expect(client.db.select().from(runs).all()).toEqual([]);
   });
+
+  it('refuses further append if the persisted row and committed barrier versions disagree', async () => {
+    arm();
+    await store.persistEvent(started);
+    const ctx = ownedFirstEvent();
+    const matchingBarrier = barrier;
+    await store.persistEvent(matchingBarrier, ctx);
+    client.db.update(runs).set({ catalogAdmissionVersion: 2 }).where(eq(runs.id, runId)).run();
+    await expect(
+      store.persistEvent(progress, { ...ctx, expectedLastSequenceNumber: 1 }),
+    ).rejects.toThrow(RunAdmissionContractError);
+    expect(store.loadRunEventLogForReplay(runId)).toEqual([started, matchingBarrier]);
+    expect(client.db.select().from(stepExecutions).all()).toEqual([]);
+  });
+
+  it.each([1, 2] as const)(
+    'persists a checked private ceiling for version %s only in run metadata and owns the original bytes at arm time',
+    async (version) => {
+      const matchingBarrier = { ...barrier, version };
+      const reviewed = binding(version);
+      const roots = [...reviewed.roots];
+      const mutable = { ...reviewed, roots };
+      arm(mutable, version);
+      roots.push({ path: '/other', dev: '3', ino: '4' });
+      await store.persistEvent(started);
+      await store.persistEvent(matchingBarrier, ownedFirstEvent());
+      const serialized = loadRunSnapshot(client.db, runId)?.privateAuthorityBindingJson;
+      expect(JSON.parse(serialized ?? '{}')).toEqual(reviewed);
+      expect(store.loadRunEvents(runId)).toEqual([started, matchingBarrier]);
+      expect(JSON.stringify(store.loadRun(runId))).not.toContain('/private/store');
+    },
+  );
 
   it('rejects malformed binding data, non-hash route identities, and mismatched definition/workspace identity', () => {
     const original = binding();
@@ -235,5 +285,100 @@ describe('durable run admission contract', () => {
       { fence: ctx.fence },
     );
     expect(store.loadRun(runId)?.status).toBe('failed');
+  });
+  it('protects a v2 suspension until an exact fenced release and preserves its history', async () => {
+    arm(binding(2), 2);
+    await store.persistEvent(started);
+    const ctx = ownedFirstEvent();
+    await store.persistEvent({ ...barrier, version: 2 }, ctx);
+    const blocked: RunEvent = {
+      ...envelope,
+      type: 'run:dispatch_blocked',
+      sequenceNumber: 2,
+      reason: 'catalog_unavailable',
+      nodes: [{ nodeId: 'step', nextAttemptNumber: 1 }],
+    };
+    await expect(store.persistEvent(blocked)).rejects.toThrow(RunAdmissionContractError);
+    await store.persistEvent(blocked, { ...ctx, expectedLastSequenceNumber: 1 });
+    expect(store.loadRun(runId)?.status).toBe('paused');
+    const before = store.loadRunEvents(runId);
+    await expect(
+      store.persistEvent(
+        { ...progress, sequenceNumber: 3 },
+        { ...ctx, expectedLastSequenceNumber: 2 },
+      ),
+    ).rejects.toThrow('dispatch admission is held');
+    expect(() =>
+      client.db.update(runs).set({ status: 'failed' }).where(eq(runs.id, runId)).run(),
+    ).toThrow('active admission requires a compatible writer');
+    expect(store.loadRun(runId)?.status).toBe('paused');
+    expect(store.loadRunEvents(runId)).toEqual(before);
+    const release: RunEvent = {
+      ...envelope,
+      type: 'run:dispatch_released',
+      sequenceNumber: 3,
+      blockedSequenceNumber: 2,
+      disposition: 'continue',
+    };
+    await expect(
+      store.persistEvent(
+        { ...release, blockedSequenceNumber: 1 },
+        { ...ctx, expectedLastSequenceNumber: 2 },
+      ),
+    ).rejects.toThrow(RunAdmissionContractError);
+    await expect(store.persistEvent(release)).rejects.toThrow(RunAdmissionContractError);
+    await store.persistEvent(release, { ...ctx, expectedLastSequenceNumber: 2 });
+    expect(store.loadRun(runId)?.status).toBe('running');
+    expect(store.loadRunEvents(runId)).toEqual([...before, release]);
+    expect(() =>
+      client.db.update(runs).set({ status: 'failed' }).where(eq(runs.id, runId)).run(),
+    ).toThrow('active admission requires a compatible writer');
+    expect(client.sqlite.prepare('SELECT count(*) AS n FROM run_admission_writes').get()).toEqual({
+      n: 0,
+    });
+  });
+
+  it('abandons a protected run only by atomic current-writer cancellation', async () => {
+    arm(binding(2), 2);
+    await store.persistEvent(started);
+    const ctx = ownedFirstEvent();
+    await store.persistEvent({ ...barrier, version: 2 }, ctx);
+    await store.persistEvent(
+      {
+        ...envelope,
+        type: 'run:dispatch_blocked',
+        sequenceNumber: 2,
+        reason: 'route_changed',
+        nodes: [{ nodeId: 'step', nextAttemptNumber: 1 }],
+      },
+      { ...ctx, expectedLastSequenceNumber: 1 },
+    );
+    const release = {
+      ...envelope,
+      type: 'run:dispatch_released' as const,
+      sequenceNumber: 3,
+      blockedSequenceNumber: 2,
+      disposition: 'abandon' as const,
+    };
+    const owned = { ...ctx, expectedLastSequenceNumber: 2 };
+    const before = store.loadRunEvents(runId);
+    await expect(store.persistEvent(release, owned)).rejects.toThrow(RunAdmissionContractError);
+    // A failing terminal append rolls the release and row transition back together.
+    client.sqlite.exec(
+      "CREATE TRIGGER fixture_terminal_fault BEFORE INSERT ON run_events WHEN NEW.event_type = 'run:cancelled' BEGIN SELECT RAISE(ABORT, 'fixture terminal write fault'); END",
+    );
+    await expect(store.abandonDispatchHold(release, owned)).rejects.toThrow(
+      'fixture terminal write fault',
+    );
+    expect(store.loadRunEvents(runId)).toEqual(before);
+    expect(store.loadRun(runId)?.status).toBe('paused');
+    client.sqlite.exec('DROP TRIGGER fixture_terminal_fault');
+    await store.abandonDispatchHold(release, owned);
+    expect(store.loadRun(runId)?.status).toBe('cancelled');
+    expect(store.loadRunEvents(runId).map((event) => event.type)).toEqual([
+      ...before.map((event) => event.type),
+      'run:dispatch_released',
+      'run:cancelled',
+    ]);
   });
 });

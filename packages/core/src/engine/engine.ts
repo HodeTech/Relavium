@@ -38,6 +38,9 @@ import {
   BudgetAuthorizationStateSchema,
   type BudgetAllowanceState,
   type AbortSignalLike,
+  CATALOG_ADMISSION_VERSIONS,
+  type CatalogAdmissionVersion,
+  isWritableCatalogAdmissionVersion,
   MEDIA_JOB_POLL_DEFAULTS,
   RETRYABLE_ERROR_CODES,
   RunEventSchema,
@@ -62,6 +65,7 @@ import {
   type Retry,
   type RunDurability,
   type RunEvent,
+  type RunDispatchBlockedEvent,
   type RunFence,
   type RunStatus,
   type TokensUsed,
@@ -91,7 +95,7 @@ import {
   measureNodeOutput,
   measureWorkflowState,
 } from './size-bounds.js';
-import type { PlanVertex, RunPlan } from '../run-plan.js';
+import type { AgentPlanConfig, PlanVertex, RunPlan } from '../run-plan.js';
 import type { WorkflowDefinition } from '../parser.js';
 import { resolveAndValidateWorkflowInputs } from './input-admission.js';
 import { verifyFrozenWorkflowContent, verifyResumeIdentity } from './resume-identity.js';
@@ -262,13 +266,13 @@ export interface StartInput {
   /** The execution mode stamped on `run:started` (default `local`). */
   readonly executionMode?: ExecutionMode;
   /** Host-only attestation of exact effective-graph admission (ADR-0195); never derived from YAML. */
-  readonly catalogAdmissionVersion?: 1;
+  readonly catalogAdmissionVersion?: CatalogAdmissionVersion;
   /** Forwarded to {@link buildRunPlan} (e.g. the resolved-agent registry). */
   readonly planOptions?: BuildRunPlanOptions;
 }
 
-function currentCatalogAdmissionVersion(version: unknown): 1 | undefined {
-  if (version === undefined || version === 1) return version;
+function currentCatalogAdmissionVersion(version: unknown): CatalogAdmissionVersion | undefined {
+  if (version === undefined || isWritableCatalogAdmissionVersion(version)) return version;
   throw new EngineStateError(
     'admission_record_unreadable',
     'this engine cannot emit the supplied admission contract version',
@@ -375,6 +379,21 @@ function restoredNodeClockBases(
 
 /** Construction dependencies for the engine — the injected host and node-executor seams. */
 export interface WorkflowEngineDeps {
+  /**
+   * Local-only ADR-0196 pre-dispatch admission observation for a resolved agent.
+   * Must be synchronous, contain no provider/tool effects, and grant no new
+   * authority. Only a literal true admits the current attempt; fixed reasons
+   * describe refusals without including caller-controlled content.
+   */
+  readonly checkDispatchAdmission?: (
+    nodeId: string,
+    config: AgentPlanConfig,
+    /** Actual candidate identity when checking the attempt boundary. */
+    candidate?: Pick<
+      import('./agent-turn.js').PreEgressInfo,
+      'provider' | 'model' | 'endpoint' | 'route'
+    >,
+  ) => true | 'catalog_unavailable' | 'route_changed' | 'authority_changed';
   /**
    * Builds a per-node effect journal from a run correlation (ADR-0080) — a FACTORY rather than a port,
    * because the correlation differs per node and per retry attempt and only the run loop knows both.
@@ -593,7 +612,8 @@ class RunExecution {
   readonly #secretInputNames: ReadonlySet<string>;
   readonly #provenance: WorkflowProvenance;
   readonly #executionMode: ExecutionMode;
-  readonly #catalogAdmissionVersion: 1 | undefined;
+  readonly #catalogAdmissionVersion: CatalogAdmissionVersion | undefined;
+  readonly #checkDispatchAdmission: WorkflowEngineDeps['checkDispatchAdmission'];
   readonly #eventConsumption: EventConsumption;
   readonly #host: ExecutionHost;
   readonly #executor: NodeExecutor;
@@ -701,6 +721,15 @@ class RunExecution {
   // A paused vertex frees a dispatch slot before its authority/companions finish writing.
   // Aggregate pause must keep the writer's lease until every such publication is acknowledged.
   #publishingPauses = 0;
+  #dispatchAdmissionBlocked:
+    | {
+        readonly reason: RunDispatchBlockedEvent['reason'];
+        readonly nodes: Map<string, RunDispatchBlockedEvent['nodes'][number]>;
+      }
+    | undefined;
+  #dispatchHoldWork: Promise<void> | undefined;
+  #publishingDispatchHold = false;
+  #dispatchHoldPublished = false;
   /**
    * Serializes the run's durable APPEND, its write and its DELIVERY, in that order (ADR-0078 §1).
    *
@@ -828,7 +857,8 @@ class RunExecution {
     workflow: WorkflowDefinition;
     inputs: Readonly<Record<string, unknown>>;
     executionMode: ExecutionMode;
-    catalogAdmissionVersion?: 1;
+    catalogAdmissionVersion?: CatalogAdmissionVersion;
+    checkDispatchAdmission?: NonNullable<WorkflowEngineDeps['checkDispatchAdmission']>;
     eventConsumption: EventConsumption;
     host: ExecutionHost;
     executor: NodeExecutor;
@@ -870,6 +900,7 @@ class RunExecution {
     this.#inputs = params.inputs;
     this.#executionMode = params.executionMode;
     this.#catalogAdmissionVersion = params.catalogAdmissionVersion;
+    this.#checkDispatchAdmission = params.checkDispatchAdmission;
     this.#eventConsumption = params.eventConsumption;
     this.#host = params.host;
     this.#executor = params.executor;
@@ -1935,6 +1966,12 @@ class RunExecution {
   }
 
   requestCancel(): void {
+    if (this.#publishingDispatchHold || this.#dispatchHoldPublished)
+      throw new EngineStateError(
+        'invalid_decision',
+        'the dispatch hold requires an explicit durable release before cancellation',
+        { runId: this.runId },
+      );
     if (this.#settled || this.#retiringHost) {
       throw new EngineStateError('run_already_terminal', 'the run has already terminated', {
         runId: this.runId,
@@ -1994,6 +2031,12 @@ class RunExecution {
     /** Set by `beginResume`, which already ran the effect gate — see the note at the claim below. */
     alreadyGated = false,
   ): Promise<void> {
+    if (this.#dispatchAdmissionBlocked !== undefined)
+      throw new EngineStateError(
+        'invalid_decision',
+        'the dispatch admission is blocked; inspect the durable hold before continuing',
+        { runId: this.runId, gateId },
+      );
     if (this.#resolvedGates.has(gateId)) {
       // Idempotent: this gate's decision was already applied (a re-delivery / reconnect) — never advance
       // the run twice (execution-model.md §gate). Checked BEFORE #settled so a re-delivery after the run
@@ -2014,6 +2057,15 @@ class RunExecution {
     // `EngineStateError('run_not_paused')` instead. A review reproduced it with two concurrent `resume()`
     // calls and no journal wired at all: the mere fact that the gate check is `async` was enough.
     const gate = this.#assertGatePending(gateId);
+    if (
+      this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+      !(gate.isBudgetGate && decision.decision === 'rejected')
+    )
+      throw new EngineStateError(
+        'invalid_decision',
+        'the text/data admission contract does not yet support committing new gate work',
+        { runId: this.runId, gateId },
+      );
     if (gate.isBudgetGate) {
       await this.#resumeBudgetGate(gateId, gate, decision, alreadyGated);
       return;
@@ -2371,7 +2423,13 @@ class RunExecution {
   // invariant and skip-propagation robust against the interleaving of concurrent branch settlements.
 
   #schedule(): void {
-    if (this.#settled || this.#retiringHost) return;
+    if (
+      this.#settled ||
+      this.#retiringHost ||
+      this.#publishingDispatchHold ||
+      this.#dispatchHoldPublished
+    )
+      return;
     if (this.#scheduling) {
       this.#rerun = true; // a settlement landed while a step was in flight — re-evaluate after it
       return;
@@ -2436,6 +2494,13 @@ class RunExecution {
       return;
     }
 
+    // A pre-start refusal stops new scheduler claims. This initial suspension
+    // path is only for a clean pending attempt, never for an entered attempt.
+    if (this.#dispatchAdmissionBlocked !== undefined) {
+      if (running === 0 && this.#publishingPauses === 0) this.#beginDispatchHold();
+      return;
+    }
+
     // **ADR-0086 §4's run-level dispatch cap, checked BEFORE anything is CLAIMED.** Placement is the whole
     // correctness of it: `#claimReady` marks a vertex `running` synchronously, so refusing after the claim
     // left those vertices running with no dispatch behind them — `#handleIdle` then saw work in flight
@@ -2471,6 +2536,10 @@ class RunExecution {
     const headroom = Math.max(0, ADMISSION_CEILINGS.nodeDispatchesPerRun - this.#nodeDispatches);
     const ready = this.#claimReady(running, headroom);
     if (ready.length === 0) {
+      if (this.#dispatchAdmissionBlocked !== undefined) {
+        this.#schedule();
+        return;
+      }
       await this.#handleIdle(running);
       return;
     }
@@ -2479,6 +2548,7 @@ class RunExecution {
     const unstarted = new Set(ready.map((vertex) => vertex.id));
     try {
       for (const vertex of ready) {
+        if (this.#dispatchAdmissionBlocked !== undefined) return;
         try {
           if (!(await this.#waitForConsumer())) return;
         } catch {
@@ -2495,6 +2565,7 @@ class RunExecution {
           return;
         }
         if (this.#noNewDispatch || this.#settled || this.#abort.signal.aborted) return;
+        if (!this.#admitPendingDispatch(vertex)) return;
         unstarted.delete(vertex.id);
         this.#unstartedClaims.delete(vertex.id);
         this.#nodeDispatches += 1;
@@ -2566,6 +2637,7 @@ class RunExecution {
         if (state?.status === 'running') state.status = 'pending';
       }
       if (unstarted.size > 0 && this.#abort.signal.aborted) this.#schedule();
+      if (this.#dispatchAdmissionBlocked !== undefined) this.#schedule();
     }
   }
 
@@ -2647,12 +2719,190 @@ class RunExecution {
       if (!this.#allDepsSettled(vertex) || !this.#hasLiveEdge(vertex)) {
         continue;
       }
+      if (!this.#admitPendingDispatch(vertex)) break;
       state.status = 'running';
       this.#unstartedClaims.add(vertexId);
       claimed.push(vertex);
       running += 1;
     }
     return claimed;
+  }
+
+  /** The v2 guard admits only a local resolved agent on an explicit affirmative host observation. */
+  #dispatchRefusal(
+    vertex: PlanVertex,
+    candidate?: Pick<
+      import('./agent-turn.js').PreEgressInfo,
+      'provider' | 'model' | 'endpoint' | 'route'
+    >,
+  ): 'catalog_unavailable' | 'route_changed' | 'authority_changed' | undefined {
+    if (
+      this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData ||
+      vertex.config.kind !== 'agent'
+    )
+      return undefined;
+    if (this.#executionMode !== 'local' || vertex.config.resolvedAgent === undefined)
+      return 'authority_changed';
+    if (
+      candidate !== undefined &&
+      (candidate.route !== 'text' || candidate.endpoint !== 'official')
+    )
+      return 'route_changed';
+    try {
+      const verdict = this.#checkDispatchAdmission?.(vertex.id, vertex.config, candidate);
+      if (verdict === true) return undefined;
+      if (verdict === 'route_changed' || verdict === 'authority_changed') return verdict;
+    } catch {
+      // Deliberately do not surface the raw reason or allow coercions/thenables.
+    }
+    return 'catalog_unavailable';
+  }
+
+  #admitPendingDispatch(vertex: PlanVertex): boolean {
+    const reason = this.#dispatchRefusal(vertex);
+    if (reason === undefined) return true;
+    this.#recordBlockedDispatch(reason, { nodeId: vertex.id, nextAttemptNumber: 1 });
+    return false;
+  }
+
+  #recordBlockedDispatch(
+    reason: RunDispatchBlockedEvent['reason'],
+    node: RunDispatchBlockedEvent['nodes'][number],
+  ): void {
+    const blocked = (this.#dispatchAdmissionBlocked ??= { reason, nodes: new Map() });
+    blocked.nodes.set(node.nodeId, node);
+  }
+
+  #dispatchAdmissionFailure(): NodeFailure {
+    return {
+      code: 'validation',
+      message:
+        'dispatch admission is unavailable; inspect the approved route and authority before a new run',
+      retryable: false,
+    };
+  }
+
+  /** An already entered attempt cannot be announced as an unentered first-attempt hold. */
+  #failEnteredDispatchAdmission(vertexId: string): NodeFailure {
+    const error = this.#dispatchAdmissionFailure();
+    this.#failure ??= { nodeId: vertexId, error };
+    this.#abort.abort();
+    this.#schedule();
+    return error;
+  }
+
+  /** Wait outside the scheduler actor itself; receipts and all entered work owe quiescence. */
+  #beginDispatchHold(): void {
+    if (this.#dispatchHoldWork !== undefined) return;
+    this.#dispatchHoldWork = this.#publishDispatchHold().then(
+      () => {
+        this.#dispatchHoldWork = undefined;
+        if (!this.#dispatchHoldPublished) this.#schedule();
+      },
+      () => {
+        this.#dispatchHoldWork = undefined;
+        this.#publishingDispatchHold = false;
+        this.#failure ??= { error: this.#dispatchAdmissionFailure() };
+        this.#abort.abort();
+        this.#schedule();
+      },
+    );
+  }
+
+  async #publishDispatchHold(): Promise<void> {
+    const blocked = this.#dispatchAdmissionBlocked;
+    if (blocked === undefined) return;
+    do {
+      await this.#hostWork.join();
+      await this.#joinMoneyDurability();
+      await this.#deliveryTail;
+    } while (!this.#hostWork.isIdle);
+    if (
+      this.#settled ||
+      this.#failure !== undefined ||
+      this.#cancelling ||
+      this.#abort.signal.aborted ||
+      this.#retiringHost
+    )
+      return;
+    // An unentered first dispatch or a completed attempt with a durable retry
+    // record can hold its exact next-attempt basis. An already-entered next
+    // start or media job requires separate transition support. Genuine gate
+    // pauses keep their separate durable identities and absolute deadlines.
+    if (
+      this.#pendingMediaJobs.size > 0 ||
+      [...this.#pendingGates.keys()].some((id) => this.#resolvedGates.has(id)) ||
+      this.#countRunning() !== 0 ||
+      [...blocked.nodes.values()].some((node) => !this.#hasBlockedAttemptBasis(node))
+    ) {
+      this.#failure = { error: this.#dispatchAdmissionFailure() };
+      this.#abort.abort();
+      return;
+    }
+    // Seal fresh timer/cancel/admission paths before the asynchronous barrier.
+    // A durable hold has its own release protocol; no ordinary gate or
+    // terminal append may follow it. The current foundation cannot release one.
+    this.#publishingDispatchHold = true;
+    this.#disarmRunTimeout();
+    for (const id of this.#nodeDeadlineDisarm.keys()) this.#disarmNodeDeadline(id);
+    for (const id of this.#gateTimers.keys()) this.#disarmTimer(id);
+    this.#pauseEpisode = true;
+    const acknowledgement = await this.#emitDurable(
+      {
+        type: 'run:dispatch_blocked',
+        runId: this.runId,
+        reason: blocked.reason,
+        nodes: [...blocked.nodes.values()],
+      },
+      { handOff: true },
+    );
+    this.#publishingDispatchHold = false;
+    if (acknowledgement.kind === 'persisted') {
+      this.#dispatchHoldPublished = true;
+      this.#pauseEpisode = true;
+      this.#beginParkAfterReceipts();
+    } else {
+      this.#pauseEpisode = false;
+      this.#failure ??= { error: this.#dispatchAdmissionFailure() };
+      this.#abort.abort();
+    }
+  }
+
+  #hasBlockedAttemptBasis(node: RunDispatchBlockedEvent['nodes'][number]): boolean {
+    const priorAttempt = this.#lastAttemptByVertex.get(node.nodeId);
+    return (
+      this.#states.get(node.nodeId)?.status === 'pending' &&
+      (node.nextAttemptNumber === 1
+        ? priorAttempt === undefined
+        : priorAttempt === node.nextAttemptNumber - 1)
+    );
+  }
+
+  /** Only reached after the previous attempt and its durable retry/backoff are complete. */
+  #holdRetryDispatch(
+    vertex: PlanVertex,
+    nextAttemptNumber: number,
+    reason: 'catalog_unavailable' | 'route_changed' | 'authority_changed',
+  ): boolean {
+    const state = this.#states.get(vertex.id);
+    if (state?.status !== 'running') return false;
+    const timeoutMs = vertex.config.kind === 'agent' ? vertex.config.node.timeout_ms : undefined;
+    const startMs = this.#nodeDeadlineStartMs.get(vertex.id);
+    // A timeout-bearing retry must retain its original engine clock, not a fresh timer.
+    if (timeoutMs !== undefined && startMs === undefined) return false;
+    const deadlineAt =
+      timeoutMs === undefined || startMs === undefined
+        ? undefined
+        : new Date(this.#startEpochMs + startMs + timeoutMs).toISOString();
+    this.#recordBlockedDispatch(reason, {
+      nodeId: vertex.id,
+      nextAttemptNumber,
+      ...(deadlineAt === undefined ? {} : { deadlineAt }),
+    });
+    this.#activeDispatchByVertex.delete(vertex.id);
+    state.status = 'pending';
+    this.#schedule();
+    return true;
   }
 
   /**
@@ -3077,6 +3327,22 @@ class RunExecution {
         await this.#onOutcome(vertex, outcome, startedAtMs, attempt);
         return;
       }
+      const refusal = this.#dispatchRefusal(vertex);
+      if (
+        this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+        (this.#dispatchAdmissionBlocked !== undefined || refusal !== undefined)
+      ) {
+        const holdReason = this.#dispatchAdmissionBlocked?.reason ?? refusal;
+        if (holdReason !== undefined && this.#holdRetryDispatch(vertex, attempt + 1, holdReason))
+          return;
+        await this.#onOutcome(
+          vertex,
+          { kind: 'failed', error: this.#failEnteredDispatchAdmission(vertex.id) },
+          startedAtMs,
+          attempt,
+        );
+        return;
+      }
       attempt += 1;
       // Capture the entered retry before its append can yield to grace abandonment.
       this.#lastAttemptByVertex.set(vertex.id, attempt);
@@ -3221,7 +3487,8 @@ class RunExecution {
           signal: this.#abort.signal,
           attemptNumber,
           maxTokensEstimate: this.#maxTokensEstimate,
-          ...(preEgress === undefined
+          ...(preEgress === undefined &&
+          this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData
             ? {}
             : {
                 preEgress: (info: import('./agent-turn.js').PreEgressInfo) => {
@@ -3232,7 +3499,31 @@ class RunExecution {
                       'the run stopped waiting on this dispatch; no new admission is allowed',
                       { runId: this.runId },
                     );
-                  return preEgress(info);
+                  if (this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData) {
+                    if (
+                      this.#dispatchAdmissionBlocked !== undefined ||
+                      this.#dispatchRefusal(vertex, {
+                        provider: info.provider,
+                        model: info.model,
+                        endpoint: info.endpoint,
+                        route: info.route,
+                      }) !== undefined
+                    ) {
+                      this.#failEnteredDispatchAdmission(vertex.id);
+                      throw new EngineStateError(
+                        'invalid_decision',
+                        'dispatch admission is unavailable at the provider-request boundary',
+                        { runId: this.runId },
+                      );
+                    }
+                    if (!this.#isLive(vertex.id, dispatchId) || this.#abort.signal.aborted)
+                      throw new EngineStateError(
+                        'run_already_terminal',
+                        'the run stopped waiting on this dispatch',
+                        { runId: this.runId },
+                      );
+                  }
+                  return preEgress?.(info);
                 },
               }),
           money: receipts.money,
@@ -3247,6 +3538,18 @@ class RunExecution {
         // Context factories may synchronously cancel too. Preserve method/receiver and exact raw Promise.
         const stoppedBeforeExecute = this.#stoppedAttemptOutcome(vertex.id, dispatchId);
         if (stoppedBeforeExecute !== undefined) return Promise.resolve(stoppedBeforeExecute);
+        if (
+          this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+          (this.#dispatchAdmissionBlocked !== undefined ||
+            this.#dispatchRefusal(vertex) !== undefined)
+        ) {
+          return Promise.resolve<NodeOutcome>({
+            kind: 'failed',
+            error: this.#failEnteredDispatchAdmission(vertex.id),
+          });
+        }
+        const stoppedAfterAdmission = this.#stoppedAttemptOutcome(vertex.id, dispatchId);
+        if (stoppedAfterAdmission !== undefined) return Promise.resolve(stoppedAfterAdmission);
         return this.#effectHealth.invocation(
           () => Reflect.apply(execute, receiver, [ctx]),
           (outcome) => this.#effectHealth.observeOutcome(outcome),
@@ -4697,7 +5000,7 @@ class RunExecution {
 
   /** A queued callback belongs to this execution, including after its timer was disarmed. */
   #runTimerActor(operation: () => Promise<void>): void {
-    if (this.#retiringHost) return;
+    if (this.#retiringHost || this.#publishingDispatchHold || this.#dispatchHoldPublished) return;
     void this.#hostWork
       .invoke(() => {
         if (this.#retiringHost) return Promise.resolve();
@@ -4790,6 +5093,7 @@ class RunExecution {
 
   /** Due actions keep their existing outcome paths; no fresh poll/provider call repairs departure. */
   #serviceDepartureDeadline(): boolean {
+    if (this.#publishingDispatchHold || this.#dispatchHoldPublished) return false;
     const now = Date.parse(this.#host.clock.now());
     if (this.#settled || this.#retiringHost || this.#abort.signal.aborted) return false;
     const timeout = this.#plan.timeoutMs;
@@ -4905,6 +5209,7 @@ class RunExecution {
   }
 
   #restoreAttachedTimers(): void {
+    if (this.#publishingDispatchHold || this.#dispatchHoldPublished) return;
     if (this.#settled || this.#retiringHost || this.#abort.signal.aborted) return;
     if (this.#runTimeoutDisarm === undefined) this.#armRunTimeout();
     for (const [id, gate] of this.#pendingGates) {
@@ -5590,7 +5895,10 @@ class RunExecution {
       // This writer and its calling actor are still registered. Publish the bounded outcome now;
       // host retirement releases the exact fence only after all actors and receipts actually settle.
       this.#deliverDurableAsk(event, acknowledgement.kind === 'persisted');
-      if (event.type === 'run:paused' && acknowledgement.kind === 'persisted') {
+      if (
+        (event.type === 'run:paused' || event.type === 'run:dispatch_blocked') &&
+        acknowledgement.kind === 'persisted'
+      ) {
         this.#pauseGeneration += 1;
         this.#pausePublication = this.#readPrimary?.().publishedCount ?? 0;
       }
@@ -5602,6 +5910,7 @@ class RunExecution {
 
   /** A failed accounting ask remains observable under ADR-0078, but is not a coverage ACK. */
   #deliverDurableAsk(event: RunEvent, acknowledged: boolean): void {
+    if (event.type === 'run:dispatch_blocked' && !acknowledged) return;
     this.#bus.deliver(
       !acknowledged && event.type.startsWith('cost:')
         ? { ...event, usageCoverage: this.#usageCoverage.snapshot().coverage }
@@ -5916,6 +6225,7 @@ export class WorkflowEngine {
   readonly #resolverCapabilities: ResolverCapabilities;
   readonly #maxTokensEstimate: number;
   readonly #resolvePrice: PricingOverlay | undefined;
+  readonly #checkDispatchAdmission: WorkflowEngineDeps['checkDispatchAdmission'];
   // Stored + forwarded to every RunExecution, exactly like #resolvePrice. They reached this class through
   // WorkflowEngineDeps and then died here — the constructor never read them, so `start()`/`resumeFromCheckpoint()`
   // built a governor without an endpoint resolver (ADR-0071 §7 — the estimate assumed `official` and under-
@@ -5973,6 +6283,7 @@ export class WorkflowEngine {
     this.#resolverCapabilities = deps.resolverCapabilities ?? {};
     this.#maxTokensEstimate = deps.maxTokensEstimate ?? DEFAULT_MAX_TOKENS_ESTIMATE;
     this.#resolvePrice = deps.resolvePrice;
+    this.#checkDispatchAdmission = deps.checkDispatchAdmission;
     this.#resolveEndpoint = deps.resolveEndpoint;
     this.#onUnpriced = deps.onUnpriced;
     this.#onLegacyMediaJobHold = deps.onLegacyMediaJobHold;
@@ -5989,6 +6300,15 @@ export class WorkflowEngine {
    */
   start(input: StartInput): RunHandle {
     const catalogAdmissionVersion = currentCatalogAdmissionVersion(input.catalogAdmissionVersion);
+    if (
+      catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+      (input.executionMode ?? 'local') !== 'local'
+    ) {
+      throw new EngineStateError(
+        'admission_record_unreadable',
+        'the text/data admission contract is local-only',
+      );
+    }
     const plan = buildRunPlan(input.workflow, input.planOptions);
     // **Admission runs BEFORE the run id and before the first event** (ADR-0083 §1). That ordering is the
     // decision, not an implementation detail: a rejected run must leave no `runId`, no `run:started` and no
@@ -6021,6 +6341,9 @@ export class WorkflowEngine {
       inputs: admitted.inputs,
       executionMode: input.executionMode ?? 'local',
       ...(catalogAdmissionVersion === undefined ? {} : { catalogAdmissionVersion }),
+      ...(this.#checkDispatchAdmission === undefined
+        ? {}
+        : { checkDispatchAdmission: this.#checkDispatchAdmission }),
       eventConsumption: input.eventConsumption ?? 'iterated',
       host: this.#host,
       executor: this.#executor,
@@ -6211,6 +6534,17 @@ export class WorkflowEngine {
       // `run_leases` row per re-delivery that nothing ever deletes.
       await this.#releaseReconcileClaim(input.runId, fence);
       return createClosedRunHandle(input.runId, eventConsumption);
+    }
+    // The initial v2 hook does not yet implement explicit durable hold release,
+    // gate admission or retry reconstruction. Never let a v2 checkpoint
+    // accidentally resume through the ordinary historical scheduler.
+    if (checkpoint.catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData) {
+      await this.#releaseReconcileClaim(input.runId, fence);
+      throw new EngineStateError(
+        'admission_record_unreadable',
+        'this engine cannot yet continue the text/data admission contract; retain the run for compatible recovery',
+        { runId: input.runId },
+      );
     }
     // **The graph's CONTENT, not just its id (ADR-0083 §5).** The surrogate-id guard above catches resuming
     // the wrong workflow entirely; it cannot catch the same slug with edited content, which its own comment

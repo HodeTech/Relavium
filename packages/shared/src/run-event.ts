@@ -213,13 +213,41 @@ export const RunStartedEventSchema = z.object({
 
 /**
  * ADR-0195: the state-bearing downgrade barrier for a host-admitted execution
- * contract. Version 1 is the sole current writer; an integer version is
- * independently checked against the persisted host marker before continuation.
+ * contract. Current writers explicitly select a version (ADR-0196); readers
+ * retain the positive integer independently checked against the persisted
+ * host marker before continuation.
  */
 export const RunAdmissionContractEventSchema = z.object({
   type: z.literal('run:admission_contract'),
   ...runBase,
   version: positiveInt.max(Number.MAX_SAFE_INTEGER),
+});
+
+/** ADR-0196: durable suspension of genuinely runnable, unadmitted work. */
+export const RunDispatchBlockedEventSchema = z.object({
+  type: z.literal('run:dispatch_blocked'),
+  ...runBase,
+  reason: z.enum(['catalog_unavailable', 'route_changed', 'authority_changed']),
+  nodes: z
+    .array(
+      z
+        .object({
+          nodeId: nonEmptyString.max(256),
+          nextAttemptNumber: positiveInt.max(Number.MAX_SAFE_INTEGER),
+          /** Original absolute deadline, when an attempt has already consumed its start basis. */
+          deadlineAt: z.string().datetime({ offset: true }).optional(),
+        })
+        .strict(),
+    )
+    .min(1)
+    .max(512),
+});
+
+export const RunDispatchReleasedEventSchema = z.object({
+  type: z.literal('run:dispatch_released'),
+  ...runBase,
+  blockedSequenceNumber: nonNegativeInt.max(Number.MAX_SAFE_INTEGER),
+  disposition: z.enum(['continue', 'abandon']),
 });
 
 export const NodeStartedEventSchema = z.object({
@@ -928,6 +956,8 @@ export type CostUsageDispositionEvent = z.infer<typeof CostUsageDispositionEvent
 const RunEventUnionSchema = z.discriminatedUnion('type', [
   RunStartedEventSchema,
   RunAdmissionContractEventSchema,
+  RunDispatchBlockedEventSchema,
+  RunDispatchReleasedEventSchema,
   NodeStartedEventSchema,
   AgentTokenEventSchema,
   AgentReasoningEventSchema,
@@ -1433,6 +1463,8 @@ export type RunCompletedEvent = z.infer<typeof RunCompletedEventSchema>;
 export type RunFailedEvent = z.infer<typeof RunFailedEventSchema>;
 export type RunCancelledEvent = z.infer<typeof RunCancelledEventSchema>;
 export type RunPausedEvent = z.infer<typeof RunPausedEventSchema>;
+export type RunDispatchBlockedEvent = z.infer<typeof RunDispatchBlockedEventSchema>;
+export type RunDispatchReleasedEvent = z.infer<typeof RunDispatchReleasedEventSchema>;
 export type RunTimeoutEvent = z.infer<typeof RunTimeoutEventSchema>;
 export type BudgetWarningEvent = z.infer<typeof BudgetWarningEventSchema>;
 export type BudgetPausedEvent = z.infer<typeof BudgetPausedEventSchema>;

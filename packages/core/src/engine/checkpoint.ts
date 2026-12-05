@@ -25,6 +25,8 @@ import type {
   LlmProviderId,
   MediaBilledModality,
   RunEvent,
+  RunDispatchBlockedEvent,
+  DispatchContinuationBasis,
   RunStatus,
 } from '@relavium/shared';
 
@@ -140,6 +142,10 @@ export interface CheckpointState {
   readonly executionMode: ExecutionMode;
   /** Durable admission event (ADR-0195); absent for historical unmarked runs. */
   readonly catalogAdmissionVersion?: number;
+  /** Exact admission suspension, if still held; never a synthetic gate or job. */
+  readonly pendingDispatchHold?: RunDispatchBlockedEvent;
+  /** Continued dispatches not yet started/settled, with their original attempt and deadline. */
+  readonly releasedDispatchBasis?: readonly DispatchContinuationBasis[];
   /** Per-vertex settled/paused state; a vertex absent here is `pending` (never started, or running at crash). */
   readonly nodeStates: ReadonlyMap<string, CheckpointNodeState>;
   /** Convenience projection of the `completed` vertices (the engine derives `pending` from the plan). */
@@ -290,6 +296,18 @@ function applyRunEvent(acc: ReconAccumulator, event: RunEvent): void {
     acc.admittedInputs = event.inputs;
     acc.executionMode = event.executionMode;
     acc.runStatus = 'running';
+    return;
+  }
+  if (event.type === 'run:dispatch_blocked') {
+    acc.runStatus = 'paused';
+    return;
+  }
+  if (event.type === 'run:dispatch_released' && event.disposition === 'continue') {
+    acc.runStatus =
+      acc.suspensions.pendingGates(event.runId).length > 0 ||
+      acc.suspensions.pendingMediaJobs(event.runId).length > 0
+        ? 'paused'
+        : 'running';
     return;
   }
   const status = RUN_STATUS_BY_EVENT[event.type];
@@ -452,6 +470,13 @@ export function createCheckpointReconstructor(): {
   let ledgerUnpricedCalls = 0;
   let snapshotUnpricedCalls = 0;
   const apply = (event: RunEvent): void => {
+    if (catalogAdmissionVersion === 2 && event.runId !== acc.runId)
+      throw new CorruptRunEventError(
+        acc.runId,
+        event.sequenceNumber,
+        event.type,
+        new Error('a marked dispatch history cannot contain another run identity'),
+      );
     if (event.type === 'run:admission_contract') {
       if (
         eventCount !== 1 ||
@@ -517,10 +542,17 @@ export function createCheckpointReconstructor(): {
         event.cumulativeCostMicrocents,
       );
     }
+    const transition = acc.suspensions.apply(event);
+    if (event.type === 'run:dispatch_blocked') {
+      // A settled or separately paused node cannot be a newly runnable dispatch.
+      for (const node of event.nodes) {
+        if (acc.nodeStates.has(node.nodeId))
+          throw new RunSuspensionCorruptionError('dispatch_hold_conflict');
+      }
+    }
     applyRunEvent(acc, event);
     applyNodeEvent(acc, event);
     applyMediaJobEvent(acc, event);
-    const transition = acc.suspensions.apply(event);
     acc.nodeLife.apply(event, transition);
     applyGateEvent(acc, transition);
     if (event.type === 'budget:paused') {
@@ -537,6 +569,9 @@ export function createCheckpointReconstructor(): {
     if (!acc.started) {
       return undefined;
     }
+    acc.suspensions.assertReplayComplete(acc.runId);
+    const pendingDispatchHold = acc.suspensions.pendingDispatchHold(acc.runId);
+    const releasedDispatchBasis = acc.suspensions.releasedDispatchBasis(acc.runId);
     const completedNodeIds = [...acc.nodeStates]
       .filter(([, s]) => s.status === 'completed')
       .map(([id]) => id);
@@ -552,6 +587,8 @@ export function createCheckpointReconstructor(): {
       admittedInputs: acc.admittedInputs,
       executionMode: acc.executionMode,
       ...(catalogAdmissionVersion === undefined ? {} : { catalogAdmissionVersion }),
+      ...(pendingDispatchHold === undefined ? {} : { pendingDispatchHold }),
+      ...(releasedDispatchBasis.length === 0 ? {} : { releasedDispatchBasis }),
       nodeStates: acc.nodeStates,
       completedNodeIds,
       pendingGates: acc.suspensions.pendingGates(acc.runId).map((gate) => ({

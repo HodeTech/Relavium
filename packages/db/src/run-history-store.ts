@@ -8,9 +8,13 @@ import {
   RunAlreadyTerminalError,
   RunEventSchema,
   RunSuspensionReducer,
+  isWritableCatalogAdmissionVersion,
+  CATALOG_ADMISSION_VERSIONS,
+  type CatalogAdmissionVersion,
   type DurableWriteContext,
   type ExecutionMode,
   type RunEvent,
+  type RunDispatchReleasedEvent,
   type RunLeasePort,
   type RunStatus,
 } from '@relavium/shared';
@@ -40,6 +44,7 @@ import {
   type RunCatalogAdmission,
 } from './run-admission.js';
 import {
+  runAdmissionWrites,
   runCosts,
   runEvents,
   runLeases,
@@ -731,6 +736,11 @@ export interface RunHistoryStore extends Pick<
   resolveWorkflowId: (slug: string) => Promise<string>;
   /** Structurally the core `RunStore.persistEvent`; `ctx` carries ADR-0078 §2's compare-and-append guard. */
   persistEvent: (event: RunEvent, ctx?: DurableWriteContext) => Promise<void>;
+  /** Atomically release a protected hold with an explicit, fenced terminal cancellation. */
+  abandonDispatchHold: (
+    release: RunDispatchReleasedEvent,
+    ctx: DurableWriteContext,
+  ) => Promise<void>;
   listInterruptedRuns: () => Promise<readonly InterruptedRunInfo[]>;
   /**
    * One run's frozen `runs.workflow_definition_snapshot`, or `undefined` for an unknown / soft-deleted run.
@@ -1006,11 +1016,22 @@ function readInterruptedRuns(db: Db): InterruptedRunInfo[] {
       throw new CorruptRunEventError(row.id, row.seq, row.eventType, cause);
     }
   }
-  return [...interrupted.values()].map((row) => ({
-    ...row,
-    resumable: suspension.isResumable(row.runId),
-    ...(suspension.budgetRejections(row.runId).length === 0 ? {} : { budgetRejected: true }),
-  }));
+  return [...interrupted.values()].map((row) => {
+    try {
+      return {
+        ...row,
+        resumable: suspension.isResumable(row.runId),
+        ...(suspension.budgetRejections(row.runId).length === 0 ? {} : { budgetRejected: true }),
+      };
+    } catch (cause) {
+      throw new CorruptRunEventError(
+        row.runId,
+        row.lastSequenceNumber,
+        'run:dispatch_released',
+        cause,
+      );
+    }
+  });
 }
 
 /**
@@ -1140,7 +1161,7 @@ function verifyAdmissionAppend(
   };
   if (event.type === 'run:admission_contract') {
     if (
-      marker !== 1 ||
+      !isWritableCatalogAdmissionVersion(marker) ||
       event.version !== marker ||
       event.sequenceNumber !== 1 ||
       ctx?.fence === undefined ||
@@ -1191,13 +1212,72 @@ function verifyAdmissionAppend(
   if (committed?.type !== 'run:admission_contract' || committed.version !== marker) refuse();
 }
 
+/** Check the new suspension against durable history and the same lease/append transaction. */
+function verifyDispatchTransition(
+  tx: TxDb,
+  event: RunEvent,
+  runId: string,
+  ctx: DurableWriteContext | undefined,
+  abandon: boolean,
+): void {
+  if (event.type !== 'run:dispatch_blocked' && event.type !== 'run:dispatch_released') return;
+  const refuse = () =>
+    new RunAdmissionContractError(
+      'The protected dispatch suspension changed or is unavailable. Open the run again.',
+    );
+  const row = tx
+    .select({
+      version: runs.catalogAdmissionVersion,
+      status: runs.status,
+      privateAuthority: runs.privateAuthorityBindingJson,
+    })
+    .from(runs)
+    .where(eq(runs.id, runId))
+    .get();
+  if (
+    row?.version !== CATALOG_ADMISSION_VERSIONS.textData ||
+    row.privateAuthority === null ||
+    (row.status !== 'running' && row.status !== 'paused') ||
+    ctx?.fence === undefined ||
+    ctx.expectedLastSequenceNumber === undefined
+  )
+    throw refuse();
+  const last = tx
+    .select({ seq: runEvents.seq, eventType: runEvents.eventType })
+    .from(runEvents)
+    .where(
+      and(
+        eq(runEvents.runId, runId),
+        inArray(runEvents.eventType, ['run:dispatch_blocked', 'run:dispatch_released']),
+      ),
+    )
+    .orderBy(desc(runEvents.seq))
+    .limit(1)
+    .get();
+  if (event.type === 'run:dispatch_blocked') {
+    if (
+      last?.eventType === 'run:dispatch_blocked' ||
+      new Set(event.nodes.map((node) => node.nodeId)).size !== event.nodes.length
+    )
+      throw refuse();
+  } else {
+    if (
+      last?.eventType !== 'run:dispatch_blocked' ||
+      last.seq !== event.blockedSequenceNumber ||
+      ctx.expectedLastSequenceNumber !== last.seq ||
+      event.disposition !== (abandon ? 'abandon' : 'continue')
+    )
+      throw refuse();
+  }
+}
+
 /** Wire a {@link RunHistoryStore} over a `@relavium/db` connection. */
 export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHistoryStore {
   // The store's own read methods are the workflow-agnostic reader's — one implementation per query, and the
   // 2.I read commands reach the same SQL without this store's workflow scope (createRunHistoryReader).
   const reader = createRunHistoryReader(db);
   interface ArmedAdmission {
-    readonly version: 1;
+    readonly version: CatalogAdmissionVersion;
     readonly definitionJson: string;
     readonly privateAuthorityBindingJson: string | null;
     readonly projectRoot: string | null;
@@ -1209,12 +1289,26 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
     if (
       creationAttempted ||
       armedAdmission !== undefined ||
-      admission.version !== 1 ||
+      !isWritableCatalogAdmissionVersion(admission.version) ||
       admission.definitionJson !== deps.workflow.definitionJson
     )
       throw new RunAdmissionContractError(
         'The run admission does not attest this fresh frozen workflow. Review the run again.',
       );
+    if (admission.version === CATALOG_ADMISSION_VERSIONS.textData) {
+      const binding = admission.privateAuthority;
+      if (
+        binding === undefined ||
+        binding.source.kind === 'library' ||
+        binding.source.storeRoot === undefined ||
+        binding.tools.length !== 0 ||
+        binding.roots.length !== 0 ||
+        binding.routes.some((route) => route.endpointKind !== 'official')
+      )
+        throw new RunAdmissionContractError(
+          'The text/data contract requires a reviewed private source and a tool-free official route ceiling.',
+        );
+    }
     armedAdmission = {
       version: admission.version,
       definitionJson: admission.definitionJson,
@@ -1594,6 +1688,12 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
       case 'agent:tool_result':
         // The streamed firehose goes through the bus, never `persistEvent`; a stored one is log-only.
         return;
+      case 'run:dispatch_blocked':
+        tx.update(runs).set({ status: 'paused', updatedAt: ts }).where(eq(runs.id, runId)).run();
+        return;
+      case 'run:dispatch_released':
+        tx.update(runs).set({ status: 'running', updatedAt: ts }).where(eq(runs.id, runId)).run();
+        return;
       case 'run:admission_contract':
         // The immutable marker lives on `runs`; the contiguous barrier is state-bearing only in replay.
         return;
@@ -1654,6 +1754,7 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
     ts: number,
     ctx: DurableWriteContext | undefined,
     admission?: ArmedAdmission,
+    abandon = false,
   ): void => {
     // **The compare-and-append (ADR-0078 §2), INSIDE this transaction and through `tx`.** Outside it the
     // read and the insert would be two statements a concurrent writer could interleave, which is the exact
@@ -1732,18 +1833,38 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
       if (prior !== undefined) throw new RunAlreadyTerminalError(runId);
     }
     verifyAdmissionAppend(tx, event, runId, ctx);
-    applyDerived(tx, event, runId, ts, admission);
-    const eventRow: NewRunEventRow = {
-      id: deps.uuid(),
-      runId,
-      seq: event.sequenceNumber,
-      eventType: event.type,
-      nodeId: 'nodeId' in event ? event.nodeId : null,
-      // The full canonical RunEvent (lossless); the seq/eventType/nodeId/ts columns are denormalized projections.
-      payloadJson: JSON.stringify(event),
-      ts,
-    };
-    tx.insert(runEvents).values(eventRow).run();
+    verifyDispatchTransition(tx, event, runId, ctx, abandon);
+    const version =
+      event.type === 'run:started'
+        ? admission?.version
+        : tx
+            .select({ version: runs.catalogAdmissionVersion })
+            .from(runs)
+            .where(eq(runs.id, runId))
+            .get()?.version;
+    const compatibleWriter = version === CATALOG_ADMISSION_VERSIONS.textData;
+    if (compatibleWriter) tx.insert(runAdmissionWrites).values({ runId }).run();
+    try {
+      // The DB guard derives the active suspension from the immutable event log.
+      // A verified release appends before updating the row, atomically; all other
+      // events keep the existing derived-first ordering.
+      if (event.type !== 'run:dispatch_released') applyDerived(tx, event, runId, ts, admission);
+      const eventRow: NewRunEventRow = {
+        id: deps.uuid(),
+        runId,
+        seq: event.sequenceNumber,
+        eventType: event.type,
+        nodeId: 'nodeId' in event ? event.nodeId : null,
+        // The full canonical RunEvent (lossless); the seq/eventType/nodeId/ts columns are denormalized projections.
+        payloadJson: JSON.stringify(event),
+        ts,
+      };
+      tx.insert(runEvents).values(eventRow).run();
+      if (event.type === 'run:dispatch_released') applyDerived(tx, event, runId, ts, admission);
+    } finally {
+      if (compatibleWriter)
+        tx.delete(runAdmissionWrites).where(eq(runAdmissionWrites.runId, runId)).run();
+    }
   };
 
   return {
@@ -1813,6 +1934,37 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
         // Preserve the root cause (error-handling.md): never swallow it to rethrow a vaguer one.
         throw error instanceof Error ? error : new Error(String(error), { cause: error });
       }
+    },
+
+    abandonDispatchHold: async (release, ctx) => {
+      const parsed = RunEventSchema.parse(release);
+      if (parsed.type !== 'run:dispatch_released' || parsed.disposition !== 'abandon')
+        throw new RunAdmissionContractError('An explicit abandonment decision is required.');
+      const nextSequence = parsed.sequenceNumber + 1;
+      if (!Number.isSafeInteger(nextSequence))
+        throw new RunAdmissionContractError('The protected dispatch sequence is unavailable.');
+      await withBusyRetryAsync(() =>
+        db.transaction(
+          (tx) => {
+            const ts = isoToEpochMs(parsed.timestamp);
+            fold(tx, parsed, parsed.runId, ts, ctx, undefined, true);
+            // No gap where an older writer can settle the released run. The user
+            // abandonment and actual terminal are one transaction.
+            const cancelled: RunEvent = {
+              type: 'run:cancelled',
+              runId: parsed.runId,
+              timestamp: parsed.timestamp,
+              sequenceNumber: nextSequence,
+              cumulativeCostMicrocents: currentRunCost(tx, parsed.runId),
+            };
+            fold(tx, cancelled, parsed.runId, ts, {
+              ...ctx,
+              expectedLastSequenceNumber: parsed.sequenceNumber,
+            });
+          },
+          { behavior: 'immediate' },
+        ),
+      );
     },
 
     leases: {

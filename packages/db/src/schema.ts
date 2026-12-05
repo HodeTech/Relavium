@@ -467,6 +467,15 @@ export const runEvents = sqliteTable(
   ],
 );
 
+/**
+ * ADR-0196: current-writer witness for an active marked run. A row exists
+ * only inside one guarded write transaction and is removed before commit.
+ * No FK: marked creation inserts the witness before its starter row.
+ */
+export const runAdmissionWrites = sqliteTable('run_admission_writes', {
+  runId: text('run_id').primaryKey(),
+});
+
 // --- 9. run_costs (-> runs CASCADE, model_catalog) ---
 
 export const runCosts = sqliteTable(
