@@ -239,7 +239,8 @@ flowchart TD
 | 0194 | [Chat authoring prepares private run artifacts and an explicit library](0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md) | Accepted, amended by 0196, 0197 | 2026-12-05 |
 | 0195 | [Workflow resume retains the admitted execution contract](0195-workflow-resume-retains-the-admitted-catalog-contract.md) | Accepted, amended by 0196 | 2026-12-05 |
 | 0196 | [Qualify marked workflow admission by run profile](0196-qualify-marked-workflow-admission-by-run-profile.md) | Accepted | 2026-12-05 |
-| 0197 | [Explicit chat drafting does not need a choice popup](0197-explicit-chat-drafting-does-not-need-a-choice-popup.md) | Accepted | 2026-12-05 |
+| 0197 | [Explicit chat drafting does not need a choice popup](0197-explicit-chat-drafting-does-not-need-a-choice-popup.md) | Accepted, amended by 0198 | 2026-12-05 |
+| 0198 | [Reviewed text drafts can be tested with supplied samples](0198-reviewed-text-drafts-can-be-tested-with-supplied-samples.md) | Accepted | 2026-12-05 |
 
 ## Creating a new ADR
 

@@ -55,6 +55,8 @@ generative surface, custom endpoint, unknown route or requested tools
 cannot use this fallback. The ordinary runtime admission and protected
 profile gates stay unchanged.
 
+> Amended 2026-12-05 by [ADR-0198](0198-reviewed-text-drafts-can-be-tested-with-supplied-samples.md): an explicit project agent request also selects the existing project producer before generation. A user-confirmed, isolated text sample test is distinct from private execution qualification.
+
 ## Consequences
 
 - A natural user creation request no longer needs a chooser or repeated
