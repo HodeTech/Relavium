@@ -59,9 +59,9 @@ export function explicitProjectArtifact(request: DirectAuthoringRequest): boolea
   return request.kind === (matched === 'workflow' || matched === 'iş akışı' ? 'workflow' : 'agent');
 }
 
-/** Deliberately exact user-owned prefix. Preserve the sample, including newline content. */
+/** Deliberately exact user-owned prefix. Consume at most one formatting space/tab; preserve the sample, including additional indentation and newlines. */
 export function directDraftSample(text: string): string | undefined {
-  const match = /^\s*(?:test draft|taslağı dene):[ \t]*/iu.exec(text);
+  const match = /^\s*(?:test draft|taslağı dene):[ \t]?/iu.exec(text);
   return match === null ? undefined : text.slice(match[0].length);
 }
 

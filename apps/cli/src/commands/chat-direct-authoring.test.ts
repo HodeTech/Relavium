@@ -285,13 +285,25 @@ it('tests a reviewed agent on explicit multiline text through confirmation witho
       expect(JSON.stringify(ctx.store.getSnapshot().state.transcript)).toContain('Test on text');
       const reviewSample = async () => {
         await vi.waitFor(() =>
-          expect(prompt.ui.getSnapshot().message).toContain('Review exact sample and model'),
+          expect(prompt.ui.getSnapshot().message).toContain('Review exact guidance and sample'),
         );
-        expect(prompt.ui.getSnapshot().details.join(' ')).toContain('Birinci satır');
-        expect(prompt.ui.getSnapshot().details.join(' ')).toContain('İkinci satır');
-        prompt.ui.shown(prompt.ui.getSnapshot());
-        elapsed += 6000;
-        prompt.ui.input('', { ...NONE, return: true });
+        const reviewed: string[] = [];
+        while (prompt.ui.getSnapshot().kind === 'select') {
+          const frame = prompt.ui.getSnapshot();
+          reviewed.push(...frame.details);
+          prompt.ui.shown(frame);
+          elapsed += 6000;
+          prompt.ui.input('', { ...NONE, return: true });
+          await vi.waitFor(() => {
+            const current = prompt.ui.getSnapshot();
+            expect(['select', 'chord']).toContain(current.kind);
+            expect(current.message).not.toBe(frame.message);
+          });
+        }
+        const preview = reviewed.join(' ');
+        expect(preview).toContain('Write a Turkish summary of supplied text.');
+        expect(preview).toContain('Birinci satır');
+        expect(preview).toContain('İkinci satır');
         await vi.waitFor(() => expect(prompt.ui.getSnapshot().kind).toBe('chord'));
         expect(requests).toHaveLength(1);
         prompt.ui.shown(prompt.ui.getSnapshot());

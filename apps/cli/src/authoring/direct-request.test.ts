@@ -105,6 +105,8 @@ it('recognizes only literal sample commands and preserves multiline text data', 
   );
   expect(directDraftSample('test draft:\nLine 1\nLine 2  ')).toBe('\nLine 1\nLine 2  ');
   expect(directDraftSample('test draft:')).toBe('');
+  expect(directDraftSample('test draft:  indented')).toBe(' indented');
+  expect(directDraftSample('test draft:\t\tindented')).toBe('\tindented');
   expect(directDraftSample('Please explain test draft: text')).toBeUndefined();
   expect(directDraftSample('> test draft: text')).toBeUndefined();
 });

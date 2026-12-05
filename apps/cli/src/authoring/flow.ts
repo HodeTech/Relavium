@@ -788,18 +788,28 @@ async function confirmDraftSample(
   }
   port.options.assertAdmitting?.();
   const route = draft.routes.join(', ');
+  const parsed = detectAndParse(draft.content, 'current agent sample', '.agent.yaml');
+  if (parsed.kind !== 'agent') throw new CliError('invalid_invocation', 'Review an agent draft.');
+  const guidance = parsed.definition.system_prompt;
+  const guidanceLine = `Instructions: ${guidance}`;
+  const inputLine = `Sample: ${sample}`;
   const fullPreview =
     overview(draft.slug, 44) !== draft.slug ||
     overview(route, 44) !== route ||
-    overview(sample, 44) !== sample ||
-    flowLine(sample) !== sample;
+    overview(guidanceLine, 44) !== guidanceLine ||
+    flowLine(guidanceLine) !== guidanceLine ||
+    overview(inputLine, 44) !== inputLine ||
+    flowLine(inputLine) !== inputLine;
   if (fullPreview) {
-    const rows = previewRows(`Agent: ${draft.slug}\nModel: ${route}\nSample:\n${sample}`);
+    const rows = previewRows(
+      `Agent: ${draft.slug}\nModel: ${route}\nInstructions:\n${guidance}\nSample:\n${sample}`,
+    );
     const pages = pageCount(rows);
     let page = 0;
     while (!signal.aborted && stillCurrent()) {
       const answer = await flow.at(step).select({
-        message: `Review exact sample and model · ${page + 1}/${pages}`,
+        message: `Review exact guidance and sample · ${page + 1}/${pages}`,
+        initialValue: page + 1 < pages ? 'next' : 'confirm',
         details: rows.slice(page * REVIEW_PAGE_SIZE, (page + 1) * REVIEW_PAGE_SIZE),
         options: [
           ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
@@ -821,10 +831,10 @@ async function confirmDraftSample(
     details: [
       overview(draft.slug, 44),
       overview(route, 44),
-      `Sample: ${sample.length} characters · tools: none`,
-      fullPreview ? 'Full sample and model reviewed.' : overview(sample, 44),
-      'Only draft instructions and sample sent.',
-      'Chat budget; no agent/workflow run or save.',
+      fullPreview ? 'Full guidance, sample and model reviewed.' : overview(guidanceLine, 44),
+      fullPreview ? `Sample: ${sample.length} characters` : overview(inputLine, 44),
+      'One request · tools: none · chat budget',
+      'No agent/workflow run or save.',
     ],
     allow: 'Test sample',
     deny: 'Cancel',

@@ -42,7 +42,13 @@ const none: Key = {
 const draft: ArtifactDraft = {
   kind: 'agent',
   slug: 'text-summary',
-  content: 'id: text-summary',
+  content: JSON.stringify({
+    id: 'text-summary',
+    provider: 'anthropic',
+    model: 'selected-model',
+    system_prompt: 'Summarize text.',
+    tools: [],
+  }),
   generated: true,
   reviewOnly: true,
   tools: [],
@@ -103,9 +109,20 @@ describe('private reviewed agent sample confirmation', () => {
     const operation = runDraftSampleFlow(f.port, sample);
     try {
       await f.settle('select');
-      expect(f.channel.ui.getSnapshot().message).toContain('Review exact sample and model');
-      expect(f.channel.ui.getSnapshot().details.join(' ')).toContain('first line');
-      f.press('', { ...none, return: true });
+      expect(f.channel.ui.getSnapshot().message).toContain('Review exact guidance and sample');
+      const reviewed: string[] = [];
+      while (f.channel.ui.getSnapshot().kind === 'select') {
+        const frame = f.channel.ui.getSnapshot();
+        reviewed.push(...frame.details);
+        f.press('', { ...none, return: true });
+        await vi.waitFor(() => {
+          const current = f.channel.ui.getSnapshot();
+          expect(['select', 'chord']).toContain(current.kind);
+          expect(current.message).not.toBe(frame.message);
+        });
+      }
+      expect(reviewed.join(' ')).toContain('Summarize text.');
+      expect(reviewed.join(' ')).toContain('first line');
       await f.settle('chord');
       expect(f.test).not.toHaveBeenCalled();
       expect(f.channel.ui.getSnapshot().details.join(' ')).toContain('tools: none');
@@ -291,7 +308,7 @@ it.each(['home-chat', 'standalone'] as const)(
       });
       expect(m.text()).toContain('tools: none');
       expect(m.text()).toContain('a sample');
-      expect(m.text()).toContain('no agent/workflow run or save');
+      expect(m.text()).toContain('No agent/workflow run or save');
       expect(f.test).not.toHaveBeenCalled();
       // Wait for the native chord's real dwell guard.
       await new Promise((resolve) => setTimeout(resolve, 2300));
