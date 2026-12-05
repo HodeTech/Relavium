@@ -1094,6 +1094,16 @@ After MVP-5 the unconditional default grant is twelve tools (`read_file`, `list_
 tools' contracts are in [built-in-tools.md](../shared-core/built-in-tools.md); the approval classes are in
 [command permissions](../cli/command-permissions.md).
 
+ADR-0199 adds `text_perspectives` as a further conditional interactive-only
+capability (17 total declared built-in tools). The host supplies a fresh
+literal text-turn admission, verified route and content-free progress port.
+The core requires an active interactive Auto turn, a declared effective grant
+and a one-batch delegate. The delegate is absent from other turns and revoked
+at settlement; it issues only fixed, tool-free, budgeted auxiliary requests.
+See the [canonical chat behavior](../cli/chat-session.md#independent-text-perspectives-in-auto-chat).
+The workflow export omits the interactive-only grant; the structural tool
+history remains historical data.
+
 - **Conditional tools are unioned at build time, not frozen.** The recorded `agent_snapshot` of a built-in session holds the unconditional list;
   a conditional tool is added to the session's effective grant at every build (new, resume, reseat, `/clear`), the way the MCP grant is
   unioned beside the snapshot today. A resumed older session therefore sees the grant that holds *now*, and only a snapshot recognised as built-in

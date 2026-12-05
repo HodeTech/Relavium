@@ -454,3 +454,33 @@ files, and the focused actual Home fixture and final three-test legacy
 custody suite passed. A broader earlier Home/authoring run passed 522 in 28
 files; workspace lint/typecheck/build passed all 21 tasks. No independent
 reviewer execution was activated by these fixes.
+
+#### General-purpose supplied-text perspectives (ADR-0199)
+
+The proposed commit-specific review was replaced before admission with an
+accepted, fixed-purpose independent text-evaluation capability in the normal
+interactive built-in Auto chat. The host admits only the current literal user
+text on a verified official route. The model chooses two or three distinct
+named benign text perspectives, not another agent prompt, source, external
+operation or tool set. Each lens is an independent accounted no-tools model
+request, serialized under the session auxiliary lock; the parent receives
+bounded results. Content-free live progress includes partial, cancelled and
+not-started work. The built-in snapshot recognition list remains append-only;
+legacy snapshots receive a truthful runtime capability label, unsupported
+routes do not claim it, and workflow export omits the interactive-only grant.
+No general child-session activation, arbitrary model-started workflow, or
+managed worker definition retention follows from this increment.
+
+Two independent review rounds found and corrected fatal ledger settlement and
+captured observer error classification, route-specific and legacy `/agent`
+labels, and incomplete-work progress. The actual standalone shared handler
+proves two independent requests, parent-visible results, partial settlement
+and Escape cancellation; the actual Home chat fixture proves the success
+path without an authoring popup. The final complete Core suite passed 6,385
+in 224 files (one skipped). The broad CLI regression passed 675 in 35 files
+(one skipped) before final review corrections, and the final focused CLI
+regression passed 210 in four files (one skipped) plus the actual Home fixture.
+All 21 final workspace lint/typecheck/build tasks passed.
+The requests were scripted offline; no live provider-output quality claim is
+made. General orchestration, private workflow launch and child session
+qualification remain distinct open items.

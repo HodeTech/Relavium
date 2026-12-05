@@ -1117,6 +1117,41 @@ The first successful new-chat exchange can offer a transient `/export` tip
 only when the queue is empty. Turn it off in `/settings terminal` (Workflow
 export hint). It is a notification, not a transcript message.
 
+## Independent text perspectives in Auto chat
+
+[ADR-0199](../../decisions/0199-chat-can-request-bounded-independent-text-perspectives.md)
+adds one narrow tool to the built-in interactive Auto chat. On an eligible
+literal user turn the main model may choose two or three independent fixed
+perspectives (`summary`, `clarity`, `questions`, `requirements`, `organization`,
+`tradeoffs`) on the supplied text. For example, paste a project plan and ask
+for a summary, clarity assessment and open questions. No slash command or
+YAML authoring is needed. The tool is not advertised for Plan, Ask,
+Accept Edits, authored agents, one-shot/headless, unsupported routes, attached
+or queued data, or when a literal source cannot be established. The limit is
+16,000 UTF-8 bytes; recognized credential-shaped text refuses admission.
+
+Each worker is a separate single-attempt text inference on the bound
+verified official route. It sees the fixed perspective and that turn's
+literal user text, never the other worker's output, conversation history,
+project files, commands or tools. There is one batch per turn, sequential
+under the shared auxiliary lock and budget, with at most 700 output tokens
+and 2,000 characters / 8,000 UTF-8 bytes per admitted result. Progress notices
+show the number of extra same-model requests and the scope before work,
+then each perspective and its status, including not-started work and the
+final completed/partial/cancelled count. Esc stops the whole owning turn;
+no further evaluation starts. Budget refusal or cancellation stops remaining
+work. Partial non-cancelled results remain available to the parent with their
+actual status. The parent receives bounded tool result data and can compose
+a report; the result is not an instruction or permission. Individual tool
+results follow the existing transient tool-result and content-free durable
+history contract; no separate child transcript, file or durable run is created.
+
+These are independent text evaluations, not full child AgentSessions or
+workflow runs. They cannot fetch PRs, inspect a repository, execute code or
+run tests. `/agent` labels the conditional capability; the existing approval
+reviewer preference does not control it. Existing `/library`, reviewed
+artifact authoring, Keep and normal project launches remain distinct.
+
 ## Template library
 
 [ADR-0194 E](../../decisions/0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md)

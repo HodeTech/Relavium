@@ -23,7 +23,8 @@ The internal v2 text/data classifier, protected holds, reviewed source custody a
 now have local implementation evidence. [ADR-0197](../decisions/0197-explicit-chat-drafting-does-not-need-a-choice-popup.md)
 removes the redundant choice popup from explicit user draft preparation and verifies sparse official text
 metadata without inventing grants. The explicit [template library](../reference/cli/chat-session.md#template-library)
-now offers bundled and personal definition review/retention, not managed launch. The initial production private launch and separately owed remaining
+now offers bundled and personal definition review/retention, not managed launch. [ADR-0199](../decisions/0199-chat-can-request-bounded-independent-text-perspectives.md)
+adds a bounded interactive Auto text-evaluation capability; it does not activate general child sessions or workflow delegation. The initial production private launch and separately owed remaining
 profiles/producers are not yet qualified. The [implementation record](phases/mvp-6/implementation-log.md)
 tracks their evidence, final checks and the maintainer PR review.
 
