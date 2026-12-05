@@ -1767,9 +1767,8 @@ describe('run core characterization — gate refusals, in the order they are rai
       gateCommand({ runId, approve: true }, { ...gateDeps(io, invocation, false), resolveKeys }),
     );
     expect(resumed.result).toMatchObject({ code: 'invalid_invocation', exitCode: 2 });
-    expect(resumed.result).toMatchObject({
-      message: expect.stringContaining('The run remains parked.'),
-    });
+    if (typeof resumed.result === 'number') throw new Error('Expected a typed refusal.');
+    expect(resumed.result.message).toContain('The run remains parked.');
     expect(resolveKeys).not.toHaveBeenCalled();
     expect(readEvents()).toEqual(before);
   });
