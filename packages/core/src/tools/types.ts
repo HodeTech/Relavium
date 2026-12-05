@@ -30,6 +30,7 @@ import type { NotesToolTurn } from '../notes/tools.js';
 import type { SkillToolTurn } from '../skills/tools.js';
 
 import type { AskUserDelegate, AskUserTurnState } from './ask-user.js';
+import type { TextPerspectivesDelegate } from './text-perspectives.js';
 import type { Untrusted } from './untrusted.js';
 
 // Re-export the canonical FS scope tier (`'sandboxed' | 'project' | 'full'`, constants.ts) rather than
@@ -790,6 +791,8 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
    * {@link ToolHost} capability (mirrors {@link invokeAgent}). A delegated child agent never inherits it.
    */
   readonly askUser?: AskUserDelegate;
+  /** Fixed, turn-owned text evaluations; not a child-session or tool grant. */
+  readonly textPerspectives?: TextPerspectivesDelegate;
   /**
    * The per-turn state `ask_user` enforces "a skip closes questions" from (it keeps no count of cards). Built once per session turn
    * and carried by reference (a shallow copy of this context shares it), so it is turn-scoped, not module-scoped.
@@ -860,6 +863,7 @@ export type ToolDelegateName =
   | 'invokeAgent'
   | 'mediaRead'
   | 'askUser'
+  | 'textPerspectives'
   | 'noteProposal'
   | 'noteRecall'
   | 'useSkill'

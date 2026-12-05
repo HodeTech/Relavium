@@ -230,7 +230,7 @@ describe('ToolRegistry — happy path and outcome shape', () => {
     expect(reg.has('read_file')).toBe(true);
     expect(reg.has('nope')).toBe(false);
     expect(reg.list()).toEqual(BUILTIN_TOOL_IDS);
-    expect(reg.list()).toHaveLength(25);
+    expect(reg.list()).toHaveLength(26);
   });
 
   it('keeps the names, paths and result of both skill tools out of observers', async () => {

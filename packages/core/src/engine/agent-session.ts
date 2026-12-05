@@ -108,6 +108,11 @@ import { modelVisibleDescription } from '../tools/types.js';
 import { newAskUserTurnState, type AskUserDelegate } from '../tools/ask-user.js';
 import type { NotesSessionPort } from '../notes/tools.js';
 import { READ_SKILL_FILE, USE_SKILL, type SkillSessionPort } from '../skills/tools.js';
+import {
+  createTextPerspectivesDelegate,
+  type TextPerspectiveTurnOptions,
+  type TextPerspectivesDelegate,
+} from '../tools/text-perspectives.js';
 import { delegateAvailable, type ToolDelegates } from '../tools/delegates.js';
 import {
   AgentTurnError,
@@ -200,7 +205,7 @@ export interface MemoryPolicyRefusal {
  * The prompt is named by identity, never passed as text (ADR-0081); `user` is the only dynamic input and rides a user message.
  */
 export interface AuxiliaryRequestInput {
-  readonly prompt: 'reviewer' | 'authoring' | 'draft-sample';
+  readonly prompt: 'reviewer' | 'authoring' | 'draft-sample' | 'text-perspective';
   /** The user message: framed data, never instruction. */
   readonly user: string;
   /** A model of the session's own provider. */
@@ -709,6 +714,7 @@ export class AgentSession {
   #messages: LlmMessage[] = [];
   #completedTurnSpans: CompletedTurnSpan[] = [];
   #pendingUser: LlmMessage | undefined;
+  #textPerspectiveTurn: TextPerspectivesDelegate | undefined;
   #requestContext: RequestContextCapture | undefined;
   #requestSuffix: readonly string[] = [];
   #cacheMarks: { readonly regionIndex?: number; readonly pending: boolean } | undefined;
@@ -1060,7 +1066,7 @@ export class AgentSession {
    * turn failure still **completes** — with `stopReason: 'error'` and the mapped error code. Resolves
    * when the turn settles; a cancel mid-turn resolves quietly (the terminal is `session:cancelled`).
    */
-  async sendMessage(text: string): Promise<void> {
+  async sendMessage(text: string, perspectives?: TextPerspectiveTurnOptions): Promise<void> {
     this.#assertSendable();
     const invocationData = this.#nextInvocationData;
     this.#nextInvocationData = undefined;
@@ -1100,6 +1106,18 @@ export class AgentSession {
     // Snapshot the reseat-less mode policy for the whole turn (ADR-0057): a mid-turn setTurnPolicy applies
     // only on the NEXT turn, so the advertise-filter + approval regime stay consistent within this turn.
     const turnPolicy = this.#turnPolicy;
+    this.#textPerspectiveTurn =
+      perspectives !== undefined &&
+      turnPolicy?.hostLabel === 'auto' &&
+      turnPolicy.canAnswer === true &&
+      this.#agent.tools?.includes('text_perspectives') === true
+        ? createTextPerspectivesDelegate({
+            text,
+            model: this.#agent.model,
+            generate: (request) => this.runAuxiliaryRequest(request),
+            onProgress: perspectives.onProgress,
+          })
+        : undefined;
     this.#failedTurnAccounting = undefined;
     this.#lastEngagedUsage = undefined;
     let lifecycleObserverFailure: { readonly error: unknown } | undefined;
@@ -1241,6 +1259,7 @@ export class AgentSession {
     } finally {
       this.#failedTurnAccounting = undefined;
       this.#pendingUser = undefined;
+      this.#textPerspectiveTurn = undefined;
       this.#invocationData = undefined;
       this.#requestContext = undefined;
       this.#requestSuffix = [];
@@ -1524,6 +1543,11 @@ export class AgentSession {
       effectSlot: 0, // per-CALL; the dispatch sites override it with the tool call's ordinal
       nodeId: this.#agentRef,
       grantedToolIds,
+      ...(grantedToolIds.has('text_perspectives') &&
+      turnPolicy?.hostLabel === 'auto' &&
+      this.#textPerspectiveTurn !== undefined
+        ? { textPerspectives: this.#textPerspectiveTurn }
+        : {}),
       config: {}, // an agent-invoked tool carries no per-tool config block in v1.0
       toolPolicy: this.#deps.toolPolicy ?? {},
       fsScope: this.#context.fsScopeTier,
@@ -1904,11 +1928,27 @@ export class AgentSession {
       if (input.model !== this.#agent.model)
         return { kind: 'failed', message: 'sample evaluation requires the bound model' };
     }
+    if (
+      input.prompt === 'text-perspective' &&
+      (!this.#statusIs('running') ||
+        this.#textPerspectiveTurn === undefined ||
+        input.model !== this.#agent.model)
+    )
+      return { kind: 'failed', message: 'text perspectives require the active bound turn' };
     const provider = this.#deps.resolveProvider(this.#agent.provider);
     if (provider === undefined)
       return { kind: 'failed', message: `no provider wired for '${this.#agent.provider}'` };
-    if (input.prompt === 'draft-sample' && provider.customEndpoint === true)
-      return { kind: 'failed', message: 'sample evaluation requires an official endpoint' };
+    if (
+      (input.prompt === 'draft-sample' || input.prompt === 'text-perspective') &&
+      provider.customEndpoint === true
+    )
+      return {
+        kind: 'failed',
+        message:
+          input.prompt === 'draft-sample'
+            ? 'sample evaluation requires an official endpoint'
+            : 'text perspectives require an official endpoint',
+      };
     const deps = this.#deps;
     // The one-entry plan, one attempt: no fallback, no retry, no authentication-error callback, no per-attempt timeout of the chain (so this is
     // NOT `#chainCapabilities()`, which carries both).
@@ -1962,6 +2002,11 @@ export class AgentSession {
           usage: result.usage,
         };
       }
+      // The independent batch must never continue after an observer/ledger
+      // fault that was captured by the turn core (even if the final join
+      // itself succeeds). Provider refusals retain their classified result.
+      if (input.prompt === 'text-perspective' && outcome.failureOrigin === 'observer')
+        throw outcome.error;
       const result = classifyAuxiliaryFailure(outcome.error, input.signal);
       if (
         (result.kind === 'failed' || result.kind === 'cancelled') &&

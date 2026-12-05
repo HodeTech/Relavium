@@ -13,6 +13,7 @@ export type ToolDelegates = Pick<
   | 'mediaRead'
   | 'askUser'
   | 'askUserTurn'
+  | 'textPerspectives'
   | 'noteProposal'
   | 'noteRecall'
   | 'useSkill'
@@ -53,6 +54,8 @@ export function delegateAvailable(def: ToolDef, ctx: ToolDelegates): boolean {
       return ctx.useSkill !== undefined;
     case 'readSkillFile':
       return ctx.readSkillFile !== undefined;
+    case 'textPerspectives':
+      return ctx.textPerspectives !== undefined;
     case 'askUser':
       // The tool needs BOTH: the delegate decides whether anyone can answer, and the per-turn state is what enforces
       // "a skip closes questions". A surface that wires only one would be offered a tool whose every call is a wiring fault (`CR-73`).

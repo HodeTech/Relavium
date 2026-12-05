@@ -73,6 +73,7 @@ function textOf(content: readonly SessionContentPart[]): string {
  * The tool names invoked in a turn — the `tool_call` parts of an assistant message's content. `ask_user` is left out:
  * a workflow node cannot ask a question (its counterpart is `human_gate`), so naming it in a node's `tools:` would be
  * an inert grant that claims a capability the exported workflow does not have (ADR-0132 §1).
+ * The current-turn text perspectives capability is likewise interactive-only (ADR-0199).
  */
 function toolsUsedIn(content: readonly SessionContentPart[]): string[] {
   return content
@@ -82,7 +83,11 @@ function toolsUsedIn(content: readonly SessionContentPart[]): string[] {
     )
     .map((part) => part.name)
     .filter(
-      (name) => name !== 'unknown_tool' && name !== 'ask_user' && !isPrivateContextTool(name),
+      (name) =>
+        name !== 'unknown_tool' &&
+        name !== 'ask_user' &&
+        name !== 'text_perspectives' &&
+        !isPrivateContextTool(name),
     );
 }
 

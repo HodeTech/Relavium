@@ -432,6 +432,8 @@ export type {
   AskUserRequest,
 } from './tools/ask-user.js';
 export { DEFAULT_TOOL_RESULT_LIMITS } from './tools/types.js';
+export { TEXT_PERSPECTIVE_MAX_INPUT_BYTES } from './tools/text-perspectives.js';
+export type { TextPerspectiveTurnOptions } from './tools/text-perspectives.js';
 export { markUntrusted, unwrapUntrusted, isUntrusted } from './tools/untrusted.js';
 export {
   noRequestContext,

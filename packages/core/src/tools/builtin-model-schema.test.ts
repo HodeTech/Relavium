@@ -58,6 +58,7 @@ const SHAPES: readonly Shape[] = [
   { id: 'notify', properties: ['title', 'body'], required: ['title', 'body'] },
   { id: 'read_media', properties: ['handle'], required: ['handle'] },
   { id: 'invoke_agent', properties: ['nodeId', 'input'], required: ['nodeId'] },
+  { id: 'text_perspectives', properties: ['perspectives'], required: ['perspectives'] },
   { id: 'ask_user', properties: ['questions'], required: ['questions'] },
   {
     id: 'propose_note',
