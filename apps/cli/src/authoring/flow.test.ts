@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { workflowSourceDigest } from '../run-core/source-digest.js';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -121,6 +123,209 @@ describe('authoring native review', () => {
       enterAtVisible();
       expect(await replacement).toEqual({ kind: 'closed' });
       expect(port.current()).toBe(reviewed);
+    } finally {
+      channel.ui.dispose();
+    }
+  });
+
+  it('manages obsolete kept definitions without revalidation, refuses Plan and cancelled discard, preserves unrelated current draft', async () => {
+    let now = 0;
+    let canSave = true;
+    const channel = createNativePromptChannel({ now: () => now });
+    channel.ui.bindVisibility((snapshot) => snapshot === channel.ui.getSnapshot());
+    const port = createAuthoringPort(
+      { cwd, home, ownerSessionId: 'session-preview', canSave: () => canSave },
+      channel.flow,
+    );
+    const store = port.privateStore;
+    if (store === undefined) throw new Error('Missing fixture store');
+    const content =
+      'id: obsolete\nprovider: anthropic\nmodel: no-longer-known\nsystem_prompt: Summarize text.\ntools: []\n';
+    const draft: draftModule.ArtifactDraft = {
+      kind: 'agent',
+      content,
+      slug: 'obsolete',
+      reviewOnly: true,
+      generated: true,
+      routes: [],
+      tools: [],
+      notices: [],
+    };
+    const id = randomUUID();
+    const digest = workflowSourceDigest(content);
+    store.keep({ id, draft, digest });
+    const unrelated = draftModule.makeStarterDraft({ home, cwd });
+    port.setCurrent(unrelated);
+    const acknowledge = () => {
+      now += 1000;
+      channel.ui.shown(channel.ui.getSnapshot());
+      now += 1500;
+    };
+    const choose = async (label: string) => {
+      await vi.waitFor(() =>
+        expect(channel.ui.getSnapshot().options.map((item) => item.label)).toContain(label),
+      );
+      const snapshot = channel.ui.getSnapshot();
+      const index = snapshot.options.findIndex((item) => item.label === label);
+      for (let step = snapshot.selected; step < index; step++) {
+        acknowledge();
+        channel.ui.input('', down);
+      }
+      for (let step = snapshot.selected; step > index; step--) {
+        acknowledge();
+        channel.ui.input('', { ...none, upArrow: true });
+      }
+      acknowledge();
+      channel.ui.input('', enter);
+    };
+    const selection = `agent · obsolete · ${id.slice(0, 8)}`;
+    try {
+      canSave = false;
+      const planned = runAuthoringFlow(port, 'home', true, 'reopen-private');
+      await choose(selection);
+      await vi.waitFor(() =>
+        expect(channel.ui.getSnapshot().options.map((item) => item.label)).toContain(
+          'Revalidate and review',
+        ),
+      );
+      expect(channel.ui.getSnapshot().options.map((item) => item.label)).not.toContain(
+        'Discard kept draft',
+      );
+      await choose('Close');
+      await planned;
+      expect(store.list()).toHaveLength(1);
+
+      canSave = true;
+      const denied = runAuthoringFlow(port, 'home', true, 'reopen-private');
+      await choose(selection);
+      await choose('Discard kept draft');
+      await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('chord'));
+      acknowledge();
+      channel.ui.input('n', ctrl);
+      expect(await denied).toEqual({ kind: 'closed' });
+      expect(store.list()).toHaveLength(1);
+
+      const discarded = runAuthoringFlow(port, 'home', true, 'reopen-private');
+      await choose(selection);
+      await choose('Discard kept draft');
+      await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('chord'));
+      acknowledge();
+      channel.ui.input('y', ctrl);
+      await vi.waitFor(() => expect(store.list()).toHaveLength(0));
+      await vi.waitFor(() =>
+        expect(channel.ui.getSnapshot().message).toContain('Private draft discarded'),
+      );
+      acknowledge();
+      channel.ui.input('', enter);
+      await discarded;
+      expect(port.current()).toBe(unrelated);
+
+      store.keep({ id, draft, digest });
+      port.setCurrent(draft, id);
+      const matching = runAuthoringFlow(port, 'home', true, 'resume');
+      await choose('Discard kept draft');
+      await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('chord'));
+      acknowledge();
+      channel.ui.input('y', ctrl);
+      await vi.waitFor(() => expect(port.current()).toBeUndefined());
+      await vi.waitFor(() =>
+        expect(channel.ui.getSnapshot().message).toContain('Private draft discarded'),
+      );
+      acknowledge();
+      channel.ui.input('', enter);
+      await matching;
+      expect(store.list()).toEqual([]);
+    } finally {
+      channel.ui.dispose();
+    }
+  });
+
+  it('refuses stale kept selections before revalidation, and a reopened receipt cannot be kept after external discard', async () => {
+    let now = 0;
+    const channel = createNativePromptChannel({ now: () => now });
+    channel.ui.bindVisibility((snapshot) => snapshot === channel.ui.getSnapshot());
+    const port = createAuthoringPort({ cwd, home, ownerSessionId: 'session-stale' }, channel.flow);
+    const store = port.privateStore;
+    if (store === undefined) throw new Error('Missing fixture store');
+    const draft: draftModule.ArtifactDraft = {
+      ...draftModule.makeStarterDraft({ cwd, home }),
+      generated: true,
+      reviewOnly: true,
+    };
+    const id = randomUUID();
+    const digest = workflowSourceDigest(draft.content);
+    const receipt = { id, draft, digest };
+    store.keep(receipt);
+    const acknowledge = () => {
+      now += 1000;
+      channel.ui.shown(channel.ui.getSnapshot());
+      now += 1500;
+    };
+    const enter = () => {
+      acknowledge();
+      channel.ui.input('', { ...none, return: true });
+    };
+    try {
+      const stale = runAuthoringFlow(port, 'home', true, 'reopen-private');
+      await vi.waitFor(() =>
+        expect(channel.ui.getSnapshot().message).toContain('Choose a privately kept definition'),
+      );
+      enter();
+      await vi.waitFor(() =>
+        expect(channel.ui.getSnapshot().options.map((item) => item.label)).toContain(
+          'Revalidate and review',
+        ),
+      );
+      store.discard(id, digest);
+      enter();
+      await vi.waitFor(() =>
+        expect(channel.ui.getSnapshot().message).toContain('Kept draft changed'),
+      );
+      expect(port.current()).toBeUndefined();
+      enter();
+      await stale;
+
+      store.keep(receipt);
+      const reopened = runAuthoringFlow(port, 'home', true, 'reopen-private');
+      await vi.waitFor(() =>
+        expect(channel.ui.getSnapshot().message).toContain('Choose a privately kept definition'),
+      );
+      enter();
+      await vi.waitFor(() =>
+        expect(channel.ui.getSnapshot().options.map((item) => item.label)).toContain(
+          'Revalidate and review',
+        ),
+      );
+      enter();
+      await vi.waitFor(() =>
+        expect(channel.ui.getSnapshot().options.map((item) => item.label)).toContain(
+          'Discard kept draft',
+        ),
+      );
+      expect(port.currentReceipt()).toBe(id);
+      expect(port.currentIsKept()).toBe(true);
+      store.discard(id, digest);
+      expect(channel.ui.getSnapshot().options.map((item) => item.label)).not.toContain(
+        'Keep privately',
+      );
+      acknowledge();
+      channel.ui.input('', { ...none, escape: true });
+      await reopened;
+      expect(store.list()).toEqual([]);
+    } finally {
+      channel.ui.dispose();
+    }
+  });
+
+  it('leaves older long session IDs usable without enabling private custody', () => {
+    const channel = createNativePromptChannel();
+    try {
+      const port = createAuthoringPort(
+        { cwd, home, ownerSessionId: 'x'.repeat(129) },
+        channel.flow,
+      );
+      expect(port.privateStore).toBeUndefined();
+      expect(port.current()).toBeUndefined();
     } finally {
       channel.ui.dispose();
     }

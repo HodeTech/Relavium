@@ -43,7 +43,7 @@ export function validateReviewedDraft(
       { provider: agent.provider, model: agent.model },
       ...(agent.fallback_chain ?? []),
     ])
-      assertRoute(route.provider, route.model, agent.tools.length !== 0, facts);
+      assertReviewedRoute(route.provider, route.model, agent.tools.length !== 0, facts);
   }
   if (parsed.kind === 'workflow') {
     for (const node of parsed.definition.workflow.nodes) {
@@ -51,7 +51,7 @@ export function validateReviewedDraft(
       const agent = agents.find((candidate) => candidate.id === node.agent_ref);
       if (agent === undefined)
         throw new GeneratedPolicyError('agent_ref', 'Use a declared inline agent.');
-      assertRoute(
+      assertReviewedRoute(
         agent.provider,
         node.model,
         (node.tools ?? agent.tools ?? []).length !== 0,
@@ -64,7 +64,7 @@ export function validateReviewedDraft(
   return { parsed, content: canonical };
 }
 
-function assertRoute(
+export function assertReviewedRoute(
   provider: AgentDefinition['provider'],
   model: string,
   usesTools: boolean,

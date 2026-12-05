@@ -34,7 +34,7 @@ import {
   preparePrivateDraft,
   type PrivateDraftOptions,
 } from './private-drafts.js';
-import type { AuthoredKind } from '@relavium/authoring';
+import { detectAndParse, type AuthoredKind } from '@relavium/authoring';
 import { PrivateDraftStore } from './private-drafts-store.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
 import { nativeWriteFailureFacts } from '../engine/tool-host/fs-native-write.js';
@@ -46,6 +46,8 @@ export interface AuthoringPort {
   readonly setCurrent: (draft: ArtifactDraft | undefined, keptId?: string) => void;
   readonly privateStore?: PrivateDraftStore;
   readonly currentReceipt: () => string | undefined;
+  readonly currentIsKept: () => boolean;
+  readonly markCurrentKept: (id: string) => void;
   readonly lastRequest: () => string | undefined;
   readonly rememberRequest: (request: string) => void;
 }
@@ -56,9 +58,10 @@ export function createAuthoringPort(
   let current: ArtifactDraft | undefined;
   let request: string | undefined;
   let receipt: string | undefined;
+  let kept = false;
   const owner = options.ownerSessionId;
   const privateStore =
-    owner === undefined
+    owner === undefined || owner.length === 0 || owner.length > 128
       ? undefined
       : new PrivateDraftStore({
           home: options.home,
@@ -69,6 +72,10 @@ export function createAuthoringPort(
   return {
     ...(privateStore === undefined ? {} : { privateStore }),
     currentReceipt: () => receipt,
+    currentIsKept: () => kept,
+    markCurrentKept: (id) => {
+      if (receipt === id) kept = true;
+    },
     options,
     flow,
     current: () => current,
@@ -77,8 +84,10 @@ export function createAuthoringPort(
       request = value;
     },
     setCurrent: (draft, keptId) => {
-      if (current !== draft)
+      if (current !== draft) {
         receipt = draft?.reviewOnly === true ? (keptId ?? randomUUID()) : undefined;
+        kept = draft?.reviewOnly === true && keptId !== undefined;
+      }
       current = draft;
     },
   };
@@ -117,7 +126,12 @@ export function authoringChoices(
         ]),
     ...(port.current() === undefined
       ? []
-      : [{ value: 'resume' as const, label: 'Resume unsaved draft' }]),
+      : [
+          {
+            value: 'resume' as const,
+            label: port.currentIsKept() ? 'Review current kept draft' : 'Resume unsaved draft',
+          },
+        ]),
     {
       value: 'describe',
       label: 'Describe a project workflow',
@@ -143,11 +157,11 @@ export function authoringChoices(
     {
       value: 'validate-yaml',
       label: 'Validate YAML for review',
-      hint: 'Single-line YAML or JSON; no provider, run or publish',
+      hint: 'Offline; model routes require installed verified metadata',
     },
     ...(port.privateStore === undefined
       ? []
-      : [{ value: 'reopen-private' as const, label: 'Reopen a privately kept draft' }]),
+      : [{ value: 'reopen-private' as const, label: 'Manage privately kept drafts' }]),
     ...(authorOnly
       ? []
       : [
@@ -297,7 +311,7 @@ async function validatePasted(
   if ((kind !== 'workflow' && kind !== 'agent') || signal.aborted) return undefined;
   const content = await flow.at(1).text({
     message:
-      'Enter single-line flow-style YAML or JSON (4,096 characters max). Validation uses no provider.',
+      'Single-line flow YAML or JSON (4,096 chars). No provider call; model routes require installed verified metadata.',
     validate: (value) =>
       value.trim().length === 0 || value.length > MAX_AUTHORING_REQUEST_CHARS
         ? 'Enter a definition in 1–4,096 characters.'
@@ -305,6 +319,75 @@ async function validatePasted(
   });
   if (typeof content !== 'string' || signal.aborted) return undefined;
   return preparePrivateDraft(kind, content, privateOptions(port)).draft;
+}
+
+async function confirmsReplacement(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const current = port.current();
+  if (current === undefined) return !signal.aborted;
+  const replace = await flow.at(0).select({
+    message: port.currentIsKept()
+      ? 'A kept draft is open. Replace the current preview?'
+      : 'An unsaved draft is open. Replace it?',
+    options: [
+      { value: 'keep', label: 'Keep existing draft' },
+      { value: 'replace', label: 'Replace with new draft' },
+    ],
+    initialValue: 'keep',
+  });
+  return replace === 'replace' && !signal.aborted && port.current() === current;
+}
+
+type KeptDraft = ReturnType<PrivateDraftStore['list']>[number];
+function keptDraftLabel(item: KeptDraft): string {
+  try {
+    const parsed = detectAndParse(
+      item.content,
+      'kept draft',
+      item.kind === 'agent' ? '.agent.yaml' : '.relavium.yaml',
+    );
+    return `${item.kind} · ${overview(parsed.slug, 24)} · ${item.id.slice(0, 8)}`;
+  } catch {
+    // Obsolete definitions still need an identifiable discard action.
+    return `${item.kind} · ${item.id.slice(0, 8)}`;
+  }
+}
+
+async function discardKept(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  item: Pick<KeptDraft, 'id' | 'digest'>,
+  stillCurrent?: () => boolean,
+): Promise<boolean> {
+  const store = port.privateStore;
+  if (store === undefined || port.options.canSave?.() === false || signal.aborted) return false;
+  const answer = await flow.at(2).chord({
+    message: 'Discard this privately kept definition?',
+    details: ['Only this kept definition is removed. No project files change.'],
+    allow: 'Discard draft',
+    deny: 'Keep draft',
+  });
+  if (
+    answer !== 'allow' ||
+    signal.aborted ||
+    port.options.canSave?.() === false ||
+    stillCurrent?.() === false
+  )
+    return false;
+  store.discard(item.id, item.digest);
+  const current = port.current();
+  if (
+    current !== undefined &&
+    port.currentReceipt() === item.id &&
+    workflowSourceDigest(current.content) === item.digest
+  )
+    port.setCurrent(undefined);
+  await flow.done({ message: 'Private draft discarded.', lines: [] });
+  return true;
 }
 
 async function prepareDraft(
@@ -329,17 +412,48 @@ async function prepareDraft(
         return undefined;
       }
       const selected = await flow.at(1).select({
-        message: 'Choose a kept definition to revalidate.',
-        options: drafts.map((item) => ({
-          value: item.id,
-          label: `${item.kind} · ${item.id.slice(0, 8)}`,
-        })),
+        message: 'Choose a privately kept definition.',
+        options: drafts.map((item) => ({ value: item.id, label: keptDraftLabel(item) })),
       });
       const draft = drafts.find((item) => item.id === selected);
       if (signal.aborted || draft === undefined) return undefined;
-      const reopened = preparePrivateDraft(draft.kind, draft.content, privateOptions(port)).draft;
-      port.setCurrent(reopened, draft.id);
-      return reopened;
+      const action = await flow.at(1).select({
+        message: keptDraftLabel(draft),
+        options: [
+          { value: 'review', label: 'Revalidate and review' },
+          ...(port.options.canSave?.() === false
+            ? []
+            : [{ value: 'discard', label: 'Discard kept draft' }]),
+          { value: 'close', label: 'Close' },
+        ],
+      });
+      if (signal.aborted) return undefined;
+      if (action === 'discard') {
+        await discardKept(port, flow, signal, draft);
+        return undefined;
+      }
+      if (action !== 'review' || !(await confirmsReplacement(port, flow, signal))) return undefined;
+      // A different process may have discarded the selection while the popup awaited an answer.
+      const fresh = port.privateStore
+        ?.list()
+        .find((item) => item.id === draft.id && item.digest === draft.digest);
+      if (signal.aborted) return undefined;
+      if (fresh === undefined) {
+        await flow.fail(1, 'Kept draft changed.', 'Reopen the list to see current definitions.');
+        return undefined;
+      }
+      const reopened = preparePrivateDraft(fresh.kind, fresh.content, privateOptions(port));
+      if (signal.aborted) return undefined;
+      if (reopened.digest !== fresh.digest) {
+        await flow.fail(
+          1,
+          'Kept definition needs a fresh review.',
+          'Canonical bytes changed. Discard or validate a new definition explicitly.',
+        );
+        return undefined;
+      }
+      port.setCurrent(reopened.draft, fresh.id);
+      return reopened.draft;
     }
     case 'wizard':
       return wizardDraft(port, flow, signal);
@@ -437,13 +551,21 @@ async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: R
       ...(writable ? [{ value: 'save', label: 'Save new file' }] : []),
       ...(state.draft.reviewOnly === true ? [] : [{ value: 'rename', label: 'Rename draft' }]),
       ...(state.draft.reviewOnly === true && port.privateStore !== undefined && !plan
-        ? [
-            {
-              value: 'keep-privately',
-              label: 'Keep privately',
-              hint: 'Store reviewed definition outside project',
-            },
-          ]
+        ? port.currentIsKept()
+          ? [
+              {
+                value: 'discard-privately',
+                label: 'Discard kept draft',
+                hint: 'Remove this private definition',
+              },
+            ]
+          : [
+              {
+                value: 'keep-privately',
+                label: 'Keep privately',
+                hint: 'Store reviewed definition outside project',
+              },
+            ]
         : []),
       { value: 'details', label: 'Inspect details' },
       { value: 'close', label: 'Keep draft and close' },
@@ -603,6 +725,7 @@ async function reviewDraft(
         if (
           id !== undefined &&
           state.draft.reviewOnly === true &&
+          !port.currentIsKept() &&
           port.options.canSave?.() !== false &&
           port.privateStore !== undefined
         ) {
@@ -616,6 +739,7 @@ async function reviewDraft(
             answer === 'allow' &&
             !signal.aborted &&
             port.current() === state.draft &&
+            !port.currentIsKept() &&
             port.currentReceipt() === id
           ) {
             port.privateStore.keep({
@@ -623,9 +747,33 @@ async function reviewDraft(
               draft: state.draft,
               digest: workflowSourceDigest(state.draft.content),
             });
+            port.markCurrentKept(id);
             flow.note('Definition kept privately.');
           }
         }
+        break;
+      }
+      case 'discard-privately': {
+        const id = port.currentReceipt();
+        const store = port.privateStore;
+        if (
+          id === undefined ||
+          store === undefined ||
+          state.draft.reviewOnly !== true ||
+          !port.currentIsKept() ||
+          port.options.canSave?.() === false ||
+          port.current() !== state.draft
+        )
+          break;
+        const discarded = await discardKept(
+          port,
+          flow,
+          signal,
+          { id, digest: workflowSourceDigest(state.draft.content) },
+          () =>
+            port.current() === state.draft && port.currentReceipt() === id && port.currentIsKept(),
+        );
+        if (discarded) return undefined;
         break;
       }
       case 'rename':
@@ -699,22 +847,17 @@ export async function runAuthoringFlow(
     const value =
       choice ??
       (await flow.at(0).select({
-        message: 'Create or validate a definition',
+        message: 'Choose an authoring action',
         options: authoringChoices(port, authorOnly),
       }));
     if (!accepted(value)) return closed;
     if (value === 'describe' && port.options.generate === undefined) return { kind: 'open-author' };
-    if (port.current() !== undefined && value !== 'resume') {
-      const replace = await flow.at(0).select({
-        message: 'An unsaved draft is open. Replace it?',
-        options: [
-          { value: 'keep', label: 'Keep existing draft' },
-          { value: 'replace', label: 'Replace with new draft' },
-        ],
-        initialValue: 'keep',
-      });
-      if (replace !== 'replace' || signal.aborted) return closed;
-    }
+    if (
+      value !== 'resume' &&
+      value !== 'reopen-private' &&
+      !(await confirmsReplacement(port, flow, signal))
+    )
+      return closed;
     const draft = await prepareDraft(port, flow, signal, value);
     if (draft === undefined || signal.aborted) return closed;
     port.setCurrent(draft);

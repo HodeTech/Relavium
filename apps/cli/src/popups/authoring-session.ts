@@ -20,7 +20,7 @@ export function openAuthoringPopup(
           name: 'Choose',
           content: {
             kind: 'list',
-            lead: 'Choose how to create a project artifact.',
+            lead: 'Choose an authoring action.',
             rows: choices.map((choice) => ({
               id: choice.value,
               label: choice.label,

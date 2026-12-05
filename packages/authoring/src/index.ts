@@ -19,4 +19,8 @@ export {
   GENERATED_READ_TOOLS,
   validateGeneratedArtifact,
 } from './generated.js';
-export { REVIEWED_DRAFT_MAX_CHARS, validateReviewedDraft } from './reviewed-draft.js';
+export {
+  REVIEWED_DRAFT_MAX_CHARS,
+  validateReviewedDraft,
+  assertReviewedRoute,
+} from './reviewed-draft.js';

@@ -2,6 +2,8 @@ import {
   AuthoringError,
   REVIEWED_DRAFT_MAX_CHARS,
   validateReviewedDraft,
+  assertReviewedRoute,
+  GeneratedPolicyError,
   type AuthoredKind,
 } from '@relavium/authoring';
 import { WorkflowParseError, WorkflowValidationError } from '@relavium/core';
@@ -9,7 +11,7 @@ import { scrubSecrets } from '@relavium/llm';
 
 import { CliError } from '../process/errors.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
-import type { ArtifactDraft, DraftHostOptions } from './draft.js';
+import type { ArtifactDraft, DraftHostOptions, DraftRoute } from './draft.js';
 import { withAuthoringFacts } from './preflight.js';
 
 export interface PrivateDraftOptions extends Pick<DraftHostOptions, 'home' | 'route' | 'generate'> {
@@ -25,6 +27,12 @@ export interface PrivateDraft {
 const MAX_BYTES = 192_000;
 const MAX_REQUEST = 4096;
 const MAX_ATTEMPTS = 2;
+const ROUTE_REMEDY =
+  'Generated previews use the selected model route only. Select another route in /models and try again.';
+
+function sameRoute(candidate: DraftRoute | undefined, expected: DraftRoute): boolean {
+  return candidate?.provider === expected.provider && candidate.model === expected.model;
+}
 
 function refuse(message: string): never {
   throw new CliError('invalid_invocation', message);
@@ -35,6 +43,7 @@ export function preparePrivateDraft(
   kind: AuthoredKind,
   content: string,
   options: PrivateDraftOptions,
+  expectedRoute?: DraftRoute,
 ): PrivateDraft {
   options.assertAdmitting();
   if (Buffer.byteLength(content, 'utf8') > MAX_BYTES || scrubSecrets(content) !== content)
@@ -54,18 +63,24 @@ export function preparePrivateDraft(
       : (parsed.definition.workflow.agents ?? []).flatMap((agent) =>
           '$ref' in agent ? [] : [agent],
         );
-  const routes = new Set(
-    agents.flatMap((agent) => [
-      `${agent.provider} / ${agent.model}`,
-      ...(agent.fallback_chain ?? []).map((route) => `${route.provider} / ${route.model}`),
-    ]),
-  );
+  const candidates: DraftRoute[] = agents.flatMap((agent) => [
+    { provider: agent.provider, model: agent.model },
+    ...(agent.fallback_chain ?? []),
+  ]);
   if (parsed.kind === 'workflow')
     for (const node of parsed.definition.workflow.nodes) {
       if (node.type !== 'agent' || node.model === undefined) continue;
       const agent = agents.find((candidate) => candidate.id === node.agent_ref);
-      if (agent !== undefined) routes.add(`${agent.provider} / ${node.model}`);
+      if (agent !== undefined) candidates.push({ provider: agent.provider, model: node.model });
     }
+  if (
+    expectedRoute !== undefined &&
+    candidates.some((candidate) => !sameRoute(candidate, expectedRoute))
+  )
+    refuse(ROUTE_REMEDY);
+  const routes = new Set(
+    candidates.map((candidate) => `${candidate.provider} / ${candidate.model}`),
+  );
   return {
     digest: workflowSourceDigest(prepared.content),
     draft: Object.freeze({
@@ -88,9 +103,24 @@ export async function generatePrivateDraft(
   options: PrivateDraftOptions,
   signal: AbortSignal,
 ): Promise<PrivateDraft> {
-  const route = options.route?.();
-  if (route === undefined || options.generate === undefined)
-    refuse('Select a configured model before authoring.');
+  const selected = options.route?.();
+  if (selected === undefined || options.generate === undefined)
+    refuse('Select a configured model in /models before authoring.');
+  const route = { ...selected };
+  try {
+    withAuthoringFacts(options.home, (facts) =>
+      assertReviewedRoute(route.provider, route.model, false, facts),
+    );
+  } catch (error) {
+    if (error instanceof GeneratedPolicyError)
+      refuse(
+        'Selected route lacks installed verified text capabilities. Use /models to choose another route.',
+      );
+    throw error;
+  }
+  const assertSelected = () => {
+    if (!sameRoute(options.route?.(), route)) refuse(ROUTE_REMEDY);
+  };
   if (userSelectedRequest.trim() === '' || userSelectedRequest.length > MAX_REQUEST)
     refuse('Describe the artifact in 1–4,096 characters.');
   if (scrubSecrets(userSelectedRequest) !== userSelectedRequest)
@@ -98,6 +128,7 @@ export async function generatePrivateDraft(
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     signal.throwIfAborted();
     options.assertAdmitting();
+    assertSelected();
     const result = await options.generate({
       prompt: 'authoring',
       model: route.model,
@@ -111,11 +142,12 @@ export async function generatePrivateDraft(
         correction:
           attempt === 0
             ? ''
-            : 'Return valid YAML of the selected kind with inline definitions and explicit permitted tool lists.',
+            : 'Return valid YAML of the selected kind using only the supplied provider and model for every route, with inline definitions and explicit permitted tool lists.',
       }),
     });
     signal.throwIfAborted();
     options.assertAdmitting();
+    assertSelected();
     if (result.kind !== 'completed')
       refuse(
         result.kind === 'budget'
@@ -132,6 +164,7 @@ export async function generatePrivateDraft(
           .replace(/^\x60{3}(?:yaml|yml)?\s*\n/u, '')
           .replace(/\n\x60{3}$/u, ''),
         options,
+        route,
       );
     } catch (error) {
       if (
@@ -146,7 +179,7 @@ export async function generatePrivateDraft(
     }
   }
   refuse(
-    'No valid draft was produced in two attempts. Check the selected schema, route and tool grants.',
+    'No valid draft was produced in two attempts. Check the selected schema and tool grants; use /models to select another route.',
   );
 }
 

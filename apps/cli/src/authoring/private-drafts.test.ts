@@ -22,7 +22,8 @@ describe('private draft preview', () => {
       action({
         unwired: [],
         catalog: (model, provider) =>
-          model === 'claude-sonnet-4-6' && provider === 'anthropic'
+          (provider === 'anthropic' && ['claude-sonnet-4-6', 'claude-haiku-4-5'].includes(model)) ||
+          (provider === 'openai' && model === 'gpt-4.1')
             ? {
                 tools: true,
                 streaming: true,
@@ -99,5 +100,105 @@ describe('private draft preview', () => {
       correction: '',
     });
     expect(generate.mock.calls[1]?.[0].user).not.toContain('invalid untrusted result');
+  });
+
+  it.each([
+    ['agent', agent.replace('claude-sonnet-4-6', 'claude-haiku-4-5')],
+    [
+      'agent',
+      agent
+        .replace('provider: anthropic', 'provider: openai')
+        .replace('claude-sonnet-4-6', 'gpt-4.1'),
+    ],
+    ['agent', agent + 'fallback_chain:\n  - {provider: openai, model: gpt-4.1, max_attempts: 1}\n'],
+    [
+      'workflow',
+      `schema_version: '1.0'
+workflow:
+  id: review
+  agents:
+    - id: summary
+      provider: anthropic
+      model: claude-sonnet-4-6
+      system_prompt: Summarize text only.
+      tools: []
+  nodes:
+    - { id: start, type: input }
+    - { id: main, type: agent, agent_ref: summary, model: claude-haiku-4-5 }
+    - { id: out, type: output }
+  edges:
+    - { from: start, to: main }
+    - { from: main, to: out }
+`,
+    ],
+  ] as const)(
+    'refuses generated alternate routes but admits explicitly authored verified %s routes',
+    async (kind, text) => {
+      expect(() => preparePrivateDraft(kind, text, options())).not.toThrow();
+      const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>().mockResolvedValue({
+        kind: 'completed',
+        stopReason: 'stop',
+        text,
+        content: [],
+        usage: { input: 1, output: 1 },
+      });
+      await expect(
+        generatePrivateDraft(
+          kind,
+          'Summarize text',
+          {
+            ...options(),
+            generate,
+            route: () => ({ provider: 'anthropic', model: 'claude-sonnet-4-6' }),
+          },
+          new AbortController().signal,
+        ),
+      ).rejects.toThrow(/\/models/);
+      expect(generate).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('refuses an unverified selected route before charging any auxiliary request', async () => {
+    const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>();
+    await expect(
+      generatePrivateDraft(
+        'agent',
+        'Summarize text',
+        {
+          ...options(),
+          generate,
+          route: () => ({ provider: 'anthropic', model: 'unverified-model' }),
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/\/models/);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('does not accept late output after the current route changes during generation', async () => {
+    let model = 'claude-sonnet-4-6';
+    const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>().mockImplementation(() => {
+      model = 'claude-haiku-4-5';
+      return Promise.resolve({
+        kind: 'completed',
+        stopReason: 'stop',
+        text: agent,
+        content: [],
+        usage: { input: 1, output: 1 },
+      });
+    });
+    await expect(
+      generatePrivateDraft(
+        'agent',
+        'Summarize text',
+        {
+          ...options(),
+          generate,
+          route: () => ({ provider: 'anthropic', model }),
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/\/models/);
+    expect(generate).toHaveBeenCalledTimes(1);
   });
 });
