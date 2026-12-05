@@ -331,3 +331,27 @@ user-started project workflow view displays bounded actual node progress
 and supports stopping only its accepted leg. No model-facing autonomous
 execution or private launch is activated; the remaining ADR-0194/0196
 qualification obligations are not counted as delivered.
+
+The foreground correction received two independent review rounds, including
+actual Home controller wiring and compact terminal rendering. The follow-up
+fixes retain the exact literal description only for recognized creation
+requests, exclude more ambiguous/quoted requests, preserve the CLI credential
+screen and normalize typed local metadata read failures without a second
+paid generation attempt. Both real Ink surfaces test visible preparation,
+readiness, Escape cancellation and retention of the previous draft at 80×24.
+The final targeted CLI suite passed 381 tests across 25 files. The actual
+Home sparse-catalog fixture passed separately; the complete authoring package
+(51 tests), core context/auxiliary-call fixtures (24 tests), and workspace
+lint, typecheck and build (21/21 tasks) passed locally. The project run fixture
+uses offline model responses; this is not a live-provider qualification.
+
+The preceding hosted run `47525497411` also exposed ordinary Home first-message
+whitespace drift, strip-only constructor syntax in the native test host, and
+stale checkpoint-wrapper assertions. These were corrected; all 17 targeted
+native/custody/checkpoint tests passed. Its three secrets causal-control shards
+reported stale complete-file workload counts. The ordinary gate and serializer
+suites independently passed 78 and 29 cases respectively; only those declared
+counts and the associated provenance assertion were synchronized (12 provenance
+tests passed). The controls and their semantic witnesses are unchanged. Hosted
+causal-control and combined CI results still require a new run; no hosted green
+result is claimed.
