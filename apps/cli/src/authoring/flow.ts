@@ -999,7 +999,12 @@ async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: R
   const sampleTestAvailable = !plan && canTestDraft(state.draft, port.options);
   const selected = await flow.at(2).select({
     message: `${state.draft.kind} · ${overview(state.draft.slug, 23)} · validated YAML`,
-    details: reviewDetails(state, destination, plan, needsReview),
+    details: [
+      ...reviewDetails(state, destination, plan, needsReview),
+      ...(state.draft.reviewOnly === true && port.privateStore === undefined
+        ? ['For personal Keep or text tests, reselect in chat.']
+        : []),
+    ],
     options: [
       {
         value: 'inspect',

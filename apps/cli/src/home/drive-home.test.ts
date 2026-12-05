@@ -2060,7 +2060,31 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
         'Project',
       ]);
       expect(requests).toHaveLength(0);
-      homeNative.shown(homeNative.getSnapshot());
+      const enterHomeLibrary = async () => {
+        homeNative.shown(homeNative.getSnapshot());
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        homeNative.input('', NATIVE_RETURN);
+      };
+      await enterHomeLibrary();
+      await vi.waitFor(
+        () => expect(homeNative.getSnapshot().message).toContain('Bundled library'),
+        { timeout: WAIT_MS },
+      );
+      await enterHomeLibrary();
+      await vi.waitFor(
+        () => expect(homeNative.getSnapshot().message).toContain('PR description reviewer'),
+        { timeout: WAIT_MS },
+      );
+      await enterHomeLibrary();
+      await vi.waitFor(() => expect(homeNative.getSnapshot().message).toContain('validated YAML'), {
+        timeout: WAIT_MS,
+      });
+      const homeReview = homeNative.getSnapshot();
+      expect(homeReview.details.join(' ')).toContain('reselect in chat');
+      expect(homeReview.options.map((option) => option.value)).not.toContain('keep-library');
+      expect(homeReview.options.map((option) => option.value)).not.toContain('test-sample');
+      expect(requests).toHaveLength(0);
+      homeNative.shown(homeReview);
       homeNative.input('', { ...NATIVE_RETURN, return: false, escape: true });
       await vi.waitFor(() => expect(props.controller.getSnapshot().nativeActionBusy).toBe(false), {
         timeout: WAIT_MS,
