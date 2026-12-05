@@ -266,3 +266,9 @@ and that is the pattern this list exists to prevent:
   Same cost, new position; it is named here so the move does not read as free.
 
 > Amended 2026-11-30: [ADR-0149](0149-the-model-request-has-a-labelled-context-region.md) defines the untrusted-content carrier from §5 as a labelled user-role region. The authored system boundary stays in force.
+
+### MVP-6 design extension — 2026-12-05
+
+ADR-0060 extends the closed authored-system constructor for session use. The admitted agent snapshot supplies all expandable literals; runtime context and invocation data remain outside that constructor. The [agent YAML contract](../reference/contracts/agent-yaml-spec.md#session-context-literals) owns the grammar and limits.
+
+Implementation follows [MVP-6 Step 3](../roadmap/phases/mvp-6.md#implementation-steps).

@@ -653,7 +653,7 @@ interface SessionContext {
   selection?: { file: string; startLine: number; endLine: number };
   gitRef?: string;           // current branch / commit, for provenance
   fsScopeTier: 'sandboxed' | 'project' | 'full';  // same tiers as workflows; default sandboxed
-  variables?: Record<string, string>;             // session-scoped {{ctx.*}} values — plaintext, NO secrets (§ Tools, secrets)
+  variables?: Record<string, string>;             // legacy plaintext surface data, never trusted system literals (§ Tools, secrets)
 }
 ```
 
@@ -665,6 +665,28 @@ and [workflow-yaml-spec.md](workflow-yaml-spec.md#tool-policy-spectools)); the c
 cap `max_cost_microcents` / `on_exceed` — the same [ADR-0028](../../decisions/0028-workflow-resource-governance.md)
 governor a workflow budget uses) live in the `[chat]` block of [config-spec.md](config-spec.md) and
 reference those canonical homes — they are not re-declared here.
+
+### Named invocation data (MVP-6 Step 3)
+
+[ADR-0060](../../decisions/0060-session-ctx-prompt-interpolation.md) defines the
+accepted delivery design. Until Step 3 lands, named one-shot inputs remain unavailable
+and the legacy context shape is unchanged.
+
+System interpolation uses the [agent snapshot's authored literals](agent-yaml-spec.md#session-context-literals).
+A host can provide fresh plaintext invocation data, including legacy flat variables,
+through a separate input. The same name and size limits apply. Duplicate keys and
+collisions with authored literals are refused. These values have untrusted provenance,
+are owned by the engine for the current invocation and are projected in a labelled
+user-role frame accompanying the current request. They remain available to that turn's
+provider retries and tool rounds, including agents with `memory: none`.
+The projection is counted in context admission and stays out of the transcript,
+`session:started`, persistence and export. Historical session contexts that contain
+`variables` remain readable and their stored values do not supply new invocation data
+when resuming. There is no rewrite of historical rows.
+
+The project-context carrier introduced in MVP-5 remains disabled on the one-shot path.
+Only explicit invocation data is projected. The model may quote plaintext in its
+ordinary response. Managed credentials stay in their existing resolution boundary.
 
 ## Session messages
 
@@ -897,7 +919,7 @@ rewritten here.
 
 A workflow `agent` node (memory has no effect there, one turn) receives **no** default injection; an explicit field may be added later and is
 outside MVP-5. A child session started by `invoke_agent` is inert and **inherits nothing**: no region, no tail, no active set. `relavium agent
-run` sends no region either (its builder option is `'none'`). Each of those three call sites passes **`instructions: off` explicitly** to the
+run` sends no project-context region either (its builder option is `'none'`). Explicit invocation data follows the [MVP-6 contract](#named-invocation-data-mvp-6-step-3). Each of those three call sites passes **`instructions: off` explicitly** to the
 instruction loader, so a later change of a default cannot start injecting repository text into an unattended run.
 
 ### One capture per turn
@@ -1152,9 +1174,10 @@ mandatory guardrails (`run_command` allowlist; `git_commit` behind approval). Pe
 
 - a session inherits the agent's tools and may only **narrow** them, never escalate;
 - a `secret`-typed value is **never interpolated** into a prompt or tool text;
-- `context.variables` (the `{{ctx.*}}` map) is **plaintext supplied by the surface** that is echoed
-  **verbatim** in the `session:started` event payload and persisted in the session row — it **MUST NOT**
-  carry an API key or any secret. Provider keys and MCP named credentials use their keychain-backed
+- Until MVP-6 Step 3, legacy `context.variables` is plaintext supplied by the surface and is
+  echoed in the `session:started` event and persisted in the session row. The
+  [accepted named-invocation design](#named-invocation-data-mvp-6-step-3) supersedes that behavior.
+  Both channels must carry plaintext only and exclude secret values. Provider keys and MCP named credentials use their keychain-backed
   resolvers. Workflow `secret` inputs have a separate [caller-supplied admission contract](workflow-yaml-spec.md#inputs);
   this does not authorise putting resolved credentials in session `context.variables`;
 - `http_request` / MCP egress is subject to the same SSRF policy as a workflow.

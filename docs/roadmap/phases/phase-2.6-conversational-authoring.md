@@ -155,7 +155,10 @@ Both stay tracked in their canonical [deferred-tasks.md](../deferred-tasks.md) e
 
 ### 2.6.A — `@relavium/authoring` package promotion + catalog-aware pre-flight
 
-Unchanged from the original plan. The authoring core exists in-tree (`apps/cli/src/authoring/authoring.ts`,
+The [MVP-6 plan](mvp-6.md) records the CLI implementation steps and source review for
+2.6.A, 2.6.B and 2.6.D. The revised [ADR-0058][] and [ADR-0060][] are Accepted (2026-12-05).
+
+The authoring core exists in-tree (`apps/cli/src/authoring/authoring.ts`,
 landed with 2.J) and is promoted to a shared `@relavium/authoring` package so desktop
 ([phase-3-desktop.md](phase-3-desktop.md)) and VS Code ([phase-4-vscode.md](phase-4-vscode.md)) can consume
 the same core.
@@ -209,12 +212,10 @@ the same core.
   [built-in-tools.md](../../reference/shared-core/built-in-tools.md#the-built-in-tools).
   *(M · `apps/cli/src/engine/build-engine.ts`, `apps/cli/src/engine/tool-host/assemble.ts`; #37, G29)*
 - **Catalog-aware `max_tokens` pre-flight** *(manual-test finding 2026-07-11):* extend
-  `validateWorkflowWithCatalog` so `create`/`import`/`export` reject-or-clamp a `max_tokens` that exceeds the
-  target model's known **output ceiling** (`MODEL_PRICING[model].maxOutputTokens` today; the live-catalog
-  `limit.output` once **2.6.Q** lands) — the authoring-surface complement to 2.6.Q's run-path clamp, since
-  today `max_tokens` is validated
-  only as a bare positive int and an over-ceiling value 400s opaquely at the wire. Leave an unknown-ceiling
-  model (custom `base_url`) as pass-through. No new ADR (rides ADR-0058).
+  the common pre-flight to surface a known output ceiling below the authored `max_tokens` on
+  `create`/`import`/`export`. The existing run path clamps each route independently.
+  Keep the authored maximum for fallback routes and leave an unknown capability unresolved.
+  See [ADR-0058][].
 - Add direct unit tests for `detectAndParse` / `buildAuthored` — today only their command wrappers are
   tested — and for the new `validateAuthoredWorkflow` this workstream introduces (it does not exist yet;
   only its `validateWorkflowWithCatalog` half ships today). Confirmed by the review as a real coverage gap
@@ -237,16 +238,15 @@ deferred items.
 
 **Tasks:**
 
-- **Conversational authoring** (unchanged): an authoring agent (an `--agent` profile or a `/author` mode)
+- **Conversational authoring** ([ADR-0058][]): an explicit `/author` flow
   whose system prompt references a **product-side knowledge pack derived — never restated** — from
   [node-types.md](../../reference/shared-core/node-types.md),
   [workflow-yaml-spec.md](../../reference/contracts/workflow-yaml-spec.md),
   [agent-yaml-spec.md](../../reference/contracts/agent-yaml-spec.md) and the Zod schemas (one minimal
   example per node type; a no-duplication check gates acceptance; never under `.claude/` — the product
   agent does not read repo-development skills). Self-correct loop: model → YAML → `detectAndParse` /
-  `validateAuthoredWorkflow` → field-named, secret-free error → model fixes. The artifact is written only
-  under accept-edits/auto with the scope-tiered host, then the surface offers *"Run it now?"* — closing
-  author → run on one screen.
+  `validateAuthoredWorkflow` → field-named, secret-free error → model fixes. The operator reviews the
+  exact YAML and decides whether to save. A saved file can open the existing confirmed run flow.
 - **In-Home authoring wizards**: bring `relavium create`'s wizard into the Home/chat palette (`/create` →
   an ink-native agent/workflow wizard over the same injectable prompter seam), so authoring starts from
   the Home, not only from a shell command.
@@ -398,17 +398,14 @@ step's central change — had **zero test coverage** at any layer. All folded, e
 
 Unchanged in intent; one absorbed deferred item makes the security mandate explicit.
 
-**Tasks:** resolve `{{ctx.*}}` in the session system prompt per
-[ADR-0060](../../decisions/0060-session-ctx-prompt-interpolation.md) — template substitution only, with the
-**per-variable provenance/taint marker** on `SessionContext` (`--input`-derived values are untrusted by
-provenance and never resolve in system position); unblock `agent run --input k=v`. *(Deferred pull-in:)*
-land the **parse-time gate on system-bound fields** — when trusted `{{inputs}}`/`{{ctx}}` are admitted into
-system positions, untrusted `run.outputs`/`read_file` references there are rejected at parse (the analyze/
-collect gate), preserving the existing secret-taint protection.
+**Tasks:** resolve opted-in `{{ctx.*}}` literals in the session system prompt per [ADR-0060][].
+Validate system template references at authored admission and preserve provenance at the engine's
+construction boundary. Carry `agent run --input k=v` in the labelled user-role context region.
+Workflow system fields retain their literal semantics and existing secret-text analysis.
 
 **Acceptance:** `{{ctx.*}}` resolves in a session prompt with the taint rule enforced and tested;
 `agent run --input` is accepted and reaches the prompt; the ADR-0060 mandatory security review passes.
-**Required ADR:** ADR-0060 (Proposed → Accepted).
+**Required ADR:** ADR-0060 (Accepted 2026-12-05).
 
 ### 2.6.E — Chat & input parity polish
 
@@ -5442,10 +5439,10 @@ flowchart LR
 
 | # | ADR | Topic | Status | Workstream |
 |---|-----|-------|--------|------------|
-| 1 | [ADR-0058][] | `@relavium/authoring` + conversational authoring | Proposed | 2.6.A / 2.6.B |
+| 1 | [ADR-0058][] | `@relavium/authoring` + conversational authoring | Accepted | 2.6.A / 2.6.B |
 | 2 | [ADR-0059][] | Mid-session model reseat | **Accepted** (shipped 2.5.G) | 2.6.C (residual) |
 | 2b | [ADR-0070][] | Durable per-model session cost attribution | **Accepted** | 2.6.C |
-| 3 | [ADR-0060][] | Session `{{ctx.*}}` interpolation | Proposed | 2.6.D |
+| 3 | [ADR-0060][] | Session `{{ctx.*}}` interpolation | Accepted | 2.6.D |
 | 4 | [ADR-0067][] | Node supported-floor `>=22` (supersedes ADR-0021) | **Accepted** | 2.6.F |
 | 5 | [ADR-0068][] | Full-screen TUI renderer + component test harness | **Accepted** | 2.6.F |
 | 5b | [ADR-0069][] | `string-width` for the CLI renderer | **Accepted** | 2.6.F |

@@ -1,80 +1,114 @@
 # ADR-0058: `@relavium/authoring` package and the conversational-authoring pre-flight contract
 
-- **Status**: Proposed
+- **Status**: Accepted 2026-12-05
 - **Date**: 2026-06-28
-- **Related**: [ADR-0026](0026-session-export-to-workflow.md), [ADR-0055](0055-cli-host-capability-seam-tool-environment-factory.md), [ADR-0057](0057-cli-chat-modes-and-per-tool-approval.md), [phase-2.6-conversational-authoring.md](../roadmap/phases/phase-2.6-conversational-authoring.md) (2.6.A/2.6.B), [product-constraints.md](../product-constraints.md), [architectural-principles.md](../standards/architectural-principles.md), [CLAUDE.md](../../CLAUDE.md) (#8 one-canonical-home)
+- **Related**: [ADR-0026](0026-session-export-to-workflow.md), [ADR-0055](0055-cli-host-capability-seam-tool-environment-factory.md), [ADR-0057](0057-cli-chat-modes-and-per-tool-approval.md), [ADR-0060](0060-session-ctx-prompt-interpolation.md), [ADR-0084](0084-consent-before-a-local-mcp-spawn.md), [ADR-0094](0094-a-tool-grant-is-checked-when-the-plan-is-built.md), [ADR-0125](0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md), [ADR-0130](0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md), [ADR-0139](0139-a-workflow-run-is-hosted-inside-the-home.md), [ADR-0148](0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md), [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), [MVP-6 plan](../roadmap/phases/mvp-6.md), [2.6.A](../roadmap/phases/phase-2.6-conversational-authoring.md#26a--relaviumauthoring-package-promotion--catalog-aware-pre-flight), [architectural principles](../standards/architectural-principles.md).
 
-> **Draft.** Proposed alongside the Phase 2.6 plan; to be reviewed and finalized (→ Accepted) when workstream 2.6.A begins. **Security review of the write surface is mandatory before Accept.**
+> Revised 2026-12-05 for the current CLI. A security design review of the write surface is mandatory before acceptance. A separate implementation security sitting is required for each affected step.
 
 ## Context
 
-Phase 2 (workstream 2.J) landed an authoring core in `apps/cli/src/authoring/authoring.ts`: it wraps
-`parseWorkflow` / `serializeWorkflow` / `parseAgent` / `buildAuthored` / `detectAndParse` from
-`@relavium/core` and drives the `create` / `import` / `export` commands. We now want a `relavium chat`
-conversation to **author** a standards-valid `.relavium.yaml` from a free-text request (the terminal
-realization of *"Start as an agent. Ship the workflow."*), and the maintainer has decided the authoring
-core should be reusable beyond the CLI — the desktop ([phase-3-desktop.md](../roadmap/phases/phase-3-desktop.md))
-and VS Code ([phase-4-vscode.md](../roadmap/phases/phase-4-vscode.md)) surfaces should consume the same
-core. Two constraints frame it: the existing `create`/`import`/`export` pre-flight is **parse-only** (it
-does not run the catalog-aware validator — only the run path does), so a wizard could accept a
-model/modality the run path rejects; and the Relavium **product** agent (`relavium chat`) never reads
-`.claude/`, so the repo-development skills there cannot serve as its authoring knowledge.
+The CLI's authoring module validates YAML for `create`, `import` and `export`. Run preparation adds
+model and tool checks. The pure engine can validate resolved agents, while the CLI currently
+leaves external `$ref` agents unresolved. The Home has a workflow launch flow. Chat's
+`/export` preserves a conversation as a linear scaffold and has its own review.
+
+MVP-6 also lets a person describe a workflow in chat, inspect the draft and save it in the project.
+The workflow can then go through the normal launch with its input, budget and approval boundaries.
+The engine stays platform-free, and desktop and VS Code can reuse the authoring contract.
+See the [product constraints](../product-constraints.md) and the
+[phase boundary](../roadmap/phases/phase-2.6-conversational-authoring.md#chat-orchestration-and-the-cli-mvp-boundary).
 
 ## Decision
 
-**We will promote the in-tree authoring core to a new shared package `@relavium/authoring`, expose a
-single catalog-aware `validateAuthoredWorkflow` pre-flight used by every authoring path, and drive a
-conversational authoring agent from a product-side knowledge pack derived from the canonical specs.**
+**Extract the pure `@relavium/authoring` package and share the `validateAuthoredWorkflow`
+pre-flight across authoring and run preparation. Give conversational drafts an explicit save
+and use the existing run confirmation for the saved result.**
 
-- **Package promotion is an extract-and-decouple, not a move.** The in-tree core
-  (`apps/cli/src/authoring/authoring.ts`) currently imports three **`apps/cli` internal** modules —
-  `findProjectConfigDir` (`../config/paths`), `CliError` (`../process/errors`, exit-code-coupled), and
-  `discoverCatalog` (`../workflows/catalog`). A new `packages/authoring` must **not** import from
-  `apps/cli` (a forbidden `packages → apps` back-edge that fails `pnpm turbo build`), so promotion **decouples**
-  those three: (a) replace `CliError` throws with a platform-free `Result`/typed error the CLI maps to its
-  own exit codes at the boundary; (b) keep catalog **discovery** CLI-side and pass the catalog **in** —
-  `validateAuthoredWorkflow(yaml, catalog)` already takes it as a parameter; (c) keep `findProjectConfigDir`
-  CLI-side (path discovery is a surface concern). The resulting package is pure TS / platform-free (engine
-  purity holds) and depends **only** on `@relavium/core` + `@relavium/shared` — a one-direction edge
-  (`authoring → core`; `core`/`shared` never import `authoring`). It adds **no new third-party dependency**;
-  the add-package ADR records the multi-surface decision (architectural-principles §9). An import-zone lint
-  fence (the Phase-0 seam-fence pattern) enforces the `packages/authoring → apps/cli` ban.
-- **One pre-flight.** Expose `validateAuthoredWorkflow(yaml, catalog)` = `parseWorkflow` +
-  `validateWorkflowWithCatalog`, and back-port it into `create`/`import`/`export` so wizard-authored and
-  conversationally-authored artifacts share one front end — a `create` can never accept what the run path
-  rejects. The self-correct loop (model → YAML → pre-flight → field-named, secret-free error → fix)
-  reuses the same `detectAndParse`. This is the sibling of session export
-  ([ADR-0026](0026-session-export-to-workflow.md)): export replays a transcript; authoring generates.
-- **Knowledge, derived not restated.** The conversational agent's knowledge is a product-side pack
-  **derived** from [node-types.md](../reference/shared-core/node-types.md),
-  [workflow-yaml-spec.md](../reference/contracts/workflow-yaml-spec.md),
-  [agent-yaml-spec.md](../reference/contracts/agent-yaml-spec.md), and the Zod schemas, plus one minimal
-  valid example per node type — never a second copy ([CLAUDE.md](../../CLAUDE.md) #8). It does **not** live
-  under `.claude/skills/`. Artifacts are written only under accept-edits/auto
-  ([ADR-0057](0057-cli-chat-modes-and-per-tool-approval.md)) with the scope-tiered host
-  ([ADR-0055](0055-cli-host-capability-seam-tool-environment-factory.md)).
+### Shared validation and external agents
 
-Considered building a new authoring package from scratch (rejected: the core already exists from 2.J —
-promote, do not duplicate); keeping authoring CLI-only (rejected: the maintainer wants desktop/VS Code to
-consume it); restating the schema in the knowledge pack (rejected: one-canonical-home — derive instead);
-and placing the knowledge under `.claude/skills/` (rejected: the product agent never reads `.claude/`).
+- Promote the portable parts of `apps/cli/src/authoring/authoring.ts` to the private
+  `@relavium/authoring` workspace package. Its runtime dependencies are `@relavium/core` and
+  `@relavium/shared`. The host owns discovery, paths, model-route lookup, effects and CLI exit codes.
+  The package takes data already read by the host and returns typed, bounded diagnostics suitable
+  for host projection. Terminal and model projections contain field locations and safe reasons.
+- Share workflow pre-flight across shell and interactive `create`, `import`, artifact export,
+  generated drafts, and fresh run preparation. Validate the graph, model capabilities, resolved
+  grants, and the CLI's wired tool arms. Pre-flight does not connect to providers or MCP servers.
+  A known output ceiling below the authored value produces a field-level advisory. Preserve
+  the authored maximum and the existing runtime clamp per route. Unknown or custom endpoint
+  capabilities remain unknown. Runtime credentials, MCP discovery, current budgets,
+  input/secret admission and launch authority are checked by the execution path.
+- Resolve explicit `$ref` entries relative to the declaring workflow file, within its
+  verified project root. The CLI reads bounded regular `.agent.yaml` or `.agent.yml` files,
+  admits the path using the existing project artifact restrictions and verifies file identity.
+  Reject absolute/remote paths, protected paths, ambiguous agent ids and unresolved references.
+  Limit each preparation to 64 reference entries and reuse the catalog’s cumulative byte and YAML-token budgets.
+  Resolve the files once per preparation, reapply graph, secret-text and grant checks to the
+  resolved definitions, and use that owned result for model, MCP and runtime preparation.
+  A hosted launch also confirms these definitions. A source change after review requires
+  a new confirmation. New runs freeze the resolved definitions under the existing workflow
+  snapshot contract. A resumed run uses its snapshot. Portable artifact export and relocation
+  by import embed the validated referenced definitions to preserve their meaning.
+- Supply an agent validator over the same strict parser. Check known model constraints and
+  tool identifiers with host knowledge, with an optional caller-supplied grant ceiling.
+  An unavailable live capability may prevent a future execution. Parse-only inspection and
+  historical session export remain available. A conversation export is evidence and a scaffold
+  that may need repair before it can run. Its run action requires the common execution checks.
+
+### Author, review and run
+
+- Start an authoring request explicitly with `/author` or the conversational choice in
+  `/create`. The authoring assistant uses a product-owned guide derived from the canonical
+  workflow and node contracts, with validated examples. The guide is loaded on demand.
+  Draft submission is a bounded, side-effect-free operation. The authoring turn has a finite
+  correction budget and its findings name only safe fields and expected shapes.
+- Generated launchable drafts may use the existing DAG, including inline per-agent model choices,
+  parallel branches and human gates. Their effect policy permits data processing and admitted
+  read-only project tools. They cannot request command execution, file output, OS/network tools,
+  MCP connections, external references, secret inputs, or authored regular-expression validators.
+  Continue to apply the existing expression ceilings and request/budget guards. The review
+  explains the actual tool access and that permitted project data may reach the selected model.
+  The general hand-authored workflow path retains its existing vocabulary and approval policy.
+- Keep a draft in the live interactive session. Show the project-relative target, validation
+  state and effect summary. Allow inspection of the exact YAML with a bounded, safely rendered
+  view. Ask, Accept Edits and Auto all require explicit Save. Plan can draft and inspect.
+  A user cancellation leaves the draft available while the owning session is active. A write
+  happens through the checked, metadata-preserving host publication path, with no overwrite.
+  Recheck target and artifact identity before publication. A stale view or name collision
+  returns to review. An ambiguous publication is reported before any retry is offered.
+- After save, offer the existing `/run` flow for the saved file. Launch verifies the exact
+  saved definition and the admitted sandboxed project scope before using that flow. Launch
+  consent is independent of save consent and uses the normal confirmed start and single-start
+  guard. Esc can leave the run flow with the saved file available under `/workflows`.
+  The authoring assistant has no launch capability. Child sessions and model-initiated runs
+  are covered by the [later orchestration work](../roadmap/phases/phase-2.6-conversational-authoring.md#chat-orchestration-and-the-cli-mvp-boundary).
+- Add the user-started `/create` wizard over the common popup host, with the shell wizard using
+  the same input normalization and builders. A dismissible `/export` hint appears in an idle
+  interactive chat eligible for export. The operator can turn it off in Settings.
+
+### Alternatives considered
+
+Considered equipping normal chat with publishing tools. That would mix a draft with regular
+file edits and the current chat mode's authority. Explicit authoring lets the host inspect the
+same candidate it may publish. Considered a separate run path for generated workflows. Reusing
+the Home launch keeps workflow inputs, gates, cost and durable history on one path. Considered
+adding catalog discovery to the shared authoring package. Injected facts let other surfaces
+use the validator with their own admitted artifact and provider sources.
 
 ## Consequences
 
 ### Positive
 
-- One authoring core, reusable by every surface; one catalog-aware pre-flight shared by wizard and
-  conversational authoring; no parse-vs-catalog drift between `create` and `run`.
-- The conversational author reuses the proven validator as its self-correct oracle, lowering cost and
-  guaranteeing run-validity.
+- An author gets the same deterministic validation before saving and before running.
+- The person sees and approves each project write and launch. Workflow runs retain the
+  existing durable snapshot and history rules.
 
 ### Negative
 
-- A new workspace package **plus an extract-and-decouple refactor** (three `apps/cli` couplings —
-  `CliError`, `discoverCatalog`, `findProjectConfigDir` — must be cut), not a free move; the CLI commands
-  re-wire to the package and the boundary maps the package's typed errors to exit codes. The `create` /
-  `import` / `export` behaviour must round-trip unchanged (regression-tested), and an import-zone lint
-  fence guards the `packages/authoring → apps/cli` ban.
-- A knowledge-derivation discipline with a no-restate check to prevent drift from the canonical specs.
-- A new write surface (the model writing files) — gated by accept-edits approval, the scope-tier host,
-  and the existing secret-taint gate in `parseWorkflow`, plus a mandatory security review.
+- Relocating a workflow with external agents embeds definitions, so the review needs to say
+  what the resulting file contains. See the
+  [workflow YAML contract](../reference/contracts/workflow-yaml-spec.md).
+- Model-generated drafts have a narrower effect vocabulary. The UI explains unsupported
+  capabilities where they are requested. New write and authority paths require a separate
+  security sitting before acceptance.

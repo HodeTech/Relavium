@@ -118,7 +118,8 @@ a run and **does not** appear in run history; the bridge between the two is expo
 
 `SessionContext` is the workspace situation a session runs against — the working
 directory, the active file/selection, the git ref (for provenance), the FS-scope tier,
-and session-scoped `{{ctx.*}}` variables. It is **auto-detected from the launching
+and legacy plaintext surface variables. The [session contract](../reference/contracts/agent-session-spec.md#session-context)
+owns the approved MVP-6 separation of authored literals and invocation data. The workspace context is **auto-detected from the launching
 surface and overridable** by the user. The session reuses the **same** filesystem-scope
 tiers and the **same** `allowedCommands` policy a workflow uses — `fs_scope = sandboxed`
 and an empty-by-default command allowlist (plus, where a person is present, the approval card for any command outside it) are the teeth that keep chat honest. The

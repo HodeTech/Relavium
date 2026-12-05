@@ -695,7 +695,7 @@ owned by the [agent-session spec](agent-session-spec.md#proposed-context-region-
 the host waits for the surface's start callback so subscribe-only consumers, including `--json`, can read it.
 A model reseat sends the counts from the held bundle. If the first applicable model changes how the
 bundle fits, the host publishes the revised counts before invoking that request. These emissions
-require the builder's `requestContext: 'chat'` choice. The `relavium agent run` builder uses `'none'`.
+require the builder's `requestContext: 'chat'` choice. The `relavium agent run` builder uses `'none'`. The accepted [named-invocation design](agent-session-spec.md#named-invocation-data-mvp-6-step-3) keeps this choice and adds no context-loaded event for explicit inputs.
 Consumers treat the event as optional.
 
 | `type` | Meaning | Key payload fields |

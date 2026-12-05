@@ -281,3 +281,9 @@ The session contract's pin list is the canonical one (capture once, never persis
 ### MVP-5 Unit 9 implementation update
 
 **2026-12-04.** Auto uses the hard-stop and risk-acceptance rules documented in ADR-0174. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
+
+### MVP-6 design extension — 2026-12-05
+
+ADR-0060 permits explicit named invocation data to accompany the current user message through the existing user-role carrier, including under memory: none. This leaves project-context capture off in one-shot agent run and adds no context-loaded event. The [session contract](../reference/contracts/agent-session-spec.md#named-invocation-data-mvp-6-step-3) distinguishes the two projections.
+
+Implementation follows [MVP-6 Step 3](../roadmap/phases/mvp-6.md#implementation-steps).

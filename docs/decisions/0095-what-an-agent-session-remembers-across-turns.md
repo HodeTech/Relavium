@@ -403,3 +403,9 @@ the text-only request still ships.
 > alone.
 
 > Amended 2026-11-30: [ADR-0149](0149-the-model-request-has-a-labelled-context-region.md) adds a projected context region and tail to §4 for policies other than `none`. The region does not consume a window turn.
+
+### MVP-6 design extension — 2026-12-05
+
+ADR-0060 adds explicitly supplied invocation data to the current request, including under memory: none, without retaining it as a conversation message or promoting historical surface variables into a new request. See the [session contract](../reference/contracts/agent-session-spec.md#named-invocation-data-mvp-6-step-3).
+
+Implementation follows [MVP-6 Step 3](../roadmap/phases/mvp-6.md#implementation-steps).
