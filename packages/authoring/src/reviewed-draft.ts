@@ -78,9 +78,9 @@ export function assertReviewedRoute(
     throw new GeneratedPolicyError('model', 'Choose a route with verified text capabilities.');
   const capability = facts.catalog(model, provider);
   if (
-    capability === undefined ||
-    capability.media.surface === 'generative' ||
-    (usesTools && !capability.tools)
+    capability === undefined
+      ? usesTools || facts.verifiedTextChatRoute?.(provider, model) !== true
+      : capability.media.surface === 'generative' || (usesTools && !capability.tools)
   )
     throw new GeneratedPolicyError(
       'model',

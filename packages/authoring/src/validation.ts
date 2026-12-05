@@ -17,6 +17,11 @@ import {
 export interface AuthoringFacts {
   readonly catalog: WorkflowModelCatalog;
   readonly customEndpoint?: (provider: AgentDefinition['provider']) => boolean;
+  /** A separately verified official text route; not evidence of tool or media support. */
+  readonly verifiedTextChatRoute?: (
+    provider: AgentDefinition['provider'],
+    model: string,
+  ) => boolean;
   readonly maxOutputTokens?: (
     provider: AgentDefinition['provider'],
     model: string,
