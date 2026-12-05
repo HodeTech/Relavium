@@ -2597,6 +2597,14 @@ export function createChatLineHandler(
   // The host's own notification channel (ADR-0148 §2), bound by the host through `setAnnouncer`; nothing is announced until it is, and
   // nothing after this invocation stopped publishing output.
   let exportHintShown = built.session.completedTurnCount > 0;
+  const exportHintEnabled = (): boolean => {
+    try {
+      return readLiveConfig().globalConfig?.preferences?.export_hint !== false;
+    } catch {
+      // A preference read must not turn a successful exchange into a failure.
+      return false;
+    }
+  };
   let announcer: Announce | undefined;
   const announce: Announce = (text, topic) => {
     if (noticesStopped()) return;
@@ -3337,7 +3345,7 @@ export function createChatLineHandler(
           latest?.role === 'assistant' &&
           latest.text.length > 0 &&
           latest.summary?.stopReason === 'stop' &&
-          readLiveConfig().globalConfig?.preferences?.export_hint !== false
+          exportHintEnabled()
         ) {
           exportHintShown = true;
           announce(
@@ -3499,7 +3507,14 @@ export function createChatLineHandler(
             canSave: () => store.getSnapshot().mode !== 'plan',
             assertAdmitting: () => built.workOwner?.assertAdmitting(),
             processes: nativeProcessesForInvocation(deps.invocation),
-            launch: deps.launchAuthored,
+            launch:
+              deps.launchAuthored === undefined
+                ? undefined
+                : async (saved) => {
+                    const message = (await deps.launchAuthored?.(saved)) ?? '';
+                    if (deps.surface !== 'home-chat' && message !== '') announce(message);
+                    return message;
+                  },
           },
           deps.notesFlow,
         )

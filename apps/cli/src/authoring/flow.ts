@@ -1,5 +1,6 @@
 import { framedFlow } from '../home/framed-flow.js';
-import { wrapLogicalLine, wrapWords } from '../render/tui/viewport.js';
+import { displayWidth, wrapLogicalLine, wrapWords } from '../render/tui/viewport.js';
+import { clipLine } from '../render/tui/sheet-frame.js';
 import { flowText } from '../render/tui/flow-text.js';
 import type { NativeChordPort, NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import type { NativePopupDescriptor } from '../render/tui/native-prompt-channel.js';
@@ -129,6 +130,7 @@ function accepted(value: string | symbol): value is AuthoringChoice {
     value === 'resume'
   );
 }
+const overview = (text: string, width = 50): string => clipLine(flowText(text), width);
 const closed: AuthoringResult = { kind: 'closed' };
 
 export function previewRows(content: string): string[] {
@@ -213,6 +215,7 @@ export async function runAuthoringFlow(
     let rows = previewRows(draft.content);
     let pages = Math.max(1, Math.ceil(rows.length / pageSize));
     let page = 0;
+    let reviewedDestination: string | undefined;
     for (;;) {
       const destination = (() => {
         try {
@@ -221,20 +224,26 @@ export async function runAuthoringFlow(
           return { ok: false as const, reason: toUserFacing(cause).message };
         }
       })();
-      const writable = destination.ok && port.options.canSave?.() !== false;
+      const requiresDetails =
+        destination.ok &&
+        (displayWidth(destination.value.display) > 50 ||
+          flowText(destination.value.display) !== destination.value.display);
+      const needsReview =
+        requiresDetails && destination.ok && reviewedDestination !== destination.value.path;
+      const writable = destination.ok && !needsReview && port.options.canSave?.() !== false;
       const selected = await flow.at(2).select({
-        message: `${draft.kind} · ${flowText(draft.slug)} · validated YAML`,
+        message: `${draft.kind} · ${overview(draft.slug, 23)} · validated YAML`,
         details: [
-          destination.ok ? flowText(destination.value.display) : flowText(destination.reason),
+          destination.ok ? overview(destination.value.display) : overview(destination.reason),
           draft.routes.length === 0
             ? 'No model required'
-            : `Models: ${flowText(draft.routes.slice(0, 2).join(', '))}${draft.routes.length > 2 ? ` (+${draft.routes.length - 2} more)` : ''}`,
-          draft.tools.length === 0 ? 'Tools: none' : `Tools: ${flowText(draft.tools.join(', '))}`,
-          ...(draft.generated
-            ? ['Permitted project data may be sent to the model. No command or file-write access.']
-            : []),
-          ...(draft.notices.length === 0 ? [] : [flowText(draft.notices[0] ?? '')]),
+            : `Model routes: ${draft.routes.length} · tools: ${draft.tools.length}`,
+          ...(draft.generated ? ['Model may receive project data; no commands or writes.'] : []),
+          ...(draft.notices.length === 0
+            ? []
+            : [`${draft.notices.length} advisories · Inspect details`]),
           ...(port.options.canSave?.() === false ? ['Plan mode: draft and inspect only.'] : []),
+          ...(needsReview ? ['Review the full destination in Details before saving.'] : []),
         ],
         options: [
           {
@@ -244,9 +253,7 @@ export async function runAuthoringFlow(
           },
           ...(writable ? [{ value: 'save', label: 'Save new file' }] : []),
           { value: 'rename', label: 'Rename draft' },
-          ...(draft.notices.length === 0 && draft.routes.length < 3
-            ? []
-            : [{ value: 'details', label: 'Inspect model routes and advisories' }]),
+          { value: 'details', label: 'Inspect details' },
           { value: 'close', label: 'Keep draft and close' },
         ],
       });
@@ -260,6 +267,7 @@ export async function runAuthoringFlow(
           try {
             draft = renameDraft(draft, name, port.options);
             port.setCurrent(draft);
+            reviewedDestination = undefined;
             rows = previewRows(draft.content);
             pages = Math.max(1, Math.ceil(rows.length / pageSize));
             page = 0;
@@ -274,16 +282,21 @@ export async function runAuthoringFlow(
         const viewing =
           selected === 'inspect'
             ? rows
-            : [
-                ...draft.routes.map((route) => `Model: ${flowText(route)}`),
-                ...draft.notices.map((notice) => flowText(notice)),
-              ].flatMap((line) => wrapLogicalLine(line, 50));
+            : previewRows(
+                [
+                  destination.ok ? `Destination: ${destination.value.display}` : destination.reason,
+                  ...(destination.ok ? [`Full path: ${destination.value.path}`] : []),
+                  ...draft.routes.map((route) => `Model: ${route}`),
+                  ...draft.tools.map((tool) => `Tool: ${tool}`),
+                  ...draft.notices.map((notice) => `Advisory: ${notice}`),
+                ].join('\n'),
+              );
         const viewPages = Math.max(1, Math.ceil(viewing.length / pageSize));
         if (selected === 'details') page = 0;
         page = Math.min(page, viewPages - 1);
         for (;;) {
           const selectedPage = await flow.at(2).select({
-            message: `${selected === 'inspect' ? 'YAML preview' : 'Model routes and advisories'} · page ${page + 1}/${viewPages}`,
+            message: `${selected === 'inspect' ? 'YAML preview' : 'Destination, models and advisories'} · page ${page + 1}/${viewPages}`,
             details: viewing.slice(page * pageSize, (page + 1) * pageSize),
             options: [
               ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
@@ -292,6 +305,13 @@ export async function runAuthoringFlow(
             ],
           });
           if (signal.aborted) return closed;
+          if (
+            selected === 'details' &&
+            destination.ok &&
+            page === viewPages - 1 &&
+            selectedPage === 'review'
+          )
+            reviewedDestination = destination.value.path;
           if (selectedPage === 'next') page++;
           else if (selectedPage === 'previous') page--;
           else break;
@@ -302,10 +322,11 @@ export async function runAuthoringFlow(
       const answer = await flow.at(2).chord({
         message: 'Save this exact reviewed YAML as a new project file?',
         details: [
-          flowText(destination.value.display),
+          overview(destination.value.display),
+          ...(requiresDetails ? ['Full destination reviewed in Details.'] : []),
           'No existing file will be replaced. Saving does not run the workflow.',
           ...(destination.value.parentIdentity === undefined
-            ? ['The project catalog will be initialized if missing.']
+            ? ['Missing project catalog directories will be initialized.']
             : []),
         ],
         allow: 'Save draft',
@@ -343,7 +364,7 @@ export async function runAuthoringFlow(
         const action = await flow.at(3).select({
           message: 'Saved workflow',
           details: [
-            flowText(saved.display),
+            overview(saved.display),
             'Launching asks separately for inputs and confirmation.',
           ],
           options: [
@@ -356,7 +377,7 @@ export async function runAuthoringFlow(
       } else {
         await flow.done({
           message: `Saved ${saved.kind}`,
-          target: flowText(saved.display),
+          target: overview(saved.display),
           lines: [draftNextAction(saved, port.options)],
         });
       }

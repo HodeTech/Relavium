@@ -56,7 +56,7 @@ export async function launchStandaloneDraft(
       projectConfigDir: () => findProjectConfigDir(opts.global.cwd, opts.home),
     }),
   });
-  try {
+  const run = async (): Promise<string> => {
     const message = await launch.open(saved.slug, saved.display, {
       expectedSourceDigest: saved.digest,
       expectedArtifactIdentity: saved.identity,
@@ -93,16 +93,22 @@ export async function launchStandaloneDraft(
               : ['Open Home for the full run detail.']),
           ],
         });
-      return message;
+      return '';
     } finally {
       await waiting.end();
     }
+  };
+  let cleanupError: CliError | undefined;
+  let result: string;
+  try {
+    result = await run();
   } finally {
     await host.close();
     if (host.abandoned) {
-      const error = new CliError('cli_internal', 'Workflow cleanup could not be confirmed.');
-      opts.cleanupUncertain(error);
-      throw error;
+      cleanupError = new CliError('cli_internal', 'Workflow cleanup could not be confirmed.');
+      opts.cleanupUncertain(cleanupError);
     }
   }
+  if (cleanupError !== undefined) throw cleanupError;
+  return result;
 }

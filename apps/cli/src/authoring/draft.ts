@@ -12,7 +12,7 @@ import { WorkflowParseError } from '@relavium/core';
 import { warnSnapshotLiterals } from './snapshot-notice.js';
 import { scrubSecrets } from '@relavium/llm';
 import { randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, relative } from 'node:path';
 
 import {
@@ -236,14 +236,20 @@ export function draftDestination(
   };
 }
 
-function sameDestination(a: DraftDestination, b: DraftDestination, created = false): boolean {
+function sameDestination(
+  a: DraftDestination,
+  b: DraftDestination,
+  created?: PathIdentity,
+): boolean {
   return (
     a.path === b.path &&
     a.projectDirectory === b.projectDirectory &&
     samePathIdentity(a.rootIdentity, b.rootIdentity) &&
     samePathIdentity(a.workspaceIdentity, b.workspaceIdentity) &&
     (b.parentIdentity === undefined
-      ? created || a.parentIdentity === undefined
+      ? created === undefined
+        ? a.parentIdentity === undefined
+        : a.parentIdentity !== undefined && samePathIdentity(a.parentIdentity, created)
       : a.parentIdentity !== undefined && samePathIdentity(a.parentIdentity, b.parentIdentity))
   );
 }
@@ -255,7 +261,7 @@ export async function saveDraft(
   options: DraftHostOptions,
   signal: AbortSignal,
 ): Promise<SavedDraft> {
-  let initialized = false;
+  let initialized: PathIdentity | undefined;
   const recheck = (): void => {
     signal.throwIfAborted();
     options.assertAdmitting?.();
@@ -279,33 +285,21 @@ export async function saveDraft(
     throw new CliError('invalid_invocation', 'Safe publication is unavailable on this filesystem.');
   recheck();
   if (destination.parentIdentity === undefined) {
-    const init = prepareProjectInit(options.cwd, options.home);
-    if (init.projectConfigDir !== destination.projectDirectory)
-      throw new CliError('invalid_invocation', 'The project destination changed.');
-    if (!init.alreadyInitialized) {
-      const result = init.publish(() => {
-        signal.throwIfAborted();
-        options.assertAdmitting?.();
-      });
-      if (result.status !== 'created')
-        throw new CliError(
-          'invalid_invocation',
-          'The project was initialized elsewhere. Review the destination again.',
-        );
-    } else {
-      // Missing catalog inside an existing marker: create one child only, after binding its parent.
-      const marker = observePathIdentity(destination.projectDirectory, 'directory');
-      if (dirname(dirname(destination.path)) !== marker.path)
-        throw new CliError('invalid_invocation', 'The catalog directory is unavailable.');
-      recheck();
-      mkdirSync(dirname(destination.path), { mode: 0o700 });
-      if (!samePathIdentity(observePathIdentity(destination.projectDirectory, 'directory'), marker))
-        throw new CliError(
-          'invalid_invocation',
-          'The catalog directory changed. Inspect the project before retrying.',
-        );
-    }
-    initialized = true;
+    const init = prepareProjectInit(options.cwd, options.home, { repairCatalogs: true });
+    if (init.projectConfigDir !== destination.projectDirectory || init.alreadyInitialized)
+      throw new CliError('invalid_invocation', 'The project destination changed. Review it again.');
+    recheck();
+    const result = init.publish(() => {
+      signal.throwIfAborted();
+      options.assertAdmitting?.();
+    });
+    initialized = result.provisioned?.find((entry) => entry.path === dirname(destination.path));
+    if (initialized === undefined)
+      throw new CliError(
+        'invalid_invocation',
+        'Catalog directory provisioning changed. Review the destination again.',
+      );
+    recheck();
   }
   const parentPath = dirname(destination.path);
   const parent = normalizeNodeFsIdentity(lstatSync(parentPath, { bigint: true }));
@@ -410,7 +404,7 @@ function correctionFor(error: unknown): string {
   if (detail instanceof WorkflowValidationError) {
     const fields = detail.issues.slice(0, 8).map(({ field }) => {
       const known =
-        /(?:^|\.)(agents|nodes|edges|inputs|model|tools|agent_ref|output_modalities|system_prompt|max_tokens|schema_version)(?:$|[.\[])/u.exec(
+        /(?:^|\.)(agents|nodes|edges|inputs|model|tools|agent_ref|output_modalities|system_prompt|max_tokens|schema_version)(?:$|[.[])/u.exec(
           field,
         )?.[1];
       return known === undefined ? 'workflow' : `workflow.${known}`;

@@ -89,6 +89,17 @@ describe('reviewed authoring drafts', () => {
     expect(generate.mock.calls[1]?.[0].user).not.toContain('not a workflow');
     expect(existsSync(join(options.cwd, '.relavium'))).toBe(false);
   });
+  it('provisions missing catalog directories inside an already initialized project', async () => {
+    const marker = join(options.cwd, '.relavium');
+    mkdirSync(marker);
+    const draft = makeStarterDraft(options);
+    const destination = draftDestination(draft, options);
+    expect(destination.parentIdentity).toBeUndefined();
+    const saved = await saveDraft(draft, destination, options, new AbortController().signal);
+    expect(readFileSync(saved.path, 'utf8')).toBe(draft.content);
+    expect(existsSync(join(marker, 'agents'))).toBe(true);
+  });
+
   it('requires save authority and writes only the reviewed file without overwriting', async () => {
     const draft = makeStarterDraft(options);
     const dest = draftDestination(draft, options);
