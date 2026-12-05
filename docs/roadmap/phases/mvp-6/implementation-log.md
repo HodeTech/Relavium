@@ -310,3 +310,24 @@ contains exactly the twelve session-coverage triggers. `d59c99d3` retains
 the exact session table inventory and leaves the new independent admission
 triggers intact. The hosted secrets causal-control gate remains unconfirmed;
 do not claim final hosted or private-profile acceptance.
+
+### Foreground authoring and sparse text-route correction (2026-12-05)
+
+The supplied Haiku 5.5 failure was traced to a local `model_catalog` row
+with empty capability JSON and a separate shipped `model_metadata` entry
+explicitly stating text input/output. [ADR-0197](../../../decisions/0197-explicit-chat-drafting-does-not-need-a-choice-popup.md)
+records the narrow tool-free preparation remedy and user-operated foreground
+entry. The actual adapter's official identity is required; no capability
+flags are invented and no credentials are retrieved for local inspection.
+Both Home and standalone chat pass their pinned adapter facts. The sparse
+row regression uses the real migrated SQLite shape and an offline model.
+
+A literal creation request now prepares an in-memory definition without an
+initial choice or generation popup. The chat reports status and supports
+Escape; the previous draft remains until explicit replacement succeeds.
+The normal review action still owns publication/launch; ordinary PR review
+requests are not intercepted as artifact requests. The existing
+user-started project workflow view displays bounded actual node progress
+and supports stopping only its accepted leg. No model-facing autonomous
+execution or private launch is activated; the remaining ADR-0194/0196
+qualification obligations are not counted as delivered.

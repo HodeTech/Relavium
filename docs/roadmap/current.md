@@ -20,8 +20,10 @@ review rounds on `development`. [PR #105](https://github.com/HodeTech/Relavium/p
 the [follow-up plan](phases/mvp-6/authoring-from-chat-follow-up.md) now includes accepted
 [ADR-0196 staged qualification](../decisions/0196-qualify-marked-workflow-admission-by-run-profile.md).
 The internal v2 text/data classifier, protected holds, reviewed source custody and exact continuation
-now have local implementation evidence. The initial production private launch and separately owed
-remaining profiles/producers are not yet qualified. The [implementation record](phases/mvp-6/implementation-log.md)
+now have local implementation evidence. [ADR-0197](../decisions/0197-explicit-chat-drafting-does-not-need-a-choice-popup.md)
+removes the redundant choice popup from explicit user draft preparation and verifies sparse official text
+metadata without inventing grants. The initial production private launch and separately owed remaining
+profiles/producers are not yet qualified. The [implementation record](phases/mvp-6/implementation-log.md)
 tracks their evidence, final checks and the maintainer PR review.
 
 <a id="what-is-active-now"></a>

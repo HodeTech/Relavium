@@ -3,7 +3,7 @@
 - **Status**: Accepted design; implementation in progress. Durable admission foundation and isolated private preview implemented. ADR-0196 stages initial tool-free text/data qualification; no marked production producer, private launch or library acceptance yet.
 - **Date**: 2026-12-05
 - **Baseline**: `development` at `04b5baf1` (PR #105). Observations include the earlier reporting baseline `bf7e08d3`; the concat guide correction has since landed.
-- **Decisions**: [ADR-0194](../../../decisions/0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md) and its prerequisite [ADR-0195](../../../decisions/0195-workflow-resume-retains-the-admitted-catalog-contract.md), amended by [ADR-0196](../../../decisions/0196-qualify-marked-workflow-admission-by-run-profile.md).
+- **Decisions**: [ADR-0194](../../../decisions/0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md) and its prerequisite [ADR-0195](../../../decisions/0195-workflow-resume-retains-the-admitted-catalog-contract.md), amended by [ADR-0196](../../../decisions/0196-qualify-marked-workflow-admission-by-run-profile.md) and [ADR-0197](../../../decisions/0197-explicit-chat-drafting-does-not-need-a-choice-popup.md).
 - **Scope**: Interactive CLI Home and standalone chat; shared deterministic validation and existing run/session engines. User-operated local benign text/data work only; no model-initiated delegation, command delegation, general background orchestration, new dependency or new surface.
 
 ## Observed journey and root causes
@@ -152,6 +152,15 @@ implemented or accepted by ADR-0196 alone.
   outstanding full ADR-0195 gates.
 
 ## Step 1 acceptance — reviewed authoring, private custody and result
+
+ADR-0197 refines the entry acceptance below: a recognized individually
+submitted literal creation request prepares a tool-free in-memory draft in
+foreground without another choice popup, while its explicit review remains
+a separate user action. Prove exact originating text, sparse official model
+metadata, ordinary review/chat exclusion, cancellation without losing a
+prior draft, and no file or execution on preparation. No private launch or
+model-controlled delegation follows from this refinement.
+
 
 - **Reported example:** enter the Turkish creation request in ordinary chat
   without PR content. At idle the person opens the offered action and

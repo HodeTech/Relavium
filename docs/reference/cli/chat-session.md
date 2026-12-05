@@ -1036,20 +1036,27 @@ or tools. Invalid candidates receive at most one correction request with
 value-free guidance. The request uses the session's ordinary auxiliary-call
 budget and accounting.
 
-An explicit, individually submitted creation request such as “Create a workflow
-that summarizes a PR description” opens a direct authoring choice in
-interactive chat. The initial recognition is intentionally conservative
-(English and Turkish creation phrases); other requests stay ordinary chat.
-The offer displays the original description, with optional paging and edit.
-Choose **Create project workflow** to use the existing reviewed project
-publication and independent run path, or **Prepare private workflow/agent**
-to review a definition without creating project files. **Send original
-message as chat** is always the ordinary-chat alternative; Escape cancels
-without generation. No attachment expansion, queued batch, non-interactive
-driver, assistant response or tool result is used as an authoring
-description. Only the chosen text and kind are sent to the isolated
-generator. Both direct choices validate the selected current text route
-and empty tool grants before showing a candidate. Plan only permits review.
+[ADR-0197](../../decisions/0197-explicit-chat-drafting-does-not-need-a-choice-popup.md)
+makes a clear, individually submitted literal creation request a foreground
+**draft preparation** action. It does not open another choice popup or
+ask the person to retype the description. The initial recognition is
+conservative (English and Turkish creation phrases); ordinary review and
+analysis requests stay in chat. No attachment expansion, queued batch,
+headless driver, assistant response or tool result becomes an authoring
+description. The existing isolated generator receives only the exact
+user-selected text and artifact kind, and validates the selected route and
+empty tool grant. The host shows preparation and its outcome in the chat;
+Escape stops it.
+
+A prepared draft is in memory, not executed or written to a project.
+The default is private preview only. A request explicitly naming a
+**project workflow** chooses the existing project producer before
+generation, but still writes nothing until separate review and save.
+Say `review draft` or `taslağı incele` to inspect the current draft, or
+open `/author` manually. An existing draft is retained unless another
+creation request explicitly starts with `replace draft:` or
+`taslağı değiştir:`. Plan cannot publish or launch.
+There is no general model-facing execution or delegation tool.
 
 The private-preview increment of [ADR-0194](../../decisions/0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md)
 adds selected-kind drafting for agents and workflows and local **Validate YAML
@@ -1075,9 +1082,9 @@ requires the native confirmation chord, never overwrites an artifact, provisions
 project catalog directories when needed, and is unavailable in Plan mode. Closing or declining keeps the draft in that live
 session. A generated draft requires sandboxed project scope. A saved workflow
 can be launched through the normal independent run confirmation;
-both chat surfaces use a modal for the accepted run leg and display its
-bounded durable completed output in pages, without adding the report to the
-model context. Parked and completed runs remain available from Home. See
+both chat surfaces display the selected run's bounded, durable node
+progress in its waiting view, allow stopping that exact leg, and show
+completed output in pages without adding the report to the model context. Parked and completed runs remain available from Home. See
 [Home authoring](home.md#creating-a-workflow-or-agent).
 
 The first successful new-chat exchange can offer a transient `/export` tip

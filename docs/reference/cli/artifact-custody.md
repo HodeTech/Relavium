@@ -11,14 +11,19 @@ owns qualification evidence and minimum-build evidence.
 
 ## Private previews
 
-In an interactive chat, explicitly request creation of a workflow or agent
-or open `/author` manually. Choose the no-project-files private preparation
-action. Generation sends only the person's
+In an interactive chat, explicitly request creation of a workflow or agent.
+A clear creation request prepares a private in-memory draft without a
+chooser; `review draft` opens its review. The manual `/author` flow remains.
+Generation sends only the person's
 selected description, artifact kind and current selected model route through
 the isolated auxiliary request. Local validation accepts the native field's
 single-line YAML flow form or JSON, not ordinary multiline paste yet.
 Neither operation is a launch grant. The selected model and verified routes
-are checked before generation or review; known local metadata is required.
+are checked before generation or review. If the local capability-cache
+row is sparse, a tool-free preview may use separately verified explicit
+shipped/current text support and the actual official adapter route; this
+does not confer tool or media capability. A conflicting generative surface,
+custom endpoint or unknown route still refuses (ADR-0197).
 
 Session-owned **Keep privately** is distinct from **Keep in memory and close**.
 The checked operator directory `~/.relavium/artifacts-v1/` carries
