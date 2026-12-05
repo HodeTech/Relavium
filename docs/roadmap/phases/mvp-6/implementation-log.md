@@ -371,3 +371,30 @@ then to the person. No validation rule, tool grant or launch admission is
 relaxed. Tested success, invalid candidates, cancellation, credential-shaped
 input, ordinary follow-up isolation and both compact chat surfaces; actual
 Home sparse-catalog fixture and core auxiliary-context checks passed.
+
+#### User-confirmed text sample and explicit project-agent preparation
+
+[ADR-0198](../../../decisions/0198-reviewed-text-drafts-can-be-tested-with-supplied-samples.md)
+separates a useful text-only sample test from actual private runtime admission.
+The chat accepts an explicit `test draft:` / `taslağı dene:` composer request,
+including multiline text, and the private agent review has a one-line sample
+action. Both require a native independent confirmation. The exact current
+minimal agent and sample are revalidated, including selected official route,
+empty tool grants and current non-Plan mode. The request is one named,
+accounted auxiliary on that route; results appear in a bounded separate view
+and not in durable session messages or subsequent model context. The normal
+project producer also accepts explicit project-agent intent at initial
+creation without converting a private receipt. The normal project workflow
+save/input/launch path is unchanged. Neither path qualifies private execution,
+general delegation, durable result attachment, or the library.
+
+Local evidence includes the actual Home Haiku 5.5 sparse-catalog fixture,
+real shared chat-handler sample success and confirmation refusal with
+multiline input, 80×24 tests of both mounted chat surfaces, and a real
+project workflow engine run using offline provider responses. The broad
+CLI increment regression passed 415 tests across 27 files; 26 core
+context/auxiliary tests and all 21 workspace lint/typecheck/build tasks
+passed. Two review rounds tightened exact input indentation and added
+full generated-guidance review before confirmation. The 60 final focused
+recognition, chat and native-flow tests passed. No live provider-call
+qualification is claimed.

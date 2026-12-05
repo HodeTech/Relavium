@@ -159,7 +159,9 @@ foreground without another choice popup, while its explicit review remains
 a separate user action. Prove exact originating text, sparse official model
 metadata, ordinary review/chat exclusion, cancellation without losing a
 prior draft, and no file or execution on preparation. No private launch or
-model-controlled delegation follows from this refinement.
+model-controlled delegation follows from this refinement. [ADR-0198](../../../decisions/0198-reviewed-text-drafts-can-be-tested-with-supplied-samples.md)
+adds a separate operator-confirmed text sample test and explicit project-agent
+preparation; neither is evidence of qualified private execution.
 
 
 - **Reported example:** enter the Turkish creation request in ordinary chat

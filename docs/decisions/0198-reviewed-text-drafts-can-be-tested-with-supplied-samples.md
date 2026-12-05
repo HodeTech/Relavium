@@ -34,7 +34,9 @@ receipt, verified selected official text model and input before independent
 visible consent. Recheck current identity, mode and route after confirmation.
 Plan may prepare and inspect drafts, not test them. The confirmation states
 which model will receive the reviewed agent guidance and supplied text, with
-no tools or conversation history. Keep and publication remain separate.
+no tools or conversation history. Show the exact guidance, route and sample
+in the compact consent view when they fit; otherwise require a paged full
+review before the independent chord. Keep and publication remain separate.
 
 Use one named engine-owned auxiliary prompt and one request through the live
 session's existing budget, accounting and cancellation path. The candidate

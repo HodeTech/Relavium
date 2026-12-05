@@ -18,7 +18,7 @@ Generation sends only the person's
 selected description, artifact kind and current selected model route through
 the isolated auxiliary request. Local validation accepts the native field's
 single-line YAML flow form or JSON, not ordinary multiline paste yet.
-Neither operation is a launch grant. The selected model and verified routes
+Neither operation is a launch grant. The operator-confirmed [text sample test](chat-session.md#create-and-describe-an-artifact) is not private execution or a durable artifact result. The selected model and verified routes
 are checked before generation or review. If the local capability-cache
 row is sparse, a tool-free preview may use separately verified explicit
 shipped/current text support and the actual official adapter route; this

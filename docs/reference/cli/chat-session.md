@@ -1058,13 +1058,31 @@ selected route and required top-level mapping (JSON is also valid).
 
 A prepared draft is in memory, not executed or written to a project.
 The default is private preview only. A request explicitly naming a
-**project workflow** chooses the existing project producer before
-generation, but still writes nothing until separate review and save.
+**project workflow** or **project agent** chooses the existing project
+producer before generation, but still writes nothing until separate review
+and save. A saved project agent starts from Home's `/agents` catalog; a
+saved project workflow offers the existing independent run confirmation.
 Say `review draft` or `taslağı incele` to inspect the current draft, or
 open `/author` manually. An existing draft is retained unless another
 creation request explicitly starts with `replace draft:` or
 `taslağı değiştir:`. Plan cannot publish or launch.
 There is no general model-facing execution or delegation tool.
+
+[ADR-0198](../../decisions/0198-reviewed-text-drafts-can-be-tested-with-supplied-samples.md)
+adds a user-operated **text sample test** for a minimal, tool-free private
+agent on the selected verified official text route. Enter
+`test draft: <sample>` or `taslağı dene: <sample>` in chat (multiline
+text is supported; the optional first space or tab after the colon is the
+delimiter), or choose the sample action in draft review for
+one-line text. The native confirmation is independent of drafting and
+retention; the exact agent guidance, model and sample are shown before
+consent (paged when they do not fit). Only the reviewed agent guidance and the supplied sample are
+sent in one accounted, tool-free auxiliary request; no repository context,
+history, attachments, fallback, or additional calls. Escape stops the test
+and preserves the draft. Results are bounded and shown separately, not
+stored in the chat transcript or automatically attached to model context.
+This is a test of text behavior, not a standalone runtime execution or
+a temporary workflow result. Plan can inspect but not test.
 
 The private-preview increment of [ADR-0194](../../decisions/0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md)
 adds selected-kind drafting for agents and workflows and local **Validate YAML
