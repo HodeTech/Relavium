@@ -99,8 +99,8 @@ MVP-5 is complete on `main` through [PR #104](https://github.com/HodeTech/Relavi
 (`670c2386`); platform qualification governs automatic confinement activation. See the
 [MVP-5 implementation record](docs/roadmap/phases/mvp-5/implementation-log.md).
 MVP-6 (conversational authoring, ADR-0058 and ADR-0060) has completed all three implementation
-steps and independent review rounds on `development`. Final acceptance and the maintainer PR
-review remain; the [MVP-6 implementation record](docs/roadmap/phases/mvp-6/implementation-log.md)
+steps and independent review rounds on `development`. Hosted acceptance and maintainer review
+remain in [PR #105](https://github.com/HodeTech/Relavium/pull/105); the [MVP-6 implementation record](docs/roadmap/phases/mvp-6/implementation-log.md)
 owns the evidence.
 
 Two rules shape every MVP increment. Step 9a.1's interim release guard (on `main` since PR #96) refuses any npm

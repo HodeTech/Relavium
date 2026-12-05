@@ -1,6 +1,6 @@
 # MVP-6 — Conversational authoring
 
-- **Status**: Implementation and independent review complete on `development`; final PR gate pending
+- **Status**: Implementation and independent review complete on `development`; [PR #105](https://github.com/HodeTech/Relavium/pull/105) hosted checks and maintainer review pending
 - **Date**: 2026-12-05
 - **Evidence**: [Implementation record](mvp-6/implementation-log.md)
 - **Related**: [Current roadmap](../current.md#next-work--the-cli-mvp), [ADR-0058](../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md), [ADR-0060](../../decisions/0060-session-ctx-prompt-interpolation.md)

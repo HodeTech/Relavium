@@ -1,6 +1,6 @@
 # MVP-6 implementation record
 
-- **Status**: Implementation and independent review complete on `development`; final repository and PR gates pending.
+- **Status**: Implementation and independent review complete on `development`; local implementation acceptance complete; [PR #105](https://github.com/HodeTech/Relavium/pull/105) hosted gates and maintainer review remain.
 - **Date**: 2026-12-05
 - **Plan**: [MVP-6](../mvp-6.md)
 - **Decisions**: [ADR-0058](../../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md), [ADR-0060](../../../decisions/0060-session-ctx-prompt-interpolation.md)
@@ -96,7 +96,26 @@ not perform them.
   notification expectations, fixed catalog diagnostic and named-input descriptor.
   The legend guard caught a duplicate Escape instruction; the existing native footer
   is now the sole source. All 556 affected regression tests passed in focused reruns;
-  final full CLI rerun and enforced coverage are in progress.
+  the full CLI rerun at `8ef7c589` passed 32,035 tests (82 skipped; 1,251 files passed,
+  nine skipped). The enforced package coverage gate passed 12,501 tests with 13
+  skips across 474 files; overall line coverage was 95.16% (LLM 97.74% lines,
+  95.50% branches; MCP 96.56% lines, 91.30% branches).
+- Budget replay smoke and the package candidate/finalize/pipeline suite (102 tests)
+  passed locally.
+- PR #105's initial quality and CI checks caught new-code complexity and source
+  tooling assumptions about the moved authoring parser. `4376d0af` addresses the
+  25 Sonar annotations without weakening authority, bounds, or behavior; three
+  independent reviewers found no regression. Focused follow-up tests passed
+  across CLI, authoring, and core, including standalone wait and cancellation.
+  The refactor also keeps the exact file identity check separate from single-link
+  admission. `24d8c4c0` restores the source-only graph's authoring resolution. Packed map
+  verification now requires seven distinct named call sites, preserving the
+  original three CLI and two core sites and retaining both moved authoring sites.
+  All 121 package-tool tests passed, followed by all 19 symbolication tests after
+  strengthening the minimum. The install-only collection passed with 600 cases
+  (two more than MVP-5), and the native-child inventory remains 71. The independent
+  tooling reviewer confirmed the source chain and guard preservation, with both
+  recommendations addressed.
 - Compiled CLI smoke: isolated home/project, no provider key; `init` → `import` →
   `export` → deterministic `run` with a supplied text input produced valid NDJSON
   and `run:completed` (nine events). This exercises the bundled authoring preflight,

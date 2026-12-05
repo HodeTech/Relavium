@@ -16,7 +16,7 @@ links to those records instead of restating them ([History](#history)).
 
 **Current milestone (2026-12-05).** MVP-5 merged in [PR #104](https://github.com/HodeTech/Relavium/pull/104)
 as `670c2386`. [MVP-6](phases/mvp-6.md) has completed its three implementation steps and both independent
-review rounds on `development`; [close-out evidence](phases/mvp-6/implementation-log.md) tracks final checks
+review rounds on `development`. [PR #105](https://github.com/HodeTech/Relavium/pull/105) is open; [close-out evidence](phases/mvp-6/implementation-log.md) tracks final checks
 and the maintainer PR review.
 
 <a id="what-is-active-now"></a>
@@ -585,7 +585,7 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
 6. **MVP-6 — Conversational authoring.** The [MVP-6 plan](phases/mvp-6.md) records the document and code
    review, the implementation steps and acceptance evidence. ADR-0058 and ADR-0060 are Accepted
    on 2026-12-05 after their design reviews. Implementation and independent reviews are complete on
-   `development`; final repository acceptance and PR review remain. Delivered 2.6.A's
+   `development`; [PR #105](https://github.com/HodeTech/Relavium/pull/105) hosted checks and maintainer review remain. Delivered 2.6.A's
    shared authoring validation and `$ref` agent resolution, 2.6.B's wizard, conversational authoring loop and
    `/export` hint, 2.6.D's `{{ctx.*}}` and `agent run --input`, and starter content (MVP-A19). The generated
    workflow is offered for an operator-confirmed run. See the [MVP and orchestration boundary](phases/phase-2.6-conversational-authoring.md#chat-orchestration-and-the-cli-mvp-boundary)
@@ -621,7 +621,7 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
 MVP-10. The milestones keep their numbers, which are cited across the documents.
 MVP-1, MVP-2, MVP-3 (with MVP-3b/3c/3d), MVP-4, MVP-8 and MVP-11 are complete on `main`
 (MVP-11 merged in PR #103 on 2026-11-28). MVP-5 merged in [PR #104](https://github.com/HodeTech/Relavium/pull/104)
-as `670c2386`. MVP-6 is built on `development` and goes through the final PR gate.
+as `670c2386`. MVP-6 is built on `development` and goes through the final [PR #105](https://github.com/HodeTech/Relavium/pull/105) gate.
 The implementation queue after that gate is **MVP-7 → MVP-9 → MVP-10**.
 
 **Owed before v0.2.0 (recorded rulings):** the liveness-1 ruling (a 0.1.x run settled by a newer reconcile, MVP-1
