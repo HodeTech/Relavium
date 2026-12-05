@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-05
-- **Related**: [ADR-0060](0060-interpolated-inputs-are-untrusted-data.md), [ADR-0194](0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md), [ADR-0200](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md)
+- **Related**: [ADR-0060](0060-session-ctx-prompt-interpolation.md), [ADR-0194](0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md), [ADR-0200](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md)
 
 ## Context
 
