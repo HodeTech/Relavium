@@ -1447,6 +1447,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
   // By HOST, not by "was a string passed": DeepSeek's own `api.deepseek.com` is official (it is our default), and
   // so is `https://api.openai.com/v1/` typed out by hand. See {@link endpointKindFor}.
   const endpoint: EndpointKind = endpointKindFor(providerId, deps.baseURL);
+  const catalogAuthority = { catalogAuthoritative: endpoint !== 'custom' };
   // Host-qualified so two custom gateways never share learned param rejections (see `endpointScope`).
   const rejectionScope = endpointScope(endpoint, deps.baseURL);
   const createClient = (
@@ -1483,8 +1484,8 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
     ): Promise<LlmResult> {
       const owned = prepareOwnedRequest(req, providerId, endpoint);
       req = owned.request;
-      assertSupported(providerId, supports, req); // fail fast, never silently drop an unsupported feature
-      assertMediaCapabilities(providerId, supports, req); // per-modality input/output gate (ADR-0031, 1.AE)
+      assertSupported(providerId, supports, req, catalogAuthority); // fail fast, never silently drop an unsupported feature
+      assertMediaCapabilities(providerId, supports, req, catalogAuthority); // per-modality input/output gate (ADR-0031, 1.AE)
       const work =
         options === undefined ? undefined : new ProviderInvocationWork(options, req.signal);
       let usage: UsageEvidence | undefined;
@@ -1603,9 +1604,9 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
         })();
       }
       req = owned.request;
-      assertSupported(providerId, supports, req); // fail fast on an unsupported feature or no streaming
+      assertSupported(providerId, supports, req, catalogAuthority); // fail fast on an unsupported feature or no streaming
       assertStreamable(providerId, supports);
-      assertMediaCapabilities(providerId, supports, req); // per-modality input/output gate (ADR-0031, 1.AE)
+      assertMediaCapabilities(providerId, supports, req, catalogAuthority); // per-modality input/output gate (ADR-0031, 1.AE)
       assertNoStreamingMediaOutput(providerId, req); // media-out is generate()-only; streaming triad deferred (ADR-0046 §4)
       if (options === undefined) {
         return streamChunks(createClient(key), req, providerId, owned.plan, rejectionScope, key);
