@@ -12,6 +12,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -69,6 +70,35 @@ describe('resolveWorkflowSource', () => {
     });
     expect(src).toEqual({ path, yaml: YAML });
   });
+
+  it('refuses known private custody without blocking explicit legacy global workflows', () => {
+    const privateRoot = join(home, '.relavium', 'artifacts-v1', 'temporary-runs', 'fixture');
+    mkdirSync(privateRoot, { recursive: true });
+    const privatePath = join(privateRoot, 'workflow.relavium.yaml');
+    writeFileSync(privatePath, YAML);
+    const legacy = join(home, '.relavium', 'legacy.relavium.yaml');
+    writeFileSync(legacy, YAML);
+    const opts = { cwd: root, homeDir: home, projectConfigDir: undefined };
+    expect(() => resolveWorkflowSource(privatePath, opts)).toThrow(/Private artifacts/);
+    expect(vi.mocked(openSync)).not.toHaveBeenCalled();
+    expect(resolveWorkflowSource(legacy, opts)).toEqual({ path: legacy, yaml: YAML });
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses a canonical alias into private custody before reading',
+    () => {
+      const privateRoot = join(home, '.relavium', 'artifacts-v1');
+      mkdirSync(privateRoot, { recursive: true });
+      writeFileSync(join(privateRoot, 'fixture.yaml'), YAML);
+      const alias = join(root, 'alias.yaml');
+      symlinkSync(join(privateRoot, 'fixture.yaml'), alias);
+      expect(() =>
+        resolveWorkflowSource(alias, { cwd: root, homeDir: home, projectConfigDir: undefined }),
+      ).toThrow(/Private artifacts/);
+      expect(vi.mocked(openSync)).not.toHaveBeenCalled();
+      expect(vi.mocked(readSync)).not.toHaveBeenCalled();
+    },
+  );
 
   it('reads an explicit relative path against the cwd', () => {
     writeFileSync(join(root, 'flow.yaml'), YAML);

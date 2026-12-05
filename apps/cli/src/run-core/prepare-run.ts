@@ -1,5 +1,17 @@
-import { assertAuthoredLaunchIdentity, type AuthoredLaunchIdentity } from './artifact-identity.js';
+import {
+  assertAuthoredLaunchIdentity,
+  observePathIdentity,
+  samePathIdentity,
+  type AuthoredLaunchIdentity,
+} from './artifact-identity.js';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  isIssuedPrivateSourceForRun,
+  type PrivateRunSourceStore,
+  type PrivateTemporaryRunSource,
+} from '../authoring/private-run-source.js';
+import { inspectMarkedTextProfile, verifiedOfficialTextRoute } from './marked-text-facts.js';
 
 import {
   type EffectCorrelation,
@@ -16,7 +28,7 @@ import {
   createEffectResumePort,
   createRunLeasePort,
 } from '@relavium/db';
-import type { MediaBilledModality } from '@relavium/shared';
+import { CATALOG_ADMISSION_VERSIONS, type MediaBilledModality } from '@relavium/shared';
 
 import {
   advisoryLines,
@@ -126,6 +138,61 @@ export interface PrepareRunRequest {
    * tier only: the rest of the project files stay as {@link expectedSourceDigest} describes.
    */
   readonly expectedFsScope?: NonNullable<ResolvedConfig['fsScope']> | undefined;
+}
+
+/** Only a host-issued, associated reviewed source can use this preparation arm. */
+export interface PrivateTextRunPreparation {
+  readonly runId: string;
+  readonly source: PrivateTemporaryRunSource;
+  readonly store: PrivateRunSourceStore;
+}
+
+function assertFreshPrivateLaunch(input: PrivateTextRunPreparation): void {
+  const { options } = input.store;
+  options.assertAdmitting();
+  if (!options.canPrepare())
+    throw new CliError(
+      'invalid_invocation',
+      'Private workflow preparation is unavailable in the current mode.',
+    );
+  let sameWorkspace = false;
+  try {
+    sameWorkspace = samePathIdentity(
+      observePathIdentity(options.workspaceDir(), 'directory'),
+      input.source.binding.workspace,
+    );
+  } catch {
+    // Unavailable workspace is not positive launch authority.
+  }
+  if (!sameWorkspace)
+    throw new CliError(
+      'invalid_invocation',
+      'The reviewed workspace changed. Review the draft again.',
+    );
+}
+
+function refreshPrivateText(input: PrivateTextRunPreparation): PrivateTemporaryRunSource {
+  if (!isIssuedPrivateSourceForRun(input.source, input.runId))
+    throw new CliError(
+      'invalid_invocation',
+      'The private source has not been reviewed and associated.',
+    );
+  const current = input.store.reopenAssociated(
+    input.source.artifactId,
+    input.source.digest,
+    input.runId,
+  );
+  if (
+    !isIssuedPrivateSourceForRun(current, input.runId) ||
+    current.content !== input.source.content ||
+    current.definitionJson !== input.source.definitionJson ||
+    !isDeepStrictEqual(current.binding, input.source.binding)
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'The reviewed private source changed. Review it again.',
+    );
+  return current;
 }
 
 /** The injectable services a start uses. Every member is the one `RunCommandDeps` already carries. */
@@ -370,6 +437,7 @@ export async function prepareRun(
   ports: PrepareRunPorts,
   lifetime: RunLifetime,
   resources: RunResources,
+  privateText?: PrivateTextRunPreparation,
 ): Promise<PreparedRun> {
   const { rawInputs } = request;
   const nativeProcesses = nativeProcessesForInvocation(lifetime.invocation);
@@ -383,18 +451,61 @@ export async function prepareRun(
     ...(deps.home === undefined ? {} : { home: deps.home }),
   });
 
-  const source = resolveWorkflowSource(request.workflow, {
-    cwd: deps.global.cwd,
-    projectConfigDir,
-    homeDir,
-  });
+  const privateSource = privateText === undefined ? undefined : refreshPrivateText(privateText);
+  if (privateText !== undefined) assertFreshPrivateLaunch(privateText);
+  if (
+    privateText !== undefined &&
+    privateSource !== undefined &&
+    (request.expectedArtifactIdentity !== undefined ||
+      request.expectedReferenceDigest !== undefined ||
+      (config.fsScope ?? 'sandboxed') !== 'sandboxed' ||
+      projectRootOf(deps.global.cwd) !== privateSource.binding.workspace.path ||
+      deps.providers === undefined ||
+      projectRootOf(homeDir) !== projectRootOf(privateText.store.options.home))
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'The approved private workspace, scope or route is unavailable.',
+    );
+  // Never send a private pathname through the ordinary project resolver.
+  const source =
+    privateSource === undefined
+      ? resolveWorkflowSource(request.workflow, {
+          cwd: deps.global.cwd,
+          projectConfigDir,
+          homeDir,
+        })
+      : { path: privateSource.binding.source.path, yaml: privateSource.content };
 
   assertConfirmedStart(request, config, source.yaml);
   if (request.expectedArtifactIdentity !== undefined)
     assertAuthoredLaunchIdentity(request.expectedArtifactIdentity, source.path, deps.global.cwd);
 
-  const authored = parseOrRefuse(source.yaml, sourceLabel(deps.global.cwd, source.path));
-  const prepared = resolveAuthoredWorkflow(authored, source.path, homeDir);
+  const authored = parseOrRefuse(
+    source.yaml,
+    privateSource === undefined
+      ? sourceLabel(deps.global.cwd, source.path)
+      : 'reviewed private workflow',
+  );
+  if (privateSource !== undefined) {
+    const resolver = deps.providers;
+    if (resolver === undefined)
+      throw new CliError('invalid_invocation', 'A verified private route is required.');
+    const inspected = inspectMarkedTextProfile(privateSource.content, homeDir, resolver);
+    if (
+      inspected.parsed.kind !== 'workflow' ||
+      JSON.stringify(authored) !== privateSource.definitionJson ||
+      !isDeepStrictEqual(inspected.routes, privateSource.binding.routes)
+    )
+      throw new CliError(
+        'invalid_invocation',
+        'The private definition or route changed. Review it again.',
+      );
+  }
+  const prepared =
+    privateSource === undefined
+      ? resolveAuthoredWorkflow(authored, source.path, homeDir)
+      : { definition: authored, referenceDigest: undefined };
   if (
     (request.expectedSourceDigest !== undefined || request.expectedReferenceDigest !== undefined) &&
     request.expectedReferenceDigest !== prepared.referenceDigest
@@ -406,7 +517,7 @@ export async function prepareRun(
   }
   const def = prepared.definition;
   assertOrdinaryInputsAllowed(def, rawInputs);
-  const secretInputs = await ports.secretInputs(def);
+  const secretInputs = privateSource === undefined ? await ports.secretInputs(def) : {};
   lifetime.checkpoint();
   const admitted = resolveAndValidateWorkflowInputs(
     def,
@@ -421,7 +532,7 @@ export async function prepareRun(
   checkAuthoredWorkflowToolArms(def);
   // Resolve the actual adapter snapshot after complete input admission, before key probes or MCP.
   lifetime.checkpoint();
-  const keys = deps.resolveKeys?.();
+  const keys = privateSource === undefined ? deps.resolveKeys?.() : undefined;
   lifetime.checkpoint();
   // Preserve injected precedence, sharing the admitted run's resolver with provider preflight.
   const providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
@@ -450,29 +561,34 @@ export async function prepareRun(
   // them fail-loud (a connect/discovery failure is an exit-2 CliError, cause stripped), and rewrite the
   // workflow so each inline agent's grant includes ONLY its own servers' discovered tools. `undefined` ⇒ no
   // inline agent declared a server. The spawned children are torn down by the host's release.
-  const mcpRuntime = await resources.connectMcp(() =>
-    connectWorkflowMcp(def, {
-      ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
-      cwd: deps.global.cwd,
-      connectSignal: lifetime.signal,
-      assertAdmitting: () => lifetime.checkpoint(),
-      onFailure: (cause) => {
-        if (!lifetime.isStoppedFailure(cause)) lifetime.failure(cause);
-      },
-      onCloseError: resources.reportMcpCloseFailure,
-      budget: lifetime.invocation.registry.budget,
-      work: resources.mcpWork,
-      resolveSecret:
-        deps.mcpSecretResolver ?? keys?.mcpSecretResolver ?? createMcpSecretResolver(deps.io.env),
-      registrations: config.mcpServers,
-      // The file that declared them, for the prompt — the imported-artifact case naming its own file (§7).
-      artifact: source.path,
-      // **Consent before any spawn** (ADR-0084 §1). Injectable so a fixture drives it without a terminal;
-      // the host's port owns the default, so an un-wired test path is a decision rather than an accident.
-      consentGate: ports.consentGate(homeDir),
-      ...(deps.startMcpClient === undefined ? {} : { startMcpClient: deps.startMcpClient }),
-    }),
-  );
+  const mcpRuntime =
+    privateSource === undefined
+      ? await resources.connectMcp(() =>
+          connectWorkflowMcp(def, {
+            ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
+            cwd: deps.global.cwd,
+            connectSignal: lifetime.signal,
+            assertAdmitting: () => lifetime.checkpoint(),
+            onFailure: (cause) => {
+              if (!lifetime.isStoppedFailure(cause)) lifetime.failure(cause);
+            },
+            onCloseError: resources.reportMcpCloseFailure,
+            budget: lifetime.invocation.registry.budget,
+            work: resources.mcpWork,
+            resolveSecret:
+              deps.mcpSecretResolver ??
+              keys?.mcpSecretResolver ??
+              createMcpSecretResolver(deps.io.env),
+            registrations: config.mcpServers,
+            // The file that declared them, for the prompt — the imported-artifact case naming its own file (§7).
+            artifact: source.path,
+            // **Consent before any spawn** (ADR-0084 §1). Injectable so a fixture drives it without a terminal;
+            // the host's port owns the default, so an un-wired test path is a decision rather than an accident.
+            consentGate: ports.consentGate(homeDir),
+            ...(deps.startMcpClient === undefined ? {} : { startMcpClient: deps.startMcpClient }),
+          }),
+        )
+      : undefined;
   lifetime.checkpoint();
   if (mcpRuntime !== undefined) surfaceMcpSkipped(deps.io, mcpRuntime.client.skipped);
   const runWorkflow = mcpRuntime?.workflow ?? def;
@@ -492,6 +608,8 @@ export async function prepareRun(
   // only be seen if what was frozen is what was executed.
   lifetime.checkpoint();
   const opened = openHistory(deps, lifetime, resources, runWorkflow, homeDir);
+  if (privateSource !== undefined && opened === undefined)
+    throw new CliError('invalid_invocation', 'A private run requires durable history.');
 
   const mcpOption =
     mcpRuntime === undefined
@@ -536,7 +654,33 @@ export async function prepareRun(
   );
   const baseOptions: BuildEngineOptions = {
     providers,
-    toolEnv,
+    ...(privateText === undefined
+      ? { toolEnv }
+      : {
+          checkDispatchAdmission: (_nodeId, agentConfig, candidate) => {
+            try {
+              refreshPrivateText(privateText);
+              const agent = agentConfig.resolvedAgent;
+              if (
+                agent === undefined ||
+                (agent.tools?.length ?? 0) !== 0 ||
+                (agentConfig.node.tools?.length ?? 0) !== 0
+              )
+                return 'authority_changed';
+              const model = candidate?.model ?? agentConfig.node.model ?? agent.model;
+              const provider = candidate?.provider ?? agent.provider;
+              const route = verifiedOfficialTextRoute(providers, provider, model);
+              return route !== undefined &&
+                privateText.source.binding.routes.some((approved) =>
+                  isDeepStrictEqual(approved, route),
+                )
+                ? true
+                : 'route_changed';
+            } catch {
+              return 'authority_changed';
+            }
+          },
+        }),
     onEffortWithheld,
     noticeSurface: deps.noticeSurface,
     onUnpriced,
@@ -595,12 +739,32 @@ export async function prepareRun(
       // check correct here (ADR-0094) — a node listing a tool its agent lacks is refused before the run id
       // exists, rather than partway through, after upstream nodes have spent money.
       lifetime.checkpoint();
+      if (privateText !== undefined) {
+        const current = refreshPrivateText(privateText);
+        assertFreshPrivateLaunch(privateText);
+        if (opened === undefined || JSON.stringify(runWorkflow) !== current.definitionJson)
+          throw new CliError(
+            'invalid_invocation',
+            'The private run could not attest its exact frozen graph.',
+          );
+        opened.store.armCatalogAdmission({
+          version: CATALOG_ADMISSION_VERSIONS.textData,
+          definitionJson: current.definitionJson,
+          privateAuthority: current.binding,
+        });
+      }
       ports.commit?.();
       const handle = engine.start({
         workflow: runWorkflow,
         eventConsumption: 'iterated',
         inputs,
         planOptions: { toolGrantsFinal: true },
+        ...(privateText === undefined
+          ? {}
+          : {
+              catalogAdmissionVersion: CATALOG_ADMISSION_VERSIONS.textData,
+              admittedRunId: privateText.runId,
+            }),
       });
       lifetime.adoptHandle(handle);
       return handle;
