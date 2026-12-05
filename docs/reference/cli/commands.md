@@ -355,6 +355,8 @@ For this detector probe only, a recognised bare template reference without a pat
 
 Replays a past run's persisted `run_events` in `seq` order (the same data the desktop run-detail drawer replays) — a terse line per event in human mode, with a completed run's outputs beneath its `run:completed` row, bounded and sanitized as [`run`](#relavium-run) prints them (MVP-A1). Under `--json` it emits each **raw [RunEvent](../contracts/sse-event-schema.md) as one NDJSON line** — the same `RunEvent` data `relavium run --json` streamed (this is the "raw RunEvent JSON" the run-detail replay consumes — no separate `--raw` flag). For a run paused at a gate, the `human_gate:paused` event surfaces the **`gateId`** to copy into `relavium gate <runId> --gate <gateId>`. An unknown `runId` is an invalid invocation (exit `2`).
 
+A protected text run parked at an admission hold ends `--follow` normally. Its status remains paused, and its event history remains available. A hold does not itself authorize any gate decision or media continuation (see [artifact custody](artifact-custody.md)).
+
 #### In the Home
 
 The Home's **History** tab on the [Runs screen](home.md#the-runs-screen-active-and-history-mvp-8-step-4-2026-11-23-narrowed-in-mvp-11-unit-8-2026-11-27) is the interactive counterpart of this command: it lists finished runs, opens one run as a detail (the header, the node table and the run's events) and one node as a page (its attempts, tool activity, error and output). It reads the same stored run through the same bounded, masked renderers (the output goes through the one masking seam the final summary above uses), also reads the run's frozen workflow snapshot (for the order and the type of a node), the pins and the terminal outbox, and changes no run: its one write is `p`, which pins or unpins a run (a mark in the home database that changes nothing about the run). It is not a second reader of the whole log: a page shortens a long value (40 lines and 4,000 code points of one output), says so, and names `relavium logs <runId> --json` for the full record. A run's `--json` stream and the plain output above are unchanged.
@@ -583,6 +585,8 @@ relavium gate list <runId>     # just one run's
 - With no argument it scans **every active run**; with a `<runId>` it lists just that run's pending gates (an unknown `runId` exits `2`). Budget-cap pauses (`budget:paused`) are **excluded** — those are the separate `relavium budget resume` surface ([ADR-0028](../../decisions/0028-workflow-resource-governance.md)).
 - It rests on the **same** persisted-event reconstruction the [`gate`](#relavium-gate) resume path uses, so the listing and the resume can never disagree on what is pending.
 - Human output is one line per gate (`<runId>  <gateId>  <gateType>  node=<nodeId>  "<message>"`); under `--json` each pending gate is one NDJSON record — `{ runId, gateId, nodeId, gateType, message, expiresAt? }` (see [Read-command `--json` output](#read-command---json-output)).
+
+A protected run with an active dispatch hold is not offered for a gate decision, even if its history contains an undecided gate. Human output identifies the hold; JSON emits a record with `runId` and `unavailable: "dispatch_held"` instead of actionable gate rows. Review the hold in Active or inspect the run with `status`.
 
 ### `relavium chat-list`
 
