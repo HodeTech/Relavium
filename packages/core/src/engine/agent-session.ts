@@ -28,8 +28,10 @@ import type {
   Memory,
   AbortSignalLike,
   AgentApprovalRequestedEvent,
+  ContentPart,
   ErrorCode,
   ReasoningEffort,
+  OptionalTurnLimitKey,
   SessionContext,
   SessionInterruption,
   SessionEvent,
@@ -41,9 +43,18 @@ import type {
   EffectDispatchPort,
 } from '@relavium/shared';
 import {
+  canUseExplicitPromptCache,
+  estimateRequestTokens,
+  estimateTextTokens,
+  supportsRequest,
+} from '@relavium/llm';
+import {
+  CHAT_LIMITS,
+  DEFAULT_COMPACT_THRESHOLD,
   RelaviumError,
   SessionInterruptionSchema,
   createSessionToolCallId,
+  tighterTurnLimit,
   unwiredEffectJournal,
 } from '@relavium/shared';
 
@@ -51,7 +62,16 @@ import { WorkflowGraphError, type GraphIssue } from '../errors.js';
 import { collectAgentCeilingIssues, collectTurnLimitIssues } from '../limits.js';
 import { markUntrusted, unwrapUntrusted, type Untrusted } from '../tools/untrusted.js';
 import { authoredSystemPrompt, type AuthoredSystemPrompt } from './authored-system-prompt.js';
-import { buildTurnMessages } from './turn-messages.js';
+import { buildTurnMessages, type RequestMessageDecoration } from './turn-messages.js';
+import {
+  noRequestContext,
+  renderHostNotice,
+  renderTail,
+  snapshotRequestContext,
+  type RequestContextCapture,
+  type RequestContextInput,
+  type RequestContextSource,
+} from './request-context.js';
 import {
   admitSuppliedSpans,
   receiptsFromToolHistory,
@@ -85,10 +105,13 @@ import type {
 } from '../tools/types.js';
 import { modelVisibleDescription } from '../tools/types.js';
 import { newAskUserTurnState, type AskUserDelegate } from '../tools/ask-user.js';
+import type { NotesSessionPort } from '../notes/tools.js';
+import { READ_SKILL_FILE, USE_SKILL, type SkillSessionPort } from '../skills/tools.js';
 import { delegateAvailable, type ToolDelegates } from '../tools/delegates.js';
 import {
   AgentTurnError,
   DEFAULT_AGENT_TURN_LIMITS,
+  withAgentTurnLimits,
   captureAgentTurnOutcome,
   prepareAgentTurnRequest,
   type AgentTurnParams,
@@ -121,6 +144,14 @@ import type { NodeStreamEvent } from './node-executor.js';
 import type { CompletedTurnSpan, SessionResumeState } from './session-resume.js';
 
 /** The turn limits without the checkpoint: a turn that can never ask a person (compaction) keeps the hard stop. */
+/** The id prefix of a tool call the PERSON typed (`!command`): it is a direct dispatch, never a model's call. */
+export const USER_COMMAND_CALL_PREFIX = 'usercmd-';
+
+/** Whether a tool call id names a command the person typed themselves (a `!` line), not one a model asked for. */
+export function isUserCommandCallId(callId: string): boolean {
+  return callId.startsWith(USER_COMMAND_CALL_PREFIX);
+}
+
 function withoutCheckpoint(limits: AgentTurnLimits): AgentTurnLimits {
   return {
     maxToolTurns: limits.maxToolTurns,
@@ -131,11 +162,11 @@ function withoutCheckpoint(limits: AgentTurnLimits): AgentTurnLimits {
   };
 }
 
-/** The default hard turn cap when {@link SessionDeps.maxTurns} is omitted — a finite DoS fail-safe. */
-export const DEFAULT_SESSION_MAX_TURNS = 50;
+/** @deprecated A session cap is opt-in (ADR-0171). */
+export const DEFAULT_SESSION_MAX_TURNS: number | undefined = CHAT_LIMITS.max_turns.default;
 
 /** The auto-compaction trigger fraction when {@link SessionDeps.compactThreshold} is omitted (ADR-0062). */
-export const DEFAULT_COMPACT_THRESHOLD = 0.8;
+export { DEFAULT_COMPACT_THRESHOLD } from '@relavium/shared';
 
 /**
  * The hard output cap on a compaction summary (ADR-0062) — passed as the summariser turn's `maxTokens` so the
@@ -160,6 +191,45 @@ export interface MemoryPolicyRefusal {
   readonly memory: 'none' | 'window';
   readonly message: string;
 }
+
+/**
+ * One auxiliary request: a single, tool-less model call the HOST needs from the session's own accounted path while the session is busy (today only the
+ * optional reviewer, [ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) section 10).
+ * The prompt is named by identity, never passed as text (ADR-0081); `user` is the only dynamic input and rides a user message.
+ */
+export interface AuxiliaryRequestInput {
+  readonly prompt: 'reviewer';
+  /** The user message: framed data, never instruction. */
+  readonly user: string;
+  /** A model of the session's own provider. */
+  readonly model: string;
+  readonly maxOutputTokens: number;
+  /** Sent only where the caller knows the model accepts it. */
+  readonly temperature?: number;
+  /** `off` where the caller knows the model reasons and the catalog says it can be disabled. */
+  readonly reasoningEffort?: 'off';
+  /** The turn's abort composed with the call's own timeout: the entry arms no controller of its own. */
+  readonly signal: AbortSignalLike;
+}
+
+/**
+ * The closed result of an auxiliary request. `budget` is a refusal before any egress and `busy` means another auxiliary call of this session is in
+ * flight (never started beside it). Nothing here carries a provider message: `failed` has a secret-free reason.
+ */
+type AuxiliaryUsage = { readonly input: number; readonly output: number };
+
+export type AuxiliaryRequestResult =
+  | {
+      readonly kind: 'completed';
+      readonly stopReason: string;
+      readonly content: readonly ContentPart[];
+      readonly text: string;
+      readonly usage: AuxiliaryUsage;
+    }
+  | { readonly kind: 'budget' }
+  | { readonly kind: 'busy' }
+  | { readonly kind: 'cancelled'; readonly usage?: AuxiliaryUsage }
+  | { readonly kind: 'failed'; readonly message: string; readonly usage?: AuxiliaryUsage };
 
 /**
  * The classified result of a {@link AgentSession.compact} (ADR-0062). `compacted` carries inspectable
@@ -248,6 +318,14 @@ export type SessionStreamEvent =
   | NodeStreamEvent
   | SessionApprovalStreamEvent;
 
+export interface RequestComposition {
+  readonly totalTokens: number;
+  readonly regionTokens: number;
+  readonly systemTokens: number;
+  readonly memoryNone: boolean;
+  readonly cacheEnabled: boolean;
+}
+
 /** The injected emission port. 1.V emits through it; 1.W implements it over the shared `RunEventBus`. */
 export type SessionEventSink = (event: SessionStreamEvent) => void;
 
@@ -263,6 +341,12 @@ export type SessionEventSink = (event: SessionStreamEvent) => void;
  * regime (the workflow author-trust floor).
  */
 export interface SessionTurnPolicy {
+  readonly hostLabel?: string;
+  /**
+   * Whether a person can answer an approval or a question this turn. `false` marks a run where nobody can (a one-shot or non-interactive
+   * run): the model's per-turn observation then says what is refused instead of what is asked. Absent ⇒ a person can answer.
+   */
+  readonly canAnswer?: boolean;
   readonly onToolLiveEvent?: import('../tools/types.js').ToolLiveObserver;
   /**
    * Which of the agent's granted tools to **advertise** to the model this turn (the mode advertise-filter):
@@ -354,6 +438,11 @@ export interface SessionDeps {
    * issuing a key; max_turns retains its reconstructed count. Required even on a text-only turn.
    */
   readonly reserveEffectTurnKey: (sessionId: string) => number;
+  readonly requestContext: RequestContextSource;
+  /** Context notices are synchronous. The host handles any work it starts while rendering them. */
+  readonly onRequestContextFault?: (kind: 'capture' | 'tail') => undefined;
+  readonly onRequestContextSent?: (cacheEnabled: boolean) => undefined;
+  readonly promptCache?: { readonly enabled: boolean };
   /** The workflow-wide tool policy threaded into dispatch (default `{}` ⇒ deny-all for gated tools). */
   readonly toolPolicy?: ToolPolicy;
   /**
@@ -363,9 +452,13 @@ export interface SessionDeps {
    * surface (there is deliberately no count of cards per turn: the engine's tool-round and per-response ceilings bound it).
    */
   readonly askUser?: AskUserDelegate;
+  readonly notes?: NotesSessionPort;
+  readonly skills?: SkillSessionPort;
+  /** Whether this submission explicitly requires its selected host context at egress. */
+  readonly requiresRequestContext?: () => boolean;
   /** Within-turn tool-loop bounds passed to the turn core (default {@link DEFAULT_AGENT_TURN_LIMITS}). */
   readonly limits?: AgentTurnLimits;
-  /** The session hard turn cap (default {@link DEFAULT_SESSION_MAX_TURNS}); absent ⇒ the default. An integer 1 to 1,000: a value outside the bounds (0 included) is refused at construction, never clamped (ADR-0136 §1). */
+  /** Optional session turn cap (ADR-0171). An agent can tighten it within the published bounds. */
   readonly maxTurns?: number;
   /** Pre-egress budget hook (default no-op; 1.AC fills it — ADR-0028). */
   readonly preEgress?: PreEgressHook;
@@ -603,13 +696,17 @@ export class AgentSession {
   readonly #automaticCompactionAllowed: boolean;
   readonly #context: SessionContext;
   readonly #deps: SessionDeps;
-  readonly #maxTurns: number;
+  readonly #maxTurns: number | undefined;
   readonly #limits: AgentTurnLimits;
 
   /** The in-memory conversation (in-flight `ContentPart` form); the turn core copies it, never mutates it. */
-  readonly #messages: LlmMessage[] = [];
-  readonly #completedTurnSpans: CompletedTurnSpan[] = [];
+  #messages: LlmMessage[] = [];
+  #completedTurnSpans: CompletedTurnSpan[] = [];
   #pendingUser: LlmMessage | undefined;
+  #requestContext: RequestContextCapture | undefined;
+  #requestSuffix: readonly string[] = [];
+  #cacheMarks: { readonly regionIndex?: number; readonly pending: boolean } | undefined;
+  #lastRequestComposition: RequestComposition | undefined;
   /**
    * Turns where a provider actually engaged — a success, or a failed canonical outcome that observed
    * provider content/an actual attempt. Error type and positive token counts are not engagement proxies.
@@ -675,6 +772,8 @@ export class AgentSession {
    * `session:turn_completed{stopReason:'aborted'}` and keep the session alive (→ `idle`). Cleared each turn.
    */
   #abortingTurn = false;
+  /** An auxiliary request of this session is in flight: another never starts beside it (ADR-0158 section 10). */
+  #auxiliaryInFlight = false;
   /** Monotonic counter for the synthetic `run_command` tool-call id of a `!`-shell dispatch ({@link runUserCommand}). */
   #userCommandSeq = 0;
   readonly #maxTokensEstimate: number | undefined;
@@ -738,16 +837,23 @@ export class AgentSession {
     // rejection naming the field. A resume re-reads the same host configuration, not a frozen agent file, so it admits
     // them too — a bad limit is the host's to fix, and nothing persisted depends on it.
     const turnLimitIssues: GraphIssue[] = [];
-    collectTurnLimitIssues(
-      params.deps.limits ?? DEFAULT_AGENT_TURN_LIMITS,
-      params.deps.maxTurns,
-      turnLimitIssues,
-    );
+    const hostLimits = params.deps.limits ?? DEFAULT_AGENT_TURN_LIMITS;
+    collectTurnLimitIssues(hostLimits, params.deps.maxTurns, turnLimitIssues);
+    const agentLimits = params.agent.limits;
+    if (agentLimits !== undefined)
+      collectTurnLimitIssues(
+        {
+          maxToolTurns: agentLimits.max_tool_turns,
+          checkpointToolTurns: agentLimits.checkpoint_tool_turns,
+          maxToolCorrections: CHAT_LIMITS.max_tool_corrections.default,
+        },
+        agentLimits.max_turns,
+        turnLimitIssues,
+      );
     if (turnLimitIssues.length > 0) throw new WorkflowGraphError(turnLimitIssues);
-    const max = params.deps.maxTurns;
-    this.#maxTurns = max ?? DEFAULT_SESSION_MAX_TURNS;
+    this.#maxTurns = tighterTurnLimit(params.deps.maxTurns, agentLimits?.max_turns);
     // A frozen COPY of what was admitted: the host's own object can be changed later, and that must not reach the loop unchecked.
-    this.#limits = Object.freeze({ ...(params.deps.limits ?? DEFAULT_AGENT_TURN_LIMITS) });
+    this.#limits = Object.freeze({ ...withAgentTurnLimits(hostLimits, agentLimits) });
   }
 
   /**
@@ -763,13 +869,11 @@ export class AgentSession {
     // frozen snapshot its user cannot edit; re-admitting it would strand their transcript.
     const session = new AgentSession(params, { admit: false });
     const spans = validateCompletedTurnSpans(state);
-    session.#messages.push(
-      ...state.messages.map((message) => ({
-        ...message,
-        content: message.content.map((part) => ({ ...part })),
-      })),
-    );
-    session.#completedTurnSpans.push(...spans);
+    session.#messages = state.messages.map((message) => ({
+      ...message,
+      content: message.content.map((part) => ({ ...part })),
+    }));
+    session.#completedTurnSpans = spans;
     session.#turnCount = state.turnCount;
     // Commands restart negative slots under a NEW durable turn key on resume/reseat.
     session.#cumulativeCostMicrocents = state.cumulativeCostMicrocents;
@@ -794,6 +898,26 @@ export class AgentSession {
   /** Frozen at construction/resume; callers cannot alter the author's memory contract mid-session. */
   get memoryPolicy(): Readonly<Memory> | undefined {
     return this.#memory;
+  }
+
+  /** Index of the next decision within this session, including decisions from a user command. */
+  get completedTurnCount(): number {
+    return this.#turnCount;
+  }
+
+  /** Effective limits snapshotted for this session, displayed separately from operator preferences. */
+  get turnLimits(): Readonly<Record<OptionalTurnLimitKey, number | undefined>> {
+    return {
+      max_turns: this.#maxTurns,
+      max_tool_turns: this.#limits.maxToolTurns,
+      checkpoint_tool_turns:
+        this.#limits.onToolRoundLimit === undefined ? undefined : this.#limits.checkpointToolTurns,
+    };
+  }
+
+  /** Effective no-progress correction count held by this driver. */
+  get maxToolCorrections(): number {
+    return this.#limits.maxToolCorrections;
   }
 
   /** The one permission gate consumed by every automatic compaction entry point. */
@@ -961,6 +1085,7 @@ export class AgentSession {
     this.#failedTurnAccounting = undefined;
     this.#lastEngagedUsage = undefined;
     let lifecycleObserverFailure: { readonly error: unknown } | undefined;
+    let completedRequestContext: RequestContextCapture | undefined;
     try {
       this.#reserveEffectTurnKey();
       const result = await this.#runTurn(abort.signal, turnPolicy);
@@ -1048,16 +1173,13 @@ export class AgentSession {
           end: this.#messages.length,
           receipts: receiptsFromToolHistory(result.toolHistory),
         });
-        this.#completedTurnSpans.splice(
-          0,
-          this.#completedTurnSpans.length,
-          ...retainTurnReceipts(this.#completedTurnSpans),
-        );
+        this.#completedTurnSpans = retainTurnReceipts(this.#completedTurnSpans);
       }
       // ADR-0062: arm the after-turn auto-compaction check for AFTER this turn fully settles (status back to
       // idle in the `finally`). Set ONLY on this clean-success path — never on an error/abort/cancel/cap exit
       // (those return before here or from the catch, so a failed turn never triggers compaction).
       this.#autoCompactPending = true;
+      completedRequestContext = this.#requestContext;
     } catch (err) {
       // The turn did not complete. Unless it is RETAINED as an interrupted turn (ADR-0119, below), the user message
       // is rolled back so the transcript holds only COMPLETED exchanges on every such exit, including a
@@ -1101,6 +1223,9 @@ export class AgentSession {
     } finally {
       this.#failedTurnAccounting = undefined;
       this.#pendingUser = undefined;
+      this.#requestContext = undefined;
+      this.#requestSuffix = [];
+      this.#cacheMarks = undefined;
       this.#effectTurnKey = undefined; // consumed even by an errored, aborted or crashed turn
       this.#userCommandSeq = 0;
       this.#abort = undefined;
@@ -1113,7 +1238,8 @@ export class AgentSession {
     // "turn running" indicator naturally covers the summarisation moment and the caller awaits it.
     const pending = this.#autoCompactPending;
     this.#autoCompactPending = false;
-    if (pending) await this.#maybeAutoCompact();
+    if (!pending) return;
+    await this.#maybeAutoCompact(completedRequestContext);
   }
 
   /**
@@ -1123,7 +1249,7 @@ export class AgentSession {
    * caller bails before touching a provider. Returns `false` (turn may proceed) when under the cap.
    */
   #completeIfTurnCapReached(): boolean {
-    if (this.#turnCount < this.#maxTurns) return false;
+    if (this.#maxTurns === undefined || this.#turnCount < this.#maxTurns) return false;
     this.#status = 'idle';
     this.#abort = undefined; // no turn ran — release the armed controller (this early return skips finally)
     this.#emitTurnCompleted(
@@ -1180,6 +1306,15 @@ export class AgentSession {
       }
     }
     if (presentation !== undefined) {
+      const regionTokens = this.#requestContext?.tokens ?? 0;
+      if (presentation.code === 'context_overflow' && regionTokens > 0) {
+        presentation = {
+          ...presentation,
+          message:
+            presentation.message +
+            ` Workspace context adds about ${regionTokens} tokens. See /cost for its share.`,
+        };
+      }
       const interruption =
         observerFailure === undefined ? this.#interruptionFor(presentation.code) : undefined;
       if (interruption === undefined) {
@@ -1297,11 +1432,7 @@ export class AgentSession {
       receipts: receiptsFromToolHistory(toolHistory),
       interruption: kept,
     });
-    this.#completedTurnSpans.splice(
-      0,
-      this.#completedTurnSpans.length,
-      ...retainTurnReceipts(this.#completedTurnSpans),
-    );
+    this.#completedTurnSpans = retainTurnReceipts(this.#completedTurnSpans);
   }
 
   /** Read through a method: a called/awaited turn mutates this private field outside TS narrowing. */
@@ -1359,6 +1490,8 @@ export class AgentSession {
     turnPolicy: SessionTurnPolicy | undefined,
   ): Omit<ToolDispatchContext, 'signal'> {
     return {
+      ...(this.#memory?.type === 'none' ? {} : this.#deps.notes?.beginTurn()),
+      ...(this.#memory?.type === 'none' ? {} : this.#deps.skills?.beginTurn()),
       // A monotonic host-issued key, independent of the reconstructed max_turns counter.
       effects:
         this.#effectTurnKey === undefined
@@ -1450,7 +1583,7 @@ export class AgentSession {
     this.#userCommandSeq += 1; // disjoint negative slots under the next model turn key
     const toolCall: ToolCallPart = {
       type: 'tool_call',
-      id: `usercmd-${this.#userCommandSeq}`,
+      id: `${USER_COMMAND_CALL_PREFIX}${this.#userCommandSeq}`,
       name: 'run_command',
       args: { command, args: [...args] },
     };
@@ -1533,13 +1666,140 @@ export class AgentSession {
     return authoredSystemPrompt({ kind: 'agent', agent: this.#agent });
   }
 
-  /** The messages for one request — the transcript with the summary projected in (ADR-0081 §3). */
-  #turnMessages(): LlmMessage[] {
-    return buildTurnMessages(this.#compactionSummary, this.#messages, {
-      ...(this.#memory === undefined ? {} : { memory: this.#memory }),
-      completedTurnSpans: this.#completedTurnSpans,
-      ...(this.#pendingUser === undefined ? {} : { pendingUser: this.#pendingUser }),
+  #captureRequestContext(
+    operation: RequestContextInput['operation'],
+    turnPolicy: SessionTurnPolicy | undefined,
+    firstAttempt?: RequestContextInput['firstAttempt'],
+  ): void {
+    if (this.#memory?.type === 'none') return;
+    let fault: 'capture' | 'tail' | undefined;
+    try {
+      const capture = snapshotRequestContext(
+        this.#deps.requestContext({
+          operation,
+          turnPolicy,
+          ...(firstAttempt === undefined ? {} : { firstAttempt }),
+        }),
+      );
+      const tail = capture.tail === undefined ? undefined : renderTail(capture.tail);
+      this.#requestSuffix = (capture.notices ?? []).flatMap(
+        (notice) => renderHostNotice(notice) ?? [],
+      );
+      if (tail !== undefined) this.#requestSuffix = [...this.#requestSuffix, tail];
+      this.#requestContext = capture;
+      if (capture.tail !== undefined && tail === undefined) fault = 'tail';
+    } catch {
+      this.#requestContext = undefined;
+      this.#requestSuffix = [];
+      fault = 'capture';
+    }
+    if (fault !== undefined) {
+      try {
+        this.#deps.onRequestContextFault?.(fault);
+      } catch {
+        // The content-free surface notice is advisory and cannot make a turn fail.
+      }
+    }
+  }
+
+  lastRequestComposition(): RequestComposition | undefined {
+    return this.#lastRequestComposition;
+  }
+
+  #proposeCacheMarks(entries: AgentTurnParams['planEntries']): boolean {
+    if (
+      this.#memory?.type === 'none' ||
+      this.#deps.promptCache?.enabled !== true ||
+      !entries.some((entry) =>
+        canUseExplicitPromptCache(
+          {
+            model: entry.model,
+            provider: entry.provider.id,
+            endpoint: entry.provider.customEndpoint === true ? 'custom' : 'official',
+          },
+          this.#deps.resolvePrice,
+        ),
+      )
+    )
+      return false;
+    const context = this.#requestContext;
+    const prefixCount = context === undefined ? 0 : context.stableCount || context.sections.length;
+    this.#cacheMarks = {
+      ...(prefixCount > 0 ? { regionIndex: prefixCount - 1 } : {}),
+      pending: true,
+    };
+    return true;
+  }
+
+  /** Evaluate the floor after ADR-0102 ownership. The marker adds no measured tokens. */
+  #limitCacheMarks(
+    prepared: PreparedAgentTurnRequest,
+    params: AgentTurnParams,
+  ): PreparedAgentTurnRequest {
+    const marks = this.#cacheMarks;
+    if (marks === undefined) return prepared;
+    const { system, tools } = prepared.request;
+    const fixedTokens = estimateRequestTokens({
+      system: system ?? '',
+      messages: [],
+      ...(tools === undefined ? {} : { tools }),
     });
+    const regionTokens =
+      this.#requestContext?.sectionTokens
+        .slice(0, (marks.regionIndex ?? -1) + 1)
+        .reduce((sum, count) => sum + count, 0) ?? 0;
+    const regionIndex = fixedTokens + regionTokens >= 2_048 ? marks.regionIndex : undefined;
+    const suffixTokens = this.#requestSuffix.reduce(
+      (sum, text) => sum + estimateTextTokens(JSON.stringify({ type: 'text', text })),
+      0,
+    );
+    const pending = prepared.inputTokensEstimate - suffixTokens >= 2_048;
+    if (regionIndex === marks.regionIndex && pending === marks.pending) return prepared;
+    this.#cacheMarks = { ...(regionIndex === undefined ? {} : { regionIndex }), pending };
+    return prepareAgentTurnRequest({
+      ...params,
+      ...(tools === undefined ? {} : { tools }),
+      messages: this.#turnMessages(),
+    });
+  }
+
+  /** One projection for egress, compaction estimates, and the irreducible context floor. */
+  #turnMessages({
+    summary = this.#compactionSummary,
+    messages = this.#messages,
+    spans = this.#completedTurnSpans,
+    context = this.#requestContext,
+    decorate,
+  }: {
+    readonly summary?: Untrusted<string>;
+    readonly messages?: readonly LlmMessage[];
+    readonly spans?: readonly CompletedTurnSpan[];
+    readonly context?: RequestContextCapture | undefined;
+    readonly decorate?: ((messages: readonly LlmMessage[]) => RequestMessageDecoration) | undefined;
+  } = {}): LlmMessage[] {
+    return buildTurnMessages(summary, messages, {
+      ...(this.#memory === undefined ? {} : { memory: this.#memory }),
+      completedTurnSpans: spans,
+      ...(this.#pendingUser === undefined ? {} : { pendingUser: this.#pendingUser }),
+      ...(decorate === undefined ? this.#decorateMessages(context) : { decorate }),
+    });
+  }
+
+  #decorateMessages(context: RequestContextCapture | undefined): RequestMessageDecoration {
+    return {
+      ...(context === undefined
+        ? {}
+        : {
+            region: {
+              parts: context.sections,
+              ...(this.#cacheMarks?.regionIndex === undefined
+                ? {}
+                : { markIndex: this.#cacheMarks.regionIndex }),
+            },
+            pendingSuffix: this.#requestSuffix,
+          }),
+      ...(this.#cacheMarks?.pending === true ? { markPendingText: true } : {}),
+    };
   }
 
   /** Compact/trim keep a suffix; rebase only whole proven turns, preserving legacy gaps as gaps. */
@@ -1568,11 +1828,8 @@ export class AgentSession {
   }
 
   #replaceHistory(kept: readonly LlmMessage[]): void {
-    const spans = this.#rebasedHistorySpans(kept.length);
-    this.#messages.length = 0;
-    this.#messages.push(...kept);
-    this.#completedTurnSpans.length = 0;
-    this.#completedTurnSpans.push(...spans);
+    this.#completedTurnSpans = this.#rebasedHistorySpans(kept.length);
+    this.#messages = [...kept];
   }
 
   /** Idle manual/after-turn entry; active turn paths use the same bounded primitive and signal. */
@@ -1587,11 +1844,97 @@ export class AgentSession {
     if (!plan.ok) return { kind: 'failed', message: plan.message };
     const abort = this.#armTurnController();
     try {
+      this.#captureRequestContext('idle', this.#turnPolicy);
       return await this.#compactInner(reason, abort.signal, false);
     } finally {
+      this.#requestContext = undefined;
+      this.#requestSuffix = [];
       this.#abort = undefined;
       this.#abortingTurn = false;
       if (this.#statusIs('running')) this.#status = 'idle';
+    }
+  }
+
+  /**
+   * Make one auxiliary request ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
+   * section 10). Unlike {@link compact} it is callable WHILE a tool dispatch awaits its hook: it does not assert an idle session and does not arm
+   * the turn controller (the caller's signal is the only abort), and it never starts beside another auxiliary request of this session.
+   *
+   * It is not a copy of `compact`'s plan: it builds its OWN single entry, one attempt, no fallback chain, no authentication-error callback and no
+   * per-attempt timeout of the chain, so the person's words never go to another provider or model and a failed call is not retried. It is admitted by
+   * the session's pre-egress gate, priced and folded into the session's cost like any other spend, and announced by an ordinary `cost:updated` (the
+   * only event it forwards). It sends no tools and no history, and never touches the transcript, the pending message, the turn totals or the
+   * effect journal. After a call it awaits the shared money port like a primary call does, so what was billed is durable before the verdict is read;
+   * a ledger durability failure is NOT a reviewer failure and propagates (ADR-0074).
+   */
+  async runAuxiliaryRequest(input: AuxiliaryRequestInput): Promise<AuxiliaryRequestResult> {
+    if (this.#statusIs('cancelled') || input.signal.aborted) return { kind: 'cancelled' };
+    if (this.#auxiliaryInFlight) return { kind: 'busy' };
+    const provider = this.#deps.resolveProvider(this.#agent.provider);
+    if (provider === undefined)
+      return { kind: 'failed', message: `no provider wired for '${this.#agent.provider}'` };
+    const deps = this.#deps;
+    // The one-entry plan, one attempt: no fallback, no retry, no authentication-error callback, no per-attempt timeout of the chain (so this is
+    // NOT `#chainCapabilities()`, which carries both).
+    const capabilities: ChainCapabilities = {
+      keyFor: deps.keyFor,
+      sleep: deps.sleep,
+      ...(deps.now === undefined ? {} : { now: deps.now }),
+      ...(deps.setTimer === undefined
+        ? {}
+        : { newAbortController: deps.newAbortController, setTimer: deps.setTimer }),
+    };
+    const params: AgentTurnParams = {
+      system: authoredSystemPrompt({ kind: 'engine', prompt: input.prompt }),
+      messages: [{ role: 'user', content: [{ type: 'text', text: input.user }] }],
+      planEntries: [{ provider, model: input.model, maxAttempts: 1 }],
+      chainCapabilities: capabilities,
+      ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
+      ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
+      nodeId: this.#agentRef,
+      maxTokens: input.maxOutputTokens,
+      singleResponse: true,
+      ...(input.temperature === undefined ? {} : { temperature: input.temperature }),
+      ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
+      // Only the cost reaches the session's accounting; nothing else a request emits is forwarded.
+      emit: (event) => {
+        if (event.type === 'cost:updated') this.#onTurnEmit(event);
+      },
+      ...(this.#deps.whenReady === undefined ? {} : { whenReady: this.#deps.whenReady }),
+      signal: input.signal,
+      registry: this.#deps.registry,
+      dispatchContext: this.#buildDispatchContext(new Set(), undefined),
+      // One request, never a loop: the request declares no tools, so a tool call in the reply is not a call to run and not an error to correct. Zero
+      // rounds stop the turn at the first one, whatever the session's own limits are (ADR-0158 sections 6 and 10).
+      limits: { maxToolTurns: 0, maxToolCorrections: 0 },
+      ...(this.#deps.preEgress === undefined ? {} : { preEgress: this.#deps.preEgress }),
+      ...(this.#deps.resolvePrice === undefined ? {} : { resolvePrice: this.#deps.resolvePrice }),
+    };
+    this.#auxiliaryInFlight = true;
+    try {
+      const outcome = await captureAgentTurnOutcome(params);
+      // What was billed is durable before the verdict is read, exactly as a primary call's (the shared money port; ADR-0074 section 2).
+      await this.#deps.money?.join();
+      await this.#deps.flushBudgetCommitments?.();
+      if (outcome.kind === 'succeeded') {
+        const { result } = outcome;
+        return {
+          kind: 'completed',
+          stopReason: result.stopReason,
+          content: result.content,
+          text: result.text,
+          usage: result.usage,
+        };
+      }
+      const result = classifyAuxiliaryFailure(outcome.error, input.signal);
+      if (
+        (result.kind === 'failed' || result.kind === 'cancelled') &&
+        (outcome.usage.input > 0 || outcome.usage.output > 0)
+      )
+        return { ...result, usage: outcome.usage };
+      return result;
+    } finally {
+      this.#auxiliaryInFlight = false;
     }
   }
 
@@ -1772,16 +2115,16 @@ export class AgentSession {
       const summary = unwrapUntrusted(running);
       const tokensAfter = this.#estimateTokens(
         this.#systemPrompt(),
-        buildTurnMessages(running, split.kept, {
-          ...(this.#memory === undefined ? {} : { memory: this.#memory }),
-          completedTurnSpans: this.#rebasedHistorySpans(split.kept.length),
-          ...(this.#pendingUser === undefined ? {} : { pendingUser: this.#pendingUser }),
+        this.#turnMessages({
+          summary: running,
+          messages: split.kept,
+          spans: this.#rebasedHistorySpans(split.kept.length),
         }),
       );
       checkCancelled();
       const priorSummary = this.#compactionSummary;
-      const priorMessages = [...this.#messages];
-      const priorSpans = [...this.#completedTurnSpans];
+      const priorMessages = this.#messages;
+      const priorSpans = this.#completedTurnSpans;
       this.#compactionSummary = running;
       this.#replaceHistory(split.kept);
       try {
@@ -1806,10 +2149,8 @@ export class AgentSession {
         // The synchronous sink must accept the boundary before the replacement is committed.
         // Restore only the projection: reentrant cancellation and already-billed usage remain real.
         this.#compactionSummary = priorSummary;
-        this.#messages.length = 0;
-        this.#messages.push(...priorMessages);
-        this.#completedTurnSpans.length = 0;
-        this.#completedTurnSpans.push(...priorSpans);
+        this.#messages = priorMessages;
+        this.#completedTurnSpans = priorSpans;
         throw error;
       }
       return {
@@ -1915,7 +2256,7 @@ export class AgentSession {
   }
 
   /** The next exact construction drives after-turn compaction; billed/cache/tool-round usage does not. */
-  async #maybeAutoCompact(): Promise<void> {
+  async #maybeAutoCompact(context: RequestContextCapture | undefined): Promise<void> {
     if (
       !this.automaticCompactionAllowed ||
       this.#deps.afterTurnCompaction === false ||
@@ -1925,9 +2266,12 @@ export class AgentSession {
     let trigger = false;
     try {
       const controller = this.#deps.newAbortController();
-      const params = this.#turnParams(controller.signal, this.#turnPolicy, false);
+      const params = this.#turnParams(controller.signal, this.#turnPolicy, {
+        notifyEffort: false,
+        context,
+      });
       const prepared = prepareAgentTurnRequest(params);
-      trigger = this.#compactionDecision(prepared, params) === 'compact';
+      trigger = this.#compactionDecision(prepared, params, context) === 'compact';
     } catch {
       return;
     } // This whole preparation is best-effort after a committed turn, including request ownership and
@@ -1957,6 +2301,7 @@ export class AgentSession {
   #compactionDecision(
     prepared: PreparedAgentTurnRequest,
     params: AgentTurnParams,
+    context = this.#requestContext,
   ): 'none' | 'skip' | 'compact' {
     if (!this.automaticCompactionAllowed) return 'none';
     const first = prepared.firstEntry;
@@ -1975,15 +2320,12 @@ export class AgentSession {
     const floor = prepareAgentTurnRequest({
       ...params,
       ...(prepared.request.tools === undefined ? {} : { tools: prepared.request.tools }),
-      messages: buildTurnMessages(
-        markUntrusted('S'.repeat(COMPACTION_MAX_SUMMARY_TOKENS * 4)),
-        split.kept,
-        {
-          ...(this.#memory === undefined ? {} : { memory: this.#memory }),
-          completedTurnSpans: this.#rebasedHistorySpans(split.kept.length),
-          ...(this.#pendingUser === undefined ? {} : { pendingUser: this.#pendingUser }),
-        },
-      ),
+      messages: this.#turnMessages({
+        summary: markUntrusted('S'.repeat(COMPACTION_MAX_SUMMARY_TOKENS * 4)),
+        messages: split.kept,
+        spans: this.#rebasedHistorySpans(split.kept.length),
+        context,
+      }),
     });
     return assertMeasuredInput(floor) +
       preparedOutputReservation(floor, first, this.#maxTokensEstimate) <=
@@ -2029,7 +2371,15 @@ export class AgentSession {
   #turnParams(
     signal: AbortSignalLike,
     turnPolicy: SessionTurnPolicy | undefined,
-    notifyEffort = true,
+    {
+      notifyEffort = true,
+      context = this.#requestContext,
+      capture = false,
+    }: {
+      readonly notifyEffort?: boolean;
+      readonly context?: RequestContextCapture | undefined;
+      readonly capture?: boolean;
+    } = {},
   ): AgentTurnParams {
     const plan = this.#resolvePlan();
     if (!plan.ok) {
@@ -2040,7 +2390,7 @@ export class AgentSession {
     const dispatchContext = this.#buildDispatchContext(grantedToolIds, turnPolicy);
     // Advertise-filter (ADR-0057): narrow the model-visible tool set per the host's mode (best-effort; the
     // confirm floor stays authoritative). No policy / no filter ⇒ advertise every granted tool.
-    const llmTools = buildLlmTools(
+    let llmTools = buildLlmTools(
       this.#deps.tools,
       grantedToolIds,
       dispatchContext,
@@ -2069,9 +2419,53 @@ export class AgentSession {
       this.#deps.onEffortWithheld?.(effortGate, this.#agent.model);
     }
     const reasoningEffort = effortToSend(effortGate);
+    let cacheEnabled = false;
+    const messages = this.#turnMessages({
+      context,
+      decorate: capture
+        ? (selected) => {
+            if (this.#memory?.type !== 'none' && this.#deps.requestContext !== noRequestContext) {
+              // Everything that follows selection adds text or cache marks. Neither changes
+              // capability admission. The owned request still independently guards dispatch.
+              const first = plan.entries.find(
+                ({ model, provider }) =>
+                  provider.supports.streaming &&
+                  supportsRequest(
+                    provider.supports,
+                    { model, messages: selected, tools: llmTools },
+                    {
+                      catalogAuthoritative: provider.customEndpoint !== true,
+                    },
+                  ),
+              );
+              this.#captureRequestContext('turn', turnPolicy, {
+                windowTokens: authoritativeContextWindow(first),
+              });
+            }
+            if (
+              this.#deps.requiresRequestContext?.() === true &&
+              this.#requestContext?.requiredContext !== true
+            )
+              throw new AgentTurnError(
+                'validation',
+                'The requested context does not fit. No message was sent.',
+                false,
+              );
+            if (this.#deps.skills !== undefined && this.#requestContext?.skillCatalog !== true) {
+              grantedToolIds.delete(USE_SKILL);
+              grantedToolIds.delete(READ_SKILL_FILE);
+              llmTools = llmTools.filter(
+                ({ name }) => name !== USE_SKILL && name !== READ_SKILL_FILE,
+              );
+            }
+            cacheEnabled = this.#proposeCacheMarks(plan.entries);
+            return this.#decorateMessages(this.#requestContext);
+          }
+        : undefined,
+    });
     return {
       system: this.#systemPrompt(),
-      messages: this.#turnMessages(),
+      messages,
       ...(llmTools.length > 0 ? { tools: llmTools } : {}),
       planEntries: plan.entries,
       chainCapabilities: this.#chainCapabilities(),
@@ -2080,6 +2474,7 @@ export class AgentSession {
       ...(this.#agent.temperature === undefined ? {} : { temperature: this.#agent.temperature }),
       ...(this.#agent.max_tokens === undefined ? {} : { maxTokens: this.#agent.max_tokens }),
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+      ...(cacheEnabled ? { cache: { enabled: true } } : {}),
       nodeId: this.#agentRef,
       emit: (event) => {
         this.#onTurnEmit(event);
@@ -2105,8 +2500,33 @@ export class AgentSession {
     signal: AbortSignalLike,
     turnPolicy: SessionTurnPolicy | undefined,
   ): Promise<AgentTurnResult> {
-    const params = this.#turnParams(signal, turnPolicy);
-    let prepared = prepareAgentTurnRequest(params);
+    const initial = this.#turnParams(signal, turnPolicy, { capture: true });
+    const requiresContext = this.#deps.requiresRequestContext?.() === true;
+    let prepared = this.#limitCacheMarks(prepareAgentTurnRequest(initial), initial);
+    const tools = prepared.request.tools;
+    const regionTokens = this.#requestContext?.tokens ?? 0;
+    const systemTokens = estimateTextTokens(prepared.request.system ?? '');
+    const sendsHostNotice =
+      this.#requestContext?.notices?.some((notice) => renderHostNotice(notice) !== undefined) ===
+      true;
+    const memoryNone = this.#memory?.type === 'none';
+    const params: AgentTurnParams = {
+      ...initial,
+      ...(tools === undefined ? {} : { tools }),
+      ...(this.#requestContext?.privateContext === true ? { privateContext: true } : {}),
+      onRequestInvoked: ({ totalTokens, cacheEnabled }) => {
+        // An adapter may settle after the turn ends. Its receipt belongs to its originating turn.
+        if (this.#abort?.signal !== signal) return;
+        this.#lastRequestComposition = Object.freeze({
+          totalTokens,
+          regionTokens,
+          systemTokens,
+          memoryNone,
+          cacheEnabled,
+        });
+        if (regionTokens > 0 || sendsHostNotice) this.#deps.onRequestContextSent?.(cacheEnabled);
+      },
+    };
     const compactionDecision = this.#compactionDecision(prepared, params);
     let suppressRecovery = compactionDecision === 'skip';
     const handleCompaction = (result: CompactionResult): void => {
@@ -2122,7 +2542,30 @@ export class AgentSession {
         prepared = prepareAgentTurnRequest({ ...params, messages: this.#turnMessages() });
       else suppressRecovery = true;
     }
-    const outcome = await captureAgentTurnOutcome({ ...params, preparedRequest: prepared.request });
+    const capture = (current: PreparedAgentTurnRequest) => {
+      let planEntries = params.planEntries;
+      if (requiresContext) {
+        const input = assertMeasuredInput(current);
+        const tooSmall = new Set(
+          current.attemptableEntries.filter((entry) => {
+            const window = authoritativeContextWindow(entry);
+            return (
+              window !== undefined &&
+              input + preparedOutputReservation(current, entry, this.#maxTokensEstimate) > window
+            );
+          }),
+        );
+        if (current.firstEntry !== undefined && tooSmall.has(current.firstEntry))
+          throw new AgentTurnError(
+            'validation',
+            'The requested context does not fit. No message was sent.',
+            false,
+          );
+        if (tooSmall.size > 0) planEntries = planEntries.filter((entry) => !tooSmall.has(entry));
+      }
+      return captureAgentTurnOutcome({ ...params, planEntries, preparedRequest: current.request });
+    };
+    const outcome = await capture(prepared);
     if (outcome.kind === 'succeeded') return outcome.result;
     this.#failedTurnAccounting = {
       engaged: outcome.engaged,
@@ -2148,10 +2591,7 @@ export class AgentSession {
       handleCompaction(compacted);
       if (compacted.kind === 'compacted') {
         prepared = prepareAgentTurnRequest({ ...params, messages: this.#turnMessages() });
-        const retry = await captureAgentTurnOutcome({
-          ...params,
-          preparedRequest: prepared.request,
-        });
+        const retry = await capture(prepared);
         const usage = {
           input:
             outcome.usage.input +
@@ -2297,6 +2737,17 @@ export class AgentSession {
       ...(deps.attemptTimeoutMs === undefined ? {} : { attemptTimeoutMs: deps.attemptTimeoutMs }),
     };
   }
+}
+
+/** Map a failed auxiliary call to its closed result: a budget refusal, a cancellation, or a secret-free reason. */
+function classifyAuxiliaryFailure(error: unknown, signal: AbortSignalLike): AuxiliaryRequestResult {
+  // Read by the stable `code` discriminant, never by `instanceof` across a bundle seam (budget-governor.ts).
+  const code: unknown =
+    typeof error === 'object' && error !== null ? Reflect.get(error, 'code') : undefined;
+  if (code === 'budget_exceeded' || code === 'budget_paused') return { kind: 'budget' };
+  if (code === 'cancelled' || signal.aborted) return { kind: 'cancelled' };
+  if (error instanceof AgentTurnError) return { kind: 'failed', message: error.message };
+  return { kind: 'failed', message: 'the request failed' };
 }
 
 /**

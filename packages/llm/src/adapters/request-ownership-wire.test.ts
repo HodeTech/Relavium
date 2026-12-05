@@ -12,6 +12,7 @@ import * as ownership from '../output-cap.js';
 import type { LlmProvider, LlmRequest, StreamChunk } from '../types.js';
 import { createAnthropicAdapter } from './anthropic.js';
 import { createGeminiAdapter } from './gemini.js';
+import { withChatDispatchObserver } from './invocation-work.js';
 import { clearLearnedParamRejections, createOpenAiAdapter } from './openai.js';
 
 const routes = ['openai', 'deepseek', 'anthropic', 'gemini'] as const;
@@ -522,9 +523,135 @@ afterEach(() => {
   while (restorations.length > 0) restorations.pop()?.();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   clearCatalogRefresh();
   clearLearnedParamRejections();
 });
+
+it.each(['openai', 'anthropic'] as const)(
+  '%s leaves dispatch unconfirmed when SDK preparation is interrupted before fetch',
+  async (route) => {
+    const { adapter, bodies } = http(route, 'generate');
+    const { request } = fixture(route);
+    const controller = new AbortController();
+    const mark = vi.fn();
+    const options = withChatDispatchObserver({ retainWork: (factory) => factory() }, mark);
+    const pending = adapter.generate({ ...request, signal: controller.signal }, key, options);
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    expect(bodies).toEqual([]);
+    expect(mark).not.toHaveBeenCalled();
+
+    await adapter.generate(request, key, options);
+    expect(mark).toHaveBeenCalledOnce();
+    expect(bodies).toHaveLength(1);
+  },
+);
+
+it.each(paths)(
+  'uses a Gemini HTTP error response as positive dispatch evidence in %s',
+  async (path) => {
+    const mark = vi.fn();
+    const fetch = vi.fn(() => {
+      expect(mark).not.toHaveBeenCalled();
+      return Promise.resolve(
+        new Response('{"error":{"message":"offline fixture","code":400}}', {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetch);
+    const adapter = createGeminiAdapter();
+    const { request } = fixture('gemini');
+    const options = withChatDispatchObserver({ retainWork: (factory) => factory() }, mark);
+    if (path === 'generate')
+      await expect(adapter.generate(request, key, options)).rejects.toThrow();
+    else expect((await collect(adapter.stream(request, key, options))).at(-1)?.type).toBe('error');
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(mark).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(paths)('ignores a Gemini %s reply returned after the attempt expired', async (path) => {
+  let resolveFetch: (value: Response) => void = () => {};
+  const response = new Promise<Response>((resolve) => {
+    resolveFetch = resolve;
+  });
+  const fetch = vi.fn(() => response);
+  vi.stubGlobal('fetch', fetch);
+  const { request } = fixture('gemini');
+  const mark = vi.fn(() => undefined);
+  let expire = (): void => {};
+  const chain = new FallbackChain(
+    [{ provider: createGeminiAdapter(), model: request.model, maxAttempts: 1 }],
+    {
+      keyFor: () => key,
+      sleep: () => Promise.resolve(),
+      onProviderInvoked: mark,
+      newAbortController: () => new AbortController(),
+      setTimer: (_ms, callback) => {
+        expire = callback;
+        return () => undefined;
+      },
+    },
+  );
+  const settled =
+    path === 'generate'
+      ? expect(chain.generate(request)).rejects.toThrow()
+      : collect(chain.stream(request)).then((chunks) => {
+          expect(chunks).toHaveLength(1);
+          const terminal = chunks[0];
+          if (terminal?.type !== 'error') throw new Error('Expected the timeout terminal');
+          expect(terminal.error.kind).toBe('timeout');
+        });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  expire();
+  await settled;
+  resolveFetch(reply('gemini', path));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(mark).not.toHaveBeenCalled();
+});
+
+it.each(['openai', 'deepseek', 'anthropic'] as const)(
+  '%s sends a Notes lookup within the provider request while ambient SDK debug keeps its body private',
+  async (route) => {
+    vi.stubEnv('OPENAI_LOG', 'debug');
+    vi.stubEnv('ANTHROPIC_LOG', 'debug');
+    const logs: unknown[][] = [];
+    for (const level of ['debug', 'info', 'warn', 'error', 'log'] as const)
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+        logs.push(args);
+      });
+    const { adapter, rawBodies } = http(route, 'stream');
+    const { request } = fixture(route);
+    const query = 'offline-private-query-46';
+    const result = 'offline-private-result-79';
+    await call(
+      adapter,
+      {
+        ...request,
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'Look up a note.' }] },
+          {
+            role: 'assistant',
+            content: [{ type: 'tool_call', id: 'x', name: 'recall_note', args: { query } }],
+          },
+          { role: 'tool', content: [{ type: 'tool_result', toolCallId: 'x', result }] },
+        ],
+        tools: [
+          { name: 'recall_note', description: 'Look up a note.', parameters: { type: 'object' } },
+        ],
+        toolChoice: { name: 'recall_note' },
+      },
+      'stream',
+    );
+    expect(rawBodies[0]).toContain(query);
+    expect(rawBodies[0]).toContain(result);
+    expect(JSON.stringify(logs)).not.toContain(query);
+    expect(JSON.stringify(logs)).not.toContain(result);
+  },
+);
 
 describe('owned payload reaches installed SDK HTTP paths (ADR-0102)', () => {
   for (const route of routes)

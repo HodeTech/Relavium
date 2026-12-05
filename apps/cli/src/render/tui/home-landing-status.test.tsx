@@ -18,6 +18,7 @@ import {
   type HomeModelsPort,
 } from './home-controller.js';
 import { INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
+import { autoRisksFake } from '../../popups/auto-risks.test-support.js';
 
 /**
  * The landing's status line and where its facts come from ([ADR-0146](../../../../../docs/decisions/0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md)
@@ -63,7 +64,7 @@ function reader(first: HomeStatusFacts = FIRST) {
 }
 
 function home(deps: Partial<HomeControllerDeps> = {}) {
-  const opened: { command: SettingsKind; chat: SettingsPort }[] = [];
+  const opened: { command: SettingsKind | 'operator'; chat: SettingsPort }[] = [];
   const c = createHomeController({
     startChat: vi.fn(() => new Promise<never>(() => {})),
     homeStore: { read: () => EMPTY },
@@ -216,7 +217,7 @@ describe('the status facts are read at construction and at the events, and publi
         statusFacts: { read: facts.read },
         announce: () => {},
         openSettings,
-        startupMode: { read: () => 'ask', save },
+        startupMode: { read: () => 'ask', save, autoRisks: autoRisksFake() },
       });
       type(c, '/mode');
       c.handleKey('', ENTER);

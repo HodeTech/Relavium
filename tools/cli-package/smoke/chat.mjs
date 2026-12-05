@@ -36,10 +36,12 @@ export async function assertInstalledChat(context) {
   const runs = [];
   const before = calls().length;
   async function drive(args, index) {
+    const beforeRun = calls().length;
     const env = environment(home, {
       RELAVIUM_OPENAI_API_KEY: 'sk-relavium-synthetic-package-smoke',
       RELAVIUM_PACKAGE_SMOKE_PROMPT: prompts[index],
       RELAVIUM_PACKAGE_SMOKE_REPLY: replies[index],
+      RELAVIUM_PACKAGE_SMOKE_CHAT: '1',
     });
     const owned = startOwned(cli(args), { cwd, env });
     let lastReadError;
@@ -82,6 +84,12 @@ export async function assertInstalledChat(context) {
       owned.child.stdin.end('/exit\n');
       const result = await owned.result();
       assertExit(result, 4);
+      const guarded = calls()
+        .slice(beforeRun)
+        .filter((call) => call.operation === 'keyring.Entry' || call.operation === 'sdk-fetch');
+      assert.equal(guarded.length, index === 0 ? 3 : 4);
+      assert.equal(guarded.at(-1)?.operation, 'sdk-fetch');
+      assert.ok(guarded.slice(0, -1).every((call) => call.operation === 'keyring.Entry'));
       runs.push({
         args,
         exit: result.code,
@@ -121,34 +129,28 @@ export async function assertInstalledChat(context) {
   // completeness marker exists), so the first request after the resume opens with ONE fixed notice, once.
   const resumedNotice =
     '[Some earlier tool activity may not be listed here. A turn without records is not evidence that no tool ran.]';
-  assert.ok(
-    dispatches[0].body.messages.some(
-      (message) => message.role === 'user' && message.content === prompts[0],
-    ),
-    'The live request must carry the prompt with no receipt notice',
-  );
-  assert.ok(
-    dispatches[1].body.messages.some(
-      (message) =>
-        message.role === 'user' && message.content === `${resumedNotice}\n\n${prompts[0]}`,
-    ),
-    'The resumed request must carry the first prompt behind the one fixed ADR-0128 notice',
-  );
-  assert.ok(
-    dispatches[1].body.messages.some(
-      (message) => message.role === 'user' && message.content === prompts[1],
-    ),
-    'The new prompt of the resumed session must stay plain',
-  );
+  const live = dispatches[0].body.messages.filter((message) => message.role === 'user');
+  const resumed = dispatches[1].body.messages.filter((message) => message.role === 'user');
+  const observation =
+    '\n\n[Observation recorded by Relavium when this turn started, not typed by the user: ';
+  assert.equal(live.length, 1);
+  assert.equal(resumed.length, 2);
+  assert.ok(live[0].content.includes('origin="host environment"'));
+  assert.ok(live[0].content.includes(`\n\n${prompts[0]}${observation}`));
+  assert.ok(!live[0].content.includes(resumedNotice));
+  assert.ok(resumed[0].content.includes('origin="host environment"'));
+  assert.ok(resumed[0].content.endsWith(`${resumedNotice}\n\n${prompts[0]}`));
+  assert.equal(resumed[0].content.split(resumedNotice).length, 2);
+  assert.ok(!resumed[0].content.includes(observation));
+  assert.ok(resumed[1].content.startsWith(`${prompts[1]}${observation}`));
   assert.ok(
     dispatches[1].body.messages.some(
       (message) => message.role === 'assistant' && message.content === replies[0],
     ),
   );
-  // Two keychain reads per process: the session pre-flight's yes/no `hasKey` (MVP-A4, before any spawn or
-  // egress) and the turn's `keyFor`. Both are the same denied account, so the env key is what serves the turn.
+  // Fresh and resumed startup check eligibility before the turn resolves its credential. All lookups
+  // target the same denied account, so the synthetic environment key is what serves each turn.
   const attempts = observed.filter((call) => call.operation === 'keyring.Entry');
-  assert.equal(attempts.length, 4);
   for (const attempt of attempts)
     assert.deepEqual(
       [attempt.service, attempt.account, attempt.denied],
@@ -173,7 +175,7 @@ export async function assertInstalledChat(context) {
     sessionId: id,
     runs,
     dispatches: 2,
-    keyringDeniedAttempts: 4,
+    keyringDeniedAttempts: attempts.length,
     forbiddenNetworkOrProcessCalls: 0,
     transcript: final.messages,
     usage: session,

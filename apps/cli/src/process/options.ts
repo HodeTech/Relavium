@@ -130,6 +130,16 @@ export function extractGlobalOptions(argv: readonly string[]): ExtractedArgv {
       rest.push(...tokens.slice(i));
       break;
     }
+    if (rest[0] === 'chat' && (token === '-p' || token === '--print')) {
+      const operand = tokens[i + 1];
+      if (operand === undefined) rest.push(token);
+      else {
+        // Keep the operand opaque to Commander's parent-level version handling, including -V.
+        rest.push(`--print=${operand}`);
+        i += 1;
+      }
+      continue;
+    }
     const option = globalOptionForSpelling(token);
     if (option?.owner === 'extractor' && option.arity === 'none') {
       applyBoolean(raw, option);

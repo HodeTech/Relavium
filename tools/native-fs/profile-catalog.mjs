@@ -5,6 +5,8 @@ export const NODE_LIFECYCLE_CASES = Object.freeze([
   'existing-append-exact-bytes',
   'new-parent-inheritance',
   'new-no-clobber',
+  'skill-manifest-companion-verification',
+  'private-new-directory-binding',
   'existing-byte-change-refusal',
   'cancel-before-stage',
   'cancel-before-publish',
@@ -13,6 +15,7 @@ export const NODE_LIFECYCLE_CASES = Object.freeze([
   'killed-node-producer-recovery',
 ]);
 const MACOS = [
+  'macos_managed_admission::checkout_process::tests::descriptor_cwd_and_reaped_group_are_confirmed',
   ...[
     'file_suffixes_refuse_while_parent_values_remain_strict_evidence',
     'exact_role_names_never_grant_cross_role_admission',
@@ -188,7 +191,10 @@ export function rustPopulation(platform) {
     passed: [
       ...passed,
       ...(platform === 'linux'
-        ? ['common::linux_lower_admission_tests::linux_image_lower_full_admission_and_failure_cuts']
+        ? [
+            'common::linux_lower_admission_tests::linux_image_lower_full_admission_and_failure_cuts',
+            'linux_overlay_inspection::tests::ordinary_metadata_passes_and_an_attribute_refuses',
+          ]
         : []),
       'stage_index::custody_tests::claim_survives_duplicates_but_not_child_exec',
       'stage_index::custody_tests::native_producer_claim_noninheritance_and_independent_reader',

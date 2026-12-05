@@ -70,7 +70,7 @@ const LIST_MARKER_PREFIX =
 // are made of, the exact tick shapes of a row, and the approval card's single-key tokens.
 const HOST_GLYPH = /[›✎█─-╿]/u;
 const HOST_TICK_SHAPE = /\((?:•| )\)|\[(?:[xX]| )\]/u;
-// The cards' keys are Ctrl chords (`[Ctrl+Y] Allow`, `[Ctrl+G]`, `[Ctrl+N]`, `[Ctrl+R]`, the command card's `[Ctrl+O]`, the
+// The cards' keys are Ctrl chords (`[Ctrl+Y] Allow`, `[Ctrl+G]`, `[Ctrl+N]`, `[Ctrl+R]`, the
 // question card's own `Ctrl+S` and the interrupt `Ctrl+C`) and `[v]`. ANY `[Ctrl+<letter>]` is refused, so a chord a later card
 // adds is covered without a list to keep in step (ADR-0115 §3); `[Esc]` likewise. The bare-letter tokens the card drew before it
 // moved to chords stay refused too (only ever more refusals, never fewer).
@@ -273,7 +273,11 @@ export interface AskUserQuestionAnswer {
 
 /** What the host returns. It resolves with one of these, or rejects with an `AbortError` when the turn is stopped. */
 export type AskUserAnswer =
-  | { readonly kind: 'answered'; readonly answers: readonly AskUserQuestionAnswer[] }
+  | {
+      readonly kind: 'answered';
+      readonly answers: readonly AskUserQuestionAnswer[];
+      readonly noteEvidenceIneligible?: true;
+    }
   | { readonly kind: 'skipped' };
 
 /**
@@ -286,6 +290,7 @@ export const AskUserAnswerSchema = z.discriminatedUnion('kind', [
   z
     .object({
       kind: z.literal('answered'),
+      noteEvidenceIneligible: z.literal(true).optional(),
       answers: z.array(
         z.object({ selected: z.array(z.string()), other: z.string().optional() }).strict(),
       ),
@@ -308,8 +313,8 @@ export type AskUserDelegate = (
  * session and carried by reference on the dispatch context, so every surface behaves alike and nothing is held in a module
  * (which would leak across sessions).
  *
- * There is deliberately NO count of cards per turn. A turn is already bounded by the engine (16 tool rounds, 16 calls per
- * response), a call carries up to four questions, and the person holds an instant, turn-wide circuit breaker: a skip closes
+ * There is deliberately NO count of cards per turn. The engine accepts up to 16 tool calls per response, a call carries
+ * up to four questions, and the person holds an instant, turn-wide circuit breaker: a skip closes
  * every further question this turn. A fixed ceiling would only stop a task that genuinely needs more answers.
  */
 export interface AskUserTurnState {

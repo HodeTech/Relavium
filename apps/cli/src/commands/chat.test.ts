@@ -1,4 +1,5 @@
 import { createCliInvocation } from '../process/invocation.js';
+import { noInstructions } from '../instructions/options.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { witnessNativeToolProcess } from './native-forwarding.test-support.js';
 import { appendGrant, fingerprint, resolveStdioSpawn } from '../engine/mcp-consent.js';
@@ -19,18 +20,26 @@ import { PassThrough, Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 import type { SessionStreamHandleEvent } from '@relavium/core';
-import { makeLlmError, type ProviderId, type StreamChunk } from '@relavium/llm';
+import {
+  estimateRequestTokens,
+  makeLlmError,
+  type LlmRequest,
+  type ProviderId,
+  type StreamChunk,
+} from '@relavium/llm';
 import {
   createClient,
   createEffectJournalStore,
   createModelCatalogStore,
   createProviderStore,
+  modelCatalog,
   createSessionStore,
   createSessionUsageStore,
   runMigrations,
   type Db,
   type DbClient,
 } from '@relavium/db';
+import { eq } from 'drizzle-orm';
 import { startMcpClient as realStartMcpClient, type McpConnection } from '@relavium/mcp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'ink';
@@ -38,7 +47,6 @@ import { createElement } from 'react';
 
 import { applyChatMode, makeChatModeEnv } from '../chat/chat-mode-host.js';
 import { DEFAULT_CHAT_MODEL } from '../chat/default-agent.js';
-import { createCommandGrantStore } from '../permissions/command-grants.js';
 import { NOT_WIRED_MARK } from '../render/tui/agent-sheet.js';
 import type { DoctorProbes } from '../chat/doctor.js';
 import {
@@ -47,17 +55,21 @@ import {
   buildResumedChatSession,
 } from '../chat/session-host.js';
 import {
+  scriptedProvider,
   scriptedResolver,
   stop,
   textTurn,
+  captureAnthropicTextTurns,
   toolUseTurn,
   unresolvedResolver,
 } from '../chat/test-support.js';
 import type { ResolvedChatConfig } from '../config/resolve.js';
+import { globalConfigDir } from '../config/paths.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
 import type { GlobalOptions } from '../process/options.js';
 import { ChatApp, selectChatDriver } from '../render/tui/chat-ink.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
+import { toolReviewPage } from '../render/tui/tool-review-model.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { MAX_CATALOG_FILES } from '../workflows/catalog.js';
 import { formatTurnSummary, errorRecoveryHint } from '../render/tui/chat-projection.js';
@@ -310,6 +322,304 @@ describe('chatCommand', () => {
     expect(full?.messages[1]?.content[0]).toEqual({ type: 'text', text: 'hi there' });
   });
 
+  it('prints one literal turn on a TTY, without reading an open stdin or mounting the REPL', async () => {
+    const input = new PassThrough();
+    const drive = vi.fn(linesDriver([]));
+    const { d, out, err, store, sessionId } = deps([], [textTurn('final answer')], { drive });
+    try {
+      const code = await chatCommand(
+        { agent: undefined, print: '/help', noInstructions: true },
+        { ...d, io: { ...d.io, stdin: input, stdinIsTty: true, stdoutIsTty: true } },
+      );
+      expect(code).toBe(EXIT_CODES.success);
+      expect(drive).not.toHaveBeenCalled();
+      expect(out()).toBe('final answer\n');
+      expect(err()).toContain(`session ${sessionId}`);
+      expect(store.loadFull(sessionId)?.messages[0]?.content[0]).toEqual({
+        type: 'text',
+        text: '/help',
+      });
+      expect(store.loadFull(sessionId)?.session.status).toBe('ended');
+      expect(input.readableEnded).toBe(false);
+    } finally {
+      input.destroy();
+    }
+  });
+
+  it('keeps stdout as NDJSON and closes a print session once after a stdin prompt', async () => {
+    const { d, out, store, sessionId } = deps([], [textTurn('done')]);
+    expect(
+      await chatCommand(
+        { agent: undefined, print: '-', noInstructions: true },
+        {
+          ...d,
+          global: { ...d.global, json: true },
+          io: { ...d.io, stdin: Readable.from([Buffer.from('!review')]) },
+        },
+      ),
+    ).toBe(EXIT_CODES.success);
+    const types = parseNdjson(out()).map((event) => event['type']);
+    expect(types.slice(0, 3)).toEqual([
+      'session:started',
+      'session:context_loaded',
+      'session:turn_started',
+    ]);
+    expect(types.at(-1)).toBe('session:cancelled');
+    expect(types.filter((type) => type === 'session:cancelled')).toHaveLength(1);
+    expect(store.loadFull(sessionId)?.messages[0]?.content[0]).toEqual({
+      type: 'text',
+      text: '!review',
+    });
+  });
+
+  it.each([2, 15, 1])(
+    'keeps signal %i classification while a print turn streams',
+    async (signo) => {
+      const f = invocationFixture();
+      const { d, out, store, sessionId } = deps([], []);
+      const base = scriptedProvider([]);
+      let interrupt: (() => void) | undefined;
+      let terminate: ((signo: number) => void) | undefined;
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const done = chatCommand(
+        { agent: undefined, print: 'stream a token', noInstructions: true },
+        {
+          ...d,
+          invocation: f.invocation,
+          global: { ...d.global, json: true },
+          lifecycle: {
+            ...INERT_HOIST.lifecycle,
+            onInterrupt: (callback) => {
+              interrupt = callback;
+              return () => {
+                interrupt = undefined;
+              };
+            },
+            onTerminationSignal: (callback) => {
+              terminate = callback;
+              return () => {
+                terminate = undefined;
+              };
+            },
+          },
+          providers: {
+            keyFor: () => 'fixture',
+            resolveProvider: () => ({
+              ...base,
+              async *stream() {
+                yield { type: 'text_delta', text: 'initial token' };
+                await held;
+              },
+            }),
+          },
+        },
+      );
+      try {
+        await vi.waitFor(() => expect(out()).toContain('initial token'));
+        if (signo === 2) {
+          expect(interrupt).toBeDefined();
+          interrupt?.();
+        } else {
+          expect(terminate).toBeDefined();
+          terminate?.(signo);
+        }
+        const types = parseNdjson(out()).map((event) => event['type']);
+        if (signo === 2) expect(types.at(-1)).toBe('session:cancelled');
+        expect(types.filter((type) => type === 'session:cancelled')).toHaveLength(
+          signo === 2 ? 1 : 0,
+        );
+        expect(f.registry.observations.exitCode()).toBe(128 + signo);
+        expect(store.loadFull(sessionId)?.session.status).toBe('ended');
+      } finally {
+        release();
+        await done;
+      }
+      expect(f.registry.observations.exitCode()).toBe(128 + signo);
+    },
+  );
+
+  it('keeps routine context delivery off quiet print stderr', async () => {
+    const { d, out, err } = deps([], [textTurn('done')]);
+    expect(
+      await chatCommand(
+        { agent: undefined, print: 'hello', noInstructions: true },
+        { ...d, global: { ...d.global, verbosity: 'quiet' } },
+      ),
+    ).toBe(EXIT_CODES.success);
+    expect(out()).toBe('done\n');
+    expect(err()).not.toContain('Workspace context sent');
+    expect(err()).not.toContain('cost ');
+  });
+
+  it('keeps the explicit instruction-trust disclosure in quiet print', async () => {
+    mkdirSync(join(cwd, '.git'));
+    writeFileSync(join(cwd, 'AGENTS.md'), 'A public instruction fixture.');
+    const { d, out, err } = deps([], [textTurn('done')]);
+    expect(
+      await chatCommand(
+        { agent: undefined, print: 'hello', trustInstructions: true },
+        { ...d, global: { ...d.global, verbosity: 'quiet' } },
+      ),
+    ).toBe(EXIT_CODES.success);
+    expect(out()).toBe('done\n');
+    expect(err()).toContain('Instructions loaded without asking (--trust-instructions).');
+    expect(err()).not.toContain('Workspace context sent');
+  });
+
+  it('preserves an unpriced live provider and its history attribution when a flagged print session resumes', async () => {
+    const config = globalConfigDir(home);
+    mkdirSync(config, { recursive: true });
+    const file = createClient(join(config, 'history.db'));
+    const modelId = 'provider-collision-fixture';
+    try {
+      runMigrations(file.db);
+      const seed = { now: () => 0, uuid: randomUUID };
+      const endpoints = createProviderStore(file.db, seed);
+      const openai = endpoints.upsert({
+        name: 'openai',
+        displayName: 'OpenAI',
+        baseUrl: 'https://api.openai.com',
+      });
+      const deepseek = endpoints.upsert({
+        name: 'deepseek',
+        displayName: 'DeepSeek',
+        baseUrl: 'https://api.deepseek.com',
+      });
+      const catalog = createModelCatalogStore(file.db, seed);
+      catalog.upsert({
+        providerId: openai.id,
+        modelId,
+        displayName: modelId,
+        contextWindowTokens: 100_000,
+        maxOutputTokens: 10_000,
+        source: 'user',
+        inputCostPerMtokMicrocents: 100_000_000,
+        outputCostPerMtokMicrocents: 200_000_000,
+      });
+      catalog.replaceProviderModels(deepseek.id, [{ modelId, displayName: modelId }], 0);
+      const deepseekRow = file.db
+        .select({ id: modelCatalog.id })
+        .from(modelCatalog)
+        .where(eq(modelCatalog.providerId, deepseek.id))
+        .get();
+      if (deepseekRow === undefined) throw new Error('Missing DeepSeek fixture');
+      const store = createSessionStore(file.db);
+      const openSessionStore = () => ({ store, db: file.db, close: () => undefined });
+      const providers = scriptedResolver([textTurn('first'), textTurn('next')], 'deepseek');
+      const { d, out, sessionId } = deps([], [], { openSessionStore, providers });
+      const global = { ...d.global, json: true };
+      expect(
+        await chatCommand(
+          {
+            agent: undefined,
+            model: modelId,
+            provider: 'deepseek',
+            print: 'one',
+            noInstructions: true,
+          },
+          { ...d, global },
+        ),
+      ).toBe(EXIT_CODES.success);
+      expect(
+        await chatResumeCommand(
+          { sessionId, noInstructions: true },
+          {
+            ...d,
+            global,
+            drive: linesDriver(['two', '/exit']),
+          },
+        ),
+      ).toBe(EXIT_CODES.chatEnded);
+      const usage = parseNdjson(out()).filter((event) => event['type'] === 'cost:updated');
+      expect(usage).toHaveLength(1);
+      expect(usage[0]).toMatchObject({ priced: false, costMicrocents: 0 });
+      const saved = store.loadFull(sessionId);
+      expect(saved?.session).toMatchObject({ totalCostMicrocents: 0, modelId: deepseekRow.id });
+      expect(
+        saved?.messages.filter((entry) => entry.role === 'assistant').map((entry) => entry.modelId),
+      ).toEqual([deepseekRow.id, deepseekRow.id]);
+    } finally {
+      file.sqlite.close();
+    }
+  });
+
+  it('omits preliminary prose and refuses governed tools even when print was run on a TTY', async () => {
+    const requests: LlmRequest[] = [];
+    const scripts = [
+      [{ type: 'text_delta' as const, text: 'preliminary' }, ...toolUseTurn('test', 'run_command')],
+      textTurn('read-only answer'),
+    ];
+    const { d, out, err } = deps([], scripts, {
+      providers: scriptedResolver(scripts, 'anthropic', (request) => requests.push(request)),
+    });
+    expect(
+      await chatCommand(
+        { agent: undefined, print: 'read the project', noInstructions: true },
+        { ...d, io: { ...d.io, stdinIsTty: true, stdoutIsTty: true } },
+      ),
+    ).toBe(EXIT_CODES.success);
+    expect(requests[0]?.tools?.map((tool) => tool.name)).not.toContain('run_command');
+    expect(requests[0]?.tools?.map((tool) => tool.name)).not.toContain('ask_user');
+    expect(out()).toBe('read-only answer\n');
+    expect(err()).not.toContain('preliminary');
+  });
+
+  it('refuses an oversized stdin prompt before getting credentials or building a session', async () => {
+    const resolveKeys = vi.fn(() => ({}));
+    const { d, out } = deps([], [], { resolveKeys });
+    await expect(
+      chatCommand(
+        { agent: undefined, print: '-' },
+        { ...d, io: { ...d.io, stdin: Readable.from([Buffer.alloc(1024 * 1024 + 1, 97)]) } },
+      ),
+    ).rejects.toThrow('the prompt from standard input exceeds 1 MiB');
+    expect(resolveKeys).not.toHaveBeenCalled();
+    expect(out()).toBe('');
+  });
+
+  it('admits known offline model flags for a first run and rejects unknown flags before key lookup', async () => {
+    const resolveKeys = vi.fn(() => ({}));
+    const { d, store, sessionId } = deps([], [textTurn('ready')], { resolveKeys });
+    await expect(
+      chatCommand({ agent: undefined, model: 'not-in-catalog', print: 'hello' }, d),
+    ).rejects.toThrow('no model matches this selection');
+    expect(resolveKeys).not.toHaveBeenCalled();
+    expect(store.loadFull(sessionId)).toBeUndefined();
+    expect(existsSync(join(home, '.relavium', 'history.db'))).toBe(false);
+    expect(
+      await chatCommand(
+        {
+          agent: undefined,
+          model: 'CLAUDE-SONNET-4-6',
+          provider: 'anthropic',
+          print: 'hello',
+          noInstructions: true,
+        },
+        d,
+      ),
+    ).toBe(EXIT_CODES.success);
+    expect(resolveKeys).toHaveBeenCalledOnce();
+    expect(store.loadFull(sessionId)?.session.status).toBe('ended');
+  });
+
+  it('refuses authored stdio in print mode before running an MCP consent gate', async () => {
+    const agentRef = join(cwd, 'stdio.agent.yaml');
+    writeFileSync(agentRef, MCP_AGENT_YAML);
+    const startMcpClient = vi.fn(realStartMcpClient);
+    const { d, out, store, sessionId } = deps([], [], {
+      buildSession: (opts) => buildChatSession({ ...opts, startMcpClient }),
+    });
+    await expect(chatCommand({ agent: agentRef, print: 'hello' }, d)).rejects.toThrow(
+      'print mode does not allow agent-declared stdio MCP servers',
+    );
+    expect(startMcpClient).not.toHaveBeenCalled();
+    expect(store.loadFull(sessionId)).toBeUndefined();
+    expect(out()).toBe('');
+  });
+
   it('keeps no-Ink job-control custody while the old host cleanup remains pending', async () => {
     const f = invocationFixture();
     const { d, out } = deps([], []);
@@ -326,7 +636,7 @@ describe('chatCommand', () => {
         ...d,
         ...INERT_HOIST,
         invocation: f.invocation,
-        io: { ...d.io, stdoutIsTty: true },
+        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
         jobControlLifecycle: {
           supported: true,
           onSuspend: (callback) => {
@@ -461,7 +771,7 @@ describe('chatCommand', () => {
       { agent: undefined },
       {
         ...d,
-        io: { ...d.io, stdoutIsTty: true },
+        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
         writeControl: (sequence) => writes.push(sequence),
         lifecycle: {
           onProcessExit: () => () => undefined,
@@ -540,6 +850,17 @@ describe('chatCommand', () => {
     const full = store.loadFull(sessionId);
     expect(full?.session.status).toBe('ended');
     expect(full?.messages).toHaveLength(0);
+  });
+
+  it('sends an absolute Markdown path and its anchor as a chat message', async () => {
+    const line = '/Users/example/Project/docs/implementation-log.md#current-project';
+    const { d, err, store, sessionId } = deps([line, '/exit'], [textTurn('read the path')]);
+    await chatCommand({ agent: undefined }, d);
+    expect(store.loadFull(sessionId)?.messages[0]?.content[0]).toEqual({
+      type: 'text',
+      text: line,
+    });
+    expect(err()).not.toContain('unknown command');
   });
 
   it('ends the (resumable) session on /cancel with exit 4', async () => {
@@ -774,13 +1095,14 @@ describe('chatCommand', () => {
               ctx.startSession();
               await ctx.onActivated?.(() => !ctx.shouldStop());
               await ctx.processLine('Read notes.txt');
-              expect(err()).toBe('');
+              const contextNotice = 'Workspace context sent · /cost';
+              expect(err()).toBe(interactive ? '' : contextNotice + '\n');
               expect(
                 ctx.store
                   .getSnapshot()
                   .state.transcript.filter((entry) => entry.role === 'notice')
                   .map((entry) => entry.text),
-              ).toEqual([]);
+              ).toEqual(interactive ? [contextNotice] : []);
               expect(ctx.store.getSnapshot().state.status).toBe('idle');
               const details = [...ctx.store.getSnapshot().toolDisplays.values()];
               if (interactive) {
@@ -791,9 +1113,12 @@ describe('chatCommand', () => {
                   outcome: 'success',
                 });
                 expect(details[0]?.callId).not.toBe('provider-call-id');
-                expect(ctx.store.getSnapshot().state.transcript.map((entry) => entry.role)).toEqual(
-                  ['user', 'assistant', 'tools', 'assistant'],
-                );
+                expect(
+                  ctx.store
+                    .getSnapshot()
+                    .state.transcript.filter((entry) => entry.role !== 'notice')
+                    .map((entry) => entry.role),
+                ).toEqual(['user', 'assistant', 'tools', 'assistant']);
               } else expect(details).toHaveLength(0);
               await ctx.processLine('/details');
               expect(ctx.store.getSnapshot().review?.kind).toBe(
@@ -1144,14 +1469,14 @@ describe('chatCommand', () => {
     });
   });
 
-  it('/permissions on a headless chat says remembered commands are not available, never ends the session, and takes no argument (ADR-0137 §2)', async () => {
+  it('/permissions on a headless chat says permissions are not available, never ends the session, and takes no argument (ADR-0137 §2)', async () => {
     const { d, err, store, sessionId } = deps(
       ['/permissions', '/permissions --revoke 1', 'hello', '/exit'],
       [textTurn('hi')],
     );
     await chatCommand({ agent: undefined }, d);
     const out = err();
-    expect(out).toContain('Remembered commands are not available in this chat.');
+    expect(out).toContain('Permissions are not available in this chat.');
     expect(
       out,
       'the typed forms are gone: the dispatch rejects the token and says where the job went',
@@ -1161,20 +1486,7 @@ describe('chatCommand', () => {
     expect(store.loadFull(sessionId)?.messages).toHaveLength(2); // read-only: only the 'hello' turn persisted
   });
 
-  it('an interactive chat hands the driver a /permissions port over the real session approvals and remembered commands (ADR-0137 §2)', async () => {
-    const entries = new Map<string, string>();
-    const keychain = {
-      get: (account: string) => entries.get(account) ?? null,
-      set: (account: string, secret: string) => void entries.set(account, secret),
-      delete: (account: string) => entries.delete(account),
-    };
-    const seed = createCommandGrantStore({
-      homeDir: home,
-      projectRoot: cwd,
-      keychain,
-      findProgram: (name) => Promise.resolve(name === 'npm' ? '/usr/bin/npm' : undefined),
-    });
-    expect((await seed.remember(['npm', 'test'])).ok).toBe(true);
+  it('an interactive chat hands the driver a /permissions port over the real session approvals (ADR-0137 §2)', async () => {
     const { d } = deps(
       [],
       [
@@ -1196,7 +1508,6 @@ describe('chatCommand', () => {
       {
         ...d,
         ...INERT_HOIST,
-        keychain,
         io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
         drive: async (ctx) => {
           const off = ctx.handle.subscribe((event) => ctx.store.apply(event));
@@ -1209,116 +1520,39 @@ describe('chatCommand', () => {
             expect(port.surface).toBe('chat');
             const turn = ctx.processLine('Run node --version');
             await vi.waitFor(() => expect(ctx.store.getSnapshot().approval).toBeDefined());
-            // The card names the session workspace and offers every answer (this is the production mode control).
-            expect(ctx.store.getSnapshot().approval?.facts?.offers).toEqual({
-              session: true,
-              remember: true,
-            });
+            // The card names the session workspace and offers Once and Session, nothing more (this is the production mode control).
+            expect(ctx.store.getSnapshot().approval?.facts?.offers).toEqual({ session: true });
+            const review = ctx.store.getSnapshot().review;
+            if (review === undefined) throw new Error('Expected the approval card');
+            ctx.store.acknowledgeReviewFrame(review, toolReviewPage(review, 80, 24));
             ctx.store.answerApproval({ outcome: 'approve', scope: 'always' }); // "this session"
             await turn;
-            const listed = port.load();
-            expect(listed.project).toMatchObject({
-              ok: true,
-              rows: [{ label: 'npm, 1 argument' }],
+            await vi.waitFor(() => {
+              expect(port.load().decisions).toMatchObject({
+                total: 1,
+                dropped: 0,
+                rows: [
+                  {
+                    answer: 'approve',
+                    scope: 'session',
+                    commandClass: 'C2',
+                    toolLabel: 'run_command',
+                  },
+                ],
+              });
             });
-            expect(listed.session?.map((row) => [row.argv, row.alsoRemembered])).toEqual([
-              [[process.execPath, '--version'], false],
+            const listed = port.load();
+            expect(listed.decisions?.rows[0]?.latencyMs).toBeTypeOf('number');
+            expect(JSON.stringify(listed.decisions)).not.toMatch(/--version|Run node/);
+            expect(listed.session?.map((row) => row.argv)).toEqual([
+              [process.execPath, '--version'],
             ]);
-            // Withdraw the session approval by its argv, then the remembered command by its id: both reach their stores.
+            // Withdraw the session approval by its argv: it reaches the cache this chat holds.
             const sessionRow = listed.session?.[0];
             if (sessionRow === undefined) throw new Error('expected the session approval');
             expect(port.withdraw({ kind: 'session', row: sessionRow })).toEqual({
               tone: 'done',
-              text: 'Session approval withdrawn. It needs approval again.',
-            });
-            const grantRow = listed.project.ok ? listed.project.rows[0] : undefined;
-            if (grantRow === undefined) throw new Error('expected the remembered command');
-            expect(port.withdraw({ kind: 'project', row: grantRow })).toEqual({
-              tone: 'done',
-              text: 'Withdrawn. Auto mode asks about it again.',
-            });
-            expect(port.withdraw({ kind: 'project', row: grantRow })).toEqual({
-              tone: 'note',
-              text: 'That row was already withdrawn.',
-            });
-            const after = port.load();
-            expect(after.session).toEqual([]);
-            expect(after.project).toEqual({ ok: true, rows: [] });
-            await ctx.processLine('/exit');
-            return { kind: 'exit' };
-          } finally {
-            off();
-          }
-        },
-      },
-    );
-    expect(
-      createCommandGrantStore({ homeDir: home, projectRoot: cwd, keychain }).matches([
-        'npm',
-        'test',
-      ]),
-      'the withdrawal reached the file',
-    ).toBe(false);
-  });
-
-  it('a Remember answered on the real card writes the grant and a linked session approval, and withdrawing the grant from the port takes both (ADR-0137 §2)', async () => {
-    const entries = new Map<string, string>();
-    const keychain = {
-      get: (account: string) => entries.get(account) ?? null,
-      set: (account: string, secret: string) => void entries.set(account, secret),
-      delete: (account: string) => entries.delete(account),
-    };
-    const { d } = deps(
-      [],
-      [
-        [
-          { type: 'tool_call_start', id: 'call-1', name: 'run_command' },
-          {
-            type: 'tool_call_delta',
-            id: 'call-1',
-            argsJsonDelta: JSON.stringify({ command: process.execPath, args: ['--version'] }),
-          },
-          { type: 'tool_call_end', id: 'call-1' },
-          stop('tool_use'),
-        ],
-        textTurn('Done.'),
-      ],
-    );
-    let notices: () => string[] = () => [];
-    await chatCommand(
-      { agent: undefined },
-      {
-        ...d,
-        ...INERT_HOIST,
-        keychain,
-        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
-        drive: async (ctx) => {
-          notices = () =>
-            ctx.store
-              .getSnapshot()
-              .state.transcript.filter((entry) => entry.role === 'notice')
-              .map((entry) => entry.text);
-          const off = ctx.handle.subscribe((event) => ctx.store.apply(event));
-          try {
-            ctx.startSession();
-            await ctx.onActivated?.(() => !ctx.shouldStop());
-            const port = ctx.settings?.permissions?.port;
-            if (port === undefined)
-              throw new Error('an interactive chat opens the /permissions popup');
-            const turn = ctx.processLine('Run node --version');
-            await vi.waitFor(() => expect(ctx.store.getSnapshot().approval).toBeDefined());
-            ctx.store.answerApproval({ outcome: 'approve', scope: 'remember' });
-            await turn;
-            expect(notices().join('\n')).toContain('Allowed now and remembered for this project.');
-            const listed = port.load();
-            expect(listed.project.ok && listed.project.rows).toHaveLength(1);
-            expect(listed.session, 'the Remember also approved it for the session').toHaveLength(1);
-            expect(listed.session?.[0]?.alsoRemembered, 'and the row says so').toBe(true);
-            const grantRow = listed.project.ok ? listed.project.rows[0] : undefined;
-            if (grantRow === undefined) throw new Error('expected the remembered command');
-            expect(port.withdraw({ kind: 'project', row: grantRow })).toEqual({
-              tone: 'done',
-              text: 'Withdrawn, with its session approval. It needs approval again.',
+              text: 'Session approval withdrawn.',
             });
             expect(port.load().session).toEqual([]);
             await ctx.processLine('/exit');
@@ -1329,10 +1563,6 @@ describe('chatCommand', () => {
         },
       },
     );
-    expect(
-      createCommandGrantStore({ homeDir: home, projectRoot: cwd, keychain }).list(),
-      'the withdrawal reached the file',
-    ).toMatchObject({ ok: true, grants: [] });
   });
 
   it('/permissions refuses a stray word at the dispatch, like every other command', async () => {
@@ -1357,8 +1587,10 @@ describe('chatCommand', () => {
     // The zero-config model is the starter table's Anthropic entry since MVP-11 unit 6 (ADR-0146 §6, ruled: Haiku 5.5).
     expect(out).toMatch(new RegExp(`Model\\s+${DEFAULT_CHAT_MODEL}`, 'u'));
     // A headless chat has no question card, so the grant's `ask_user` is not offered and the notice says so (the count leads).
-    expect(out).toMatch(/Tools\s+\d+ of 9 offered: read_file, list_directory/u);
+    expect(out).toMatch(/Tools\s+8 of 16 offered:/u);
     expect(out).toContain(`ask_user ${NOT_WIRED_MARK}`);
+    expect(out).toContain(`propose_note ${NOT_WIRED_MARK}`);
+    expect(out).toContain(`recall_note ${NOT_WIRED_MARK}`);
     expect(out, 'a definition the host owns has no file to name').not.toMatch(/\bFile\s/u);
     expect(out).toMatch(/System prompt\s+You are Relavium's built-in chat assistant/u);
     expect(
@@ -1528,7 +1760,7 @@ describe('chatCommand', () => {
     const { d } = deps([], [textTurn('sonnet reply'), textTurn('opus reply')]);
     seedCatalogModel(client.db, 'anthropic', DEFAULT_CHAT_MODEL);
     seedCatalogModel(client.db, 'anthropic', 'claude-opus-4-8');
-    const interactiveIo = { ...d.io, stdoutIsTty: true };
+    const interactiveIo = { ...d.io, stdoutIsTty: true, stdinIsTty: true };
     const views: (string | undefined)[] = [];
     let call = 0;
     const reseatThenExit: ChatDriver = async (ctx) => {
@@ -1647,7 +1879,7 @@ describe('chatCommand', () => {
     const { d } = deps([], [textTurn('x')]);
     const { notices, err } = await budgetWarningDuringSession({
       ...INERT_HOIST,
-      io: { ...d.io, stdoutIsTty: true }, // interactive ⇒ the ink driver renders the view store
+      io: { ...d.io, stdoutIsTty: true, stdinIsTty: true }, // interactive ⇒ the ink driver renders the view store
     });
     expect(notices.some((t) => t.includes('budget warning'))).toBe(true); // routed to the transcript
     expect(err).not.toContain('budget warning'); // …and NOT to raw stderr (the alt buffer would eat it)
@@ -1668,7 +1900,7 @@ describe('chatCommand', () => {
         {
           ...d,
           ...INERT_HOIST,
-          io: { ...d.io, stdoutIsTty: tty },
+          io: { ...d.io, stdoutIsTty: tty, stdinIsTty: tty },
           global: { ...d.global, json },
           buildSession: (options) => {
             notify = options.onEffectAttention;
@@ -1729,7 +1961,7 @@ describe('chatCommand', () => {
       {
         ...d,
         ...INERT_HOIST,
-        io: { ...d.io, stdoutIsTty: tty },
+        io: { ...d.io, stdoutIsTty: tty, stdinIsTty: tty },
         global: { ...d.global, json },
         buildSession: async (options) => {
           expect(options.onEffectAttention).toBeTypeOf('function');
@@ -1773,6 +2005,8 @@ describe('chatCommand', () => {
           applyChatMode(
             makeChatModeEnv({
               commandPaths: undefined,
+              reviewer: undefined,
+              instructionFloor: undefined,
               session: built.session,
               tools: built.tools,
               workspaceDir: built.context.workingDir,
@@ -1853,6 +2087,7 @@ describe('chatCommand', () => {
           io: {
             ...d.io,
             stdoutIsTty: tty,
+            stdinIsTty: tty,
             nativeStdout: stdout,
             nativeStderr: stdout,
             nativeStdin: stdin,
@@ -1926,6 +2161,8 @@ describe('chatCommand', () => {
             applyChatMode(
               makeChatModeEnv({
                 commandPaths: undefined,
+                reviewer: undefined,
+                instructionFloor: undefined,
                 session: built.session,
                 tools: built.tools,
                 workspaceDir: built.context.workingDir,
@@ -2030,6 +2267,7 @@ describe('chatCommand', () => {
           io: {
             ...d.io,
             stdoutIsTty: true,
+            stdinIsTty: true,
             nativeStdout: stdout,
             nativeStderr: stdout,
             nativeStdin: stdin,
@@ -2093,6 +2331,8 @@ describe('chatCommand', () => {
             applyChatMode(
               makeChatModeEnv({
                 commandPaths: undefined,
+                reviewer: undefined,
+                instructionFloor: undefined,
                 session: built.session,
                 tools: built.tools,
                 workspaceDir: built.context.workingDir,
@@ -2167,67 +2407,108 @@ describe('chatCommand', () => {
   it.each(['fresh', 'resumed', 'cleared', 'reseated'] as const)(
     'shares one fixed pending disclosure across standalone %s builders',
     async (surface) => {
-      const { d, err, out, sessionId } = deps([], [textTurn('seed')]);
-      if (surface === 'resumed')
-        await chatCommand({ agent: undefined }, { ...d, drive: linesDriver(['seed', '/exit']) });
-      const f = invocationFixture(),
-        stdout = new OwnedTtyOutput(),
-        stdin = new OwnedTtyInput();
-      const callbacks: NonNullable<Parameters<typeof buildChatSession>[0]['onEffectAttention']>[] =
-        [];
-      let drives = 0;
-      const overrides = {
-        ...d,
-        ...INERT_HOIST,
-        invocation: f.invocation,
-        io: {
-          ...d.io,
-          stdoutIsTty: true,
-          nativeStdout: stdout,
-          nativeStderr: stdout,
-          nativeStdin: stdin,
-        },
-        buildSession: (options: Parameters<typeof buildChatSession>[0]) => {
-          if (options.onEffectAttention === undefined) throw new Error('missing fresh disclosure');
-          callbacks.push(options.onEffectAttention);
-          return buildChatSession(options);
-        },
-        buildResumedSession: (options: Parameters<typeof buildResumedChatSession>[0]) => {
-          if (options.onEffectAttention === undefined)
-            throw new Error('missing restored disclosure');
-          callbacks.push(options.onEffectAttention);
-          return buildResumedChatSession(options);
-        },
-        drive: async (ctx: ChatDriveContext): Promise<Awaited<ReturnType<ChatDriver>>> => {
-          ctx.startSession();
-          await ctx.onActivated?.(() => !ctx.shouldStop());
-          const first = drives++ === 0;
-          if (first && surface === 'cleared') {
-            await ctx.processLine('/clear');
-            return { kind: 'clear' };
-          }
-          if (first && surface === 'reseated') {
-            ctx.onReseat?.({ modelId: 'claude-opus-4-8', provider: 'anthropic' });
-            return { kind: 'reseat' };
-          }
-          callbacks.at(-1)?.('PRIVATE_NOTIFICATION_ARGUMENT');
-          expect(err()).not.toContain(ABORTED_EFFECT_ATTENTION_NOTICE);
-          await ctx.processLine('/exit');
-          return { kind: 'exit' };
-        },
-      };
-      try {
-        if (surface === 'resumed') await chatResumeCommand({ sessionId }, overrides);
-        else await chatCommand({ agent: undefined }, overrides);
-        expect(callbacks).toHaveLength(surface === 'cleared' || surface === 'reseated' ? 2 : 1);
-        expect(new Set(callbacks).size).toBe(1);
-        expect(err()).toContain(ABORTED_EFFECT_ATTENTION_NOTICE);
-        expect(err()).not.toContain('PRIVATE_NOTIFICATION_ARGUMENT');
-        expect(out()).not.toContain(ABORTED_EFFECT_ATTENTION_NOTICE);
-      } finally {
-        await f.registry.terminate({ kind: 'normal' });
-        stdout.destroy();
-        stdin.destroy();
+      for (const mode of ['auto', 'off'] as const) {
+        const wire = captureAnthropicTextTurns(['seed', 'reply']);
+        vi.stubGlobal('fetch', wire.fetch);
+        let sequence = 0;
+        const sessionId = mode + '-0';
+        const { d, err, out } = deps([], [], {
+          providers: wire.resolver(),
+          uuid: () => mode + '-' + String(sequence++),
+        });
+        const configDir = join(home, '.relavium');
+        mkdirSync(configDir, { recursive: true, mode: 0o700 });
+        const configPath = join(configDir, 'config.toml');
+        const setCacheMode = (value: 'auto' | 'off') =>
+          writeFileSync(configPath, '[preferences]\nprompt_cache = "' + value + '"\n', {
+            mode: 0o600,
+          });
+        setCacheMode(
+          surface === 'cleared' || surface === 'reseated'
+            ? mode === 'auto'
+              ? 'off'
+              : 'auto'
+            : mode,
+        );
+        if (surface === 'resumed')
+          await chatCommand({ agent: undefined }, { ...d, drive: linesDriver(['seed', '/exit']) });
+        const f = invocationFixture(),
+          stdout = new OwnedTtyOutput(),
+          stdin = new OwnedTtyInput();
+        const callbacks: NonNullable<
+          Parameters<typeof buildChatSession>[0]['onEffectAttention']
+        >[] = [];
+        let drives = 0;
+        const overrides = {
+          ...d,
+          ...INERT_HOIST,
+          invocation: f.invocation,
+          io: {
+            ...d.io,
+            stdoutIsTty: true,
+            stdinIsTty: true,
+            nativeStdout: stdout,
+            nativeStderr: stdout,
+            nativeStdin: stdin,
+          },
+          buildSession: (options: Parameters<typeof buildChatSession>[0]) => {
+            expect(options.requestContext).toBe('chat');
+            if (options.onEffectAttention === undefined)
+              throw new Error('missing fresh disclosure');
+            callbacks.push(options.onEffectAttention);
+            return buildChatSession(options);
+          },
+          buildResumedSession: (options: Parameters<typeof buildResumedChatSession>[0]) => {
+            expect(options.requestContext).toBe('chat');
+            if (options.onEffectAttention === undefined)
+              throw new Error('missing restored disclosure');
+            callbacks.push(options.onEffectAttention);
+            return buildResumedChatSession(options);
+          },
+          drive: async (ctx: ChatDriveContext): Promise<Awaited<ReturnType<ChatDriver>>> => {
+            ctx.startSession();
+            await ctx.onActivated?.(() => !ctx.shouldStop());
+            const first = drives++ === 0;
+            if (first && surface === 'cleared') {
+              setCacheMode(mode);
+              await ctx.processLine('/clear');
+              return { kind: 'clear' };
+            }
+            if (first && surface === 'reseated') {
+              setCacheMode(mode);
+              ctx.onReseat?.({ modelId: 'claude-opus-4-8', provider: 'anthropic' });
+              return { kind: 'reseat' };
+            }
+            callbacks.at(-1)?.('PRIVATE_NOTIFICATION_ARGUMENT');
+            expect(err()).not.toContain(ABORTED_EFFECT_ATTENTION_NOTICE);
+            await ctx.processLine('check context '.repeat(900));
+            await ctx.processLine('/exit');
+            return { kind: 'exit' };
+          },
+        };
+        try {
+          if (surface === 'resumed') await chatResumeCommand({ sessionId }, overrides);
+          else await chatCommand({ agent: undefined }, overrides);
+          expect(callbacks).toHaveLength(surface === 'cleared' || surface === 'reseated' ? 2 : 1);
+          const request = wire.requests.at(-1);
+          expect(request?.cache).toEqual(mode === 'off' ? undefined : { enabled: true });
+          const body = wire.bodies.at(-1);
+          expect(body).toBeDefined();
+          const directives = body?.match(/"cache_control":/gu)?.length ?? 0;
+          if (mode === 'auto') expect(directives).toBeGreaterThanOrEqual(2);
+          else expect(directives).toBe(0);
+          expect(JSON.stringify(request?.messages)).toContain('origin=\\"host environment\\"');
+          expect(JSON.stringify(request?.messages)).toMatch(/Mode: (ask|auto|plan|edit)\./u);
+          expect(new Set(callbacks).size).toBe(1);
+          expect(err()).toContain(ABORTED_EFFECT_ATTENTION_NOTICE);
+          expect(err()).not.toContain('PRIVATE_NOTIFICATION_ARGUMENT');
+          expect(out()).not.toContain(ABORTED_EFFECT_ATTENTION_NOTICE);
+        } finally {
+          await f.registry.terminate({ kind: 'normal' });
+          stdout.destroy();
+          stdin.destroy();
+          vi.unstubAllGlobals();
+        }
       }
     },
   );
@@ -2493,7 +2774,7 @@ describe('chatCommand', () => {
         {
           ...d,
           ...INERT_HOIST,
-          io: { ...d.io, stdoutIsTty: true },
+          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
           drive: async (ctx) => {
             ctx.startSession();
             app = render(
@@ -2706,7 +2987,7 @@ describe('chatCommand', () => {
       {
         ...a.d,
         ...recA.hoist,
-        io: { ...a.d.io, stdoutIsTty: true },
+        io: { ...a.d.io, stdoutIsTty: true, stdinIsTty: true },
         openSessionStore: () => ({ store: a.store, db: client.db, close: () => undefined }),
         drive: exitDrive,
       },
@@ -2723,7 +3004,7 @@ describe('chatCommand', () => {
         ...b.d,
         uuid: () => randomUUID(),
         ...recB.hoist,
-        io: { ...b.d.io, stdoutIsTty: true },
+        io: { ...b.d.io, stdoutIsTty: true, stdinIsTty: true },
         global: { ...globalOptions(cwd), noAltScreen: true },
         openSessionStore: () => ({ store: b.store, db: client.db, close: () => undefined }),
         drive: exitDrive,
@@ -2760,7 +3041,7 @@ describe('chatCommand', () => {
         {
           ...f.d,
           ...rec.hoist,
-          io: { ...f.d.io, stdoutIsTty: true },
+          io: { ...f.d.io, stdoutIsTty: true, stdinIsTty: true },
           global: {
             ...globalOptions(cwd),
             ...(mode === 'preference'
@@ -2807,7 +3088,7 @@ describe('chatCommand', () => {
       {
         ...a.d,
         ...recA.hoist,
-        io: { ...a.d.io, stdoutIsTty: true },
+        io: { ...a.d.io, stdoutIsTty: true, stdinIsTty: true },
         openSessionStore: () => ({ store: a.store, db: client.db, close: () => undefined }),
         drive: exitDrive,
       },
@@ -2822,7 +3103,7 @@ describe('chatCommand', () => {
         ...b.d,
         uuid: () => randomUUID(),
         ...recB.hoist,
-        io: { ...b.d.io, stdoutIsTty: true },
+        io: { ...b.d.io, stdoutIsTty: true, stdinIsTty: true },
         global: { ...globalOptions(cwd), noMouse: true },
         openSessionStore: () => ({ store: b.store, db: client.db, close: () => undefined }),
         drive: exitDrive,
@@ -2850,7 +3131,7 @@ describe('chatCommand', () => {
       {
         ...c.d,
         ...rec.hoist,
-        io: { ...c.d.io, stdoutIsTty: true },
+        io: { ...c.d.io, stdoutIsTty: true, stdinIsTty: true },
         global: { ...globalOptions(cwd), configPath: cfg },
         openSessionStore: () => ({ store: c.store, db: client.db, close: () => undefined }),
         drive: exitDrive,
@@ -2901,7 +3182,7 @@ describe('chatCommand', () => {
     seedCatalogModel(client.db, 'anthropic', 'claude-opus-4-8');
     const cfg = join(cwd, 'alt-reseat.toml');
     writeFileSync(cfg, '[preferences]\nalt_screen = true\n');
-    const interactiveIo = { ...d.io, stdoutIsTty: true }; // a reseat is TTY-interactive only (onReseat wired)
+    const interactiveIo = { ...d.io, stdoutIsTty: true, stdinIsTty: true }; // a reseat is TTY-interactive only (onReseat wired)
     const alts: (boolean | undefined)[] = [];
     let call = 0;
     const reseatThenExit: ChatDriver = async (ctx) => {
@@ -2982,7 +3263,7 @@ describe('chatCommand', () => {
       {
         ...d,
         ...INERT_HOIST,
-        io: { ...d.io, stdoutIsTty: true },
+        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
         global: { ...globalOptions(cwd), configPath: cfg },
         drive: reseatThenExit,
       },
@@ -2992,7 +3273,10 @@ describe('chatCommand', () => {
     // this was `[]`, so the user switched models and the whole chat vanished from the alt screen.
     // (The scripted driver drives `processLine` directly, so the view store holds the user turn; a real session's
     // assistant entry arrives through the event stream, which this fake does not run. The carry is what is asserted.)
-    expect(seen[1]).toEqual([{ role: 'user', text: 'first' }]);
+    expect(seen[1]).toEqual([
+      { role: 'user', text: 'first' },
+      { role: 'notice', text: 'Workspace context sent · /cost' },
+    ]);
   });
 
   it('the same reseat INLINE seeds NOTHING — <Static> already printed those lines; re-seeding would double-print', async () => {
@@ -3020,7 +3304,7 @@ describe('chatCommand', () => {
       {
         ...d,
         ...INERT_HOIST,
-        io: { ...d.io, stdoutIsTty: true },
+        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
         global: { ...globalOptions(cwd), configPath: cfg },
         drive: reseatThenExit,
       },
@@ -3053,7 +3337,7 @@ describe('chatCommand', () => {
       {
         ...d,
         ...INERT_HOIST,
-        io: { ...d.io, stdoutIsTty: true },
+        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
         global: { ...globalOptions(cwd), configPath: cfg },
         drive: clearThenExit,
       },
@@ -3151,7 +3435,7 @@ describe('chatCommand', () => {
     expect(
       await chatCommand(
         { agent: undefined },
-        { ...d, ...INERT_HOIST, io: { ...d.io, stdoutIsTty: true }, drive },
+        { ...d, ...INERT_HOIST, io: { ...d.io, stdoutIsTty: true, stdinIsTty: true }, drive },
       ),
     ).toBe(EXIT_CODES.chatEnded);
     expect(driveCount).toBe(2);
@@ -3164,7 +3448,7 @@ describe('chatCommand', () => {
     const sonnetId = seedCatalogModel(client.db, 'anthropic', DEFAULT_CHAT_MODEL);
     const opusId = seedCatalogModel(client.db, 'anthropic', 'claude-opus-4-8');
     // A live reseat is TTY-interactive only (like `/clear`), so `onReseat` is wired only on an interactive io.
-    const interactiveIo = { ...d.io, stdoutIsTty: true };
+    const interactiveIo = { ...d.io, stdoutIsTty: true, stdinIsTty: true };
     const seen: string[] = [];
     const intros: (string | undefined)[] = [];
     let call = 0;
@@ -3222,7 +3506,7 @@ describe('chatCommand', () => {
 
   it('/models reseat whose rebuild fails surfaces the resumable prior session and ends cleanly (ADR-0059)', async () => {
     const { d, err, store } = deps([], [textTurn('hi there')]);
-    const interactiveIo = { ...d.io, stdoutIsTty: true };
+    const interactiveIo = { ...d.io, stdoutIsTty: true, stdinIsTty: true };
     // The reseat's resumed build REJECTS (e.g. a transient MCP/key fault binding the new model).
     const buildResumedSession: typeof buildResumedChatSession = () =>
       Promise.reject(new Error('reseat build failed'));
@@ -3269,10 +3553,24 @@ describe('chatCommand', () => {
     const { io, out, err } = captureIo();
     const store = createSessionStore(client.db);
     let id = 0;
+    const provider = scriptedProvider([textTurn('hi there')]);
+    const requests: LlmRequest[] = [];
     const d: ChatCommandDeps = {
       io: { ...io, stdin: Readable.from(['hello\n/bogus\n']) },
       global: { ...globalOptions(cwd), json: true },
-      providers: scriptedResolver([textTurn('hi there')]),
+      providers: {
+        keyFor: () => 'fixture-key',
+        resolveProvider: (requested) =>
+          requested !== provider.id
+            ? undefined
+            : {
+                ...provider,
+                stream: (request, key, options) => {
+                  requests.push(request);
+                  return provider.stream(request, key, options);
+                },
+              },
+      },
       openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
       drive: driveJson,
       now: () => 0,
@@ -3281,11 +3579,53 @@ describe('chatCommand', () => {
     expect(await chatCommand({ agent: undefined }, d)).toBe(EXIT_CODES.chatEnded);
     // parseNdjson throws if a human line leaked onto stdout; the /bogus notice must be on stderr only.
     const types = parseNdjson<{ type: string }>(out()).map((e) => e.type);
-    expect(types).toContain('session:started');
+    expect(types.slice(0, 2)).toEqual(['session:started', 'session:context_loaded']);
+    expect(types.filter((type) => type === 'session:context_loaded')).toHaveLength(1);
     expect(types).toContain('session:turn_completed');
     expect(types.at(-1)).toBe('session:cancelled'); // the terminal flushed via runReplLoop's finalize wiring
     expect(out()).not.toContain('unknown command'); // the diagnostic did NOT leak to stdout
     expect(err()).toContain("unknown command '/bogus'"); // it went to stderr
+    expect(requests).toHaveLength(1);
+    const request = requests[0];
+    if (request === undefined) throw new Error('Expected the default chat to prepare a request');
+    expect(request.system).not.toContain('origin="host environment"');
+    const opening = request.messages[0]?.content[0];
+    expect(opening?.type === 'text' ? opening.text : '').toContain('origin="host environment"');
+    expect(JSON.stringify(request.messages)).toContain('Mode: ask.');
+    const regionReport = process.env['RELAVIUM_DEFAULT_CHAT_REPORT'];
+    if (regionReport !== undefined && regionReport !== '') {
+      writeFileSync(
+        regionReport,
+        JSON.stringify({
+          totalTokens: estimateRequestTokens({ ...request, system: request.system ?? '' }),
+          fixedTokens: estimateRequestTokens({
+            ...request,
+            system: request.system ?? '',
+            messages: [],
+          }),
+          tools: request.tools?.length ?? 0,
+        }),
+      );
+    }
+
+    const resumed = captureIo();
+    expect(
+      await chatResumeCommand(
+        { sessionId: 'id-0' },
+        {
+          ...d,
+          io: { ...resumed.io, stdin: Readable.from(['next\n']) },
+          providers: scriptedResolver([textTurn('resumed reply')]),
+        },
+      ),
+    ).toBe(EXIT_CODES.chatEnded);
+    const events = parseNdjson<{ type: string; totalTokens?: number }>(resumed.out());
+    expect(events[0]?.type).toBe('session:context_loaded');
+    expect(events[0]?.totalTokens).toBeGreaterThan(0);
+    expect(events.filter(({ type }) => type === 'session:context_loaded')).toHaveLength(1);
+    expect(events.map(({ type }) => type)).not.toContain('session:started');
+    expect(resumed.out()).not.toContain('relavium-context');
+    expect(resumed.err()).not.toContain('Workspace context sent');
   });
 
   it.each(['success', 'failure', 'cancelled'] as const)(
@@ -3531,6 +3871,7 @@ describe('chatCommand', () => {
           io: {
             ...d.io,
             stdoutIsTty: true,
+            stdinIsTty: true,
             env: { EDITOR: `"${process.execPath}" "${script}" "${marker}" "${release}"` },
           },
           drive,
@@ -3603,7 +3944,7 @@ describe('chatCommand', () => {
         ...d,
         ...INERT_HOIST,
         invocation,
-        io: { ...d.io, stdoutIsTty: true },
+        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
         drive,
         // Keep the production consent gate untouched. Fake only the post-consent connection.
         buildSession: async (options) => {
@@ -3748,7 +4089,13 @@ describe('chatCommand', () => {
       const { d } = deps([], []);
       await chatCommand(
         { agent: undefined },
-        { ...d, ...INERT_HOIST, io: { ...d.io, stdoutIsTty: true }, drive: capture, ...over },
+        {
+          ...d,
+          ...INERT_HOIST,
+          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+          drive: capture,
+          ...over,
+        },
       );
       if (live === undefined) throw new Error('the driver never ran');
       return live;
@@ -4172,7 +4519,7 @@ describe('chatResumeCommand (2.N)', () => {
           ...d,
           invocation,
           ...INERT_HOIST,
-          io: { ...d.io, stdoutIsTty: true },
+          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
           drive,
           buildResumedSession: async (options) => {
             await witnessNativeToolProcess(
@@ -4235,17 +4582,87 @@ describe('chatResumeCommand (2.N)', () => {
     mkdirSync(join(cwd, '.relavium'), { recursive: true });
     writeFileSync(join(cwd, '.relavium', 'project.toml'), '[chat]\nmax_turns = 1\n');
     const { d, err } = resumeDeps([], [], store);
-    await chatResumeCommand({ sessionId: 'id-0' }, { ...d, global: { ...d.global, json: false } });
-    expect(err()).toContain('new turns will be refused');
+    await chatResumeCommand(
+      { sessionId: 'id-0' },
+      {
+        ...d,
+        global: { ...d.global, json: false },
+        drive: (ctx) => {
+          expect(ctx.store.getSnapshot().state.sessionTurnCap).toBe(1);
+          return drivePlain(ctx);
+        },
+      },
+    );
+    expect(err()).toContain('New turns will be refused');
   });
 
-  it('does NOT warn when resuming a session below the (default) turn cap', async () => {
+  it('resumes past the former 50-turn cap without a configured limit', async () => {
     const store = createSessionStore(client.db);
-    await chatCommand({ agent: undefined }, freshDeps(['t1', '/exit'], [textTurn('a')], store));
-    const { d, err } = resumeDeps([], [], store);
+    const prompts = Array.from({ length: 50 }, (_, index) => `turn ${index + 1}`);
+    await chatCommand(
+      { agent: undefined },
+      freshDeps(
+        [...prompts, '/exit'],
+        prompts.map(() => textTurn('a')),
+        store,
+      ),
+    );
+    const { d, err } = resumeDeps(['turn 51', '/exit'], [textTurn('continued')], store);
     await chatResumeCommand({ sessionId: 'id-0' }, d);
-    expect(err()).not.toContain('new turns will be refused'); // 1 turn ≪ default cap 50
+    expect(err()).not.toContain('New turns will be refused');
+    expect(
+      store.loadFull('id-0')?.messages.filter((message) => message.role === 'user'),
+    ).toHaveLength(51);
   });
+
+  it('reopens a durable transcript after 257 tool rounds with bounded receipts', async () => {
+    const store = createSessionStore(client.db);
+    const sentinel = 'synthetic-round-content-not-replayed';
+    writeFileSync(join(cwd, 'round-fixture.txt'), sentinel);
+    const rounds = Array.from({ length: 257 }, (_, index): StreamChunk[] => {
+      const id = `read-${index}`;
+      return [
+        { type: 'tool_call_start', id, name: 'read_file' },
+        { type: 'tool_call_delta', id, argsJsonDelta: '{"path":"round-fixture.txt"}' },
+        { type: 'tool_call_end', id },
+        {
+          type: 'stop',
+          stopReason: 'tool_use',
+          usage: { kind: 'complete', usage: { inputTokens: 1, outputTokens: 1 } },
+        },
+      ];
+    });
+    const fresh = freshDeps(
+      ['repeat the local check', '/exit'],
+      [...rounds, textTurn('checks finished')],
+      store,
+    );
+    expect(await chatCommand({ agent: undefined }, fresh)).toBe(EXIT_CODES.chatEnded);
+    const saved = store.loadFull('id-0')?.messages;
+    expect(saved?.filter((item) => item.role === 'assistant').at(-1)?.content).toEqual([
+      { type: 'text', text: 'checks finished' },
+    ]);
+    expect(JSON.stringify(saved)).not.toContain(sentinel);
+
+    const wire = captureAnthropicTextTurns(['continued']);
+    vi.stubGlobal('fetch', wire.fetch);
+    try {
+      const { d } = resumeDeps(['continue', '/exit'], [], store);
+      expect(
+        await chatResumeCommand({ sessionId: 'id-0' }, { ...d, providers: wire.resolver() }),
+      ).toBe(EXIT_CODES.chatEnded);
+      const replay = wire.bodies[0] ?? '';
+      expect(replay).toContain('Earlier calls in this turn not listed');
+      expect(replay.match(/read_file — ok/gu)?.length ?? 0).toBeGreaterThan(0);
+      expect(replay.match(/read_file — ok/gu)?.length ?? 0).toBeLessThanOrEqual(32);
+      expect(replay).not.toContain(sentinel);
+      expect(store.loadFull('id-0')?.messages.filter((item) => item.role === 'user')).toHaveLength(
+        2,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }, 15_000);
 
   it('seeds the view header (model · cost · prior turns) and the resume intro from the reconstructed state', async () => {
     const store = createSessionStore(client.db);
@@ -4400,6 +4817,8 @@ describe('drivePlain', () => {
   // recording processLine, so we exercise drivePlain's readline loop + teardown over the injected stdin (F1).
   async function plainCtx(stdin: NodeJS.ReadableStream) {
     const built = await buildChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       agentRef: undefined,
       cwd: tmpdir(),
@@ -4721,10 +5140,21 @@ describe('makePlainPrinter', () => {
 
 describe('chatIsInteractive (the High-9 deadlock derivation — mirrors selectChatDriver`s ink-mount)', () => {
   it('is true ONLY for a TTY without --json; false when piped OR --json (a dropped `!` would break this)', () => {
-    expect(chatIsInteractive({ stdoutIsTty: true, env: {} }, { json: false })).toBe(true); // ink mounts → can prompt
-    expect(chatIsInteractive({ stdoutIsTty: false, env: {} }, { json: false })).toBe(false); // piped → reject-immediately
-    expect(chatIsInteractive({ stdoutIsTty: true, env: {} }, { json: true })).toBe(false); // --json → reject-immediately
-    expect(chatIsInteractive({ stdoutIsTty: false, env: {} }, { json: true })).toBe(false);
+    expect(
+      chatIsInteractive({ stdoutIsTty: true, stdinIsTty: true, env: {} }, { json: false }),
+    ).toBe(true); // ink mounts → can prompt
+    expect(
+      chatIsInteractive({ stdoutIsTty: true, stdinIsTty: false, env: {} }, { json: false }),
+    ).toBe(false);
+    expect(
+      chatIsInteractive({ stdoutIsTty: false, stdinIsTty: true, env: {} }, { json: false }),
+    ).toBe(false); // piped → reject-immediately
+    expect(
+      chatIsInteractive({ stdoutIsTty: true, stdinIsTty: true, env: {} }, { json: true }),
+    ).toBe(false); // --json → reject-immediately
+    expect(
+      chatIsInteractive({ stdoutIsTty: false, stdinIsTty: true, env: {} }, { json: true }),
+    ).toBe(false);
   });
 
   it.each([
@@ -4735,8 +5165,12 @@ describe('chatIsInteractive (the High-9 deadlock derivation — mirrors selectCh
     [{ CI: '0' }, true],
     [{ CONTINUOUS_INTEGRATION: 'true' }, true],
   ])('uses the shared output policy for a TTY with env=%j', (env, expected) => {
-    expect(chatIsInteractive({ stdoutIsTty: true, env }, { json: false })).toBe(expected);
-    expect(chatIsInteractive({ stdoutIsTty: true, env }, { json: true })).toBe(false);
+    expect(chatIsInteractive({ stdoutIsTty: true, stdinIsTty: true, env }, { json: false })).toBe(
+      expected,
+    );
+    expect(chatIsInteractive({ stdoutIsTty: true, stdinIsTty: true, env }, { json: true })).toBe(
+      false,
+    );
   });
 });
 
@@ -4746,6 +5180,8 @@ describe('selectChatDriver', () => {
   // predicate regressed (e.g. && → ||), a non-TTY case would route to ink and hang this test.
   async function ctxWith(stdoutIsTty: boolean, json: boolean): Promise<ChatDriveContext> {
     const built = await buildChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       agentRef: undefined,
       cwd: tmpdir(),
@@ -4791,6 +5227,8 @@ describe('driveJson (2.Q)', () => {
     turns: StreamChunk[][] = [textTurn('hi there')],
   ) {
     const built = await buildChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       agentRef: undefined,
       cwd: tmpdir(),

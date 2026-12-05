@@ -147,12 +147,16 @@ describe('the settings a chat session hands its driver', () => {
     });
   });
 
-  it('its `/permissions` member reads this chat’s lists and its mode now: the project’s remembered commands, this session’s approvals, and the mode in force', async () => {
+  it('its `/permissions` member reads this chat’s lists and its mode now: this session’s approvals, and the mode in force', async () => {
     await chatWith(true, async (ctx) => {
       const permissions = ctx.settings?.permissions;
       if (permissions === undefined) throw new Error('no /permissions member');
       expect(permissions.port.surface).toBe('chat');
-      expect(permissions.port.load()).toEqual({ project: { ok: true, rows: [] }, session: [] });
+      expect(permissions.port.load()).toEqual({
+        session: [],
+        toolGrants: [],
+        decisions: { dropped: 0, rows: [], total: 0 },
+      });
       expect(permissions.mode?.()).toBe('ask');
       ctx.onModeChange?.('plan');
       expect(permissions.mode?.()).toBe('plan');

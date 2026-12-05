@@ -28,7 +28,7 @@ import { resolveConfig, type ResolvedConfig } from './resolve.js';
 import { assertProjectArtifactPath } from './project-directory.js';
 
 /** Pre-parse source cap (ADR-0048 hardened loader) — a committed config file is small. */
-const MAX_CONFIG_BYTES = 256 * 1024;
+export const MAX_CONFIG_BYTES = 256 * 1024;
 
 /**
  * How one layer is read. A PROJECT layer is admitted against the operator home (it must not read global state through a child alias),
@@ -54,12 +54,19 @@ export function loadConfigFile<T>(
   // Automatic project layers must not read global state through child aliases.
   // Explicit operator config reads retain their selected-file contract.
   if (opts?.projectLayer === true) assertProjectArtifactPath(filePath, opts.home);
-  const text = readConfigText(filePath, opts?.selfHealMode === true);
-  if (text === undefined) return undefined; // an absent layer is not an error
+  const revision = readConfigRevision(filePath, opts?.selfHealMode === true);
+  return revision === undefined ? undefined : parseConfigRevision(filePath, schema, revision, opts);
+}
 
+export function parseConfigRevision<T>(
+  filePath: string,
+  schema: ZodType<T>,
+  revision: ConfigRevision,
+  opts?: LoadConfigFileOptions,
+): T {
   let data: unknown;
   try {
-    data = parseToml(text);
+    data = parseToml(revision.bytes.toString('utf8'));
   } catch (err) {
     throw new ConfigError(filePath, `is not valid TOML${tomlPosition(err)}.`, { cause: err });
   }
@@ -77,6 +84,11 @@ export function loadConfigFile<T>(
     });
   }
   return result.data;
+}
+
+export interface ConfigRevision {
+  readonly stat: BigIntStats;
+  readonly bytes: Buffer;
 }
 
 /**
@@ -97,10 +109,16 @@ export function loadConfigFile<T>(
  *
  * Every failure keeps its fixed sentence; none carries the path (the caller's {@link ConfigError} names the file).
  */
-function readConfigText(filePath: string, selfHeal: boolean): string | undefined {
+export function readConfigRevision(
+  filePath: string,
+  selfHeal = false,
+  forWrite = false,
+): ConfigRevision | undefined {
   let admitted: BigIntStats;
   try {
-    admitted = statSync(filePath, { bigint: true });
+    admitted = forWrite
+      ? lstatSync(filePath, { bigint: true })
+      : statSync(filePath, { bigint: true });
   } catch (err) {
     if (errnoCode(err) === 'ENOENT') return undefined; // an absent layer is not an error
     throw new ConfigError(filePath, 'could not be read.', { cause: err });
@@ -112,7 +130,10 @@ function readConfigText(filePath: string, selfHeal: boolean): string | undefined
   try {
     fd = openSync(
       filePath,
-      constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOCTTY ?? 0),
+      constants.O_RDONLY |
+        (constants.O_NONBLOCK ?? 0) |
+        (constants.O_NOCTTY ?? 0) |
+        (forWrite ? (constants.O_NOFOLLOW ?? 0) : 0),
     );
   } catch (err) {
     throw new ConfigError(filePath, 'could not be read.', { cause: err });
@@ -138,7 +159,18 @@ function readConfigText(filePath: string, selfHeal: boolean): string | undefined
     if (stats.size > BigInt(MAX_CONFIG_BYTES)) {
       throw new ConfigError(filePath, `exceeds the ${MAX_CONFIG_BYTES}-byte config size limit.`);
     }
-    return readWithinCap(fd, filePath);
+    const bytes = readWithinCap(fd, filePath);
+    if (forWrite) {
+      const after = fstatSync(fd, { bigint: true });
+      if (
+        stats.ctimeNs !== after.ctimeNs ||
+        stats.mtimeNs !== after.mtimeNs ||
+        BigInt(bytes.length) !== after.size
+      ) {
+        throw new ConfigError(filePath, 'changed while reading; try again.');
+      }
+    }
+    return { stat: stats, bytes };
   } finally {
     try {
       closeSync(fd);
@@ -148,8 +180,8 @@ function readConfigText(filePath: string, selfHeal: boolean): string | undefined
   }
 }
 
-/** The descriptor's bytes as UTF-8, read in bounded chunks; refuses (the size-limit sentence) once more than the cap are there. */
-function readWithinCap(fd: number, filePath: string): string {
+/** The descriptor's bytes, read in bounded chunks. */
+function readWithinCap(fd: number, filePath: string): Buffer {
   const chunks: Buffer[] = [];
   let total = 0;
   try {
@@ -167,7 +199,7 @@ function readWithinCap(fd: number, filePath: string): string {
     if (err instanceof ConfigError) throw err;
     throw new ConfigError(filePath, 'could not be read.', { cause: err });
   }
-  return Buffer.concat(chunks, total).toString('utf8');
+  return Buffer.concat(chunks, total);
 }
 
 export interface LoadConfigOptions {
@@ -180,11 +212,15 @@ export interface LoadConfigOptions {
 }
 
 export interface LoadedConfig {
+  /** Lookup start as provided by the invocation, including any directory alias. */
+  readonly cwd?: string | undefined;
   /** Model provenance from these same validated layers; fallback selection must not reopen them. */
   readonly hasRepositoryChatModel: boolean;
   readonly config: ResolvedConfig;
   /** Validated operator-owned state, before project/workspace resolution. */
   readonly globalConfig: GlobalConfig | undefined;
+  readonly projectConfig?: ProjectConfig | undefined;
+  readonly workspaceConfig?: ProjectConfig | undefined;
   /** Lexically pinned selected global file for this invocation. */
   readonly globalConfigPath: string;
   /** The discovered project `.relavium/` directory, or `undefined` when outside a project. */
@@ -223,34 +259,43 @@ export function loadResolvedConfig(options: LoadConfigOptions): LoadedConfig {
     selfHealMode: options.configPath === undefined,
   });
 
-  const projectConfigDir = findProjectConfigDir(options.cwd, home);
-  let workspace: ProjectConfig | undefined;
-  let project: ProjectConfig | undefined;
-  if (projectConfigDir !== undefined) {
-    workspace = loadConfigFile<ProjectConfig>(
-      join(projectConfigDir, 'workspace.toml'),
-      ProjectConfigSchema,
-      { projectLayer: true, home },
-    );
-    project = loadConfigFile<ProjectConfig>(
-      join(projectConfigDir, 'project.toml'),
-      ProjectConfigSchema,
-      { projectLayer: true, home },
-    );
-  }
+  const { projectConfigDir, workspace, project } = loadRepositoryConfig(options.cwd, home);
 
   return {
+    cwd: options.cwd,
     hasRepositoryChatModel:
       project?.chat?.default_model !== undefined || workspace?.chat?.default_model !== undefined,
     config: resolveConfig({ global, workspace, project }),
     globalConfig: global,
+    projectConfig: project,
+    workspaceConfig: workspace,
     globalConfigPath: globalFile,
     projectConfigDir,
     homeDir: home,
   };
 }
 
-type OperatorSetting = 'standard_env_key_consent' | 'keychain_unavailable_acknowledged';
+/** Read repository layers for config resolution and prospective preference writes. */
+export function loadRepositoryConfig(cwd: string, home: string) {
+  const projectConfigDir = findProjectConfigDir(cwd, home);
+  if (projectConfigDir === undefined)
+    return { projectConfigDir, workspace: undefined, project: undefined };
+  const read = (name: string): ProjectConfig | undefined =>
+    loadConfigFile<ProjectConfig>(join(projectConfigDir, name), ProjectConfigSchema, {
+      projectLayer: true,
+      home,
+    });
+  return {
+    projectConfigDir,
+    workspace: read('workspace.toml'),
+    project: read('project.toml'),
+  };
+}
+
+type OperatorSetting =
+  | 'standard_env_key_consent'
+  | 'keychain_unavailable_acknowledged'
+  | 'auto_risks_accepted';
 
 function projectOperatorPreference(data: unknown): OperatorSetting | undefined {
   if (typeof data !== 'object' || data === null || !('preferences' in data)) return undefined;
@@ -259,6 +304,7 @@ function projectOperatorPreference(data: unknown): OperatorSetting | undefined {
   if (Object.hasOwn(preferences, 'standard_env_key_consent')) return 'standard_env_key_consent';
   if (Object.hasOwn(preferences, 'keychain_unavailable_acknowledged'))
     return 'keychain_unavailable_acknowledged';
+  if (Object.hasOwn(preferences, 'auto_risks_accepted')) return 'auto_risks_accepted';
   return undefined;
 }
 
@@ -269,6 +315,7 @@ function operatorIssue(error: ZodError): OperatorSetting | undefined {
     if (issue.path[1] === 'standard_env_key_consent') return 'standard_env_key_consent';
     if (issue.path[1] === 'keychain_unavailable_acknowledged')
       return 'keychain_unavailable_acknowledged';
+    if (issue.path[1] === 'auto_risks_accepted') return 'auto_risks_accepted';
   }
   return undefined;
 }

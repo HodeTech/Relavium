@@ -279,6 +279,10 @@ test('tool loop uses lowered tools and inline route remains single-shot', () => 
       .provenance.calls,
     17,
   );
+  const request = { model: 'review-model', messages: [], maxTokens: 10, tools };
+  const uncapped = quote(textInput({ request, maxToolTurns: undefined }));
+  equal(uncapped, quote(textInput({ request, maxToolTurns: 16 })));
+  equal(quote(textInput({ request, maxToolTurns: 3 })).provenance.calls, 4);
   equal(
     quote(
       textInput({

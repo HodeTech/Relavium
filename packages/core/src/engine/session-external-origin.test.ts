@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { describe, it, expect } from 'vitest';
 import { AgentSchema, SessionContextSchema } from '@relavium/shared';
 import { type LlmProvider, type StreamChunk, type ModelPricing, makeLlmError } from '@relavium/llm';
@@ -151,6 +152,7 @@ function makeSession(options: {
         return 0;
       },
       newAbortController: createAbortController,
+      requestContext: noRequestContext,
       reserveEffectTurnKey: () => counts.key + 1,
       effects: (c) => effects.for(c),
       emit: (e) => {

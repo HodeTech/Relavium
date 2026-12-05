@@ -138,6 +138,8 @@ import { displayWidth } from '../render/tui/viewport.js';
 import {
   formFits,
   loadingElapsedText,
+  reportLinesFit,
+  reportWindow,
   type PopupContent,
   type PopupListRow,
 } from './frame-model.js';
@@ -157,7 +159,6 @@ import {
   currentStep,
   enterStep,
   foldPopupAction,
-  hasEnterLine,
   highlightedRow,
   lineAnswerKeyOf,
   lineFitsPage,
@@ -168,6 +169,9 @@ import {
   typingOf,
   visitStep,
   withContent,
+  withEntry,
+  type PopupNumericEntry,
+  withArmedChord,
   type PopupControl,
   type PopupFormValues,
   type PopupFrame,
@@ -241,6 +245,8 @@ export interface PopupContext {
   readonly signal: AbortSignal;
   /** The step the popup is on now (or `undefined` once it is closed). */
   readonly stepIndex: () => number | undefined;
+  readonly reportRead: () => boolean;
+  readonly entryEdited: () => boolean;
   /**
    * Put a result into a step of THIS popup. `false` (and nothing changes) when the popup is closed or replaced: a late result lands nowhere.
    * `controls`, when given, sets the letters the step answers to from now on (a control that exists only once the result is known); `[]` takes
@@ -252,11 +258,14 @@ export interface PopupContext {
     content: PopupContent,
     controls?: readonly PopupControl[],
     enter?: string | false,
+    entry?: PopupNumericEntry,
   ) => boolean;
   /** Move THIS popup to a step. `false` when it is closed, or the step does not exist. */
   readonly goToStep: (stepIndex: number) => boolean;
-  /** Close THIS popup (and a child it opened): the command's own close, after it has applied what it was for. */
-  readonly close: () => void;
+  /** Arm a previously declared confirmation after its review has been read. */
+  readonly armReviewedChord: () => boolean;
+  /** Close this popup and optionally report the completed action outside it. */
+  readonly close: (notice?: string) => void;
   /** Open a child popup over this one (depth two at most). */
   readonly openChild: (spec: PopupSpec, handlers?: PopupHandlers) => PopupOpenResult;
   /**
@@ -268,8 +277,13 @@ export interface PopupContext {
 
 /** What a command does with its popup's answers. Each runs inside the host's error boundary: one that throws closes the popup unanswered. */
 export interface PopupHandlers {
+  readonly switchList?:
+    | ((context: PopupContext, direction: -1 | 1, row: PopupListRow | undefined) => void)
+    | undefined;
   /** `Enter` on a step that answers it (the step's `enter`), with the highlighted row of a list. */
-  readonly enter?: ((context: PopupContext, row: PopupListRow | undefined) => void) | undefined;
+  readonly enter?:
+    | ((context: PopupContext, row: PopupListRow | undefined, entry?: string) => void)
+    | undefined;
   /**
    * `Enter` on a form (a step whose content is a `form` and that has an `enter`), with the ids of the options chosen. Called only while the
    * form is wholly on the page its frame is drawn on (`formFits`), and, as every answer, behind the opening guard, and only once the form's own
@@ -457,6 +471,10 @@ interface FrameRecord {
   readonly handlers: PopupHandlers;
   readonly abort: AbortController;
   readonly guard: OpeningGuard;
+  readReport?: {
+    readonly content: Extract<PopupContent, { kind: 'report' }>;
+    readonly rows: Set<number>;
+  };
   /** When each step's content last became `loading` (the clock's origin; never a guard's). */
   loadingSince: number | undefined;
   /** The confirmation line's evidence while the popup is on one, else `undefined`. */
@@ -717,6 +735,11 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     if (stamp.now - stamp.lastResolvedAt < APPROVAL_LOCKOUT_MS) chord.resolved(stamp);
   };
 
+  const deliberateStamp = (record: FrameRecord, stamp: ChordStamp): ChordStamp => ({
+    ...stamp,
+    lastResolvedAt: Math.max(stamp.lastResolvedAt, record.openedAfter),
+  });
+
   /**
    * The lock of the top popup's answer ({@link PopupHost.lock}), asked of the guard that decides it: a guarded form's `Enter` (the host's
    * guard over its history: `formQuiet`'s lockout, the approval's 2 s), a confirmation line's answer key (the line's own guard, on the evidence
@@ -729,6 +752,10 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     until: () => {
       const record = top();
       if (record === undefined || disposed) return Number.NEGATIVE_INFINITY;
+      if (currentStep(record.frame).spec.deliberateEnter === true)
+        return chord.lockedUntil({
+          lastResolvedAt: Math.max(history.lastResolvedAt, record.openedAfter),
+        });
       if (onGuardedForm(record.frame)) return chord.lockedUntil();
       const arming = record.chord;
       if (arming === undefined) return Number.NEGATIVE_INFINITY;
@@ -917,6 +944,10 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
    */
   const moveTo = (record: FrameRecord, next: PopupFrame): number => {
     const from = record.frame.stepIndex;
+    if (next.stepIndex !== from && currentStep(record.frame).spec.chordOnDemand === true) {
+      const disarmed = withArmedChord({ ...next, stepIndex: from }, false);
+      next = { ...disarmed, stepIndex: next.stepIndex };
+    }
     record.frame = visitStep(next);
     if (next.stepIndex !== from) {
       record.loadingSince = currentStep(next).state.content.kind === 'loading' ? now() : undefined;
@@ -928,6 +959,8 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
 
   /** Disarm the record's confirmation line: back to the step it came from (closed when it has none), answered by nothing. */
   function disarm(record: FrameRecord): void {
+    if (currentStep(record.frame).spec.chordOnDemand === true)
+      record.frame = withArmedChord(record.frame, false);
     const back = backOf(record.frame.spec, record.frame.stepIndex);
     if (back < 0) {
       closeTop(stack.length - stack.indexOf(record), 'escape');
@@ -1000,11 +1033,25 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       runId,
       signal,
       stepIndex: () => recordOf(runId)?.frame.stepIndex,
-      setContent: (stepIndex, content, controls, enter) => {
+      entryEdited: () => {
+        const record = recordOf(runId);
+        return record !== undefined && currentStep(record.frame).state.replaceEntry !== true;
+      },
+      reportRead: () => {
+        const live = top();
+        if (live?.frame.runId !== runId || live.readReport === undefined) return false;
+        const { content } = currentStep(live.frame).state;
+        return (
+          content === live.readReport.content && live.readReport.rows.size === content.lines.length
+        );
+      },
+      setContent: (stepIndex, content, controls, enter, entry) => {
         const live = recordOf(runId);
         if (live === undefined || stepIndex < 0 || stepIndex >= live.frame.steps.length)
           return false;
         live.frame = withContent(live.frame, stepIndex, content, controls, enter);
+        if (entry !== undefined && live.frame.spec.steps[stepIndex]?.integerEntry === true)
+          live.frame = withEntry(live.frame, stepIndex, entry);
         if (stepIndex === live.frame.stepIndex)
           live.loadingSince = content.kind === 'loading' ? now() : undefined;
         publish();
@@ -1017,9 +1064,26 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         moveTo(live, enterStep(live.frame, stepIndex));
         return true;
       },
-      close: () => {
+      armReviewedChord: () => {
+        const live = top();
+        if (live?.frame.runId !== runId) return false;
+        const { spec, state } = currentStep(live.frame);
+        if (
+          spec.chordOnDemand !== true ||
+          state.chordArmed === true ||
+          state.content.kind !== 'report'
+        )
+          return false;
+        live.frame = withArmedChord(live.frame, true);
+        rearm(live, evidenceNow());
+        publish();
+        return true;
+      },
+      close: (notice) => {
         const at = stack.findIndex((entry) => entry.frame.runId === runId);
-        if (at >= 0) closeTop(stack.length - at, 'command');
+        if (at < 0) return;
+        closeTop(stack.length - at, 'command');
+        if (notice !== undefined) notify(notice);
       },
       openChild: (spec, handlers = {}) => {
         if (disposed) return { opened: false, reason: 'closed' };
@@ -1111,7 +1175,17 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
   /** A control letter the fold read on the highlighted row: the step's command is told, unless the step is a line answered by `Enter`. */
   const runControl = (record: FrameRecord, key: string): void => {
     // In a popup whose line is answered by `Enter`, a control letter after typing arms nothing: its command is told why instead.
-    if (record.typing && hasEnterLine(record.frame.spec)) {
+    if (
+      record.typing &&
+      record.frame.spec.steps.some(
+        ({ chord }) =>
+          chord?.key === 'enter' &&
+          (chord.armedBy === undefined ||
+            (typeof chord.armedBy === 'string'
+              ? chord.armedBy === key
+              : chord.armedBy.includes(key))),
+      )
+    ) {
       tellRefused(record, 'typed');
       return;
     }
@@ -1137,6 +1211,19 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       denyLine(record, stamp);
       return;
     }
+    const current = currentStep(record.frame).state.content;
+    const switchList = record.handlers.switchList;
+    if (
+      action.kind === 'adjust' &&
+      current.kind === 'list' &&
+      current.tabs !== undefined &&
+      switchList !== undefined
+    ) {
+      guarded(() =>
+        switchList(contextOf(record.frame.runId), action.delta, highlightedRow(record.frame)),
+      );
+      return;
+    }
     const fold = foldPopupAction(record.frame, action, Math.max(1, pageRows?.() ?? 1));
     const { runId } = record.frame;
     switch (fold.kind) {
@@ -1152,9 +1239,28 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         closeTop(stack.length, 'interrupt');
         return;
       case 'enter': {
+        const { spec, state } = currentStep(record.frame);
+        if (spec.deliberateEnter === true) {
+          const fresh = deliberateStamp(record, stamp);
+          if (!formQuiet(fresh, true)) {
+            restartLockout(fresh);
+            return;
+          }
+        }
+        if (spec.wholeReport === true && !lineFitsPage(state.content, pageNow(), widthNow()))
+          return;
         chord.resolved(stamp);
+        // An admitted selection or report navigation ends the previous typing sequence.
+        record.typing = false;
         const enter = record.handlers.enter;
-        if (enter !== undefined) guarded(() => enter(contextOf(runId), fold.row));
+        if (enter !== undefined)
+          guarded(() =>
+            enter(
+              contextOf(runId),
+              fold.row,
+              spec.integerEntry === true || spec.textEntry === true ? state.filter : undefined,
+            ),
+          );
         return;
       }
       case 'apply':
@@ -1256,6 +1362,8 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       // the opening guard): a key held at a slow rate, one repeat of which lands in the moment before a new frame is acknowledged, must not
       // let the lockout run out under it. An admitted one restarts it in `applyForm`.
       else if (action.kind === 'enter' && onGuardedForm(record.frame)) restartLockout(stamp);
+      else if (action.kind === 'enter' && currentStep(record.frame).spec.deliberateEnter === true)
+        restartLockout(deliberateStamp(record, stamp));
       // A refused `Enter` inside the lockout moved its end: the lock's one timer moves with it (its part stays dim).
       lock.sync();
       return true;
@@ -1275,9 +1383,17 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         return true;
       }
       // Typed text goes only into a text field (§3): a step with no filter takes no paste, and one that is not on screen takes none.
-      if (currentStep(record.frame).spec.filter !== true) return true;
+      const { spec } = currentStep(record.frame);
+      if (spec.filter !== true) return true;
       if (visibility?.(snapshot) !== true || !record.guard.admits('type', stamp.now)) return true;
-      const line = sanitizeInline(text).replace(/\s+/gu, ' ').slice(0, PASTE_LIMIT);
+      const line =
+        spec.integerEntry === true
+          ? /^[0-9]{1,32}$/u.test(text.trim())
+            ? text.trim()
+            : 'Invalid input'
+          : spec.textEntry === true
+            ? sanitizeInline(text).slice(0, 4096)
+            : sanitizeInline(text).replace(/\s+/gu, ' ').slice(0, PASTE_LIMIT);
       const fold = foldPopupAction(record.frame, { kind: 'append', text: line }, 1);
       if (fold.kind === 'frame') {
         record.frame = fold.frame;
@@ -1350,6 +1466,19 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       if (snapshot.notice !== undefined) channel?.seen(snapshot.notice);
       record.guard.shown();
       noteFormShown(record);
+      const shown = currentStep(record.frame).state;
+      if (shown.content.kind === 'report' && shown.content.page === true) {
+        if (shown.content !== record.readReport?.content)
+          record.readReport = { content: shown.content, rows: new Set() };
+        const { lines } = shown.content;
+        const { visibleStart, visibleEnd } = reportWindow(lines.length, shown.offset, pageNow());
+        const width = widthNow();
+        for (let index = visibleStart; index < visibleEnd; index += 1) {
+          const line = lines[index];
+          if (line !== undefined && reportLinesFit([line], width))
+            record.readReport.rows.add(index);
+        }
+      }
       const arming = record.chord;
       if (arming === undefined) return;
       // A line whose last acknowledged frame offered its answer and whose page no longer holds it whole (a resize made the page smaller) is

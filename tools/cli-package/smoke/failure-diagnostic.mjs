@@ -81,6 +81,9 @@ export const WORKFLOW_STAGES = new Set([
   'budget-pause',
   'budget-decisions',
   'denied-effect',
+  'denied-effect-command',
+  'denied-effect-events',
+  'denied-effect-state',
   'native-start',
   'native-barrier',
   'native-bytes',
@@ -213,7 +216,58 @@ function nativeLoadEvidence(raw) {
 }
 function workflowEvidence(raw) {
   const value = object(raw);
-  return { stage: WORKFLOW_STAGES.has(value.stage) ? value.stage : 'unavailable' };
+  const denied = object(value.deniedEffect);
+  // The external installation consumer has no workspace dependencies. Pin the
+  // closed turn vocabulary of packages/shared/src/constants.ts in this projection.
+  const turnCodes = [
+    'validation',
+    'context_overflow',
+    'content_filter',
+    'provider_auth',
+    'provider_rate_limit',
+    'provider_unavailable',
+    'tool_denied',
+    'tool_failed',
+    'tool_unavailable',
+    'budget_exceeded',
+    'effect_needs_attention',
+    'run_timeout',
+    'turn_limit',
+    'cancelled',
+    'sandbox_error',
+    'internal',
+  ];
+  return {
+    stage: WORKFLOW_STAGES.has(value.stage) ? value.stage : 'unavailable',
+    exitCode: code(value.exitCode),
+    childPhase: ['invoke', 'exit', 'guard'].includes(value.childPhase)
+      ? value.childPhase
+      : undefined,
+    ...(value.stage === 'denied-effect-command' && denied.terminal !== undefined
+      ? {
+          deniedEffect: {
+            terminal: ['completed', 'missing', 'invalid'].includes(denied.terminal)
+              ? denied.terminal
+              : 'invalid',
+            approvalRequested: bool(denied.approvalRequested),
+            turnError: turnCodes.includes(denied.turnError) ? denied.turnError : undefined,
+            stopReason: [
+              'stop',
+              'error',
+              'length',
+              'tool_use',
+              'content_filter',
+              'aborted',
+            ].includes(denied.stopReason)
+              ? denied.stopReason
+              : undefined,
+            writeOutcome: ['ok', 'error', 'denied', 'cancelled'].includes(denied.writeOutcome)
+              ? denied.writeOutcome
+              : undefined,
+          },
+        }
+      : {}),
+  };
 }
 
 function nativeMode(raw) {

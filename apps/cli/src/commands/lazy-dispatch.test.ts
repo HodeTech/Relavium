@@ -85,7 +85,10 @@ beforeEach(() => {
   permissionsRevoke = vi.fn(() => Promise.resolve(0));
   vi.doMock('./permissions.js', () => {
     events.push('import permissions');
-    return { permissionsListCommand: permissionsList, permissionsRevokeCommand: permissionsRevoke };
+    return {
+      permissionsListCommand: permissionsList,
+      permissionsRevokeCommand: permissionsRevoke,
+    };
   });
 });
 

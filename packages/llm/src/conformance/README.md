@@ -132,8 +132,8 @@ in format and bytes; the new exchange oracle does not rewrite them.
 
 ## Canonical installed-SDK matrix
 
-[canonical-wire.test.ts](canonical-wire.test.ts) runs 24 offline cases: Anthropic,
-OpenAI, DeepSeek and Gemini, each through generate and stream, for three scenarios:
+[canonical-wire.test.ts](canonical-wire.test.ts) runs 32 offline cases across Anthropic,
+OpenAI, DeepSeek and Gemini, each through generate and stream, for four scenarios.
 
 - Populated system instructions and structured JSON output, with temperature,
   output cap and stop sequences.
@@ -141,8 +141,10 @@ OpenAI, DeepSeek and Gemini, each through generate and stream, for three scenari
 - Two-turn tool continuation using literal-checked returned IDs and parsed arguments;
   Anthropic and Gemini additionally round-trip signed reasoning, and Gemini its
   distinct tool-call signature.
+- Prompt-cache hint enabled and disabled. Anthropic lowers the automatic directive
+  and the explicit text boundary, and the other adapters emit identical bytes.
 
-The 32 expected HTTP exchanges are static synthetic literals in
+The expected HTTP exchanges use static synthetic literals in
 [fixtures/canonical-wire.ts](fixtures/canonical-wire.ts), independently authored
 from production lowering and recording. Every case pins method, origin, path,
 query, protocol headers and the complete structural body. Gemini uses the actual

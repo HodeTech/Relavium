@@ -4,6 +4,7 @@
  * amount it cleared, atomically with clearing it, at the persister's next sequence; a release of nothing records nothing; a row that cannot
  * be inserted rolls the release back and never reaches the live governor; and the next turn's sequence is not disturbed either way.
  */
+import { noInstructions } from '../instructions/options.js';
 import {
   createClient,
   createSessionStore,
@@ -56,6 +57,8 @@ async function setup() {
   const now = () => tick++;
   let id = 0;
   const built = await buildChatSession({
+    requestContext: 'none',
+    instructions: noInstructions,
     chat: EMPTY_CHAT,
     agentRef: undefined,
     cwd: '/workspace',

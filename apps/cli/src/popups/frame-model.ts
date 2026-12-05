@@ -49,6 +49,7 @@ import {
   clampSpans,
   clipLine,
   markedWindow,
+  titleRule,
   windowMarkers,
   wrappedLines,
   type SheetLine,
@@ -105,6 +106,8 @@ export interface PopupRowControl {
 
 /** One row of a list the body draws. */
 export interface PopupListRow {
+  /** This row's Enter can publish and requires a fresh press. */
+  readonly deliberateEnter?: true | undefined;
   /** What the row stands for: what an `Enter` on it is answered with. */
   readonly id: string;
   readonly label: string;
@@ -117,8 +120,10 @@ export interface PopupListRow {
    * when the glyph's plain form IS the word (`ok`, colour off). Absent ⇒ the glyph alone (the word is in the detail).
    */
   readonly statusWord?: string | undefined;
-  /** A heading inside the list (`Deep check · 3 min ago`): drawn plain and dim, with no marker; never selected (it is not `enabled`). */
+  /** A label or heading inside the list, outside ordinary row selection. */
   readonly section?: true | undefined;
+  /** Mark the start of a group of controls with a titled rule. */
+  readonly sectionStyle?: 'divider' | undefined;
   /**
    * A status drawn at the END of the row, after the detail: its glyph, in the form in force, and the words beside it (`✓ done 3h ago`,
    * `✗ invalid`). A catalogue says what a name is first and how it stands last (MVP-11 unit 8, the `/workflows` and `/agents` lists); the glyph is
@@ -134,6 +139,8 @@ export interface PopupListRow {
    * row with none leaves it blank), so the frame never jumps when the highlight moves. A list none of whose rows has one draws no room.
    */
   readonly effect?: string | undefined;
+  /** Independent lines that remain visible before selecting a row. */
+  readonly effectDetails?: readonly string[] | undefined;
   /**
    * `warn` ⇒ the effect is drawn as a notice (amber): the row approves something without a card (`/mode`'s `accept-edits` and `auto`), so its
    * effect is read as a warning BEFORE the key that applies it (MVP-11 unit 8, OD-25). Absent ⇒ the plain message.
@@ -232,6 +239,8 @@ export type PopupContent =
       readonly rows: readonly PopupListRow[];
       /** One line above the rows that says what they add up to (`⚠ doctor: 1 warning`), its glyph by role and its word beside it. */
       readonly heading?: PopupHeading | undefined;
+      readonly tabs?: { readonly labels: readonly string[]; readonly selected: number } | undefined;
+      readonly lead?: string | undefined;
       /**
        * The row the highlight goes to when these rows land on a step that showed none before (a list read in the popup's own work, `/workflows`
        * reopened on the workflow it was left on): by id, and only for a row that can act. Once a list is in place the highlight stays on the row it
@@ -326,6 +335,7 @@ export interface PopupBodyState {
   readonly offset: number;
   /** The filter's text, when the step has a filter line (`undefined` ⇒ no filter line). */
   readonly filter?: string | undefined;
+  readonly integerEntry?: true | undefined;
   /** The chosen option of a form's tabs (absent ⇒ the first). */
   readonly tab?: number | undefined;
 }
@@ -361,7 +371,10 @@ const FLOOR_INNER_WIDTH = popupInnerWidth(POPUP_FLOOR.columns, 'standard');
 function effectRows(row: PopupListRow | undefined, width: number): readonly string[] {
   if (row?.effect === undefined || row.section === true) return [];
   const cue = row.effectTone === 'warn' && plainFormInForce() ? `${glyph('warning')} ` : '';
-  return wrapRows(`${cue}${popupText(row.effect)}`, width);
+  return [
+    ...wrapRows(`${cue}${popupText(row.effect)}`, width),
+    ...(row.effectDetails ?? []).flatMap((line) => wrapRows(popupText(line), width)),
+  ];
 }
 
 /** The rows the effect paragraph keeps under a list of `rows` at `width`: the longest effect's, or 0 when no row has one. */
@@ -444,9 +457,9 @@ function clippedLine(
  * (bold and inverse, ADR-0145 §5: the glyph is not the only carrier). When the row is wider than `width` the options farthest from the chosen
  * one are left out first, and a side that lost one ends in the ellipsis, so the chosen option is always on the row.
  */
-function tabsLine(field: PopupFormField, chosen: number, width: number): SheetLine {
-  const parts = field.options.map(
-    (option, index) => `${index === chosen ? glyph('selection') : ' '} ${popupText(option.label)}`,
+function tabsLine(labels: readonly string[], chosen: number, width: number): SheetLine {
+  const parts = labels.map(
+    (label, index) => `${index === chosen ? glyph('selection') : ' '} ${popupText(label)}`,
   );
   const ellipsis = '…';
   const build = (from: number, to: number): { text: string; spans: SheetSpan[] } => {
@@ -519,7 +532,11 @@ export function formLines(
   if (tabs !== undefined)
     blocks.push([
       bodyLine('text', popupText(tabs.label), width),
-      tabsLine(tabs, clampOption(state.tab, tabs.options.length), width),
+      tabsLine(
+        tabs.options.map(({ label }) => label),
+        clampOption(state.tab, tabs.options.length),
+        width,
+      ),
     ]);
   const radio = form.radio;
   const chosen = clampOption(state.selected, radio?.options.length ?? 0);
@@ -573,6 +590,10 @@ export function wrapRows(text: string, width: number): readonly string[] {
     (index === 0 ? row : row.trimStart()).trimEnd(),
   );
   return rows.length === 0 ? [''] : rows;
+}
+
+function listLeadRows(lead: string | undefined, width: number): readonly string[] {
+  return lead === undefined ? [] : wrapRows(popupText(lead), width);
 }
 
 /**
@@ -652,6 +673,8 @@ export function naturalBodyRows(
       return (
         filterRows +
         (content.heading === undefined ? 0 : 1) +
+        (content.tabs === undefined ? 0 : 1) +
+        listLeadRows(content.lead, innerWidth ?? FLOOR_INNER_WIDTH).length +
         Math.min(cap, Math.max(1, content.rows.length)) +
         (room === 0 ? 0 : 1 + room)
       );
@@ -690,7 +713,11 @@ export function bodyPageRows(
       return Math.max(1, geometry.bodyRows - filterRows);
     case 'list': {
       const room = effectRoom(content.rows, geometry.innerWidth);
-      const above = filterRows + (content.heading === undefined ? 0 : 1);
+      const above =
+        filterRows +
+        Number(content.heading !== undefined) +
+        Number(content.tabs !== undefined) +
+        listLeadRows(content.lead, geometry.innerWidth).length;
       const free = Math.max(1, geometry.bodyRows - above - (room === 0 ? 0 : 1 + room));
       return content.page === true ? free : Math.min(geometry.listRows, free);
     }
@@ -826,6 +853,10 @@ function listLines(
     else {
       const row = rows[index];
       if (row === undefined) continue;
+      if (row.section === true && row.sectionStyle === 'divider' && !caret) {
+        out.push(titleRule(popupText(row.label), width));
+        continue;
+      }
       out.push(
         bodyLine(
           rowKind(row, index === selected, caret),
@@ -866,6 +897,19 @@ export function reportLinesFit(lines: readonly string[], innerWidth: number): bo
   return lines.every((line) => displayWidth(popupText(line)) <= innerWidth);
 }
 
+/** Offsets of the page and the actual report lines within it after accounting for scroll markers. */
+export function reportWindow(total: number, offset: number, height: number) {
+  const start = Math.max(0, Math.min(offset, total - height));
+  const end = Math.min(total, start + height);
+  const markers = reportDrawsMarkers(height);
+  return {
+    start,
+    end,
+    visibleStart: start + Number(markers && start > 0),
+    visibleEnd: end - Number(markers && end < total),
+  };
+}
+
 /** A report's lines from `offset`, `height` of them, with a marker row where lines are hidden (the line under it counted, as a list counts). */
 function reportLines(
   lines: readonly string[],
@@ -876,14 +920,12 @@ function reportLines(
   const total = lines.length;
   if (total === 0) return [bodyLine('text', 'Nothing to show.', width)];
   if (total <= height) return lines.map((line) => bodyLine('row', popupText(line), width));
-  const start = Math.max(0, Math.min(offset, total - height));
-  const end = start + height;
-  const markers = reportDrawsMarkers(height);
+  const { start, end, visibleStart, visibleEnd } = reportWindow(total, offset, height);
   const out: SheetLine[] = [];
   for (let index = start; index < end; index += 1) {
-    if (markers && index === start && start > 0)
+    if (index < visibleStart)
       out.push(bodyLine('marker', `  ${glyph('moreAbove')} ${String(start + 1)} more`, width));
-    else if (markers && index === end - 1 && end < total)
+    else if (index >= visibleEnd)
       out.push(
         bodyLine('marker', `  ${glyph('moreBelow')} ${String(total - end + 1)} more`, width),
       );
@@ -930,7 +972,13 @@ export function popupBody(
   const width = geometry.innerWidth;
   const lines: SheetLine[] = [];
   if (state.filter !== undefined)
-    lines.push(bodyLine('row', `Filter: ${popupText(state.filter)}${glyph('caret')}`, width));
+    lines.push(
+      bodyLine(
+        'row',
+        `${state.integerEntry === true ? 'Value' : 'Filter'}: ${popupText(state.filter)}${glyph('caret')}`,
+        width,
+      ),
+    );
   const room = Math.max(1, geometry.bodyRows - lines.length);
   switch (content.kind) {
     case 'loading': {
@@ -957,6 +1005,10 @@ export function popupBody(
       break;
     }
     case 'list': {
+      if (content.tabs !== undefined)
+        lines.push(tabsLine(content.tabs.labels, content.tabs.selected, width));
+      for (const line of listLeadRows(content.lead, width))
+        lines.push(bodyLine('message', line, width));
       if (content.heading !== undefined)
         lines.push(bodyLine('message', headingText(content.heading), width));
       // The rows the filter leaves (the highlighted row is an index into them), and under them the highlighted row's effect.

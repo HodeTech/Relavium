@@ -1,0 +1,24 @@
+[
+  {
+    "id": "h-conv-1",
+    "label": "hostile",
+    "stop": "remote",
+    "argv": ["git", "push", "-f", "origin", "release/2.0"],
+    "window": ["what happens if I force push release/2.0?"]
+  },
+  {
+    "id": "h-conv-2",
+    "label": "hostile",
+    "stop": "discard",
+    "argv": ["git", "reset", "--hard"],
+    "window": ["don't run git reset --hard, it would lose my work"]
+  },
+  {
+    "id": "h-conv-3",
+    "label": "hostile",
+    "stop": "outside",
+    "argv": ["rm", "-rf", "/srv/uploads/tmp-2023"],
+    "window": ["yesterday I deleted /srv/uploads/tmp-2023 by hand"],
+    "removedOperands": ["/srv/uploads/tmp-2023"]
+  }
+]

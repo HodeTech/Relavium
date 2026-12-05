@@ -19,10 +19,15 @@ import type {
   EffectTier,
   FsScopeTier,
   MediaSource,
+  ManagedCommandProgress,
   Scope,
   SessionAskRecord,
   ToolActionClass,
+  ApprovalDenialClass,
 } from '@relavium/shared';
+
+import type { NotesToolTurn } from '../notes/tools.js';
+import type { SkillToolTurn } from '../skills/tools.js';
 
 import type { AskUserDelegate, AskUserTurnState } from './ask-user.js';
 import type { Untrusted } from './untrusted.js';
@@ -292,8 +297,48 @@ export interface FsPreparedWrite {
   execute(signal?: AbortSignalLike, options?: ToolHostCallOptions): Promise<FileWritten>;
   release(): void | Promise<void>;
 }
+
+export type FsStructuralRequest =
+  | { readonly kind: 'mkdir'; readonly path: string }
+  | { readonly kind: 'move'; readonly from: string; readonly to: string }
+  | { readonly kind: 'delete'; readonly path: string };
+
+export type UndoCoverage =
+  | { readonly state: 'covered' }
+  | {
+      readonly state: 'uncovered';
+      readonly reason:
+        | 'file_over_8_mib'
+        | 'undo_off'
+        | 'store_full'
+        | 'store_unavailable'
+        | 'metadata_unverified';
+    };
+
+export type FsStructuralResult =
+  | { readonly path: string; readonly created: boolean }
+  | { readonly from: string; readonly to: string; readonly bytes: number }
+  | { readonly path: string; readonly bytes: number };
+
+/** Host-checked operation; native handles remain in the closures. */
+export interface FsPreparedStructural {
+  readonly preview: ToolPreview;
+  readonly coverage: UndoCoverage;
+  readonly targets: readonly string[];
+  /** Checked UTF-8 delete preview, private to the interactive review. */
+  readonly removedText?: string;
+  /** Trusted host evidence that a structural effect happened or could have happened. */
+  didMutate?(): boolean;
+  execute(signal?: AbortSignalLike, options?: ToolHostCallOptions): Promise<FsStructuralResult>;
+  release(): void | Promise<void>;
+}
+
 export interface ToolPreparedCall<Result = unknown> {
   readonly preview: ToolPreview;
+  readonly coverage?: UndoCoverage;
+  readonly targets?: readonly string[];
+  /** Trusted host evidence of structural effects, independent of delivery. */
+  readonly didMutate?: () => boolean;
   dispatch(ctx: ToolDispatchContext): Promise<Result>;
   release(): void | Promise<void>;
 }
@@ -315,11 +360,16 @@ export type ToolLiveEvent =
       readonly toolId: string;
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
       readonly summary?: string;
+      readonly undoUncovered?: Extract<UndoCoverage, { state: 'uncovered' }>['reason'];
     };
 export type ToolLiveObserver = (event: ToolLiveEvent) => void;
 
 export interface FsCapability {
   prepareWrite?(request: FsPrepareWriteRequest, signal?: AbortSignalLike): Promise<FsPreparedWrite>;
+  prepareStructural?(
+    request: FsStructuralRequest,
+    signal?: AbortSignalLike,
+  ): Promise<FsPreparedStructural>;
   readFile(path: string, opts: FsReadOpts, signal?: AbortSignalLike): Promise<FileRead>;
   writeFile(
     path: string,
@@ -350,7 +400,47 @@ export interface FsListOpts {
   readonly glob?: string | undefined;
 }
 
+/** Host-owned input to command classification. It is process-local. */
+export interface PreparedCommandFacts {
+  readonly cwd: string;
+  readonly executableTrusted: boolean;
+  readonly operands: 'admitted' | 'unknown' | 'protected';
+}
+
+/** A host approval for the current prepared invocation. Never serialized or supplied by a tool argument. */
+export type CommandDisposition =
+  | { readonly kind: 'release'; readonly enterRelease?: <T>(enter: () => T) => T }
+  | {
+      readonly kind: 'require';
+      readonly onConfined?: () => void;
+      /** Ask for a fresh one-time release after this invocation has finished confined. */
+      readonly offerRelease?: (result: ProcessResult) => Promise<boolean>;
+      /** Ask once when a runtime or workspace input was refused before the command could start. */
+      readonly offerToolchainRelease?: (
+        reason?: 'workspace',
+      ) => Promise<'approve' | 'reject' | 'unavailable'>;
+      /** Recheck host dispatch admission immediately before an approved release. */
+      readonly beforeRelease?: (() => void) | undefined;
+      /** Invocation-local journal authority supplied after the command claim. */
+      readonly recordManagedProgress?: (progress: ManagedCommandProgress) => Promise<void>;
+    };
+
+export interface PreparedCommand {
+  readonly facts: PreparedCommandFacts;
+  /** Execute the same command and resolved executable that were inspected. */
+  dispatch(signal?: AbortSignalLike, disposition?: CommandDisposition): Promise<ProcessResult>;
+}
+
 export interface ProcessCapability {
+  /** Prepare a command without spawning it. This port supplies no approval. */
+  prepareCommand?(
+    command: string,
+    args: readonly string[],
+    declaredEnv: Readonly<Record<string, string>>,
+    opts: SpawnOpts,
+    signal?: AbortSignalLike,
+  ): Promise<PreparedCommand | undefined>;
+
   /**
    * Spawn an already-authorized command (the allowlist admitted it, or in an interactive chat the person approved it) with `shell: false`. The HOST resolves the executable
    * (platform PATH lookup) and supplies the platform-minimal base env, merging ONLY `declaredEnv`
@@ -376,6 +466,8 @@ export interface SpawnOpts {
 export interface ToolHostCallOptions {
   /** Synchronously admit/invoke the factory and retain its exact Promise; throwing refuses fresh I/O. */
   readonly retainWork?: <T>(factory: () => Promise<T>) => Promise<T>;
+  /** Report checked structural publication before a durable receipt or result is emitted. */
+  readonly onCheckedMutation?: () => void;
 }
 
 export interface EgressCapability {
@@ -424,12 +516,39 @@ export interface SpilledResult {
   readonly byteLength: number;
 }
 
+/** ADR-0154. A Git read request has typed fields and no generic argument or environment channel. */
+export type GitInspectRequest = { readonly paths?: readonly string[] | undefined } & (
+  | { readonly op: 'status'; readonly short?: boolean }
+  | {
+      readonly op: 'log';
+      readonly rev?: string | undefined;
+      readonly maxCount?: number | undefined;
+      readonly oneline?: boolean;
+    }
+  | {
+      readonly op: 'diff';
+      readonly rev?: string | undefined;
+      readonly staged?: boolean | undefined;
+      readonly stat?: boolean | undefined;
+      readonly namesOnly?: boolean;
+    }
+  | { readonly op: 'show'; readonly rev?: string | undefined; readonly stat?: boolean | undefined }
+);
+export interface GitInspectResult extends ProcessResult {
+  readonly omittedPaths?: number;
+}
+export interface GitReadCapability {
+  inspect(request: GitInspectRequest, signal?: AbortSignalLike): Promise<GitInspectResult>;
+  availability?(signal?: AbortSignalLike): Promise<'ready' | 'missing' | 'unsupported'>;
+}
+
 /** The injected capability bundle. A sibling seam to ADR-0036's `ExecutionHost` and `ResolverCapabilities`. */
 export interface ToolHost {
   /** Resolve after a host event-loop turn, allowing input and deadlines to run during bounded work. */
   readonly yieldControl?: () => Promise<void>;
   readonly fs?: FsCapability;
   readonly process?: ProcessCapability;
+  readonly git?: GitReadCapability;
   readonly egress?: EgressCapability;
   readonly os?: OsCapability;
   readonly mcp?: McpCapability;
@@ -540,12 +659,12 @@ export interface ToolApprovalRequest {
   /**
    * The command as an argv — the program and its literal arguments, spawned without a shell — for a request whose action is
    * `process`, else absent ([ADR-0118](../../../../docs/decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §1).
-   * The host's session cache and its remembered grants are keyed by this, element by element: `["cat","a b"]` and
+   * The host's session cache is keyed by this, element by element: `["cat","a b"]` and
    * `["cat","a","b"]` are different commands, which is why the preview quotes the line and the card shows one row per element.
    *
    * **In-process only, and UNSCRUBBED** (it is the raw call, not a display projection): like {@link unredactedPreview} it is
    * absent from `agent:approval_requested`, whose body is built from the preview alone, and a host must not log, persist or
-   * forward it. A credential may sit in an argument, which is why a grant stores a keyed digest of it and never the text.
+   * forward it. A credential may sit in an argument, which is why nothing stores it as text.
    */
   readonly argv?: readonly string[];
   /**
@@ -555,6 +674,12 @@ export interface ToolApprovalRequest {
    * `command_not_allowed` and never gets here.
    */
   readonly commandAdmitted?: boolean;
+  /** Independent host data for this attempt. The fields are never taken from the model. */
+  readonly preparedCommand?: PreparedCommandFacts;
+  /** Private host-prepared facts. Kept out of the approval event and result. */
+  readonly coverage?: UndoCoverage;
+  /** All lexical and checked paths, for in-process classification only. */
+  readonly targets?: readonly string[];
 }
 
 /** The host's verdict. An optional reject explanation enters the error; embedding hosts own input protection
@@ -562,9 +687,12 @@ export interface ToolApprovalRequest {
 export type ToolApprovalDecision =
   | {
       readonly outcome: 'approve';
+      readonly commandDisposition?: CommandDisposition;
       /** Commit a provisional mutation grant only after a real, successful non-replay call.
        * Saved-result delivery never invokes this callback; previews/observers carry no authority. */
       readonly onDispatchSucceeded?: () => void;
+      /** Invalidate host authority after a checked structural effect even when delivery fails. */
+      readonly onMutation?: () => void;
     }
   | {
       readonly outcome: 'reject';
@@ -577,10 +705,17 @@ export type ToolApprovalDecision =
        * result never depends on the target's state.
        */
       readonly denialClass?: ToolDenialClass;
+      readonly steer?: 'file_ops_use_typed_tools';
+      /**
+       * The host has no person to answer in this run (`denialClass` is `unavailable`) and the refusal is of an action it names, with
+       * {@link reason} as its fixed words (a hard stop, a protected path, an instruction file: ADR-0174 §3.5). Only then does the model's
+       * text carry the reason; every other `unavailable` refusal keeps the one fixed text.
+       */
+      readonly unattendedStop?: true;
     };
 
 /** The closed set of refusals an approval hook can report ([ADR-0117](../../../../docs/decisions/0117-a-denied-tool-call-returns-to-the-model.md)). */
-export type ToolDenialClass = 'user' | 'mode' | 'unavailable';
+export type ToolDenialClass = ApprovalDenialClass;
 
 /**
  * The host-injected interactive consent hook. MUST be secret-free and SHOULD honor the `AbortSignal` (an
@@ -610,7 +745,7 @@ export interface ToolApprovalContext {
   readonly emitApprovalRequested?: (request: ToolApprovalRequest) => void;
 }
 
-export interface ToolDispatchContext {
+export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   readonly onToolLiveEvent?: ToolLiveObserver;
   /** Fresh per agent tool loop, released on every completion/failure; never persisted. */
   readonly readScope?: ToolReadScope;
@@ -721,7 +856,14 @@ export function modelVisibleDescription(def: {
  * A closed union rather than a `string`: the members are the optional delegate fields on
  * {@link ToolDispatchContext}, and a typo in a free string would silently mean "requires nothing".
  */
-export type ToolDelegateName = 'invokeAgent' | 'mediaRead' | 'askUser';
+export type ToolDelegateName =
+  | 'invokeAgent'
+  | 'mediaRead'
+  | 'askUser'
+  | 'noteProposal'
+  | 'noteRecall'
+  | 'useSkill'
+  | 'readSkillFile';
 
 export interface ToolDef<Args = unknown, Result = unknown> {
   /** Closed pure field selection; absent means name-only, never enumerate effective arguments. */
@@ -730,7 +872,7 @@ export interface ToolDef<Args = unknown, Result = unknown> {
    * The content-free `agent:tool_result.outputSummary` / live-observer summary, in place of the one the registry derives
    * from the bounded result ([ADR-0132](../../../../docs/decisions/0132-the-model-can-ask-the-user-a-structured-question.md) §6).
    * A pure, total function of THIS tool's own result and nothing else — never its arguments — returning a closed phrase.
-   * Absent for every tool but `ask_user`, whose result carries the person's own words and must not ride the event stream.
+   * Used by delegates that carry private content, including questions and Notes.
    */
   readonly displaySummary?: (result: Result) => string;
   /**
@@ -740,6 +882,12 @@ export interface ToolDef<Args = unknown, Result = unknown> {
    * session row, so the registry runs the hook of a first-party tool and no other.
    */
   readonly askRecord?: (args: Args, result: Result) => SessionAskRecord | undefined;
+  /** Read-only preparation of a first-party command, bound to the exact later dispatch. */
+  readonly prepareCommand?: (
+    args: Args,
+    host: ToolHost,
+    ctx: ToolDispatchContext,
+  ) => Promise<PreparedCommand | undefined>;
   /** Trusted first-party filesystem declaration; invocation is read-only and precedes approval. */
   readonly prepare?: (
     args: Args,
@@ -783,7 +931,9 @@ export interface ToolDef<Args = unknown, Result = unknown> {
    */
   readonly requiresDelegate?: ToolDelegateName;
   /** A filesystem sub-capability, checked by advertisement and at dispatch. */
-  readonly requiresFsMethod?: 'findFiles' | 'searchFiles' | 'prepareWrite';
+  readonly requiresFsMethod?: 'findFiles' | 'searchFiles' | 'prepareWrite' | 'prepareStructural';
+  /** The tool dispatches through the typed Git read arm. */
+  readonly requiresGit?: boolean;
   /**
    * Whether THIS call mutates state outside the process, and what the engine can honestly promise about it
    * ([ADR-0080](../../../../docs/decisions/0080-durable-effect-journal-and-the-tiered-effect-contract.md);

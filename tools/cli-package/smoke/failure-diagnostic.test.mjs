@@ -337,7 +337,16 @@ test('case-specific diagnostics project only fixed enums and never cross case fe
     item.error = secret;
     item.evidence = {
       diagnostic: {
-        stage: id === 'workflow-gate-budget-effects' ? 'native-journal' : 'metadata-load',
+        stage: id === 'workflow-gate-budget-effects' ? 'denied-effect-command' : 'metadata-load',
+        exitCode: 1,
+        childPhase: 'exit',
+        deniedEffect: {
+          terminal: 'completed',
+          turnError: 'internal',
+          approvalRequested: false,
+          writeOutcome: secret,
+          raw: secret,
+        },
         loaderOutcome: 'refusal',
         assets: { loader: 'multiple', manifest: 'one', notices: secret, extra: secret },
         path: secret,
@@ -358,7 +367,10 @@ test('case-specific diagnostics project only fixed enums and never cross case fe
   assert.equal(native.nativeLoad.assets.notices, 'unavailable');
   assert.equal('extra' in native.nativeLoad.assets, false);
   assert.deepEqual(output.find((item) => item.id === 'workflow-gate-budget-effects').workflow, {
-    stage: 'native-journal',
+    stage: 'denied-effect-command',
+    exitCode: 1,
+    childPhase: 'exit',
+    deniedEffect: { terminal: 'completed', turnError: 'internal', approvalRequested: false },
   });
   assert.equal('nativeLoad' in output.find((item) => item.id === 'installed-version'), false);
   assert.equal('workflow' in output.find((item) => item.id === 'native-addon-load-only'), false);
@@ -444,7 +456,12 @@ test('oversized case-specific fields remain bounded and unavailable', () => {
     const item = failed.cases.find((value) => value.id === id);
     item.passed = false;
     item.evidence = {
-      diagnostic: { stage: poison, loaderOutcome: poison, assets: { loader: poison } },
+      diagnostic: {
+        stage: poison,
+        exitCode: poison,
+        loaderOutcome: poison,
+        assets: { loader: poison },
+      },
     };
   }
   const line = formatInstalledWorkerFailure(failed);
@@ -461,9 +478,10 @@ test('oversized case-specific fields remain bounded and unavailable', () => {
   );
 });
 
-test('real workflow failure retains the last fixed checkpoint', async () => {
+test('real workflow failure retains the last fixed checkpoint and child exit', async () => {
   const root = mkdtempSync(join(tmpdir(), 'relavium-workflow-diag-'));
   let stage = 'unavailable';
+  let exitCode;
   try {
     await assert.rejects(
       assertInstalledWorkflows({
@@ -472,12 +490,14 @@ test('real workflow failure retains the last fixed checkpoint', async () => {
         cli: () => ['-e', 'process.exit(7)'],
         environment: () => ({ ...process.env, NODE_PATH: '' }),
         calls: () => [],
-        workflowCheckpoint: (value) => {
+        workflowCheckpoint: (value, childExit) => {
           stage = value;
+          exitCode = childExit;
         },
       }),
     );
     assert.equal(stage, 'sequential');
+    assert.equal(exitCode, 7);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

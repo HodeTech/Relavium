@@ -2,6 +2,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from '
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
 import {
+  ADMISSION_CEILINGS,
   MAX_SOURCE_CHARS,
   readSessionExportMarker,
   serializeWorkflow,
@@ -97,7 +98,7 @@ export function exportSession(opts: ExportSessionOptions): ExportResult {
     assertProjectArtifactPath(path, opts.homeDir);
   }
   const loaded = loadSession(opts.store, opts.sessionId);
-  const definition = sessionToWorkflow(loaded.session, loaded.messages);
+  const definition = exportScaffold(loaded);
   const label = sourceLabel(opts.cwd, path);
   if (writeScaffold(path, serializeWorkflow(definition), opts.force, label) === 'exists') {
     throw new CliError('invalid_invocation', `${label} already exists — pass --force to overwrite`);
@@ -226,7 +227,7 @@ function planProjectExport(opts: ExportToProjectOptions): ProjectExportPlan {
   const dir = join(root, 'workflows');
   assertProjectArtifactPath(dir, opts.homeDir);
   const loaded = loadSession(opts.store, opts.sessionId);
-  const scaffold = sessionToWorkflow(loaded.session, loaded.messages);
+  const scaffold = exportScaffold(loaded);
   const base = scaffold.workflow.id;
   const candidates = Array.from({ length: MAX_EXPORT_ID_ATTEMPTS }, (_, index) =>
     index === 0 ? base : `${base}-${String(index + 1)}`,
@@ -384,6 +385,17 @@ function loadSession(
     throw new CliError('invalid_invocation', `no session found with id ${sessionId}`);
   }
   return loaded;
+}
+
+function exportScaffold(loaded: ReturnType<typeof loadSession>): WorkflowDefinition {
+  const definition = sessionToWorkflow(loaded.session, loaded.messages);
+  if (definition.workflow.nodes.length > ADMISSION_CEILINGS.nodes) {
+    throw new CliError(
+      'invalid_invocation',
+      `This conversation needs ${definition.workflow.nodes.length} workflow nodes. A workflow supports up to ${ADMISSION_CEILINGS.nodes}. The conversation is kept.`,
+    );
+  }
+  return definition;
 }
 
 function withWorkflowId(definition: WorkflowDefinition, id: string): WorkflowDefinition {

@@ -17,10 +17,10 @@ import type { ContentPart, DurableMediaPart } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
 import { ABSOLUTE_TOOL_ROUNDS, ADMISSION_CEILINGS } from '../limits.js';
-import { initialRoundAllowance } from './agent-turn.js';
 import type { CommitmentOrigin } from './budget-governor.js';
 import {
   ToolCancelledError,
+  ToolCommandStoppedError,
   ToolDeniedByUserError,
   ToolDispatchError,
   ToolExecutionError,
@@ -1331,6 +1331,30 @@ describe('runAgentTurn — tool loop', () => {
       expect(failedSummaries(params)[0]).toContain('No one is available to approve this action');
     });
 
+    it('names the stop in the text of a run with no person that refused one, and in no other unavailable refusal', async () => {
+      const refuse = (detail: { readonly unattendedStop?: boolean }) =>
+        stubRegistry(() => {
+          throw new ToolDeniedByUserError('echo', 'user_rejected', 'denied', {
+            denialClass: 'unavailable',
+            explanation: 'it changes things outside this project',
+            ...detail,
+          });
+        });
+      const run = async (detail: { readonly unattendedStop?: boolean }): Promise<string> => {
+        const provider = scriptedProvider('anthropic', [
+          toolUseTurn('c1'),
+          [{ type: 'text_delta', text: 'continuing without it' }, STOP()],
+        ]);
+        const params = baseParams(provider, { registry: refuse(detail), limits: chatLimits });
+        await runAgentTurn(params);
+        return failedSummaries(params)[0] ?? '';
+      };
+      expect(await run({ unattendedStop: true })).toContain(
+        'in this session (it changes things outside this project), so it was not run.',
+      );
+      expect(await run({})).not.toContain('outside this project');
+    });
+
     it('stays FATAL without recoverToolFailures (a workflow node fails fast on a denial)', async () => {
       const registry = stubRegistry(() => {
         throw new ToolDeniedByUserError('echo', 'user_rejected', 'tool `echo` denied by the user');
@@ -1845,7 +1869,7 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
       expect(dispatched()).toBe(2); // the held round ran after the continue
     });
 
-    it('uses maxToolTurns as the interval when no checkpoint interval is given', async () => {
+    it('enforces a hard cap without asking when the checkpoint interval is omitted', async () => {
       const { provider } = counted(toolRounds(10));
       const asked: number[] = [];
       await expect(
@@ -1862,50 +1886,130 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
           }),
         ),
       ).rejects.toMatchObject({ code: 'turn_limit' });
-      expect(asked).toEqual([3]);
+      expect(asked).toEqual([]);
     });
 
-    it('never passes the absolute backstop, however many times the person says continue', async () => {
-      const { provider, calls } = counted(toolRounds(300));
+    it.each([false, true])(
+      'runs past the former 256-round stop (configured checkpoints = %s)',
+      async (checkpoint) => {
+        const count = ABSOLUTE_TOOL_ROUNDS + 1;
+        const scripts = [
+          ...toolRounds(count),
+          [{ type: 'text_delta', text: 'done' } as const, STOP()],
+        ];
+        const { provider, calls } = counted(scripts);
+        const { registry, dispatched } = counting();
+        const asked: { rounds: number; interval: number }[] = [];
+        // The installed SDK seam owns every round. Suppressing stack capture in the synthetic
+        // fixture keeps this long case practical while traversing the real request-ownership path.
+        const result = await withoutStackTraces(() =>
+          runAgentTurn(
+            baseParams(provider, {
+              registry,
+              limits: {
+                ...DEFAULT_AGENT_TURN_LIMITS,
+                ...(checkpoint ? { checkpointToolTurns: 100 } : {}),
+                onToolRoundLimit: (info) => {
+                  asked.push(info);
+                  return Promise.resolve('continue');
+                },
+              },
+            }),
+          ),
+        );
+        expect(result.text).toBe('done');
+        expect(dispatched()).toBe(count);
+        expect(calls()).toBe(count + 1);
+        expect(asked).toEqual(
+          checkpoint
+            ? [
+                { rounds: 100, interval: 100 },
+                { rounds: 200, interval: 100 },
+              ]
+            : [],
+        );
+      },
+      30_000,
+    );
+
+    it('grants only the rounds left under an explicit hard cap', async () => {
       const { registry, dispatched } = counting();
-      const asked: { rounds: number; interval: number }[] = [];
-      // Only the run itself goes without stack traces (see the comment below); the assertions run with them restored.
-      const outcome = await withoutStackTraces(() =>
+      const asked: number[] = [];
+      await expect(
         runAgentTurn(
-          baseParams(provider, {
+          baseParams(counted(toolRounds(10)).provider, {
             registry,
             limits: {
-              maxToolTurns: 16,
+              maxToolTurns: 3,
               maxToolCorrections: 3,
-              checkpointToolTurns: 100,
-              onToolRoundLimit: (info) => {
-                asked.push(info);
+              checkpointToolTurns: 2,
+              onToolRoundLimit: ({ interval }) => {
+                asked.push(interval);
                 return Promise.resolve('continue');
               },
             },
           }),
-        ).then(
-          () => 'resolved',
-          (error: unknown) => error,
         ),
-      );
-      expect(outcome).toMatchObject({ code: 'turn_limit' });
-      // Asked at 100 and 200; at 256 rounds the model asked for the 257th and nothing is asked: the backstop ends it.
-      // The last "continue" grants only what is left of the backstop (56), and the card says so: the interval is not 100.
-      expect(asked).toEqual([
-        { rounds: 100, interval: 100 },
-        { rounds: 200, interval: 56 },
-      ]);
-      expect(dispatched()).toBe(ABSOLUTE_TOOL_ROUNDS);
-      expect(calls()).toBe(ABSOLUTE_TOOL_ROUNDS + 1);
-      // The cost is real and quadratic: every provider call deep-copies and inspects the WHOLE request through the seam's inert-data
-      // guard (`packages/llm/src/inert-data.ts`), and its intrinsic brand probes (`Reflect.apply(Boolean.prototype.valueOf, …)`)
-      // THROW a TypeError per object per call, so 256 rounds is about 260k objects probed, each paying V8's stack-trace capture
-      // (measured: 5.5 s of the 5.7 s, 0.9 s with `Error.stackTraceLimit = 0`; 50 s was reported under load and coverage).
-      // The payload per round is already minimal (`{}` args, `'OK'`), so the stack capture is the lever, not the transcript.
-      // An interval equal to the backstop reaches the very same `rounds >= ABSOLUTE_TOOL_ROUNDS` branch, so it needs no second
-      // 256-round run, and nothing here shortens the real constant.
-    }, 30_000);
+      ).rejects.toMatchObject({ code: 'turn_limit' });
+      expect(asked).toEqual([1]);
+      expect(dispatched()).toBe(3);
+    });
+
+    it('delivers timer cancellation during sustained in-process rounds', async () => {
+      const controller = new AbortController();
+      const { provider } = counted(toolRounds(40));
+      const { registry, dispatched } = counting();
+      const params = baseParams(provider, {
+        registry,
+        signal: controller.signal,
+        limits: DEFAULT_AGENT_TURN_LIMITS,
+      });
+      const scheduledAbort = setTimeout(() => controller.abort(), 0);
+      try {
+        await expect(
+          runAgentTurn({
+            ...params,
+            chainCapabilities: {
+              ...params.chainCapabilities,
+              sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+            },
+          }),
+        ).rejects.toMatchObject({ code: 'cancelled' });
+        expect(dispatched()).toBeLessThanOrEqual(8);
+      } finally {
+        clearTimeout(scheduledAbort);
+      }
+    });
+
+    it('classifies a host yield rejecting during abort and keeps the dispatched tool history', async () => {
+      const controller = new AbortController();
+      const { provider } = counted(toolRounds(9));
+      const { registry, dispatched } = counting();
+      const params = baseParams(provider, {
+        registry,
+        signal: controller.signal,
+        limits: DEFAULT_AGENT_TURN_LIMITS,
+      });
+      const outcome = await captureAgentTurnOutcome({
+        ...params,
+        sessionToolCallId: (slot) => `session-tool:42:${String(slot)}`,
+        chainCapabilities: {
+          ...params.chainCapabilities,
+          sleep: () => {
+            controller.abort();
+            return Promise.reject(new Error('Host delay aborted'));
+          },
+        },
+      });
+      expect(outcome).toMatchObject({
+        kind: 'failed',
+        engaged: true,
+        error: { code: 'cancelled' },
+      });
+      expect(outcome).toHaveProperty('failureOrigin', 'turn');
+      expect(outcome).toHaveProperty('toolHistory.length', 8);
+      expect(dispatched()).toBe(8);
+    });
 
     it('treats anything but the literal "continue" as a stop (a buggy host fails closed)', async () => {
       const answers: readonly unknown[] = [undefined, null, 'Continue', 'yes', 1, true, {}];
@@ -2044,8 +2148,7 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
       }
     });
 
-    it('asks at the checkpoint even when it is larger than maxToolTurns, and ignores the checkpoint where nobody can answer', async () => {
-      // A chat's defaults are exactly this shape: checkpoint 32 against a hard stop of 16.
+    it('honors a harder cap before the checkpoint with or without a hook', async () => {
       const asked: number[] = [];
       const withHook = counted(toolRounds(20));
       await expect(
@@ -2063,7 +2166,7 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
           }),
         ),
       ).rejects.toMatchObject({ code: 'turn_limit' });
-      expect(asked).toEqual([5]); // not 2: where a person can answer, maxToolTurns is not read
+      expect(asked).toEqual([]);
 
       const noHook = counting();
       await expect(
@@ -2195,7 +2298,7 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
     });
 
     it('stops a turn whose limits are not numbers at all (an untyped caller): the guard fails closed instead of running unbounded', async () => {
-      for (const maxToolTurns of [undefined, 'abc', {}, null]) {
+      for (const maxToolTurns of ['abc', {}, null]) {
         const { provider } = counted(toolRounds(5));
         const { registry, dispatched } = counting();
         await expect(
@@ -2322,65 +2425,6 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
       expect(await settled).toMatchObject({ code: 'cancelled' });
       expect(dispatched()).toBe(1); // the held round never ran
     });
-  });
-});
-
-describe('initialRoundAllowance — the clamp that makes the backstop hold for any caller (ADR-0136 §3)', () => {
-  const base = { maxToolTurns: 16, maxToolCorrections: 3 };
-  const hook = () => Promise.resolve('continue' as const);
-
-  it('is maxToolTurns where nobody can answer, and the checkpoint (else maxToolTurns) where a person can', () => {
-    expect(initialRoundAllowance(base)).toBe(16);
-    expect(initialRoundAllowance({ ...base, checkpointToolTurns: 5 })).toBe(16); // not read without a hook
-    expect(initialRoundAllowance({ ...base, onToolRoundLimit: hook })).toBe(16);
-    expect(initialRoundAllowance({ ...base, onToolRoundLimit: hook, checkpointToolTurns: 5 })).toBe(
-      5,
-    );
-    expect(
-      initialRoundAllowance({ ...base, onToolRoundLimit: hook, checkpointToolTurns: 100 }),
-    ).toBe(100);
-  });
-
-  it('never exceeds the absolute backstop, with or without a hook', () => {
-    expect(initialRoundAllowance({ ...base, maxToolTurns: 1000 })).toBe(ABSOLUTE_TOOL_ROUNDS);
-    expect(initialRoundAllowance({ ...base, maxToolTurns: Number.POSITIVE_INFINITY })).toBe(
-      ABSOLUTE_TOOL_ROUNDS,
-    );
-    expect(
-      initialRoundAllowance({ ...base, onToolRoundLimit: hook, checkpointToolTurns: 1000 }),
-    ).toBe(ABSOLUTE_TOOL_ROUNDS);
-  });
-
-  it('counts whole rounds: a fractional limit from a direct caller is rounded DOWN, never up (PR #101 review)', () => {
-    expect(initialRoundAllowance({ ...base, maxToolTurns: 1.5 })).toBe(1);
-    expect(initialRoundAllowance({ ...base, maxToolTurns: 0.9 })).toBe(0);
-    expect(
-      initialRoundAllowance({ ...base, onToolRoundLimit: hook, checkpointToolTurns: 4.99 }),
-    ).toBe(4);
-    expect(initialRoundAllowance({ ...base, maxToolTurns: -2.5 })).toBe(0);
-  });
-
-  it('fails closed on a value that is not a number at all, not only on NaN', () => {
-    for (const value of [undefined, 'abc', {}, null, [], true]) {
-      expect(initialRoundAllowance({ ...base, maxToolTurns: value as never })).toBe(0);
-    }
-    // An ABSENT checkpoint interval (undefined or null) legitimately falls back to maxToolTurns; any other non-number is not
-    // an interval at all.
-    for (const value of ['abc', {}, [], true]) {
-      expect(
-        initialRoundAllowance({
-          ...base,
-          onToolRoundLimit: hook,
-          checkpointToolTurns: value as never,
-        }),
-      ).toBe(0);
-    }
-  });
-
-  it('fails closed on a non-numeric or negative limit', () => {
-    expect(initialRoundAllowance({ ...base, maxToolTurns: Number.NaN })).toBe(0);
-    expect(initialRoundAllowance({ ...base, maxToolTurns: -4 })).toBe(0);
-    expect(initialRoundAllowance({ ...base, maxToolTurns: Number.NEGATIVE_INFINITY })).toBe(0);
   });
 });
 
@@ -3329,7 +3373,7 @@ describe('pre-egress current-round request estimation (ADR-0096/0101)', () => {
       },
       { role: 'user', content: [{ type: 'text', text: 'hi' }] },
     ];
-    const primary = scriptedProvider('anthropic', [
+    const primaryBase = scriptedProvider('anthropic', [
       [
         {
           type: 'error',
@@ -3338,6 +3382,14 @@ describe('pre-egress current-round request estimation (ADR-0096/0101)', () => {
       ],
       [{ type: 'text_delta', text: 'done' }, STOP()],
     ]);
+    const primaryCalls: LlmRequest[] = [];
+    const primary = {
+      ...primaryBase,
+      stream: (req: LlmRequest, key: string) => {
+        primaryCalls.push(req);
+        return primaryBase.stream(req, key);
+      },
+    };
     const fallbackCalls: LlmRequest[] = [];
     const fallbackBase = scriptedProvider('openai', [
       [
@@ -3355,6 +3407,7 @@ describe('pre-egress current-round request estimation (ADR-0096/0101)', () => {
       },
     };
     const seen: PreEgressInfo[] = [];
+    const dispatched: number[] = [];
     await runAgentTurn(
       baseParams(primary, {
         messages: original,
@@ -3366,6 +3419,9 @@ describe('pre-egress current-round request estimation (ADR-0096/0101)', () => {
         preEgress: (info) => {
           seen.push(info);
         },
+        onRequestInvoked: ({ totalTokens }) => {
+          dispatched.push(totalTokens);
+        },
       }),
     );
     const expected = estimateRequestTokens({ system: '', messages: original });
@@ -3373,6 +3429,16 @@ describe('pre-egress current-round request estimation (ADR-0096/0101)', () => {
     expect(seen[0]?.inputTokensEstimate).toBe(expected);
     expect(seen[1]?.inputTokensEstimate).toBe(expected);
     expect(seen[2]?.inputTokensEstimate).toBeGreaterThan(expected);
+    const fallbackRequest = fallbackCalls[0];
+    const continuationRequest = primaryCalls[1];
+    if (fallbackRequest === undefined || continuationRequest === undefined)
+      throw new Error('missing dispatched request');
+    expect(dispatched).toEqual([
+      expected,
+      estimateRequestTokens({ ...fallbackRequest, system: fallbackRequest.system ?? '' }),
+      estimateRequestTokens({ ...continuationRequest, system: continuationRequest.system ?? '' }),
+    ]);
+    expect(dispatched[1]).toBeLessThan(expected);
     expect(seen.every((info) => info.route === 'text' && info.maxTokensEstimate === 17)).toBe(true);
     expect(
       fallbackCalls[0]?.messages
@@ -4521,5 +4587,471 @@ describe('runAgentTurn — the tool events behind toolActivity (ADR-0140 §4)', 
       expect(toolEvents(params).calls[0]).toMatchObject({ toolId: 'echo' });
       expect(toolEvents(params).results[0]).toMatchObject({ toolId: 'echo', success: true });
     });
+  });
+});
+
+describe('runAgentTurn — a stopped command returns to the model (ADR-0174 §3.6)', () => {
+  const chatLimits = { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true };
+  const callOf = (id: string, name = 'echo'): StreamChunk[] => [
+    { type: 'tool_call_start', id, name },
+    { type: 'tool_call_end', id },
+    STOP('tool_use'),
+  ];
+  const done: StreamChunk[] = [{ type: 'text_delta', text: 'done' }, STOP()];
+
+  /** A provider that replays its script and keeps every request it was sent, so the test reads what the model was told. */
+  function recordingProvider(scripts: StreamChunk[][]): {
+    readonly provider: LlmProvider;
+    readonly requests: LlmRequest[];
+  } {
+    const requests: LlmRequest[] = [];
+    let call = 0;
+    const provider: LlmProvider = {
+      id: 'anthropic',
+      supports: CAPS,
+      generate: () => {
+        throw new Error('generate not used in these tests');
+      },
+      stream: (request: LlmRequest): AsyncIterable<StreamChunk> => {
+        requests.push(request);
+        const chunks = scripts[call];
+        call += 1;
+        if (chunks === undefined) throw new Error(`unexpected stream call #${String(call)}`);
+        return streamOf(chunks);
+      },
+    };
+    return { provider, requests };
+  }
+
+  /** A registry whose `echo` call stops for the names in `stopped` (by call id) and succeeds for every other. */
+  function registryStopping(
+    stopped: (call: ToolCallPart) => ToolCommandStoppedError | undefined,
+  ): ToolRegistry {
+    return stubRegistry((call) => {
+      const failure = stopped(call);
+      if (failure !== undefined) throw failure;
+      const result: ToolResultPart = { type: 'tool_result', toolCallId: call.id, result: 'OK' };
+      return {
+        output: 'OK',
+        mediaAttachments: markUntrusted([]),
+        toolResult: markUntrusted(result),
+        truncated: false,
+        events: {
+          call: { toolId: call.name, toolInput: {} },
+          result: { toolId: call.name, success: true, outputSummary: 'OK' },
+        },
+      };
+    });
+  }
+
+  const timedOut = (output = ''): ToolCommandStoppedError =>
+    new ToolCommandStoppedError('echo', 'timed_out', { output, limitSeconds: 120 });
+
+  const toolResultTexts = (request: LlmRequest | undefined): string[] =>
+    (request?.messages ?? []).flatMap((message) =>
+      message.content.flatMap((part) =>
+        part.type === 'tool_result' && typeof part.result === 'string' ? [part.result] : [],
+      ),
+    );
+
+  it('tells the model what the command wrote, then the limit and why a command that never exits cannot run here', async () => {
+    const { provider, requests } = recordingProvider([callOf('c1'), done]);
+    const params = baseParams(provider, {
+      registry: registryStopping(() => timedOut('stdout:\nlistening on 3000')),
+      limits: chatLimits,
+      sessionToolCallId: (slot) => `session-tool:1:${String(slot)}`,
+    });
+    const result = await runAgentTurn(params);
+    expect(result.text).toBe('done');
+    expect(toolResultTexts(requests[1])).toEqual([
+      'stdout:\nlistening on 3000\n[host: the command did not finish within 120 s and was stopped. A command that never exits (a server, a watch mode) cannot run here.]',
+    ]);
+    expect(result.toolHistory[0]?.result.outcome).toBe('error');
+  });
+
+  it('says only the host line when the command wrote nothing, and its own line when it could not start', async () => {
+    const quiet = recordingProvider([callOf('c1'), done]);
+    await runAgentTurn(
+      baseParams(quiet.provider, {
+        registry: registryStopping(() => timedOut()),
+        limits: chatLimits,
+      }),
+    );
+    expect(toolResultTexts(quiet.requests[1])[0]).toMatch(
+      /^\[host: the command did not finish within 120 s/u,
+    );
+
+    const unstarted = recordingProvider([callOf('c1'), done]);
+    await runAgentTurn(
+      baseParams(unstarted.provider, {
+        registry: registryStopping(() => new ToolCommandStoppedError('echo', 'start_failed')),
+        limits: chatLimits,
+      }),
+    );
+    expect(toolResultTexts(unstarted.requests[1])).toEqual([
+      '[host: the command could not be started]',
+    ]);
+  });
+
+  it('tells the model a confined command ran but its outcome could not be verified (the host has no output to show)', async () => {
+    const unverified = recordingProvider([callOf('c1'), done]);
+    const params = baseParams(unverified.provider, {
+      registry: registryStopping(() => new ToolCommandStoppedError('echo', 'unverified')),
+      limits: chatLimits,
+    });
+    await runAgentTurn(params);
+    expect(toolResultTexts(unverified.requests[1])).toEqual([
+      '[host: the command ran inside OS confinement and its outcome could not be verified]',
+    ]);
+    // The event carries the reason only, as a timeout's does.
+    const failed = eventsOf(params).find((e) => e.type === 'agent:tool_result' && !e.success);
+    expect(failed).toMatchObject({
+      outputSummary: 'the command ran under OS confinement and its outcome could not be verified',
+    });
+  });
+
+  it('reports managed effects for inspection without continuing the turn or disclosing output', async () => {
+    const { provider, requests } = recordingProvider([callOf('c1'), done]);
+    const progress = {
+      exitCode: 0,
+      confirmedWrites: 1,
+      publication: 'complete' as const,
+      cleanup: 'unconfirmed' as const,
+      pendingWrite: false,
+    };
+    const params = baseParams(provider, {
+      registry: registryStopping(
+        () =>
+          new ToolCommandStoppedError('echo', 'unverified', {
+            output: 'private command output',
+            managedProgress: progress,
+          }),
+      ),
+      limits: chatLimits,
+    });
+    await expect(runAgentTurn(params)).rejects.toMatchObject({
+      code: 'effect_needs_attention',
+      retryable: false,
+    });
+    expect(requests).toHaveLength(1);
+    const result = eventsOf(params).find((event) => event.type === 'agent:tool_result');
+    expect(result).toMatchObject({ success: false, managedCommandAttention: { progress } });
+    expect(JSON.stringify(result)).not.toContain('private command output');
+  });
+
+  it('puts the reason only on the event: what the command wrote reaches the model, never the event stream', async () => {
+    const { provider } = recordingProvider([callOf('c1'), done]);
+    const params = baseParams(provider, {
+      registry: registryStopping(() => timedOut('stdout:\nTOKEN-IN-OUTPUT')),
+      limits: chatLimits,
+    });
+    await runAgentTurn(params);
+    const failed = eventsOf(params).find((e) => e.type === 'agent:tool_result' && !e.success);
+    expect(failed).toMatchObject({
+      outputSummary: 'the command did not finish within 120 s and was stopped',
+    });
+    expect(JSON.stringify(eventsOf(params))).not.toContain('TOKEN-IN-OUTPUT');
+  });
+
+  it('survives two timeouts in a row without spending the correction budget, and ends the turn at the sixth (the third and each after count)', async () => {
+    // maxToolCorrections is 3: stops 1 and 2 are free, 3 → 1, 4 → 2, 5 → 3, and the sixth would be the fourth correction.
+    const five = recordingProvider([
+      callOf('c1'),
+      callOf('c2'),
+      callOf('c3'),
+      callOf('c4'),
+      callOf('c5'),
+      done,
+    ]);
+    const survived = await runAgentTurn(
+      baseParams(five.provider, {
+        registry: registryStopping(() => timedOut()),
+        limits: chatLimits,
+      }),
+    );
+    expect(survived.text).toBe('done');
+
+    const six = recordingProvider([
+      callOf('c1'),
+      callOf('c2'),
+      callOf('c3'),
+      callOf('c4'),
+      callOf('c5'),
+      callOf('c6'),
+      done,
+    ]);
+    await expect(
+      runAgentTurn(
+        baseParams(six.provider, {
+          registry: registryStopping(() => timedOut()),
+          limits: chatLimits,
+        }),
+      ),
+    ).rejects.toMatchObject({ code: 'tool_failed' });
+  });
+
+  it('a round with no stopped command starts the count again, so timeouts that are not in a row never add up', async () => {
+    let n = 0;
+    const { provider } = recordingProvider([
+      callOf('c1'),
+      callOf('c2'),
+      callOf('c3'),
+      callOf('c4'),
+      callOf('c5'),
+      callOf('c6'),
+      callOf('c7'),
+      callOf('c8'),
+      done,
+    ]);
+    // stop, stop, ok, then five stops in a row: the first two of the five are free, the other three spend the whole budget of three.
+    // Were the count not started again at the third round, the second run of stops would reach the sixth in a row and end the turn.
+    const registry = registryStopping(() => {
+      n += 1;
+      return n === 3 ? undefined : timedOut();
+    });
+    const result = await runAgentTurn(baseParams(provider, { registry, limits: chatLimits }));
+    expect(result.text).toBe('done');
+  });
+
+  /** One round of two calls: the first is stopped, the second runs. */
+  const paired = (id: string): StreamChunk[] => [
+    { type: 'tool_call_start', id: `${id}-stop`, name: 'echo' },
+    { type: 'tool_call_end', id: `${id}-stop` },
+    { type: 'tool_call_start', id: `${id}-ok`, name: 'echo' },
+    { type: 'tool_call_end', id: `${id}-ok` },
+    STOP('tool_use'),
+  ];
+  const stopsTheFirst = (call: ToolCallPart): ToolCommandStoppedError | undefined =>
+    call.id.endsWith('-stop') ? timedOut() : undefined;
+
+  it('a stopped command beside one that ran is still a stopped round: the turn ends at the sixth, as when nothing ran', async () => {
+    const five = recordingProvider([
+      paired('r1'),
+      paired('r2'),
+      paired('r3'),
+      paired('r4'),
+      paired('r5'),
+      done,
+    ]);
+    const survived = await runAgentTurn(
+      baseParams(five.provider, { registry: registryStopping(stopsTheFirst), limits: chatLimits }),
+    );
+    expect(survived.text).toBe('done');
+
+    const six = recordingProvider([
+      paired('r1'),
+      paired('r2'),
+      paired('r3'),
+      paired('r4'),
+      paired('r5'),
+      paired('r6'),
+      done,
+    ]);
+    await expect(
+      runAgentTurn(
+        baseParams(six.provider, { registry: registryStopping(stopsTheFirst), limits: chatLimits }),
+      ),
+    ).rejects.toMatchObject({ code: 'tool_failed' });
+  });
+
+  it('a round beside a stopped one that ran does not start the count again: the pair is not the round with no stop that does', async () => {
+    // stop+ok x3, then a round with only an ok, then stop+ok x5: the lone ok starts the count again, so the second run of five is
+    // allowed (the eight stopped commands are the turn's ceiling). Without the restart the run would be eight in a row.
+    const rounds = [
+      paired('a1'),
+      paired('a2'),
+      paired('a3'),
+      callOf('lone'),
+      paired('b1'),
+      paired('b2'),
+      paired('b3'),
+      paired('b4'),
+      paired('b5'),
+      done,
+    ];
+    const { provider } = recordingProvider(rounds);
+    const result = await runAgentTurn(
+      baseParams(provider, { registry: registryStopping(stopsTheFirst), limits: chatLimits }),
+    );
+    expect(result.text).toBe('done');
+  });
+
+  it.each([
+    ['timed_out', 40],
+    ['unverified', 40],
+    ['start_failed', undefined],
+  ] as const)(
+    'a stopped command that %s has the duration of its run on the result, and one that never started has none',
+    async (kind, expected) => {
+      let clock = 100;
+      const { provider } = recordingProvider([callOf('c1'), done]);
+      const params = baseParams(provider, {
+        registry: registryStopping(() => {
+          clock += 40;
+          return new ToolCommandStoppedError('echo', kind, { limitSeconds: 120 });
+        }),
+        limits: chatLimits,
+        elapsedMs: () => clock,
+      });
+      await runAgentTurn(params);
+      const result = eventsOf(params).find((event) => event.type === 'agent:tool_result');
+      expect(result).toMatchObject({ toolId: 'echo', success: false });
+      if (expected === undefined) expect(result).not.toHaveProperty('durationMs');
+      else expect(result).toMatchObject({ durationMs: expected });
+    },
+  );
+
+  /** One round of `count` calls, every one stopped. */
+  const manyCalls = (id: string, count: number): StreamChunk[] => [
+    ...Array.from({ length: count }, (_, index): StreamChunk[] => [
+      { type: 'tool_call_start', id: `${id}-${String(index)}`, name: 'echo' },
+      { type: 'tool_call_end', id: `${id}-${String(index)}` },
+    ]).flat(),
+    STOP('tool_use'),
+  ];
+
+  it('counts every stopped call, not every round: eight stopped commands in one response are the most a turn may have', async () => {
+    const eight = recordingProvider([manyCalls('r', 8), done]);
+    const survived = await runAgentTurn(
+      baseParams(eight.provider, {
+        registry: registryStopping(() => timedOut()),
+        limits: chatLimits,
+      }),
+    );
+    expect(survived.text).toBe('done');
+
+    const nine = recordingProvider([manyCalls('r', 16), done]);
+    let dispatched = 0;
+    const dispatch = () => {
+      dispatched += 1;
+      return timedOut();
+    };
+    await expect(
+      runAgentTurn(
+        baseParams(nine.provider, {
+          registry: registryStopping(dispatch),
+          limits: chatLimits,
+        }),
+      ),
+    ).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof AgentTurnError &&
+        error.code === 'tool_failed' &&
+        error.message.includes('commands stopped'),
+    );
+    expect(dispatched).toBe(9);
+  });
+
+  it('progress between stopped commands does not clear the turn total: a stop, a success, a stop never ends and never runs on', async () => {
+    // Each stop is followed by a round that only succeeds, so no two stopped rounds are in a row and the consecutive count and the
+    // correction budget are cleared every time. The eighth stopped command is the last allowed; the ninth ends the turn.
+    const alternating = (stops: number): StreamChunk[][] => [
+      ...Array.from({ length: stops }, (_, index) => [
+        callOf(`stop-${String(index)}`),
+        callOf(`ok-${String(index)}`),
+      ]).flat(),
+      done,
+    ];
+    const stopsTheStops = (call: ToolCallPart): ToolCommandStoppedError | undefined =>
+      call.id.startsWith('stop-') ? timedOut() : undefined;
+
+    const eight = recordingProvider(alternating(8));
+    const survived = await runAgentTurn(
+      baseParams(eight.provider, {
+        registry: registryStopping(stopsTheStops),
+        limits: chatLimits,
+      }),
+    );
+    expect(survived.text).toBe('done');
+
+    const nine = recordingProvider(alternating(9));
+    await expect(
+      runAgentTurn(
+        baseParams(nine.provider, {
+          registry: registryStopping(stopsTheStops),
+          limits: chatLimits,
+        }),
+      ),
+    ).rejects.toMatchObject({ code: 'tool_failed' });
+  });
+
+  it('the third stopped round in a row spends the budget with whatever fails after it: three stops then three ordinary failures end the turn', async () => {
+    // maxToolCorrections is 3. The first two stops are free and the third counts as one; the three failures after it are the
+    // second, third and fourth correction. If the third stop were free too, the three failures would only reach the third.
+    let n = 0;
+    const { provider } = recordingProvider([
+      callOf('c1'),
+      callOf('c2'),
+      callOf('c3'),
+      callOf('c4'),
+      callOf('c5'),
+      callOf('c6'),
+      done,
+    ]);
+    const registry = registryStopping(() => {
+      n += 1;
+      if (n <= 3) return timedOut();
+      throw new UnknownToolError('nope', ['echo']);
+    });
+    await expect(
+      runAgentTurn(baseParams(provider, { registry, limits: chatLimits })),
+    ).rejects.toMatchObject({ code: 'tool_failed' });
+  });
+
+  it('a round that also holds an ordinary failure counts as the correction it is, so stops are not a way around the budget', async () => {
+    const mixed = (id: string): StreamChunk[] => [
+      { type: 'tool_call_start', id: `${id}a`, name: 'echo' },
+      { type: 'tool_call_end', id: `${id}a` },
+      { type: 'tool_call_start', id: `${id}b`, name: 'echo' },
+      { type: 'tool_call_end', id: `${id}b` },
+      STOP('tool_use'),
+    ];
+    const { provider } = recordingProvider([
+      mixed('r1'),
+      mixed('r2'),
+      mixed('r3'),
+      mixed('r4'),
+      done,
+    ]);
+    const registry = registryStopping((call) =>
+      call.id.endsWith('a')
+        ? timedOut()
+        : (() => {
+            throw new UnknownToolError('nope', ['echo']);
+          })(),
+    );
+    await expect(
+      runAgentTurn(baseParams(provider, { registry, limits: chatLimits })),
+    ).rejects.toMatchObject({ code: 'tool_failed' });
+  });
+
+  it('where nothing recovers a tool failure (a workflow node) a stopped command still ends the node', async () => {
+    const { provider } = recordingProvider([callOf('c1'), done]);
+    await expect(
+      runAgentTurn(baseParams(provider, { registry: registryStopping(() => timedOut()) })),
+    ).rejects.toMatchObject({ code: 'tool_failed', retryable: false });
+  });
+
+  it('where the limits say a stopped command ends the turn (a one-shot agent run) it does, and nothing else changes', async () => {
+    const oneShot = { ...chatLimits, stoppedCommandEndsTurn: true };
+    for (const kind of ['timed_out', 'start_failed', 'unverified'] as const) {
+      const { provider } = recordingProvider([callOf('c1'), done]);
+      await expect(
+        runAgentTurn(
+          baseParams(provider, {
+            registry: registryStopping(() => new ToolCommandStoppedError('echo', kind)),
+            limits: oneShot,
+          }),
+        ),
+      ).rejects.toMatchObject({ code: 'tool_failed', retryable: false });
+    }
+    // The control: an ordinary failure the model can correct still returns to it under the same limits.
+    const { provider, requests } = recordingProvider([callOf('c1'), done]);
+    const registry = registryStopping(() => {
+      throw new UnknownToolError('nope', ['echo']);
+    });
+    const result = await runAgentTurn(baseParams(provider, { registry, limits: oneShot }));
+    expect(result.text).toBe('done');
+    expect(toolResultTexts(requests[1])).toHaveLength(1);
   });
 });

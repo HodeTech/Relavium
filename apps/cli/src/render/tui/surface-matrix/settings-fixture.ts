@@ -1,17 +1,24 @@
 // The settings popups' code is loaded by a dynamic import the first time a setting is asked for, which a cold test process would spend longer on
 // than the matrix's bounded wait for the first frame: the fixture loads it up front, so every cell sees the popup open as a warm process does.
 import '../../../popups/settings-session.js';
+import '../../../popups/operator-settings-session.js';
+
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import type { ChatMode, ReasoningEffort } from '@relavium/shared';
 
 import { effortTiersFor } from '../../../chat/effort-notice.js';
+import { resolveConfig } from '../../../config/resolve.js';
 import type { PopupOrigin } from '../../../popups/frame-model.js';
+import type { OperatorSettingsPort } from '../../../popups/operator-settings-port.js';
 import type { PopupFrame, PopupSpec } from '../../../popups/popup-reducer.js';
 import type { SettingsPort, SettingsSurface } from '../../../popups/settings-port.js';
 import { KEYS } from './home-host.js';
 import { popupBoxOf } from './popup-fixture.js';
 import type { PopupBox } from './properties.js';
 import type { Variant } from './variants.js';
+import { autoRisksFake } from '../../../popups/auto-risks.test-support.js';
 
 /**
  * The settings popups in the surface matrix ([ADR-0148](../../../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
@@ -77,6 +84,7 @@ export function settingsPortFor(surface: SettingsSurface): SettingsPort {
       },
       startup: () => 'ask',
       saveStartupDefault: () => Promise.resolve({ kind: 'closed' }),
+      autoRisks: autoRisksFake(),
     },
   };
 }
@@ -155,7 +163,7 @@ export function testEffectPopup(origin: PopupOrigin): PopupSpec {
               label: 'auto',
               detail: 'approves granted actions',
               effect:
-                'Granted actions are approved without asking; a command still asks unless you remembered or approved it.',
+                'Granted actions are approved without asking; other commands ask unless approved here.',
             },
           ],
         },
@@ -167,6 +175,52 @@ export function testEffectPopup(origin: PopupOrigin): PopupSpec {
 /** The box of the settings popup the host has open in this cell. */
 export const settingsPopupBox = (variant: Variant, live?: PopupFrame, locked = false): PopupBox =>
   popupBoxOf(live, variant, undefined, locked);
+
+export const OPERATOR_SETTINGS_SURFACE = {
+  title: 'The /settings popup shows the turn limits',
+  exitKey: 'Esc',
+  landmark: 'Session turns',
+  selectedRow: 'Session turns',
+  belowFloor: /too small for this popup/iu,
+  popup: settingsPopupBox,
+} as const;
+
+export function operatorSettingsPortFor(): OperatorSettingsPort {
+  const home = join(tmpdir(), 'relavium-matrix-operator');
+  const target = join(home, '.relavium', 'config.toml');
+  return {
+    cwd: home,
+    home,
+    target,
+    explicit: false,
+    noAltScreen: false,
+    noMouse: false,
+    assertAdmitting: () => {},
+    load: () => ({
+      config: resolveConfig({}),
+      globalConfig: undefined,
+      globalConfigPath: target,
+      projectConfigDir: undefined,
+      homeDir: home,
+      hasRepositoryChatModel: false,
+    }),
+    prepare: () => {
+      throw new Error('The surface matrix must only navigate Settings.');
+    },
+    prepareRestore: () => {
+      throw new Error('The surface matrix must only navigate Settings.');
+    },
+  };
+}
+
+export async function driveOperatorSettings(
+  m: Pick<Parameters<typeof driveSettings>[0], 'settle' | 'until' | 'frame'>,
+  type: (line: string) => Promise<void>,
+): Promise<void> {
+  await type('/settings limits');
+  await m.until(() => m.frame().join('\n').includes(OPERATOR_SETTINGS_SURFACE.landmark));
+  await m.settle();
+}
 
 /**
  * Put the settings popup of `state` on a mount of any chat host: `/effort` typed and routed by the host; the two test popups opened on the

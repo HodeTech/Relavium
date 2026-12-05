@@ -107,7 +107,7 @@ describe('the /export popup’s port, as the chat builds it', () => {
       verbosity: 'normal',
     };
     const deps: ChatCommandDeps = {
-      io: { ...io, stdoutIsTty: interactive },
+      io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
       global,
       providers: scriptedResolver([textTurn('hi there')]),
       openSessionStore: () => ({

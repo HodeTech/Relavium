@@ -37,6 +37,8 @@ export interface ConformanceExpectations {
     usage: UsageEvidence;
   };
   readonly toolGenerate: { toolName: string; stopReason: StopReason };
+  /** Exact disjoint cache classes reported by the cache-usage response. */
+  readonly cacheUsage?: UsageEvidence;
   readonly textStream: { stopReason: StopReason; usage: UsageEvidence };
   readonly toolStream: { toolName: string; stopReason: StopReason };
   /** The classified kind a mid-stream `error` event should yield. */
@@ -77,6 +79,8 @@ export interface ConformanceFixtures {
   readonly textGenerate: RecordedResponse;
   /** A non-streaming reply containing a tool call. */
   readonly toolGenerate: RecordedResponse;
+  /** Non-streaming usage with a non-zero reported cache class. */
+  readonly cacheUsage?: RecordedResponse;
   /** A streamed text reply (SSE transcript). */
   readonly textStream: RecordedResponse;
   /** A streamed tool call (SSE transcript). */
@@ -187,6 +191,18 @@ export function defineConformanceSuite(
   const { expected } = fixtures;
 
   describe(`${name} — conformance (replay)`, () => {
+    if (fixtures.cacheUsage !== undefined || expected.cacheUsage !== undefined) {
+      it('generate: preserves the disjoint cache usage classes', async () => {
+        const { cacheUsage } = fixtures;
+        if (cacheUsage === undefined || expected.cacheUsage === undefined) {
+          throw new Error('Cache usage conformance requires a fixture and an expectation');
+        }
+        const result = await makeReplayAdapter(cacheUsage).generate(TEXT_REQUEST, KEY);
+        expect(LlmResultSchema.safeParse(result).success).toBe(true);
+        expect(result.usage).toEqual(expected.cacheUsage);
+      });
+    }
+
     it('generate: returns text content with the exact usage and canonical stop reason', async () => {
       const result = await makeReplayAdapter(fixtures.textGenerate).generate(TEXT_REQUEST, KEY);
       // Defense-in-depth: the whole result must satisfy the canonical LlmResult schema.

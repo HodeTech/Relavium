@@ -27,9 +27,15 @@
 
 import { existsSync } from 'node:fs';
 
-import type { ChatMode } from '@relavium/shared';
+import { AUTO_RISKS_VERSION, type ChatMode } from '@relavium/shared';
 
-import { MODE_EFFECT } from '../chat/mode-effects.js';
+import {
+  acceptAndSaveStartupQuestion,
+  acceptAndSaveWriterQuestion,
+  acceptedAndSavedSentence,
+  WITHDRAW_IN_SETTINGS,
+} from '../chat/auto-risks-text.js';
+import { autoModeRisks, MODE_EFFECT } from '../chat/mode-effects.js';
 import {
   runStartupDefaultSave,
   startupDefaultResultOf,
@@ -62,9 +68,11 @@ export const STARTUP_UNCHANGED = startupDefaultAnnouncement('ask', { kind: 'unch
 export function confirmQuestion(mode: ChatMode): string {
   return `Save ${mode} as your startup default?`;
 }
-/** What the confirmation says it writes. */
-export function confirmWritesLine(mode: ChatMode): string {
-  return `Writes default_mode = ${mode} for new chats.`;
+/** What the confirmation says it writes; with the acceptance (ADR-0174 §3) it names both keys, which go out in one publication. */
+export function confirmWritesLine(mode: ChatMode, accepting = false): string {
+  return accepting
+    ? `Writes auto_risks_accepted = ${AUTO_RISKS_VERSION} and default_mode = ${mode}.`
+    : `Writes default_mode = ${mode} for new chats.`;
 }
 /** Where it writes, `target` being the file as a person reads it (the caller's scrubbed words). */
 export function confirmFileLine(target: string): string {
@@ -91,6 +99,8 @@ function writerQuestion(mode: ChatMode): string {
 export interface ConfirmParts {
   readonly risk?: string | undefined;
   readonly override?: string | undefined;
+  /** The writer's question is the one that also records the acceptance of `auto`'s risks (the text was read before this card). */
+  readonly accepting?: true | undefined;
 }
 
 /**
@@ -99,13 +109,16 @@ export interface ConfirmParts {
  * writer adds or rewords is never dropped, only left unsplit.
  */
 export function splitConfirmMessage(message: string, mode: ChatMode): ConfirmParts | undefined {
-  const risk = mode === 'auto' ? `${MODE_EFFECT.auto.full} ` : '';
-  const head = `${risk}${writerQuestion(mode)}`;
+  // The acceptance's question (ADR-0174 §3) replaces the risk sentence: the text was read before this card and is not repeated on it.
+  const accepting = mode === 'auto' && message.startsWith(acceptAndSaveWriterQuestion());
+  const risk = mode === 'auto' && !accepting ? `${MODE_EFFECT.auto.full} ` : '';
+  const head = accepting ? acceptAndSaveWriterQuestion() : `${risk}${writerQuestion(mode)}`;
   if (!message.startsWith(head)) return undefined;
   const rest = message.slice(head.length);
   if (rest !== '' && !rest.startsWith(' ')) return undefined;
   const override = rest.trim();
   return {
+    ...(accepting ? { accepting: true as const } : {}),
     ...(risk === '' ? {} : { risk: MODE_EFFECT.auto.full }),
     ...(override === ''
       ? {}
@@ -133,7 +146,7 @@ export interface ConfirmFacts {
 export function confirmDetails(facts: ConfirmFacts): readonly string[] {
   const { mode, parts } = facts;
   return [
-    confirmWritesLine(mode),
+    confirmWritesLine(mode, parts?.accepting === true),
     ...(mode === 'auto' && parts !== undefined && parts.override === undefined
       ? [CONFIRM_AUTO_LINE]
       : []),
@@ -148,7 +161,8 @@ export function confirmDetails(facts: ConfirmFacts): readonly string[] {
  * What the chord card says, from the writer's own message: the card's message and its body. The question is ITS OWN line:
  * - a message in a shape not known is drawn whole as the card's message (a disclosure of the writer is never dropped);
  * - without a risk sentence (every mode but `auto`) the message is the question and the body follows;
- * - with `auto`'s risk sentence the message is the risk text and the body opens with a blank row and then the question, so the question is never
+ * - with `auto`'s risk sentence the message is the risk text and the body opens with the line that the risks are accepted (this card is reached
+ *   only with the acceptance on record: without it the one question above is asked), a blank row and then the question, so the question is never
  *   wrapped into the risk's paragraph (a chord card carries no note of a flow, `native-prompt-channel.ts`: the text on it is a decision about
  *   what it says, so the risk has to be the card's own words, and it comes first).
  */
@@ -159,8 +173,13 @@ export function confirmCard(
   const { mode, parts } = facts;
   const body = confirmDetails(facts);
   if (parts === undefined) return { message: writerMessage, details: body };
+  // The acceptance and the default in one question; the risk sentence is not repeated (the text was read, `Risks` carries no chord).
+  if (parts.accepting === true) return { message: acceptAndSaveStartupQuestion(), details: body };
   if (parts.risk === undefined) return { message: confirmQuestion(mode), details: body };
-  return { message: parts.risk, details: ['', confirmQuestion(mode), ...body] };
+  return {
+    message: parts.risk,
+    details: [...autoModeRisks(true), '', confirmQuestion(mode), ...body],
+  };
 }
 
 /** What the flow is given: the options of the writer's startup branch without its words, and where the confirmation is drawn. */
@@ -256,10 +275,19 @@ async function finish(
     return seen.said === undefined ? { kind: 'closed' } : { kind: 'notice', text: seen.said };
   if (result.kind === 'unchanged')
     return seen.asked ? { kind: 'notice', text: STARTUP_UNCHANGED } : { kind: 'closed' };
+  // The acceptance and the default went out together: say both, and where to withdraw (ADR-0174 §3).
+  const accepted = deps.acceptRisks === true && mode === 'auto' && result.kind === 'saved';
   await framed.done({
-    message: startupDefaultAnnouncement(mode, result),
+    message: accepted ? acceptedAndSavedSentence() : startupDefaultAnnouncement(mode, result),
     target: deps.target,
-    ...(saysMore(result) && seen.said !== undefined ? { lines: [seen.said] } : {}),
+    ...(accepted || (saysMore(result) && seen.said !== undefined)
+      ? {
+          lines: [
+            ...(accepted ? [WITHDRAW_IN_SETTINGS] : []),
+            ...(saysMore(result) && seen.said !== undefined ? [seen.said] : []),
+          ],
+        }
+      : {}),
     tone: result.kind === 'saved' ? 'ok' : 'failed',
   });
   return { kind: 'said' };
@@ -300,6 +328,7 @@ export async function runStartupDefaultFlow(
         assertAdmitting: deps.assertAdmitting,
         publish: deps.publish,
         ...(deps.prepare === undefined ? {} : { prepare: deps.prepare }),
+        ...(deps.acceptRisks === true ? { acceptRisks: true as const } : {}),
         flow: adaptedFlow(framed, signal, deps, mode, seen),
         notice: (text) => {
           seen.said = text;

@@ -65,6 +65,8 @@ export interface SettledAttemptDraft {
   readonly attemptNumber: number;
   readonly inputTokens: number;
   readonly outputTokens: number;
+  readonly cacheReadTokens?: number;
+  readonly cacheWriteTokens?: number;
   readonly costMicrocents: number;
   readonly priced: boolean;
 }

@@ -8,7 +8,7 @@ import {
   usageApplicability,
   type UsageApplicability,
 } from './native-usage.js';
-import { GenerateVideosOperation, GoogleGenAI } from '@google/genai';
+import { ApiError, GenerateVideosOperation, GoogleGenAI } from '@google/genai';
 
 import { canonicalMediaMimeType, MediaMimeTypeSchema, mediaModalityOf } from '@relavium/shared';
 import type {
@@ -56,7 +56,11 @@ import type {
   ToolDef,
   UsageEvidence,
 } from '../types.js';
-import { ProviderInvocationWork } from './invocation-work.js';
+import {
+  chatDispatchObserver,
+  ProviderInvocationWork,
+  trackNativeInvocation,
+} from './invocation-work.js';
 
 import {
   CONTEXT_SEAM_DEFAULTS,
@@ -1011,6 +1015,7 @@ async function* streamChunks(
   request: GeminiRequest,
   key: string,
   applicability: UsageApplicability,
+  chatDispatched?: () => void,
 ): AsyncIterable<StreamChunk> {
   const state: GeminiStreamState = {
     reasoningOpen: false,
@@ -1026,7 +1031,10 @@ async function* streamChunks(
   let sdkStream: AsyncIterable<GeminiResponse>;
   try {
     sdkStream = await transport.stream(request, key);
+    // The Gemini chat SDK owns fetch. Its completed handshake is positive dispatch evidence.
+    chatDispatched?.();
   } catch (err) {
+    if (transport === sdkTransport && err instanceof ApiError) chatDispatched?.();
     yield { type: 'error', error: geminiErrorToLlmError(err) };
     return;
   }
@@ -1313,10 +1321,14 @@ export interface GeminiAdapterDeps {
 /** Build a Gemini `LlmProvider`. Exposed as `geminiAdapter`; the factory enables DI for 1.F. */
 export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
   const transport = deps.transport ?? sdkTransport;
-  return {
+  return trackNativeInvocation({
     id: PROVIDER,
     supports: GEMINI_SUPPORTS,
-    async generate(req: LlmRequest, key: string): Promise<LlmResult> {
+    async generate(
+      req: LlmRequest,
+      key: string,
+      options?: LlmInvocationOptions,
+    ): Promise<LlmResult> {
       const owned = prepareOwnedRequest(req, PROVIDER, 'official');
       req = owned.request;
       assertSupported(PROVIDER, GEMINI_SUPPORTS, req); // fail fast on an unsupported feature
@@ -1326,6 +1338,7 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
         const lowered = lowerGeminiRequest(mutableOwnedRequest(req), owned.plan);
         const applicable = billingApplicability(req, lowered);
         const response = await transport.generate(lowered, key);
+        chatDispatchObserver(options)?.();
         usage = mapUsage(response.usageMetadata, applicable);
         if (hasInlineMedia(response.candidates)) {
           usage = requireMediaUsage(usage, { ...applicable, unreportedMedia: true });
@@ -1334,25 +1347,47 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
         const content = mapContent(response, ids);
         const hasToolCalls = content.some((part) => part.type === 'tool_call');
         const candidate = response.candidates?.[0];
+        const parts = candidate?.content?.parts;
         // A blocked prompt yields no candidate but a promptFeedback.blockReason — normalize it to
         // content_filter, not a clean stop that masks the block as an empty success.
         const blocked = candidate === undefined && isPromptBlocked(response.promptFeedback);
+        const unexpectedEnd =
+          req.exactOneShot === true &&
+          (response.candidates?.length !== 1 ||
+            candidate?.finishReason !== 'STOP' ||
+            parts?.filter((part) => part.thought !== true).length !== 1 ||
+            parts?.every(
+              (part) =>
+                typeof part.text === 'string' &&
+                (part.thought === undefined || typeof part.thought === 'boolean') &&
+                Object.keys(part).every(
+                  (name) => name === 'text' || name === 'thought' || name === 'thoughtSignature',
+                ),
+            ) !== true);
         return {
           content,
           stopReason: blocked
             ? 'content_filter'
-            : mapStopReason(candidate?.finishReason, hasToolCalls),
+            : unexpectedEnd
+              ? 'error'
+              : mapStopReason(candidate?.finishReason, hasToolCalls),
           usage,
           raw: response,
         };
       } catch (err) {
+        if (transport === sdkTransport && err instanceof ApiError)
+          chatDispatchObserver(options)?.();
         throw new LlmProviderError({
           ...geminiErrorToLlmError(err),
           ...(usage === undefined ? {} : { usage }),
         });
       }
     },
-    stream(req: LlmRequest, key: string): AsyncIterable<StreamChunk> {
+    stream(
+      req: LlmRequest,
+      key: string,
+      options?: LlmInvocationOptions,
+    ): AsyncIterable<StreamChunk> {
       let owned: ReturnType<typeof prepareOwnedRequest>;
       try {
         owned = prepareOwnedRequest(req, PROVIDER, 'official');
@@ -1379,7 +1414,13 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
       assertMediaCapabilities(PROVIDER, GEMINI_SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
       assertNoStreamingMediaOutput(PROVIDER, req); // media-out is generate()-only; streaming triad deferred (ADR-0046 §4)
       const lowered = lowerGeminiRequest(mutableOwnedRequest(req), owned.plan);
-      return streamChunks(transport, lowered, key, billingApplicability(req, lowered));
+      return streamChunks(
+        transport,
+        lowered,
+        key,
+        billingApplicability(req, lowered),
+        chatDispatchObserver(options),
+      );
     },
     /**
      * Live model discovery (ADR-0064 §1) over the injected transport's `listModels` (default wraps
@@ -1465,7 +1506,7 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
     // ADR-0062 context-compaction seam — the shared defaults (Gemini's countTokens endpoint could specialize
     // estimateTokens later; current requests drive live context estimates, usage drives realized billing).
     ...CONTEXT_SEAM_DEFAULTS,
-  };
+  });
 }
 
 /** The production Gemini adapter. */

@@ -1,7 +1,15 @@
+import {
+  NoteDraftMarkers,
+  hasLossyNoteInput,
+  isUnmarkedBulkInput,
+  oversizedNotePaste,
+  type SubmittedNoteSource,
+} from '../../notes/quote-sources.js';
 import type { ToolDisplay } from './tool-display.js';
 import { ToolReviewHost } from './tool-review-view.js';
 import { QuestionCardHost } from './question-card-view.js';
 import { CheckpointCardHost } from './checkpoint-card-view.js';
+import { InstructionConsentHost } from './instruction-consent-view.js';
 import { waitClockForm } from './wait-clock.js';
 import { NativePromptHost } from './native-prompt-host.js';
 import { ownSessionSubscriber } from '../../chat/session-presentation.js';
@@ -51,6 +59,7 @@ import {
   type ReseatTarget,
 } from '../../commands/chat.js';
 import { unavailableNotice } from '../../commands/repl-commands.js';
+import { isSlashCommandLine } from '../../commands/slash-line.js';
 import { EXIT_CODES } from '../../process/exit-codes.js';
 import { detectOutputMode, isCiEnv } from '../../process/output-mode.js';
 import { resolveRenderMode } from '../render-mode.js';
@@ -67,6 +76,41 @@ import {
   type EditorState,
 } from './chat-input.js';
 import { pressesOnly } from './chord-guard.js';
+import {
+  discardQueuedDrafts,
+  discardedQueueNotice,
+  QUEUE_FILE_REFUSED,
+  queueDraft,
+  releaseQueuedDrafts,
+  restoreQueuedDraft,
+  type QueuedTurnAdmission,
+} from './queue-host.js';
+import {
+  EMPTY_QUEUE,
+  hasUnclaimedQueuedDraft,
+  isQueueReleasing,
+  pauseQueue,
+  settleQueueHostWork,
+  startQueueWork,
+  type QueueControls,
+  type QueueState,
+} from './type-ahead-queue.js';
+import { queuePreview, queueStripRows } from './queue-strip.js';
+import {
+  plainQueueKey,
+  QUEUE_ACTIONS_MIN_COLUMNS,
+  QUEUE_BACK_HINT,
+  QUEUE_KEYS,
+  QUEUE_PREFIX_HINT,
+  QUEUE_REMOVE_HINT,
+  QUEUE_REMOVED_NOTICE,
+} from './queue-controls.js';
+import { QueueFrame } from './queue-frame.js';
+import {
+  attachmentsAfterEdit,
+  refreshAttachments,
+  restoreQueuedAttachments,
+} from './attachments.js';
 import {
   DISARMED,
   INTERRUPT_ARM_WINDOW_MS,
@@ -135,6 +179,7 @@ import {
   fileAttachmentWarning,
   mentionMarker,
   MAX_PENDING_ATTACHMENTS,
+  withSubmittedFileTouches,
   type PendingAttachment,
 } from './attachments.js';
 import { AttachmentBar } from './attachment-bar.js';
@@ -189,6 +234,7 @@ import { buildPaletteEntries } from './palette-entries.js';
 import {
   foldPaletteKey,
   openPalette,
+  pathPastedInPalette,
   shouldOpenPalette,
   type OpenPalette,
   type PaletteList,
@@ -217,10 +263,18 @@ import {
   type ReasoningPanel,
 } from './chat-projection.js';
 import { sheetTranscriptRows } from './tool-review-card.js';
-import { exitKey, legend, type LegendExit } from './legend.js';
+import {
+  exitKey,
+  fitLegend,
+  inertLegendText,
+  legend,
+  LEGEND_SEPARATOR,
+  type LegendExit,
+  type OptionalItem,
+} from './legend.js';
 import { TranscriptViewport } from './transcript-viewport.js';
 import { clipLine } from './sheet-frame.js';
-import { wrapText, wrapWords } from './viewport.js';
+import { displayWidth, wrapText, wrapWords } from './viewport.js';
 import { createMouseReportReader, type MouseEvent as TerminalMouseEvent } from './mouse.js';
 import {
   normalizeSelection,
@@ -308,7 +362,12 @@ interface ChatAppProps {
   /** Handle a submitted turn; resolves when it settles. `message` is the full framed text sent to the model +
    *  persisted; the optional `display` is the compact transcript form (prose + a `[📎 …]` note for carried
    *  command outputs). When `display` is absent the two are identical. */
-  readonly onSubmit: (message: string, display?: string) => Promise<void>;
+  readonly onSubmit: (
+    message: string,
+    display?: string,
+    source?: SubmittedNoteSource,
+    admit?: QueuedTurnAdmission,
+  ) => Promise<void>;
   /** `true` once the session should end — the app unmounts via {@link onExit}. */
   readonly shouldStop: () => boolean;
   /** Called once the session has ended (clean exit) so the driver can unmount + finalize. */
@@ -321,7 +380,7 @@ interface ChatAppProps {
    *  the passthrough at the createElement site (exactOptionalPropertyTypes) can forward an absent `ctx.onAbort`. */
   readonly onAbort?: (() => void) | undefined;
   /** Switch the chat mode (Shift+Tab cycle) — re-applies the turn policy on the same session (ADR-0057). */
-  readonly onModeChange: (mode: ChatMode) => void;
+  readonly onModeChange: (mode: ChatMode, via?: 'cycle') => void;
   /** Set the reasoning-effort tier (ADR-0066 §5): a per-turn session override, NO reseat. `| undefined` for the createElement passthrough. */
   readonly onSetEffort?: ((effort: ReasoningEffort) => void) | undefined;
   /**
@@ -374,6 +433,7 @@ interface ChatAppProps {
   readonly clipboard?: ClipboardWriter | undefined;
   /** Explicit masked review copy; independent of mouse selection preferences. */
   readonly reviewClipboard?: ClipboardWriter | undefined;
+  readonly writeApprovalControl?: ((sequence: string) => void | Promise<void>) | undefined;
   /**
    * The chat's popup host ([ADR-0148](../../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §2): this
    * root routes keys and pastes to it while a popup is open and draws it in the one overlay slot. Absent ⇒ the chat builds its own, on the
@@ -465,6 +525,9 @@ interface ChatViewProps {
   readonly copied?: boolean;
   /** Pending `@`/`!` attachments (2.5.D chip redesign) — rendered as a compact chip bar above the idle prompt. */
   readonly attachments?: readonly PendingAttachment[];
+  readonly queue?: QueueState;
+  readonly queueControls?: QueueControls | undefined;
+  readonly queueStore?: ChatStoreController | undefined;
   /** The in-flight `!`-shell command line (2.5.D) — when set, the busy indicator labels WHAT is running (a `!`-
    *  command emits no session tokens, so without this the spinner would be bare) + how to cancel (Esc). */
   readonly busyCommand?: string | undefined;
@@ -566,8 +629,9 @@ const leavesTwice = (host: ChatHost): LegendExit =>
   host === 'home-chat' ? BACK_TO_HOME_TWICE : END_THE_SESSION_TWICE;
 
 /**
- * The idle prompt's hint bar (2.5.C S6, ADR-0146 §4): the second `Ctrl+C` while the first is armed, the `/` palette at an empty prompt with the
- * key that leaves and where it leads (the Home, or the end of a stand-alone chat), else the draft's own keys. With a draft the first `Ctrl+C`
+ * The idle prompt's hint bar (2.5.C S6, ADR-0146 §4): the second `Ctrl+C` while the first is armed, the `/` palette and `Shift+Tab`, which
+ * changes the chat mode (`reduceChatKey` reads it as `cycle-mode`; the mode's own name is on the status line), at an empty prompt with the key
+ * that leaves and where it leads (the Home, or the end of a stand-alone chat), else the draft's own keys. With a draft the first `Ctrl+C`
  * only clears it, so a hint that said `back to Home (twice)` there would be false.
  */
 export function idleHint(
@@ -577,7 +641,13 @@ export function idleHint(
 ): string {
   if (interruptArmed) return legend([], leavesAgain(host));
   return emptyDraft
-    ? legend([{ keys: '/', verb: 'commands' }], leavesTwice(host))
+    ? legend(
+        [
+          { keys: '/', verb: 'commands' },
+          { keys: 'Shift+Tab', verb: 'mode' },
+        ],
+        leavesTwice(host),
+      )
     : legend(
         [
           { keys: 'Enter', verb: 'send' },
@@ -594,7 +664,9 @@ export function idleHint(
  * states as the idle hint's, in the same words.
  */
 export function runningHint(interruptArmed: boolean, host: ChatHost = 'standalone-chat'): string {
-  return legend([], interruptArmed ? leavesAgain(host) : leavesTwice(host));
+  return interruptArmed
+    ? legend([], leavesAgain(host))
+    : legend([{ keys: 'Enter', verb: 'queues the draft' }], STOP_THE_TURN);
 }
 
 /** What is in flight behind a chat, as the host knows it. */
@@ -848,6 +920,15 @@ interface PromptBlockProps {
   readonly editor: EditorState;
   readonly cursor: boolean;
   readonly attachments: readonly PendingAttachment[];
+  readonly queueCount: number;
+  readonly queuePaused: boolean;
+  readonly queuePreparing: boolean;
+  readonly queueActions: boolean;
+  readonly queueControls: QueueControls | undefined;
+  readonly queueContinuesOnStop: boolean;
+  readonly queueRemovalVisible: boolean;
+  readonly canTakeBack: boolean;
+  readonly queueRows: readonly string[];
   /** The idle prompt is drawn: nothing is running and no submode owns the bottom of the view. */
   readonly promptShown: boolean;
   readonly palette: ChatViewProps['palette'];
@@ -861,10 +942,70 @@ interface PromptBlockProps {
 
 /** The hint row's words: a notification in place of the hint, else the hint of the state (running or idle); the open palette's block draws its own legend there. */
 function hintFor(props: PromptBlockProps): string {
-  if (props.notification !== undefined) return props.notification;
-  return props.running
-    ? runningHint(props.interruptArmed, props.host)
-    : idleHint(props.interruptArmed, props.editor.text.length === 0, props.host);
+  if (props.queueControls?.kind === 'prefix') return QUEUE_PREFIX_HINT;
+  if (props.queueControls?.kind === 'remove')
+    return props.queueRemovalVisible ? QUEUE_REMOVE_HINT : QUEUE_BACK_HINT;
+  const hasQueue = props.queueCount > 0;
+  if (props.notification !== undefined && !(props.running && hasQueue)) return props.notification;
+  if (props.interruptArmed) {
+    if (!hasQueue) return runningHint(true, props.host);
+    const warning = {
+      text: `${props.queueCount} queued message${props.queueCount === 1 ? '' : 's'} will be discarded`,
+    };
+    const full = legend([warning], leavesAgain(props.host));
+    if (displayWidth(full) <= props.grid.text) return full;
+    const destination = props.host === 'home-chat' ? 'Home' : 'end';
+    return legend([], exitKey.leave(`${destination} · drop ${props.queueCount} queued`, 'Ctrl+C'));
+  }
+  if (props.running && !hasQueue) return runningHint(false, props.host);
+  const empty = props.editor.text === '' && props.attachments.length === 0;
+  if (!props.running && props.state.sessionTurnCap !== undefined) {
+    const cap = { text: `Turn limit ${props.state.sessionTurnCap} reached` };
+    if (empty && props.canTakeBack) {
+      const exit = exitKey.close('Ctrl+C', 'discards the queue');
+      const required = [cap, { keys: '↑', verb: 'take back' }];
+      const optional = props.queueActions
+        ? [{ item: { keys: QUEUE_KEYS, verb: 'Queue' }, priority: 1 }]
+        : [];
+      return legend(fitLegend(required, optional, exit, props.grid.text, displayWidth), exit);
+    }
+    const exit = empty
+      ? exitKey.close('/', 'commands')
+      : exitKey.close('Ctrl+C', 'clear the draft');
+    return legend([cap], exit);
+  }
+  if (props.running || (hasQueue && (empty || props.queueActions))) {
+    const exit = props.running
+      ? props.queuePreparing
+        ? exitKey.close('Esc', 'pauses the queue')
+        : props.queueContinuesOnStop
+          ? exitKey.close('Esc', 'stop & continue')
+          : STOP_THE_TURN
+      : !empty
+        ? exitKey.close('Ctrl+C', 'clear the draft')
+        : props.queuePaused
+          ? exitKey.close('Ctrl+C', 'discards the queue')
+          : leavesTwice(props.host);
+    if (props.notification !== undefined) {
+      const exitHint = legend([], exit);
+      const space = props.grid.text - displayWidth(exitHint) - displayWidth(LEGEND_SEPARATOR);
+      return space > 0
+        ? legend([{ text: clipLine(inertLegendText(props.notification), space) }], exit)
+        : exitHint;
+    }
+    const required = [
+      { keys: 'Enter', verb: props.running ? 'queue' : empty ? 'send waiting' : 'send draft' },
+    ];
+    if (displayWidth(legend(required, exit)) > props.grid.text) return legend([], exit);
+    const optional: OptionalItem[] =
+      empty && props.canTakeBack ? [{ item: { keys: '↑', verb: 'take back' }, priority: 1 }] : [];
+    if (props.queueActions)
+      optional.unshift({ item: { keys: QUEUE_KEYS, verb: 'Queue' }, priority: 2 });
+    if (props.queueContinuesOnStop)
+      optional.push({ item: { keys: 'Ctrl+C', verb: 'pause' }, priority: 3 });
+    return legend(fitLegend(required, optional, exit, props.grid.text, displayWidth), exit);
+  }
+  return idleHint(props.interruptArmed, empty, props.host);
 }
 
 /**
@@ -901,11 +1042,17 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
     );
   }
   // The status line is fitted to what the terminal leaves right of the margin (the Home's budget: `W` would drop `used` and the turns at 80 columns).
-  const status = chatStatusLine(
-    props.state,
-    { mode: props.mode, reasoningEffort: props.reasoningEffort, provider: props.provider },
-    grid.columns,
-    grid.margin,
+  const status = useMemo(
+    () =>
+      withGlyphForm(!color, () =>
+        chatStatusLine(
+          props.state,
+          { mode: props.mode, reasoningEffort: props.reasoningEffort, provider: props.provider },
+          grid.columns,
+          grid.margin,
+        ),
+      ),
+    [color, grid, props.state, props.mode, props.reasoningEffort, props.provider],
   );
   const showsHint = props.promptShown || props.running;
   return (
@@ -925,6 +1072,12 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
         {props.promptShown && props.attachments.length > 0 && (
           <AttachmentBar attachments={props.attachments} color={color} columns={grid.content} />
         )}
+        {props.promptShown &&
+          props.queueRows.map((row, index) => (
+            <Text key={index} {...dimProps(color)} wrap="truncate-end">
+              {row}
+            </Text>
+          ))}
         {/* The multi-line input prompt (idle) with the cursor at its position, in a box of EXACTLY the content column: the editor's own hard wrap
           (`columns`, its windowed draft) and Ink's wrap of an unbounded draft are then the same width. Every segment is sanitized inside
           PromptEditor so a pasted/typed control sequence cannot corrupt the display or inject ANSI/OSC. Shared
@@ -973,7 +1126,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     tick,
     color,
     editor,
-    running,
+    running: workRunning,
     mode,
     reasoningEffort,
     reasoningVisible,
@@ -985,27 +1138,86 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   // `grid` is the width as the host reports it (a suspended terminal, whose width is not a number, has no grid and so no transcript rows); `chromeGrid`
   // is the same grid with the 80-column fallback a width that is not usable gets ({@link chromeGridFor}), so the chrome is never asked for a width it cannot draw.
   const hostColumns = props.viewport?.cols ?? props.columns ?? 80;
-  const grid = chatGrid(hostColumns);
-  const chromeGrid = chromeGridFor(hostColumns);
+  const grid = useMemo(() => chatGrid(hostColumns), [hostColumns]);
+  const chromeGrid = useMemo(() => chromeGridFor(hostColumns), [hostColumns]);
   // The form of the margin a row of the live region is drawn with: the glyph (ASCII without colour) full-screen, the role word inline.
   const marginForm = marginFormFor(props.viewport !== undefined, color);
   // The turn streamed reasoning ⇒ render the collapsible "thinking" panel (2.5.H). Its body is the model's words in the content column, so its row
   // tail is estimated at the content column's width.
   const hasReasoning = state.liveReasoning.length > 0;
-  const reasoningPanel = hasReasoning
-    ? formatReasoningPanel({
-        liveReasoning: state.liveReasoning,
-        liveReasoningTruncated: state.liveReasoningTruncated,
-        visible: reasoningVisible,
-        columns: chromeGrid.content,
-      })
-    : undefined;
+  const reasoningPanel = useMemo(
+    () =>
+      hasReasoning
+        ? formatReasoningPanel({
+            liveReasoning: state.liveReasoning,
+            liveReasoningTruncated: state.liveReasoningTruncated,
+            visible: reasoningVisible,
+            columns: chromeGrid.content,
+          })
+        : undefined,
+    [hasReasoning, state.liveReasoning, state.liveReasoningTruncated, reasoningVisible, chromeGrid],
+  );
   // The pre-token busy line reads "Thinking…" ONLY while the model is plausibly reasoning (reasoning streamed AND no
   // tool call is currently executing) — the derivation is the pure, unit-tested {@link reasoningLabelActive}.
   const reasoningActive = reasoningLabelActive(hasReasoning, state.liveToolCalls);
   // When the palette is open it renders its own query line + hint below, so suppress the idle prompt + footer to
   // avoid two competing prompts (the palette owns the input focus until it closes).
-  const showIdlePrompt = !running && paletteOpen !== true;
+  const showPrompt = paletteOpen !== true;
+  const queue = props.queue ?? EMPTY_QUEUE;
+  const queueCount = queue.items.length + (queue.opening?.messages.length ?? 0);
+  const queuePreparing =
+    queue.opening !== undefined || (isQueueReleasing(queue) && state.status !== 'running');
+  const running = workRunning || queuePreparing;
+  const queueShown =
+    showPrompt &&
+    props.cardDocked !== true &&
+    props.composerCursor !== false &&
+    props.hidden !== true &&
+    props.displaySuspended !== true;
+  const queueActions =
+    queueShown &&
+    props.queueStore !== undefined &&
+    queue.release === undefined &&
+    queue.opening === undefined &&
+    chromeGrid.text >= QUEUE_ACTIONS_MIN_COLUMNS &&
+    (props.terminalRows ?? 24) >= 24;
+  const queueHead = queueActions ? queue.items[0] : undefined;
+  const queueControls =
+    queueHead !== undefined && props.queueControls?.head === queueHead
+      ? props.queueControls
+      : undefined;
+  const queueRemovalVisible =
+    queueControls?.kind === 'remove' &&
+    queuePreview(queueControls.head, chromeGrid.content).canRemove;
+  const hideLiveStopHint = queueShown && queueCount > 0;
+  const queueCanRunUnasked = mode === 'auto' && state.sessionTurnCap === undefined;
+  const queueRows = useMemo(
+    () =>
+      queueShown
+        ? queueStripRows(
+            queue,
+            chromeGrid.content,
+            queueCanRunUnasked,
+            queueControls?.kind === 'remove',
+          )
+        : [],
+    [queueShown, queue, chromeGrid.content, queueCanRunUnasked, queueControls],
+  );
+  const baseEditorRows = chatEditorRows(props.viewport?.rows, props.terminalRows);
+  const promptExtra = queueRows.length + (attachments.length === 0 ? 0 : 1);
+  const editorRows =
+    baseEditorRows === undefined ? undefined : Math.max(1, baseEditorRows - promptExtra);
+  const frameRows = liveRegionRows(props.viewport?.rows);
+  const draftRows =
+    editor.text.length < chromeGrid.content - 2 &&
+    !editor.text.includes('\n') &&
+    displayWidth(editor.text) < chromeGrid.content - 2
+      ? 1
+      : (editorRows ?? 1);
+  const frameBudget =
+    frameRows === undefined
+      ? undefined
+      : Math.max(2, frameRows - (showPrompt ? promptExtra + draftRows : 0));
   // The whole-second live-turn elapsed (2.5.H) — `undefined` before a turn starts (no `turnStartedAtMs`), so the
   // pre-first-token status shows only when a turn is actually in flight.
   // An open approval card is the person's time, not the turn's: the timer excludes it (the sheet's own rule shows the wait, ADR-0147 §2).
@@ -1016,17 +1228,22 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   const elapsedMs =
     state.turnStartedAtMs === undefined
       ? undefined
-      : Math.max(
-          0,
-          props.nowMs - state.turnStartedAtMs - state.approvalWaitMs - (awaitingApprovalMs ?? 0),
-        );
+      : Math.floor(
+          Math.max(
+            0,
+            props.nowMs - state.turnStartedAtMs - state.approvalWaitMs - (awaitingApprovalMs ?? 0),
+          ) / 1000,
+        ) * 1000;
   // The in-flight busy line — the labeled compaction moment (ADR-0062 §7), the `!`-shell command line, the
   // pre-token live-turn status ("Working… {elapsed} · Esc stops the turn"), or the streaming token line (with the
   // elision marker). The branch matrix lives in the pure, unit-tested {@link formatBusyLine}; here we only map
   // its `dim` flag to `<Text>`. Only rendered while `running`.
   // The element AND the rows it takes: the live region is bounded as a whole (`liveRegionRows`), and what the busy line takes is what the tool calls
   // and the reasoning panel above it have left.
-  const renderBusyLine = (): { readonly node: ReactElement; readonly rows: number } => {
+  const waitingForApproval = awaitingApprovalMs !== undefined;
+  const viewportRows = props.viewport?.rows;
+  const busy = useMemo((): { readonly node: ReactElement; readonly rows: number } | undefined => {
+    if (!running) return undefined;
     if (props.displaySuspended)
       return {
         rows: 1,
@@ -1045,11 +1262,15 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
       props.markdown !== undefined &&
       !state.compacting &&
       props.busyCommand === undefined &&
-      awaitingApprovalMs === undefined &&
+      !waitingForApproval &&
       state.liveTokens.length > 0
     ) {
-      const maxRows = props.viewport === undefined ? 24 : liveAnswerRowBudget(props.viewport.rows);
-      const answerRows = Math.max(0, maxRows - 1);
+      const maxRows =
+        viewportRows === undefined
+          ? 24
+          : Math.min(liveAnswerRowBudget(viewportRows), frameBudget ?? 24);
+      const showFooter = !hideLiveStopHint || props.markdown.elided;
+      const answerRows = Math.max(0, maxRows - (showFooter ? 1 : 0));
       // The live tail is the model's words, laid out in the content column at its width: the finished reply is laid out at the same width
       // (`transcriptRows`), so the stream never reflows when the turn completes. The stream went through the screen's filter before this layout
       // (`ScreenStream` in the store: review round 3, R3S-1), and its rows have the marker glyphs blanked, as the finished reply's do
@@ -1064,7 +1285,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
       // word, drawn only as the inline renderer's word (the full-screen margin of a reply is blank), so a streamed `you   …` row is read as the
       // agent's WHILE it streams, as the finished reply's row will be (review round 2, S2-3).
       return {
-        rows: lines.length + 1,
+        rows: lines.length + (showFooter ? 1 : 0),
         node: (
           <Box flexDirection="column">
             {lines.map((line, index) => (
@@ -1085,18 +1306,21 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
                 </Text>
               </MarginRow>
             ))}
-            <ContentColumn grid={chromeGrid} budget="content">
-              <Text {...dimProps(color)} wrap="truncate-end">
-                {spinnerFrame(tick)} {props.markdown.elided ? '… ' : ''}
-                {legend([], STOP_THE_TURN)}
-              </Text>
-            </ContentColumn>
+            {showFooter && (
+              <ContentColumn grid={chromeGrid} budget="content">
+                <Text {...dimProps(color)} wrap="truncate-end">
+                  {spinnerFrame(tick)} {props.markdown.elided ? '… ' : ''}
+                  {hideLiveStopHint ? '' : legend([], STOP_THE_TURN)}
+                </Text>
+              </ContentColumn>
+            )}
           </Box>
         ),
       };
     }
     const line = formatBusyLine({
       spinner: spinnerFrame(tick),
+      hideStopHint: hideLiveStopHint,
       compacting: state.compacting,
       busyCommand: props.busyCommand,
       liveTokens: props.markdown?.sourceTail() ?? state.liveTokens,
@@ -1106,14 +1330,17 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
       // `props.viewport` is present exactly on the ALT screen, and it carries the terminal's size. Only that surface
       // has a FIXED-HEIGHT frame to overflow; the inline renderer's live region grows and the terminal scrolls it, so
       // it passes no bound and its output stays byte-identical.
-      ...(props.viewport === undefined
+      ...(viewportRows === undefined
         ? {}
-        : { columns: chromeGrid.content, maxRows: liveAnswerRowBudget(props.viewport.rows) }),
+        : {
+            columns: chromeGrid.content,
+            maxRows: Math.min(liveAnswerRowBudget(viewportRows), frameBudget ?? 24),
+          }),
     });
     // A STATUS line (compaction / shell / pre-token) already carries its inline "· Esc …" hint; a streaming
     // CONTENT line has no room for it, so surface the abort affordance on a compact dim line beneath it — `Esc`
     // aborts the whole turn (EA7), so the hint must persist for the ENTIRE turn, not just the pre-token wait.
-    const abortHint = streamingAbortHint(line);
+    const abortHint = hideLiveStopHint ? undefined : streamingAbortHint(line);
     // the streamed words, laid out by the repo's measure in rows of the content column (a status line is one row, cut to it)
     const answerRows = line.dim ? undefined : wrapText(line.text, Math.max(1, chromeGrid.content));
     return {
@@ -1141,7 +1368,25 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
         </ContentColumn>
       ),
     };
-  };
+  }, [
+    running,
+    props.displaySuspended,
+    props.markdown,
+    props.busyCommand,
+    chromeGrid,
+    color,
+    state.compacting,
+    state.liveTokens,
+    state.liveTokensTruncated,
+    viewportRows,
+    frameBudget,
+    waitingForApproval,
+    marginForm,
+    tick,
+    elapsedMs,
+    reasoningActive,
+    hideLiveStopHint,
+  ]);
   // The full-screen alt-screen renderer (ADR-0068 §c, 2.6.F Step 4b) renders the transcript through the scroll
   // VIEWPORT (the alt buffer has no scrollback for `<Static>` to use); the inline renderer (default) keeps `<Static>`
   // + native scrollback. In alt mode this Box FLEX-GROWS to fill the leftover height its OWNER (ChatApp / the Home's
@@ -1185,27 +1430,39 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   // row of the turn is the content column's, and the margin beside it is blank, so nothing the model wrote can stand where a mark does.
   // Full-screen the live region is ONE budget (`liveRegionRows`): the busy line or the answer and the interrupt note keep their rows, and the tool calls
   // and the reasoning panel above them are cut to what is left (`maxTopRows`), so the rule, the status line and the hint stay on the frame.
-  const busy = running ? renderBusyLine() : undefined;
-  const frameBudget = liveRegionRows(viewport?.rows);
   const maxTopRows =
     frameBudget === undefined || busy === undefined
       ? undefined
       : Math.max(0, frameBudget - busy.rows - (props.interruptArmed === true ? 1 : 0));
-  const liveTurn =
-    busy === undefined ? undefined : (
-      <LiveTurn
-        state={state}
-        color={color}
-        grid={chromeGrid}
-        marginForm={marginForm}
-        toolDisplays={props.toolDisplays}
-        reasoning={reasoningPanel}
-        busyLine={busy.node}
-        maxTopRows={maxTopRows}
-        interruptArmed={props.interruptArmed === true}
-        host={host}
-      />
-    );
+  const liveTurn = useMemo(
+    () =>
+      busy === undefined ? undefined : (
+        <LiveTurn
+          state={state}
+          color={color}
+          grid={chromeGrid}
+          marginForm={marginForm}
+          toolDisplays={props.toolDisplays}
+          reasoning={reasoningPanel}
+          busyLine={busy.node}
+          maxTopRows={maxTopRows}
+          interruptArmed={props.interruptArmed === true}
+          host={host}
+        />
+      ),
+    [
+      busy,
+      state,
+      color,
+      chromeGrid,
+      marginForm,
+      props.toolDisplays,
+      reasoningPanel,
+      maxTopRows,
+      props.interruptArmed,
+      host,
+    ],
+  );
   return (
     <Box
       display={props.hidden === true ? 'none' : 'flex'}
@@ -1281,16 +1538,43 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           running={running}
           interruptArmed={props.interruptArmed === true}
           editor={editor}
-          cursor={props.composerCursor !== false}
+          cursor={props.composerCursor !== false && queueControls === undefined}
           attachments={attachments}
-          promptShown={showIdlePrompt}
+          queueCount={queueCount}
+          queuePaused={queue.paused}
+          queuePreparing={queuePreparing}
+          queueActions={queueHead !== undefined}
+          queueControls={queueControls}
+          queueRemovalVisible={queueRemovalVisible}
+          queueContinuesOnStop={
+            state.status === 'running' &&
+            queue.opening === undefined &&
+            !state.compacting &&
+            props.busyCommand === undefined &&
+            queue.items.length > 0
+          }
+          canTakeBack={hasUnclaimedQueuedDraft(queue)}
+          queueRows={queueRows}
+          promptShown={showPrompt}
           palette={props.palette}
           notification={props.notification}
           copied={props.copied === true}
-          editorRows={chatEditorRows(viewport?.rows, props.terminalRows)}
+          editorRows={editorRows}
           live={liveTurn}
         />
       )}
+      {queueHead !== undefined &&
+        props.queueStore !== undefined &&
+        (queueControls !== undefined || props.interruptArmed !== true) && (
+          <QueueFrame
+            store={props.queueStore}
+            head={queueHead}
+            controls={queueControls}
+            columns={chromeGrid.text}
+            rows={props.terminalRows}
+            removalVisible={queueRemovalVisible}
+          />
+        )}
     </Box>
   );
 }
@@ -1378,7 +1662,11 @@ function reasoningRows(
   grid: ChatGrid,
   form: MarginForm,
   color: boolean,
-): { readonly header: ReactElement; readonly body: readonly ReactElement[] } {
+): {
+  readonly header: ReactElement;
+  readonly rows: number;
+  readonly tail: (limit: number) => readonly ReactElement[];
+} {
   const header = (
     <ContentColumn key="reasoning:header" grid={grid} budget="content">
       <Text {...dimProps(color)} wrap="truncate-end">
@@ -1388,22 +1676,24 @@ function reasoningRows(
   );
   // the body is laid out in rows by the repo's measure in both renderers (ink's wrap would count a conjunct narrower than a terminal draws
   // it: review round 4, R4-S-1); full-screen a row's `agent` draws nothing
-  if (reasoning.body === undefined) return { header, body: [] };
-  return {
-    header,
-    body: wrapText(reasoning.body, Math.max(1, grid.content), true).map((row, index) => (
+  const rows =
+    reasoning.body === undefined ? [] : wrapText(reasoning.body, Math.max(1, grid.content), true);
+  const tail = (limit: number): readonly ReactElement[] => {
+    const start = Math.max(0, rows.length - limit);
+    return rows.slice(start).map((row, index) => (
       <MarginRow
-        key={`reasoning:${String(index)}`}
+        key={`reasoning:${String(start + index)}`}
         role={startsWithMarginWord(row) ? 'agent' : undefined}
         grid={grid}
         form={form}
       >
         <Text {...dimProps(color)} wrap="truncate-end">
-          {row === '' ? ' ' : row}
+          {index === 0 && start > 0 ? clipLine(`…${row}`, grid.content) : row === '' ? ' ' : row}
         </Text>
       </MarginRow>
-    )),
+    ));
   };
+  return { header, rows: rows.length, tail };
 }
 
 /**
@@ -1413,18 +1703,17 @@ function reasoningRows(
  */
 function fitLiveTop(
   toolRows: readonly ReactElement[],
-  panel: { readonly header: ReactElement; readonly body: readonly ReactElement[] } | undefined,
+  panel: ReturnType<typeof reasoningRows> | undefined,
   maxRows: number | undefined,
 ): readonly ReactElement[] {
   if (maxRows === undefined)
-    return panel === undefined ? toolRows : [...toolRows, panel.header, ...panel.body];
+    return panel === undefined ? toolRows : [...toolRows, panel.header, ...panel.tail(panel.rows)];
   let room = Math.max(0, maxRows);
   const tools = toolRows.slice(Math.max(0, toolRows.length - room));
   room -= tools.length;
   if (panel === undefined || room < 1) return tools;
   room -= 1; // the panel's header
-  const body = room > 0 ? panel.body.slice(Math.max(0, panel.body.length - room)) : [];
-  return [...tools, panel.header, ...body];
+  return [...tools, panel.header, ...panel.tail(room)];
 }
 
 /** The colour of a row of the in-flight turn above a docked sheet: the prompt block's own for the same row (warnings and tool lines amber). */
@@ -1579,9 +1868,10 @@ export function composerEditor(editor: EditorState, drawing: SlotDrawing | undef
  * popup is drawn over the view with its own legend row, so neither is among them.
  */
 export function dockedCardOpen(
-  flags: Pick<OverlayFlags, 'approval' | 'question' | 'checkpoint'>,
+  flags: Pick<OverlayFlags, 'approval' | 'question' | 'checkpoint'> &
+    Partial<Pick<OverlayFlags, 'instructionConsent'>>,
 ): boolean {
-  return flags.approval || flags.question || flags.checkpoint;
+  return flags.approval || flags.question || flags.checkpoint || flags.instructionConsent === true;
 }
 
 /**
@@ -1613,7 +1903,7 @@ export function chatSheetSources(
     present: () => {
       const cards = cardFlagsFrom(store.getSnapshot());
       return {
-        card: cards.approval || cards.question || cards.checkpoint,
+        card: dockedCardOpen(cards),
         native: native?.getSnapshot().active === true,
       };
     },
@@ -1640,7 +1930,7 @@ export function chatPopupRefusal(facts: {
 }): PopupRefusal | undefined {
   const { overlays } = facts;
   return popupRefusal({
-    cards: overlays.approval || overlays.review || overlays.question || overlays.checkpoint,
+    cards: overlays.review || dockedCardOpen(overlays),
     sheet: overlays.nativePrompt,
     turn: facts.turn,
     armed: facts.interruptArmed,
@@ -1713,6 +2003,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   const [acknowledgement] = useState(() => createTranscriptAcknowledgement(() => storeRef.current));
   const {
     state,
+    queue,
+    queueControls,
     tick,
     color,
     mode,
@@ -1732,11 +2024,22 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // shadows) and mirrors the result into React state for render, so a same-chunk edit→edit→Return reads the fully
   // folded buffer, never a stale capture.
   const editorRef = useRef<EditorState>(emptyEditor());
+  const noteEvidenceIneligible = useRef(false);
+  const reviewerBulkInput = useRef(false);
+  const [noteMarkers] = useState(() => new NoteDraftMarkers());
   const applyEditor = (next: (current: EditorState) => EditorState): void => {
-    const value = next(editorRef.current);
+    const previous = editorRef.current;
+    const value = next(previous);
     editorRef.current = value;
+    if (!noteMarkers.edit(previous, value)) noteEvidenceIneligible.current = true;
+    if (value.text === '') {
+      noteEvidenceIneligible.current = false;
+      reviewerBulkInput.current = false;
+    }
     setEditor(value);
-    keepNamedAttachments(value.text);
+    const pending = attachmentsRef.current;
+    const kept = attachmentsAfterEdit(previous, value, pending);
+    if (kept !== pending) applyAttachments(kept);
   };
   const cancelFired = useRef(false);
   // The one interrupt keymap (ADR-0115 §1). `interruptRef` is its whole state (when it was armed, on the monotonic clock);
@@ -1986,14 +2289,17 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // bar shows what the next send carries, and a marker typed or pasted later is plain text.
   const applyAttachments = (next: readonly PendingAttachment[]): void => {
     const kept = attachmentsOfDraft(editorRef.current.text, next);
+    if (
+      editorRef.current.text !== '' &&
+      attachmentsRef.current.some(
+        (item) =>
+          item.kind === 'file' &&
+          !kept.some((candidate) => candidate.kind === 'file' && candidate.path === item.path),
+      )
+    )
+      noteEvidenceIneligible.current = true;
     attachmentsRef.current = kept;
     setAttachments(kept);
-  };
-  const keepNamedAttachments = (draft: string): void => {
-    const pending = attachmentsRef.current;
-    if (pending.length === 0) return;
-    const kept = attachmentsOfDraft(draft, pending);
-    if (kept !== pending) applyAttachments(kept);
   };
   // A held `Enter` that chose a file in the `@` picker sends nothing (`PickEnterLock`, shared with the Home's controller).
   const [pickEnter] = useState(createPickEnterLock);
@@ -2043,13 +2349,24 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (reader === undefined) return;
     const gen = submitGenRef.current; // capture: a submit since accept ⇒ the buffer moved on (drop the marker/attachment)
     void reader.read(path).then(
-      ({ content, sizeBytes }) => {
+      ({ content, sizeBytes, canonicalTouch }) => {
         if (!acceptsInput() || submitGenRef.current !== gen) return; // a sealed mount cannot publish late input
+        const offset = editorRef.current.cursor;
+        const marker = mentionMarker(path);
         applyEditor((current) => {
           historyRef.current = resetHistoryNav(historyRef.current); // a real edit ends history navigation
-          return insertAtCursor(current, `${mentionMarker(path)} `);
+          return insertAtCursor(current, `${marker} `);
         });
-        addAttachment({ kind: 'file', path, content, sizeBytes });
+        if (!noteMarkers.add(editorRef.current.text, offset, marker))
+          noteEvidenceIneligible.current = true;
+        addAttachment({
+          kind: 'file',
+          path,
+          content,
+          sizeBytes,
+          markerStarts: [offset],
+          ...(canonicalTouch === undefined ? {} : { canonicalTouch }),
+        });
         const warn = fileAttachmentWarning(path, content, sizeBytes);
         if (warn !== undefined) props.store.note(warn);
       },
@@ -2067,9 +2384,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     parsed: ShellCommand,
     outcome: UserCommandOutcome,
     mode: ChatMode,
-    gen: number,
   ): void => {
-    if (!acceptsInput() || submitGenRef.current !== gen) return;
+    if (!acceptsInput() || props.shouldStop()) return;
     if (outcome.kind === 'ran') {
       addAttachment({
         kind: 'command',
@@ -2097,18 +2413,22 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (!acceptsInput()) return;
     const runner = props.runShellCommand;
     if (runner === undefined) return;
-    const gen = submitGenRef.current;
     const mode = props.store.getSnapshot().mode; // captured for a mode-aware deny hint
     // Gate input + show a LABELED busy indicator (the command line) until it settles (else a submit crashes).
+    props.store.updateQueue(startQueueWork);
     applyShellBusy(true, commandLine(parsed));
     void runner(parsed.command, parsed.args).then(
       (outcome) => {
+        props.store.updateQueue(
+          outcome.kind === 'ran' && outcome.exitCode === 0 ? settleQueueHostWork : pauseQueue,
+        );
         applyShellBusy(false);
-        handleShellOutcome(parsed, outcome, mode, gen);
+        handleShellOutcome(parsed, outcome, mode);
       },
       () => {
+        props.store.updateQueue(pauseQueue);
         applyShellBusy(false);
-        if (acceptsInput() && submitGenRef.current === gen)
+        if (acceptsInput() && !props.shouldStop())
           props.store.note('! shell command failed unexpectedly');
       },
     );
@@ -2168,12 +2488,16 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (route.kind === 'doctor') {
       if (props.doctor !== undefined)
         opening = openDoctor({ host, port: props.doctor, deep: route.deep, origin: 'chat' });
-    } else if (route.kind === 'settings') {
+    } else if (route.kind === 'settings' || route.kind === 'operator-settings') {
       if (settingsPort !== undefined)
         opening = openSettings({
           host,
           port: settingsPort,
-          command: route.command,
+          command: route.kind === 'settings' ? route.command : 'operator',
+          ...(route.kind === 'operator-settings' ? { section: route.section } : {}),
+          ...(route.kind === 'settings' && route.risksFirst === true
+            ? { risksFirst: true as const }
+            : {}),
           origin: 'chat',
         });
     } else if (props.reports !== undefined) {
@@ -2184,6 +2508,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         origin: 'chat',
         // The facts the open gate read, read again by the release at the moment of its answer: the one predicate over the same facts.
         turnInFlight: () => turnInFlight(liveTurnFacts()),
+        submitApprovedSkill: (line) => submit(line),
       });
     }
     void opening?.catch((cause: unknown) => {
@@ -2191,7 +2516,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     });
   };
 
-  const submit = (message: string, display?: string): void => {
+  const submit = (
+    message: string,
+    display?: string,
+    source?: SubmittedNoteSource,
+    admit?: QueuedTurnAdmission,
+  ): Promise<void> | undefined => {
     if (!acceptsInput()) return;
     if (!activationReady.current && message !== '/cancel' && message !== '/exit') return;
     // `/doctor` (and `--deep`, ADR-0148 §8), `/agent`, `/cost` (and `--release`), `/workflows` and `/help` (§10) and the bare settings (`/effort`
@@ -2213,25 +2543,87 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     // Mark the submit in flight so input is gated + the spinner runs for the WHOLE operation (streaming AND any
     // after-turn auto-compaction, ADR-0062) — cleared in EVERY settle branch (success / reject / defensive catch).
     applySubmitBusy(true);
+    if (admit === undefined) props.store.updateQueue(startQueueWork);
     // Two-arm: a settled turn checks for exit; an UNEXPECTED rejection (the turn core's loud re-throw) goes to
     // onError so the driver always unblocks + tears down (else `exited` never settles and the REPL hangs). The
     // trailing .catch is defensive: a throw inside either callback still routes to onError, never silently lost.
-    void props
-      .onSubmit(message, display)
+    const submitted =
+      admit !== undefined
+        ? props.onSubmit(message, display, source, admit)
+        : source === undefined || message.trim() === '' || isSlashCommandLine(message)
+          ? props.onSubmit(message, display)
+          : props.onSubmit(message, display, source);
+    return submitted
       .then(
         () => {
+          props.store.updateQueue(settleQueueHostWork);
           applySubmitBusy(false);
           if (props.shouldStop()) props.onExit();
         },
         (err: unknown) => {
+          props.store.updateQueue(pauseQueue);
           applySubmitBusy(false);
           props.onError(err);
         },
       )
       .catch((err: unknown) => {
+        props.store.updateQueue(pauseQueue);
         applySubmitBusy(false);
         props.onError(err);
       });
+  };
+
+  const queueCanCommit = (): boolean =>
+    acceptsInput() &&
+    activationReady.current &&
+    !cancelFired.current &&
+    !props.shouldStop() &&
+    !overlayOwnsKeyboard(liveOverlays()) &&
+    props.store.getSnapshot().state.status === 'idle' &&
+    props.store.getSnapshot().queueControls?.kind !== 'remove' &&
+    !shellBusyRef.current;
+  const pumpQueue = (manual: boolean): boolean =>
+    releaseQueuedDrafts({
+      store: props.store,
+      reader: props.mentionReader,
+      manual,
+      canRelease: () => queueCanCommit() && !submitBusyRef.current,
+      canCommit: queueCanCommit,
+      recordHistory: (text) => {
+        historyRef.current = recordHistory(historyRef.current, text);
+      },
+      submit,
+      onError: props.onError,
+    });
+  useEffect(() => {
+    if (props.store.getSnapshot().queue.eligible) pumpQueue(false);
+  });
+
+  const refreshDraftForSubmit = (line: string, source: SubmittedNoteSource | undefined): void => {
+    const draft = editorRef.current;
+    const pending = attachmentsRef.current;
+    const gen = submitGenRef.current;
+    const current = (): boolean =>
+      queueCanCommit() &&
+      submitGenRef.current === gen &&
+      editorRef.current === draft &&
+      attachmentsRef.current === pending;
+    applySubmitBusy(true);
+    void refreshAttachments(pending, props.mentionReader, current)
+      .then((prepared) => {
+        applySubmitBusy(false);
+        if (!current()) return;
+        if (prepared === undefined) {
+          props.store.note(QUEUE_FILE_REFUSED);
+          return;
+        }
+        const { message, display, consumed } = buildOutbound(line, prepared);
+        historyRef.current = recordHistory(historyRef.current, line);
+        applyAttachments([]);
+        applyEditor(() => emptyEditor());
+        void submit(message, display, withSubmittedFileTouches(source, consumed));
+      })
+      .catch(props.onError);
   };
 
   // Bracketed paste on ink 7's native `usePaste` channel (separate from `useInput`, ADR-0068) — the whole paste is
@@ -2246,28 +2638,41 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       popups?.paste(text);
       return;
     }
+    if (props.inputEnabled?.() === false || props.modePrompt?.ui.getSnapshot().active !== true)
+      props.store.noteForeignInput();
     if (!acceptsInput()) return;
     if (!activationReady.current) return;
     // Line breaks normalised and control characters dropped, as a typed chunk is (`draftText`, MVP-11 unit 7 round 2: F6).
     const pasted = draftText(text);
+    const ineligible = oversizedNotePaste(text) || hasLossyNoteInput(text, pasted);
     if (text.length === 0) return;
     disarmInterrupt();
     pickEnter.typed(); // a paste is typing: the next `Enter` is the person's
-    props.store.noteForeignInput(); // ... and a `Ctrl+Y` or `Ctrl+G` right after it is not an answer (the guards' foreign-key evidence)
     if (pasted.length === 0) return; // nothing but controls: a key that edits nothing
     const snap = props.store.getSnapshot();
     // An open `ask_user` card owns a paste (ADR-0132): it goes into the card's own-answer field or is dropped — never the composer.
     if (snap.question !== undefined) {
-      props.store.pasteIntoQuestion(pasted);
+      props.store.pasteIntoQuestion(pasted, ineligible);
       return;
     }
+    if (snap.queueControls !== undefined) return;
+    const path = pathPastedInPalette(paletteRef.current, pasted);
+    const overlayPaste = pasteFlagsFrom(liveOverlays());
     const editable = pasteIsEditable({
       running: snap.state.status === 'running',
       shellBusy: shellBusyRef.current,
       submitBusy: submitBusyRef.current,
-      ...pasteFlagsFrom(liveOverlays()),
+      ...overlayPaste,
+      paletteOpen: path === undefined && overlayPaste.paletteOpen,
     });
     if (!editable) return;
+    if (ineligible) noteEvidenceIneligible.current = true;
+    if (path !== undefined) {
+      if (paletteRef.current?.state.unmarkedBulk === true) reviewerBulkInput.current = true;
+      applyPalette(undefined);
+      applyEditor(() => editorFromText(path));
+      return;
+    }
     applyEditor((cur) => insertAtCursor(cur, pasted));
   });
 
@@ -2362,11 +2767,22 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   const cancelOnce = (): void => {
     if (cancelFired.current) return;
     cancelFired.current = true;
-    submit('/cancel');
+    props.store.updateQueue(pauseQueue);
+    void submit('/cancel');
   };
   // What `Esc` does mid-turn: abort the turn and keep the session. A host wired without `onAbort` still must not leave a
   // pending approval hanging, so it rejects it directly: the stop key is never dead at a decision.
-  const abortTurn = (): void => {
+  const abortTurn = (composerKey?: Key): void => {
+    if (composerKey !== undefined) {
+      if (
+        !props.store.beginComposerStop(
+          props.onAbort !== undefined && !shellBusyRef.current && plainQueueKey(composerKey),
+          composerKey.eventType === 'repeat',
+        )
+      )
+        return;
+    } else props.store.pauseQueueForStop();
+    submitGenRef.current += 1;
     if (props.onAbort !== undefined) props.onAbort();
     else if (props.store.getSnapshot().approval !== undefined)
       props.store.answerApproval({ outcome: 'reject' });
@@ -2377,11 +2793,19 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (cardStopped) return { kind: 'card' };
     const overlay = interruptContextFrom(liveOverlays());
     if (overlay !== undefined) return overlay;
+    const snap = props.store.getSnapshot();
     const busy =
-      props.store.getSnapshot().state.status === 'running' ||
+      snap.state.status === 'running' ||
+      isQueueReleasing(snap.queue) ||
       shellBusyRef.current ||
       submitBusyRef.current;
-    return busy ? { kind: 'work' } : { kind: 'prompt', hasText: editorRef.current.text.length > 0 };
+    return busy
+      ? { kind: 'work' }
+      : {
+          kind: 'prompt',
+          hasText: editorRef.current.text.length > 0,
+          pausedQueue: snap.queue.paused && snap.queue.items.length > 0,
+        };
   };
   const applyInterrupt = (
     cardResult: 'abort' | 'stop-answered' | undefined,
@@ -2411,6 +2835,9 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           return emptyEditor();
         });
         return 'consumed';
+      case 'discard-queue':
+        props.store.note(discardedQueueNotice(discardQueuedDrafts(props.store)));
+        return 'consumed';
       case 'arm-hint':
         showInterruptHint(true);
         return 'consumed';
@@ -2432,13 +2859,17 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     key: Parameters<NonNullable<PopupHost['input']>>[1],
   ): void => {
     if (char === '\x1a' || (key.ctrl === true && key.meta !== true && char.toLowerCase() === 'z')) {
+      props.store.noteForeignInput();
       props.store.invalidateToolReview();
       popupAcknowledgement?.invalidate();
       props.onSuspend?.();
       return;
     }
     if (props.alternateScreen === true && mouseReaderRef.current.read(char).kind !== 'none') return;
+    if (props.store.consumeHeldQueueInput(char, key)) return;
     popups?.input(char, key);
+    if (key.escape === true && popups?.getSnapshot().open !== true)
+      props.store.noteQueueOverlayEscape();
   };
 
   const readChatKey = (char: string, key: Key): void => {
@@ -2446,10 +2877,15 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       routePopupKey(char, key);
       return;
     }
-    if (!acceptsInput()) return;
+    if (!acceptsInput()) {
+      if (props.inputEnabled?.() === false || props.modePrompt?.ui.getSnapshot().active !== true)
+        props.store.noteForeignInput();
+      return;
+    }
     // Raw Ink input represents Ctrl-Z as Ctrl+`z` (and a few test streams retain the literal SUB byte). It must win
     // over mouse parsing, overlays, and approval routing: job control is never prompt text and never consent.
     if (char === '\x1a' || (key.ctrl === true && key.meta !== true && char.toLowerCase() === 'z')) {
+      props.store.noteForeignInput();
       props.store.invalidateToolReview();
       props.onSuspend?.();
       return;
@@ -2458,6 +2894,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     // Before activation only the interrupt is live, and it ends the session: nothing is on screen yet that could be lost.
     if (!activationReady.current) {
       if (interrupt) cancelOnce();
+      else props.store.noteForeignInput();
       return;
     }
     // Mouse reports (Step 5): the alt screen enables mouse reporting, so a wheel/click arrives in EVERY state —
@@ -2487,6 +2924,18 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (!key.return) pickEnter.typed();
     const reviewAction = props.store.handleReviewInput(char, key);
     if (reviewAction === 'handled') return;
+    if (
+      reviewAction === undefined &&
+      props.store.handleQueueInput(
+        char,
+        key,
+        () => !overlayOwnsKeyboard(liveOverlays()),
+        () => notifications?.notify(QUEUE_REMOVED_NOTICE),
+      )
+    ) {
+      if (key.return === true) pickEnter.chosen(performance.now());
+      return;
+    }
     if (interrupt) {
       // A card that stopped on this key has already been settled: an approval as a REJECTION, before the abort (ADR-0115 §2), and
       // a checkpoint as the answer "stop", which ends the turn itself (ADR-0136 §2), so nothing is aborted for it.
@@ -2500,8 +2949,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     // settles sees the current status — matching the ref-shadow `editorRef`/`paletteRef` reads below.
     // Busy = a streaming turn OR a `!`-shell command in flight (the latter has no store status — read the ref so a
     // coalesced same-chunk key after the `!`-submit is gated too). A gated keystroke can't reach `sendMessage`.
+    const snap = props.store.getSnapshot();
     const isRunning =
-      props.store.getSnapshot().state.status === 'running' ||
+      snap.state.status === 'running' ||
+      isQueueReleasing(snap.queue) ||
       shellBusyRef.current ||
       submitBusyRef.current;
     // The open `@`-mention completion owns every key (2.5.D step 4): Esc/Ctrl-C cancels + restores the literal
@@ -2512,6 +2963,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (activeMention !== undefined) {
       const step = foldMentionKey(char, key, activeMention);
       if (step.kind === 'close') {
+        if (key.escape === true) props.store.noteQueueOverlayEscape();
         applyMention(undefined);
         // Restore the literal keystrokes (`@` + filter on cancel; `''` on backspace-past) so nothing typed is lost.
         // A restore is a real edit ⇒ end history navigation (idempotent), inside the functional updater.
@@ -2531,7 +2983,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       if (step.kind === 'accept') {
         applyMention(undefined);
         // The `Enter` that chose: its auto-repeats must not send the message the file lands in.
-        if (key.return) pickEnter.chosen(performance.now());
+        if (key.return) {
+          pickEnter.chosen(performance.now());
+          props.store.noteClaimedEnter();
+        }
         acceptMention(step.path);
         return;
       }
@@ -2545,6 +3000,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (openSearch !== undefined) {
       const step = foldReverseSearchKey(char, key, openSearch, historyRef.current.entries);
       if (step.kind === 'close') {
+        if (key.escape === true) props.store.noteQueueOverlayEscape();
         applySearch(undefined);
         return;
       }
@@ -2554,7 +3010,9 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           // The accepted entry becomes the live buffer, NOT a history-nav result — reset nav (idempotent) so a
           // subsequent Down doesn't clobber it with the stale pre-search draft, and a subsequent Up saves it fresh.
           historyRef.current = resetHistoryNav(historyRef.current);
-          return editorFromText(step.text); // load the matched entry (a replace, not a fold)
+          noteEvidenceIneligible.current = true;
+          applyAttachments(attachmentsRef.current.filter((item) => item.kind === 'command'));
+          return editorFromText(step.text); // history never owns a picker selection
         });
         return;
       }
@@ -2566,20 +3024,29 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const paletteNow = paletteRef.current;
     if (paletteNow !== undefined) {
       const step = foldPaletteKey(char, key, paletteNow);
+      if (step.kind === 'draft') {
+        const clean = draftText(step.text);
+        if (clean !== step.text) noteEvidenceIneligible.current = true;
+        if (step.unmarkedBulk === true) reviewerBulkInput.current = true;
+        applyPalette(undefined);
+        applyEditor(() => editorFromText(clean));
+        return;
+      }
       if (step.kind === 'close') {
+        if (key.escape === true) props.store.noteQueueOverlayEscape();
         applyPalette(undefined);
         return;
       }
       if (step.kind === 'run') {
         applyPalette(undefined);
         if (step.command !== undefined) {
-          submit(`/${step.command.name}`); // reuse the S3a slash dispatch
+          void submit(`/${step.command.name}`); // reuse the S3a slash dispatch
         } else {
           // No row matched, or none is highlighted (A2): the person typed a line of their own (`/doctor --deep`, `/trim 20`, `/mode plan`, a
           // misspelling). It goes down the same dispatch a typed line takes, which validates the tokens and answers an unknown word, instead
           // of the text being dropped when the palette closes (round 2, U1).
           const typed = paletteNow.state.query.trim();
-          if (typed.length > 0) submit(`/${typed}`);
+          if (typed.length > 0) void submit(`/${typed}`);
         }
         return;
       }
@@ -2606,11 +3073,15 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       // The list opens ABOVE the prompt, so its first row is the one beside it and it is drawn bottom-up (ADR-0145 §7.1).
       applyPalette(
         openPalette(
-          buildPaletteEntries('standalone-chat', {
-            hasSession: true,
-            hasKey: true,
-            turnRunning: isRunning,
-          }),
+          buildPaletteEntries(
+            'standalone-chat',
+            {
+              hasSession: true,
+              hasKey: true,
+              turnRunning: isRunning,
+            },
+            props.reports?.skills?.peek?.(),
+          ),
           'up',
         ),
       );
@@ -2621,12 +3092,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       applySearch(INITIAL_REVERSE_SEARCH);
       return;
     }
-    // `@` at a word boundary opens dir-navigable file completion (2.5.D step 4) — idle, not mid-approval, and only
+    // `@` at a word boundary opens dir-navigable file completion when the composer owns the keyboard and
     // when a reader was wired (an interactive session). The `@` is NOT inserted (it lives in the overlay); a cancel
     // restores it. A mid-word `@` (an email/handle) or an absent reader falls through to `reduceChatKey` as a literal.
     if (
       !approvalPending &&
-      !isRunning &&
       char === '@' &&
       key.ctrl !== true &&
       key.meta !== true &&
@@ -2676,9 +3146,32 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         return;
       }
     }
+    if (
+      key.upArrow === true &&
+      key.ctrl !== true &&
+      key.shift !== true &&
+      key.super !== true &&
+      key.hyper !== true &&
+      editorRef.current.text === '' &&
+      attachmentsRef.current.length === 0
+    ) {
+      const item = restoreQueuedDraft(props.store);
+      if (item !== undefined) {
+        submitGenRef.current += 1;
+        applyEditor(() => editorFromText(item.text));
+        applyAttachments(restoreQueuedAttachments(item.attachments));
+        noteEvidenceIneligible.current = !item.noteEligible;
+        reviewerBulkInput.current = item.reviewerEligible === false;
+        return;
+      }
+    }
     const action = reduceChatKey(char, key, editorRef.current.text, isRunning);
     switch (action.kind) {
       case 'append':
+        if (hasLossyNoteInput(char, action.char)) noteEvidenceIneligible.current = true;
+        if (isUnmarkedBulkInput(char)) reviewerBulkInput.current = true;
+        applyEditor((current) => applyEditorAction(current, action));
+        return;
       case 'backspace':
       case 'newline':
       case 'kill':
@@ -2706,12 +3199,18 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
               : historyNext(historyRef.current);
           if (recall === null) return current;
           historyRef.current = recall.history;
+          noteEvidenceIneligible.current = true;
+          applyAttachments(attachmentsRef.current.filter((item) => item.kind === 'command'));
           return editorFromText(recall.text);
         });
         return;
       case 'submit': {
         // A repeat of the `Enter` that chose a file sends nothing.
         if (pickEnter.holds(performance.now())) return;
+        if (action.line === '' && attachmentsRef.current.length === 0 && pumpQueue(true)) {
+          pickEnter.chosen(performance.now());
+          return;
+        }
         // A leading `!` (with a runner wired + a non-empty command) runs the shell escape instead of sending a
         // message; a bare `!` or an absent runner falls through to a normal message send.
         const trimmed = action.line.trim();
@@ -2726,19 +3225,40 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           props.store.note(SHELL_UNTERMINATED_QUOTE_NOTICE);
           return;
         }
-        submitGenRef.current += 1; // the buffer is cleared → a pending mention read / shell run must not re-inject
         const parsed = shellLine?.kind === 'command' ? shellLine.cmd : undefined;
+        if (
+          props.store.getSnapshot().state.sessionTurnCap !== undefined &&
+          parsed === undefined &&
+          !isSlashCommandLine(trimmed)
+        )
+          return;
+        submitGenRef.current += 1; // the buffer is cleared → a pending mention read / shell run must not re-inject
         if (parsed !== undefined) {
           historyRef.current = recordHistory(historyRef.current, action.line);
           applyEditor(() => emptyEditor());
           runShell(parsed); // a `!command` → the shell escape (carried outputs stay pending; a file goes with the line)
           return;
         }
-        if (trimmed.startsWith('/') || attachmentsRef.current.length === 0) {
+        const source: SubmittedNoteSource | undefined = noteEvidenceIneligible.current
+          ? undefined
+          : {
+              text: action.line,
+              ...(reviewerBulkInput.current ? { reviewerEligible: false } : {}),
+              fileMarkers: attachmentsRef.current.flatMap((item) =>
+                item.kind === 'file' ? [mentionMarker(item.path)] : [],
+              ),
+            };
+        if (isSlashCommandLine(trimmed) || attachmentsRef.current.length === 0) {
           // a slash command, or a plain message with no attachments — the simple path (message === display)
           historyRef.current = recordHistory(historyRef.current, action.line);
           applyEditor(() => emptyEditor());
-          submit(action.line, action.line);
+          void submit(action.line, action.line, source);
+          return;
+        }
+        if (
+          attachmentsRef.current.some((item) => item.kind === 'file' && item.needsRefresh === true)
+        ) {
+          refreshDraftForSubmit(action.line, source);
           return;
         }
         // a message WITH attachments → expand into the outbound frame; the transcript shows the compact display.
@@ -2750,12 +3270,31 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         historyRef.current = recordHistory(historyRef.current, action.line); // history recalls the PROSE, not the frame
         applyAttachments(attachmentsRef.current.filter((a) => !consumed.includes(a)));
         applyEditor(() => emptyEditor());
-        submit(message, display);
+        void submit(message, display, withSubmittedFileTouches(source, consumed));
         return;
       }
+      case 'queue':
+        if (pickEnter.holds(performance.now())) return;
+        pickEnter.chosen(performance.now());
+        if (
+          queueDraft(
+            props.store,
+            action.line,
+            attachmentsRef.current,
+            !noteEvidenceIneligible.current,
+            reviewerBulkInput.current ? false : undefined,
+          )
+        ) {
+          submitGenRef.current += 1;
+          historyRef.current = resetHistoryNav(historyRef.current);
+          applyAttachments([]);
+          applyEditor(() => emptyEditor());
+        }
+        return;
       case 'cycle-mode':
         // Shift+Tab: advance the mode (read fresh from the store, not the render closure) + re-apply the policy.
-        props.onModeChange(nextMode(props.store.getSnapshot().mode));
+        // `cycle`: the mode control skips `auto` while it is not accepted (ADR-0174 §3) and says so.
+        props.onModeChange(nextMode(props.store.getSnapshot().mode), 'cycle');
         return;
       case 'toggle-reasoning':
         // Ctrl+T: flip the "thinking" panel (2.5.H) — a pure store-view toggle, no session effect. Works mid-turn.
@@ -2763,7 +3302,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         return;
       case 'abort':
         // Esc — the mid-turn abort: it stops the turn and keeps the session, and never arms (ADR-0115 §2).
-        abortTurn();
+        abortTurn(key);
         return;
       case 'none':
         return;
@@ -2778,6 +3317,13 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // normalizes explicit 0/NaN widths to 80. Preserve those raw widths so a
   // suspended transcript cannot admit invisible entries or acknowledge them.
   const measuredSize = useWindowSize();
+  useLayoutEffect(() => {
+    const invalidate = props.store.invalidateQueueFrame;
+    stdout.on('resize', invalidate);
+    return () => {
+      stdout.off('resize', invalidate);
+    };
+  }, [stdout, props.store]);
   const rawColumns = useRawTerminalColumns();
   const windowSize = {
     columns: rawColumns === undefined ? measuredSize.columns : rawColumns,
@@ -2819,6 +3365,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     renderedOverlays.review ||
     renderedOverlays.question ||
     renderedOverlays.checkpoint ||
+    renderedOverlays.instructionConsent ||
     renderedOverlays.nativePrompt ||
     renderedOverlays.replacesBody ||
     (popupSnapshot.frame !== undefined &&
@@ -2877,6 +3424,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             acknowledgement={nativeAcknowledgement}
             color={color}
             {...(props.inputEnabled === undefined ? {} : { inputEnabled: props.inputEnabled })}
+            consumeHeldInput={props.store.consumeHeldQueueInput}
             suspendPort={props.suspendPort}
             ownsSuspendAttachment={false}
             {...(props.onSuspend === undefined ? {} : { onSuspend: props.onSuspend })}
@@ -2918,6 +3466,9 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             reasoningEffort={reasoningEffort}
             reasoningVisible={reasoningVisible}
             attachments={attachments}
+            queue={queue}
+            queueControls={queueControls}
+            queueStore={props.store}
             busyCommand={busyCommand}
             // Live terminal width for the reasoning-panel row bound (2.5.H) — resize-tracked via `useWindowSize` above.
             columns={windowSize.columns}
@@ -2945,6 +3496,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             size={{ cols: windowSize.columns, rows: windowSize.rows }}
             hasCustody={() => acceptsInput() && props.suspendPort?.isSuspended() !== true}
             clipboard={props.reviewClipboard}
+            writeControl={props.writeApprovalControl}
             color={color}
             waitClock={waitClock}
           />
@@ -2963,6 +3515,15 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             hasCustody={() => acceptsInput() && props.suspendPort?.isSuspended() !== true}
             color={color}
             waitClock={waitClock}
+          />
+          <InstructionConsentHost
+            store={props.store}
+            size={{ cols: windowSize.columns, rows: windowSize.rows }}
+            hasCustody={() => acceptsInput() && props.suspendPort?.isSuspended() !== true}
+            color={color}
+            waitClock={waitClock}
+            canCopy={props.reviewClipboard !== undefined}
+            writeControl={props.writeApprovalControl}
           />
           {/* The history search and the `@` completion list are host-drawn rows below the prompt that show stored names (a history line, a file
               name): they stand in the content column of the grid like the prompt block above them, never in the margin (unit 9). */}
@@ -3398,6 +3959,7 @@ export function driveInk(ctx: ChatDriveContext): Promise<ChatDriveOutcome> {
           onSuspend: ctx.onSuspend,
           clipboard: ctx.clipboard,
           reviewClipboard: ctx.reviewClipboard,
+          writeApprovalControl: ctx.writeApprovalControl,
         }),
         {
           ...(workOwner === undefined

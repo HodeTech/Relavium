@@ -341,7 +341,7 @@ satisfies this by requiring an answer on every question's own acknowledged frame
 
 A skip closes questions for the rest of the turn. That is enforced inside the tool from per-turn state (`skipped`) on the dispatch
 context the session builds once per turn, so every surface behaves alike. There is **no count of cards per turn**: a turn is already
-bounded by the engine (a limit on tool rounds that becomes a checkpoint a person can continue past, [ADR-0136](../../decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md), under an absolute backstop of 256 rounds; 16 calls per response), a call carries up to four questions, and the person holds an instant,
+subject to the session's optional [tool-round controls](../../decisions/0171-agent-turn-limits-are-opt-in.md) and the ceiling of 16 calls per response. A call carries up to four questions, and the person holds an instant,
 turn-wide circuit breaker — `Ctrl+S` ends every further question this turn. A fixed ceiling would only stop a task that genuinely needs more
 answers. These are successful results, so by [ADR-0131](../../decisions/0131-a-round-that-made-progress-resets-the-correction-budget.md)
 §1 each one **resets** the correction budget.
@@ -444,7 +444,7 @@ changes no permission; and know that the question and the answer are kept with t
 | `read_clipboard` | Read current clipboard text. | `string` | Powers "process what I just copied" triggers. |
 | `notify` | Send a native desktop notification (title, body, optional action buttons). | `void` | Lets an agent request attention mid-run without blocking the run. |
 | `mcp_call` | Connect to a registered MCP server and invoke one of its tools by name. | the MCP tool result as JSON | Server resolved from config; see [mcp-integration.md](mcp-integration.md). |
-| `invoke_agent` | Call another agent node in the same workflow by node id, with explicit input. | that agent's output | The dynamic-dispatch mechanism used by orchestrator agents to delegate. |
+| `invoke_agent` | Accept a workflow node id and explicit input through an engine delegate. | that agent's output | The tool definition is registered, and current production chat and workflow dispatch supply no delegate. Chat delegation to catalog agents is planned in [2.6.N](../../roadmap/phases/phase-2.6-conversational-authoring.md#26n--child-session-foundation-catalog-spawn-standardized-io-lineage). |
 | `ask_user` | Ask the person one to four structured questions mid-turn (two to four options each, multi-select, always a type-your-own row) and return the selection. | `{ status: 'answered', answers }`, `{ status: 'skipped' }` or `{ status: 'not_asked' }` — see [Ask the user](#ask-the-user--mvp-3d) | **Not governed** (no approval, effect or cache) and never a permission. Dispatches through the `askUser` engine delegate, so it is offered **only** on a surface with a person at it (the standalone chat and the Home); a workflow node or a one-shot run never sees it. |
 | `read_media` | Read a produced/received media asset by its durable `media://sha256-…` handle (**whole handle** — no byte range), so a media-capable model can look at it. | a short **text descriptor** (mime type, byte length, handle) as the `tool_result`; the media itself arrives as a top-level `media` part on a **marked, engine-synthesized `user` message** appended right after it ([ADR-0089](../../decisions/0089-media-correctness-four-boundaries.md) §1) | **Scope-set authz** — the requesting `session`/`workspace` must be in the handle's `allowedScopes` ([ADR-0044](../../decisions/0044-media-access-governance-read-media-save-to-cost.md) §1); knowing a sha256 is **not** authorization; read-only (bypasses the action gate), secret-free `media_scope_denied`. The tool never touches bytes: it authorizes a handle and describes it, and the chain's egress re-materialization resolves the handle per attempt (ADR-0043 §1), so a failover or a resume re-resolves from the canonical handle. The synthesized message carries a fixed engine-authored preamble naming the tool — it must never present as the user's own words. Because the media rides the ordinary media-INPUT rail it is bounded by it: `read_media` **refuses** a video, a PDF (never inline at any size) or an image/audio handle over `INLINE_MEDIA_CEILING`, with a correctable `invalid_args` naming the limit — so the model picks another handle instead of the next request dying on a schema error after the tool has already run. A response's tool calls may deliver at most `ADMISSION_CEILINGS.mediaAttachmentsPerResponse` attachments, refused by the engine before the seam's own per-message cap. All of a response's attachments arrive on **one** synthesized message appended after the FINAL tool result — after every one of them, never interleaved between two — a tool result must stay contiguous with its siblings or the providers reject the turn. And a model that does not accept image input refuses the turn rather than being handed a descriptor for something it never received. *(The delivery path ships as of `W5`/`CR-50`. The host `MediaReadAccess` delegate and the `session`/`workspace` scope population remain unwired in production — see [deferred-tasks.md](../../roadmap/deferred-tasks.md); absent the delegate the tool fails closed with `tool_unavailable`.)* |
 
@@ -462,6 +462,8 @@ changes no permission; and know that the question and the answer are kept with t
 
 > **Mandatory guardrails (security tightenings — [ADR-0029](../../decisions/0029-tool-policy-hardening.md)):** `run_command` only executes commands that **exactly match** (element by element, [ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §3) the workflow's `allowedCommands` allowlist (opt-in glob via `allowedCommandGlobs`; defined under `spec.tools.allowedCommands` — see [workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md#tool-policy-spectools); empty or absent ⇒ disabled). `http_request` is **HTTPS-only**, matches `allowedDomains` by **exact FQDN** (empty/absent ⇒ disabled), and **blocks private/loopback/link-local/metadata IP ranges** — the same vetted SSRF primitive applied to provider base URLs and MCP server URLs ([security-review.md](../../standards/security-review.md)). `git_commit` retains its registry gate floor and is refused by current production agent producers, as the table records. All are enforced by the engine, not by convention. `run_command` is the **only** allowlisted shell-exec built-in — there is no separate `run_javascript` tool (sandboxed JS evaluation is the engine's job for `condition`/`transform` expressions, not a callable tool).
 
+> **Command timeout and failed start.** Interactive chat and one-shot runs return the bounded output and an explanation to the model. The timeout line reads `[host: the command did not finish within <N> s and was stopped]`. A failed start reads `[host: the command could not be started]`. The host does not retry, and records an ambiguous dispatch when it cannot prove the effects. The third consecutive timeout counts against the correction budget. Chat and print use `[preferences].command_timeout_seconds` from the [operator configuration](../contracts/config-spec.md). A workflow node keeps its own retry policy. See the [command recovery rules](../cli/command-permissions.md#what-no-longer-ends-a-turn).
+>
 > **Return shapes.** The *Returns* column is the **logical** shape. Until a provider-specific normalizer lands, `http_request` / `web_search` / `mcp_call` / `git_status` dispatch the **raw host response** (`EgressResponse` / the MCP tool result / the `git` `ProcessResult`); a downstream `transform` node shapes it. The file tools (`read_file` / `write_file` / `list_directory`) and `run_command` already return the documented shape.
 
 For prepared `write_file`, `bytesWritten` is the UTF-8 byte size of the supplied
@@ -530,6 +532,7 @@ description, so the two must change together.
 | `unavailable` | No one is available to approve this action in this session, so it was not run. Nothing was changed. Continue without it, or describe what you would have done. |
 | repeat | The user already declined an identical call in this turn, so it was not run again. Nothing was run or changed. Propose something different, or ask the user what they prefer. |
 | protected path *(a write the host refuses from the path text alone)* | `write_file: this path is protected and cannot be written; choose a different path`. A fixed string (`PROTECTED_PATH_REFUSAL` in `apps/cli/src/engine/tool-host/fs.ts`) that names neither the protected list nor the target, so it is the same whether or not the target exists. |
+| confidential path *(a read the host refuses from the path text alone)* | `<tool>: this path is confidential and cannot be read; ask the user to share any content you need`, with `<tool>` one of `read_file` (a single read and a glob read), `list_directory` or `discovery` (`find_files`, `search_files`). One fixed sentence per tool (`sensitiveReadRefusal` in `apps/cli/src/engine/tool-host/fs.ts`) that names neither the confidential list nor the target, so it is the same whether or not the target exists. |
 
 A repeat is the same tool name with the same canonical arguments within one turn.
 Each returned refusal counts toward the correction budget, which counts
@@ -549,6 +552,17 @@ reveals (a link into a protected directory), stay **fatal**: saying so would tel
 model which paths hold credentials or which names are links. (`.ssh`, `.relavium` and
 `.gitconfig` are members of both predicates; the lexical check runs first, so a write to them
 returns.)
+
+**Which confidential-path refusals return (reads).** The same split applies on the read side
+([ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md), 2026-12-01 amendment). A read whose
+path *text* names a credential/secret store (the read floor listed under [CLI authority and floors](#cli-authority-and-floors) —
+`.ssh`, `.relavium`, `.aws`, `.env` and `.env.*`, a git `config`, the credential dotfiles) is refused **before any
+filesystem resolution**, with the fixed text above, and **returns to the model**: the turn continues, the model can say it cannot read the
+path and ask the person to share what it needs, and each refusal draws on the correction budget. The text names no list and no
+target, so it is the same for a path that exists and one that does not (ADR-0117's own test). Two read refusals stay **fatal**:
+a path whose own spelling is innocent but whose *resolved* target is a credential store (a link into one), because saying so
+would tell the model which names are links; and the operator skill store's refusal. A write to a credential store stays fatal as
+above. A workflow agent node (`recoverToolFailures` off) keeps failing fast on every one of them.
 
 ## Tool result bounding
 
@@ -909,3 +923,266 @@ certify these mechanisms; this description does not infer Windows execution from
 Built-in tools execute inside `@relavium/core`. On the desktop the engine and its tool dispatch run in the **WebView's JS runtime** (a Tauri WebView has no backing Node context); privileged side-effects are delegated to the Rust core through explicit Tauri commands — the authenticated LLM HTTPS egress goes through the `llm_stream` command ([ADR-0018](../../decisions/0018-desktop-execution-and-rust-egress.md)), and `run_command` and similar shell executions spawn real OS child processes through the shell plugin under the allowlist. In the CLI and VS Code surfaces the same tools run in the Node.js host process. What is identical across surfaces is the **engine-level tool contract** — the dispatch semantics and the documented result shapes — because the engine is shared. What varies is the **execution location** (above) and **which host capabilities are wired, and their posture** — e.g. the CLI's approval-gated `chat-read-write` `relavium chat` profile (governed actions denied in the default `ask` mode), the `read_file` binary/media fail-close until a media store is wired, and the active fs-scope tier. Those are host- and phase-specific and are governed by their authoritative ADRs (the [CLI-host note](#filesystem-permission-tiers) above, [ADR-0055](../../decisions/0055-cli-host-capability-seam-tool-environment-factory.md), [ADR-0057](../../decisions/0057-cli-chat-modes-and-per-tool-approval.md)), **not** restated as a cross-surface guarantee here: a tool that is *available* behaves and returns identically everywhere, while its *availability* is never promised to be uniform. See [../../architecture/execution-model.md](../../architecture/execution-model.md) and [../../architecture/shared-core-engine.md](../../architecture/shared-core-engine.md).
 
 Because `@relavium/core` has **zero platform-specific imports**, the engine cannot itself touch the filesystem, spawn a process, or open a socket. It owns the tool **policy and dispatch** (registration, exact-match resolution, argument validation, the guardrails below, result bounding, untrusted-data tainting) and performs every side effect through a host-injected **`ToolHost`** capability seam — the same purity seam as the `read_file` interpolation filter ([ADR-0018](../../decisions/0018-desktop-execution-and-rust-egress.md)'s injected transport, generalized). The seam, the dispatch lifecycle, and the `ToolDef` shape are canonical in [tool-registry.md](tool-registry.md); the decision is [ADR-0037](../../decisions/0037-engine-tool-execution-boundary.md).
+
+## Notes, skills, Git inspection and planned file-structure tools — MVP-5
+
+Units 2, 4 and 5 bring the catalog to **22** built-ins on `development`. The planned structural tools bring it to **25** in Unit 6. The
+decisions are [ADR-0154 (the policy of asking in auto)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md)
+for `git_inspect` and the approval behaviour, [ADR-0153 (Relavium keeps project and global notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md)
+for the note tools, [ADR-0152 (skills are a catalog the model and the user can open)](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md)
+for the skill tools and [ADR-0155 (file changes are snapshotted and can be undone)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md)
+for the file-structure tools. The builds are MVP-5 units
+[2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md), [4](../../roadmap/phases/mvp-5/unit-4-notes.md),
+[5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md) and [6](../../roadmap/phases/mvp-5/unit-6-undo.md). The Git, Notes and Skills entries describe their implemented contracts. The structural-tool entries describe the Unit 6 design. This page is the catalog's home: the **registry rows** (id, grant, advertise rule, governance class,
+approval per mode), the argument schemas, the bounds and the fixed result texts of the note and skill tools. Their
+behaviour in full (the quote rule, the capture policy and the auto-save content gate, the confinement steps, the active-set
+caps) is owned by the [notes reference](../cli/notes.md) and the [skills reference](../cli/skills.md), which this page does
+not restate; field names are final only when the owning unit's design review has confirmed them *(proposed — OD-T1)*.
+
+The catalog afterwards, in code order (`BUILTIN_TOOL_IDS`, sorted by code unit): `ask_user`, `delete_file`, `edit_file`,
+`find_files`, `git_commit`, `git_inspect`, `git_status`, `http_request`, `invoke_agent`, `list_directory`,
+`make_directory`, `mcp_call`, `move_file`, `notify`, `propose_note`, `read_clipboard`, `read_file`, `read_media`,
+`read_skill_file`, `recall_note`, `run_command`, `search_files`, `use_skill`, `web_search`, `write_file` (25).
+`git_status` stays. The ADR-0128 receipt labels and the `approval_decisions.tool_label` set derive from this list
+automatically, so the eight ids become closed labels with no second list to edit. The pins that count or order the catalog
+change in the same commit (`builtins-identifier-order.test.ts`, `builtins.test.ts`, `registry.test.ts` and
+`builtin-model-schema.test.ts` in `packages/core`, and `default-agent.test.ts` in the CLI).
+
+### Governance and approval, per tool and mode
+
+A tool is **governed** when its policy carries an action class (`fs_write`, `process`, `egress`, `os`); only a governed
+call reaches a card. Behaviour in each chat mode ([ADR-0130](../../decisions/0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md)
+owns the modes):
+
+| Tool | Class | `plan` | `ask` | `accept-edits` | `auto` |
+|------|-------|--------|-------|----------------|--------|
+| `git_inspect` | none (C0, ungoverned, like `git_status`) | runs | runs | runs | runs |
+| `recall_note`, `use_skill`, `read_skill_file` | none | runs | runs | runs | runs |
+| `propose_note` | none; the capture policy decides, never a card | inbox | inbox | inbox | saved at once when the auto-save content gate passes (project scope only), else inbox |
+| `make_directory`, `move_file`, `delete_file` | `fs_write` | hidden and refused with `plan mode is read-only` | fresh **Once** approval for each call | an exact operation covered by undo may run without a card (D99). An uncovered call asks **Once** and shows `undo_uncovered` | the same rule as `accept-edits` |
+
+The `propose_note` row is the default setting (`[notes].capture = "mode"`); the full table of capture setting by mode, the auto-save
+content gate and the live admission and disk-resume rules are in the [Notes reference](../cli/notes.md#3-capture-policy). Both tools require an available store, interactive host, enabled memory and a positive Notes index budget. `capture = "off"` removes proposal while permitting recall.
+
+For the three structural tools, **no card** has the exceptions `write_file` has, and no more:
+
+- a target on the protected-path floor is refused in every mode (the lexical arm returns to the model with a fixed text,
+  the credential and resolution arms stay fatal, as in [Refusals that return to the model](#refusals-that-return-to-the-model));
+  a **move names two paths and both are tested**;
+- a path the instruction-file write floor names (`AGENTS.md`, `AGENTS.local.md` and the other instruction paths of
+  [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md)) always
+  asks, in every mode: the card offers once only, no remember and no always, and nothing is cached;
+- a delivered saved result is asked about, not waved through, as for `write_file` in `accept-edits` (ADR-0130); `auto` has
+  no such check today, and giving it one is the consistency fix of unit 2 (ADR-0154), after which all file tools agree;
+- a call the undo store does **not** cover asks even in `auto` (and in `accept-edits`), with the why code `undo_uncovered` (in `ask` every structural call asks and its card's code is `mode_ask`, covered or not): `[undo].enabled = false`, a file
+  over 8 MiB, a full or unavailable store (a stated reason on the card; the call itself is valid, not refused). Whether a call is covered is a
+  typed fact set by the host's file capability when it prepares the call, never anything the model wrote.
+
+That `accept-edits` and `auto` do not ask for these tools while undo covers them is the change ADR-0155 makes to ADR-0130,
+whose last alternative ("auto-approve edits everywhere, with undo") rejected the idea only until an undo mechanism existed;
+ADR-0155 supersedes that rationale and not the decision (`ask` stays the default and keeps a card for every write). The card
+of a structural call reuses the existing card and carries one host-written row, `Undo: covered` or
+`Undo: not covered (<reason>)`.
+
+### `git_inspect` — read-only, typed git
+
+Replaces `git_status` in the default chat grant. The model chooses from a closed set and can supply neither a flag, nor an
+option, nor a revision that names a file's bytes. **This section is the canonical home of the tool's schema**;
+[ADR-0154](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) §2 decides what it
+guarantees and links here instead of restating the fields, and the unit plan builds it.
+
+**Arguments** (a strict object; validated before any process is built; no field is a risk label):
+
+| Field | Bound |
+|-------|-------|
+| `op` | required: `status`, `log`, `diff` or `show` |
+| `rev` | optional; one revision of at most 100 characters, or one range (two revisions joined by exactly one `..` or `...`, `log` and `diff` only, at most 203 characters). `log`: the starting point (default `HEAD`). `show`: the commit (default `HEAD`). `diff`: what to compare (absent means the working tree against the index) |
+| `paths` | optional on all four operations; 1 to 32 entries, each at most 4,096 UTF-8 bytes. Each entry is a literal workspace-relative path. |
+| `staged` | optional boolean, `diff` only, default `false`. When true it compares the index with `HEAD` and rejects a supplied `rev`. |
+| `stat` | optional boolean, `diff` and `show` only: a change summary and no patch; default `false` |
+| `maxCount` | optional integer 1 to 100, `log` only; default 20 |
+
+An argument that does not belong to the `op`, an unknown field and any value outside its bound are refused as
+`invalid_args` naming the field path.
+
+**The revision grammar** (strict, and this page is its home). One revision is **at most 100 characters in all** (the `~` and `^`
+suffixes included) and matches `^(?=.{1,100}$)[A-Za-z0-9_][A-Za-z0-9._/+-]*(?:[~^][0-9]{0,3}){0,4}$` and contains no `..`; a
+range is two such revisions joined by exactly one `..` or `...` (at most 100 + 3 + 100 = 203 characters). There is no `:`, no `@`, no `{`, no whitespace or control character, no backslash and no glob
+character. The host resolves each admitted endpoint to a full commit object ID before any history or patch command. A
+range retains its original operator with the two resolved commit IDs. This check accepts a tag that resolves to a commit
+and refuses a noncommit revision with a fixed error. Tool operands cannot select arbitrary blobs.
+
+Each `RepoPath` is written with reviewed POSIX separators. Drive-qualified, absolute and parent paths, controls,
+backslashes, colons, tildes and glob characters fail validation. A model-supplied `paths` entry must pass the physical
+read floor at the admitted workspace root before any Git operation. Names returned by Git pass that same floor before
+exposure. A host without the path floor or a supported Git executable makes the tool unavailable.
+
+**Host preparation.** Use an absolute, real executable chosen from trusted absolute PATH entries outside the containing
+worktree and other writable project roots. Use that same executable for preparation, enumeration and result production.
+Recheck its identity before spawning. The host chooses the Git discovery ceiling at the parent of the admitted checkout
+and owns the base directory and environment. The `git-readonly` profile disables optional locking, pager, hooks,
+fsmonitor, external diff and text conversion, signature verification in history projections, prompts, network transports
+and lazy object fetching, and operator or system Git configuration. Git's unsafe-owner check remains effective.
+The selected executable's route and endpoint must stay outside admitted project roots. Each directory on the route is
+checked by identity as well as by path. The profile uses an empty filesystem-monitor value to disable helper hooks across
+the supported Git versions.
+Git below 2.32 is unavailable for both read tools and is reported in `/doctor`. See the
+[registry contract](tool-registry.md#proposed-registry-and-host-additions--mvp-5). The
+[Git revision verification reference](https://git-scm.com/docs/git-rev-parse) documents commit resolution.
+
+Before a working-tree status or diff, the host pins the checkout's local configuration files and
+checks the key names using Git's own config reader with includes disabled. The affected operation
+returns a fixed refusal when local configuration declares includes or external clean or process
+filters. History and index-only operations remain available. The host checks the configuration
+pins before native entry and after the Git child closes. See [Git config sources](https://git-scm.com/docs/git-config#FILES)
+and [Git attributes and filters](https://git-scm.com/docs/gitattributes#_filter).
+
+**Scoped output.**
+
+1. Status uses porcelain v2, NUL records, individually listed untracked names and workspace pathspecs. Verify the Git-reported checkout against the admitted containing repository and the prefix against
+   the pinned workspace. Normalize paths to workspace-relative literals, screen every path-bearing record and exclude
+   any out-of-scope or protected name. Branch headers may contain ordinary untrusted branch metadata. Explicit status
+   paths are checked and narrow the query. Both records survive when a staged deletion and an untracked replacement
+   refer to the same admitted path. The omission count counts distinct names. [Git status format](https://git-scm.com/docs/git-status#_porcelain_format_version_2)
+2. The fixed log format emits commit metadata without e-mail addresses. The pathspec limits history to the workspace
+   or its admitted explicit paths. Treat commit subjects as untrusted text.
+3. Diff and show first list changed names using the same read-only flags, revision endpoints and path semantics as the
+   final operation. Disable rename detection on both passes. Filter each name against scope and the read floor.
+   Pass the surviving names as an explicit literal list to the bounded patch or stat. If nothing passes, emit no patch
+   or statistics. Verify the raw path records from the result-producing invocation before releasing its patch or stat.
+   Unstaged merge conflicts can repeat a name and use two-parent raw records. Each distinct path passes the same read floor.
+   Reject multiply linked working-tree files under the same read floor. A merge show uses first-parent names and
+   statistics through this same filter. It reports the
+   first-parent basis and omits a combined patch. The first pass handles both narrowed and unrestricted requests.
+4. Refuse truncated, malformed or inconsistent path metadata with fixed text. The read tool exposes no raw metadata
+   from refused or filtered records. The result reports `omittedPaths` for status, diff and show and includes the
+   count in the footer when nonzero. The counter can reveal that a path was withheld. Limit patches and stats to 200
+   admitted paths and apply one 30-second budget across at most five subprocesses after the cached version check. The process output, byte limits and
+   ordinary untrusted-result bounding remain in force. [Git diff options](https://git-scm.com/docs/git-diff)
+
+`status`, `diff` and `show` return the existing process result shape plus `omittedPaths`. An unknown or unavailable
+target has a fixed refusal, consistent with the file-tool read floor. Command failures may expose fixed classifications.
+No raw path from preparation is added to a model-visible error.
+
+**`git_status`, hardened in place.** The legacy model schema still exposes only its operation. Frozen built-in grants
+and authored agents use the same executable profile, version floor and checked status and diff output. The config-only
+argument channel accepts the documented read projections (`--short` for status, `--oneline` for log, and
+`--stat` or `--name-only` for diff). Any other argument receives a fixed validation refusal before dispatch. The
+same typed implementation owns path enumeration and filtering for both tool IDs. Retain the process result shape for
+existing admitted callers.
+
+### `propose_note` and `recall_note`
+
+These built-ins dispatch through separate interactive session delegates. The agent must grant each tool.
+`memory: none` and `[notes].index_tokens = 0` withhold both. `[notes].capture = "off"` withholds proposal
+only. Workflow nodes, delegated children, one-shot calls and non-interactive sessions have no Notes
+delegates. See [Notes](../cli/notes.md#6-the-two-tools) for the request shapes, fixed results, capture
+policy, and retention rules. Tool events carry closed summaries and empty inputs. Saved session tool
+structure carries only the names and outcomes. The session exporter omits the tools.
+
+### `use_skill` and `read_skill_file` — skills through a host delegate
+
+Also delegate-backed and not governed (they read approved, confined files). Offered only when `[skills].enabled` is true and
+the **catalog is non-empty** for the session; a project skill reaches the catalog only after the same content-hash consent as
+an instruction file, so a surface with no approved skill never advertises either tool. The host delivers the text: the model
+has no read authority over `.relavium/**`, and `read_file` is not the path to a skill.
+
+```ts
+z.object({ name: z.string().regex(/^[a-z0-9-]{1,64}$/) }).strict();                                              // use_skill
+z.object({ name: z.string().regex(/^[a-z0-9-]{1,64}$/), path: z.string().min(1).max(256) }).strict();            // read_skill_file
+```
+
+`use_skill` takes a name only (the person's own `/skills <name> [args]` is a different door). It returns the skill's body as **one host-framed block** (front matter removed, sanitised, clipped with the loud truncation marker; the frame carries `origin="skill"`, the name, the token count and whether it was cut), so the model has it in the same turn, followed by one host line `Files in this skill folder: <relative paths, at most 30>` *(proposed — OD-U5-5)*. It records the activation as a content-free row of
+the session's active set (path, hash, sequence); the frame, the line and the row are the skills reference's §5 and §6. `read_skill_file` returns one UTF-8 text file of at most **128 KiB** from
+the skill's own folder; a larger file is refused, never cut, because the consent hash covers the whole file. A refusal is one fixed text per class and never says why, so a refusal is not an oracle for consent state or for the file system:
+
+| Tool and case | Text |
+|---|---|
+| `use_skill` or `read_skill_file`, any failure of the name (unknown, skipped, changed, not approved, over the active-set caps) | `That skill is not available.` |
+| `read_skill_file`, a path that is outside the folder, absent, sensitive, binary or not a regular file | `That file is not available.` |
+| `read_skill_file`, a file over 128 KiB | `That file is larger than 128 KiB and was not read.` |
+
+The confinement rules, the active-set caps (items and scoped rules) and the per-turn limit on `use_skill` calls are the skills reference's §5 and §6 and [ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md); this page states none of them a second time.
+
+**Neither tool executes anything.** A script a skill mentions runs only through `run_command`, and so through the ordinary
+command card and class rules; a skill's `allowed-tools` is ignored with a visible warning, because a skill cannot grant a
+tool. The session export drops both from a node's `tools:` as it drops `ask_user` (a workflow node has no catalog).
+
+### `make_directory`, `move_file`, `delete_file` — file structure with an undo copy
+
+Structural operations the model otherwise reaches only through `run_command` (a card each time, and no way back). All three
+are **governed `fs_write`** tools (`effect` tier 3 like `write_file`, so journaled), hidden in `plan` and in a headless chat as
+`write_file` is, and each passes every check a prepared write passes: the lexical and canonical scope, the protected-path
+floor, the sensitive-read floor, the invocation path policy and the stage-inventory identity capture. They use plain
+filesystem calls on already-admitted canonical paths; none publishes new bytes, so none uses the native write adapter.
+
+```ts
+z.object({ path: z.string().min(1) }).strict();                       // make_directory   (each path at most 4,096 UTF-8 bytes)
+z.object({ from: z.string().min(1), to: z.string().min(1) }).strict();  // move_file
+z.object({ path: z.string().min(1) }).strict();                       // delete_file
+```
+
+| Tool | Does | Refuses |
+|------|------|---------|
+| `make_directory` | creates the directory and any missing parents inside the scope; an existing directory is a successful no-op. Result `{ path, created }` | an existing non-directory; any floor or scope refusal; a link in the chain |
+| `move_file` | moves **one regular, single-link file** on one filesystem, by creating the new name with a hard link (which fails if `to` exists) and then removing the old name; **no overwrite**; `to`'s parent must already exist. Result `{ from, to, bytes }` | `to` exists; `from` missing, a directory, a link, hard-linked or special; another device; either path protected, sensitive-read or out of scope; a volume or file system without hard links (some Windows volumes, some network shares; recoverable, with a reason) |
+| `delete_file` | unlinks **one regular, single-link file**. Result `{ path, bytes }` | a directory, a link, a hard-linked or special file; missing; protected, sensitive-read or out of scope |
+
+Files only and no recursive delete, because a directory tree has no cheap exact pre-image; no overwrite, because an
+overwriting move is a delete plus a write that can half-complete. Deleting a directory is not offered, and `rmdir` through a
+command keeps asking. The undo copy of a file is capped at 8 MiB: a larger file is still valid, but **not covered**, so the
+call asks (the reasons a card can name are `undo store full`, `undo is off`, `undo store unavailable` and `file over 8 MiB`).
+A call prepared as covered whose undo copy then cannot be kept is **not applied** and returns the recoverable text
+`the operation was not applied: its undo copy could not be kept`, because the approval was given on the premise of coverage;
+nothing is changed. The capture order, the store, `/undo` and the conflict rule (restore only while the file still equals
+the state recorded after the operation) are ADR-0155's. The honest scope of undo is **the agent's own file tools**: a file
+changed by a command is not covered.
+
+**The model is not told that undo exists.** The three descriptions end `Prefer this to a shell command.` and say nothing about
+reversal, because telling the model would invite the careless delete undo is meant to forgive.
+
+**Refusal texts.** Every refusal names a reason and never a resolved path, and the protected-path one is the same whether or
+not the target exists. The scope text is the existing `the path escapes the allowed filesystem scope`. The protected-path text
+of the lexical arm (recoverable) names the called tool, in place of `write_file`'s `PROTECTED_PATH_REFUSAL`:
+`<tool>: this path is protected and cannot be changed; choose a different path`. The other causes in the table above each
+get one fixed sentence of the form `<tool>: <reason>` (for example `move_file: the destination already exists`); their final
+wording is pinned by unit 6 *(proposed — OD-T2)*. A person's refusal on a card is the ADR-0117 `user` text and the mode refusal is the
+`mode` text, both unchanged.
+
+### Input bounds for the new tools
+
+Added to the byte-bound table in [Tool input bounds](#tool-input-bounds) when the tools ship, under the same rule (inclusive
+UTF-8 bytes, checked before policy-target construction, confirmation, effect preparation or host work):
+
+| Argument | Maximum |
+|----------|---------|
+| `make_directory.path`, `move_file.from`, `move_file.to`, `delete_file.path` | 4,096 bytes each; required and non-empty |
+| `git_inspect.rev` | 100 characters for one revision (203 for a range), in the revision grammar above |
+| `git_inspect.paths` | 32 entries, each at most 4,096 bytes and a plain relative path |
+| `git_inspect.maxCount` | 100 (default 20) |
+| `propose_note.scope` | `project` or `global` |
+| `propose_note.summary` | 1–120 code points, one line (transport backstop 480 UTF-16 units) |
+| `propose_note.body` | 0–600 code points and 2,048 bytes, one line, optional (transport backstop 2,400) |
+| `propose_note.quote` | 12–300 code points after normalisation (transport backstop 1,200) |
+| `recall_note.id` | `p-` or `g-` plus 8 hex digits; exactly one of `id` and `query` |
+| `recall_note.query` | 3–200 code points (transport backstop 800) |
+| `use_skill.name`, `read_skill_file.name` | 64 characters, `^[a-z0-9-]{1,64}$` |
+| `read_skill_file.path` | 256 characters |
+
+### Availability in the default chat grant
+
+The built-in chat definition grants eleven tools, including the typed Git inspector and both Notes
+tools. At runtime the host admits each Notes delegate according to the [Notes reference](../cli/notes.md#6-the-two-tools).
+Resumed definitions are recognised by the exact frozen prompt and grant, and receive the current
+built-in tool additions without rewriting their saved configuration. Authored definitions retain
+their declared grants. The remaining additions are gated by their owning MVP-5 units.
+
+### Details left to the owning units' design reviews
+
+The final field names and caps above; whether `propose_note` is journaled (its store is host-owned, deduplicated and
+reviewable, so the baseline is not); the `ToolPreview` kind of a move and a deletion; the exact `core.hooksPath` value the host chooses (a path that holds no hooks, on every platform); and the final wording of the structural refusals (OD-T2). The note tools' inputs follow the
+maintainer's ruling of 2026-11-29 (the model writes `summary` and `body`, the quote is the evidence); the notes reference and
+ADR-0153 own the rest of their behaviour.
+
+- **OD-T1.** The field names, caps and counts of the new tools on this page are the baseline and become final only when the owning unit's design review has confirmed them. Recommendation: keep them; a change is made here and in the unit plan in one commit.
+- **OD-T2.** The final wording of the fixed refusal sentences of the three structural tools (`<tool>: <reason>`). Recommendation: one short sentence per cause, pinned by unit 6 in a test, never naming a resolved path.

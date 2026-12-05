@@ -125,7 +125,7 @@ describe('the notice surface of the sessions a chat builds', () => {
       return { kind: ctx.stopReason() };
     };
     const common = {
-      io: { ...io, stdoutIsTty: interactive },
+      io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
       global,
       providers: scriptedResolver([textTurn('first'), textTurn('second')]),
       openSessionStore,

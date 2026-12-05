@@ -21,6 +21,7 @@ import {
   isProtectedLexicalPath,
   isProtectedPath,
   PROTECTED_PATH_REFUSAL,
+  protectedPathRefusal,
 } from './fs.js';
 import * as nativeMetadata from './fs-native-metadata.js';
 
@@ -431,8 +432,8 @@ it('a createDirs write without any link keeps the lexical card path and succeeds
 });
 
 // Which protected-path refusals return to the model (ADR-0117, ADR-0118). The rule is ADR-0117's test: a refusal returns
-// only if its text is the SAME for every target state. The lexical protected-directory and startup-file arm is decided
-// from the path text alone; the credential-store arm and anything only resolution reveals stay fatal.
+// only if its text is the SAME for every target state. The lexical protected-directory and startup-file arm and the
+// credential-store arm (ADR-0174 §3.6) are decided from the path text alone; anything only resolution reveals stays fatal.
 describe('a protected-path write: which refusal returns to the model', () => {
   const write = (path: string) =>
     ({ kind: 'write', path, content: 'x', createDirs: true }) as const;
@@ -472,11 +473,11 @@ describe('a protected-path write: which refusal returns to the model', () => {
   });
 
   it.each(['.env', '.npmrc', '.aws/credentials', '.docker/config.json'])(
-    'the credential-store arm (%s) stays fatal',
+    'the credential-store arm (%s) is recoverable and says the same one text',
     async (path) => {
       const err = await refusal(path);
-      expect(err.recoverable).toBe(false);
-      expect(err.message).not.toBe(PROTECTED_PATH_REFUSAL);
+      expect(err.recoverable).toBe(true);
+      expect(err.message).toBe(PROTECTED_PATH_REFUSAL);
     },
   );
 
@@ -522,15 +523,17 @@ describe('isProtectedLexicalPath (the arm that may return to the model)', () => 
     ['.env (credential arm only)', at('.env')],
     ['.aws/credentials (credential arm only)', at('.aws', 'credentials')],
     ['a stage-prefixed sibling (credential arm only)', at('.relavium-fs-stage-v1.abc', 'x')],
+    ['a legacy reviewed-text stage (credential arm only)', at('.relavium-write-example.tmp')],
   ])('%s is NOT in the lexical arm', (_name, path) => {
     expect(isProtectedLexicalPath(path)).toBe(false);
   });
 
-  it('keeps the credential-only arm inside the union, so it is still refused (fatally)', () => {
+  it('keeps the credential-only arm inside the whole protected set (the later, fatal check) and out of the lexical arm', () => {
     for (const path of [
       at('.env'),
       at('.aws', 'credentials'),
       at('.relavium-fs-stage-v1.abc', 'x'),
+      at('.relavium-write-example.tmp'),
     ]) {
       expect(isProtectedPath(path)).toBe(true);
       expect(isProtectedLexicalPath(path)).toBe(false);
@@ -565,7 +568,7 @@ describe('a refused protected-path write leaves nothing behind and covers an edi
     );
     expect(err).toBeInstanceOf(FsScopeDeniedError);
     expect((err as FsScopeDeniedError).recoverable).toBe(true);
-    expect((err as FsScopeDeniedError).message).toBe(PROTECTED_PATH_REFUSAL);
+    expect((err as FsScopeDeniedError).message).toBe(protectedPathRefusal('edit_file'));
     expect(await readFile(join(root, '.git', 'config'), 'utf8')).toBe('before');
   });
 });

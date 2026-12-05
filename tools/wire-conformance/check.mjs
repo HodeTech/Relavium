@@ -23,7 +23,7 @@ const repository = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(import.meta.url);
 const vitest = join(dirname(require.resolve('vitest/package.json')), 'vitest.mjs');
 const suite = 'src/conformance/canonical-wire.test.ts';
-const expectedTests = 24;
+const expectedTests = 32;
 const provenance = captureWireProvenance(repository);
 const mutations = [
   {
@@ -31,6 +31,18 @@ const mutations = [
     path: 'src/adapters/anthropic.ts',
     before: 'body.system = req.system;',
     after: "body.system = 'mutated-system';",
+  },
+  {
+    name: 'anthropic-top-level-cache-control',
+    path: 'src/adapters/anthropic.ts',
+    before: 'if (cache !== undefined) body.cache_control = cache.directive;',
+    after: '// Diagnostic mutation: omit the automatic cache marker.',
+  },
+  {
+    name: 'anthropic-block-cache-control',
+    path: 'src/adapters/anthropic.ts',
+    before: "return { type: 'text', text: part.text, cache_control: cache.directive };",
+    after: "return { type: 'text', text: part.text };",
   },
   {
     name: 'openai-tool-continuation-id',

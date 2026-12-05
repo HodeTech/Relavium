@@ -26,10 +26,11 @@ describe('reduceChatKey', () => {
     expect(reduceChatKey('c', { ctrl: true }, 'hi', true)).toEqual({ kind: 'none' });
   });
 
-  it('ignores every other key while a turn is running (one turn at a time)', () => {
-    expect(reduceChatKey('x', KEY, 'hi', true)).toEqual({ kind: 'none' });
-    expect(reduceChatKey('', { return: true }, 'hi', true)).toEqual({ kind: 'none' });
-    expect(reduceChatKey('', { backspace: true }, 'hi', true)).toEqual({ kind: 'none' });
+  it('edits and queues while a turn is running', () => {
+    expect(reduceChatKey('x', KEY, 'hi', true)).toEqual({ kind: 'append', char: 'x' });
+    expect(reduceChatKey('', { return: true }, 'hi', true)).toEqual({ kind: 'queue', line: 'hi' });
+    expect(reduceChatKey('', { return: true, meta: true }, 'hi', true)).toEqual({ kind: 'none' });
+    expect(reduceChatKey('', { backspace: true }, 'hi', true)).toEqual({ kind: 'backspace' });
   });
 
   it('submits the current buffer on Return', () => {
@@ -140,10 +141,16 @@ describe('reduceChatKey', () => {
     });
   });
 
-  it('motions/edits are ignored while a turn is running (one turn at a time)', () => {
-    expect(reduceChatKey('', { leftArrow: true }, 'hi', true)).toEqual({ kind: 'none' });
-    expect(reduceChatKey('\n', KEY, 'hi', true)).toEqual({ kind: 'none' }); // Ctrl+J too
-    expect(reduceChatKey('a', { ctrl: true }, 'hi', true)).toEqual({ kind: 'none' }); // Ctrl+A too
+  it('keeps editor motions and multiline input while busy', () => {
+    expect(reduceChatKey('', { leftArrow: true }, 'hi', true)).toEqual({
+      kind: 'move',
+      motion: 'left',
+    });
+    expect(reduceChatKey('\n', KEY, 'hi', true)).toEqual({ kind: 'newline' });
+    expect(reduceChatKey('a', { ctrl: true }, 'hi', true)).toEqual({
+      kind: 'move',
+      motion: 'line-start',
+    });
   });
 
   it('maps Shift+Tab to cycle-mode idle OR running — the mode control, not the reducer, decides whether it applies (D6)', () => {
@@ -175,12 +182,16 @@ describe('reduceChatKey while a turn runs — what can come out, with a card or 
   // reducer that once answered an approval for a key the card left is deleted, so this is the whole surface a running turn
   // leaves: Esc aborts, Ctrl+T toggles the thinking panel, Shift+Tab asks for a mode change (which a running turn refuses
   // with a notice), and nothing edits, submits or answers.
-  it('only abort, toggle-reasoning and cycle-mode are ever produced while a turn runs — across a wide key sweep', () => {
+  it('a printable-key sweep stays in editor and surface actions while a turn runs', () => {
     const allowed = new Set<ChatKeyAction['kind']>([
       'none',
       'abort',
       'toggle-reasoning',
       'cycle-mode',
+      'append',
+      'kill',
+      'move',
+      'newline',
     ]);
     const modifiers: ReadonlyArray<ChatKey> = [
       KEY,
@@ -197,14 +208,12 @@ describe('reduceChatKey while a turn runs — what can come out, with a card or 
         );
       }
     }
-    for (const key of [{ return: true }, { backspace: true }, { delete: true }, { tab: true }]) {
-      expect(reduceChatKey('', key, 'draft', true), JSON.stringify(key)).toEqual({ kind: 'none' });
-    }
+    expect(reduceChatKey('', { tab: true }, 'draft', true)).toEqual({ kind: 'none' });
   });
 
   it('a letter typed while a turn runs answers nothing — a bare letter is typing, never a decision (PR #99)', () => {
     for (const char of ['y', 'a', 'n', 'r', 'c', 'g', '1', '2', '3', 'Y', 'N']) {
-      expect(reduceChatKey(char, KEY, '', true)).toEqual({ kind: 'none' });
+      expect(reduceChatKey(char, KEY, '', true)).toEqual({ kind: 'append', char });
       expect(reduceChatKey(char, { ctrl: true }, '', true), `Ctrl+${char}`).not.toEqual(
         expect.objectContaining({ kind: 'append' }),
       );
@@ -222,7 +231,7 @@ describe('reduceChatKey while a turn runs — what can come out, with a card or 
     });
     // Alt+T and a bare t are not the toggle.
     expect(reduceChatKey('t', { meta: true }, '', true)).toEqual({ kind: 'none' });
-    expect(reduceChatKey('t', KEY, '', true)).toEqual({ kind: 'none' });
+    expect(reduceChatKey('t', KEY, '', true)).toEqual({ kind: 'append', char: 't' });
   });
 });
 
@@ -519,15 +528,10 @@ describe('pasteIsEditable (the SHARED bracketed-paste gate — ADR-0068 / ADR-00
     expect(pasteIsEditable({ ...ALL_CLEAR, approvalPending: true })).toBe(false);
   });
 
-  it('drops the paste while ANY busy state or keyboard-owning overlay/submode is active (exhaustive per AND-term)', () => {
-    // Flipping any single gate on must drop the paste — a future edit that omits one AND-term fails HERE, not only
-    // in review, and the coverage holds for BOTH surfaces at once (they share this predicate). The gate list is
-    // DERIVED from `ALL_CLEAR` (whose `PasteEditableFlags` type makes omitting a flag a compile error) rather than
-    // restated, so a NEW flag is covered the moment it is added — a hand-kept list would silently under-test it.
-    const gates = Object.keys(ALL_CLEAR);
-    expect(gates.length).toBeGreaterThan(0);
-    for (const gate of gates) {
+  it('admits busy editing and gates every keyboard-owning overlay', () => {
+    for (const gate of ['running', 'shellBusy', 'submitBusy'] as const)
+      expect(pasteIsEditable({ ...ALL_CLEAR, [gate]: true })).toBe(true);
+    for (const gate of ['paletteOpen', 'searchOpen', 'mentionOpen', 'approvalPending'] as const)
       expect(pasteIsEditable({ ...ALL_CLEAR, [gate]: true })).toBe(false);
-    }
   });
 });

@@ -62,6 +62,9 @@ function stubHost(overrides?: Partial<ToolHost>): ToolHost {
       writeFile: (path, data) => Promise.resolve({ path, bytesWritten: data.length }),
       listDirectory: () => Promise.resolve({ entries: [] }),
     },
+    git: {
+      inspect: () => Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', durationMs: 1 }),
+    },
     process: {
       spawn: () => Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', durationMs: 1 }),
     },
@@ -227,7 +230,34 @@ describe('ToolRegistry — happy path and outcome shape', () => {
     expect(reg.has('read_file')).toBe(true);
     expect(reg.has('nope')).toBe(false);
     expect(reg.list()).toEqual(BUILTIN_TOOL_IDS);
-    expect(reg.list()).toHaveLength(17);
+    expect(reg.list()).toHaveLength(25);
+  });
+
+  it('keeps the names, paths and result of both skill tools out of observers', async () => {
+    const secret = 'private manifest text';
+    const onToolLiveEvent = vi.fn();
+    const context = ctx({
+      useSkill: () => Promise.resolve(secret),
+      readSkillFile: () => Promise.resolve(secret),
+      onToolLiveEvent,
+      approval: {
+        confirm: () => {
+          throw new Error('A skill tool must not ask for an action approval.');
+        },
+      },
+    });
+    for (const [tool, args, summary] of [
+      ['use_skill', { name: 'private-skill' }, 'Skill opened'],
+      ['read_skill_file', { name: 'private-skill', path: 'private-helper.md' }, 'Skill file read'],
+    ] as const) {
+      const out = await registry().dispatch(call(tool, args), context);
+      expect(unwrapUntrusted(out.toolResult).result).toBe(secret);
+      expect(out.events.call.toolInput).toEqual({});
+      expect(out.events.result.outputSummary).toBe(summary);
+    }
+    const live = JSON.stringify(onToolLiveEvent.mock.calls);
+    for (const value of ['private-skill', 'private-helper.md', secret])
+      expect(live).not.toContain(value);
   });
 
   it('rejects a duplicate tool id at construction', () => {
@@ -567,6 +597,7 @@ describe('governedAction — the authoritative engine confirm-floor classifier (
       command: 'ls',
       args: [] as string[],
       path: 'p.txt',
+      from: 'p.txt',
       url: 'https://example.com',
     };
     const governed: Record<string, string> = {};
@@ -579,6 +610,9 @@ describe('governedAction — the authoritative engine confirm-floor classifier (
     expect(governed).toEqual({
       write_file: 'fs_write',
       edit_file: 'fs_write',
+      make_directory: 'fs_write',
+      move_file: 'fs_write',
+      delete_file: 'fs_write',
       run_command: 'process',
       http_request: 'egress',
       web_search: 'egress',
@@ -651,6 +685,88 @@ describe('ToolRegistry — per-tool approval (ADR-0057 EA3)', () => {
     );
     expect(out.events.result.success).toBe(true);
     expect(writeFile).toHaveBeenCalledOnce();
+  });
+
+  it('carries approved covered and uncovered move authority to the checked host with all operands', async () => {
+    for (const coverage of [
+      { state: 'covered' },
+      { state: 'uncovered', reason: 'store_full' },
+    ] as const) {
+      const order: string[] = [];
+      const prepareStructural = vi.fn<NonNullable<FsCapability['prepareStructural']>>(() =>
+        Promise.resolve({
+          preview: { kind: 'operation' as const, fields: [] },
+          coverage,
+          targets: ['/checked/source', '/checked/destination'],
+          execute: (_signal, checked) => {
+            order.push('effect');
+            checked?.onCheckedMutation?.();
+            return Promise.resolve({ from: 'source', to: 'destination', bytes: 1 });
+          },
+          release: () => undefined,
+        }),
+      );
+      const { host } = hostWithWriteSpy();
+      const fs = host.fs;
+      if (fs === undefined) throw new Error('fixture must have a filesystem');
+      const registry = createToolRegistry({
+        tools: BUILTIN_TOOLS,
+        host: { ...host, fs: { ...fs, prepareStructural } },
+      });
+      const confirm = vi.fn<ConfirmFn>(() => {
+        order.push('approve');
+        return Promise.resolve({
+          outcome: 'approve',
+          onMutation: () => {
+            order.push('observe');
+          },
+        });
+      });
+      const move = call('move_file', { from: './source', to: './destination' });
+
+      await expect(registry.dispatch(move, ctx())).rejects.toBeInstanceOf(ToolUnavailableError);
+      expect(prepareStructural).not.toHaveBeenCalled();
+      const output = await registry.dispatch(move, ctx({ approval: { confirm } }));
+      expect(output.output).toEqual({ from: 'source', to: 'destination', bytes: 1 });
+      expect(confirm.mock.calls[0]?.[0]).toMatchObject({
+        preview: { path: './source' },
+        coverage,
+        targets: ['./source', './destination', '/checked/source', '/checked/destination'],
+      });
+      expect(order).toEqual(['approve', 'effect', 'observe']);
+    }
+  });
+
+  it('does not commit a mutation callback for an existing-directory no-op', async () => {
+    const { host } = hostWithWriteSpy();
+    const fs = host.fs;
+    if (fs === undefined) throw new Error('fixture must have a filesystem');
+    const registry = createToolRegistry({
+      tools: BUILTIN_TOOLS,
+      host: {
+        ...host,
+        fs: {
+          ...fs,
+          prepareStructural: () =>
+            Promise.resolve({
+              preview: { kind: 'operation', fields: [] },
+              coverage: { state: 'covered' },
+              targets: ['/checked'],
+              execute: () => Promise.resolve({ path: 'checked', created: false }),
+              release: () => undefined,
+            }),
+        },
+      },
+    });
+    const onDispatchSucceeded = vi.fn();
+    const output = await registry.dispatch(
+      call('make_directory', { path: './checked' }),
+      ctx({
+        approval: { confirm: () => Promise.resolve({ outcome: 'approve', onDispatchSucceeded }) },
+      }),
+    );
+    expect(output.output).toEqual({ path: 'checked', created: false });
+    expect(onDispatchSucceeded).not.toHaveBeenCalled();
   });
 
   it('prompts a governed write under the approval regime and dispatches on approve, with an fs_write preview', async () => {
@@ -1357,6 +1473,21 @@ describe('ToolRegistry — host capability, execution, cancellation', () => {
 /* --- result bounding --- */
 
 describe('ToolRegistry — model-facing result bounding', () => {
+  it('bounds a private skill result without putting it in the shared output store', async () => {
+    const spill = vi.fn(() => Promise.resolve({ ref: 'spill://private', byteLength: 4_000 }));
+    const host = stubHost({ outputStore: { spill } });
+    const out = await createToolRegistry({ tools: BUILTIN_TOOLS, host }).dispatch(
+      call('read_skill_file', { name: 'release', path: 'guide.md' }),
+      ctx({
+        readSkillFile: () => Promise.resolve('Review the example.\n'.repeat(200)),
+        limits: { maxBytes: 100, maxLines: 5 },
+      }),
+    );
+    expect(out.truncated).toBe(true);
+    expect(String(unwrapUntrusted(out.toolResult).result)).not.toContain('spill://');
+    expect(spill).not.toHaveBeenCalled();
+  });
+
   it('truncates the model-facing result while output_mapping keeps the full value', async () => {
     const big = 'z'.repeat(5000);
     const host = stubHost({
@@ -1529,32 +1660,32 @@ describe('ToolRegistry — config-only params cannot be model- or mapping-suppli
   });
 
   it('git_status drops a model-supplied args[] (flag-injection closed) (H2)', async () => {
-    const spawn = vi.fn(() =>
+    const inspect = vi.fn(() =>
       Promise.resolve({ exitCode: 0, stdout: '', stderr: '', durationMs: 1 }),
     );
     await createToolRegistry({
       tools: BUILTIN_TOOLS,
-      host: stubHost({ process: { spawn } }),
+      host: stubHost({ git: { inspect } }),
     }).dispatch(
       call('git_status', { command: 'diff', args: ['--no-index', '--', '/etc/passwd'] }),
       ctx(),
     );
     // The model's injected `args` is config-only → stripped; only the safe subcommand runs.
-    expect(spawn).toHaveBeenCalledWith('git', ['diff'], {}, {}, undefined);
+    expect(inspect).toHaveBeenCalledWith({ op: 'diff', stat: false, namesOnly: false }, undefined);
   });
 
   it('git_status runs author-pinned args from config', async () => {
-    const spawn = vi.fn(() =>
+    const inspect = vi.fn(() =>
       Promise.resolve({ exitCode: 0, stdout: '', stderr: '', durationMs: 1 }),
     );
     await createToolRegistry({
       tools: BUILTIN_TOOLS,
-      host: stubHost({ process: { spawn } }),
+      host: stubHost({ git: { inspect } }),
     }).dispatch(
       call('git_status', { command: 'diff' }),
       ctx({ config: { parameters: { args: ['--stat'] } } }),
     );
-    expect(spawn).toHaveBeenCalledWith('git', ['diff', '--stat'], {}, {}, undefined);
+    expect(inspect).toHaveBeenCalledWith({ op: 'diff', stat: true, namesOnly: false }, undefined);
   });
 });
 
@@ -1760,17 +1891,17 @@ describe('ToolRegistry — globMatch is linear-time (no ReDoS) and correct (M-1)
 
 describe('ToolRegistry — remaining hardening regressions (TG-2, TG-4)', () => {
   it('git_status drops an args[] supplied via input_mapping (TG-2)', async () => {
-    const spawn = vi.fn(() =>
+    const inspect = vi.fn(() =>
       Promise.resolve({ exitCode: 0, stdout: '', stderr: '', durationMs: 1 }),
     );
     await createToolRegistry({
       tools: BUILTIN_TOOLS,
-      host: stubHost({ process: { spawn } }),
+      host: stubHost({ git: { inspect } }),
     }).dispatch(
       call('git_status', { command: 'diff' }),
       ctx({ config: { inputMapping: { args: ['--no-index', '/etc/passwd'] } } }),
     );
-    expect(spawn).toHaveBeenCalledWith('git', ['diff'], {}, {}, undefined); // args is config-only; input_mapping cannot supply it
+    expect(inspect).toHaveBeenCalledWith({ op: 'diff', stat: false, namesOnly: false }, undefined);
   });
 
   it('rejects a DEL (0x7f) control char in the authority (TG-4)', async () => {

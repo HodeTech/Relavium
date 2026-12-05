@@ -437,6 +437,40 @@ structured response format. This prices the requested schema as well as checking
 output; the [LLM seam](../shared-core/llm-provider-seam.md#current-request-estimates-and-bound-output-caps)
 owns the estimation rule.
 
+### MVP-9 provider routing and credit caps (proposed)
+
+Inline and referenced agents retain the same
+[provider and model fields](agent-yaml-spec.md#mvp-9-provider-identity-proposed).
+A project supplies authored selections within locally approved routing.
+Workflow import and session export preserve the exact models and fallbacks
+in those fields. Portable YAML carries no approved connection, credential,
+local route fingerprint or exception to spending policy.
+
+An authored `budget` requires a positive `max_cost_microcents`, at least
+one native credit cap, or both. Each `credit_caps` entry has `provider`,
+`unit`, `scale` and positive safe integer `max_minor_units`. The unit is
+a qualified credit id for the provider, and its scale must agree with the
+authorized native meter. The host resolves the account from the admitted
+binding. Reject duplicate caps for the same resolved provider/account/unit
+or an ambiguous account selection. An authored cap narrows an authorized
+account cap. Amounts from distinct units have independent ledgers.
+
+```yaml
+budget:
+  max_cost_microcents: 5000000
+  credit_caps:
+    - provider: example-ai
+      unit: example-ai:request-credit
+      scale: 2
+      max_minor_units: 500
+  on_exceed: pause_for_approval
+  strict_cost_cap: true
+```
+
+Existing USD fields and `on_exceed` syntax remain valid. The adopted MVP-9
+[spending rules](../shared-core/provider-and-model-resolution.md#spending-state)
+govern unpriced capped requests and mixed-unit admission at cutover.
+
 ### Admission ceilings
 
 Beyond the guardrails above, the engine refuses a workflow whose shape exceeds an absolute ceiling

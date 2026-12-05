@@ -94,6 +94,23 @@ globalThis.WebSocket = denied('WebSocket');
 syncBuiltinESMExports();
 const localFetch = globalThis.fetch;
 let writeDispatches = 0;
+
+/** @param {{content?: unknown}} message @param {string} prompt */
+function matchesChatPrompt(message, prompt) {
+  if (typeof message.content !== 'string') return false;
+  const separator =
+    '\n\n[Observation recorded by Relavium when this turn started, not typed by the user: ';
+  const observation = message.content.lastIndexOf(separator);
+  if (observation === -1 || !message.content.endsWith(']')) return false;
+  const userText = message.content.slice(0, observation);
+  return (
+    userText === prompt ||
+    (userText.includes('origin="host environment"') &&
+      /<\/relavium-context:[a-f0-9]{16,64}>\n\n$/u.test(userText.slice(0, -prompt.length)) &&
+      userText.endsWith(prompt))
+  );
+}
+
 globalThis.fetch = async (input, init) => {
   if (typeof input === 'string' && input.startsWith('data:application/octet-stream;base64,'))
     return localFetch(input, init);
@@ -104,6 +121,8 @@ globalThis.fetch = async (input, init) => {
   const body = JSON.parse(raw);
   const writeFixture = process.env.RELAVIUM_PACKAGE_SMOKE_WRITE === '1';
   const secondWriteCall = writeFixture && writeDispatches === 1;
+  const latest = Array.isArray(body.messages) ? body.messages.at(-1) : undefined;
+  const prompt = process.env.RELAVIUM_PACKAGE_SMOKE_PROMPT;
   const valid =
     request.url === 'https://api.openai.com/v1/chat/completions' &&
     request.method === 'POST' &&
@@ -120,8 +139,10 @@ globalThis.fetch = async (input, init) => {
             message.role === 'user' &&
             message.content === process.env.RELAVIUM_PACKAGE_SMOKE_PROMPT,
         )
-      : body.messages.at(-1)?.role === 'user' &&
-        body.messages.at(-1)?.content === process.env.RELAVIUM_PACKAGE_SMOKE_PROMPT) &&
+      : latest?.role === 'user' &&
+        (process.env.RELAVIUM_PACKAGE_SMOKE_CHAT === '1'
+          ? matchesChatPrompt(latest, prompt)
+          : latest.content === prompt)) &&
     (!writeFixture || writeDispatches < 2);
   if (!valid) return denied('unexpected-fetch')();
   record({

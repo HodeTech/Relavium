@@ -57,8 +57,21 @@ const MOUSE_REPORTS = {
 export const CHAT_KEYS = {
   send: {
     keys: 'Enter',
-    verb: 'send what you typed, or run the command',
+    verb: 'queue a plain draft during work. When idle, send the draft, run the command, or send waiting messages together from an empty prompt',
     presses: [{ input: '', key: { return: true } }],
+  },
+  queueRecall: {
+    keys: '↑',
+    verb: 'from an empty draft, take the last queued message back to edit it',
+    presses: [{ input: '', key: { upArrow: true } }],
+  },
+  queueManage: {
+    keys: 'Ctrl+X then q',
+    verb: 'open the waiting message controls to remove the shown message',
+    presses: [
+      { input: 'x', key: { ctrl: true } },
+      { input: 'q', key: {} },
+    ],
   },
   newline: {
     keys: 'Ctrl+J',
@@ -147,7 +160,7 @@ export const CHAT_KEYS = {
   },
   stop: {
     keys: 'Esc',
-    verb: 'stop the running turn and keep the chat',
+    verb: 'stop the running turn from the composer and continue with waiting messages',
     presses: [{ input: '', key: { escape: true } }],
   },
   scroll: {
@@ -182,7 +195,7 @@ export const CHAT_KEYS = {
   },
   interrupt: {
     keys: 'Ctrl+C',
-    verb: 'clear what you typed; on an empty prompt, press twice to end the chat (back to the Home, in a chat the Home opened)',
+    verb: 'stop the turn and pause waiting messages. When idle, clear the draft, then a paused queue. Press twice when empty to leave',
     presses: [{ input: 'c', key: { ctrl: true } }],
   },
 } as const satisfies Readonly<Record<string, ChatKeyDefinition>>;

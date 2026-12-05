@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
 import { AgentSchema, SessionContextSchema } from '@relavium/shared';
 import {
@@ -39,6 +40,7 @@ function fixture(
     overflow?: boolean | number;
     provider?: Partial<LlmProvider>;
     fallbackProvider?: Partial<LlmProvider>;
+    fallbackModel?: string;
     mainInputTokens?: number;
     onRequest?: (request: LlmRequest) => void | Promise<void>;
     memory?: { type: 'none' | 'summary' } | { type: 'window'; window_size: number };
@@ -129,6 +131,7 @@ function fixture(
     keyFor: () => 'offline-placeholder',
     sleep: () => Promise.resolve(),
     newAbortController: createAbortController,
+    requestContext: noRequestContext,
     reserveEffectTurnKey: () => ++key,
     emit: (e) => {
       events.push(e);
@@ -157,7 +160,11 @@ function fixture(
           ? {}
           : {
               fallback_chain: [
-                { provider: 'anthropic', model: 'fallback-fixture', max_attempts: 1 },
+                {
+                  provider: 'anthropic',
+                  model: options.fallbackModel ?? 'fallback-fixture',
+                  max_attempts: 1,
+                },
               ],
             }),
         ...(options.memory === undefined ? {} : { memory: options.memory }),
@@ -188,6 +195,93 @@ function fixture(
 }
 
 describe('W7 measured atomic compaction and active-entry budget outcomes', () => {
+  it.each(['pre-send', 'overflow'] as const)(
+    'holds one context capture across %s request construction',
+    async (path) => {
+      let captures = 0;
+      const h = fixture({
+        ...(path === 'overflow'
+          ? { history: [text('old'), text('middle'), text('latest')], overflow: true }
+          : { threshold: 0.7 }),
+        window: 12_000,
+        deps: {
+          requestContext: () => ({
+            sections: [markUntrusted(`WORKSPACE_CAPTURE_${++captures}`)],
+            sectionTokens: [6],
+            stableCount: 1,
+            tokens: 6,
+            notices: [{ kind: 'context-ready' }],
+            tail: {
+              date: '2026-11-30',
+              weekday: 'Monday',
+              time: '09:30',
+              utcOffset: '+00:00',
+              timeZone: 'UTC',
+              mode: 'ask',
+            },
+          }),
+        },
+      });
+      await h.session.sendMessage('pending user input');
+      expect(captures).toBe(1);
+      const foreground = h.requests.filter((request) => request.maxTokens === 64);
+      const summary = h.requests.filter((request) => request.maxTokens === 4096);
+      expect(summary.length).toBeGreaterThan(0);
+      expect(foreground).toHaveLength(path === 'overflow' ? 2 : 1);
+      for (const request of summary) {
+        expect(body(request)).not.toMatch(
+          /WORKSPACE_CAPTURE|Observation recorded|context observation/u,
+        );
+        expect(request.cache).toBeUndefined();
+      }
+      const contextParts = (request: LlmRequest) =>
+        request.messages
+          .flatMap(({ content }) => content)
+          .filter(
+            (part) =>
+              part.type === 'text' &&
+              /WORKSPACE_CAPTURE|Observation recorded|context observation/u.test(part.text),
+          );
+      const latest = foreground.at(-1);
+      if (latest === undefined) throw new Error('expected a foreground request');
+      const expected = contextParts(latest);
+      expect(expected).toHaveLength(3);
+      for (const request of foreground) expect(contextParts(request)).toEqual(expected);
+      expect(h.session.lastRequestComposition()).toMatchObject({
+        totalTokens: estimateRequestTokens({
+          system: latest.system ?? '',
+          messages: latest.messages,
+        }),
+        regionTokens: 6,
+      });
+    },
+  );
+
+  it('attributes cache status to the invoked entry and omits a denied request', async () => {
+    const fallback = fixture({
+      auto: false,
+      fallbackProvider: {},
+      fallbackModel: 'claude-haiku-4-5',
+      deps: { promptCache: { enabled: true } },
+    });
+    await fallback.session.sendMessage('primary');
+    expect(fallback.requests[0]?.cache).toBeUndefined();
+    expect(fallback.session.lastRequestComposition()).toMatchObject({ cacheEnabled: false });
+
+    const denied = fixture({
+      auto: false,
+      deps: {
+        promptCache: { enabled: true },
+        preEgress: () => {
+          throw new BudgetPauseError(1, 2, 3);
+        },
+      },
+    });
+    await denied.session.sendMessage('denied');
+    expect(denied.requests).toEqual([]);
+    expect(denied.session.lastRequestComposition()).toBeUndefined();
+  });
+
   for (const cancel of [false, true])
     it(`rolls back a rejected completion boundary without undoing cancellation (${cancel})`, async () => {
       const events: SessionStreamEvent[] = [];

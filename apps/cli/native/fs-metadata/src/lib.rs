@@ -19,12 +19,23 @@ macro_rules! trace_failure {
 mod common;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod linux_overlay_inspection;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod macos_managed_admission;
 #[allow(dead_code)]
 mod profile_api;
 #[allow(dead_code)]
 mod stage_index;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod structural;
+#[cfg(windows)]
+#[path = "structural_windows.rs"]
+mod structural;
+#[cfg(target_os = "macos")]
+mod undo_sync;
 #[cfg(unix)]
 mod unix_private_guard;
 #[cfg(unix)]

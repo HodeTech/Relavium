@@ -1,4 +1,10 @@
-import { ProviderInvocationWork, retiringStream } from './adapters/invocation-work.js';
+import {
+  ignoreObserverRejection,
+  ProviderInvocationWork,
+  reportsNativeInvocation,
+  retiringStream,
+  withChatDispatchObserver,
+} from './adapters/invocation-work.js';
 import { ContentPartSchema, StopReasonSchema, ownUsageEvidence } from '@relavium/shared';
 import type {
   AbortSignalLike,
@@ -33,6 +39,7 @@ import type {
 } from './types.js';
 import { catalogModel } from './catalog/lookup.js';
 import { acceptedTiers } from './reasoning-wire.js';
+import { canUseExplicitPromptCache, type PricingOverlay } from './cost-tracker.js';
 import {
   deriveOwnedRequestMessages,
   ownLlmRequest,
@@ -41,6 +48,7 @@ import {
   outputCapPlanForRequest,
   selectOwnedRequest,
   withOwnedRequestSignal,
+  withoutOwnedRequestCache,
   withoutOwnedRequestEffort,
   type OwnedLlmRequest,
   type RequestCandidate,
@@ -235,6 +243,7 @@ export type AttemptRecord = Omit<InternalAttemptRecord, 'providerInvoked' | 'usa
  */
 export interface PreAttemptInfo extends OutputCapIdentity {
   readonly outputCapPlan: PreparedOutputCapPlan;
+  readonly cacheWritePossible?: true;
 }
 
 export type PreAttemptHook = (info: PreAttemptInfo) => void | Promise<void>;
@@ -256,6 +265,7 @@ export interface FallbackChainOptions {
    * needed an `as unknown as CostTracker` to stand in for a class it was never pretending to be.
    */
   readonly costTracker?: Pick<CostTracker, 'record'>;
+  readonly cachePricing?: PricingOverlay;
   /** Visibility hook fired once per attempt (succeeded / failed / skipped). */
   readonly onAttempt?: (record: AttemptRecord) => void;
   /** Late pricing fault after public completion; latch host money health without reopening the terminal. */
@@ -265,6 +275,8 @@ export interface FallbackChainOptions {
    * See {@link PreAttemptHook}.
    */
   readonly preAttempt?: PreAttemptHook;
+  /** Synchronous host observer of the selected chat request at provider dispatch. */
+  readonly onProviderInvoked?: (info: PreAttemptInfo, request: LlmRequest) => undefined;
   readonly beginUsageInvocation?: (info: PreAttemptInfo) => Promise<UsageInvocation>;
   /** Execution-local lifetime entry before invoking a raw producer; never request data or admission. */
   readonly retainWork?: <T>(factory: () => Promise<T>) => Promise<T>;
@@ -651,7 +663,11 @@ export class FallbackChain {
 
   #beginEntry(entry: FallbackPlanEntry, run: ChainRun): SelectedChainRequest {
     try {
-      return { ok: true, request: run.beginEntry(entry) };
+      const request = run.beginEntry(entry);
+      const omitCache =
+        request.cache?.enabled === true &&
+        !canUseExplicitPromptCache(candidateFor(entry), this.#options.cachePricing);
+      return { ok: true, request: omitCache ? withoutOwnedRequestCache(request) : request };
     } catch (error) {
       return { ok: false, error: this.#errorOf(error, entry.provider.id) };
     }
@@ -896,7 +912,11 @@ export class FallbackChain {
         entry.provider.id,
         record.customEndpoint ? 'custom' : 'official',
       );
-      const info: PreAttemptInfo = Object.freeze({ ...plan, outputCapPlan: plan });
+      const info: PreAttemptInfo = Object.freeze({
+        ...plan,
+        outputCapPlan: plan,
+        ...(entryReq.cache?.enabled === true ? { cacheWritePossible: true as const } : {}),
+      });
       record = { ...record, preAttemptInfo: info };
       await this.#options.preAttempt?.(info);
       const coverage = await this.#options.beginUsageInvocation?.(info);
@@ -911,8 +931,12 @@ export class FallbackChain {
         throw new LlmProviderError(this.#cancelledError(entry.provider.id));
       }
       deadline = this.#openDeadline(entryReq);
-      const generate = entry.provider.generate.bind(entry.provider);
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- Keep method identity, then bind before calling.
+      const method = entry.provider.generate;
+      const generate = method.bind(entry.provider);
       const request = deadline === undefined ? entryReq : withSignal(entryReq, deadline.signal);
+      const observeInvocation = this.#observeInvocation(info, request, () => primaryClosed);
+      const reportsNative = observeInvocation !== undefined && reportsNativeInvocation(method);
       if (this.#aborted(entryReq)) {
         throw new LlmProviderError(this.#cancelledError(entry.provider.id));
       }
@@ -923,24 +947,27 @@ export class FallbackChain {
         if (this.#aborted(request))
           throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
         record = { ...record, providerInvoked: true };
-        return generate(
-          request,
-          key,
-          this.#invocationOptions(
-            invocation,
-            info,
-            () => record,
-            (next) => {
-              record = next;
-            },
-            () => primaryClosed,
-            () => {
-              if (primaryClosed || this.#aborted(request))
-                throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
-            },
-            (failure) => {
-              nativeBoundaryFailure = failure;
-            },
+        return this.#callProvider(reportsNative ? undefined : observeInvocation, () =>
+          generate(
+            request,
+            key,
+            this.#invocationOptions(
+              invocation,
+              info,
+              () => record,
+              (next) => {
+                record = next;
+              },
+              () => primaryClosed,
+              () => {
+                if (primaryClosed || this.#aborted(request))
+                  throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
+              },
+              (failure) => {
+                nativeBoundaryFailure = failure;
+              },
+              reportsNative ? observeInvocation : undefined,
+            ),
           ),
         );
       });
@@ -1037,8 +1064,7 @@ export class FallbackChain {
     let captured: LlmResult;
     try {
       usage = knownUsage;
-      folded =
-        knownUsage === undefined ? { unpriced: false } : this.#foldUsage(entry.model, knownUsage);
+      folded = knownUsage === undefined ? { unpriced: false } : this.#foldUsage(record, knownUsage);
       if (captureFailure !== undefined) throw captureFailure.error;
       if (projection === undefined) throw new Error('generated response capture is missing');
       if (!projection.ok) throw projection.error;
@@ -1190,7 +1216,7 @@ export class FallbackChain {
     try {
       if (error.usage !== undefined) {
         usage = ownUsageEvidence(error.usage);
-        folded = this.#foldUsage(record.model, usage);
+        folded = this.#foldUsage(record, usage);
       }
     } catch (cause) {
       error = Object.freeze({
@@ -1249,7 +1275,11 @@ export class FallbackChain {
         entry.provider.id,
         record.customEndpoint ? 'custom' : 'official',
       );
-      const info: PreAttemptInfo = Object.freeze({ ...plan, outputCapPlan: plan });
+      const info: PreAttemptInfo = Object.freeze({
+        ...plan,
+        outputCapPlan: plan,
+        ...(entryReq.cache?.enabled === true ? { cacheWritePossible: true as const } : {}),
+      });
       record = { ...record, preAttemptInfo: info };
       await this.#options.preAttempt?.(info);
       const coverage = await this.#options.beginUsageInvocation?.(info);
@@ -1268,8 +1298,12 @@ export class FallbackChain {
       // was reading SSE — but the chain accepts ANY `LLMProvider`: a cassette, a test double, and in Phase 2
       // a managed gateway. A rule enforced only inside implementations we happen to own is a coincidence.
       deadline = this.#openDeadline(entryReq);
-      const stream = entry.provider.stream.bind(entry.provider);
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- Keep method identity, then bind before calling.
+      const method = entry.provider.stream;
+      const stream = method.bind(entry.provider);
       const request = deadline === undefined ? entryReq : withSignal(entryReq, deadline.signal);
+      const observeInvocation = this.#observeInvocation(info, request, () => primaryClosed);
+      const reportsNative = observeInvocation !== undefined && reportsNativeInvocation(method);
       if (this.#aborted(entryReq)) {
         throw new LlmProviderError(this.#cancelledError(entry.provider.id));
       }
@@ -1283,24 +1317,27 @@ export class FallbackChain {
         if (this.#aborted(request))
           throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
         record = { ...record, providerInvoked: true };
-        const source = stream(
-          request,
-          key,
-          this.#invocationOptions(
-            invocation,
-            info,
-            () => record,
-            (next) => {
-              record = next;
-            },
-            () => primaryClosed,
-            () => {
-              if (primaryClosed || this.#aborted(request))
-                throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
-            },
-            (failure) => {
-              nativeBoundaryFailure = failure;
-            },
+        const source = this.#callProvider(reportsNative ? undefined : observeInvocation, () =>
+          stream(
+            request,
+            key,
+            this.#invocationOptions(
+              invocation,
+              info,
+              () => record,
+              (next) => {
+                record = next;
+              },
+              () => primaryClosed,
+              () => {
+                if (primaryClosed || this.#aborted(request))
+                  throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
+              },
+              (failure) => {
+                nativeBoundaryFailure = failure;
+              },
+              reportsNative ? observeInvocation : undefined,
+            ),
           ),
         );
         const verified = verifyStreamGrammar(
@@ -1494,7 +1531,7 @@ export class FallbackChain {
     }
     let folded: FoldedUsage;
     try {
-      folded = this.#foldUsage(entry.model, usage);
+      folded = this.#foldUsage(record, usage);
     } catch (err) {
       // A FIXED message, with the original only as `cause`. The raw text is arbitrary — a custom tracker's
       // throw — and this message is serialized into `session:turn_completed.error` / `node:failed.error`,
@@ -1780,6 +1817,36 @@ export class FallbackChain {
         );
   }
 
+  #observeInvocation(
+    info: PreAttemptInfo,
+    request: LlmRequest,
+    isClosed: () => boolean,
+  ): (() => void) | undefined {
+    let observer: FallbackChainOptions['onProviderInvoked'];
+    try {
+      observer = this.#options.onProviderInvoked;
+    } catch {
+      return undefined;
+    }
+    if (observer === undefined) return undefined;
+    let reported = false;
+    return () => {
+      if (reported || isClosed() || this.#aborted(request)) return;
+      reported = true;
+      try {
+        ignoreObserverRejection(observer(info, request));
+      } catch {
+        // Observation cannot adopt or replace the provider's result, or influence accounting.
+      }
+    };
+  }
+
+  #callProvider<T>(observeInvocation: (() => void) | undefined, invoke: () => T): T {
+    const result = invoke();
+    observeInvocation?.();
+    return result;
+  }
+
   /** Register exact producer Promise before invoking it; host-entry failure cannot become failover. */
   #retainWork<T>(factory: () => Promise<T>): Promise<T> {
     const retain = this.#options.retainWork;
@@ -1984,11 +2051,15 @@ export class FallbackChain {
    * defect — without also swallowing a throw from the attempt observer, which is the consumer's bug and keeps
    * propagating on both paths exactly as before.
    */
-  #foldUsage(model: string, usage: UsageEvidence): FoldedUsage {
+  #foldUsage(record: InternalAttemptRecord, usage: UsageEvidence): FoldedUsage {
     if (usage.kind !== 'complete') return { unpriced: false };
     let cost: CostUpdate | undefined;
     try {
-      cost = this.#options.costTracker?.record(model, usage.usage);
+      const tracker = this.#options.costTracker;
+      cost =
+        record.preAttemptInfo?.cacheWritePossible === true
+          ? tracker?.record(record.model, usage.usage, true)
+          : tracker?.record(record.model, usage.usage);
     } catch (error_) {
       let unknownModel = false;
       try {
@@ -2035,7 +2106,7 @@ export class FallbackChain {
     void receiptPending;
     let folded: FoldedUsage;
     try {
-      folded = this.#foldUsage(record.model, usage);
+      folded = this.#foldUsage(record, usage);
     } catch (cause) {
       const error = makeLlmError({
         provider: record.provider,
@@ -2077,6 +2148,7 @@ export class FallbackChain {
     isClosed: () => boolean,
     assertActive: () => void,
     boundaryFailure: (failure: NativeBoundaryFailure) => void,
+    observeInvocation?: () => void,
   ): LlmInvocationOptions {
     const options: LlmInvocationOptions = {
       retainWork:
@@ -2151,14 +2223,16 @@ export class FallbackChain {
         assertActive();
       },
     };
-    return work === undefined || options.beforeNativeRetry === undefined
-      ? options
-      : Object.assign(work, {
-          beforeNativeRetry: options.beforeNativeRetry,
-          ...(options.nativeInvocationStarted === undefined
-            ? {}
-            : { nativeInvocationStarted: options.nativeInvocationStarted }),
-        });
+    const effective =
+      work === undefined || options.beforeNativeRetry === undefined
+        ? options
+        : Object.assign(work, {
+            beforeNativeRetry: options.beforeNativeRetry,
+            ...(options.nativeInvocationStarted === undefined
+              ? {}
+              : { nativeInvocationStarted: options.nativeInvocationStarted }),
+          });
+    return withChatDispatchObserver(effective, observeInvocation);
   }
 
   #emit(record: InternalAttemptRecord): void {

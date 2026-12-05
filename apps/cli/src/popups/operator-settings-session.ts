@@ -1,0 +1,1459 @@
+import { basename, join } from 'node:path';
+
+import { REVIEWER_SESSION_MODEL, type GlobalConfig } from '@relavium/shared';
+
+import type { LoadedConfig } from '../config/load.js';
+import {
+  OPERATOR_SETTINGS,
+  SETTINGS_SECTIONS,
+  configuredSetting,
+  homeOnlySettingsSection,
+  settingEffect,
+  settingId,
+  settingValueFits,
+  type OperatorSetting,
+  type SettingValue,
+} from '../config/operator-settings.js';
+import { ConfigRecoveryError, RetainedConfigRecoveryError } from '../config/recovery.js';
+import { describeChatLimit, describeCompactionPreference } from '../config/resolve.js';
+import {
+  ConfigRevisionChangedError,
+  ConfigWriteRefusedError,
+  ConfigWriteSizeError,
+  RepositoryConfigTargetError,
+  type PreparedOperatorSetting,
+  type PreparedPreferenceRestore,
+} from '../config/write.js';
+import {
+  canEnableNodeTestConfinement,
+  qualifiedNodeTestCommand,
+  unavailableDetail,
+  type ConfinementState,
+} from '../engine/tool-host/confinement/state.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import { CliError } from '../process/cli-error.js';
+import { displayPath } from '../render/notation.js';
+import { displayRoots } from '../render/display-roots.js';
+import { resolveMouseMode, resolveRenderMode } from '../render/render-mode.js';
+import { flowLine } from '../render/tui/flow-text.js';
+import { clipLine } from '../render/tui/sheet-frame.js';
+import { displayWidth } from '../render/tui/viewport.js';
+import { CLI_VERSION } from '../version.js';
+
+import type { CurrentProjectConfinementStatus } from '../engine/tool-host/confinement/macos-current-project.js';
+import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
+import { INLINE_LIST_MAX_ROWS } from './geometry.js';
+import { currentProviderOf } from './models-popup.js';
+import { scrubPopupText } from './popup-text.js';
+import {
+  KEEP_REVIEWER_MODEL_ROW,
+  reviewerModelOfRow,
+  reviewerModelPicker,
+} from './reviewer-model-picker.js';
+import {
+  AUTO_RISKS_ROW_ID,
+  AUTO_RISKS_WITHDRAW_KEY,
+  autoRisksRow,
+  openAutoRisksReader,
+  openAutoRisksWithdrawal,
+} from './auto-risks-settings.js';
+import { openHistoryMaintenance } from './history-maintenance-session.js';
+import type { OperatorSettingsPort, SettingsSection } from './operator-settings-port.js';
+import type { PopupContext, PopupOpenResult } from './popup-host.js';
+import type { PopupStep } from './popup-reducer.js';
+import { startPopupWork } from './popup-work.js';
+import { pathLines, reviewedPath, SETTINGS_REPORT_WIDTH } from './settings-path.js';
+import {
+  openSettings,
+  settingsAvailable,
+  type SettingsKind,
+  type SettingsOpenRequest,
+} from './settings-port.js';
+
+const SEARCH = { key: '/', verb: 'search' };
+const PATH = { key: 'f', verb: 'config file', short: 'file' };
+const RESET = { key: 'd', verb: 'reset', firstPressOnly: true } as const;
+const REFRESH = { key: 'r', verb: 'retry' };
+const LOW_LIMIT =
+  'Lower limits apply across repositories and can conflict with a repository setting.';
+const LOAD_ERROR: Extract<PopupContent, { kind: 'error' }> = {
+  kind: 'error',
+  what: 'Configuration could not be read.',
+  next: 'Correct the configuration and retry.',
+};
+const RESTORE = 'Restore editable preferences';
+const RESTORE_UNAVAILABLE = 'Private recovery publication is unavailable on this platform.';
+
+const LINKS = [
+  {
+    id: 'models',
+    label: 'Models',
+    detail: 'Open /models',
+    effect: 'Choose the model and provider used in this chat.',
+  },
+  {
+    id: 'mode',
+    label: 'Mode',
+    detail: 'Open /mode',
+    effect: 'Choose when Relavium can act and when it asks you for approval.',
+  },
+  {
+    id: 'effort',
+    label: 'Reasoning effort',
+    detail: 'Open /effort',
+    effect: 'Adjust how much reasoning the current model uses on its next answer.',
+  },
+  {
+    id: 'permissions',
+    label: 'Command permissions',
+    detail: 'Open /permissions',
+    effect:
+      'See which commands can run, which ask for approval and whether confinement is available.',
+  },
+] as const satisfies readonly { id: SettingsKind; label: string; detail: string; effect: string }[];
+
+interface SectionSteps {
+  readonly section: SettingsSection;
+  readonly list: number;
+  readonly number: number;
+  readonly choice: number;
+  readonly confirm: number;
+  readonly path: number;
+}
+
+interface Draft {
+  readonly row: OperatorSetting;
+  readonly steps: SectionSteps;
+  readonly entry?: string;
+}
+
+interface PendingSave {
+  readonly draft: Draft;
+  readonly prepared: PreparedOperatorSetting;
+  readonly summary: PopupContent;
+  readonly value: SettingValue | undefined;
+}
+
+function valueLabel(row: OperatorSetting, value: SettingValue | undefined): string {
+  if (row.kind === 'model')
+    return value === undefined || value === REVIEWER_SESSION_MODEL
+      ? 'Session model'
+      : scrubPopupText(String(value));
+  if (value === undefined) return 'Off';
+  if (typeof value === 'boolean') return value ? 'On' : 'Off';
+  if (row.kind === 'choice')
+    return row.options.find((option) => option.value === value)?.label ?? 'Unavailable';
+  if (row.kind === 'count' && row.unit === 'percent' && typeof value === 'number')
+    return value < 0.01
+      ? '<1%'
+      : new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 2 }).format(value);
+  return String(value);
+}
+
+function timing(row: OperatorSetting): string {
+  if (row.timing === 'restart') return 'Applies the next time Relavium starts.';
+  if (row.timing === 'model-list') return 'Applies the next time you list models from the shell.';
+  return 'Applies to new or reopened chats.';
+}
+
+function report(lines: readonly string[]): Extract<PopupContent, { kind: 'report' }> {
+  return { kind: 'report', lines: lines.flatMap((line) => wrapRows(line, SETTINGS_REPORT_WIDTH)) };
+}
+
+const UNAVAILABLE_SETTING_PREFIX = 'unavailable:';
+
+function explainUnavailableSetting(row: PopupListRow): PopupListRow {
+  if (row.enabled !== false || row.section === true) return row;
+  return {
+    ...row,
+    id: `${UNAVAILABLE_SETTING_PREFIX}${row.id}`,
+    enabled: true,
+    detail: 'Unavailable',
+    enterVerb: 'view reason',
+    deliberateEnter: undefined,
+    controls: undefined,
+  };
+}
+
+function saveError(cause: unknown): string {
+  if (cause instanceof ConfigRecoveryError) return cause.message;
+  if (cause instanceof ConfigRevisionChangedError)
+    return 'File changed. Review the current value and retry.';
+  if (cause instanceof ConfigWriteRefusedError)
+    return 'The selected config is a symbolic link. Choose a regular config file.';
+  if (cause instanceof ConfigWriteSizeError)
+    return 'Could not save. The resulting config exceeds the 256 KiB file size limit.';
+  if (cause instanceof RepositoryConfigTargetError) return cause.message;
+  if (cause instanceof CliError && cause.code === 'invalid_invocation')
+    return flowLine(cause.message);
+  return 'Could not save. Check the selected config and try again.';
+}
+
+export function openOperatorSettings(
+  request: SettingsOpenRequest,
+  port: OperatorSettingsPort,
+): PopupOpenResult {
+  const { host, origin } = request;
+  const confinement = request.port.permissions?.confinement;
+  const projectConfinement = confinement?.currentProject;
+  const atHome = request.port.surface === 'home';
+  const sections = SETTINGS_SECTIONS.filter(({ id }) => atHome || !homeOnlySettingsSection(id));
+  const target = reviewedPath(displayPath(port.target, displayRoots(undefined, port.home)));
+  const fileLabel = reviewedPath(basename(port.target));
+  const targetSummary = displayWidth(target) <= 42 ? target : clipLine(`…/${fileLabel}`, 42);
+  const header = `Editing ${targetSummary}${port.explicit ? ' (--config)' : ''}`;
+  const pathStep: PopupContent = {
+    kind: 'report',
+    lines: ['Operator config', ...pathLines(port.target)],
+    page: true,
+  };
+  const sectionSteps = new Map<SettingsSection, SectionSteps>();
+  const specs: PopupStep[] = [
+    {
+      name: 'Settings',
+      content: { kind: 'loading', what: 'Reading settings' },
+      enter: 'open',
+      controls: [SEARCH, PATH],
+      legendKeep: ['Enter', '/', 'f'],
+    },
+    {
+      name: 'Search',
+      back: 0,
+      content: { kind: 'list', rows: [] },
+      filter: true,
+      legendKeep: ['Enter'],
+      closeGivesWay: true,
+    },
+    { name: 'Config file', back: 0, content: pathStep },
+  ];
+  for (const section of sections) {
+    const list = specs.length;
+    const steps = {
+      section: section.id,
+      list,
+      number: list + 1,
+      choice: list + 2,
+      confirm: list + 3,
+      path: list + 4,
+    };
+    sectionSteps.set(section.id, steps);
+    specs.push(
+      {
+        name: section.label,
+        back: 0,
+        content: { kind: 'list', rows: [] },
+        controls: [SEARCH, PATH],
+        legendKeep: ['Enter', 'd', 'f', '/'],
+        closeGivesWay: true,
+      },
+      {
+        name: 'Edit value',
+        back: list,
+        content: report([]),
+        filter: true,
+        integerEntry: true,
+        deliberateEnter: true,
+        wholeReport: true,
+        enter: 'save',
+        closeGivesWay: true,
+      },
+      { name: 'Choose value', back: list, content: { kind: 'form' }, enter: 'apply' },
+      {
+        name: 'Confirm',
+        back: list,
+        content: report([]),
+        holds: 'chord',
+        chordOnDemand: true,
+        chord: { verb: 'save' },
+      },
+      { name: 'Config file', back: list, content: pathStep },
+    );
+  }
+  // Reviewer models use the current provider's catalog. Both specialized editors return to safeguards.
+  const safeguardsList = sectionSteps.get('safeguards')?.list;
+  let pickStep: number | undefined;
+  if (safeguardsList !== undefined) {
+    pickStep = specs.length;
+    specs.push({
+      name: 'Reviewer model',
+      back: safeguardsList,
+      content: { kind: 'list', rows: [] },
+      filter: true,
+      legendKeep: ['Enter'],
+      closeGivesWay: true,
+    });
+  }
+  const projectEntry = specs.length;
+  const projectConfirm = projectEntry + 1;
+  const projectReturn = safeguardsList ?? 0;
+  specs.push(
+    {
+      name: 'Node executable',
+      back: projectReturn,
+      content: report([
+        'Choose the Node executable for this project’s confined tests.',
+        'Paste the absolute path to an official signed Node executable.',
+      ]),
+      filter: true,
+      textEntry: true,
+      deliberateEnter: true,
+      enter: 'review',
+    },
+    {
+      name: 'Confirm project setting',
+      back: projectReturn,
+      content: report([]),
+      holds: 'chord',
+      chordOnDemand: true,
+      chord: { verb: 'confirm' },
+    },
+  );
+  type ProjectSetting = {
+    readonly seen: Exclude<CurrentProjectConfinementStatus, { kind: 'unavailable' }>;
+    readonly granted: boolean;
+    readonly runtime: string | undefined;
+  };
+  let pendingProject: ProjectSetting | undefined;
+  let projectReview: readonly string[] = [];
+  const maintenance = sectionSteps.get('maintenance')?.list;
+  const restore = specs.length;
+  const receipt = restore + 1;
+  if (maintenance !== undefined) {
+    specs.push(
+      {
+        name: RESTORE,
+        back: maintenance,
+        content: report([]),
+        holds: 'chord',
+        chordOnDemand: true,
+        chord: { verb: 'restore defaults' },
+      },
+      { name: 'Result', back: maintenance, content: report([]) },
+    );
+  }
+
+  let loaded: LoadedConfig | undefined;
+  let result: string | undefined;
+  let draft: Draft | undefined;
+  let pending: PendingSave | undefined;
+  let pendingRestore: PreparedPreferenceRestore | undefined;
+  let restorePreparation: symbol | undefined;
+  let searchedFrom = 0;
+  const config = (): GlobalConfig => loaded?.globalConfig ?? {};
+
+  const activeLimit = (row: OperatorSetting): string | undefined => {
+    if (row.kind !== 'count' || row.chatLimit === undefined || loaded === undefined) return;
+    if (!atHome && port.activeLimits !== undefined)
+      return `This chat: ${valueLabel(row, port.activeLimits()[row.chatLimit])}`;
+    const { value, source } = describeChatLimit(
+      row.chatLimit,
+      loaded.projectConfig?.chat,
+      loaded.workspaceConfig?.chat,
+      loaded.globalConfig,
+    );
+    return `Next chat: ${valueLabel(row, value ?? row.default)} (${source})`;
+  };
+
+  const terminalHint = (row: OperatorSetting): string | undefined => {
+    const prefs = config().preferences;
+    const mode = resolveRenderMode({
+      outputMode: 'tui',
+      noAltScreenFlag: port.noAltScreen,
+      configAltScreen: prefs?.alt_screen,
+    });
+    const mouse = resolveMouseMode({
+      renderMode: mode,
+      noMouseFlag: port.noMouse,
+      configMouse: prefs?.mouse,
+    });
+    if (row.name === 'alt_screen' && port.noAltScreen)
+      return 'This invocation uses --no-alt-screen.';
+    if (row.name === 'mouse' && (port.noMouse || mode !== 'alt'))
+      return port.noMouse
+        ? 'This invocation uses --no-mouse.'
+        : 'On next start, mouse reporting needs the alternate screen.';
+    if (row.name === 'copy_on_select' && !mouse)
+      return 'On next start, copy on select needs mouse reporting.';
+    return undefined;
+  };
+
+  const compactionHint = (row: OperatorSetting): string | undefined => {
+    if (loaded === undefined || (row.name !== 'auto_compact' && row.name !== 'compact_threshold'))
+      return;
+    const effective = describeCompactionPreference(
+      row.name,
+      loaded.projectConfig?.chat,
+      loaded.workspaceConfig?.chat,
+      loaded.globalConfig,
+    );
+    return `Next chat: ${valueLabel(row, effective.value ?? row.default)} (${effective.source}).`;
+  };
+
+  const nodeTestConfinementAvailable = () => canEnableNodeTestConfinement(confinement?.peek());
+  const nodeTestConfinementBlocker = (state: ConfinementState | undefined): string => {
+    if (state?.kind === 'off')
+      return 'This session has confinement turned off. Check [preferences].confinement in the operator config.';
+    if (state?.kind === 'unavailable') return `${unavailableDetail(state)}. See /doctor.`;
+    if (confinement !== undefined && state === undefined)
+      return 'Checking this checkout for confinement.';
+    return 'Requires a qualified macOS profile. See /doctor.';
+  };
+  const nodeTestConfinementHint = () => {
+    const command = qualifiedNodeTestCommand(confinement?.peek());
+    return command === undefined ? undefined : `In Auto use ${command}.`;
+  };
+  const rowView = (row: OperatorSetting): PopupListRow => {
+    const configured = configuredSetting(config(), row);
+    const tail = configured === undefined ? '' : ' · saved';
+    const on =
+      row.kind === 'count' && row.default === undefined && configured !== undefined ? 'On · ' : '';
+    const confinementState = row.name === 'node_test_confinement' ? confinement?.peek() : undefined;
+    const awaitingNodeProfile =
+      row.name === 'node_test_confinement' &&
+      configured !== true &&
+      !canEnableNodeTestConfinement(confinementState);
+    const skillsPaused =
+      row.table === 'skills' &&
+      (configured ?? row.default) === true &&
+      (loaded?.config.instructions.enabled ?? config().instructions?.enabled) === false;
+    const common = {
+      id: settingId(row),
+      detail: skillsPaused
+        ? 'Paused · instructions off'
+        : `${on}${valueLabel(row, configured ?? row.default)}${tail}`,
+      match: `${row.detail} ${row.name.replaceAll('_', ' ')}`,
+    };
+    const resolved = activeLimit(row);
+    const special = row.section === 'terminal' ? terminalHint(row) : undefined;
+    const extra = [
+      resolved,
+      special,
+      compactionHint(row),
+      skillsPaused ? 'Skills is set to On. Turn on Instructions and rules to use it.' : undefined,
+      row.name === 'auto_compact' ? 'An authored agent can set its own memory policy.' : undefined,
+      row.table === 'reviewer' && row.name === 'mode'
+        ? 'A review sends your eligible recent typed messages and the command as shown to the session’s model provider.'
+        : undefined,
+      row.name === 'node_test_confinement' ? nodeTestConfinementHint() : undefined,
+      row.kind === 'count'
+        ? `Range: ${String(row.bounds.min)}–${String(row.bounds.max)}${row.unit === 'percent' ? '%' : ''}`
+        : undefined,
+      row.section === 'limits' &&
+      row.kind === 'count' &&
+      row.chatLimit !== undefined &&
+      (port.activeMode?.() ?? loaded?.config.chat.defaultMode) === 'auto'
+        ? 'Off removes this operator limit. Approval and budget checks still apply.'
+        : undefined,
+      row.name === 'prompt_cache' && config().preferences?.prompt_cache_ttl === '1h'
+        ? 'The requested 1h lifetime currently uses 5m.'
+        : undefined,
+    ].filter((item) => item !== undefined);
+    return {
+      ...common,
+      label: row.label,
+      ...(awaitingNodeProfile
+        ? {
+            enabled: false,
+            reason: nodeTestConfinementBlocker(confinementState),
+          }
+        : {}),
+      effect: `${row.detail} ${timing(row)}`,
+      effectDetails: extra,
+      enterVerb: row.kind === 'toggle' ? 'toggle' : 'edit',
+      ...(row.kind === 'toggle' ? { deliberateEnter: true } : {}),
+      controls: [
+        SEARCH,
+        PATH,
+        ...(configured === undefined
+          ? []
+          : [
+              row.kind === 'count' && row.default === undefined
+                ? { ...RESET, verb: 'turn off' }
+                : RESET,
+            ]),
+      ],
+    };
+  };
+
+  const modelRows = (): PopupListRow[] => {
+    const state = confinement?.peek();
+    const confinementStatus = state?.kind === 'active' ? 'ready' : state?.kind;
+    return LINKS.filter(({ id }) => settingsAvailable(request.port, id)).map(
+      ({ id, label, detail, effect }) => ({
+        id: `link:${id}`,
+        label,
+        detail,
+        enterVerb: 'open',
+        effect:
+          id === 'models' && atHome
+            ? 'Choose the default model and reasoning effort for new chats.'
+            : id === 'mode' && atHome
+              ? 'Choose the mode that new chats start in. It controls when Relavium asks for approval.'
+              : effect,
+        effectDetails:
+          id === 'permissions' && confinementStatus !== undefined
+            ? [`Confinement is ${confinementStatus}.`]
+            : undefined,
+      }),
+    );
+  };
+
+  const safeguardRows = (): PopupListRow[] => {
+    const confinementState = confinement?.peek();
+    const rows: PopupListRow[] = [];
+    if (port.autoRisks !== undefined) rows.push(autoRisksRow(port.autoRisks, [SEARCH, PATH]));
+    rows.push(
+      {
+        id: 'confinement-heading',
+        label: 'Confinement',
+        section: true,
+        sectionStyle: 'divider',
+        enabled: false,
+      },
+      ...OPERATOR_SETTINGS.filter((row) => row.name === 'node_test_confinement').map((row) =>
+        rowView(row),
+      ),
+    );
+    const project = projectConfinement?.status();
+    if (project !== undefined) {
+      const grantReady =
+        project.kind === 'granted' || canEnableNodeTestConfinement(confinementState);
+      rows.push({
+        id: 'project-confinement-grant',
+        label: 'Current project confinement',
+        detail:
+          project.kind === 'granted'
+            ? 'Access granted'
+            : project.kind === 'off' && project.replaced === true
+              ? 'Project changed · review access'
+              : 'Access off',
+        enabled: project.kind !== 'unavailable' && grantReady,
+        ...(project.kind === 'unavailable'
+          ? { reason: 'The project settings could not be read.' }
+          : !grantReady
+            ? { reason: nodeTestConfinementBlocker(confinementState) }
+            : {}),
+        effect:
+          project.kind === 'granted'
+            ? 'Review withdrawing access across chats. Eligible Auto tests will lose access to a private copy of this checkout.'
+            : 'Give eligible Auto tests access to a private copy of this checkout. The grant applies to this project across chats.',
+        enterVerb: project.kind === 'granted' ? 'review withdrawal' : 'review access',
+      });
+      if (project.kind !== 'unavailable') {
+        rows.push({
+          id: 'project-confinement-node',
+          label: 'Node for confined tests',
+          detail:
+            project.runtime === undefined
+              ? 'Relavium’s Node'
+              : flowLine(reviewedPath(project.runtime)),
+          effect:
+            'Choose the Node executable that runs confined tests in this project. Relavium checks its signature and version at launch.',
+          effectDetails:
+            project.runtime === undefined
+              ? ['Relavium’s Node is the executable that started this Relavium process.']
+              : undefined,
+          enterVerb: 'choose executable',
+        });
+        if (project.runtime !== undefined)
+          rows.push({
+            id: 'project-confinement-node-default',
+            label: 'Use Relavium’s Node for confined tests',
+            effect: 'Clear the project’s executable choice and use the Node that starts Relavium.',
+            enterVerb: 'review',
+          });
+      }
+    }
+    rows.push(
+      {
+        id: 'reviewer-heading',
+        label: 'Reviewer',
+        section: true,
+        sectionStyle: 'divider',
+        enabled: false,
+      },
+      ...OPERATOR_SETTINGS.filter((row) => row.table === 'reviewer').map((row) => rowView(row)),
+    );
+    return rows;
+  };
+
+  const installReport = (): PopupContent => {
+    const dir = loaded?.projectConfigDir;
+    const platform =
+      process.platform === 'darwin'
+        ? 'macOS'
+        : process.platform === 'win32'
+          ? 'Windows'
+          : process.platform === 'linux'
+            ? 'Linux'
+            : process.platform;
+    return {
+      kind: 'report',
+      page: true,
+      lines: [
+        `Relavium ${CLI_VERSION}${CLI_VERSION === '0.0.0-dev' ? ' · source run' : ''}`,
+        `${platform} ${process.arch} · Node ${process.versions.node}`,
+        `Settings display: ${host.getSnapshot().placement === 'overlay' ? 'alternate screen' : 'inline'}`,
+        'Local execution · model requests go to the configured provider.',
+        ...(process.argv[1] === undefined ? [] : ['Launch entry', ...pathLines(process.argv[1])]),
+        'Operator config' + (port.explicit ? ' (--config)' : ''),
+        ...pathLines(port.target),
+        'Operator home',
+        ...pathLines(port.home),
+        'History database',
+        ...pathLines(join(port.home, '.relavium', 'history.db')),
+        ...(loaded === undefined
+          ? ['Repository configuration: could not be read']
+          : dir === undefined
+            ? ['Repository configuration: none']
+            : [
+                'Repository layers (read-only)',
+                ...(loaded?.projectConfig === undefined
+                  ? []
+                  : pathLines(join(dir, 'project.toml'))),
+                ...(loaded?.workspaceConfig === undefined
+                  ? []
+                  : pathLines(join(dir, 'workspace.toml'))),
+              ]),
+        ...(request.openDoctor === undefined ? ['For diagnostics, open /doctor.'] : []),
+      ],
+    };
+  };
+
+  const sectionView = (section: SettingsSection, initialRow?: string): PopupContent => {
+    if (section === 'install') return installReport();
+    if (section === 'maintenance')
+      return {
+        kind: 'list',
+        initialRow,
+        rows: [
+          {
+            id: 'restore',
+            label: RESTORE,
+            detail: process.platform === 'win32' ? 'Unavailable' : 'Review saved settings',
+            enabled: loaded !== undefined && process.platform !== 'win32',
+            reason:
+              process.platform === 'win32'
+                ? RESTORE_UNAVAILABLE
+                : loaded === undefined
+                  ? 'Repair the operator config first.'
+                  : undefined,
+            effect:
+              'Preview the defaults, then clear saved editable preferences. A private copy keeps the previous file available for recovery.',
+            enterVerb: 'review',
+          },
+          ...(port.history === undefined
+            ? []
+            : [
+                {
+                  id: 'archive-history',
+                  label: 'Archive local history',
+                  detail: 'This project',
+                  effect:
+                    'Move finished chats and runs, including failed or canceled runs, out of History and Resume. You can restore them later.',
+                  enterVerb: 'review',
+                },
+                {
+                  id: 'restore-history',
+                  label: 'Restore archived history',
+                  detail: 'This project',
+                  effect:
+                    'Choose a local archive to bring its conversations and runs back to History and Resume.',
+                  enterVerb: 'open',
+                },
+              ]),
+        ].map(explainUnavailableSetting),
+      };
+    return {
+      kind: 'list',
+      lead: result === undefined ? header : `${header} · ${result}`,
+      rows:
+        section === 'models'
+          ? modelRows()
+          : section === 'safeguards'
+            ? safeguardRows().map(explainUnavailableSetting)
+            : OPERATOR_SETTINGS.filter((row) => row.section === section).map((row) => rowView(row)),
+      initialRow,
+    };
+  };
+
+  const searchSections = new Map<string, SettingsSection>();
+
+  const paintSections = (context: PopupContext): void => {
+    searchSections.clear();
+    const rows: PopupListRow[] = [];
+    for (const { id, label, effect } of sections) {
+      const steps = sectionSteps.get(id);
+      if (steps === undefined) continue;
+      const content = sectionView(id);
+      context.setContent(
+        steps.list,
+        content,
+        [SEARCH, PATH],
+        id === 'install' && request.openDoctor !== undefined ? 'open diagnostics' : undefined,
+      );
+      if (id === 'install') {
+        rows.push({
+          id,
+          label,
+          effect,
+          match: 'about platform config path history database version diagnostics',
+          enterVerb: 'go to setting',
+        });
+        searchSections.set(id, id);
+      }
+      if (content.kind !== 'list') continue;
+      for (const row of content.rows) {
+        if (row.section === true) continue;
+        const unavailable = row.id.startsWith(UNAVAILABLE_SETTING_PREFIX);
+        rows.push({
+          ...row,
+          label: `${label} / ${row.label}`,
+          match: [row.match, row.effect].filter((part) => part !== undefined).join(' '),
+          enterVerb: unavailable ? 'view reason' : 'go to setting',
+          deliberateEnter: undefined,
+          controls: [],
+        });
+        searchSections.set(row.id, id);
+      }
+    }
+    context.setContent(1, { kind: 'list', lead: header, rows });
+  };
+
+  const read = (context: PopupContext, publishedResult?: string): boolean => {
+    try {
+      loaded = port.load();
+    } catch {
+      loaded = undefined;
+      const error =
+        publishedResult === undefined
+          ? LOAD_ERROR
+          : {
+              ...LOAD_ERROR,
+              what: publishedResult,
+              next: 'The configuration could not be reloaded. Correct it and retry.',
+            };
+      if (atHome) {
+        context.setContent(
+          0,
+          {
+            kind: 'list',
+            lead: error.what,
+            rows: sections
+              .filter(({ id }) => homeOnlySettingsSection(id))
+              .map(({ id, label, effect }) => ({ id, label, effect })),
+          },
+          [REFRESH, PATH],
+          'open',
+        );
+        context.setContent(1, { kind: 'list', rows: [] });
+      } else context.setContent(0, error, [REFRESH, PATH], false);
+      for (const steps of sectionSteps.values()) {
+        const install = steps.section === 'install';
+        context.setContent(
+          steps.list,
+          homeOnlySettingsSection(steps.section) ? sectionView(steps.section) : error,
+          [REFRESH, PATH],
+          install && request.openDoctor !== undefined
+            ? 'open diagnostics'
+            : steps.section === 'maintenance' && port.history !== undefined
+              ? 'open'
+              : false,
+        );
+      }
+      return false;
+    }
+    context.setContent(
+      0,
+      {
+        kind: 'list',
+        lead: header,
+        rows: sections.map(({ id, label, effect }) => ({ id, label, effect })),
+      },
+      [SEARCH, PATH],
+      'open',
+    );
+    paintSections(context);
+    return true;
+  };
+
+  const openSection = (context: PopupContext, id: string, focus?: string): void => {
+    const steps = [...sectionSteps.values()].find(({ section }) => section === id);
+    if (steps === undefined) return;
+    if (focus !== undefined) {
+      context.setContent(steps.list, { kind: 'loading', what: 'Opening section' });
+      context.setContent(steps.list, sectionView(steps.section, focus));
+    }
+    context.goToStep(steps.list);
+  };
+
+  const showReceipt = (context: PopupContext, lines: readonly string[]): void => {
+    context.setContent(receipt, { ...report(lines), page: true });
+    context.goToStep(receipt);
+  };
+
+  const assertAdmitting = (context: PopupContext): void => {
+    context.signal.throwIfAborted();
+    port.assertAdmitting();
+  };
+
+  const assertMaintenanceAdmitting = (context: PopupContext): void => {
+    assertAdmitting(context);
+    port.assertMaintenanceAdmitting?.();
+  };
+
+  const reviewProject = (context: PopupContext, setting: ProjectSetting): void => {
+    if (projectConfinement === undefined) return;
+    pendingProject = setting;
+    const grantChanged = (setting.seen.kind === 'granted') !== setting.granted;
+    const heading = grantChanged
+      ? setting.granted
+        ? 'Allow confined tests to read this project?'
+        : 'Withdraw this project’s confinement grant?'
+      : 'Save the Node executable for confined tests?';
+    projectReview = [
+      heading,
+      ...pathLines(projectConfinement.root),
+      ...(setting.seen.replaced === true
+        ? ['This checkout changed. Consent belongs to the directory shown here.']
+        : []),
+      ...(grantChanged
+        ? setting.granted
+          ? [
+              'Eligible Auto tests read a private copy of tracked edits and nonignored files. Future edits are included.',
+              'Preparing the private copy adds time before each test. The first command also prepares the private volume.',
+              'Protected paths and known secret files are excluded. Captured test output can reach the model provider, including anything sensitive the test prints.',
+              'Eligible commands stop if confinement cannot start. Other commands follow the Auto permissions policy.',
+            ]
+          : [
+              'New launches and pending writes under this grant stop. A running confined test or an entered checked write can finish.',
+            ]
+        : [
+            ...(setting.runtime === undefined
+              ? ['Use the Node executable that started Relavium.']
+              : pathLines(setting.runtime)),
+            'Relavium verifies the official signature and exact Node version at launch.',
+            'Node 22 uses --experimental-test-isolation=none. Node 24 uses --test-isolation=none. Both require node --test.',
+          ]),
+    ];
+    context.setContent(
+      projectConfirm,
+      { ...report(projectReview), page: true },
+      [],
+      'confirm details',
+    );
+    context.goToStep(projectConfirm);
+  };
+
+  const publishProject = (context: PopupContext, setting: ProjectSetting): void => {
+    if (projectConfinement === undefined) return;
+    context.setContent(projectConfirm, { kind: 'loading', what: 'Saving project setting' });
+    startPopupWork(
+      request.port.workOwner,
+      async () => {
+        assertAdmitting(context);
+        await projectConfinement.save(setting.seen, setting.granted, setting.runtime, () =>
+          assertAdmitting(context),
+        );
+        await confinement?.refresh?.();
+        if (context.signal.aborted) return;
+        read(context, 'Project confinement settings saved.');
+        context.goToStep(projectReturn);
+      },
+      () => {
+        if (context.signal.aborted) return;
+        read(
+          context,
+          'The change could not be confirmed. Review the project setting and try again.',
+        );
+        context.goToStep(projectReturn);
+      },
+    );
+  };
+
+  const openRestore = (context: PopupContext): void => {
+    if (maintenance === undefined || loaded === undefined || process.platform === 'win32') return;
+    const showPreview = () => {
+      assertMaintenanceAdmitting(context);
+      const prepared = port.prepareRestore();
+      if (prepared.removals.length === 0) {
+        showReceipt(context, [
+          'No saved editable preferences to restore.',
+          ...pathLines(port.target),
+        ]);
+        return;
+      }
+      pendingRestore = prepared;
+      const removesStop = prepared.removals.some(
+        ({ row }) =>
+          row.kind === 'count' && row.chatLimit !== undefined && row.default === undefined,
+      );
+      const lines = prepared.removals.flatMap(({ row, previous, effective, source }) => {
+        const after = source === 'Default' ? effective : row.default;
+        const effect = settingEffect(settingId(row), previous, after);
+        const lowersCap =
+          row.kind === 'count' &&
+          row.chatLimit !== undefined &&
+          typeof after === 'number' &&
+          typeof previous === 'number' &&
+          after < previous;
+        return [
+          `${row.label}: ${valueLabel(row, previous)} → ${valueLabel(row, effective)} (${source})`,
+          timing(row),
+          ...(source === 'Default' ? [] : [`Operator fallback: ${valueLabel(row, row.default)}.`]),
+          ...(effect === undefined ? [] : [effect]),
+          ...(lowersCap ? [LOW_LIMIT] : []),
+        ];
+      });
+      context.setContent(
+        restore,
+        {
+          ...report([
+            'Restore saved values to their defaults?',
+            'Operator config',
+            ...pathLines(prepared.target ?? port.target),
+            'The updated file is owner-only.',
+            'A private recovery copy keeps the original file on disk.',
+            ...(removesStop
+              ? [
+                  'In Auto, removing a limit removes that automatic stop wherever a repository or agent leaves it unset.',
+                ]
+              : []),
+            ...(prepared.reformats === true
+              ? ['Comments and ordering can change in the updated file.']
+              : []),
+            ...lines,
+          ]),
+          page: true,
+        },
+        [],
+        'review reset',
+      );
+      context.goToStep(restore);
+    };
+    try {
+      const ready = preparePermissionState();
+      if (ready === undefined) {
+        showPreview();
+        return;
+      }
+      const ticket = Symbol();
+      restorePreparation = ticket;
+      context.setContent(
+        restore,
+        { kind: 'loading', what: 'Checking private recovery support' },
+        [],
+        false,
+      );
+      context.goToStep(restore);
+      startPopupWork(
+        request.port.workOwner,
+        async () => {
+          await ready;
+          if (restorePreparation === ticket && !context.signal.aborted) showPreview();
+        },
+        (cause) => {
+          if (restorePreparation === ticket && !context.signal.aborted)
+            showReceipt(context, [saveError(cause)]);
+        },
+      );
+    } catch (cause) {
+      showReceipt(context, [saveError(cause)]);
+    }
+  };
+
+  const publishRestore = (context: PopupContext): void => {
+    const prepared = pendingRestore;
+    pendingRestore = undefined;
+    if (prepared === undefined) return;
+    try {
+      const { durability, recoveryPath } = prepared.publish(() =>
+        assertMaintenanceAdmitting(context),
+      );
+      const label = `Restored ${String(prepared.removals.length)} editable preferences.`;
+      const reloaded = read(context, label);
+      showReceipt(context, [
+        label,
+        `Applied ${new Date().toISOString()}`,
+        'Operator config',
+        ...pathLines(prepared.target ?? port.target),
+        ...(recoveryPath === undefined
+          ? []
+          : ['Original file · recovery copy', ...pathLines(recoveryPath)]),
+        ...(durability === 'unconfirmed' ? ['Directory sync could not be confirmed.'] : []),
+        ...(reloaded ? [] : ['The updated config could not be reloaded.']),
+      ]);
+    } catch (cause) {
+      read(context);
+      const lines =
+        cause instanceof RetainedConfigRecoveryError
+          ? [
+              saveError(cause.failure),
+              'Original file · recovery copy',
+              ...pathLines(cause.recoveryPath),
+            ]
+          : [saveError(cause)];
+      if (cause instanceof ConfigRecoveryError && cause.unconfirmedCopyPath !== undefined)
+        lines.push(
+          'An unconfirmed recovery file may remain at',
+          ...pathLines(cause.unconfirmedCopyPath),
+        );
+      showReceipt(context, lines);
+    }
+  };
+
+  const numberBody = (row: Extract<OperatorSetting, { kind: 'count' }>, error?: string) =>
+    report([
+      row.label,
+      row.detail,
+      row.unit === 'percent'
+        ? `Enter a whole percentage from 1 to 100. ${timing(row)}`
+        : `Whole number from ${String(row.bounds.min)} to ${String(row.bounds.max)}. ${timing(row)}`,
+      // Only the chat limits meet a repository's own value; the command time limit is the operator's alone.
+      ...(row.section === 'limits' && row.chatLimit !== undefined ? [LOW_LIMIT] : []),
+      ...(error === undefined ? [] : [error]),
+    ]);
+
+  const fail = (context: PopupContext, current: Draft, message: string): void => {
+    result = message;
+    const reloaded = read(context);
+    if (current.row.kind === 'count' && current.entry !== undefined) {
+      if (reloaded) context.setContent(current.steps.number, numberBody(current.row, message));
+      else context.setContent(current.steps.number, LOAD_ERROR, [REFRESH], false);
+      context.goToStep(current.steps.number);
+    } else context.goToStep(current.steps.list);
+  };
+
+  const publish = (
+    context: PopupContext,
+    current: Draft,
+    prepared: PreparedOperatorSetting,
+    value: SettingValue | undefined,
+  ): void => {
+    try {
+      const { durability } = prepared.publish(() => {
+        assertAdmitting(context);
+        if (
+          current.row.name === 'node_test_confinement' &&
+          value === true &&
+          !nodeTestConfinementAvailable()
+        )
+          throw new CliError(
+            'invalid_invocation',
+            'A verified macOS Node profile is required. See /doctor.',
+          );
+      });
+      result =
+        durability === 'confirmed'
+          ? `Saved ${current.row.label} to ${fileLabel}. ${timing(current.row)}`
+          : `Saved ${current.row.label} to ${fileLabel}. Directory sync could not be confirmed.`;
+    } catch (cause) {
+      fail(context, current, saveError(cause));
+      return;
+    }
+    read(context, result);
+    context.goToStep(current.steps.list);
+  };
+
+  const commit = (context: PopupContext, current: Draft, value: SettingValue | null): void => {
+    if (loaded === undefined) return;
+    if (
+      current.row.name === 'node_test_confinement' &&
+      value === true &&
+      !nodeTestConfinementAvailable()
+    ) {
+      fail(context, current, 'A verified macOS Node profile is required. See /doctor.');
+      return;
+    }
+    let prepared: PreparedOperatorSetting;
+    try {
+      assertAdmitting(context);
+      prepared = port.prepare(settingId(current.row), value);
+    } catch (cause) {
+      fail(context, current, saveError(cause));
+      return;
+    }
+    if (prepared.previousConfigured !== configuredSetting(config(), current.row)) {
+      fail(context, current, 'This setting changed on disk. Review the current value and retry.');
+      return;
+    }
+    if (prepared.text === undefined) {
+      result = 'Already set. No write needed.';
+      read(context);
+      context.goToStep(current.steps.list);
+      return;
+    }
+
+    const next = value === null ? current.row.default : value;
+    const effect = settingEffect(settingId(current.row), prepared.previous, next);
+    if (effect !== undefined || prepared.reformats === true) {
+      const nodeHint =
+        current.row.name === 'node_test_confinement' && next === true
+          ? nodeTestConfinementHint()
+          : undefined;
+      const disclosure = [
+        `Save ${current.row.label} as ${valueLabel(current.row, next)}?`,
+        ...(effect === undefined ? [] : [effect]),
+        ...(nodeHint === undefined ? [] : [nodeHint]),
+        ...(prepared.reformats === true
+          ? ['Saving reformats this file and can remove comments and key order.']
+          : []),
+        'Operator config',
+      ];
+      const path = pathLines(port.target);
+      const full = report([...disclosure, ...path]);
+      const needsReview = full.lines.length > INLINE_LIST_MAX_ROWS;
+      const summary = needsReview
+        ? report([...disclosure, `${targetSummary} (path reviewed)`])
+        : full;
+      pending = { draft: current, prepared, summary, value: next };
+      if (needsReview)
+        context.setContent(current.steps.confirm, { ...full, page: true }, [], 'review save');
+      else context.setContent(current.steps.confirm, summary, [], false);
+      context.goToStep(current.steps.confirm);
+      if (!needsReview) context.armReviewedChord();
+    } else publish(context, current, prepared, next);
+  };
+
+  /** The reviewer's model list for the provider in play (a chat's, or the one new chats start on); `undefined` when it cannot be known here. */
+  const reviewerPicker = (row: OperatorSetting) => {
+    const models = request.port.models;
+    if (models === undefined) return undefined;
+    try {
+      const { entries } = models.load();
+      const sessionModel = models.current();
+      const known = currentProviderOf(entries, sessionModel, models.currentProvider());
+      // The provider as the catalog types it: a provider no entry names has no list to offer.
+      const provider = entries.find((entry) => entry.provider === known)?.provider;
+      if (provider === undefined) return undefined;
+      return reviewerModelPicker({
+        entries,
+        provider,
+        sessionModel,
+        configured: String(configuredSetting(config(), row) ?? row.default),
+        scope: models.scope,
+        providerName: models.providerName,
+      });
+    } catch {
+      return undefined;
+    }
+  };
+
+  const openRow = (context: PopupContext, steps: SectionSteps, row: OperatorSetting): void => {
+    const current: Draft = { row, steps };
+    const value = configuredSetting(config(), row) ?? row.default;
+    switch (row.kind) {
+      case 'toggle':
+        commit(context, current, value !== true);
+        break;
+      case 'count': {
+        const initial = value ?? row.bounds.suggested ?? row.bounds.min;
+        draft = current;
+        context.setContent(steps.number, numberBody(row), [], 'save', {
+          value:
+            row.unit === 'percent' && typeof initial === 'number'
+              ? String(Math.max(1, Math.round(initial * 100)))
+              : String(initial),
+          min: row.bounds.min,
+          max: row.bounds.max,
+        });
+        context.goToStep(steps.number);
+        break;
+      }
+      case 'model': {
+        const picker = reviewerPicker(row);
+        if (picker === undefined || pickStep === undefined) {
+          context.notify('Choose this chat’s model first: /models.');
+          break;
+        }
+        draft = current;
+        context.setContent(pickStep, {
+          kind: 'list',
+          lead: picker.lead,
+          rows: picker.rows,
+          initialRow: picker.initialRow,
+        });
+        context.goToStep(pickStep);
+        break;
+      }
+      case 'choice':
+        draft = current;
+        context.setContent(steps.choice, {
+          kind: 'form',
+          guarded: true,
+          summary: row.label,
+          radio: {
+            label: 'Value',
+            verb: 'choose',
+            initial: String(value),
+            options: row.options.map(({ value: id, label }) => ({ id, label })),
+          },
+          warning: `${row.detail} ${timing(row)}`,
+        });
+        context.goToStep(steps.choice);
+        break;
+    }
+  };
+
+  const initial =
+    request.section === undefined ? 0 : (sectionSteps.get(request.section)?.list ?? 0);
+  const opened = host.openForUser(
+    {
+      id: 'operator-settings',
+      title: '/settings',
+      origin,
+      steps: specs,
+      rail: 'path',
+      initialStep: initial,
+    },
+    {
+      enter: (context, selected, entry) => {
+        const step = context.stepIndex();
+        if (selected?.id.startsWith(UNAVAILABLE_SETTING_PREFIX) === true) {
+          context.openChild({
+            id: 'operator-setting-details',
+            title: '/settings',
+            origin,
+            steps: [
+              {
+                name: 'Why unavailable',
+                content: {
+                  ...report([
+                    selected.label,
+                    selected.reason ?? 'This setting is unavailable.',
+                    ...(selected.effect === undefined ? [] : ['', selected.effect]),
+                    ...(selected.effectDetails ?? []),
+                  ]),
+                  page: true,
+                },
+              },
+            ],
+          });
+        } else if (step === projectEntry && entry !== undefined) {
+          const seen = projectConfinement?.status();
+          const runtime = entry.trim();
+          if (projectConfinement === undefined || seen === undefined || seen.kind === 'unavailable')
+            return;
+          try {
+            if (/[\p{Cc}]/u.test(runtime)) throw new Error('Invalid runtime path');
+            reviewProject(context, {
+              seen,
+              granted: seen.kind === 'granted',
+              runtime: projectConfinement.resolveRuntime(runtime),
+            });
+          } catch {
+            context.notify('Choose the absolute path to a Node executable outside this project.');
+          }
+        } else if (step === projectConfirm && pendingProject !== undefined) {
+          if (!context.reportRead()) {
+            context.notify('Read the full project scope before confirming.');
+            return;
+          }
+          context.setContent(
+            projectConfirm,
+            report([projectReview[0] ?? 'Confirm project setting.']),
+            [],
+            false,
+          );
+          context.armReviewedChord();
+        } else if (pendingRestore !== undefined && step === restore) {
+          if (!context.reportRead()) {
+            context.notify('Scroll through every change before confirming.');
+            return;
+          }
+          context.setContent(
+            restore,
+            report([
+              RESTORE,
+              `${String(pendingRestore.removals.length)} saved values in ${targetSummary}`,
+              'Original file kept in a private recovery copy.',
+            ]),
+            [],
+            false,
+          );
+          context.armReviewedChord();
+        } else if (step === maintenance && selected?.id === 'restore') openRestore(context);
+        else if (
+          step === maintenance &&
+          port.history !== undefined &&
+          (selected?.id === 'archive-history' || selected?.id === 'restore-history')
+        )
+          openHistoryMaintenance(
+            context,
+            port.history,
+            selected.id === 'archive-history' ? 'archive' : 'restore',
+            () => assertMaintenanceAdmitting(context),
+            request.port.workOwner,
+          );
+        else if (pending !== undefined && step === pending.draft.steps.confirm) {
+          if (!context.reportRead()) {
+            context.notify('Read the full config path before confirming.');
+            return;
+          }
+          context.setContent(step, pending.summary, [], false);
+          context.armReviewedChord();
+        } else if (step === pickStep && draft?.row.kind === 'model' && selected !== undefined) {
+          if (selected.id === KEEP_REVIEWER_MODEL_ROW) context.goToStep(draft.steps.list);
+          else commit(context, draft, reviewerModelOfRow(selected.id) ?? null);
+        } else if (step === 0 && selected !== undefined) openSection(context, selected.id);
+        else if (step === 1) {
+          if (selected === undefined) return;
+          const section = searchSections.get(selected.id);
+          if (section !== undefined) openSection(context, section, selected.id);
+        } else if (
+          entry !== undefined &&
+          draft?.row.kind === 'count' &&
+          step === draft.steps.number
+        ) {
+          if (draft.row.unit === 'percent' && !context.entryEdited()) {
+            context.goToStep(draft.steps.list);
+            return;
+          }
+          const text = entry.trim();
+          const number = /^[0-9]{1,10}$/u.test(text) ? Number(text) : Number.NaN;
+          const value = draft.row.unit === 'percent' ? number / 100 : number;
+          if (settingValueFits(draft.row, value)) commit(context, { ...draft, entry }, value);
+          else
+            context.setContent(
+              draft.steps.number,
+              numberBody(draft.row, 'Enter a whole number in the displayed range.'),
+            );
+        } else {
+          const steps = [...sectionSteps.values()].find(({ list }) => list === step);
+          if (steps === undefined) return;
+          if (steps.section === 'install' && request.openDoctor !== undefined) {
+            context.close();
+            void request.openDoctor().catch(() => {
+              request.port.announce('Diagnostics could not open.');
+            });
+            return;
+          }
+          if (selected?.id.startsWith('project-confinement-') === true) {
+            const seen = projectConfinement?.status();
+            if (seen === undefined || seen.kind === 'unavailable') return;
+            if (selected.id === 'project-confinement-node') {
+              context.goToStep(projectEntry);
+            } else if (selected.id === 'project-confinement-node-default') {
+              reviewProject(context, {
+                seen,
+                granted: seen.kind === 'granted',
+                runtime: undefined,
+              });
+            } else if (seen.kind === 'granted' || nodeTestConfinementAvailable()) {
+              reviewProject(context, {
+                seen,
+                granted: seen.kind !== 'granted',
+                runtime: seen.runtime,
+              });
+            }
+            return;
+          }
+          const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === selected?.id);
+          if (row !== undefined) openRow(context, steps, row);
+          if (selected?.id === AUTO_RISKS_ROW_ID && port.autoRisks !== undefined)
+            openAutoRisksReader(context, origin, port.autoRisks);
+          const link = LINKS.find(({ id }) => `link:${id}` === selected?.id);
+          if (link !== undefined) {
+            context.close();
+            void openSettings({ host, command: link.id, port: request.port, origin }).catch(() => {
+              request.port.announce('The selected popup could not open.');
+            });
+          }
+        }
+      },
+      apply: (context, { radio }) => {
+        if (
+          draft?.row.kind === 'choice' &&
+          radio !== undefined &&
+          settingValueFits(draft.row, radio)
+        )
+          commit(context, draft, radio);
+      },
+      control: (context, key, selected) => {
+        const steps = [...sectionSteps.values()].find(({ list }) => list === context.stepIndex());
+        if (key === SEARCH.key) {
+          searchedFrom = context.stepIndex() ?? 0;
+          context.goToStep(1);
+        } else if (key === PATH.key) context.goToStep(steps?.path ?? 2);
+        else if (key === REFRESH.key) {
+          if (
+            read(context) &&
+            draft?.row.kind === 'count' &&
+            context.stepIndex() === draft.steps.number
+          )
+            context.setContent(draft.steps.number, numberBody(draft.row), [], 'save');
+        } else if (key === RESET.key && steps !== undefined) {
+          const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === selected?.id);
+          if (row !== undefined) commit(context, { row, steps }, null);
+          else if (
+            key === AUTO_RISKS_WITHDRAW_KEY &&
+            selected?.id === AUTO_RISKS_ROW_ID &&
+            port.autoRisks !== undefined &&
+            !port.autoRisks.accepted()
+          )
+            read(context); // the record went since the list was drawn (elsewhere): draw the list as it is now, rather than do nothing
+          else if (
+            key === AUTO_RISKS_WITHDRAW_KEY &&
+            selected?.id === AUTO_RISKS_ROW_ID &&
+            port.autoRisks !== undefined
+          )
+            openAutoRisksWithdrawal({
+              parent: context,
+              origin,
+              port: port.autoRisks,
+              file: target,
+              workOwner: request.port.workOwner,
+              announce: (text) => request.port.announce(text),
+              settled: () => {
+                read(context);
+              },
+            });
+        }
+      },
+      chord: (context) => {
+        if (context.stepIndex() === projectConfirm) {
+          const setting = pendingProject;
+          pendingProject = undefined;
+          if (setting !== undefined) publishProject(context, setting);
+          return;
+        }
+        if (context.stepIndex() === restore) {
+          publishRestore(context);
+          return;
+        }
+        const save = pending;
+        pending = undefined;
+        if (save !== undefined && context.stepIndex() === save.draft.steps.confirm)
+          publish(context, save.draft, save.prepared, save.value);
+      },
+      stepChanged: (context, from) => {
+        if (from === projectConfirm) pendingProject = undefined;
+        if (from === restore) {
+          restorePreparation = undefined;
+          pendingRestore = undefined;
+        }
+        if (pending?.draft.steps.confirm === from) pending = undefined;
+        if (from === 1 && searchedFrom !== 0) context.goToStep(searchedFrom);
+      },
+      chordRefused: (context) =>
+        context.notify('Save was not confirmed. Choose the setting again to retry.'),
+    },
+  );
+  if (opened.opened) {
+    const { context } = opened;
+    if (read(context) && confinement !== undefined && confinement.peek() === undefined) {
+      const redraw = () => {
+        if (!context.signal.aborted && loaded !== undefined) paintSections(context);
+      };
+      startPopupWork(
+        request.port.workOwner,
+        async () => {
+          await confinement.detect(context.signal);
+          redraw();
+        },
+        redraw,
+      );
+    }
+  }
+  return opened;
+}

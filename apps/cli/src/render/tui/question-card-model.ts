@@ -21,6 +21,8 @@ import {
 } from '@relavium/core';
 import { stripTerminalControls } from '@relavium/shared/terminal-safe';
 
+import { hasLossyNoteInput } from '../../notes/quote-sources.js';
+
 import { isInterruptKey } from './interrupt-keymap.js';
 import { keyToken } from './legend.js';
 
@@ -45,6 +47,7 @@ export interface QuestionEntry {
 }
 
 export interface QuestionCardState {
+  readonly noteEvidenceIneligible?: true;
   readonly request: AskUserRequest;
   /** The tab on screen: a question index, or — for a call with several questions — `questions.length`, the Review tab. */
   readonly index: number;
@@ -151,12 +154,24 @@ function insertable(raw: string): string {
     .replace(/\p{Cc}/gu, '');
 }
 
+function retainAnswerEvidence(
+  state: QuestionCardState,
+  raw: string,
+  inserted: string,
+): QuestionCardState {
+  // The single-line editor discards line boundaries. A later key can change what followed one.
+  return /[\r\n]/u.test(raw) || hasLossyNoteInput(raw.replace(/\t/gu, ' '), inserted)
+    ? { ...state, noteEvidenceIneligible: true }
+    : state;
+}
+
 const codePoints = (text: string): number => [...text].length;
 
 /** The answer the card has collected, in question order. */
 export function buildAnswer(state: QuestionCardState): AskUserAnswer {
   return {
     kind: 'answered',
+    ...(state.noteEvidenceIneligible === true ? { noteEvidenceIneligible: true } : {}),
     answers: state.request.questions.map((question, index) => {
       const entry = state.entries[index];
       const labels = [...(entry?.ticked ?? [])]
@@ -238,7 +253,11 @@ function openField(state: QuestionCardState, typed: string): QuestionCardState {
     return { ...state, hint: HINT_LIMIT };
   const field =
     insert.length === 0 ? base : applyEditorAction(base, { kind: 'append', char: insert });
-  return withEntry(state, { highlight: question.options.length }, { field });
+  return withEntry(
+    retainAnswerEvidence(state, typed, insert),
+    { highlight: question.options.length },
+    { field },
+  );
 }
 
 /** A printable, non-shortcut key — or a chunk of fast typing — that should start the person's own answer. */
@@ -346,13 +365,15 @@ function reduceFieldKey(
   if (action === undefined || action.kind === 'newline') return { kind: 'none' };
   if (action.kind === 'append') {
     const text = insertable(action.char);
-    if (text.length === 0) return { kind: 'none' };
+    const next = retainAnswerEvidence(state, input, text);
+    if (text.length === 0)
+      return next === state ? { kind: 'none' } : { kind: 'state', state: next };
     if (codePoints(field.text) + codePoints(text) > ASK_USER_BOUNDS.ownTextCodePoints)
       return { kind: 'state', state: { ...state, hint: HINT_LIMIT } };
     return {
       kind: 'state',
       state: {
-        ...state,
+        ...next,
         hint: undefined,
         field: applyEditorAction(field, { ...action, char: text }),
       },
@@ -413,21 +434,22 @@ export function reduceQuestionKey(
 }
 
 /**
- * A bracketed paste. Into the open field it inserts one line; on the list it starts the own-answer field with the pasted text
- * (as typing would); on the Review tab it is ignored. A paste that would pass the bound is refused WHOLE (a hint, no change) —
- * never cut.
+ * A bracketed paste inserts text only into an explicitly opened own-answer field.
  */
 export function pasteIntoQuestion(
   state: QuestionCardState,
   text: string,
   visible: boolean,
+  ineligible = false,
 ): QuestionCardState {
-  if (!visible || isReview(state)) return state;
-  if (state.field === undefined) return openField(state, text);
+  const current = state.field;
+  if (!visible || current === undefined || isReview(state)) return state;
+  if (ineligible) state = { ...state, noteEvidenceIneligible: true };
   const insert = insertable(text);
+  state = retainAnswerEvidence(state, text, insert);
   if (insert.length === 0) return state;
-  if (codePoints(state.field.text) + codePoints(insert) > ASK_USER_BOUNDS.ownTextCodePoints)
+  if (codePoints(current.text) + codePoints(insert) > ASK_USER_BOUNDS.ownTextCodePoints)
     return { ...state, hint: HINT_LIMIT };
-  const field = applyEditorAction(state.field, { kind: 'append', char: insert });
+  const field = applyEditorAction(current, { kind: 'append', char: insert });
   return { ...state, hint: undefined, field };
 }

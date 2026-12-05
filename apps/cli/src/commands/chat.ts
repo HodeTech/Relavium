@@ -1,22 +1,25 @@
-import { createOsKeychainStore } from '../secrets/os-keychain.js';
-import type { KeychainStore } from '../secrets/keychain.js';
+import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
+import { homedir } from 'node:os';
+import type { NotesExportAttention } from '../notes/notices.js';
+import type { SubmittedNoteSource } from '../notes/quote-sources.js';
 import {
   createPermissionsPort,
   NOT_AVAILABLE as PERMISSIONS_NOT_AVAILABLE,
   type SessionCommandApprovals,
 } from '../permissions/chat-permissions.js';
-import {
-  commandGrantRoot,
-  createCommandGrantStore,
-  type CommandGrantStore,
-} from '../permissions/command-grants.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { boundAgentView, type BoundAgentView } from '../chat/bound-agent-view.js';
 import { ownSessionOutput, ownSessionSubscriber } from '../chat/session-presentation.js';
 import { SessionChatTerminal } from '../chat/session-chat-terminal.js';
 import type { SessionInkMount } from '../chat/session-ink-mount.js';
 import { readStartupDefault } from '../chat/startup-default.js';
+import { entryModelCandidates, resolveEntryModel } from './chat-entry-model.js';
+import { drivePrint, readPrintPrompt } from './chat-print.js';
+import { flowLine } from '../render/tui/flow-text.js';
+import { discardedQueueNotice, type QueuedTurnAdmission } from '../render/tui/queue-host.js';
+import { pauseQueue, type QueueState } from '../render/tui/type-ahead-queue.js';
 import type { StartupDefaultOutcome } from '../popups/settings-port.js';
+import { createOperatorSettingsPort } from '../popups/operator-settings-port.js';
 import { publishModePreference } from '../chat/mode-preference-publication.js';
 import { createNativeFlushPort, NativeHostUnavailableError } from '../chat/native-flush-port.js';
 import { activateStartingModeHint } from '../chat/starting-mode-hint.js';
@@ -28,6 +31,7 @@ import {
 import type { CliInvocation } from '../process/invocation.js';
 import type { SessionWorkOwner } from '../chat/session-work-owner.js';
 import type { SessionHostOwner } from '../chat/session-host-owner.js';
+import type { OwnedMacosAttachment } from '../engine/tool-host/confinement/macos-managed-attachment.js';
 import { SessionChatLifetime } from '../chat/session-chat-lifetime.js';
 import {
   nativeProcessesForInvocation,
@@ -45,14 +49,16 @@ import {
 } from './standalone-provider-setup.js';
 
 import {
-  DEFAULT_SESSION_MAX_TURNS,
-  type AgentDefinition,
+  BUILTIN_TOOL_IDS,
   type SessionHandle,
   type SessionStreamHandleEvent,
   type UserCommandOutcome,
 } from '@relavium/core';
-import type { ProviderId } from '@relavium/llm';
+import { createActiveContextStore, createApprovalDecisionStore } from '@relavium/db';
+import { batchApprovalDecisions } from '../chat/approval-decision-log.js';
+import { catalogModel, type ProviderId } from '@relavium/llm';
 import {
+  AUTO_RISKS_VERSION,
   REASONING_EFFORTS,
   type AgentSessionRecord,
   type Memory,
@@ -74,6 +80,15 @@ import { formatDoctorReport, runDoctorChecks, type DoctorProbes } from '../chat/
 import type { DoctorPort } from '../popups/doctor-port.js';
 import type { Announce } from '../popups/notifications.js';
 import type { ReportMembers, ReportsPort, WorkflowsReading } from '../popups/report-port.js';
+import { createContextPort, MEMORY_OFF_CONTEXT } from '../popups/context-port.js';
+import {
+  createSkillImportPort,
+  parseSkillInvocation,
+  skillInvocationFromLine,
+  type SkillPopupRow,
+  type SkillsPort,
+} from '../popups/skills-port.js';
+import { activeSource } from '../skills/active.js';
 import {
   effortAnnouncement,
   type ModelsSettingsPort,
@@ -96,6 +111,7 @@ import {
   compactionNotice,
   COMPACTION_UNKNOWN_WINDOW_NOTICE,
   costNotice,
+  type CostPresentation,
   modelSwitchNotice,
   trimNotice,
 } from '../chat/repl-info.js';
@@ -109,17 +125,30 @@ import {
   type ReplCommand,
   type ReplCommandContext,
 } from './repl-commands.js';
+import { isSlashCommandLine } from './slash-line.js';
 import {
   CHAT_MODES,
   MODE_DESCRIPTION,
   MODE_LABEL,
+  nextMode,
   nonInteractiveApprovalPrompt,
   parseMode,
   type ApprovalPrompt,
+  type ApprovalDecisionLog,
   type ChatMode,
-  type CommandGrantsPort,
 } from '../chat/chat-mode.js';
 import { applyChatMode, makeChatModeEnv } from '../chat/chat-mode-host.js';
+import {
+  createReviewerControl,
+  reviewerFactsOf,
+  type ReviewerControl,
+} from '../chat/reviewer-control.js';
+import { reviewerCanApprove, reviewerCostLine } from '../chat/reviewer-surfaces.js';
+import {
+  AUTO_NEEDS_ACCEPTANCE_NOTICE,
+  AUTO_UNREADABLE_NOTICE,
+  AUTO_WITHDRAWN_NOTICE,
+} from '../chat/auto-risks-text.js';
 import {
   effortRejectedNote,
   effortRowLabel,
@@ -143,14 +172,22 @@ import {
   type BuiltResumedChatSession,
   type ChatBudgetWarning,
 } from '../chat/session-host.js';
+import {
+  REQUEST_CONTEXT_FAULT_NOTICE,
+  type ChatRequestContext,
+} from '../chat/request-context-port.js';
+import type { ChatUndo } from '../undo/session.js';
 import { faultForTranscript } from '../config/config-error-text.js';
 import { loadResolvedConfig, resolveHomeDir, type LoadedConfig } from '../config/load.js';
-import { findProjectConfigDir } from '../config/paths.js';
+import { chatDriverPreferenceFields } from '../config/resolve.js';
+import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
 import {
   createStartingModeRuntime,
   startingModeConfigObserver,
   type StartingModeRuntime,
 } from '../chat/starting-mode.js';
+import type { AutoRisksMember } from '../chat/auto-risks-text.js';
+import type { AutoAcceptance } from '../chat/auto-acceptance.js';
 import { runSessionPicker } from '../home/session-picker.js';
 import { runStandaloneNativeFlow } from './standalone-native-flow.js';
 import { prepareRestoredHistory, retryRestoredHistory } from '../chat/restore-history.js';
@@ -179,7 +216,7 @@ import { acknowledgeWrite, type CliIo } from '../process/io.js';
 import { closeQuietly, warnTeardown } from '../process/close-quietly.js';
 import type { GlobalOptions } from '../process/options.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
-import { detectOutputMode, isCiEnv } from '../process/output-mode.js';
+import { detectOutputMode, isCiEnv, isInteractiveTerminal } from '../process/output-mode.js';
 import { createAltScreenController, type AltScreenController } from '../render/alt-screen.js';
 import { displayRoots } from '../render/display-roots.js';
 import { displayPath, formatUsdExact, type DisplayPathRoots } from '../render/notation.js';
@@ -217,6 +254,7 @@ import { MODE_CHANGE_RUNNING_NOTICE } from '../render/tui/chat-input.js';
 import {
   errorRecoveryHint,
   contextOverflowRemedy,
+  formatManagedCommandAttention,
   formatToolCall,
   projectDenialExplanation,
 } from '../render/tui/chat-projection.js';
@@ -225,9 +263,16 @@ import { agentNotice } from '../chat/agent-notice.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import { withGlyphForm } from '../render/tui/glyphs.js';
 import { askUserOption, createAskUserPort } from '../chat/ask-user-port.js';
+import {
+  assertInstructionFlags,
+  instructionsOptionFor,
+  type InstructionFlags,
+} from '../instructions/options.js';
 import { createMentionReader, type MentionReader } from '../render/tui/mention.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import { sanitizeUntrustedInline, stringifyJsonLine } from '../render/sanitize.js';
+import { instructionDisplayPath } from '../render/tui/instruction-consent-card.js';
+import { NESTED_NOT_OFFERED_NOTICE, nestedDeferredNotice } from '../chat/instruction-session.js';
 import {
   createEffectJournalPort,
   createEffectJournalStore,
@@ -243,9 +288,16 @@ import {
  * canonical **exit code 4**. Pre-session faults (config / unknown agent) throw a typed `CliError` (exit 2).
  */
 
-export interface ChatCommandArgs {
+export interface ChatCommandArgs extends InstructionFlags {
   /** `--agent <ref>` (path or bare id); `undefined` ⇒ the built-in default agent over `[chat].default_model`. */
   readonly agent: string | undefined;
+  readonly model?: string;
+  readonly provider?: ProviderId;
+  readonly print?: string;
+  /** `--mode` of a one-shot run (ADR-0174 §3.5): absent or `ask` is the read-only turn; `auto` acts on its own with every hard stop refused. */
+  readonly mode?: 'ask' | 'auto';
+  /** `--accept-auto-risks <n>`: this build's version, acknowledged for this run only. Never written. */
+  readonly acceptAutoRisks?: number;
 }
 
 /**
@@ -326,12 +378,13 @@ function buildChatModelsPort(
  */
 function chatModelsSettings(
   picker: ChatModelsPort | undefined,
-  built: Pick<BuiltChatSession, 'agent'>,
+  built: Pick<BuiltChatSession, 'agent' | 'notes'>,
   store: Pick<ChatStoreController, 'getSnapshot'>,
   setEffort: (effort: ReasoningEffort) => void,
   save: Omit<DefaultModelSaveOptions, 'write'>,
   readDefaultProvider: () => string | undefined,
   readDefaultEffort: () => ReasoningEffort | undefined,
+  notesForNewChats: () => boolean,
 ): ModelsSettingsPort | undefined {
   if (picker === undefined) return undefined;
   const write = picker.writeDefault;
@@ -347,6 +400,8 @@ function chatModelsSettings(
     defaultProvider: readDefaultProvider,
     defaultEffort: readDefaultEffort,
     providerName: providerDisplayName,
+    notesForThisChat: () => built.notes?.modelContextEnabled === true,
+    notesForNewChats,
     setEffort,
     ...(write === undefined
       ? {}
@@ -361,6 +416,7 @@ function chatModelsSettings(
  */
 function withDefaultModelWriter<W extends Pick<ReplWiring, 'modelCatalog' | 'startingModes'>>(
   wiring: W,
+  cwd: string,
   native: { readonly flow: NativePromptFlow; readonly ui: NativePromptUi } | undefined,
   mounted: (signal: AbortSignal) => Promise<NoticeFlush>,
   assertAdmitting: () => void,
@@ -374,6 +430,7 @@ function withDefaultModelWriter<W extends Pick<ReplWiring, 'modelCatalog' | 'sta
       ...picker,
       writeDefault: createChatDefaultModelWriter({
         runtime,
+        cwd,
         flow: native.flow,
         ui: native.ui,
         mounted,
@@ -407,7 +464,12 @@ export interface ChatDriveContext {
     flushNotice?: NoticeFlush,
   ) => void | Promise<void>;
   /** Handle one line of user input (a slash command or a chat message). Awaits the turn for a message. */
-  readonly processLine: (line: string, display?: string) => Promise<void>;
+  readonly processLine: (
+    line: string,
+    display?: string,
+    source?: SubmittedNoteSource,
+    admit?: QueuedTurnAdmission,
+  ) => Promise<void>;
   /** `true` once `/exit` or `/cancel` (or `/clear`, or a `/models` reseat) has run — the driver stops reading input. */
   readonly shouldStop: () => boolean;
   /**
@@ -471,7 +533,7 @@ export interface ChatDriveContext {
    * fail-closed approval regime) on the SAME session instance (no reseat). The ink driver wires `Shift+Tab`
    * (cycle) + the `/mode` command to this. Absent on a driver that has no mode UI (the mode stays the default).
    */
-  readonly onModeChange?: (mode: ChatMode) => void;
+  readonly onModeChange?: (mode: ChatMode, via?: 'cycle') => void;
   /**
    * Set the reasoning-effort tier ([ADR-0066](../../../../docs/decisions/0066-normalized-reasoning-effort-control.md) §5)
    * — pushes the SESSION override + updates the footer on the SAME session (no reseat). The ink driver wires the
@@ -513,6 +575,7 @@ export interface ChatDriveContext {
   readonly clipboard?: ClipboardWriter | undefined;
   /** Explicit masked review copy; independent of mouse selection preferences. */
   readonly reviewClipboard?: ClipboardWriter | undefined;
+  readonly writeApprovalControl?: ((sequence: string) => void | Promise<void>) | undefined;
   /**
    * The `/doctor` popup's port (ADR-0148 §8): present on an interactive (TTY, non-`--json`) driver only, where the ink chat opens the popup for
    * a typed or palette-selected `/doctor`; a plain or `--json` driver has none, and `/doctor` prints exactly the text report it printed before.
@@ -546,6 +609,8 @@ export interface ChatDriveContext {
  */
 export interface ChatDriveOutcome {
   readonly kind: ChatStopReason;
+  readonly printExitCode?: ExitCode;
+  readonly carriedQueue?: QueueState;
   readonly target?: ReseatTarget;
   /** On a final `'exit'`, the persistent end-of-session summary text (`store.summaryText()`) — LIFTED out of driveInk
    *  so the hoisted {@link runReplLoop} prints it AFTER the single alt-buffer exit, on the primary buffer (ADR-0068
@@ -561,10 +626,9 @@ export interface ChatResolvedKeys {
 }
 
 export interface ChatCommandDeps {
-  /** The OS keychain seam for the remembered-command digest key (ADR-0118 §2); default the real one. A test injects a fake. */
-  readonly keychain?: KeychainStore;
   /** The original bootstrap invocation, shared across clear and reseat. */
   readonly invocation?: CliInvocation;
+  readonly managedMacos?: OwnedMacosAttachment;
   readonly io: CliIo;
   readonly global: GlobalOptions;
   readonly providers?: ProviderResolver;
@@ -581,7 +645,11 @@ export interface ChatCommandDeps {
   ) => OpenedSessionStore;
   /** The MCP named-secret resolver (2.R Step 4) — production injects the keychain-backed one (specs.ts); default env-only. */
   readonly mcpSecretResolver?: McpSecretResolver;
-  readonly resolveKeys?: (db?: OpenedSessionStore['db'], loaded?: LoadedConfig) => ChatResolvedKeys;
+  readonly resolveKeys?: (
+    db?: OpenedSessionStore['db'],
+    loaded?: LoadedConfig,
+    interactive?: boolean,
+  ) => ChatResolvedKeys;
   /** The `/doctor` probes (2.5.C S5) — production assembles the real keychain/config/tool/provider/MCP probes;
    *  a test injects a fake so it exercises `/doctor` without a real keychain or a live provider/MCP server. */
   readonly doctorProbes?: DoctorProbes;
@@ -598,17 +666,16 @@ export interface ChatCommandDeps {
   readonly uuid?: () => string;
 }
 
-export interface ChatResumeCommandArgs {
+export interface ChatResumeCommandArgs extends InstructionFlags {
   /** The persisted session to reload + continue (`relavium chat-resume <sessionId>`). */
   readonly sessionId: string | undefined;
   readonly continueLatest?: true;
 }
 
 export interface ChatResumeCommandDeps {
-  /** The OS keychain seam for the remembered-command digest key (ADR-0118 §2); default the real one. A test injects a fake. */
-  readonly keychain?: KeychainStore;
   /** The original bootstrap invocation, shared across clear and reseat. */
   readonly invocation?: CliInvocation;
+  readonly managedMacos?: OwnedMacosAttachment;
   readonly io: CliIo;
   readonly global: GlobalOptions;
   readonly providers?: ProviderResolver;
@@ -643,6 +710,10 @@ export interface ChatResumeCommandDeps {
 
 /** The subset the shared {@link runReplLoop} needs — satisfied by both {@link ChatCommandDeps} and {@link ChatResumeCommandDeps}. */
 interface ChatReplDeps {
+  readonly interactive?: boolean;
+  readonly printPrompt?: string;
+  /** What a one-shot run says on stderr when it starts (the flag notice of `--accept-auto-risks`). */
+  readonly printNotice?: string;
   /**
    * The identity the `/doctor` popup keeps its state under for this process (ADR-0148 §8): a completed deep result and a deep run in flight
    * outlive a `/clear` or a reseat, which mount a new chat. Absent ⇒ each session has its own.
@@ -654,8 +725,6 @@ interface ChatReplDeps {
    * plain, `--json` and one-shot drivers print, byte for byte as before.
    */
   readonly surface?: CommandListSurface;
-  /** The OS keychain seam for the remembered-command digest key (ADR-0118 §2); default the real one. A test injects a fake. */
-  readonly keychain?: KeychainStore;
   /**
    * Save `mode` as the global startup default on this chat's native prompt, framed as the `/mode` popup's confirmation (`mode-confirm.ts`): what
    * the popup's `[s]` hands off to (ADR-0148 §3, §6; MVP-11 unit 8, OD-25). `inChat` is the mode in force in this chat, which the confirmation
@@ -666,11 +735,19 @@ interface ChatReplDeps {
   readonly saveStartupDefault?: (
     mode: ChatMode,
     inChat: ChatMode,
+    acceptRisks?: true,
   ) => Promise<StartupDefaultOutcome>;
+  /**
+   * The acceptance of `auto`'s risks as the `/mode` popup reads and writes it (ADR-0174 §3), over the invocation's one runtime. Wired with
+   * {@link saveStartupDefault}, by the same hosts: a chat without it has no `/mode` popup.
+   */
+  readonly autoRisks?: AutoRisksMember;
   /**
    * The saved startup default (the global `default_mode`), read when the `/mode` popup opens so its list marks `startup`; `undefined` where it
    * could not be read. Wired with {@link saveStartupDefault}, by the same hosts.
    */
+  readonly notesFlow?: import('../popups/notes-port.js').NotesPort['flow'];
+  readonly onInterruptedNotesExport?: ((message: NotesExportAttention) => void) | undefined;
   readonly readStartupDefault?: () => ChatMode | undefined;
   readonly afterTerminalRelease?: () => Promise<void>;
   readonly chatLifetime?: SessionChatLifetime;
@@ -807,7 +884,7 @@ function liveNoticeSinkFor(
 
 /** Emit a session-side notice through the live view-store (renders in the transcript, survives the alt buffer) when an
  *  interactive session is live, else the raw-`io` fallback (primary buffer / the plain + `--json` streams). */
-function emitLiveNotice(io: CliIo, text: string): void {
+function emitLiveNotice(io: CliIo, text: string): undefined {
   if (liveSessionNotice !== undefined) liveSessionNotice(text);
   else io.writeErr(`${text}\n`);
 }
@@ -818,15 +895,17 @@ function createChatEffectAttention(
   interactive: boolean,
   lifetime?: SessionChatLifetime,
 ) {
-  let pending = false;
+  type AttentionNotice = typeof ABORTED_EFFECT_ATTENTION_NOTICE | NotesExportAttention;
+  const pending = new Set<AttentionNotice>();
   let delivery: Promise<void> | undefined;
   const flush = (): Promise<void> => {
     if (delivery !== undefined) return delivery;
-    if (!pending) return Promise.resolve();
+    if (pending.size === 0) return Promise.resolve();
     const deliver = async (): Promise<void> => {
       try {
-        await io.writeErrAcknowledged(`${ABORTED_EFFECT_ATTENTION_NOTICE}\n`);
-        pending = false;
+        const batch = [...pending];
+        await io.writeErrAcknowledged(`${batch.join('\n')}\n`);
+        for (const message of batch) pending.delete(message);
         delivery = undefined; // a later joined turn starts a new warning epoch after this ACK
       } catch (cause) {
         const failure = new CliError('output_unavailable', '', { cause });
@@ -847,19 +926,19 @@ function createChatEffectAttention(
     void entered.catch(() => undefined);
     return entered;
   };
+  const note = (message: AttentionNotice): void => {
+    pending.add(message);
+    // A live store update proves no visibility: geometry, scrolling or a swap can hide it.
+    // Absence of that store never authorizes synchronous stderr inside the hoisted buffer.
+    if (interactive) liveSessionNotice?.(message);
+    else {
+      // There is no alternate screen on plain/JSON. The surface retains its actual ACK.
+      void flush().catch(() => undefined);
+    }
+  };
   return Object.freeze({
-    note: (): void => {
-      pending = true;
-      // A live store update proves no visibility: geometry, scrolling or a swap can hide it.
-      // Absence of that store never authorizes synchronous stderr inside the hoisted buffer.
-      if (interactive) liveSessionNotice?.(ABORTED_EFFECT_ATTENTION_NOTICE);
-      else {
-        // There is no alternate screen on plain/JSON. Start captured delivery promptly without
-        // making the host notifier await a surface/host join; the surface retains its actual ACK.
-        // Rejection is observed above and remains cached for the final tail, never a floating I/O task.
-        void flush().catch(() => undefined);
-      }
-    },
+    note: () => note(ABORTED_EFFECT_ATTENTION_NOTICE),
+    notesExport: (message: NotesExportAttention) => note(message),
     flush,
   });
 }
@@ -876,16 +955,26 @@ export function chatCommand(args: ChatCommandArgs, deps: ChatCommandDeps): Promi
   return ownership.execute(() => chatCommandBody(args, deps, ownership));
 }
 
+/** What a one-shot `--mode auto` run says when the operator's acceptance is missing: a usage error, exit 2, before anything starts. */
+export const AUTO_ONE_SHOT_NEEDS_ACCEPTANCE = `chat: --mode auto needs your acceptance: run relavium, open /mode and choose auto, or pass --accept-auto-risks ${String(AUTO_RISKS_VERSION)} for this run.`;
+
+/** The one notice of a run that carried the flag: the acceptance is this run's argument, and nothing was saved. It is said when the run starts, not before a prompt or a key that may still be missing. */
+export const AUTO_ONE_SHOT_FLAG_NOTICE = `auto risks (version ${String(AUTO_RISKS_VERSION)}) accepted for this run by --accept-auto-risks.`;
+
+function admitUnattendedAuto(startingModes: StartingModeRuntime): void {
+  if (!startingModes.authority.acceptance.reread())
+    throw new CliError('invalid_invocation', AUTO_ONE_SHOT_NEEDS_ACCEPTANCE);
+}
+
 async function chatCommandBody(
   args: ChatCommandArgs,
   deps: ChatCommandDeps,
   ownership?: SessionChatLifetime,
 ): Promise<ExitCode> {
-  const effectAttention = createChatEffectAttention(
-    deps.io,
-    chatIsInteractive(deps.io, deps.global),
-    ownership,
-  );
+  assertInstructionFlags(args);
+  const printing = args.print !== undefined;
+  const interactive = !printing && chatIsInteractive(deps.io, deps.global);
+  const effectAttention = createChatEffectAttention(deps.io, interactive, ownership);
   const nativeProcesses = nativeProcessesForInvocation(deps.invocation);
   const grants = admitFsInvocation(deps.global);
   const now = deps.now ?? Date.now;
@@ -898,11 +987,22 @@ async function chatCommandBody(
     configPath: deps.global.configPath,
   });
   const { projectConfigDir, homeDir } = loadedConfig;
+  const candidates = entryModelCandidates(args, homeDir, deps.invocation);
   let { config } = loadedConfig;
+  // A one-shot `--mode auto` run is admitted here, before any key is read, session opened or model asked (ADR-0174 §3.5): the operator's current
+  // acceptance, or this run's own `--accept-auto-risks`. It writes nothing.
+  const unattendedAuto = printing && args.mode === 'auto';
   const startingModes = createStartingModeRuntime(
     loadedConfig,
-    chatIsInteractive(deps.io, deps.global),
+    interactive,
+    unattendedAuto ? { acceptedByFlag: args.acceptAutoRisks !== undefined } : undefined,
   );
+  if (unattendedAuto) admitUnattendedAuto(startingModes);
+  // The prompt is read after the admission: a refused run must not wait on, or consume, a piped stdin.
+  const printPrompt =
+    args.print === undefined
+      ? undefined
+      : await readPrintPrompt(args.print, deps.io, ownership?.surface.work);
   const consentGate = createConsentGate({
     io: deps.io,
     global: deps.global,
@@ -911,32 +1011,35 @@ async function chatCommandBody(
   });
   let fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
   // Credential construction/admission precedes session history, including native binding refusals.
-  const keys = deps.resolveKeys?.(undefined, loadedConfig);
+  const keys = deps.resolveKeys?.(undefined, loadedConfig, interactive);
+  const providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
+  const selected = resolveEntryModel(candidates, providers);
+  const setupNeeded =
+    interactive && selected === undefined && keys?.prepareInteractiveSetup !== undefined;
   // Setup receives a fresh live store; the resolver's earlier bounded adapter snapshot owns no setup writes.
-  const earlyOpened =
-    chatIsInteractive(deps.io, deps.global) && keys?.prepareInteractiveSetup !== undefined
-      ? ownership === undefined
-        ? (deps.openSessionStore ?? openSessionStore)(homeDir, undefined, {
+  const earlyOpened = setupNeeded
+    ? ownership === undefined
+      ? (deps.openSessionStore ?? openSessionStore)(homeDir, undefined, {
+          io: deps.io,
+          invocation: deps.invocation,
+        })
+      : ownership.acquireStore((captureClose) =>
+          (deps.openSessionStore ?? openSessionStore)(homeDir, captureClose, {
             io: deps.io,
             invocation: deps.invocation,
-          })
-        : ownership.acquireStore((captureClose) =>
-            (deps.openSessionStore ?? openSessionStore)(homeDir, captureClose, {
-              io: deps.io,
-              invocation: deps.invocation,
-            }),
-          )
-      : undefined;
+          }),
+        )
+    : undefined;
   let earlyTransferred = false;
   try {
-    const providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
     const mcpSecretResolver =
       deps.mcpSecretResolver ?? keys?.mcpSecretResolver ?? createMcpSecretResolver(deps.io.env);
-    if (chatIsInteractive(deps.io, deps.global) && keys?.prepareInteractiveSetup !== undefined) {
+    if (setupNeeded && keys?.prepareInteractiveSetup !== undefined) {
       const setup = await keys.prepareInteractiveSetup(
         ownership,
         earlyOpened?.db,
         startingModeConfigObserver(startingModes.authority),
+        deps.global.cwd,
       );
       loadedConfig = applyStandaloneDefault(
         startingModes.read(deps.global.cwd),
@@ -947,7 +1050,9 @@ async function chatCommandBody(
     fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
     // The full-screen viewport can hold a whole answer; the inline `<Static>` path keeps its trailing tail (ADR-0068
     // Decision (c)). Resolved from `chatAltActive` — the SAME function `runReplLoop` uses for the hoist.
-    const transcriptBound = transcriptBoundFor(chatAltActive(deps, config.altScreen));
+    const transcriptBound = transcriptBoundFor(
+      interactive && chatAltActive(deps, config.altScreen),
+    );
     const store = createChatStore(deps.global.color, undefined, transcriptBound);
     // The ADR-0065 §2 user-pricing overlay (2.5.G S10) — a transient read of the `model_catalog` `source='user'`
     // rows, so a user-priced model is enforced by `[chat].max_cost_microcents` + tracked in realized cost. NON-FATAL:
@@ -956,6 +1061,14 @@ async function chatCommandBody(
       earlyOpened === undefined
         ? loadUserPricingOverlay(homeDir, deps.io, deps.invocation)
         : readUserPricingOverlay(earlyOpened.db);
+    if (selected !== undefined) {
+      const current = catalogModel(selected.modelId);
+      if (current !== undefined && current.provider !== selected.provider)
+        throw new CliError(
+          'invalid_invocation',
+          'chat: the model catalogue changed during startup. Retry your selection.',
+        );
+    }
 
     // An unknown --agent / un-inferrable default model throws a typed CliError here (exit 2), before any session.
     // The build is async (2.R): it connects the agent's inline stdio `mcp_servers` (a connect failure is a
@@ -966,16 +1079,50 @@ async function chatCommandBody(
       askPort.bind(store);
       const build = (workOwner?: SessionWorkOwner) =>
         (deps.buildSession ?? buildChatSession)({
+          requestContext: 'chat',
+          ...(printing ? {} : { notesConfig: start.loaded.config.notes }),
+          undoConfig: interactive ? start.loaded.config.undo : undefined,
+          ...(printing
+            ? {
+                disableMcp: true,
+                refuseAgentStdio: true,
+                attentionBell: false,
+                quietInstructionNotices: deps.global.verbosity === 'quiet',
+              }
+            : {}),
+          deferInstructionsUntilPaint: true,
+          instructions: instructionsOptionFor(
+            config.instructions,
+            args,
+            interactive ? askPort.instructions : undefined,
+            start.loaded.config.skills,
+          ),
+          onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
+          ...(deps.global.json || (printing && deps.global.verbosity === 'quiet')
+            ? {}
+            : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
           startingMode: start.startingMode,
-          ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
+          ...askUserOption(askPort, interactive),
           operatorHomeDir: homeDir,
+          operatorConfigPath:
+            deps.global.configPath === undefined ? undefined : start.loaded.globalConfigPath,
           ...(workOwner === undefined ? {} : { workOwner }),
           chat: {
             ...config.chat,
+            ...chatDriverPreferenceFields(start.loaded.config.chat),
+            ...(selected === undefined
+              ? {}
+              : {
+                  defaultModel: selected.modelId,
+                  defaultProvider: selected.provider,
+                  defaultModelSource: 'none',
+                }),
             defaultMode: start.loaded.config.chat.defaultMode,
             defaultModeSource: start.loaded.config.chat.defaultModeSource,
+            promptCache: start.loaded.config.chat.promptCache,
           },
           fsPolicy,
+          ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
           ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
           ...(config.maxTokensEstimate === undefined
             ? {}
@@ -1010,7 +1157,7 @@ async function chatCommandBody(
           // turn runs, the field is gone, and the user is billed at the provider's default tier with nothing to explain
           // why the knob they set did nothing.
           onEffortWithheld: onceEffortNotice((note) => emitLiveNotice(deps.io, note)),
-          noticeSurface: chatNoticeSurface(deps.io, deps.global),
+          noticeSurface: noticeSurfaceOf(chatSurface(interactive)),
           onEffectAttention: effectAttention.note,
           onListenerError: (note: string) => emitLiveNotice(deps.io, note),
           onUnpriced: (note) => emitLiveNotice(deps.io, note),
@@ -1066,7 +1213,7 @@ async function chatCommandBody(
             uuid,
             // ADR-0059 per-message/session model attribution — resolve a model string → its `model_catalog.id` (the FK
             // target) over the SAME db, degrading to NULL when uncataloged. Shared across every persister site.
-            resolveModelCatalogId: makeCatalogIdResolver(opened.db, { uuid, now }),
+            resolveModelCatalogId: makeCatalogIdResolver(opened.db, { uuid, now }, built.agent),
           },
           built.hostOwner,
         );
@@ -1094,9 +1241,15 @@ async function chatCommandBody(
       const doctorProbes =
         deps.doctorProbes ??
         assembleDoctorProbes({
-          noticeSurface: chatNoticeSurface(deps.io, deps.global),
+          noticeSurface: noticeSurfaceOf(chatSurface(interactive)),
           readConfig: () => {
             startingModes.read(built.context.workingDir);
+          },
+          instructions: {
+            cwd: built.context.workingDir,
+            home: homeDir,
+            config: () => config.instructions,
+            session: built.instructions,
           },
           operatorHomeDir: homeDir,
           ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
@@ -1107,12 +1260,16 @@ async function chatCommandBody(
           // connected, since this session is live) + the tools the manager dropped. It never re-connects/spawns.
           agentMcpServers: built.agent.mcp_servers ?? [],
           mcpSkipped: built.mcpSkipped,
+          confinement: built.confinement,
+          reviewer: () => reviewerFactsOf(built, store.reviewerState),
         });
 
       // The `/clear` (ADR-0062 §7) re-drive rebuild — a FRESH session bound to the SAME agent (`built.agent`, reused
       // verbatim, invariant across swaps), MCP reconnected, store/totals empty, over the SHARED db. The contract is
       // shared with `chat-resume` via createClearRebuild so it cannot drift.
       const rebuild = createClearRebuild({
+        instructionFlags: args,
+        ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
         onEffectAttention: effectAttention.note,
         startingModes,
         homeDir,
@@ -1124,7 +1281,6 @@ async function chatCommandBody(
         ...(config.maxTokensEstimate === undefined
           ? {}
           : { maxTokensEstimate: config.maxTokensEstimate }),
-        agent: built.agent,
         projectConfigDir,
         now,
         uuid,
@@ -1143,6 +1299,8 @@ async function chatCommandBody(
       // The `/models` reseat rebuild (ADR-0059) — a NEW-model session carrying the transcript. It reloads the
       // just-ended session from the SHARED db, so it does not close over `built.agent` (the reseat swaps the model).
       const reseatRebuild = createReseatRebuild({
+        instructionFlags: args,
+        ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
         onEffectAttention: effectAttention.note,
         startingModes,
         homeDir,
@@ -1201,6 +1359,13 @@ async function chatCommandBody(
       prepared.wiring,
       {
         ...deps,
+        interactive,
+        ...(printPrompt === undefined ? {} : { printPrompt }),
+        ...(unattendedAuto &&
+        args.acceptAutoRisks !== undefined &&
+        deps.global.verbosity !== 'quiet'
+          ? { printNotice: AUTO_ONE_SHOT_FLAG_NOTICE }
+          : {}),
         effectAttention,
         ...(ownership === undefined ? {} : { chatLifetime: ownership }),
       },
@@ -1235,6 +1400,7 @@ async function chatResumeCommandBody(
   deps: ChatResumeCommandDeps,
   ownership?: SessionChatLifetime,
 ): Promise<ExitCode> {
+  assertInstructionFlags(args);
   const effectAttention = createChatEffectAttention(
     deps.io,
     chatIsInteractive(deps.io, deps.global),
@@ -1450,6 +1616,7 @@ async function chatResumeCommandBody(
           ownership,
           opened.db,
           startingModeConfigObserver(startingModes.authority),
+          deps.global.cwd,
         );
         assertResumeAdmitting();
         // Resume keeps the saved agent/model. Only current runtime settings are reloaded.
@@ -1484,16 +1651,41 @@ async function chatResumeCommandBody(
       const askPort = createAskUserPort();
       const build = (workOwner?: SessionWorkOwner) =>
         (deps.buildResumedSession ?? buildResumedChatSession)({
+          requestContext: 'chat',
+          notesConfig: start.loaded.config.notes,
+          undoConfig: chatIsInteractive(deps.io, deps.global)
+            ? start.loaded.config.undo
+            : undefined,
+          deferInstructionsUntilPaint: true,
+          instructions: instructionsOptionFor(
+            config.instructions,
+            args,
+            chatIsInteractive(deps.io, deps.global) ? askPort.instructions : undefined,
+            start.loaded.config.skills,
+          ),
+          onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
+          ...(deps.global.json
+            ? {}
+            : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
           startingMode: start.startingMode,
           ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
           operatorHomeDir: homeDir,
+          operatorConfigPath:
+            deps.global.configPath === undefined ? undefined : start.loaded.globalConfigPath,
           ...(workOwner === undefined ? {} : { workOwner }),
           chat: {
             ...config.chat,
+            ...chatDriverPreferenceFields(start.loaded.config.chat),
+            defaultModel: start.loaded.config.chat.defaultModel,
+            defaultProvider: start.loaded.config.chat.defaultProvider,
+            defaultModelSource: start.loaded.config.chat.defaultModelSource,
+            reviewer: start.loaded.config.chat.reviewer,
             defaultMode: start.loaded.config.chat.defaultMode,
             defaultModeSource: start.loaded.config.chat.defaultModeSource,
+            promptCache: start.loaded.config.chat.promptCache,
           },
           fsPolicy,
+          ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
           ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
           ...(config.maxTokensEstimate === undefined
             ? {}
@@ -1566,12 +1758,11 @@ async function chatResumeCommandBody(
       // Pre-flight the hard turn cap: a session resumed under a config whose `[chat].max_turns` is now at/below
       // its prior turn count would have EVERY new turn blocked loudly as `turn_limit` (the engine cap counts the
       // carried turns) with no way forward but /exit. Warn up front (stderr, non-blocking) so the user isn't
-      // silently trapped — distinct from the per-turn engine error. The effective cap is the resolved `max_turns`, else
-      // the published default (config validation rejects a value outside 1 to 1,000).
-      const cap = config.chat.maxTurns ?? DEFAULT_SESSION_MAX_TURNS;
-      if (turns >= cap) {
+      // silently trapped. The session owns the merged host and agent limit.
+      const cap = resumed.session.turnLimits.max_turns;
+      if (cap !== undefined && turns >= cap) {
         deps.io.writeErr(
-          `note: this session has ${turns} turns, at or over the ${cap}-turn cap — new turns will be refused (turn_limit). Raise max_turns under [preferences] in your global config to continue it (a project's [chat].max_turns can only lower it).\n`,
+          `note: this session has ${turns} turns, at or over its ${cap}-turn cap. New turns will be refused. Check max_turns in your settings, project and saved agent before reopening it.\n`,
         );
       }
     } catch (err) {
@@ -1595,6 +1786,12 @@ async function chatResumeCommandBody(
         readConfig: () => {
           startingModes.read(built.context.workingDir);
         },
+        instructions: {
+          cwd: built.context.workingDir,
+          home: homeDir,
+          config: () => config.instructions,
+          session: built.instructions,
+        },
         operatorHomeDir: homeDir,
         ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
         cwd: deps.global.cwd,
@@ -1604,11 +1801,15 @@ async function chatResumeCommandBody(
         // connected, since this session is live) + the tools the manager dropped. It never re-connects/spawns.
         agentMcpServers: built.agent.mcp_servers ?? [],
         mcpSkipped: built.mcpSkipped,
+        confinement: built.confinement,
+        reviewer: () => reviewerFactsOf(built, store.reviewerState),
       });
 
     // The `/clear` (ADR-0062 §7) re-drive rebuild: a FRESH session (NOT a re-resume) bound to the resumed agent —
     // `built.agent` is the frozen snapshot agent (no on-disk ref), passed verbatim. Same shared contract as `chat`.
     const rebuild = createClearRebuild({
+      instructionFlags: args,
+      ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
       onEffectAttention: effectAttention.note,
       startingModes,
       homeDir,
@@ -1620,7 +1821,6 @@ async function chatResumeCommandBody(
       ...(config.maxTokensEstimate === undefined
         ? {}
         : { maxTokensEstimate: config.maxTokensEstimate }),
-      agent: built.agent,
       projectConfigDir,
       now,
       uuid,
@@ -1638,6 +1838,8 @@ async function chatResumeCommandBody(
     // The `/models` reseat rebuild (ADR-0059) — a NEW-model session carrying the transcript, over the SHARED db.
     // Reloads the just-ended session (which may itself already be a resume), so it needs no captured agent.
     const reseatRebuild = createReseatRebuild({
+      instructionFlags: args,
+      ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
       onEffectAttention: effectAttention.note,
       startingModes,
       homeDir,
@@ -1671,7 +1873,13 @@ async function chatResumeCommandBody(
         store,
         persister,
         doctorProbes,
-        startSession: () => undefined,
+        startSession: () => {
+          if (
+            !chatIsInteractive(deps.io, deps.global) ||
+            (built.notes === undefined && built.instructions?.option.mode === 'off')
+          )
+            void built.announceContextLoaded?.();
+        },
         ...(missingKey === undefined ? {} : { sendGuard: missingKeyGuard(providers, missingKey) }),
         onActivated: (isActive, flushNotice) => {
           if (missingKey !== undefined) store.notice(resumeMissingKeyNotice(providers, missingKey));
@@ -1751,6 +1959,11 @@ function missingKeyGuard(
 /** What the shared REPL loop needs: a built (fresh or resumed) session, its store/persister, and how to open it. */
 interface ReplWiring {
   readonly startingModes?: StartingModeRuntime;
+  /**
+   * The live acceptance of `auto`'s risks for a line handler built over a session with no starting-mode authority (a unit test of the handler
+   * alone); the authority's own wins, and absent both nothing is accepted (ADR-0174 §3).
+   */
+  readonly autoAcceptance?: AutoAcceptance;
   readonly built: BuiltChatSession;
   readonly opened: OpenedSessionStore;
   readonly store: ChatStoreController;
@@ -1810,7 +2023,14 @@ export interface ChatModeControl {
    * `accept-edits` or `auto` is announced with its effect. Returns whether the requested mode (a non-interactive session clamps it to
    * `ask`) is in force now: `false` for a refusal, which has already said why.
    */
-  readonly onModeChange: (mode: ChatMode) => boolean;
+  readonly onModeChange: (mode: ChatMode, via?: 'cycle') => boolean;
+  /**
+   * The host's step before it hands the engine a turn (a queued turn included): `auto` is in force only while the operator's acceptance still
+   * stands ([ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) §3). The record can be
+   * withdrawn in another chat or another process, so this re-reads it (cached by the file's stamp); a chat in `auto` whose acceptance is gone moves
+   * to `ask` and says so. A read that fails counts as not accepted. A turn already running finishes.
+   */
+  readonly beforeTurn: () => void;
   /**
    * Set the session's reasoning-effort tier ([ADR-0066](../../../../docs/decisions/0066-normalized-reasoning-effort-control.md) §5)
    * — the `/effort` command + the `/models` effort sub-step wire to this. It pushes the SESSION override (a per-turn
@@ -1820,6 +2040,9 @@ export interface ChatModeControl {
   readonly onSetEffort: (effort: ReasoningEffort) => void;
   /** The commands approved for this session (the exact-argv memory of the mode policy), for `/permissions` (ADR-0118 §2). */
   readonly commandApprovals: SessionCommandApprovals;
+  readonly noteUndoWrite: () => void;
+  /** The chat's reviewer (ADR-0158): its settings, model check and state, for the surfaces and the typed-window feed. */
+  readonly reviewer: ReviewerControl;
 }
 
 /**
@@ -1832,19 +2055,19 @@ export interface ChatModeControl {
  * between turns; while a turn runs it only shows a notice.
  */
 /**
- * Whether the chat surface can answer an interactive approval prompt — the ink UI is mounted (stdout is a TTY
- * AND neither `--json` nor CI), the SAME condition `selectChatDriver` picks `driveInk` on. A
- * non-interactive driver (plain non-TTY / `--json`) has nothing to answer `requestApproval`, so the mode control
- * uses a reject-immediately prompt (no deadlock, High 9). Named + exported so the derivation is unit-locked.
+ * Whether the chat's terminal can both display a question and read its answer.
+ * The driver, consent and mode controls use the same capability test.
  */
 export function chatIsInteractive(
-  io: Pick<CliIo, 'stdoutIsTty' | 'env'>,
+  io: Pick<CliIo, 'stdoutIsTty' | 'stdinIsTty' | 'env'>,
   global: Pick<GlobalOptions, 'json'>,
 ): boolean {
-  return (
-    detectOutputMode({ stdoutIsTty: io.stdoutIsTty, json: global.json, ci: isCiEnv(io.env) }) ===
-    'tui'
-  );
+  return isInteractiveTerminal({
+    stdinIsTty: io.stdinIsTty,
+    stdoutIsTty: io.stdoutIsTty,
+    env: io.env,
+    json: global.json,
+  });
 }
 
 /**
@@ -1852,7 +2075,7 @@ export function chatIsInteractive(
  * and a plain or `--json` chat is scripted output that reads the shell wording (it has no `/models` to open).
  */
 export function chatNoticeSurface(
-  io: Pick<CliIo, 'stdoutIsTty' | 'env'>,
+  io: Pick<CliIo, 'stdoutIsTty' | 'stdinIsTty' | 'env'>,
   global: Pick<GlobalOptions, 'json'>,
 ): NoticeSurface {
   return noticeSurfaceOf(chatSurface(chatIsInteractive(io, global)));
@@ -1896,13 +2119,27 @@ function refuseModeChangeWhileRunning(
 export function createChatModeControl(
   built: Pick<
     BuiltChatSession,
-    'session' | 'tools' | 'context' | 'agent' | 'fsPolicy' | 'startingMode'
+    | 'session'
+    | 'tools'
+    | 'context'
+    | 'agent'
+    | 'fsPolicy'
+    | 'startingMode'
+    | 'verifyScripts'
+    | 'attentionBell'
+    | 'instructionFloor'
+    | 'confinement'
+    | 'notes'
+    | 'instructions'
+    | 'reviewer'
+    | 'modelOrigin'
+    | 'providerHasKey'
+    | 'operatorHomeDir'
   >,
   store: ChatStoreController,
   opts: {
     readonly interactive?: boolean;
-    /** The remembered command grants of this project root (ADR-0118 §2); absent ⇒ nothing is remembered. */
-    readonly commandGrants?: CommandGrantsPort;
+    readonly decisionLog?: ApprovalDecisionLog;
     /**
      * What a command's card shortens its directory against (the project and the home, ADR-0145 §8); `undefined` ⇒ the card draws it as it is.
      * A required key, so that a host that forgets it does not silently draw the absolute path.
@@ -1921,6 +2158,11 @@ export function createChatModeControl(
      * could not be recorded did not happen. Never the transcript. Absent ⇒ nothing is announced.
      */
     readonly announce?: Announce;
+    /**
+     * The live acceptance of `auto`'s risks when the build carries no starting-mode authority (a unit test of the control alone); the authority's
+     * own wins, and absent both nothing is accepted (ADR-0174 §3).
+     */
+    readonly autoAcceptance?: AutoAcceptance;
   },
 ): ChatModeControl {
   // The interactive prompt is the store's `requestApproval`, answered by the ink UI / Home controller. On a
@@ -1930,26 +2172,36 @@ export function createChatModeControl(
   // the one-shot `agent run`. `interactive` defaults true (the ink REPL + the Home are always a TTY).
   const interactive =
     (opts?.interactive ?? true) && (built.startingMode?.authority.interactive ?? true);
+  store.setAttentionBell?.(built.attentionBell !== false);
   const prompt: ApprovalPrompt = interactive
     ? store.requestApproval
     : nonInteractiveApprovalPrompt('on this non-interactive driver');
+  const reviewer = createReviewerControl({ built, store, interactive });
   const modeEnv = makeChatModeEnv({
     interactive,
     ...(built.startingMode === undefined
       ? {}
       : { startingModeAuthority: built.startingMode.authority }),
+    ...(opts.autoAcceptance === undefined ? {} : { autoAcceptance: opts.autoAcceptance }),
     session: built.session,
     tools: built.tools,
     workspaceDir: built.context.workingDir,
     commandPaths: opts.commandPaths,
+    reviewer: reviewer.port,
+    onReviewed: (callId) => {
+      store.markReviewed(callId);
+    },
+    instructionFloor: built.instructionFloor,
+    ...(built.confinement === undefined ? {} : { confinement: built.confinement }),
+    decisionLog: opts.decisionLog,
+    ...(built.verifyScripts === undefined ? {} : { verifyScripts: built.verifyScripts }),
     ...(built.fsPolicy === undefined ? {} : { fsPolicy: built.fsPolicy }),
+    onAutoLost: () => {
+      narrowAuto();
+    },
     prompt,
-    // Remembered grants only mean something where a person can answer: a headless surface degrades `auto` to `ask` and refuses.
-    ...(interactive && opts?.commandGrants !== undefined
-      ? { commandGrants: opts.commandGrants }
-      : {}),
-    // The command card words "this exact command" for the session and for the project (ADR-0118 §1), so both are offered wherever
-    // a person can answer; a headless surface answers nothing and never reaches a card.
+    // The command card words "this exact command" for the session (ADR-0118 §1), so it is offered wherever a person can answer; a headless
+    // surface answers nothing and never reaches a card.
     ...(interactive
       ? {
           commandSessionGrants: true,
@@ -1960,10 +2212,34 @@ export function createChatModeControl(
       : {}),
     ...(interactive ? { onToolLiveEvent: store.applyToolLiveEvent } : {}),
   });
+  // Detection is warmed once the chat is up, so the first command of an `auto` turn does not pay for the probe: nothing is said about the
+  // result (in `auto` only verify commands run confined, where a profile is active, and nothing asks about it; ADR-0174 §4). A failed probe
+  // is the policy's own to meet when it decides a command (`autoCommand` awaits the same detection).
+  if (interactive)
+    setImmediate(() => {
+      void built.confinement?.detect().catch(() => undefined);
+    });
+  // In `auto` a nested instruction source that needs approval does not stall the turn: it is named in a notice and offered after it (ADR-0174
+  // §3.6). The session asks the store, so a narrowing out of `auto` or a mode change between turns is read as it stands.
+  built.instructions?.setDeferNested(() => store.getSnapshot().mode === 'auto');
   const refuseWhileRunning = refuseModeChangeWhileRunning(store, opts.announce);
-  const initialMode = interactive ? (built.startingMode?.mode ?? store.getSnapshot().mode) : 'ask';
+  // A one-shot `--mode auto` run has no person and is still `auto` (ADR-0174 §3.5): its authority says so, and it starts in `auto` with the
+  // authority's own explicit selection. Every other non-interactive start is `ask`.
+  const unattendedAuto = !interactive && built.startingMode?.authority.unattendedAuto === true;
+  const initialMode = interactive
+    ? (built.startingMode?.mode ?? store.getSnapshot().mode)
+    : unattendedAuto
+      ? 'auto'
+      : 'ask';
   store.setMode(initialMode);
-  applyChatMode(modeEnv, initialMode, interactive ? built.startingMode : undefined);
+  applyChatMode(
+    modeEnv,
+    initialMode,
+    interactive || unattendedAuto ? built.startingMode : undefined,
+  );
+  // A configured `auto` start without the operator's current acceptance began in `ask` (ADR-0174 §3): one notice says why, never a refusal.
+  if (interactive && built.startingMode?.acceptanceNotice !== undefined)
+    store.notice(built.startingMode.acceptanceNotice);
   // ADR-0066/0071: seed the footer's effort indicator from the session's initial effective tier (override ??
   // agent), shown only when the bound model actually has a tier to control. Mirrors applyChatMode's seed above.
   //
@@ -1992,12 +2268,38 @@ export function createChatModeControl(
       ),
     );
   }
+  /**
+   * ADR-0174 §3: `auto` is in force only while the operator's acceptance stands. The record can be withdrawn in another chat or process, so the host
+   * re-reads it before every turn (a queued one included), when a popup reads the mode in force, and when a decision finds it gone, and narrows the
+   * chat out of `auto` here: footer, policy, Notes, the durable record (best effort, ADR-0148 §6) and one notice.
+   */
+  function narrowAuto(): void {
+    if (!interactive || store.getSnapshot().mode !== 'auto') return;
+    if (modeEnv.autoAcceptance.reread()) return;
+    opts.recordModeChange?.('auto', 'ask');
+    store.setMode('ask');
+    applyChatMode(modeEnv, 'ask');
+    opts.announce?.('', 'mode');
+    built.notes?.setMode('ask'); // Notes captured under `auto` read the mode too: a narrowing reaches them in the same breath
+    store.notice(
+      modeEnv.autoAcceptance.readFailed() ? AUTO_UNREADABLE_NOTICE : AUTO_WITHDRAWN_NOTICE,
+    );
+  }
   return {
+    reviewer,
     commandApprovals: modeEnv.cache,
+    noteUndoWrite: () => {
+      // In `auto` no command asks for its class: the kind is paused all the same, and the note would be false.
+      if (modeEnv.cache.noteWrite() && store.getSnapshot().mode !== 'auto')
+        store.notice('Files were reverted: verify commands ask again in this chat.');
+    },
     onAbort: () => {
+      // A turn the person stopped leaves no offers behind: the sheet would open on the screen they just took back.
+      if (built.instructions?.dropDeferred() === true) store.notice(NESTED_NOT_OFFERED_NOTICE);
       built.session.abort(); // void-returning: block body so it never forwards abort()'s return value
     },
-    onModeChange: (mode) => {
+    beforeTurn: narrowAuto,
+    onModeChange: (requested, via) => {
       // The engine takes the turn policy ONCE, when a turn starts, so a mode applied mid-turn cannot reach the turn
       // that is running: the footer would show `ask` while that turn's later writes were still approved without a
       // card. Both surfaces (this chat and the Home) reach the mode only through here, so the refusal lives here.
@@ -2006,6 +2308,20 @@ export function createChatModeControl(
         // built with no channel says it in the transcript instead, so the key is never silent.
         refuseWhileRunning();
         return false;
+      }
+      // ADR-0174 §3: `auto` needs the operator's current acceptance, read again here (a withdrawal made elsewhere must not be widened past by a
+      // stale value). Without it an explicit request is refused and `Shift+Tab` skips `auto` (accept-edits → ask); each says why. The words are
+      // said AFTER the change is applied, so the word a narrowing withdraws does not take them off the row.
+      let mode = requested;
+      let needsAcceptance = false;
+      if (interactive && mode === 'auto' && !modeEnv.autoAcceptance.reread()) {
+        needsAcceptance = true;
+        if (via !== 'cycle') {
+          if (opts.announce === undefined) store.notice(AUTO_NEEDS_ACCEPTANCE_NOTICE);
+          else opts.announce(AUTO_NEEDS_ACCEPTANCE_NOTICE, 'mode');
+          return false;
+        }
+        mode = nextMode('auto');
       }
       const effective = interactive ? mode : 'ask';
       const from = store.getSnapshot().mode;
@@ -2022,7 +2338,8 @@ export function createChatModeControl(
         }
       }
       store.setMode(effective);
-      applyChatMode(modeEnv, effective);
+      // `auto` is only reached after the read above found it accepted: it is not read a second time, so the footer and the policy agree.
+      applyChatMode(modeEnv, effective, undefined, effective === 'auto' ? true : undefined);
       // Whatever started it (the popup, `Shift+Tab`, a typed `/mode auto`), a change into a mode that approves without a card says what it
       // does; the status line already shows the mode's name.
       if (changes) {
@@ -2030,6 +2347,10 @@ export function createChatModeControl(
         // left, which would otherwise stay on the row for its few seconds claiming authority the chat no longer has.
         if (announcesEffect(effective)) opts.announce?.(modeChangedNotice(effective), 'mode');
         else opts.announce?.('', 'mode');
+      }
+      if (needsAcceptance) {
+        if (opts.announce === undefined) store.notice(AUTO_NEEDS_ACCEPTANCE_NOTICE);
+        else opts.announce(AUTO_NEEDS_ACCEPTANCE_NOTICE, 'mode');
       }
       return true;
     },
@@ -2053,7 +2374,13 @@ export interface ChatLineHandler extends ChatModeControl {
   /** Home retained the live instance after a build-first clear refusal. */
   readonly resumeAfterFailedClear: () => void;
   /** Handle one line (a slash command or a message); awaits the turn for a message. */
-  readonly processLine: (raw: string, display?: string) => Promise<void>;
+  readonly processLine: (
+    raw: string,
+    display?: string,
+    source?: SubmittedNoteSource,
+    admit?: QueuedTurnAdmission,
+  ) => Promise<void>;
+  readonly sendLiteral: (message: string) => Promise<void>;
   /** Emit the session's sole terminal (`session:cancelled`, idempotent) — the teardown caller fires it. */
   readonly cancelOnce: () => void;
   /** `true` once `/exit`, `/cancel`, `/clear`, or a `/models` reseat has run — the driver stops reading input. */
@@ -2077,7 +2404,7 @@ export interface ChatLineHandler extends ChatModeControl {
   readonly reports: ReportMembers | undefined;
   /**
    * What the settings popups read and apply from this session (ADR-0148 §3, §6; MVP-11 step 5): the members of `/mode`, `/effort`, `/models`
-   * (where the catalog is wired) and `/permissions` (its one port over this session's remembered commands and approvals), and the announcement
+   * (where the catalog is wired) and `/permissions` (its one port over this session's approvals and the recent decisions), and the announcement
    * this handler routes to the host's channel ({@link setAnnouncer}). Present on an interactive session only; the host adds the surface and the
    * owner.
    */
@@ -2126,50 +2453,6 @@ function validateSlashTokens(command: ReplCommand, tokens: readonly string[]): s
   return undefined;
 }
 
-/** The OS keychain, opened on first use: building a session must not touch it (a session that never asks about a command never does). */
-function lazyOsKeychain(): KeychainStore {
-  let opened: KeychainStore | undefined;
-  const store = (): KeychainStore => (opened ??= createOsKeychainStore());
-  return {
-    get: (account) => store().get(account),
-    set: (account, secret) => {
-      store().set(account, secret);
-    },
-    delete: (account) => store().delete(account),
-  };
-}
-
-/**
- * The remembered command grants for this session's project root (ADR-0118 §2), or `undefined` when the surface cannot ask or the
- * session has no operator home to keep them in. Lazy by construction: nothing touches the keychain or the file until a command asks to be matched. The
- * project root is the directory that holds the nearest `.relavium/` (else the working directory), resolved to its real path by the
- * store, so two paths to one tree share grants and a fresh clone elsewhere shares none.
- */
-export function openCommandGrants(
-  interactive: boolean,
-  built: Pick<BuiltChatSession, 'operatorHomeDir'>,
-  deps: Pick<ChatReplDeps, 'global' | 'keychain'>,
-  store: Pick<ChatStoreController, 'notice'>,
-): CommandGrantStore | undefined {
-  // A plain, `--json` or one-shot surface has no one who can answer a card, so it never reads or writes the store.
-  const homeDir = built.operatorHomeDir;
-  if (!interactive || homeDir === undefined) return undefined;
-  // The same discovery `relavium permissions` runs, and nothing else: no config is re-read here (a re-read can disturb the
-  // starting-mode authority), and the project directory is found by walking up from the working directory.
-  let projectConfigDir: string | undefined;
-  try {
-    projectConfigDir = findProjectConfigDir(deps.global.cwd, homeDir);
-  } catch {
-    // A home that cannot be resolved safely fails its own load elsewhere; grants then key by the working directory.
-  }
-  return createCommandGrantStore({
-    homeDir,
-    projectRoot: commandGrantRoot(deps.global.cwd, projectConfigDir),
-    keychain: deps.keychain ?? lazyOsKeychain(),
-    notify: (message) => store.notice(message),
-  });
-}
-
 /** The text of an `/export` fault: the person-facing message when a work owner tracks the session, else the thrown error's own message. */
 function exportFailureText(shown: unknown, tracked: boolean): string {
   if (tracked) return toUserFacing(shown).message;
@@ -2189,19 +2472,32 @@ function workflowListFailureReason(shown: unknown): string {
  * to `save`, whose result the popup says on the host's channel.
  */
 function chatModeSettings(
-  control: Pick<ChatModeControl, 'onModeChange'>,
+  control: Pick<ChatModeControl, 'onModeChange' | 'beforeTurn'>,
   store: Pick<ChatStoreController, 'getSnapshot'>,
   save: ChatReplDeps['saveStartupDefault'],
   startup: ChatReplDeps['readStartupDefault'],
+  autoRisks: ChatReplDeps['autoRisks'],
+  undoAvailable: () => boolean,
+  reviewerOn: () => boolean,
 ): SettingsMembers['mode'] {
-  if (save === undefined) return undefined;
+  if (save === undefined || autoRisks === undefined) return undefined;
   return {
     scope: 'chat',
-    current: () => store.getSnapshot().mode,
-    apply: control.onModeChange,
+    current: () => {
+      // A popup that reads the mode in force must not show `auto` for a chat whose acceptance went elsewhere since its last turn.
+      control.beforeTurn();
+      return store.getSnapshot().mode;
+    },
+    undoAvailable,
+    reviewerOn,
+    apply: (mode) => control.onModeChange(mode),
     startup: startup ?? (() => undefined),
+    autoRisks,
     // The confirmation says the chat stays in the mode it is in NOW (read at the hand-off, after the list has closed).
-    saveStartupDefault: (mode) => save(mode, store.getSnapshot().mode),
+    saveStartupDefault: (mode, acceptRisks) =>
+      acceptRisks === true
+        ? save(mode, store.getSnapshot().mode, true)
+        : save(mode, store.getSnapshot().mode),
   };
 }
 
@@ -2223,10 +2519,25 @@ export function createChatLineHandler(
     | 'sendGuard'
     | 'startingModes'
     | 'modelCatalog'
+    | 'autoAcceptance'
   >,
   deps: ChatReplDeps,
 ): ChatLineHandler {
   const { built, opened, store, persister, doctorProbes } = wiring;
+  store.bindSessionTurnCap(() => {
+    const cap = built.session.turnLimits.max_turns;
+    return cap !== undefined && built.session.completedTurnCount >= cap ? cap : undefined;
+  });
+  if (built.skills !== undefined && persister.attachActiveContext !== undefined) {
+    built.skills.bindStore(createActiveContextStore(opened.db));
+    persister.attachActiveContext(built.skills);
+  }
+  const decisions = batchApprovalDecisions(
+    createApprovalDecisionStore(opened.db, BUILTIN_TOOL_IDS),
+    built.sessionId,
+    () => built.session.completedTurnCount,
+  );
+  persister.attachApprovalDecisionFlush?.(() => decisions.close());
   const readLiveConfig = () =>
     wiring.startingModes?.read(deps.global.cwd) ??
     loadResolvedConfig({
@@ -2267,14 +2578,13 @@ export function createChatLineHandler(
   // mounted (the same condition `selectChatDriver` picks driveInk on). On a non-interactive driver nothing
   // answers `requestApproval`, so the mode control uses a reject-immediately prompt (no deadlock). Also drives
   // `emitOutput` (a NOTICE in-view vs. a stderr diagnostic).
-  const interactive = chatIsInteractive(deps.io, deps.global);
+  const interactive = deps.interactive ?? chatIsInteractive(deps.io, deps.global);
   /** The wording of every notice this handler composes: the interactive chat's remedies name its own commands, a scripted chat's name the shell's. */
   const noticeSurface: NoticeSurface = noticeSurfaceOf(chatSurface(interactive));
 
   // The reseat-less mode system (ADR-0057) — created HERE so both the `/mode` command (below) and the driver's
   // keys (Shift+Tab / Esc) drive the SAME control. It applies the resolved starting mode immediately, so the
   // full-capability host is never live without the approval regime (unconfigured/headless `ask` denies governed).
-  const commandGrants = openCommandGrants(interactive, built, deps, store);
   // The host's own notification channel (ADR-0148 §2), bound by the host through `setAnnouncer`; nothing is announced until it is, and
   // nothing after this invocation stopped publishing output.
   let announcer: Announce | undefined;
@@ -2284,7 +2594,7 @@ export function createChatLineHandler(
   };
   const modeControl = createChatModeControl(built, store, {
     interactive,
-    ...(commandGrants === undefined ? {} : { commandGrants }),
+    decisionLog: decisions,
     // The roots the command card names its directory against (ADR-0145 §8): the same for the stand-alone chat and the one the Home hosts,
     // which both build their handler here.
     commandPaths: displayRoots(deps.global.cwd, built.operatorHomeDir),
@@ -2292,6 +2602,7 @@ export function createChatLineHandler(
     // chat and the chat the Home hosts both build their handler here, so both keys and every typed or popup change reach this one record.
     recordModeChange: (from, to) => persister.appendRecord({ kind: 'mode_change', from, to }),
     announce,
+    ...(wiring.autoAcceptance === undefined ? {} : { autoAcceptance: wiring.autoAcceptance }),
   });
   const noticesStopped = (): boolean =>
     workOwner !== undefined &&
@@ -2367,6 +2678,18 @@ export function createChatLineHandler(
    * Clear the held estimates of THIS session by the user's decision: the durable record, then the live governor, in that order and through
    * the one function the `/cost` popup's confirmed step calls too (ADR-0074 §1).
    */
+  const costPresentation = (): CostPresentation => {
+    const composition = built.session.lastRequestComposition?.();
+    const notesTokens = built.requestContextState?.lastSentNotesTokens();
+    const reviewerLine = reviewerCostLine(modeControl.reviewer.facts());
+    return {
+      ...(composition === undefined ? {} : { composition }),
+      ...(notesTokens === undefined ? {} : { notesTokens }),
+      memoryNone: built.session.memoryPolicy?.type === 'none',
+      longCacheTtlRequested: built.longCacheTtlRequested === true,
+      ...(reviewerLine === undefined ? {} : { reviewerLine }),
+    };
+  };
   const releaseHeldCommitments = (): ReturnType<typeof releaseHeldEstimates> =>
     releaseHeldEstimates({
       store: opened.store,
@@ -2379,7 +2702,65 @@ export function createChatLineHandler(
 
   // The lifecycle capabilities the curated REPL commands (repl-commands.ts) run over — the slash names and the
   // /help + unknown-slash hint all derive from REPL_COMMANDS, so the three surfaces can never disagree.
+  const noteReply = (text: string): void => {
+    if (!interactive) emitOutput(text);
+    else if (!noticesStopped()) {
+      if (announcer === undefined) store.note(text);
+      else announce(text);
+    }
+  };
+
   const replCtx: ReplCommandContext = {
+    settingsUnavailable: () =>
+      announce('Settings are available between turns in an interactive terminal.'),
+    remember: (text, global) => {
+      if (text.trim() === '') {
+        noteReply('Usage · /remember [--global] <note>');
+        return;
+      }
+      const notes = built.notes;
+      if (notes === undefined) {
+        noteReply('Notes are not available in this chat.');
+        return;
+      }
+      const disclosure = notes.firstRememberDisclosure();
+      if (disclosure !== undefined) emitOutput(disclosure);
+      noteReply(notes.remember(global ? 'global' : 'project', text));
+      if (interactive) built.publishContextLoaded?.();
+    },
+    showNotes: () => emitOutput('Open /notes in an interactive terminal to review your notes.'),
+    showSkills: async (input, display) => {
+      const actor = built.skills;
+      if (actor === undefined) {
+        emitOutput('Skills are unavailable for this chat.');
+        return;
+      }
+      if ((await built.instructions?.ready()) === false || stop) return;
+      if (input === '') {
+        const listed = (actor.inventory?.skills ?? [])
+          .filter(({ status }) => status === 'available')
+          .map(({ name, scope }) => `${name} · ${scope}`);
+        emitOutput(listed.length === 0 ? 'No available skills.' : listed.join('\n'));
+        return;
+      }
+      const name = parseSkillInvocation(input)?.name;
+      const entry = actor.inventory?.skills.find((item) => item.name === name);
+      if (name === undefined || entry === undefined) {
+        emitOutput(
+          name === undefined
+            ? 'Use /skills <name> [arguments]. Open /skills to see the list.'
+            : `No skill named "${name}". Open /skills to see the list.`,
+        );
+        return;
+      }
+      if (entry.status === 'not_approved') {
+        emitOutput('This skill needs approval. Open /skills to review it.');
+        return;
+      }
+      const args = input.slice(name.length).trimStart();
+      if (args === '') emitOutput(useSkillRow(entry).text);
+      else await sendUserTurn(args, display ?? '/skills ' + input, undefined, name);
+    },
     exit: () => {
       stop = true;
     },
@@ -2463,11 +2844,38 @@ export function createChatLineHandler(
     showAgent: () => {
       emitOutput(agentNotice(boundAgent()));
     },
-    // `/permissions` (ADR-0118 §2): the project's remembered commands and this session's approvals, and withdrawing one.
+    // `/permissions` (ADR-0118 §2): this session's approvals and the recent decisions, and withdrawing an approval.
     // `/permissions` reaches here only where no popup opens (a plain, `--json` or one-shot chat): the interactive hosts open the popup
     // before dispatch (ADR-0137 §2, ADR-0148 §10), so this is the sentence a surface with no one to ask gives.
     managePermissions: () => {
       emitOutput(PERMISSIONS_NOT_AVAILABLE);
+    },
+    showContext: async () => {
+      if ((await built.instructions?.ready()) === false) return;
+      const facts = built.instructions?.facts().instructions;
+      const snapshot = built.instructions?.loader.current();
+      const location = snapshot?.root?.via === 'none' ? ' · not a project folder' : '';
+      if (built.agent.memory?.type === 'none') {
+        emitOutput(MEMORY_OFF_CONTEXT);
+      } else if (snapshot?.off === 'by_choice' || snapshot?.off === 'disabled') {
+        emitOutput('Instructions are off for this chat.');
+      } else if (
+        facts === undefined ||
+        (facts.sources === 0 && facts.skipped === 0 && facts.truncated === 0)
+      ) {
+        emitOutput('Instructions · none found' + location);
+      } else {
+        emitOutput(
+          `Instructions · ${String(facts.sources)} loaded · ${String(facts.tokens)} estimated tokens · ${String(facts.skipped)} skipped · ${String(facts.truncated)} cut${location}`,
+        );
+      }
+      if (built.skills !== undefined) {
+        const facts = built.requestContextState?.skillFacts();
+        if (facts !== undefined)
+          emitOutput(
+            `Skills · ${facts.catalog} listed · ${facts.shortened} shortened · ${facts.omitted} omitted · ${facts.active} active items`,
+          );
+      }
     },
     showCost: (release = false) => {
       // `--release` FIRST, so the panel below renders the post-release state rather than the amount the user
@@ -2495,6 +2903,7 @@ export function createChatLineHandler(
           opened.store.loadSessionCostBreakdown(built.sessionId);
         emitOutput(
           costNotice(totalCostMicrocents, rows, {
+            ...costPresentation(),
             coverage,
             models,
             ...(released === undefined ? {} : { released }),
@@ -2641,6 +3050,7 @@ export function createChatLineHandler(
       store.toggleReasoning();
       emitOutput(`reasoning panel: ${store.getSnapshot().reasoningVisible ? 'shown' : 'hidden'}`);
     },
+    undoUnavailable: () => emitOutput('Undo is not available in this chat.'),
     openDetails: () => {
       if (!interactive) {
         emitOutput('/details is available in interactive chat.');
@@ -2664,6 +3074,7 @@ export function createChatLineHandler(
         emitOutput(compactionNotice(refusal));
         return;
       }
+      if ((await built.instructions?.ready()) === false || stop) return;
       // Actual first admission opens the engine moment; interactive stores observe it and the
       // onCompactionStart acknowledgement renders plain manual progress outside the turn iterator.
       // A first-pass budget refusal opens none and is reported by this command's typed result.
@@ -2733,13 +3144,6 @@ export function createChatLineHandler(
   // cognitive-complexity ceiling). Returns after emitting any error/echo through the notice channel — an
   // interactive error belongs in-view (ink), not on stderr behind the live view.
   const handleSlashCommand = async (line: string): Promise<void> => {
-    // A key after a stray `/` (`/sk-ant-...`), or as an argument (`/exit sk-ant-...`), is answered with a fixed sentence BEFORE anything is
-    // echoed, so this one check stands in front of every echo of the line: the unknown-command line below (up to 64 characters of it), the
-    // validators' echo of a token (32), `/trim`'s of its argument (16) and any command's own (round 2, A3, K3).
-    if (looksLikeProviderKey(line)) {
-      emitOutput(KEY_SHAPED_COMMAND_NOTICE);
-      return;
-    }
     // Split the post-slash string into a command name + arg tokens, so `/doctor --deep` dispatches `doctor`
     // with `['--deep']`. A zero-arg command takes no tokens (so `/exit now` is rejected), preserving the prior
     // exact-match strictness while admitting declared flags.
@@ -2747,6 +3151,18 @@ export function createChatLineHandler(
     const command =
       name !== undefined && name.length > 0 ? REPL_COMMANDS_BY_NAME.get(name) : undefined;
     if (command === undefined) {
+      if (
+        interactive &&
+        built.skills !== undefined &&
+        parseSkillInvocation(line.slice(1)) !== undefined
+      ) {
+        if ((await built.instructions?.ready()) === false || stop) return;
+        const skill = skillInvocationFromLine(line, built.skills?.inventory);
+        if (skill !== undefined) {
+          await replCtx.showSkills?.(skill.input, skill.display);
+          return;
+        }
+      }
       // A word only the Home has (`/providers`, `/init`, `/import`, `/pricing`, `/run`, `/agents`, and `/resume`, which a stand-alone chat
       // has no list for): one line that names the Home, and nothing opens (ADR-0145 §7.4). It is not an unknown command. This handler
       // is a stand-alone chat's (and a plain or `--json` driver's): the chat the Home hosts answers those words in its controller first,
@@ -2762,6 +3178,14 @@ export function createChatLineHandler(
       emitOutput(`unknown command '${safe}'. Available: ${replCommandList(deps.surface)}.`);
       return;
     }
+    if (command.rest === true) {
+      const raw = line.slice(command.name.length + 1).trimStart();
+      const flag = command.args?.[0]?.flag;
+      const first = /^\S+(?=\s|$)/u.exec(raw)?.[0];
+      const hasFlag = flag !== undefined && first === flag;
+      await command.run(replCtx, hasFlag ? [raw.slice(flag.length).trimStart(), flag] : [raw]);
+      return;
+    }
     const rejection = validateSlashTokens(command, tokens);
     if (rejection !== undefined) {
       emitOutput(rejection);
@@ -2770,24 +3194,262 @@ export function createChatLineHandler(
     await command.run(replCtx, tokens); // may be async (/cost, /doctor); never fire-and-forget
   };
 
-  const processLine = async (raw: string, display?: string): Promise<void> => {
-    const line = raw.trim();
-    if (line.length === 0) return;
-    if (line.startsWith('/')) {
-      await handleSlashCommand(line);
-      return;
-    }
+  async function sendUserTurn(
+    line: string,
+    display?: string,
+    source?: SubmittedNoteSource,
+    skillName?: string,
+    admit?: QueuedTurnAdmission,
+  ): Promise<void> {
     const refusal = wiring.sendGuard?.();
     if (refusal !== undefined) {
       emitOutput(refusal);
       return;
     }
+    const cancelled = (): boolean =>
+      stop ||
+      admit?.signal.aborted === true ||
+      (admit !== undefined && persister.durabilityFailure !== undefined);
+    if (cancelled() || (await built.instructions?.ready()) === false || cancelled()) return;
+    await built.undo?.journal.openExisting();
+    if (cancelled()) return;
+    modeControl.beforeTurn();
+    built.notes?.ready();
+    built.notes?.setMode(store.getSnapshot().mode);
+    built.notes?.setNotice((message) => {
+      emitOutput(message);
+      built.publishContextLoaded?.();
+    });
     // `display` is the COMPACT transcript form (prose + chip note) when a message carried `@`/`!` attachments; the
     // model + the durable transcript get the full framed `line` (resume fidelity), the live transcript the compact one.
-    store.appendUser(display ?? line);
-    persister.beginUserTurn(line, display);
-    await built.session.sendMessage(line);
+    built.skills?.prepareTurn();
+    // Whether the person has been shown this turn (and with it any notice that a source was left out): a turn withdrawn before it
+    // began showed nothing, so there is no promise of an offer to take back.
+    let userShown = false;
+    try {
+      if (skillName !== undefined) {
+        const result = built.skills?.requireSkill(skillName);
+        if (result !== 'active' && result !== 'already_active') {
+          emitOutput(
+            result === 'limit'
+              ? 'Active context is full. Stop an item in /skills.'
+              : 'That skill is not available.',
+          );
+          return;
+        }
+      }
+      let skippedContext = 0;
+      const pendingNotices: string[] = [];
+      for (const path of source?.fileTouches ?? []) {
+        if (cancelled()) return;
+        try {
+          const touched = await built.instructions?.touchFile(path, true, admit?.signal);
+          if (cancelled()) return;
+          for (const { kind, path: name } of touched?.activated ?? []) {
+            const notice = `${kind} active: ${instructionDisplayPath(name)} · in this request · /context`;
+            if (admit === undefined) emitOutput(notice);
+            else pendingNotices.push(notice);
+          }
+          for (const { path: name, queued } of touched?.deferred ?? []) {
+            if (admit === undefined) emitOutput(nestedDeferredNotice(name, queued));
+            else pendingNotices.push(nestedDeferredNotice(name, queued));
+          }
+          skippedContext += touched?.skipped ?? 0;
+        } catch {
+          if (cancelled()) return;
+          if (admit === undefined) emitOutput(REQUEST_CONTEXT_FAULT_NOTICE);
+          else pendingNotices.push(REQUEST_CONTEXT_FAULT_NOTICE);
+        }
+      }
+      if (cancelled() || (admit !== undefined && !admit.begin())) return;
+      const showUser = (): void => {
+        userShown = true;
+        for (const notice of pendingNotices) emitOutput(notice);
+        if (skippedContext > 0 && built.instructions?.option.mode === 'headless')
+          emitOutput(`Workspace sources skipped without approval: ${skippedContext} · /context`);
+        store.appendUser(display ?? line);
+      };
+      const priorRequest = built.session.lastRequestComposition();
+      // This receipt advances at user-request invocation. It excludes pre-send compaction
+      // and stays unchanged if the engine's context, turn or budget checks refuse the request.
+      const sent = (): boolean => built.session.lastRequestComposition() !== priorRequest;
+      let committed = false;
+      let stopWatchingDispatch: (() => void) | undefined;
+      const observeDispatch = (): void => {
+        if (admit === undefined || committed || !sent() || !admit.commit()) return;
+        committed = true;
+        stopWatchingDispatch?.();
+        showUser();
+        // A queued group is typed messages only: a skill arrives by its own slash line, never with an admission.
+        modeControl.reviewer.typedTurn(admit.typedSources);
+      };
+      if (admit === undefined) {
+        if (source !== undefined) built.notes?.recordSubmitted(source);
+        // The reviewer reads only what the person typed: a skill's expansion is not their words, and a message that was not eligible
+        // evidence has no source at all (either one ends the words before it, ADR-0158 section 4).
+        showUser();
+        modeControl.reviewer.typedTurn([skillName === undefined ? source : undefined]);
+      } else {
+        stopWatchingDispatch = store.observeQueuedTurn(observeDispatch);
+      }
+      const finishQuotes =
+        admit === undefined ? undefined : built.notes?.stageSubmitted(admit.noteSources, sent);
+      try {
+        persister.beginUserTurn(line, display);
+        built.undo?.preparePromptLabel(display ?? line);
+        modeControl.beforeTurn();
+        await built.session.sendMessage(line);
+      } finally {
+        stopWatchingDispatch?.();
+        finishQuotes?.();
+        observeDispatch();
+        if (admit !== undefined && !committed) {
+          admit.refuse('Waiting messages kept · review before retrying');
+        }
+        built.undo?.preparePromptLabel(undefined);
+      }
+      if (!cancelled()) await offerDeferredInstructions(admit?.signal);
+      if (skillName !== undefined) {
+        if (built.session.lastRequestComposition() !== priorRequest)
+          emitOutput(`skill ${skillName} started · /skills`);
+        else if (interactive) emitOutput('Press ↑ to recall your skill command.');
+      }
+    } finally {
+      built.skills?.discardTurn();
+      // What the turn left unasked is offered above, and the offer clears it; a turn that threw, was stopped or never sent
+      // leaves no offers behind for a later, unrelated turn, and the notice that promised one is taken back.
+      if (built.instructions?.dropDeferred() === true && userShown)
+        emitOutput(NESTED_NOT_OFFERED_NOTICE);
+    }
+  }
+
+  /**
+   * What `auto` left unasked during the turn (a nested instruction source that needs approval, ADR-0174 §3.6) is offered now, the way the
+   * chat would have asked in the turn; an approved source is active from the next turn.
+   */
+  async function offerDeferredInstructions(signal: AbortSignal | undefined): Promise<void> {
+    const instructions = built.instructions;
+    const actor = built.skills;
+    if (instructions === undefined || actor === undefined) return;
+    actor.prepareTurn();
+    try {
+      const { activated, notices } = await instructions.offerDeferred(signal);
+      for (const notice of notices) emitOutput(notice);
+      if (activated.length === 0) return;
+      persister.withRecordSlot(
+        (slot) => actor.commitIdle(slot.sequenceNumber),
+        () => false,
+      );
+      for (const { kind, path } of activated)
+        emitOutput(
+          `${kind} active: ${instructionDisplayPath(path)} · from the next turn · /context`,
+        );
+    } catch {
+      emitOutput(REQUEST_CONTEXT_FAULT_NOTICE);
+    } finally {
+      actor.discardTurn();
+    }
+  }
+
+  const processLine = async (
+    raw: string,
+    display?: string,
+    source?: SubmittedNoteSource,
+    admit?: QueuedTurnAdmission,
+  ): Promise<void> => {
+    const line = raw.trim();
+    if (line.length === 0) return;
+    if (built.undo?.busy === true) {
+      emitOutput('Undo is still applying file changes.');
+      return;
+    }
+    // A key after a stray slash still receives the fixed notice before any echo or model request.
+    if (line.startsWith('/') && looksLikeProviderKey(line)) {
+      emitOutput(KEY_SHAPED_COMMAND_NOTICE);
+      return;
+    }
+    if (isSlashCommandLine(line)) await handleSlashCommand(line);
+    else await sendUserTurn(line, display, source, undefined, admit);
   };
+
+  function useSkillRow(entry: SkillPopupRow): { readonly used: boolean; readonly text: string } {
+    const actor = built.skills;
+    if (actor === undefined || entry.status !== 'available')
+      return { used: false, text: 'This source is not available.' };
+    const label = 'name' in entry ? `Skill "${entry.name}"` : 'Rule';
+    const refused = wiring.sendGuard?.();
+    if (refused !== undefined) return { used: false, text: refused };
+    actor.prepareTurn();
+    try {
+      const result =
+        'name' in entry ? actor.stageSkill(entry.name, true) : actor.stageRule(entry, true);
+      if (result === 'already_active') return { used: true, text: `${label} is already active.` };
+      if (result !== 'active')
+        return {
+          used: false,
+          text:
+            result === 'limit'
+              ? 'Active context is full. Stop an item in /skills.'
+              : 'This source is not available.',
+        };
+      persister.withRecordSlot(
+        (slot) => actor.commitIdle(slot.sequenceNumber),
+        () => false,
+      );
+      return { used: true, text: `${label} is active.` };
+    } catch {
+      return { used: false, text: 'The activation could not be saved.' };
+    } finally {
+      actor.discardTurn();
+    }
+  }
+
+  function skillsPort(): SkillsPort | undefined {
+    const actor = built.skills;
+    if (actor === undefined) return undefined;
+    return {
+      peek: () => actor.inventory,
+      imports: createSkillImportPort(
+        built.context.workingDir,
+        built.operatorHomeDir ?? homedir(),
+        async (beforeConsent) => {
+          await built.instructions?.reload(beforeConsent);
+          built.publishContextLoaded?.();
+        },
+      ),
+      read: async () =>
+        (await built.instructions?.ready()) === false ? undefined : actor.inventory,
+      isActive: (entry) =>
+        ('manifest' in entry || 'file' in entry) && actor.isActive(activeSource(entry)),
+      isSuppressed: (entry) => 'file' in entry && actor.isSuppressed(activeSource(entry)),
+      use: useSkillRow,
+      needsApproval: (name) =>
+        actor.inventory?.skills.find((entry) => entry.name === name)?.status === 'not_approved',
+      stop: (entry) => {
+        if (!('manifest' in entry) && !('file' in entry)) return 'This source is not active.';
+        try {
+          if (!actor.stopIdle(activeSource(entry))) return 'This source is not active.';
+          return 'Stopped. It will no longer be sent.';
+        } catch {
+          return 'The change could not be saved.';
+        }
+      },
+      approve: async (path, confirm, signal) => {
+        const result = await built.instructions?.approveSkillSource(path, confirm, signal);
+        if (result === 'saved') {
+          built.publishContextLoaded?.();
+          return { saved: true, text: 'Approved for use.' };
+        }
+        return {
+          saved: false,
+          text:
+            result === 'skipped'
+              ? 'Approval cancelled.'
+              : 'Approval could not be saved. Reopen Skills and review the current file.',
+        };
+      },
+    };
+  }
 
   return {
     resumeAfterFailedClear: () => {
@@ -2799,7 +3461,12 @@ export function createChatLineHandler(
     processLine:
       workOwner === undefined
         ? processLine
-        : (raw, display) => workOwner.enter(() => processLine(raw, display)),
+        : (raw, display, source, admit) =>
+            workOwner.enter(() => processLine(raw, display, source, admit)),
+    sendLiteral: (message) =>
+      workOwner === undefined
+        ? sendUserTurn(message)
+        : workOwner.enter(() => sendUserTurn(message)),
     cancelOnce,
     shouldStop: () => stop,
     // Priority: a reseat is a swap-to-new-model, a clear is a swap-to-fresh, else the REPL ends. A `/models` reseat
@@ -2819,8 +3486,11 @@ export function createChatLineHandler(
     },
     onAbort: modeControl.onAbort,
     onModeChange: modeControl.onModeChange,
+    beforeTurn: modeControl.beforeTurn,
     onSetEffort: modeControl.onSetEffort,
     commandApprovals: modeControl.commandApprovals,
+    noteUndoWrite: modeControl.noteUndoWrite,
+    reviewer: modeControl.reviewer,
     boundAgent,
     // The report popups' members (ADR-0148 §10): interactive only, where there is a popup host to open them on.
     reports: interactive
@@ -2837,6 +3507,7 @@ export function createChatLineHandler(
                 rows,
                 coverage,
                 models,
+                presentation: costPresentation(),
                 governor: built.governor?.conservativeState(),
               };
             },
@@ -2853,6 +3524,67 @@ export function createChatLineHandler(
             },
           },
           help: { keys: Object.values(CHAT_KEYS) },
+          ...(built.undo === undefined
+            ? {}
+            : {
+                undo: {
+                  session: built.undo,
+                  ...(built.requestContextState === undefined ? {} : { canSendNotice: true }),
+                  markMutation: modeControl.noteUndoWrite,
+                  applied: ({ turn, files, restored, deleted, skipped }) => {
+                    if (restored + deleted === 0) return;
+                    built.emitSessionEvent({
+                      type: 'session:undo_applied',
+                      turn,
+                      files,
+                      restored,
+                      deleted,
+                      skipped,
+                    });
+                  },
+                  needsInspection: () => {
+                    const message =
+                      'An undo effect needs inspection. Check affected files before repeating it.';
+                    if (deps.effectAttention !== undefined) deps.effectAttention.note();
+                    else emitOutput(message);
+                  },
+                },
+              }),
+          skills: skillsPort(),
+          ...(built.notes === undefined
+            ? {}
+            : {
+                notes: {
+                  notes: built.notes,
+                  cwd: built.context.workingDir,
+                  home: built.operatorHomeDir ?? homedir(),
+                  extraInstructions: () => readLiveConfig().config.instructions.extraFiles,
+                  nativeProcesses: nativeProcessesForInvocation(deps.invocation),
+                  onInterruptedExport:
+                    deps.onInterruptedNotesExport ??
+                    deps.effectAttention?.notesExport ??
+                    emitOutput,
+                  flow: deps.notesFlow,
+                  changed: built.publishContextLoaded,
+                },
+              }),
+          context: createContextPort(
+            built.instructions,
+            built.publishContextLoaded,
+            built.agent.memory?.type === 'none',
+            built.notes === undefined
+              ? undefined
+              : {
+                  reload: () => {
+                    built.notes?.reload();
+                    const notice = built.notes?.unfinishedOnReload();
+                    if (notice !== undefined) emitOutput(notice);
+                  },
+                  facts: () => built.requestContextState?.noteFacts(),
+                },
+            built.skills === undefined ? undefined : () => built.requestContextState?.skillFacts(),
+            built.undo === undefined ? undefined : () => built.undo?.describe(),
+          ),
           // `/export` asks first (ADR-0148 §10, OD-10): where the scaffold would go, worked out and not written, then this session's own
           // `/export` write at the answer, the file named project-relative and a fault in the product's words. Nothing reaches the transcript.
           export: {
@@ -2874,6 +3606,24 @@ export function createChatLineHandler(
     settings: interactive
       ? {
           announce,
+          ...(wiring.startingModes === undefined
+            ? {}
+            : {
+                operator: {
+                  ...createOperatorSettingsPort(
+                    wiring.startingModes,
+                    built.context.workingDir,
+                    deps.global,
+                    () => built.workOwner?.assertAdmitting(),
+                    modeControl.beforeTurn,
+                  ),
+                  activeLimits: () => ({
+                    ...built.session.turnLimits,
+                    max_tool_corrections: built.session.maxToolCorrections,
+                  }),
+                  activeMode: () => store.getSnapshot().mode,
+                },
+              }),
           effort: {
             model: () => built.agent.model,
             tiers: () => effortTiersFor(built.agent.model),
@@ -2895,6 +3645,7 @@ export function createChatLineHandler(
             },
             () => readLiveConfig().config.chat.defaultProvider,
             () => readLiveConfig().config.chat.reasoningEffort,
+            () => readLiveConfig().config.notes.indexTokens > 0,
           ),
           // `/mode` (one list, two actions: MVP-11 unit 8, OD-25): `Enter` applies this chat through the session's one mode setter, which records
           // the change, refuses an unrecorded widening and announces itself; `[s]` saves the startup default through the writer's flow on this chat's
@@ -2905,16 +3656,25 @@ export function createChatLineHandler(
             store,
             deps.saveStartupDefault,
             deps.readStartupDefault,
+            deps.autoRisks,
+            () => built.undo?.describe().available === true,
+            () => reviewerCanApprove(modeControl.reviewer.facts()),
           ),
-          // `/permissions` (ADR-0137 §2, as a popup: ADR-0148 §10): the project's remembered commands and this session's approvals over the
-          // store and the cache this chat holds, read when the popup opens and again after a withdrawal; the note above them reads the mode now.
+          // `/permissions` (ADR-0137 §2, as a popup: ADR-0148 §10): this session's approvals over the cache this chat holds, read when the popup
+          // opens and again after a withdrawal; the note above them reads the mode now.
           // The session's ONE permissions port: nothing else of the handler builds one (the retired sheet's field is gone).
           permissions: {
             port: createPermissionsPort(
-              { grants: commandGrants, session: modeControl.commandApprovals },
+              {
+                session: modeControl.commandApprovals,
+                decisions,
+                reviewer: modeControl.reviewer.facts,
+              },
               'chat',
             ),
             mode: () => store.getSnapshot().mode,
+            ...(deps.autoRisks === undefined ? {} : { autoAccepted: deps.autoRisks.accepted }),
+            ...(built.confinement === undefined ? {} : { confinement: built.confinement }),
           },
         }
       : undefined,
@@ -2930,14 +3690,15 @@ export function createChatLineHandler(
  * function's to close — the caller's outer {@link runReplLoop} finally owns it across every swap.
  */
 interface FreshChatWiringDeps {
+  readonly instructionFlags: InstructionFlags;
   readonly startingModes: StartingModeRuntime;
   readonly homeDir: string;
   readonly chat: BuildChatSessionOptions['chat'];
   readonly fsPolicy?: FsPathPolicy;
   readonly nativeProcesses?: NativeProcessController;
+  readonly managedMacos?: OwnedMacosAttachment;
   readonly consentGate?: BuildChatSessionOptions['consentGate'];
   readonly maxTokensEstimate?: number;
-  readonly agent: AgentDefinition;
   readonly cwd: string;
   readonly projectConfigDir: string | undefined;
   readonly now: () => number;
@@ -2963,8 +3724,11 @@ interface FreshChatWiringDeps {
   readonly altScreen?: boolean | undefined;
 }
 
+type ClearAgentBinding = Pick<BuiltChatSession, 'agent' | 'modelOrigin'>;
+
 async function buildFreshChatWiring(
   deps: FreshChatWiringDeps,
+  binding: ClearAgentBinding,
   intro: string,
   host?: SessionHostOwner,
 ): Promise<ReplWiring> {
@@ -2977,17 +3741,36 @@ async function buildFreshChatWiring(
   const askPort = createAskUserPort();
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildSession({
+      requestContext: 'chat',
+      notesConfig: start.loaded.config.notes,
+      undoConfig: chatIsInteractive(deps.io, deps.global) ? start.loaded.config.undo : undefined,
+      deferInstructionsUntilPaint: true,
+      instructions: instructionsOptionFor(
+        start.loaded.config.instructions,
+        deps.instructionFlags,
+        chatIsInteractive(deps.io, deps.global) ? askPort.instructions : undefined,
+        start.loaded.config.skills,
+      ),
+      onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
+      ...(deps.global.json
+        ? {}
+        : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
       startingMode: start.startingMode,
       ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
       operatorHomeDir: deps.homeDir,
+      operatorConfigPath: deps.configPath === undefined ? undefined : start.loaded.globalConfigPath,
       ...(workOwner === undefined ? {} : { workOwner }),
       chat: {
         ...deps.chat,
+        ...chatDriverPreferenceFields(start.loaded.config.chat),
         defaultMode: start.loaded.config.chat.defaultMode,
         defaultModeSource: start.loaded.config.chat.defaultModeSource,
+        promptCache: start.loaded.config.chat.promptCache,
+        reviewer: start.loaded.config.chat.reviewer,
       },
       ...(deps.fsPolicy === undefined ? {} : { fsPolicy: deps.fsPolicy }),
       ...(deps.nativeProcesses === undefined ? {} : { nativeProcesses: deps.nativeProcesses }),
+      ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
       ...(workOwner === undefined
         ? deps.consentGate === undefined
           ? {}
@@ -2996,8 +3779,9 @@ async function buildFreshChatWiring(
       ...(deps.maxTokensEstimate === undefined
         ? {}
         : { maxTokensEstimate: deps.maxTokensEstimate }),
-      agent: deps.agent,
-      agentRef: deps.agent.id, // ignored when `agent` is set, but the option key is required
+      agent: binding.agent,
+      boundModelOrigin: binding.modelOrigin ?? 'repository',
+      agentRef: undefined,
       cwd: deps.cwd,
       projectConfigDir: deps.projectConfigDir,
       now: deps.now,
@@ -3053,10 +3837,11 @@ async function buildFreshChatWiring(
         now: deps.now,
         uuid: deps.uuid,
         // ADR-0059 attribution — resolved over the SAME shared db (a `/clear` rebuild re-reads it fresh).
-        resolveModelCatalogId: makeCatalogIdResolver(deps.opened.db, {
-          uuid: deps.uuid,
-          now: deps.now,
-        }),
+        resolveModelCatalogId: makeCatalogIdResolver(
+          deps.opened.db,
+          { uuid: deps.uuid, now: deps.now },
+          built.agent,
+        ),
       },
       built.hostOwner,
     );
@@ -3086,6 +3871,12 @@ async function buildFreshChatWiring(
     readConfig: () => {
       deps.startingModes.read(built.context.workingDir);
     },
+    instructions: {
+      cwd: built.context.workingDir,
+      home: deps.homeDir,
+      config: () => start.loaded.config.instructions,
+      session: built.instructions,
+    },
     operatorHomeDir: deps.homeDir,
     ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
     cwd: deps.cwd,
@@ -3093,6 +3884,8 @@ async function buildFreshChatWiring(
     resolver: deps.providers,
     agentMcpServers: built.agent.mcp_servers ?? [],
     mcpSkipped: built.mcpSkipped,
+    confinement: built.confinement,
+    reviewer: () => reviewerFactsOf(built, store.reviewerState),
   });
   return {
     startingModes: deps.startingModes,
@@ -3124,6 +3917,7 @@ async function buildFreshChatWiring(
  * the {@link clearedNotice} saying the prior (still-resumable) session is saved.
  */
 function createClearRebuild(params: {
+  readonly instructionFlags: InstructionFlags;
   readonly onEffectAttention: NonNullable<BuildChatSessionOptions['onEffectAttention']>;
   readonly startingModes: StartingModeRuntime;
   readonly homeDir: string;
@@ -3131,9 +3925,9 @@ function createClearRebuild(params: {
   readonly chat: BuildChatSessionOptions['chat'];
   readonly fsPolicy?: FsPathPolicy;
   readonly nativeProcesses?: NativeProcessController;
+  readonly managedMacos?: OwnedMacosAttachment;
   readonly consentGate?: BuildChatSessionOptions['consentGate'];
   readonly maxTokensEstimate?: number;
-  readonly agent: AgentDefinition;
   readonly projectConfigDir: string | undefined;
   readonly now: () => number;
   readonly uuid: () => string;
@@ -3146,18 +3940,19 @@ function createClearRebuild(params: {
   readonly global: GlobalOptions;
   /** `[preferences].alt_screen` (2.6.F, ADR-0068 §e) — forwarded so a `/clear` re-drive keeps the render mode. */
   readonly altScreen?: boolean | undefined;
-}): () => Promise<ReplWiring> {
+}): (binding: ClearAgentBinding) => Promise<ReplWiring> {
   const wiringDeps: FreshChatWiringDeps = {
+    instructionFlags: params.instructionFlags,
     startingModes: params.startingModes,
     homeDir: params.homeDir,
     chat: params.chat,
     ...(params.fsPolicy === undefined ? {} : { fsPolicy: params.fsPolicy }),
     ...(params.nativeProcesses === undefined ? {} : { nativeProcesses: params.nativeProcesses }),
+    ...(params.managedMacos === undefined ? {} : { managedMacos: params.managedMacos }),
     ...(params.consentGate === undefined ? {} : { consentGate: params.consentGate }),
     ...(params.maxTokensEstimate === undefined
       ? {}
       : { maxTokensEstimate: params.maxTokensEstimate }),
-    agent: params.agent,
     cwd: params.global.cwd,
     projectConfigDir: params.projectConfigDir,
     now: params.now,
@@ -3178,11 +3973,11 @@ function createClearRebuild(params: {
     onListenerError: (note: string) => emitLiveNotice(params.io, note),
     onUnpriced: (note) => emitLiveNotice(params.io, note),
   };
-  return () =>
+  return (binding) =>
     params.ownership === undefined
-      ? buildFreshChatWiring(wiringDeps, clearedNotice('standalone-chat'))
+      ? buildFreshChatWiring(wiringDeps, binding, clearedNotice('standalone-chat'))
       : params.ownership.hosts.construct((host) =>
-          buildFreshChatWiring(wiringDeps, clearedNotice('standalone-chat'), host),
+          buildFreshChatWiring(wiringDeps, binding, clearedNotice('standalone-chat'), host),
         );
 }
 
@@ -3244,7 +4039,7 @@ function seedResumedWiring(
       // Continue the durable transcript past its last sequence number (start() adopts the row + its totals).
       initialSequenceNumber: resumed.nextSequenceNumber,
       // ADR-0059 attribution — resolved over the SAME db; a reseat's new persister records the switched model.
-      resolveModelCatalogId: makeCatalogIdResolver(opened.db, { uuid, now }),
+      resolveModelCatalogId: makeCatalogIdResolver(opened.db, { uuid, now }, resumed.agent),
     },
     resumed.hostOwner,
   );
@@ -3264,11 +4059,13 @@ function seedResumedWiring(
  *  over the SHARED db. Mirrors {@link FreshChatWiringDeps} but RESUMES (carries the transcript) instead of starting
  *  fresh, and swaps the bound model (so it has no fixed `agent` — the agent is loaded from the just-ended record). */
 interface ReseatWiringDeps {
+  readonly instructionFlags: InstructionFlags;
   readonly startingModes: StartingModeRuntime;
   readonly homeDir: string;
   readonly chat: BuildChatSessionOptions['chat'];
   readonly fsPolicy?: FsPathPolicy;
   readonly nativeProcesses?: NativeProcessController;
+  readonly managedMacos?: OwnedMacosAttachment;
   readonly consentGate?: BuildChatSessionOptions['consentGate'];
   readonly maxTokensEstimate?: number;
   readonly now: () => number;
@@ -3311,6 +4108,9 @@ async function buildReseatWiring(
   /** The OUTGOING store's rendered transcript (2.6.C / F1) — what the reseated store opens with, so the full-screen
    *  viewport does not go blank. The gate drops it on the inline renderer (its lines are already printed). */
   carriedTranscript: readonly TranscriptEntry[],
+  contextState: ChatRequestContext | undefined,
+  retainedUndo: ChatUndo | undefined,
+  retainedProjectConfinement: ProjectConfinementObservation | undefined,
   host?: SessionHostOwner,
 ): Promise<ReplWiring> {
   let start = deps.startingModes.resolve(deps.global.cwd);
@@ -3343,17 +4143,40 @@ async function buildReseatWiring(
   const askPort = createAskUserPort();
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildResumedSession({
+      reseated: true,
+      requestContext: 'chat',
+      notesConfig: start.loaded.config.notes,
+      undoConfig: chatIsInteractive(deps.io, deps.global) ? start.loaded.config.undo : undefined,
+      deferInstructionsUntilPaint: true,
+      instructions: instructionsOptionFor(
+        start.loaded.config.instructions,
+        deps.instructionFlags,
+        chatIsInteractive(deps.io, deps.global) ? askPort.instructions : undefined,
+        start.loaded.config.skills,
+      ),
+      ...(contextState === undefined ? {} : { requestContextState: contextState }),
+      ...(retainedUndo === undefined ? {} : { retainedUndo }),
+      ...(retainedProjectConfinement === undefined ? {} : { retainedProjectConfinement }),
+      onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
+      ...(deps.global.json
+        ? {}
+        : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
       startingMode: start.startingMode,
       ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
       operatorHomeDir: deps.homeDir,
+      operatorConfigPath: deps.configPath === undefined ? undefined : start.loaded.globalConfigPath,
       ...(workOwner === undefined ? {} : { workOwner }),
       chat: {
         ...deps.chat,
+        ...chatDriverPreferenceFields(start.loaded.config.chat),
         defaultMode: start.loaded.config.chat.defaultMode,
         defaultModeSource: start.loaded.config.chat.defaultModeSource,
+        promptCache: start.loaded.config.chat.promptCache,
+        reviewer: start.loaded.config.chat.reviewer,
       },
       ...(deps.fsPolicy === undefined ? {} : { fsPolicy: deps.fsPolicy }),
       ...(deps.nativeProcesses === undefined ? {} : { nativeProcesses: deps.nativeProcesses }),
+      ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
       ...(workOwner === undefined
         ? deps.consentGate === undefined
           ? {}
@@ -3410,6 +4233,12 @@ async function buildReseatWiring(
     readConfig: () => {
       deps.startingModes.read(resumed.context.workingDir);
     },
+    instructions: {
+      cwd: resumed.context.workingDir,
+      home: deps.homeDir,
+      config: () => start.loaded.config.instructions,
+      session: resumed.instructions,
+    },
     operatorHomeDir: deps.homeDir,
     ...(resumed.workOwner === undefined ? {} : { workOwner: resumed.workOwner }),
     cwd: deps.global.cwd,
@@ -3417,6 +4246,8 @@ async function buildReseatWiring(
     resolver: deps.providers,
     agentMcpServers: resumed.agent.mcp_servers ?? [],
     mcpSkipped: resumed.mcpSkipped,
+    confinement: resumed.confinement,
+    reviewer: () => reviewerFactsOf(resumed, seeded.store.reviewerState),
   });
   // The notice that opens the reseated session names the old model; it is built here, where `loaded.session.agentSnapshot` is narrowed.
   const fromModel = loaded.session.agentSnapshot.model;
@@ -3432,7 +4263,13 @@ async function buildReseatWiring(
     doctorProbes,
     // A resumed session already landed at idle inside AgentSession.resume; start() would throw + re-emitting
     // session:started would double a lifecycle event. Wait for the reseated driver's live notice sink.
-    startSession: () => undefined,
+    startSession: () => {
+      if (
+        !chatIsInteractive(deps.io, deps.global) ||
+        (resumed.notes === undefined && resumed.instructions?.option.mode === 'off')
+      )
+        void resumed.announceContextLoaded?.();
+    },
     onActivated: (isActive, flushNotice) =>
       reconcileResumedSessionEffects({
         io: deps.io,
@@ -3469,6 +4306,7 @@ async function buildReseatWiring(
  * under a new-model agent over the SHARED db.
  */
 function createReseatRebuild(params: {
+  readonly instructionFlags: InstructionFlags;
   readonly onEffectAttention: NonNullable<BuildChatSessionOptions['onEffectAttention']>;
   readonly startingModes: StartingModeRuntime;
   readonly homeDir: string;
@@ -3476,6 +4314,7 @@ function createReseatRebuild(params: {
   readonly chat: BuildChatSessionOptions['chat'];
   readonly fsPolicy?: FsPathPolicy;
   readonly nativeProcesses?: NativeProcessController;
+  readonly managedMacos?: OwnedMacosAttachment;
   readonly consentGate?: BuildChatSessionOptions['consentGate'];
   readonly maxTokensEstimate?: number;
   readonly now: () => number;
@@ -3493,13 +4332,18 @@ function createReseatRebuild(params: {
   oldSessionId: string,
   target: ReseatTarget,
   carriedTranscript: readonly TranscriptEntry[],
+  contextState?: ChatRequestContext,
+  retainedUndo?: ChatUndo,
+  retainedProjectConfinement?: ProjectConfinementObservation,
 ) => Promise<ReplWiring> {
   const wiringDeps: ReseatWiringDeps = {
+    instructionFlags: params.instructionFlags,
     startingModes: params.startingModes,
     homeDir: params.homeDir,
     chat: params.chat,
     ...(params.fsPolicy === undefined ? {} : { fsPolicy: params.fsPolicy }),
     ...(params.nativeProcesses === undefined ? {} : { nativeProcesses: params.nativeProcesses }),
+    ...(params.managedMacos === undefined ? {} : { managedMacos: params.managedMacos }),
     ...(params.consentGate === undefined ? {} : { consentGate: params.consentGate }),
     ...(params.maxTokensEstimate === undefined
       ? {}
@@ -3522,11 +4366,35 @@ function createReseatRebuild(params: {
     onEffectAttention: params.onEffectAttention,
     onUnpriced: (note) => emitLiveNotice(params.io, note),
   };
-  return (oldSessionId, target, carriedTranscript) =>
+  return (
+    oldSessionId,
+    target,
+    carriedTranscript,
+    contextState,
+    retainedUndo,
+    retainedProjectConfinement,
+  ) =>
     params.ownership === undefined
-      ? buildReseatWiring(wiringDeps, oldSessionId, target, carriedTranscript)
+      ? buildReseatWiring(
+          wiringDeps,
+          oldSessionId,
+          target,
+          carriedTranscript,
+          contextState,
+          retainedUndo,
+          retainedProjectConfinement,
+        )
       : params.ownership.hosts.construct((host) =>
-          buildReseatWiring(wiringDeps, oldSessionId, target, carriedTranscript, host),
+          buildReseatWiring(
+            wiringDeps,
+            oldSessionId,
+            target,
+            carriedTranscript,
+            contextState,
+            retainedUndo,
+            retainedProjectConfinement,
+            host,
+          ),
         );
 }
 
@@ -3538,9 +4406,13 @@ function buildInteractiveShellRunner(
 ): ((command: string, args: readonly string[]) => Promise<UserCommandOutcome>) | undefined {
   if (!interactive) return undefined;
   const workOwner = built.workOwner;
-  return workOwner === undefined
-    ? (command, args) => built.session.runUserCommand(command, args)
-    : (command, args) => workOwner.enter(() => built.session.runUserCommand(command, args));
+  return (command, args) => {
+    if (built.undo?.busy === true)
+      return Promise.resolve({ kind: 'failed', message: 'Undo is still applying file changes.' });
+    return workOwner === undefined
+      ? built.session.runUserCommand(command, args)
+      : workOwner.enter(() => built.session.runUserCommand(command, args));
+  };
 }
 
 /**
@@ -3587,9 +4459,12 @@ function finalizeReseatOutcome(
  */
 async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<ChatDriveOutcome> {
   const { built, store, persister, startSession, intro } = wiring;
-  const interactive = chatIsInteractive(deps.io, deps.global);
+  const interactive = deps.interactive ?? chatIsInteractive(deps.io, deps.global);
   const runtime = wiring.startingModes;
-  const native = interactive && runtime !== undefined ? createNativePromptChannel() : undefined;
+  const native =
+    interactive && runtime !== undefined
+      ? createNativePromptChannel({ history: store.keyHistory })
+      : undefined;
   // The flush of the host mounted for the card active now (a host exists only while a card does): see `native-flush-port.ts`.
   const nativeFlush = native === undefined ? undefined : createNativeFlushPort(native.ui);
   let modeSettingsActive = true;
@@ -3605,7 +4480,18 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
           // The `/mode` popup's `[s]` (ADR-0148 §3, §6; MVP-11 unit 8): the startup-default writer's own flow on this chat's native prompt, framed
           // as the confirmation popup (`Mode · Confirm · Done`), with the publication's visibly admitted frame; what it came to is returned for
           // the popup to settle (its Done step, one notification, a step back), and a fault after it is the session's work owner's.
-          saveStartupDefault: async (mode: ChatMode, inChat: ChatMode) => {
+          autoRisks: autoRisksMemberOf(
+            runtime,
+            () => built.context.workingDir,
+            () =>
+              flowText(
+                displayPath(
+                  runtime.configPath,
+                  displayRoots(built.context.workingDir, built.operatorHomeDir),
+                ),
+              ),
+          ),
+          saveStartupDefault: async (mode: ChatMode, inChat: ChatMode, acceptRisks?: true) => {
             // Loaded when first asked for, as the popups are (`lazy-load.test.ts`): the confirmation is the popup code's.
             const { saveChatStartupDefault } = await import('../popups/mode-confirm.js');
             return saveChatStartupDefault(
@@ -3614,6 +4500,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
                 cwd: built.context.workingDir,
                 interactive,
                 flow: native.flow,
+                ...(acceptRisks === true ? { acceptRisks } : {}),
                 target: flowText(
                   displayPath(
                     runtime.configPath,
@@ -3635,11 +4522,13 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
               inChat,
             );
           },
+          notesFlow: native.flow,
           readStartupDefault: () => readStartupDefault(runtime, built.context.workingDir),
         }),
   };
   const {
     processLine,
+    sendLiteral,
     cancelOnce,
     shouldStop,
     stopReason,
@@ -3656,6 +4545,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
     // The `/models` popup's "New chats" (ADR-0148 §3, §6): the default's writer, on this chat's native card as the startup default's is.
     withDefaultModelWriter(
       wiring,
+      built.context.workingDir,
       native,
       (signal) =>
         nativeFlush === undefined
@@ -3671,7 +4561,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
 
   // The `@`-mention completion reader (2.5.D, ADR-0061): a READ-ONLY fs jail at the SAME fs-scope tier + workspace
   // as the session's tools (a `.ssh`/`.env` entry is never listed nor read). TTY-only; see the helper.
-  const mentionReader = buildInteractiveMentionReader(deps, built);
+  const mentionReader = interactive ? buildInteractiveMentionReader(deps, built) : undefined;
 
   // The `!`-shell runner (2.5.D step 5, ADR-0061) — a thin wrapper over the session's `runUserCommand`. TTY-only.
   const runShellCommand = buildInteractiveShellRunner(interactive, built);
@@ -3692,6 +4582,17 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
         }
       : undefined;
     await wiring.onActivated?.(isActive, flushNotice);
+    if (!interactive && isActive()) await built.announceContextLoaded?.();
+    if (
+      interactive &&
+      (built.notes !== undefined ||
+        (built.instructions !== undefined && built.instructions.option.mode !== 'off')) &&
+      flushNotice !== undefined &&
+      isActive()
+    ) {
+      await flushNotice();
+      if (isActive()) void built.announceContextLoaded?.();
+    }
     if (
       interactive &&
       runtime !== undefined &&
@@ -3723,6 +4624,24 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
     // the transcript (surviving the alt buffer) instead of a raw io.writeErr the alt buffer would discard. On the
     // plain / `--json` drivers the sink stays `undefined` so the warning keeps reaching stderr. Cleared in the finally.
     liveSessionNotice = liveNoticeSinkFor(interactive, store);
+    if (deps.printPrompt !== undefined) {
+      const prompt = deps.printPrompt;
+      if (deps.printNotice !== undefined) deps.io.writeErr(`${deps.printNotice}\n`);
+      const printExitCode = await drivePrint({
+        handle: built.handle,
+        start: startSession,
+        activate: () => activate(() => built.workOwner?.signal.aborted !== true),
+        send: () => sendLiteral(prompt),
+        finalize: cancelOnce,
+        io: deps.io,
+        global: deps.global,
+        ...(built.workOwner === undefined ? {} : { owner: built.workOwner }),
+        ...(deps.chatLifetime === undefined
+          ? {}
+          : { subscribeInterrupt: deps.chatLifetime.subscribeInterrupt }),
+      });
+      return { kind: 'exit', printExitCode };
+    }
     const outcome = await (deps.drive ?? drivePlain)({
       ...(native === undefined
         ? {}
@@ -3832,7 +4751,13 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
       // still highlights, and `/copy` still copies the whole transcript.
       ...(hatchPortsForClipboard === undefined
         ? {}
-        : { reviewClipboard: hatchPortsForClipboard.clipboard }),
+        : {
+            reviewClipboard: hatchPortsForClipboard.clipboard,
+            writeApprovalControl: (sequence: string) =>
+              hatchPortsForClipboard.terminal().altActive
+                ? hatchPortsForClipboard.writeControl(sequence)
+                : undefined,
+          }),
       ...(hatchPortsForClipboard === undefined || deps.copyOnSelect !== true
         ? {}
         : {
@@ -3840,7 +4765,12 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
           }),
     });
     // A `/models` reseat attaches the captured target here (the one place holding the line handler); see the helper.
-    return finalizeReseatOutcome(outcome, reseatTarget);
+    const next = finalizeReseatOutcome(outcome, reseatTarget);
+    if (next.kind === 'reseat' && next.target !== undefined) built.undo?.holdForReseat();
+    const queue = store.getSnapshot().queue;
+    return next.kind !== 'exit' && queue.items.length > 0
+      ? { ...next, carriedQueue: pauseQueue(queue) }
+      : next;
   } catch (cause) {
     built.workOwner?.failure(cause);
     throw cause;
@@ -3892,23 +4822,38 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
 function resolveSwapRebuild(
   outcome: ChatDriveOutcome,
   oldSessionId: string,
-  rebuild: (() => Promise<ReplWiring>) | undefined,
+  binding: ClearAgentBinding,
+  rebuild: ((binding: ClearAgentBinding) => Promise<ReplWiring>) | undefined,
   reseatRebuild:
     | ((
         oldSessionId: string,
         target: ReseatTarget,
         carriedTranscript: readonly TranscriptEntry[],
+        contextState?: ChatRequestContext,
+        retainedUndo?: ChatUndo,
+        retainedProjectConfinement?: ProjectConfinementObservation,
       ) => Promise<ReplWiring>)
     | undefined,
   /** The OUTGOING store's rendered transcript (2.6.C / F1). Only a RESEAT carries it: it continues the same
    *  conversation under a new model, so the alt-screen viewport must not go blank. `/clear` deliberately does NOT —
    *  its entire contract is a fresh start, and its `rebuild` path never sees this argument. */
   carriedTranscript: readonly TranscriptEntry[],
+  contextState: ChatRequestContext | undefined,
+  retainedUndo: ChatUndo | undefined,
+  retainedProjectConfinement: ProjectConfinementObservation | undefined,
 ): (() => Promise<ReplWiring>) | undefined {
-  if (outcome.kind === 'clear' && rebuild !== undefined) return rebuild;
+  if (outcome.kind === 'clear' && rebuild !== undefined) return () => rebuild(binding);
   if (outcome.kind === 'reseat' && reseatRebuild !== undefined && outcome.target !== undefined) {
     const target = outcome.target;
-    return () => reseatRebuild(oldSessionId, target, carriedTranscript);
+    return () =>
+      reseatRebuild(
+        oldSessionId,
+        target,
+        carriedTranscript,
+        contextState,
+        retainedUndo,
+        retainedProjectConfinement,
+      );
   }
   return undefined;
 }
@@ -4073,19 +5018,24 @@ export function transcriptBoundFor(altActive: boolean): TranscriptBound {
 export async function runReplLoop(
   wiring: ReplWiring,
   deps: ChatReplDeps,
-  rebuild?: () => Promise<ReplWiring>,
+  rebuild?: (binding: ClearAgentBinding) => Promise<ReplWiring>,
   reseatRebuild?: (
     oldSessionId: string,
     target: ReseatTarget,
     carriedTranscript: readonly TranscriptEntry[],
+    contextState?: ChatRequestContext,
+    retainedUndo?: ChatUndo,
+    retainedProjectConfinement?: ProjectConfinementObservation,
   ) => Promise<ReplWiring>,
 ): Promise<ExitCode> {
   // The SHARED db handle — the same across every swap (a fresh / reseated session reuses it), closed ONCE below.
   const opened = wiring.opened;
   let lastSavedSessionId: string | undefined;
+  let printExitCode: ExitCode | undefined;
+  const interactive = deps.interactive ?? chatIsInteractive(deps.io, deps.global);
   // Resolve alt-mode ONCE from the SAME signals `driveInk` uses, so the hoist and the per-session mount can never
   // disagree about the mode (2.6.F Step 4b-3, ADR-0068 §c).
-  const altActive = chatAltActive(deps, wiring.altScreen);
+  const altActive = interactive && chatAltActive(deps, wiring.altScreen);
   // Mouse reporting (2.6.F Step 5e, ADR-0068 §e): only inside the alt screen, and only when not opted out. Resolved
   // from the SAME signals as the render mode, so the two can never disagree.
   const mouseEnabled = resolveMouseMode({
@@ -4094,7 +5044,7 @@ export async function runReplLoop(
     configMouse: wiring.mouse,
   });
   const terminalOwner =
-    deps.chatLifetime === undefined || !chatIsInteractive(deps.io, deps.global)
+    deps.chatLifetime === undefined || !interactive
       ? undefined
       : new SessionChatTerminal({
           lifetime: deps.chatLifetime,
@@ -4243,7 +5193,7 @@ export async function runReplLoop(
         // these listeners. During a `/clear`/reseat gap there is no Ink tree, so the hoisted controller supplies its
         // reversible 1049/mouse release instead of calling its FINAL `restore()`.
         const createJobControl = () =>
-          chatIsInteractive(deps.io, deps.global)
+          interactive
             ? wireJobControl({
                 suspendPort,
                 ...(terminalOwner === undefined
@@ -4306,10 +5256,14 @@ export async function runReplLoop(
             } finally {
               if (current.persister.hasSavedTurns) lastSavedSessionId = current.built.sessionId;
             }
+            printExitCode = outcome.printExitCode;
             // The end-of-session summary is LIFTED out of driveInk (ADR-0068 §c): the wrapper prints it after the single
             // alt-exit, on the PRIMARY buffer. Only a final `'exit'` carries one; a `/clear` / reseat swap carries none.
             if (outcome.kind === 'exit') summaryText = outcome.summaryText;
-            if (deps.chatLifetime?.interrupted === true) return { summaryText };
+            if (deps.chatLifetime?.interrupted === true) {
+              await current.built.undo?.abandonReseat();
+              return { summaryText };
+            }
             // The old session is ALREADY torn down (driveOneSession's finally fired its terminal → the row is 'ended' +
             // resumable). Resolve the rebuild for this swap kind, or `undefined` to END the REPL (see resolveSwapRebuild).
             const oldSessionId = current.built.sessionId;
@@ -4318,11 +5272,18 @@ export async function runReplLoop(
             const next = resolveSwapRebuild(
               outcome,
               oldSessionId,
+              current.built,
               rebuild,
               reseatRebuild,
               current.store.getSnapshot().state.transcript,
+              current.built.requestContextState,
+              current.built.undo,
+              current.built.projectConfinementObservation,
             );
-            if (next === undefined) return { summaryText };
+            if (next === undefined) {
+              await current.built.undo?.abandonReseat();
+              return { summaryText };
+            }
             // Clear the persistent alt buffer between the just-unmounted session and the next mount, so a `/clear` swap
             // never briefly shows two stacked transcripts (ink's non-fullscreen unmount does not erase). No-op inactive.
             alt.clearBetween();
@@ -4331,8 +5292,34 @@ export async function runReplLoop(
             // RETURNED (not written here) so the wrapper emits it AFTER the alt-exit — writing it inside the still-entered
             // alt buffer would discard it (the recovery hint with the resumable session id — Step-4b-3 Opus review).
             try {
-              current = await next();
+              const oldUndo = current.built.undo;
+              const oldStore = current.store;
+              const hasUndo = (oldUndo?.describe().files ?? 0) > 0;
+              const nextWiring = await next();
+              if (oldUndo !== nextWiring.built.undo) await oldUndo?.abandonReseat();
+              current = nextWiring;
+              // A `/models` reseat continues the conversation, so what the reviewer remembers of it continues (ADR-0158 section 11); a `/clear` is a new chat.
+              if (outcome.kind === 'reseat') current.store.adoptReviewer(oldStore);
+              const pending = outcome.carriedQueue;
+              if (pending !== undefined) {
+                if (outcome.kind === 'clear')
+                  current.store.notice(discardedQueueNotice(pending.items.length));
+                if (outcome.kind === 'reseat' && outcome.target !== undefined) {
+                  current.store.updateQueue(() => pending);
+                  const destination = flowLine(
+                    `${outcome.target.provider} / ${outcome.target.modelId}`,
+                  );
+                  current.store.notice(
+                    `${pending.items.length} queued messages kept and paused · when sent: ${destination}`,
+                  );
+                }
+              }
+              if (outcome.kind === 'clear' && hasUndo)
+                current.store.notice(
+                  'Resume the previous chat and open /undo to see its covered changes.',
+                );
             } catch (err) {
+              await current.built.undo?.abandonReseat();
               if (deps.chatLifetime !== undefined) {
                 deps.chatLifetime.surface.work.failure(err);
                 if (toUserFacing(err).exitCode === EXIT_CODES.infrastructureFailed) throw err;
@@ -4362,7 +5349,7 @@ export async function runReplLoop(
     );
     if (
       lastSavedSessionId !== undefined &&
-      chatIsInteractive(deps.io, deps.global) &&
+      interactive &&
       deps.chatLifetime?.surface.invocation.registry.termination === undefined
     ) {
       const text = resumeHint(lastSavedSessionId);
@@ -4387,7 +5374,7 @@ export async function runReplLoop(
     }
   }
   // `/exit`, `/cancel`, an input EOF, and a `/clear` whose rebuild failed all END the chat — the canonical code.
-  return EXIT_CODES.chatEnded;
+  return printExitCode ?? EXIT_CODES.chatEnded;
 }
 
 /**
@@ -4580,6 +5567,10 @@ export function makePlainPrinter(
         io.writeOut(`\n${annotation}\n`);
         return;
       }
+      case 'agent:tool_result':
+        if (event.managedCommandAttention !== undefined)
+          io.writeErr(`${formatManagedCommandAttention(event.managedCommandAttention.progress)}\n`);
+        return;
       case 'session:compacting':
         if (event.reason !== 'manual') io.writeErr('compacting: summarizing the conversation…\n');
         return;

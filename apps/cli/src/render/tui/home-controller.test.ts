@@ -427,7 +427,13 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
     await flush(); // read('src/index.ts') resolves
     expect(c.getSnapshot().input.text).toBe('@src/index.ts '); // the marker, not a framed block
     expect(c.getSnapshot().attachments).toEqual([
-      { kind: 'file', path: 'src/index.ts', content: '// src/index.ts', sizeBytes: 5 },
+      {
+        kind: 'file',
+        path: 'src/index.ts',
+        content: '// src/index.ts',
+        sizeBytes: 5,
+        markerStarts: [0],
+      },
     ]);
 
     // SUBMIT: the marker's file expands into the nonce-fenced <file> frame sent to the model (a fresh random nonce,
@@ -1783,7 +1789,7 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       expect(made.lines).toEqual(['deploy.yaml contents']);
     });
 
-    it('drops a paste while a chat turn is running (matches the mid-turn keystroke gate)', async () => {
+    it('edits the draft with a paste while a chat turn is running', async () => {
       const made = makeSession({ running: true });
       const startChat = vi.fn(() => Promise.resolve(made.session));
       const c = createHomeController({
@@ -1796,7 +1802,7 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       c.handleKey('', ENTER);
       await flush(); // mode 'chat', the (stubbed) store reports running
       c.handlePaste('type-ahead block');
-      expect(c.getSnapshot().input.text).toBe(''); // dropped mid-turn, like every other key
+      expect(c.getSnapshot().input.text).toBe('type-ahead block');
     });
 
     it('drops a paste during the `loading` build window (no leak into the freshly-mounted chat prompt)', async () => {
@@ -1922,9 +1928,9 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       expect(c.getSnapshot().palette?.state).toEqual({ query: 'ex', index: 0 }); // the best match is the row beside the prompt
       // A chat's list is drawn above the prompt, bottom-up: ↑ is the NEXT entry, ↓ the previous one (ADR-0145 §7.1).
       c.handleKey('', UP);
-      expect(c.getSnapshot().palette?.state).toEqual({ query: 'ex', index: 1 });
+      expect(c.getSnapshot().palette?.state).toEqual({ query: 'ex', index: 1, navigated: true });
       c.handleKey('', DOWN);
-      expect(c.getSnapshot().palette?.state).toEqual({ query: 'ex', index: 0 });
+      expect(c.getSnapshot().palette?.state).toEqual({ query: 'ex', index: 0, navigated: true });
       c.handleKey('', ENTER); // select → submit /export through the chat dispatch
       await flush();
       expect(made.lines).toEqual(['hi', '/export']);
@@ -2011,7 +2017,7 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       expect(
         d.getSnapshot().palette?.state.index,
         '/exit is the last row; /clear above it is dim',
-      ).toBe(14);
+      ).toBe(17);
       d.handleKey('', ENTER);
       expect(walked).toHaveBeenCalledTimes(1);
     });
@@ -2204,7 +2210,7 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       const onModeChange = vi.fn();
       const c = await inChat(makeSession({ onModeChange }));
       c.handleKey('', { tab: true, shift: true });
-      expect(onModeChange).toHaveBeenCalledWith('plan'); // default ask → plan
+      expect(onModeChange).toHaveBeenCalledWith('plan', 'cycle'); // default ask → plan
     });
 
     // D64 round 2, D6, on the Home: the same production mode control the standalone chat has. A mode picked while a
@@ -2805,6 +2811,42 @@ describe('the lines the controller writes into a chat itself follow `plainGlyphs
     await flush();
     const call = notice.mock.calls.find(([line]) => line.includes('model changed'));
     expect(call?.[1]).toBe('modelSwitch');
+    await c.teardownActive();
+  });
+
+  it('a reseat continues the conversation, so what the reviewer remembers of it moves to the new session (ADR-0158 §11)', async () => {
+    const sessionA = makeSession({ sessionId: 'sess-A', onSetEffort: vi.fn() });
+    sessionA.session.store.reviewerState.beginTurn(['push my branch']);
+    const sessionB = makeSession({ sessionId: 'sess-A' });
+    expect(sessionB.session.store.reviewerState.window(), 'the new store starts empty').toEqual([]);
+    const { port } = makeModelsPort({
+      entries: [pickerEntry({ modelId: 'claude-opus-4-8', provider: 'anthropic' })],
+    });
+    let opened: SettingsPort | undefined;
+    const c = createHomeController({
+      startChat: () =>
+        Promise.resolve({
+          ...sessionA.session,
+          settings: { surface: 'home-chat', announce: vi.fn() },
+        }),
+      reseatChat: () => Promise.resolve(sessionB.session),
+      models: port,
+      openSettings: ({ chat }) => {
+        opened = chat;
+      },
+      homeStore,
+      onExit: vi.fn(),
+      onError: vi.fn(),
+    });
+    type(c, 'hi');
+    c.handleKey('', ENTER);
+    await flush();
+    c.handleKey('/', {});
+    type(c, 'models');
+    c.handleKey('', ENTER);
+    opened?.models?.switchModel?.({ modelId: 'claude-opus-4-8', provider: 'anthropic' });
+    await flush();
+    expect(sessionB.session.store.reviewerState.window()).toEqual(['push my branch']);
     await c.teardownActive();
   });
 });

@@ -99,6 +99,15 @@ fields too. Run callers without this override retain their existing wiring-time 
 This id is load-bearing for the session disclosure join, **never for dedup**. A legacy wiring
 placeholder (`session`, `home`, `agent-run`) cannot establish completion and is disclosed conservatively.
 
+[ADR-0182](../../decisions/0182-managed-macos-commands-bind-launch-and-publication-receipts.md)
+adds bounded local audit metadata for managed command publication. A live prepared
+session command records its observed exit code, confirmed write count, possible
+next write and the separate publication and cleanup states. The record preserves
+the confirmed count when a later write fails. Reopening discloses it for an
+unresolved effect or an attributable or unattributable incomplete attempt before
+any applicable sweep. Session result, file paths and process output stay outside
+this journal metadata.
+
 ### The target idempotency key
 
 Tier 1 only. **Supplied to the target**, generated once at prepare and stored on the row so a retry reuses it

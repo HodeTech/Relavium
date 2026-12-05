@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
 import {
   CostTracker,
@@ -140,6 +141,7 @@ function sessionFor(
       sleep: () => Promise.resolve(),
       now: () => 0,
       newAbortController: createAbortController,
+      requestContext: noRequestContext,
       reserveEffectTurnKey: () => ++key,
       effects: (c) => journal.for(c),
       emit: (e) => events.push(e),

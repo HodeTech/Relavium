@@ -59,6 +59,7 @@ function commandGroups(): readonly { readonly label: string; readonly names: rea
   });
   const groups: { label: string; names: string[] }[] = [];
   for (const entry of entries) {
+    if (entry.group === 'skills') continue;
     const label = GROUP_LABEL[entry.group] ?? entry.group;
     const last = groups.at(-1);
     if (last?.label === label) last.names.push(`/${entry.command.name}`);

@@ -1182,6 +1182,23 @@ const validSession: Record<string, Record<string, unknown>> = {
     model: 'claude-sonnet-4-6',
     context: { workingDir: '/w', fsScopeTier: 'sandboxed' },
   },
+  'session:context_loaded': {
+    type: 'session:context_loaded',
+    ...senv,
+    instructions: {
+      sources: 0,
+      tokens: 0,
+      truncated: 0,
+      skipped: 0,
+      autoAccepted: 0,
+      consent: 'none',
+    },
+    rules: { sources: 0, tokens: 0, truncated: 0, skipped: 0, autoAccepted: 0, consent: 'none' },
+    skills: { catalog: 0, tokens: 0, omitted: 0 },
+    notes: { global: 0, project: 0, tokens: 0, inbox: 0 },
+    environment: { tokens: 73 },
+    totalTokens: 73,
+  },
   'session:turn_started': { type: 'session:turn_started', ...senv },
   'session:turn_completed': {
     type: 'session:turn_completed',
@@ -1191,6 +1208,15 @@ const validSession: Record<string, Record<string, unknown>> = {
   },
   'session:cancelled': { type: 'session:cancelled', ...senv },
   'session:exported': { type: 'session:exported', ...senv, workflowPath: '/w/x.relavium.yaml' },
+  'session:undo_applied': {
+    type: 'session:undo_applied',
+    ...senv,
+    turn: 1,
+    files: 3,
+    restored: 1,
+    deleted: 4,
+    skipped: 1,
+  },
   'session:compacting': { type: 'session:compacting', ...senv, reason: 'manual' },
   'session:compaction_failed': {
     type: 'session:compaction_failed',
@@ -1228,13 +1254,15 @@ describe('SessionEvent union — the agent-first namespace', () => {
     expect(SessionEventSchema.safeParse(validSession[name]).success).toBe(true);
   });
 
-  it('covers exactly the ten session:* names, pinned to a literal list', () => {
+  it('covers exactly the session:* names, pinned to a literal list', () => {
     const CONTRACT_NAMES = [
       'session:started',
+      'session:context_loaded',
       'session:turn_started',
       'session:turn_completed',
       'session:cancelled',
       'session:exported',
+      'session:undo_applied',
       'session:compacting', // ADR-0062 — the "Summarizing…" moment START
       'session:compaction_failed', // ADR-0096/0099
       'session:compaction_budget_refused', // ADR-0099
@@ -1244,6 +1272,14 @@ describe('SessionEvent union — the agent-first namespace', () => {
     expect(SessionEventSchema.options).toHaveLength(CONTRACT_NAMES.length);
     expect(new Set(SESSION_EVENT_TYPES)).toEqual(new Set(CONTRACT_NAMES));
     expect(Object.keys(validSession)).toEqual(CONTRACT_NAMES);
+  });
+
+  it('strips private fields from an undo event and rejects negative counts', () => {
+    const undo = validSession['session:undo_applied'];
+    expect(
+      SessionEventSchema.parse({ ...undo, path: '/private/source', content: 'pre-image' }),
+    ).toEqual(undo);
+    expect(SessionEventSchema.safeParse({ ...undo, skipped: -1 }).success).toBe(false);
   });
 
   it('binds session:compacting.reason to the four entry points (ADR-0062 — the moment START)', () => {

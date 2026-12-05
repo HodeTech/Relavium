@@ -27,7 +27,11 @@
  * so it shares this window).
  */
 
+import { isNotesTool } from '../notes/tools.js';
+import { isPrivateContextTool } from '../skills/tools.js';
+
 import type {
+  Agent,
   AbortSignalLike,
   ContentPart,
   DurableMediaPart,
@@ -75,13 +79,21 @@ import {
 
 import {
   canonicalJson,
+  CHAT_LIMITS,
+  looksLikeContextOverflow,
   RelaviumError,
   SessionToolHistoryEntrySchema,
   TOOL_ACTIVITY_UNKNOWN_TOOL_ID,
+  tighterTurnLimit,
 } from '@relavium/shared';
 
-import { ABSOLUTE_TOOL_ROUNDS, ADMISSION_CEILINGS } from '../limits.js';
-import { ToolDeniedByUserError, ToolDispatchError } from '../tools/errors.js';
+import { ADMISSION_CEILINGS } from '../limits.js';
+import {
+  ToolCancelledError,
+  ToolCommandStoppedError,
+  ToolDeniedByUserError,
+  ToolDispatchError,
+} from '../tools/errors.js';
 import type {
   ToolCallPart,
   ToolDispatchContext,
@@ -104,7 +116,7 @@ import { sessionJsonBytes } from './session-json-bytes.js';
 
 /**
  * What the checkpoint hook is told: the tool rounds dispatched so far and the rounds a "continue" will grant — the
- * interval, except at the last checkpoint before the absolute backstop, where it is what is left of it.
+ * interval, limited by the rounds remaining under a configured hard cap.
  */
 export interface ToolRoundCheckpoint {
   readonly rounds: number;
@@ -124,40 +136,33 @@ export type ToolRoundLimitHook = (
 // called with a signal that is not yet aborted; a host that listens for the `abort` event still sees any later abort.
 
 /**
- * Loop bounds for one agent turn. The authored hard cap + the `turn_limit` surfacing is the 1.V knob.
- *
- * The two bounds are **not multiplicative** — `maxToolTurns` is the worst-case **egress ceiling** where nobody can
- * answer (the tool loop engages a provider at most `maxToolTurns + 1` times before the guard fails the turn with
- * `turn_limit`; where a host can ask a person, a "continue" extends that up to {@link ABSOLUTE_TOOL_ROUNDS}), while `maxToolCorrections` is a **sub-budget** *within* that loop that counts
- * CONSECUTIVE rounds in which no tool call ran to a result ([ADR-0131](../../../../docs/decisions/0131-a-round-that-made-progress-resets-the-correction-budget.md)):
- * a recoverable tool error (`unknown_tool` / `invalid_args`, plus a host `execution_failed` or a refusal that
- * returns to the model when {@link AgentTurnLimits.recoverToolFailures} is set) increments it and, once
- * exceeded, ends the turn EARLY with `tool_failed`. A round in which at least one call succeeded — or one with
- * no failure at all — resets it to zero, so a long productive turn is not ended by its fourth unrelated slip.
- * Net worst-case egress is `maxToolTurns + 1` provider calls (without a checkpoint) regardless of `maxToolCorrections` — the
- * correction budget can only *shorten* a turn, never extend its egress (so the DoS bound is the turn budget
- * alone, not the product of the two).
+ * Independent bounds for one agent turn. The total and continue interval are opt-in (ADR-0171).
+ * The correction budget counts consecutive rounds without progress (ADR-0131).
  */
 export interface AgentTurnLimits {
   /**
-   * Tool rounds a turn may dispatch **where nobody can answer** (no {@link AgentTurnLimits.onToolRoundLimit}): when the
-   * model asks for the next round the turn ends with `turn_limit` and that round does not run. A turn therefore makes
-   * at most `maxToolTurns + 1` provider calls and dispatches at most `maxToolTurns` rounds.
+   * Optional cumulative tool-round cap. A request for another round after the cap ends the turn
+   * before dispatch. Configured continue checkpoints cannot exceed it.
    */
-  readonly maxToolTurns: number;
-  /** Max model-correctable tool-error rounds (`unknown_tool` / `invalid_args`) before escalating. */
+  readonly maxToolTurns?: number | undefined;
+  /**
+   * Max consecutive tool rounds in which nothing ran to a result and the model must correct itself (`unknown_tool` /
+   * `invalid_args`, and on a `recoverToolFailures` surface a recoverable failure) before the turn ends. Zero ends the turn at the
+   * first such round. A round whose only failures are stopped commands is exempt for its first {@link STOPPED_ROUNDS_EXEMPT}
+   * rounds in a row and is bounded by {@link STOPPED_CALLS_PER_TURN} for the whole turn, so with zero here a turn still
+   * survives two timed-out rounds (ADR-0174 §3.6).
+   */
   readonly maxToolCorrections: number;
   /**
    * Where a person can answer ([ADR-0136](../../../../docs/decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md)):
    * called when the model asks for another tool round and `allowed` rounds have been dispatched, BEFORE that round runs,
    * with no provider call, lease or admission held — so an unanswered checkpoint is a stopped spend. `'continue'` runs the
-   * held round and raises `allowed` by one more interval (never past {@link ABSOLUTE_TOOL_ROUNDS}); `'stop'` ends the turn
-   * with `turn_limit`. An abort while it is open takes the usual cancellation path. When absent the turn is a hard stop at
-   * {@link AgentTurnLimits.maxToolTurns}.
+   * held round and grants up to the next interval or any configured cap. `'stop'` ends the turn with
+   * `turn_limit`. An abort while it is open takes the usual cancellation path.
    */
   readonly onToolRoundLimit?: ToolRoundLimitHook;
-  /** Rounds per interval where {@link AgentTurnLimits.onToolRoundLimit} is wired; absent ⇒ `maxToolTurns`. */
-  readonly checkpointToolTurns?: number;
+  /** Optional interval, used only where {@link AgentTurnLimits.onToolRoundLimit} is wired. */
+  readonly checkpointToolTurns?: number | undefined;
   /**
    * When `true`, a HOST tool EXECUTION failure (`execution_failed` — a file-not-found read, a transient egress
    * error) is fed back to the model as a correctable `isError` tool result (so it can adapt — try another path,
@@ -168,13 +173,33 @@ export interface AgentTurnLimits {
    * node-retry / run-failure path engages, rather than the model silently papering over it.
    */
   readonly recoverToolFailures?: boolean;
+  /**
+   * When `true`, a stopped command (`ToolCommandStoppedError`: timed out, could not start, outcome unverified) ends the turn
+   * with `tool_failed` even where {@link AgentTurnLimits.recoverToolFailures} is set, instead of returning to the model
+   * (ADR-0174 §3.6). One-shot `agent run` sets it: no person can read what the model would be told, and nothing there
+   * runs a command the operator did not authorise.
+   */
+  readonly stoppedCommandEndsTurn?: boolean;
 }
 
-/** The run-default loop bounds (1.O). 1.V overrides these via the same `limits` param — no restructuring. */
+/** The no-progress budget applies by default. Count limits require an explicit setting. */
 export const DEFAULT_AGENT_TURN_LIMITS: AgentTurnLimits = {
-  maxToolTurns: 16,
-  maxToolCorrections: 3,
+  maxToolCorrections: CHAT_LIMITS.max_tool_corrections.default,
 };
+const TOOL_ROUNDS_PER_HOST_YIELD = 8;
+
+/** An authored agent may add a count limit or tighten a configured host limit. */
+export function withAgentTurnLimits(
+  host: AgentTurnLimits,
+  agent: Agent['limits'],
+): AgentTurnLimits {
+  if (agent === undefined) return host;
+  return {
+    ...host,
+    maxToolTurns: tighterTurnLimit(host.maxToolTurns, agent.max_tool_turns),
+    checkpointToolTurns: tighterTurnLimit(host.checkpointToolTurns, agent.checkpoint_tool_turns),
+  };
+}
 
 /**
  * The pre-egress budget hook ([ADR-0028](../../../../docs/decisions/0028-workflow-resource-governance.md),
@@ -266,15 +291,26 @@ export interface AgentTurnParams {
   /** Per-turn generation knobs (node-over-agent precedence is resolved by the caller). */
   readonly temperature?: number;
   readonly maxTokens?: number;
+  /** Preserve provider content parts for a tool-free, terminal auxiliary response. */
+  readonly singleResponse?: true;
   /** Same frozen uncapped fallback supplied to context measurement and the governor. */
   readonly maxTokensEstimate?: number;
   /** Exact request returned by prepareAgentTurnRequest, reused with only the live signal overlaid. */
   readonly preparedRequest?: LlmRequest;
+  /** The host marked a private context section for this request. */
+  readonly privateContext?: true;
   /** Measured candidate plans for the first constructed request, never a vendor option. */
   readonly preparedOutputCaps?: readonly PreparedOutputCapPlan[];
   /** Normalized reasoning-effort tier (ADR-0066) — passed onto every chain attempt's `LlmRequest.reasoningEffort`;
    *  each adapter maps it to the provider's native control. Gated to a reasoning-capable primary model by the caller. */
   readonly reasoningEffort?: ReasoningEffort;
+  /** Only the default, priced five-minute lifetime is available to engine turns. */
+  readonly cache?: { readonly enabled: true };
+  /** Content-free observation of the actual, selected provider request. */
+  readonly onRequestInvoked?: (info: {
+    readonly totalTokens: number;
+    readonly cacheEnabled: boolean;
+  }) => undefined;
   /** The id stamped on emitted events (a workflow vertex id on the run path; a synthetic id on a session). */
   readonly nodeId: string;
   /**
@@ -458,15 +494,35 @@ export function codeForLlmError(error: LlmError): ErrorCode {
  * stays fatal: a governed/side-effecting execution failure (a half-run command — a re-execution hazard), and a
  * user / guardrail / SSRF / **confidentiality** / process denial + `tool_unavailable` / `cancelled` (a security /
  * cancel boundary — re-issuing re-denies or would leak a probe oracle), all carry `recoverable=false`.
+ *
+ * A stopped command (`ToolCommandStoppedError`) is the one governed failure that returns to the model on those surfaces
+ * (ADR-0174 §3.6), unless {@link AgentTurnLimits.stoppedCommandEndsTurn} is set (one-shot `agent run`).
  */
 function isRecoverableToolError(err: ToolDispatchError, limits: AgentTurnLimits): boolean {
   if (err.code === 'unknown_tool' || err.code === 'invalid_args') return true;
+  if (err instanceof ToolCommandStoppedError && limits.stoppedCommandEndsTurn === true)
+    return false;
   return limits.recoverToolFailures === true && err.recoverable;
+}
+
+/**
+ * What the model reads when its command was stopped or could not start (ADR-0174 §3.6): what the command wrote, then
+ * one host line that names the limit and why a command that never exits cannot run here.
+ */
+function commandStoppedText(err: ToolCommandStoppedError): string {
+  const note =
+    err.code === 'timed_out'
+      ? `[host: the command did not finish within ${String(err.limitSeconds ?? 0)} s and was stopped. A command that never exits (a server, a watch mode) cannot run here.]`
+      : err.code === 'unverified'
+        ? '[host: the command ran inside OS confinement and its outcome could not be verified]'
+        : '[host: the command could not be started]';
+  return err.output === '' ? note : `${err.output}\n${note}`;
 }
 
 /** The fixed model-facing text for a refusal that returns to the model (ADR-0117 §2–§3). */
 function deniedResultText(err: ToolDeniedByUserError): string {
-  return err.repeated ? REPEATED_DENIAL_TEXT : denialResultText(err.denialClass, err.explanation);
+  if (err.repeated) return REPEATED_DENIAL_TEXT;
+  return denialResultText(err.denialClass, err.explanation, err.steer, err.unattendedStop);
 }
 
 /**
@@ -483,6 +539,7 @@ function invocationKey(call: ToolCallPart): string | undefined {
 
 /** Map a non-correctable tool throw to the node `ErrorCode` (cancel wins; a denial is fatal). */
 function codeForToolError(err: ToolDispatchError): { code: ErrorCode; retryable: boolean } {
+  if (err instanceof ToolCommandStoppedError) return { code: err.runErrorCode, retryable: false };
   switch (err.code) {
     case 'cancelled':
       return { code: 'cancelled', retryable: false };
@@ -592,6 +649,8 @@ type AgentTurnRequestParams = Pick<
   | 'temperature'
   | 'maxTokens'
   | 'reasoningEffort'
+  | 'singleResponse'
+  | 'cache'
   | 'outputModalities'
   | 'signal'
   | 'preparedOutputCaps'
@@ -616,6 +675,8 @@ function buildRequest(
       : { preparedOutputCaps: params.preparedOutputCaps }),
     // ADR-0066: the normalized reasoning-effort tier onto every attempt's request (the adapter maps it natively).
     ...(params.reasoningEffort === undefined ? {} : { reasoningEffort: params.reasoningEffort }),
+    ...(params.singleResponse === true ? { exactOneShot: true } : {}),
+    ...(params.cache?.enabled === true ? { cache: { enabled: true } } : {}),
     // Lower the node's requested non-text output onto the request (1.AF/D15) so the FallbackChain
     // per-attempt capability pre-skip (requestSupportReason → outputCombinationReason) can skip a model
     // that cannot emit the combination — the runtime backstop the load-check defers to (ADR-0044 §2). Without
@@ -656,6 +717,15 @@ function prepareRequest<T>(prepare: () => T): T {
   }
 }
 
+function estimateOwnedInput(request: LlmRequest): number {
+  return estimateRequestTokens({
+    system: request.system ?? '',
+    messages: request.messages,
+    ...(request.tools === undefined ? {} : { tools: request.tools }),
+    ...(request.responseFormat === undefined ? {} : { responseFormat: request.responseFormat }),
+  });
+}
+
 function measureOwnedRequest(
   request: LlmRequest,
   attemptableEntries: readonly FallbackPlanEntry[],
@@ -665,12 +735,7 @@ function measureOwnedRequest(
     attemptableEntries: Object.freeze([...attemptableEntries]),
     ...(attemptableEntries[0] === undefined ? {} : { firstEntry: attemptableEntries[0] }),
     // Ownership is wider than this existing input-price subset (ADR-0102 clarification).
-    inputTokensEstimate: estimateRequestTokens({
-      system: request.system ?? '',
-      messages: request.messages,
-      ...(request.tools === undefined ? {} : { tools: request.tools }),
-      ...(request.responseFormat === undefined ? {} : { responseFormat: request.responseFormat }),
-    }),
+    inputTokensEstimate: estimateOwnedInput(request),
   });
 }
 
@@ -766,7 +831,7 @@ async function streamOneTurn(
     await params.whenReady?.();
     foldChunk(chunk, acc, params, getModel);
     if (chunk.type === 'error') {
-      throwMappedChainError(chunk.error, turnCommitted, usage, params, getModel());
+      throwMappedChainError(chunk.error, turnCommitted, usage, params, getModel(), request);
     }
     if (chunk.type === 'stop') stopReason = chunk.stopReason;
   }
@@ -774,7 +839,8 @@ async function streamOneTurn(
 }
 
 /**
- * Run one **inline media-out** turn via the chain's existing non-streaming `generate()` (1.AG/[ADR-0046]):
+ * Run a single-response turn via the chain's non-streaming `generate()`, preserving provider content parts.
+ * For inline media-out (1.AG/[ADR-0046]),
  * a `media_surface: 'chat'` model emitting media IN the turn (Gemini `responseModalities`, OpenAI inline
  * audio). The settled `LlmResult.content` carries in-flight base64 `media` parts; the engine de-inlines
  * them to `media://` handles at `node:completed.output` (the 1.AF `#emitDurable` choke point). It is
@@ -804,7 +870,7 @@ async function generateOneTurn(
       throw err;
     }
     if (diagnostic !== undefined)
-      throwMappedChainError(diagnostic, false, usage, params, getModel());
+      throwMappedChainError(diagnostic, false, usage, params, getModel(), request);
     throw err;
   }
 }
@@ -816,6 +882,7 @@ function throwMappedChainError(
   usage: TurnUsageAccumulator,
   params: AgentTurnParams,
   model: string,
+  request: LlmRequest,
 ): never {
   // Preserve host/money identities without letting hostile prototype or diagnostic access replace them.
   // Shared commitment/realised barriers retain the failing writer's node, rather than this observer's node.
@@ -869,11 +936,19 @@ function throwMappedChainError(
       usage.overflow = { error: mapped, entry };
     throw mapped;
   }
-  throw new AgentTurnError(
-    codeForLlmError(error),
-    error.message,
-    foldRetryable(error, turnCommitted),
-  );
+  const code = codeForLlmError(error);
+  const privateRequest =
+    params.privateContext === true ||
+    request.messages.some(({ content }) =>
+      content.some((part) => part.type === 'tool_call' && isPrivateContextTool(part.name)),
+    );
+  let message = error.message;
+  if (privateRequest)
+    message =
+      code === 'validation' && looksLikeContextOverflow(message)
+        ? 'The request may exceed the model context window.'
+        : 'The model provider could not complete this request.';
+  throw new AgentTurnError(code, message, foldRetryable(error, turnCommitted));
 }
 
 /** Fixed surface-neutral overflow facts. Only the attempted binding may supply a window; never provider text. */
@@ -1119,12 +1194,18 @@ function sessionToolHistoryEntry(
   outcome: SessionToolHistoryEntry['result']['outcome'] = result.isError === true ? 'error' : 'ok',
   ask?: SessionAskRecord,
 ): SessionToolHistoryEntry {
+  const privatePayload = isPrivateContextTool(resolvedName);
   const parsed = SessionToolHistoryEntrySchema.safeParse({
-    call: { type: 'tool_call', id, name: resolvedName, argsBytes: jsonBytes(call.args) },
+    call: {
+      type: 'tool_call',
+      id,
+      name: resolvedName,
+      argsBytes: privatePayload ? 0 : jsonBytes(call.args),
+    },
     result: {
       type: 'tool_result',
       toolCallId: id,
-      resultBytes: jsonBytes(result.result),
+      resultBytes: privatePayload ? 0 : jsonBytes(result.result),
       outcome,
       ...(ask === undefined ? {} : { ask }),
       ...(media.length === 0
@@ -1173,16 +1254,42 @@ function toolFailureMessage(
     toolInput: {},
     attemptNumber,
   });
-  if (err instanceof ToolDispatchError && isRecoverableToolError(err, params.limits)) {
-    // A refusal a person (or the mode) decided is shown as ONE fixed text per class (ADR-0117 §2), never as the
-    // free-form error message; every other recoverable failure keeps its own reason-only message.
-    const text = err instanceof ToolDeniedByUserError ? deniedResultText(err) : err.message;
+  const managedCommandAttention =
+    err instanceof ToolCommandStoppedError && err.needsManagedAttention
+      ? { ...(err.managedProgress === undefined ? {} : { progress: err.managedProgress }) }
+      : err instanceof ToolCancelledError
+        ? err.managedCommandAttention
+        : undefined;
+  if (managedCommandAttention !== undefined)
     emitToolOutcome(params, {
       type: 'agent:tool_result',
       nodeId: params.nodeId,
       toolId,
       success: false,
-      outputSummary: text,
+      outputSummary: 'Managed command effects need attention.',
+      managedCommandAttention,
+      ...(durationMs === undefined ? {} : { durationMs }),
+      attemptNumber,
+    });
+  if (err instanceof ToolDispatchError && isRecoverableToolError(err, params.limits)) {
+    // A refusal a person (or the mode) decided is shown as ONE fixed text per class (ADR-0117 §2), never as the
+    // free-form error message; every other recoverable failure keeps its own reason-only message.
+    const text = isPrivateContextTool(toolId)
+      ? isNotesTool(toolId)
+        ? 'The Notes tool request was refused.'
+        : 'The skill tool request was refused.'
+      : err instanceof ToolDeniedByUserError
+        ? deniedResultText(err)
+        : err instanceof ToolCommandStoppedError
+          ? commandStoppedText(err)
+          : err.message;
+    emitToolOutcome(params, {
+      type: 'agent:tool_result',
+      nodeId: params.nodeId,
+      toolId,
+      success: false,
+      // A stopped command's output goes to the model only: the event carries the reason, as every failure's does.
+      outputSummary: err instanceof ToolCommandStoppedError ? err.message : text,
       ...(durationMs === undefined ? {} : { durationMs }),
       attemptNumber,
     });
@@ -1197,7 +1304,13 @@ function toolFailureMessage(
       : { code: 'internal' as const, retryable: false };
   throw new AgentTurnError(
     code,
-    err instanceof Error ? err.message : 'tool dispatch failed',
+    isPrivateContextTool(toolId)
+      ? isNotesTool(toolId)
+        ? 'The Notes tool request failed.'
+        : 'The skill tool request failed.'
+      : err instanceof Error
+        ? err.message
+        : 'tool dispatch failed',
     retryable,
   );
 }
@@ -1305,12 +1418,15 @@ function announceToolStart(params: AgentTurnParams, call: ToolCallPart): void {
 }
 
 /**
- * Whether a failed dispatch RAN: the registry handed the call to the tool and the tool threw (`execution_failed`).
- * Every other failure is a refusal decided before the tool ran — an unknown tool, invalid arguments, a grant, policy
- * or user denial, a missing capability, a held effect identity — and has no span worth reporting. A failure that
- * ends the turn never emits a result, so only the first kind reaches an `agent:tool_result` at all.
+ * Whether a failed dispatch RAN: the registry handed the call to the tool and the tool threw (`execution_failed`), or a
+ * command started and was stopped (`timed_out`, `unverified`). Every other failure is a refusal decided before the tool ran
+ * — an unknown tool, invalid arguments, a grant, policy or user denial, a missing capability, a held effect identity, a
+ * command that could not be started (`start_failed`) — and has no span worth reporting. A managed command with
+ * uncertain effects also emits an `agent:tool_result` when the turn ends or is cancelled.
  */
 function dispatchRanAndThrew(err: unknown): boolean {
+  if (err instanceof ToolCommandStoppedError) return err.code !== 'start_failed';
+  if (err instanceof ToolCancelledError) return err.managedCommandAttention !== undefined;
   return err instanceof ToolDispatchError && err.code === 'execution_failed';
 }
 
@@ -1355,7 +1471,15 @@ async function dispatchToolCalls(
   history: SessionToolHistoryEntry[],
   /** Invocations the user already declined this turn (ADR-0117 §3) — a repeat is refused without prompting. */
   denied: Set<string>,
-): Promise<{ messages: LlmMessage[]; correctable: boolean; succeeded: number }> {
+  previouslyStopped: number,
+): Promise<{
+  messages: LlmMessage[];
+  correctable: boolean;
+  succeeded: number;
+  otherFailures: number;
+  /** Calls of this round that were stopped commands (ADR-0174 §3.6). */
+  stopped: number;
+}> {
   // **ADR-0086 §2's tool-call ceiling, checked BEFORE the first dispatch.** It is the one ceiling whose
   // subject is a provider RESPONSE rather than an authored file, so it cannot live at admission — the model
   // chooses this width, not the author. Checking it per-call would leave the first sixteen already executed,
@@ -1380,6 +1504,10 @@ async function dispatchToolCalls(
   /** Media the response's tool calls produced, delivered as ONE message after the loop (`CR-50`). */
   const pending: PendingAttachment[] = [];
   let correctable = false;
+  /** Failures that were not a stopped command: each is a correction the model must make (ADR-0131). */
+  let otherFailures = 0;
+  /** Stopped commands of this round, whatever else the round did. */
+  let stopped = 0;
   /** Calls that ran to a result — the "this round made progress" signal for the correction budget. */
   let succeeded = 0;
   // INDEXED, and the index is the effect slot (ADR-0080). One model response can contain several tool calls,
@@ -1493,6 +1621,15 @@ async function dispatchToolCalls(
       }
       results.push(failure);
       correctable = true;
+      if (err instanceof ToolCommandStoppedError) {
+        stopped += 1;
+        if (previouslyStopped + stopped > STOPPED_CALLS_PER_TURN)
+          throw new AgentTurnError(
+            'tool_failed',
+            `agent had more than ${STOPPED_CALLS_PER_TURN} commands stopped in one turn`,
+            false,
+          );
+      } else otherFailures += 1;
       continue;
     }
     succeeded += 1;
@@ -1553,7 +1690,7 @@ async function dispatchToolCalls(
   if (attachment !== undefined) {
     results.push(attachment);
   }
-  return { messages: results, correctable, succeeded };
+  return { messages: results, correctable, succeeded, otherFailures, stopped };
 }
 
 /**
@@ -1602,8 +1739,14 @@ function unfinishedToolHistoryEntry(
   call: ToolCallPart,
   outcome: SessionToolHistoryEntry['result']['outcome'],
 ): SessionToolHistoryEntry {
+  const privatePayload = isPrivateContextTool(resolvedName);
   const parsed = SessionToolHistoryEntrySchema.safeParse({
-    call: { type: 'tool_call', id, name: resolvedName, argsBytes: jsonBytes(call.args) },
+    call: {
+      type: 'tool_call',
+      id,
+      name: resolvedName,
+      argsBytes: privatePayload ? 0 : jsonBytes(call.args),
+    },
     result: { type: 'tool_result', toolCallId: id, resultBytes: 0, outcome },
   });
   if (!parsed.success)
@@ -1611,24 +1754,11 @@ function unfinishedToolHistoryEntry(
   return parsed.data;
 }
 
-/**
- * The tool rounds a turn may dispatch before the next one needs an answer, and the interval a "continue" grants
- * ([ADR-0136](../../../../docs/decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md) §2–§3).
- *
- * Where a host can ask a person (an `onToolRoundLimit` hook) that is `checkpointToolTurns`, else `maxToolTurns`; where
- * nobody can answer it is `maxToolTurns`. Always clamped into `[0, ABSOLUTE_TOOL_ROUNDS]`, so the backstop holds whatever a
- * direct caller (a workflow runner takes unvalidated limits) passes; a NaN is 0, which stops the turn before any round.
- */
-export function initialRoundAllowance(limits: AgentTurnLimits): number {
-  const requested =
-    limits.onToolRoundLimit === undefined
-      ? limits.maxToolTurns
-      : (limits.checkpointToolTurns ?? limits.maxToolTurns);
-  // Anything that is not a usable number — NaN, but also `undefined`, a string or an object from an untyped caller, all of which
-  // make `Math.min` return NaN — is zero: the turn stops before any round instead of running unbounded.
+function boundedToolRoundSetting(requested: number | undefined): number | undefined {
+  if (requested === undefined) return undefined;
+  // An invalid supplied value from an untyped caller fails closed. Omission alone disables it.
   if (typeof requested !== 'number' || Number.isNaN(requested)) return 0;
-  // Whole rounds only: a direct caller's `1.5` is one round (the stricter reading), never the two that `rounds < 1.5` would allow.
-  return Math.min(Math.max(Math.floor(requested), 0), ABSOLUTE_TOOL_ROUNDS);
+  return Math.min(Math.max(Math.floor(requested), 0), CHAT_LIMITS.max_tool_turns.max);
 }
 
 /** Whether a held `tool_use` response is one the dispatch would run: at least one call, and no more than the ceiling. */
@@ -1685,26 +1815,32 @@ async function askToContinue(
  * The limit on tool rounds, reached with a round still held ([ADR-0136](../../../../docs/decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md) §2–§3).
  *
  * Returns the new number of rounds the turn may dispatch, or throws `turn_limit`. Where nobody can answer, where the
- * interval is unusable, or where the absolute backstop is reached, it throws at once. Where a person can answer it asks the
+ * interval is unusable, or where the configured hard limit is reached, it throws at once. Where a person can answer it asks the
  * host between provider calls — no lease, admission or provider call is held, so an unanswered question is a stopped
- * spend — and only the literal `'continue'` grants one more interval, never past the backstop: anything else, `undefined`
+ * spend — and only the literal `'continue'` grants more rounds, within any configured cap. Anything else, `undefined`
  * from a buggy host included, is a stop.
  */
 async function resolveRoundLimit(
   params: AgentTurnParams,
   rounds: number,
-  interval: number,
+  hardLimit: number | undefined,
+  interval: number | undefined,
 ): Promise<number> {
   const hook = params.limits.onToolRoundLimit;
-  if (hook === undefined || rounds >= ABSOLUTE_TOOL_ROUNDS || !(interval >= 1)) {
+  if (
+    hook === undefined ||
+    interval === undefined ||
+    interval < 1 ||
+    (hardLimit !== undefined && rounds >= hardLimit)
+  ) {
     throw new AgentTurnError(
       'turn_limit',
       `agent exceeded the ${String(rounds)}-round tool-call limit`,
       false,
     );
   }
-  // What a "continue" will actually grant: the interval, or what is left of the backstop.
-  const grant = Math.min(interval, ABSOLUTE_TOOL_ROUNDS - rounds);
+  // What a continue will grant: the interval up to the remaining hard cap.
+  const grant = hardLimit === undefined ? interval : Math.min(interval, hardLimit - rounds);
   const decision = await askToContinue(hook, { rounds, interval: grant }, params.signal);
   if (decision !== 'continue') {
     throw new AgentTurnError(
@@ -1717,8 +1853,37 @@ async function resolveRoundLimit(
 }
 
 /**
+ * What the model-correction budget carries from one tool round to the next (ADR-0131, ADR-0174 §3.6): the consecutive
+ * rounds without progress, and how many of the latest consecutive rounds contained a stopped command.
+ */
+interface CorrectionBudget {
+  readonly corrections: number;
+  /** The latest consecutive rounds that contained a stopped command, whatever else those rounds did. */
+  readonly stoppedRounds: number;
+  /** Every stopped command of this turn, however many rounds apart: no round that made progress clears it. */
+  readonly stoppedCalls: number;
+}
+
+/**
+ * The first and second consecutive round whose only failure was a stopped command do not count against the budget; the
+ * third does, so a model that re-runs a server in a loop still ends the turn. A round that pairs the stopped command with a
+ * call that succeeded resets the correction budget as any progress does, but is still a round that stopped a command: the
+ * consecutive count does not reset, and the turn ends once it passes the exemption plus the budget. A round with no stopped
+ * command does reset the consecutive count, so {@link STOPPED_CALLS_PER_TURN} bounds the turn as a whole.
+ */
+const STOPPED_ROUNDS_EXEMPT = 2;
+
+/**
+ * The most commands one turn may have stopped, in any rounds and with any progress between them. Each one cost the operator
+ * its whole time limit (up to ten minutes), so a model that alternates a command that never exits with a call that succeeds,
+ * or sends many such calls in one response, still ends the turn: the consecutive-round count above is reset by progress and
+ * counts a round once however many of its calls were stopped.
+ */
+const STOPPED_CALLS_PER_TURN = 8;
+
+/**
  * Append a tool-use assistant turn, dispatch its tool calls, append the results to `messages`, and return
- * the updated correction count. Throws a classified {@link AgentTurnError} on a protocol anomaly (a
+ * the updated correction budget. Throws a classified {@link AgentTurnError} on a protocol anomaly (a
  * `tool_use` stop with no tool call) or once the model-correction budget is exhausted. Extracted from the
  * turn loop to keep {@link runAgentTurn} within its cognitive-complexity budget.
  */
@@ -1728,7 +1893,7 @@ async function dispatchToolUseTurn(
   params: AgentTurnParams,
   activeModel: () => string,
   nonSkippedAttempts: number,
-  corrections: number,
+  budget: CorrectionBudget,
   /**
    * The running effect-slot ordinal for this TURN (ADR-0080), not for this model response.
    *
@@ -1739,7 +1904,7 @@ async function dispatchToolUseTurn(
   slotBase: number,
   history: SessionToolHistoryEntry[],
   denied: Set<string>,
-): Promise<{ corrections: number; slotBase: number }> {
+): Promise<{ budget: CorrectionBudget; slotBase: number }> {
   // Append the assistant turn (incl. reasoning — carried for the same-provider replay, ADR-0039).
   messages.push({ role: 'assistant', content: turnContent });
   const toolCalls = turnContent.filter((p): p is ToolCallPart => p.type === 'tool_call');
@@ -1768,26 +1933,36 @@ async function dispatchToolUseTurn(
     slotBase,
     history,
     denied,
+    budget.stoppedCalls,
   );
   // The budget counts CONSECUTIVE rounds in which nothing ran to a result (ADR-0131). A round where at least
   // one call succeeded made progress, so it resets the count; a long, productive turn is no longer ended by
-  // its fourth unrelated slip. The total stays bounded by `maxToolTurns`, so this can only shorten a turn.
-  let next = corrections;
+  // its fourth unrelated slip. This budget remains independent of the total round limit.
+  let next = budget.corrections;
+  const stoppedRounds = dispatched.stopped > 0 ? budget.stoppedRounds + 1 : 0;
+  const stoppedCalls = budget.stoppedCalls + dispatched.stopped;
+  const exhausted = (): AgentTurnError =>
+    new AgentTurnError(
+      'tool_failed',
+      `agent exceeded the ${params.limits.maxToolCorrections}-round tool-correction budget`,
+      false,
+    );
   if (!dispatched.correctable || dispatched.succeeded > 0) {
     next = 0;
   } else {
-    next += 1;
-    if (next > params.limits.maxToolCorrections) {
-      throw new AgentTurnError(
-        'tool_failed',
-        `agent exceeded the ${params.limits.maxToolCorrections}-round tool-correction budget`,
-        false,
-      );
-    }
+    // A round whose only failures were stopped commands is not a slip the model can correct by rewording: the first two
+    // are free, the third counts (ADR-0174 §3.6). They do not reset the count either, since nothing ran to a result.
+    const stopOnly = dispatched.otherFailures === 0;
+    if (!stopOnly || stoppedRounds > STOPPED_ROUNDS_EXEMPT) next += 1;
+    if (next > params.limits.maxToolCorrections) throw exhausted();
   }
+  if (stoppedRounds > STOPPED_ROUNDS_EXEMPT + params.limits.maxToolCorrections) throw exhausted();
   messages.push(...dispatched.messages);
   // The base advances by THIS response's call count, so the next round's slots continue rather than restart.
-  return { corrections: next, slotBase: slotBase + toolCalls.length };
+  return {
+    budget: { corrections: next, stoppedRounds, stoppedCalls },
+    slotBase: slotBase + toolCalls.length,
+  };
 }
 
 /** Internal outcome carrier; the public turn API still rethrows the exact original failure. */
@@ -1886,6 +2061,15 @@ export async function captureAgentTurnOutcome(
     acc.observerFailure = { error };
     throw error;
   };
+  const yieldToHost = async (): Promise<void> => {
+    try {
+      await suppliedCapabilities.sleep(0, supplied.signal);
+    } catch (error) {
+      // Some host schedulers reject when the signal aborts during the delay.
+      throwIfAborted(supplied.signal);
+      noteObserverFailure(error);
+    }
+  };
   const observed: AgentTurnParams = {
     ...supplied,
     dispatchContext: { ...supplied.dispatchContext, readScope },
@@ -1970,7 +2154,7 @@ export async function captureAgentTurnOutcome(
         false,
       );
     coverageAttached = attached === capabilities.length;
-    const result = await driveAgentTurn(params, acc);
+    const result = await driveAgentTurn(params, acc, yieldToHost);
     if (coverageAttached) await params.money?.join();
     return { kind: 'succeeded', result };
   } catch (error) {
@@ -2109,6 +2293,7 @@ interface TurnUsageAccumulator {
 async function driveAgentTurn(
   params: AgentTurnParams,
   usage: TurnUsageAccumulator,
+  yieldToHost: () => Promise<void>,
 ): Promise<AgentTurnResult> {
   const primaryModel = params.planEntries[0]?.model;
   if (primaryModel === undefined) {
@@ -2404,6 +2589,14 @@ async function driveAgentTurn(
         throw error;
       }
     }
+    const cacheUsage = {
+      ...(evidence.usage.cacheReadTokens === undefined
+        ? {}
+        : { cacheReadTokens: evidence.usage.cacheReadTokens }),
+      ...(evidence.usage.cacheWriteTokens === undefined
+        ? {}
+        : { cacheWriteTokens: evidence.usage.cacheWriteTokens }),
+    };
     try {
       (coverageOnly ? (params.money?.emitCost ?? params.emit) : params.emit)({
         type: 'cost:updated',
@@ -2412,6 +2605,7 @@ async function driveAgentTurn(
         model: record.model,
         inputTokens: evidence.usage.inputTokens,
         outputTokens: evidence.usage.outputTokens,
+        ...cacheUsage,
         costMicrocents: record.cost?.costMicrocents ?? 0,
         // Placeholder — the engine owns the run-wide running total and overwrites this authoritatively.
         cumulativeCostMicrocents: 0,
@@ -2446,6 +2640,7 @@ async function driveAgentTurn(
         attemptNumber: accountingAttempt,
         inputTokens: evidence.usage.inputTokens,
         outputTokens: evidence.usage.outputTokens,
+        ...cacheUsage,
         costMicrocents: record.cost?.costMicrocents ?? 0,
         // Same rule as the event above, and the same reason: this feeds the DURABLE `unpriced_calls` counter, so
         // a re-derivation here would persist "fully priced" for a call whose media charge was never accounted.
@@ -2456,6 +2651,23 @@ async function driveAgentTurn(
 
   const chain = new FallbackChain([...params.planEntries], {
     ...params.chainCapabilities,
+    ...(params.onRequestInvoked === undefined
+      ? {}
+      : {
+          onProviderInvoked: (info: PreAttemptInfo, request: LlmRequest) => {
+            params.onRequestInvoked?.({
+              totalTokens:
+                request.system === round.request.system &&
+                request.messages === round.request.messages &&
+                request.tools === round.request.tools &&
+                request.responseFormat === round.request.responseFormat
+                  ? round.inputTokensEstimate
+                  : estimateOwnedInput(request),
+              cacheEnabled: info.cacheWritePossible === true,
+            });
+            return undefined;
+          },
+        }),
     ...(params.retainWork === undefined ? {} : { retainWork: params.retainWork }),
     ...(params.money?.beginUsageInvocation === undefined
       ? {}
@@ -2472,6 +2684,7 @@ async function driveAgentTurn(
           },
         }),
     costTracker,
+    ...(params.resolvePrice === undefined ? {} : { cachePricing: params.resolvePrice }),
     ...(params.money?.accountingFailure === undefined
       ? {}
       : { onAccountingFailure: params.money.accountingFailure }),
@@ -2581,7 +2794,10 @@ async function driveAgentTurn(
     // `generate()` (the chain's existing non-streaming path) — terminal, NO tool loop (a media turn is the
     // agent's final artifact and `generate()` is one round-trip). Its sole budget gate is the chain's true
     // per-attempt `preAttempt`, which retains the admission through the matching attempt record.
-    if (firstRequest.outputModalities?.some((modality) => modality !== 'text') === true) {
+    if (
+      params.singleResponse === true ||
+      firstRequest.outputModalities?.some((modality) => modality !== 'text') === true
+    ) {
       throwIfAborted(params.signal);
       const turn = await generateOneTurn(
         chain,
@@ -2601,7 +2817,9 @@ async function driveAgentTurn(
         // `provider_unavailable`, exactly as the stream path's `tool_use`-stop-with-nothing-runnable guard does.
         throw new AgentTurnError(
           'provider_unavailable',
-          'a media-output turn signalled a tool_use stop but cannot run a tool round (ADR-0046)',
+          params.singleResponse === true
+            ? 'an auxiliary request signalled a tool_use stop'
+            : 'a media-output turn signalled a tool_use stop but cannot run a tool round (ADR-0046)',
           false,
         );
       }
@@ -2620,7 +2838,7 @@ async function driveAgentTurn(
       };
     }
 
-    let corrections = 0;
+    let budget: CorrectionBudget = { corrections: 0, stoppedRounds: 0, stoppedCalls: 0 };
     // Runs across the WHOLE turn, not per model response — see `dispatchToolUseTurn`'s `slotBase`.
     let slotBase = 0;
     const toolHistory: SessionToolHistoryEntry[] = [];
@@ -2631,13 +2849,23 @@ async function driveAgentTurn(
     // The tool rounds this turn may DISPATCH before the next one needs an answer (ADR-0136 §2). `toolTurn` below is the
     // number of rounds already dispatched; the check sits where the model asks for another, BEFORE it runs, so a limit
     // never lets a round's effects land in a turn the model will not see the results of.
-    const interval = initialRoundAllowance(params.limits);
-    let allowedRounds = interval;
+    const hardLimit = boundedToolRoundSetting(params.limits.maxToolTurns);
+    const interval =
+      params.limits.onToolRoundLimit === undefined
+        ? undefined
+        : boundedToolRoundSetting(params.limits.checkpointToolTurns);
+    let allowedRounds = tighterTurnLimit(hardLimit, interval);
 
     for (let toolTurn = 0; ; toolTurn += 1) {
       coverageRound = toolTurn;
       coverageAttempt = 0;
       throwIfAborted(params.signal);
+      if (toolTurn > 0 && toolTurn % TOOL_ROUNDS_PER_HOST_YIELD === 0) {
+        // In-process tools can settle through microtasks alone. Let the host deliver cancellation,
+        // deadlines and terminal input before owning or sending more of the turn.
+        await yieldToHost();
+        throwIfAborted(params.signal);
+      }
       if (toolTurn > 0) {
         // Only real tool results create a new round. The static fields and earlier messages
         // belong to the first owned construction, never to mutable caller containers.
@@ -2725,23 +2953,25 @@ async function driveAgentTurn(
 
       // The model asked for another round of tools and `toolTurn` rounds have been dispatched. At the limit the round is
       // HELD, not run: with nobody to ask the turn ends here, and with a person the answer decides (ADR-0136 §2–§3).
-      // `!(a < b)`, not `a >= b`, as belt and braces: whatever `allowedRounds` ever holds, a comparison that is not true
-      // means "the limit is reached" and fails closed, instead of a NaN making the check never fire. A held response the
-      // dispatch below would refuse anyway (no call, or too many) is refused by it, not asked about.
-      if (!(toolTurn < allowedRounds) && isDispatchableRound(turn.content)) {
-        allowedRounds = await resolveRoundLimit(params, toolTurn, interval);
+      // The resolved gate is a number or absent. Let ordinary dispatch reject malformed tool responses.
+      if (
+        allowedRounds !== undefined &&
+        toolTurn >= allowedRounds &&
+        isDispatchableRound(turn.content)
+      ) {
+        allowedRounds = await resolveRoundLimit(params, toolTurn, hardLimit, interval);
       }
 
       // A tool-use turn: append the assistant turn + dispatch its calls (extracted to keep this loop within
       // the cognitive-complexity budget). Returns the updated correction count; throws on a protocol anomaly
       // or an exhausted correction budget.
-      ({ corrections, slotBase } = await dispatchToolUseTurn(
+      ({ budget, slotBase } = await dispatchToolUseTurn(
         turn.content,
         messages,
         params,
         () => activeModel,
         nonSkippedAttempts,
-        corrections,
+        budget,
         slotBase,
         toolHistory,
         deniedInvocations,

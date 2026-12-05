@@ -1,16 +1,23 @@
 import type { ManagerSkippedTool } from '@relavium/mcp';
 import { globalArtifactsNotice } from '../authoring/global-artifacts.js';
-import type { McpServerRef } from '@relavium/shared';
+import { NOTE_DEFAULTS, type McpServerRef } from '@relavium/shared';
 
 import { faultForTranscript } from '../config/config-error-text.js';
 import { loadResolvedConfig } from '../config/load.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
 import { assembleToolEnv } from '../engine/tool-host/assemble.js';
+import {
+  confinementDetail,
+  type ConfinementAvailability,
+} from '../engine/tool-host/confinement/state.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { buildProviderProbe, mcpSessionChecks } from './doctor-deep.js';
-import type { DoctorProbes } from './doctor.js';
+import { okCheck, warnCheck, type DoctorProbes } from './doctor.js';
+import { reviewerDoctorChecks, type ReviewerFacts } from './reviewer-surfaces.js';
+import type { ResolvedInstructionsConfig } from '../config/resolve.js';
+import type { InstructionSession } from './instruction-session.js';
 import type { ProviderProbeDeps } from './doctor-deep.js';
 
 /**
@@ -36,9 +43,17 @@ export interface DoctorHostInputs {
   readonly operatorHomeDir?: string;
   readonly workOwner?: ProviderProbeDeps['workOwner'];
   readonly cwd: string;
+  readonly confinement?: ConfinementAvailability | undefined;
   readonly configPath?: string;
   /** A live chat supplies its pinned invocation reader so every observation can revoke startup auto. */
   readonly readConfig?: () => void;
+  readonly instructions?: {
+    readonly cwd: string;
+    readonly home: string;
+    readonly config: () => ResolvedInstructionsConfig;
+    readonly skillsEnabled?: () => boolean;
+    readonly session?: InstructionSession | undefined;
+  };
   /** The provider seam — the `--deep` probe validates each provider whose key resolves (keychain ∪ env). */
   readonly resolver: ProviderResolver;
   /** The bound agent's declared `mcp_servers` — the `--deep` MCP tier REPORTS these (all connected in a live
@@ -46,12 +61,43 @@ export interface DoctorHostInputs {
   readonly agentMcpServers?: readonly McpServerRef[];
   /** The tools the MCP manager dropped at discovery (`built.mcpSkipped`) — surfaced as warnings. */
   readonly mcpSkipped?: readonly ManagerSkippedTool[];
+  /** The chat's reviewer facts, read when `/doctor` runs; `undefined` while it is `off` and on a surface with no chat. */
+  readonly reviewer?: () => ReviewerFacts | undefined;
   /** The keychain to probe — defaults to the real OS keychain; a test injects an in-memory / faulting store. */
   readonly keychain?: KeychainStore;
 }
 
 export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
+  const instructions = inputs.instructions;
+  const home = inputs.operatorHomeDir;
+  const confinement = inputs.confinement;
+  const reviewer = inputs.reviewer;
   return {
+    ...(reviewer === undefined
+      ? {}
+      : { reviewer: (deep: boolean) => reviewerDoctorChecks(reviewer(), deep) }),
+    ...(confinement === undefined
+      ? {}
+      : {
+          confinement: async (deep: boolean) => {
+            const started = performance.now();
+            const state =
+              deep && confinement.refresh !== undefined
+                ? await confinement.refresh()
+                : (confinement.peek() ?? (await confinement.detect()));
+            const check =
+              state.kind === 'unavailable' &&
+              state.reason !== 'windows-platform' &&
+              state.reason !== 'platform'
+                ? warnCheck
+                : okCheck;
+            const elapsed =
+              deep && confinement.refresh !== undefined && state.kind === 'active'
+                ? ` · probe ${Math.round(performance.now() - started)} ms`
+                : '';
+            return check('confinement', 'Confinement', confinementDetail(state) + elapsed);
+          },
+        }),
     // The invocation's own operator home when it was handed one (a test, an embedding), never `os.homedir()` behind its back.
     globalArtifacts: () => globalArtifactsNotice(inputs.operatorHomeDir, inputs.noticeSurface),
     keychain: () => {
@@ -90,6 +136,62 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
     }),
     deepMcp: () =>
       Promise.resolve(mcpSessionChecks(inputs.agentMcpServers ?? [], inputs.mcpSkipped ?? [])),
+    ...(instructions === undefined
+      ? {}
+      : {
+          instructions: async () => {
+            const { checkInstructions } = await import('../instructions/doctor.js');
+            return checkInstructions({
+              ...instructions,
+              config: instructions.config(),
+              skillsEnabled: instructions.skillsEnabled?.(),
+            });
+          },
+        }),
+    ...(home === undefined
+      ? {}
+      : {
+          notes: async () => {
+            const { NotesStore } = await import('../notes/store.js');
+            const snapshot = new NotesStore(home, inputs.cwd, NOTE_DEFAULTS).read();
+            if (snapshot.kind === 'recovering')
+              return warnCheck('notes', 'Notes', 'a change is awaiting recovery');
+            if (snapshot.kind === 'unavailable')
+              return warnCheck('notes', 'Notes', 'the private Notes store could not be read');
+            const project = snapshot.project?.notes.length ?? 0;
+            const global = snapshot.global?.notes.length ?? 0;
+            const skipped = [
+              ...(snapshot.project?.skipped ?? []),
+              ...(snapshot.global?.skipped ?? []),
+            ];
+            const reasons = [
+              ['format', 'invalid format'],
+              ['oversized', 'oversized'],
+              ['unreadable', 'unreadable'],
+              ['unsafe', 'unsafe file'],
+            ] as const;
+            const breakdown = reasons.flatMap(([reason, label]) => {
+              const count = skipped.filter((entry) => entry.reason === reason).length;
+              return count === 0 ? [] : [`${count} ${label}`];
+            });
+            const counts = `${project} project · ${global} global`;
+            const issues = [
+              ...(snapshot.global === undefined ? ['global scope could not be read safely'] : []),
+              ...(snapshot.projectKey !== undefined && snapshot.project === undefined
+                ? ['project scope could not be read safely']
+                : []),
+              ...(snapshot.indexFaults ?? []).map(
+                (scope) => `${scope} index could not be rebuilt safely`,
+              ),
+              ...(skipped.length > 0
+                ? [`${skipped.length} skipped (${breakdown.join(', ')})`]
+                : []),
+            ];
+            return issues.length > 0
+              ? warnCheck('notes', 'Notes', [counts, ...issues].join(' · '))
+              : okCheck('notes', 'Notes', counts);
+          },
+        }),
     // A reference, never a call: the popup reads presence and the pinned destinations through it, in the work it starts.
     providers: inputs.resolver,
   };

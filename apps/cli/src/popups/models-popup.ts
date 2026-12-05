@@ -295,6 +295,8 @@ export interface ScopeFacts {
   /** A chat that can save the default (its port has a writer): the radio offers `New chats`. */
   readonly canSaveDefault: boolean;
   readonly providerName: (id: string) => string;
+  readonly notesForThisChat?: boolean | undefined;
+  readonly notesForNewChats?: boolean | undefined;
 }
 
 /** The radio's two options, by id. */
@@ -340,17 +342,22 @@ export function dataLeavesWarning(
   from: string | undefined,
   to: string,
   providerName: (id: string) => string,
+  sharesNotes = false,
 ): string | undefined {
   if (from === to) return undefined;
   const target = scrubPopupText(providerName(to));
   const origin = from === undefined ? undefined : scrubPopupText(providerName(from));
-  if (where === 'this-chat')
-    return origin === undefined
-      ? `This chat moves to ${target}. Your messages and short tool receipts are sent to ${target}.`
-      : `This chat moves from ${origin} to ${target}. Your messages and short tool receipts are sent to ${target}.`;
-  return origin === undefined
-    ? `New chats start on ${target}. Your messages in them are sent to ${target}.`
-    : `New chats move from ${origin} to ${target}. Your messages in them are sent to ${target}.`;
+  const move =
+    where === 'this-chat'
+      ? origin === undefined
+        ? `This chat moves to ${target}.`
+        : `This chat moves from ${origin} to ${target}.`
+      : origin === undefined
+        ? `New chats start on ${target}.`
+        : `New chats move from ${origin} to ${target}.`;
+  const data =
+    where === 'this-chat' ? 'Your messages and short tool receipts' : 'Your messages in them';
+  return `${move} ${data} are sent to ${target}.${sharesNotes ? ' Eligible project and global Notes may also be sent.' : ''}`;
 }
 
 /** What `This chat` does with the model chosen: switch to it, set its tier, or, for the model in force with no tier, nothing. */
@@ -387,6 +394,7 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
         facts.defaultProvider,
         facts.entry.provider,
         facts.providerName,
+        facts.notesForNewChats,
       ),
       ...guarded,
     };
@@ -402,6 +410,7 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
             facts.currentProvider,
             facts.entry.provider,
             facts.providerName,
+            facts.notesForThisChat,
           ),
   };
   const newChats: PopupFormOption = {
@@ -414,6 +423,7 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
       facts.defaultProvider,
       facts.entry.provider,
       facts.providerName,
+      facts.notesForNewChats,
     ),
   };
   return {

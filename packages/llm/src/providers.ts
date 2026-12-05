@@ -64,6 +64,6 @@ export function createCustomOpenAiProvider(deps: {
   return createOpenAiAdapter({
     providerId: deps.providerId,
     baseURL: deps.baseURL,
-    ...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
+    ...(deps.fetch === undefined ? {} : { fetch: deps.fetch, fetchChecksBeforeDispatch: true }),
   });
 }

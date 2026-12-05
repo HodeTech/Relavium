@@ -195,6 +195,7 @@ const modelsListDrift = JSON.stringify({
 });
 
 export const DEEPSEEK_FIXTURES: ConformanceFixtures = {
+  cacheUsage: { status: 200, body: textMessage },
   textGenerate: { status: 200, body: textMessage },
   toolGenerate: { status: 200, body: toolMessage },
   textStream: { status: 200, contentType: 'text/event-stream', body: textStream },
@@ -212,6 +213,10 @@ export const DEEPSEEK_FIXTURES: ConformanceFixtures = {
     expected: { toolName: 'get_weather', finalText: 'Hello, world!' },
   },
   expected: {
+    cacheUsage: {
+      kind: 'complete',
+      usage: { inputTokens: 8, outputTokens: 7, cacheReadTokens: 4 },
+    },
     // 4 of 12 prompt tokens cached → net input 8, cacheRead 4.
     textGenerate: {
       stopReason: 'stop',

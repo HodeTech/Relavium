@@ -113,7 +113,13 @@ describe('Home deferred results respect permanent controller stop', () => {
         );
       } else {
         expect(f.controller.getSnapshot().attachments).toEqual([
-          { kind: 'file', path: 'late-read.ts', content: 'late read text', sizeBytes: 14 },
+          {
+            kind: 'file',
+            path: 'late-read.ts',
+            content: 'late read text',
+            sizeBytes: 14,
+            markerStarts: [0],
+          },
         ]);
         expect(f.controller.getSnapshot().input.text).toContain('late-read.ts');
       }

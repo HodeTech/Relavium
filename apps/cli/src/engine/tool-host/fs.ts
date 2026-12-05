@@ -8,6 +8,10 @@ import {
   ToolPreparationError,
   type FsPrepareWriteRequest,
   type FsPreparedWrite,
+  type FsPreparedStructural,
+  type FsStructuralRequest,
+  type FsStructuralResult,
+  type UndoCoverage,
   type ToolHostCallOptions,
   ToolUnavailableError,
   type DirEntry,
@@ -21,24 +25,47 @@ import {
 } from '@relavium/core';
 import { deepestExistingReal, type AbortSignalLike } from '@relavium/shared';
 
+import { isReviewedTextStageName } from '../../process/forced-write.js';
 import {
   createNativeProcessController,
   type NativeProcessController,
 } from '../../process/native-process-owner.js';
 import { compileIgnore, parseIgnoreLines } from '../../render/tui/gitignore.js';
+import type { UndoCapture, UndoJournal } from '../../undo/journal.js';
+import { UNDO_DIRECTORY_LIMIT, UNDO_FILE_LIMIT, undoDigest } from '../../undo/files.js';
+import type { UndoDirectory, UndoIdentity } from '../../undo/index-codec.js';
+import {
+  UndoApplyRefusal,
+  type UndoEffect,
+  type UndoObservation,
+  type UndoWorkspace,
+} from '../../undo/plan.js';
 import {
   captureNativeRuntimeWriteFloor,
   loadNativeMetadataWriteAdapter,
+  readNativeUndoMetadataProfile,
+  supportsStructuralChanges,
+  type NativeMetadataWriteAdapter,
+  type MacosManagedOutput,
+  type NativeUndoMetadataProfile,
+  type NativeStructuralTarget,
 } from './fs-native-metadata.js';
 import { captureRequiredCreationMask } from './fs-creation-mask.js';
-import { nativeWriteAttentionFailure, runNativeStage } from './fs-native-write.js';
+import {
+  nativeWriteAttentionFailure,
+  nativeWriteFailureFacts,
+  readPublishedIdentity,
+  runNativeStage,
+} from './fs-native-write.js';
 import { foldPathComponent } from './fs-path-component.js';
+import { recordNativeFileTouch, recordUndoOutcome } from './fs-touch.js';
 import { literalFailureTable, scanLiteral } from './literal-search.js';
 import {
   captureFsStageInventory,
   FsStageInventoryError,
   FS_PRIVATE_INDEX_PARENT,
   normalizeNodeFsIdentity,
+  SKILL_IMPORT_STAGE_PREFIX,
   type FsStageInventory,
 } from './fs-stage-inventory.js';
 
@@ -50,9 +77,11 @@ import {
 import {
   assertFsPolicyPath,
   composeFsPathPolicyScratch,
+  composeFsPolicyOperatorSkills,
   createFsPathPolicy,
   fsPolicyFloorPaths,
   fsPolicyLexicalFloorPaths,
+  fsPolicyOperatorSkillPath,
   fsPolicyScopeRoots,
   fsPolicyWorkspace,
   FsPolicyError,
@@ -130,6 +159,9 @@ export interface NodeFsCapabilityConfig {
   /** Explicit host-owned operator home for the cross-process staging inventory. */
   readonly operatorHomeDir?: string;
   readonly nativeProcesses?: NativeProcessController;
+  readonly undo?: UndoJournal;
+  readonly onUndoCapture?: (coverage: UndoCoverage) => void | Promise<void>;
+  readonly structuralOperations?: boolean;
   /** Host-issued exact private scratch descriptor; a plain tmp path cannot bypass a floor. */
   readonly scratch?: HostScratchRoot;
   /** Pre-admitted invocation policy; absent builds a trusted-host policy once at construction. */
@@ -161,11 +193,16 @@ class FsReadBudgetError extends HostCapabilityError {}
  * Recoverability (Step 14): fatal by default (`recoverable=false`, inherited). ONE throw opts in — the pure
  * **scope-tier escape** ("the path escapes the allowed filesystem scope") passes `recoverable: true`, so on the
  * `recoverToolFailures` surface (chat / Home / one-shot `agent run`) it is fed back as a correctable tool result
- * and the model can adapt to an in-bounds path (conversational recovery). The **confidentiality** refusal (a
- * secret/credential store read), the protected-path write decided after resolution or by the credential arm, and the
- * symlink/hard-link refusals stay fatal — feeding those back would leak a probe oracle or risk nothing useful.
+ * and the model can adapt to an in-bounds path (conversational recovery). The **confidentiality** refusal of a read
+ * that only resolution reveals (a link into a secret/credential store), the protected-path write decided after
+ * resolution, and the symlink/hard-link refusals stay fatal — feeding those back would leak a
+ * probe oracle or risk nothing useful.
  * The second throw that opts in (ADR-0117's 2026-11-19 amendment and implementation note) is the **lexical protected-path arm**
  * ({@link PROTECTED_PATH_REFUSAL}): decided from the path text alone, so its text is the same for every target state.
+ * The third is the **lexical confidentiality arm of a read** ({@link sensitiveReadRefusal}, ADR-0117's 2026-12-01
+ * amendment): the same test, on the read side — the path text names a credential/secret store, whatever the target is.
+ * The fourth is the **lexical credential arm of a write** (ADR-0174 §3.6): the write side of the same test, with the text of the
+ * lexical protected-path arm ({@link protectedPathRefusal}), for every file tool that writes.
  */
 export class FsScopeDeniedError extends HostDeniedError {
   constructor(message: string, opts?: { recoverable?: boolean }) {
@@ -173,11 +210,27 @@ export class FsScopeDeniedError extends HostDeniedError {
   }
 }
 
+export interface NodeFsCapability extends FsCapability {
+  prepareManagedWrite(
+    output: MacosManagedOutput,
+    signal?: AbortSignalLike,
+  ): Promise<FsPreparedWrite>;
+}
+
 /**
  * Build a node-backed {@link FsCapability} jailed to `config`'s scope tier. The returned object is the value a
  * host wires onto `ToolHost.fs`; it holds no ambient state beyond the immutable config.
  */
-export function createNodeFsCapability(input: NodeFsCapabilityConfig): FsCapability {
+export function createNodeFsCapability(input: NodeFsCapabilityConfig): NodeFsCapability {
+  return createNodeFsEnvironment(input).capability;
+}
+
+/** Provide the same admitted path policy to the filesystem and its sibling tool capabilities. */
+export function createNodeFsEnvironment(input: NodeFsCapabilityConfig): {
+  readonly capability: NodeFsCapability;
+  readonly pathPolicy: FsPathPolicy | undefined;
+  readonly undoWorkspace: UndoWorkspace | undefined;
+} {
   const snapshot = Object.freeze({
     ...input,
     extraRoots: Object.freeze([...(input.extraRoots ?? [])]),
@@ -185,10 +238,11 @@ export function createNodeFsCapability(input: NodeFsCapabilityConfig): FsCapabil
   let config: NodeFsCapabilityConfig | undefined;
   let admissionError: FsPolicyError | undefined;
   try {
-    const pathPolicy =
+    const requested =
       snapshot.pathPolicy === undefined
         ? createFsPathPolicy(snapshot)
         : composeFsPathPolicyScratch(snapshot.pathPolicy, snapshot.scratch);
+    const pathPolicy = composeFsPolicyOperatorSkills(requested, snapshot.operatorHomeDir);
     fsPolicyScopeRoots(pathPolicy, snapshot.workspaceDir, snapshot.tier);
     config = Object.freeze({ ...snapshot, pathPolicy });
   } catch (error) {
@@ -214,7 +268,20 @@ export function createNodeFsCapability(input: NodeFsCapabilityConfig): FsCapabil
     if (home === undefined) throw new FsStageInventoryError();
     return captureFsStageInventory(home, signal);
   };
-  const capability: FsCapability = {
+  const capability: NodeFsCapability = {
+    ...(snapshot.structuralOperations === true
+      ? {
+          prepareStructural: (request: FsStructuralRequest, signal?: AbortSignalLike) =>
+            guarded(async () =>
+              prepareStructural(
+                owned(),
+                request,
+                signal,
+                await inventory(request.kind === 'move' ? request.from : request.path, signal),
+              ),
+            ),
+        }
+      : {}),
     readFile: (path, opts, signal) =>
       guarded(async () => {
         const stage = await inventory(path, signal);
@@ -230,6 +297,7 @@ export function createNodeFsCapability(input: NodeFsCapabilityConfig): FsCapabil
         if (result.value.range !== undefined) Object.freeze(result.value.range);
         Object.freeze(result.value);
         if (result.evidence !== undefined) pending.set(result.value, result.evidence);
+        if (result.touched !== undefined) recordNativeFileTouch(result.value, result.touched);
         return result.value;
       }),
     acknowledgeReadResult: (scope, raw) => {
@@ -270,6 +338,18 @@ export function createNodeFsCapability(input: NodeFsCapabilityConfig): FsCapabil
           await inventory(request.path, signal),
         ),
       ),
+    prepareManagedWrite: (output, signal) =>
+      guarded(async () =>
+        prepareWrite(
+          owned(),
+          capability,
+          maxReadBytes,
+          { kind: 'write', path: output.path, content: output.contents },
+          signal,
+          await inventory(output.path, signal),
+          output,
+        ),
+      ),
     writeFile: (path, data, opts, signal) =>
       guarded(async () => {
         const prepared = await prepareWrite(
@@ -304,7 +384,11 @@ export function createNodeFsCapability(input: NodeFsCapabilityConfig): FsCapabil
     }
     return false;
   });
-  return capability;
+  return {
+    capability,
+    pathPolicy: config?.pathPolicy,
+    undoWorkspace: snapshot.undo === undefined ? undefined : undoWorkspace(owned),
+  };
 }
 
 /**
@@ -352,7 +436,7 @@ async function guarded<T>(op: () => Promise<T>): Promise<T> {
  * ADR-0057 security-review record in docs/roadmap/deferred-tasks.md.
  */
 function isPnpmStorePath(absolutePath: string): boolean {
-  const folded = absolutePath.split(sep).map(foldPathComponent);
+  const folded = absolutePath.split(sep).map((component) => foldPathComponent(component));
   // Match the REAL virtual-store layout ONLY: `…/node_modules/.pnpm/<name>@<version>/node_modules/<name>/…`.
   // Requiring the `<name>@<version>` segment (it always contains `@`) followed by a nested `node_modules`
   // rejects a hard link planted DIRECTLY under `.pnpm/` (e.g. `.pnpm/evil`, or `.pnpm/x/y`), which the looser
@@ -384,13 +468,19 @@ async function readOne(
   opts: FsReadOpts,
   signal: AbortSignalLike | undefined,
   stage: FsStageInventory,
-): Promise<{ value: FileRead; evidence?: ReadEvidence }> {
+): Promise<{ value: FileRead; evidence?: ReadEvidence; touched?: string }> {
   throwIfAborted(signal);
   if (opts.glob === true) {
     if (opts.range !== undefined)
       throw new FsCapabilityError('read_file: range cannot be combined with glob');
     return { value: await readGlob(config, maxReadBytes, maxGlobMatches, path, signal, stage) };
   }
+  // The lexical arm first (recoverable: returns to the model, ADR-0117 2026-12-01 amendment), then the fatal checks.
+  assertLexicalPathNotSensitiveRead(
+    resolve(config.workspaceDir, path),
+    config.pathPolicy,
+    'read_file',
+  );
   assertNotSensitiveReadPath(resolve(config.workspaceDir, path), config.pathPolicy);
   const inScope = buildScopeChecker(config);
   const real = await jailExisting(config, inScope, path);
@@ -447,6 +537,7 @@ async function readOne(
   };
   return {
     value,
+    touched: real,
     ...(result.digest === undefined
       ? {}
       : {
@@ -703,7 +794,6 @@ export async function readJailedFile(
     throw error;
   });
   try {
-    stage?.assertIdentity(await handle.stat({ bigint: true }));
     const readChunk = async (
       buffer: Buffer,
       offset: number,
@@ -719,6 +809,8 @@ export async function readJailedFile(
     };
     throwIfAborted(signal);
     const st = await handle.stat();
+    if (stage !== undefined)
+      await stage.assertReadIdentity(real, await handle.stat({ bigint: true }));
     if (st.isDirectory()) return { kind: 'directory' };
     // Only a REGULAR file is readable. A FIFO / socket / device fails closed here — and because the open used
     // O_NONBLOCK, a reader-less FIFO returned the fd immediately rather than blocking the dispatch. The fstat is
@@ -772,7 +864,8 @@ export async function readJailedFile(
       st.size !== after.size ||
       st.mtimeMs !== after.mtimeMs ||
       st.ctimeMs !== after.ctimeMs ||
-      st.ino !== after.ino
+      st.ino !== after.ino ||
+      st.nlink !== after.nlink
     )
       throw new FsCapabilityError('read_file: file changed during read');
     async function finishRead(): Promise<JailedRead> {
@@ -879,7 +972,9 @@ export function isFsStagePath(path: string): boolean {
     return (
       folded === FS_PRIVATE_INDEX_PARENT ||
       folded === FS_STAGE_DIRECTORY ||
-      folded.startsWith(`${FS_STAGE_DIRECTORY}.`)
+      folded.startsWith(`${FS_STAGE_DIRECTORY}.`) ||
+      folded.startsWith(SKILL_IMPORT_STAGE_PREFIX) ||
+      isReviewedTextStageName(folded)
     );
   });
 }
@@ -937,12 +1032,18 @@ export function isProtectedPath(absoluteTarget: string): boolean {
  * component, or a startup/config basename. It is decided from the path TEXT alone, so its outcome is the same for every
  * state of the target (it exists or not, a link or a file) and a refusal built on it carries no probe oracle — which
  * is the test [ADR-0117](../../../../../docs/decisions/0117-a-denied-tool-call-returns-to-the-model.md) sets for a
- * refusal that may return to the model. The credential-store arm ({@link isSensitiveReadPath}) and every check made
- * after a path is resolved stay fatal.
+ * refusal that may return to the model. The credential-store arm ({@link isSensitiveReadPath}) is decided from the text
+ * as well and returns with the same text (ADR-0174 §3.6); every check made after a path is resolved stays fatal.
  */
 export function isProtectedLexicalPath(absoluteTarget: string): boolean {
-  const folded = absoluteTarget.split(/[\\/]/).map(foldPathComponent);
-  if (folded.some((segment) => PROTECTED_DIR_SEGMENTS.has(segment))) return true;
+  const folded = absoluteTarget.split(/[\\/]/).map((component) => foldPathComponent(component));
+  if (
+    folded.some(
+      (segment) =>
+        PROTECTED_DIR_SEGMENTS.has(segment) || segment.startsWith(SKILL_IMPORT_STAGE_PREFIX),
+    )
+  )
+    return true;
   if (PROTECTED_DIR_RUNS.some((run) => hasSegmentRun(folded, run))) return true;
   return PROTECTED_RC_BASENAMES.has(folded.at(-1) ?? '');
 }
@@ -966,21 +1067,35 @@ function assertNotProtectedPath(absoluteTarget: string, policy?: FsPathPolicy): 
  * The model-facing refusal of the lexical protected-path arm: ONE fixed text, naming neither the protected list nor
  * the target, so it is the same for every target state ([ADR-0117](../../../../../docs/decisions/0117-a-denied-tool-call-returns-to-the-model.md) §2).
  */
-export const PROTECTED_PATH_REFUSAL =
-  'write_file: this path is protected and cannot be written; choose a different path';
+export function protectedPathRefusal(tool: string): string {
+  return `${tool}: this path is protected and cannot be written; ask the user to make the change if it is needed`;
+}
+
+/** The refusal of `write_file`, the tool every write was named after before the others had a name of their own. */
+export const PROTECTED_PATH_REFUSAL = protectedPathRefusal('write_file');
 
 /**
  * The FIRST protected-path check of a write, made on the lexical target before any filesystem resolution: the
- * lexical arm ({@link isProtectedLexicalPath}) is a refusal the model can answer, so it is `recoverable` and returns
- * to the model with a fixed text. Everything the lexical text does not decide (a credential store, a canonical path
- * that only resolution reveals) is checked afterwards by {@link assertNotProtectedPath} and stays fatal.
+ * lexical arm ({@link isProtectedLexicalPath}) and the credential arm ({@link isSensitiveReadPath}, ADR-0174 §3.6: a model
+ * that names `.env` or `.ssh/id_rsa` is told so and goes on, as it is on the read side) are refusals the model can
+ * answer, so each is `recoverable` and returns to the model with one fixed text for both. Both are decided on the lexical
+ * views alone (no scratch-subtree `lstat`), so the outcome is a function of the path text and carries no probe oracle.
+ * Everything the text does not decide (a link into a store, a canonical path that only resolution reveals, the operator
+ * skill store) is checked afterwards by {@link assertNotProtectedPath} and {@link assertNotSensitiveReadPath} and stays fatal.
  */
-function assertLexicalPathNotProtected(lexicalTarget: string, policy?: FsPathPolicy): void {
-  // The views are the lexical ones: no scratch-subtree `lstat`, so the outcome is a function of the path text alone.
+function assertLexicalPathNotProtected(
+  lexicalTarget: string,
+  policy?: FsPathPolicy,
+  tool = 'write_file',
+): void {
   const views =
     policy === undefined ? [lexicalTarget] : fsPolicyLexicalFloorPaths(policy, lexicalTarget);
   if (views.some(isProtectedLexicalPath)) {
-    throw new FsScopeDeniedError(PROTECTED_PATH_REFUSAL, { recoverable: true });
+    throw new FsScopeDeniedError(protectedPathRefusal(tool), { recoverable: true });
+  }
+  if (policy !== undefined && fsPolicyOperatorSkillPath(policy, lexicalTarget)) return;
+  if (views.some(isSensitiveReadPath)) {
+    throw new FsScopeDeniedError(protectedPathRefusal(tool), { recoverable: true });
   }
 }
 
@@ -1060,7 +1175,7 @@ const SENSITIVE_READ_BASENAMES: ReadonlySet<string> = new Set([
 export function isSensitiveReadPath(absoluteTarget: string): boolean {
   if (isFsStagePath(absoluteTarget)) return true;
   const raw = absoluteTarget.split(/[\\/]/);
-  const folded = raw.map(foldPathComponent);
+  const folded = raw.map((component) => foldPathComponent(component));
   for (const segment of folded) {
     if (SENSITIVE_READ_DIR_SEGMENTS.has(segment)) return true;
   }
@@ -1096,6 +1211,7 @@ export function isSensitiveReadPath(absoluteTarget: string): boolean {
 /** Discovery prunes refused scratch descendants; explicit accesses still throw. Root identity is admitted separately. */
 function isSensitivePolicyReadPath(path: string, policy: FsPathPolicy | undefined): boolean {
   try {
+    if (policy !== undefined && fsPolicyOperatorSkillPath(policy, path)) return true;
     return (policy === undefined ? [path] : fsPolicyFloorPaths(policy, path)).some(
       isSensitiveReadPath,
     );
@@ -1105,8 +1221,47 @@ function isSensitivePolicyReadPath(path: string, policy: FsPathPolicy | undefine
   }
 }
 
+/** The tools whose lexical read refusal names them, spelled as their other refusals spell them. */
+type SensitiveReadTool = 'read_file' | 'list_directory' | 'discovery';
+
+/**
+ * The model-facing refusal of the lexical confidentiality arm of a read: ONE fixed sentence per tool, naming neither the
+ * confidential list nor the target, so it is the same whether or not the target exists
+ * ([ADR-0117](../../../../../docs/decisions/0117-a-denied-tool-call-returns-to-the-model.md) §2 and its 2026-12-01
+ * amendment). It also says what the model can still do: ask the person to share the content.
+ */
+export function sensitiveReadRefusal(tool: SensitiveReadTool): string {
+  return `${tool}: this path is confidential and cannot be read; ask the user to share any content you need`;
+}
+
+/**
+ * The FIRST confidentiality check of a read, made on the lexical target before any filesystem resolution: a path whose
+ * TEXT names a credential/secret store (the same predicate as {@link isSensitiveReadPath}) is a refusal the model can
+ * answer, so it is `recoverable` and returns to the model with {@link sensitiveReadRefusal}. The views are the lexical
+ * ones — no scratch-subtree `lstat` — so the outcome is a function of the path text alone and carries no probe oracle.
+ * {@link assertNotSensitiveReadPath} still runs afterwards, on the same text with the inspecting views and then on the
+ * resolved path, and stays fatal: a link into a store is revealed only by resolution, and saying so would tell the model
+ * which names are links. The operator skill store keeps its own fatal refusal, so it is left to that check.
+ */
+function assertLexicalPathNotSensitiveRead(
+  lexicalTarget: string,
+  policy: FsPathPolicy | undefined,
+  tool: SensitiveReadTool,
+): void {
+  if (policy !== undefined && fsPolicyOperatorSkillPath(policy, lexicalTarget)) return;
+  const views =
+    policy === undefined ? [lexicalTarget] : fsPolicyLexicalFloorPaths(policy, lexicalTarget);
+  if (views.some(isSensitiveReadPath)) {
+    throw new FsScopeDeniedError(sensitiveReadRefusal(tool), { recoverable: true });
+  }
+}
+
 /** Deny a read of a secret/credential store (`.ssh`/`.relavium`, a git `config`, a credential dotfile). FATAL. */
 function assertNotSensitiveReadPath(absoluteTarget: string, policy?: FsPathPolicy): void {
+  if (policy !== undefined && fsPolicyOperatorSkillPath(policy, absoluteTarget))
+    throw new FsScopeDeniedError(
+      'refusing to read the operator skill store through filesystem tools',
+    );
   if (
     (policy === undefined ? [absoluteTarget] : fsPolicyFloorPaths(policy, absoluteTarget)).some(
       isSensitiveReadPath,
@@ -1121,6 +1276,7 @@ function assertNotSensitiveReadPath(absoluteTarget: string, policy?: FsPathPolic
 interface PreparedSnapshot {
   readonly dev: bigint;
   readonly ino: bigint;
+  readonly birthtimeNs: bigint;
   readonly mode: bigint;
   readonly uid: bigint;
   readonly gid: bigint;
@@ -1131,12 +1287,13 @@ interface PreparedSnapshot {
   readonly text: string;
 }
 
-async function snapshotPrepared(
+async function openFileSnapshot(
   target: string,
   maxBytes: number,
   signal: AbortSignalLike | undefined,
   stage: FsStageInventory,
-): Promise<PreparedSnapshot | null> {
+  allowLarge: boolean,
+): Promise<{ info: BigIntStats; bytes: Buffer | undefined } | null> {
   await assertNotSymlink(target);
   const handle = await open(
     target,
@@ -1150,11 +1307,14 @@ async function snapshotPrepared(
   if (handle === undefined) return null;
   try {
     const info = await handle.stat({ bigint: true });
-    stage.assertIdentity(info);
+    await stage.assertReadIdentity(target, info);
     if (info.isDirectory()) throw new FsCapabilityError('the target is a directory');
     if (!info.isFile() || info.nlink !== 1n)
       throw new FsScopeDeniedError('refusing a non-regular or hard-linked file');
-    if (info.size > BigInt(maxBytes)) throw new ToolPreparationError('diff_limit');
+    if (info.size > BigInt(maxBytes)) {
+      if (allowLarge) return { info, bytes: undefined };
+      throw new ToolPreparationError('diff_limit');
+    }
     const bytes = Buffer.alloc(Number(info.size));
     let offset = 0;
     while (offset < bytes.length) {
@@ -1178,28 +1338,42 @@ async function snapshotPrepared(
       after.nlink !== 1n
     )
       throw new ToolPreparationError('stale_file');
-    if (bytes.includes(0)) throw new ToolPreparationError('unsupported_text');
-    let text: string;
-    try {
-      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-    } catch {
-      throw new ToolPreparationError('unsupported_text');
-    }
-    return {
-      dev: info.dev,
-      ino: info.ino,
-      mode: info.mode,
-      uid: info.uid,
-      gid: info.gid,
-      size: info.size,
-      mtimeNs: info.mtimeNs,
-      ctimeNs: info.ctimeNs,
-      digest: createHash('sha256').update(bytes).digest('hex'),
-      text,
-    };
+    return { info, bytes };
   } finally {
     await handle.close();
   }
+}
+
+async function snapshotPrepared(
+  target: string,
+  maxBytes: number,
+  signal: AbortSignalLike | undefined,
+  stage: FsStageInventory,
+): Promise<PreparedSnapshot | null> {
+  const snapshot = await openFileSnapshot(target, maxBytes, signal, stage, false);
+  if (snapshot === null) return null;
+  const { info, bytes } = snapshot;
+  if (bytes === undefined) throw new ToolPreparationError('diff_limit');
+  if (bytes.includes(0)) throw new ToolPreparationError('unsupported_text');
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new ToolPreparationError('unsupported_text');
+  }
+  return {
+    dev: info.dev,
+    ino: info.ino,
+    birthtimeNs: info.birthtimeNs,
+    mode: info.mode,
+    uid: info.uid,
+    gid: info.gid,
+    size: info.size,
+    mtimeNs: info.mtimeNs,
+    ctimeNs: info.ctimeNs,
+    digest: createHash('sha256').update(bytes).digest('hex'),
+    text,
+  };
 }
 function equalSnapshot(a: PreparedSnapshot | null, b: PreparedSnapshot | null): boolean {
   return a === null
@@ -1207,6 +1381,7 @@ function equalSnapshot(a: PreparedSnapshot | null, b: PreparedSnapshot | null): 
     : b !== null &&
         a.dev === b.dev &&
         a.ino === b.ino &&
+        a.birthtimeNs === b.birthtimeNs &&
         a.mode === b.mode &&
         a.uid === b.uid &&
         a.gid === b.gid &&
@@ -1253,25 +1428,23 @@ async function predictCreatedParent(
   return { existing, canonical: join(deepest, relative(existing, parent)) };
 }
 
-async function prepareWrite(
+async function admitWriteTarget(
   config: NodeFsCapabilityConfig,
-  capability: FsCapability,
-  maxBytes: number,
-  request: FsPrepareWriteRequest,
+  path: string,
   signal: AbortSignalLike | undefined,
   stage: FsStageInventory,
-): Promise<FsPreparedWrite> {
-  if (config.readOnly)
-    throw new ToolUnavailableError('write_file', 'fs (read-only in this session)');
+  tool = 'write_file',
+) {
   throwIfAborted(signal);
-  if (request.path.length > 4096 || Buffer.byteLength(request.path, 'utf8') > 4096)
+  if (path.includes('\0') || path.length > 4096 || Buffer.byteLength(path, 'utf8') > 4096)
     throw new FsCapabilityError('write_file: the target path is too long');
-  if (Buffer.from(request.path, 'utf8').toString('utf8') !== request.path)
+  if (Buffer.from(path, 'utf8').toString('utf8') !== path)
     throw new ToolPreparationError('unsupported_text');
+  const lexical = lexicalTarget(config, path);
+  // The first check of every write, before the native floor and any resolution: recoverable, returns to the model (ADR-0117, ADR-0174 §3.6).
+  assertLexicalPathNotProtected(lexical, config.pathPolicy, tool);
   const nativeFloor = await captureNativeRuntimeWriteFloor();
-  const lexical = lexicalTarget(config, request.path);
   nativeFloor.assertPath(lexical);
-  assertLexicalPathNotProtected(lexical, config.pathPolicy); // recoverable: returns to the model (ADR-0117 amendment)
   assertNotProtectedPath(lexical, config.pathPolicy); // a credential store (the other arm): fatal
   assertNotSensitiveReadPath(lexical, config.pathPolicy);
   const inScope = buildScopeChecker(config);
@@ -1291,10 +1464,6 @@ async function prepareWrite(
     if (errnoCode(error) === 'ENOENT') return undefined;
     throw error;
   });
-  if (parentReal === undefined && (request.kind === 'edit' || request.createDirs !== true))
-    throw new FsCapabilityError(
-      'write_file: the target directory does not exist (set createDirs to create it)',
-    );
   const target = parentReal === undefined ? undefined : join(parentReal, basename(lexical));
   // The canonical path the bytes will land at. An existing parent is already canonical; a MISSING one is predicted as
   // the deepest existing real ancestor plus the remaining lexical names, because an ancestor that is a link would
@@ -1330,6 +1499,770 @@ async function prepareWrite(
   // Same floors on the predicted canonical path as an existing parent gets: a credential store or protected location
   // that only the canonical spelling reveals is refused here, before the card exists.
   if (target === undefined) admitTarget(intendedTarget);
+  return {
+    lexical,
+    inScope,
+    parent,
+    parentReal,
+    deepest,
+    ancestor,
+    target,
+    predicted,
+    intendedTarget,
+    canonicalTarget,
+  };
+}
+
+function undoIdentity(stat: Pick<BigIntStats, 'dev' | 'ino' | 'birthtimeNs'>): UndoIdentity {
+  const { dev, ino } = normalizeNodeFsIdentity(stat);
+  if (stat.birthtimeNs <= 0n || ino === 0n) throw new ToolPreparationError('stale_file');
+  return {
+    dev: dev.toString(),
+    ino: ino.toString(),
+    birthNs: stat.birthtimeNs.toString(),
+  };
+}
+
+function observeWriteCreationMask(
+  config: NodeFsCapabilityConfig,
+  native: NativeMetadataWriteAdapter,
+  signal?: AbortSignalLike,
+): Promise<number | undefined> {
+  const required = native.requiresCreationMaskProbe();
+  if (typeof required !== 'boolean' || (required && process.platform !== 'darwin'))
+    throw new HostDeniedError('filesystem creation policy unavailable');
+  return captureRequiredCreationMask(
+    config.nativeProcesses ?? createNativeProcessController(),
+    required,
+    signal,
+  );
+}
+
+function sameUndoIdentity(left: UndoIdentity, right: UndoIdentity): boolean {
+  return left.dev === right.dev && left.ino === right.ino && left.birthNs === right.birthNs;
+}
+
+export function undoCoverageText(coverage: UndoCoverage): string {
+  if (coverage.state === 'covered') return 'covered';
+  const reason = {
+    file_over_8_mib: 'file over 8 MiB',
+    undo_off: 'undo is off',
+    store_full: 'undo store full',
+    store_unavailable: 'undo store unavailable',
+    metadata_unverified: 'security metadata cannot be verified',
+  }[coverage.reason];
+  return `not covered (${reason})`;
+}
+
+async function statIfPresent(path: string): Promise<BigIntStats | undefined> {
+  try {
+    return await lstat(path, { bigint: true });
+  } catch (error) {
+    if (errnoCode(error) === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+async function checkDirectoryRoute(config: NodeFsCapabilityConfig, path: string): Promise<void> {
+  const roots = fsPolicyScopeRoots(config.pathPolicy, config.workspaceDir, config.tier);
+  for (let current = path; ; current = dirname(current)) {
+    await assertNotSymlink(current);
+    if (roots.includes(current) || dirname(current) === current) return;
+  }
+}
+
+function assertStructuralPath(path: string): void {
+  if (process.platform !== 'win32') return;
+  const afterDrive = path.replace(/^[A-Za-z]:/u, '');
+  if (
+    afterDrive.includes(':') ||
+    afterDrive
+      .split(/[\\/]/u)
+      .some((piece) =>
+        /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.test(piece.trimEnd()),
+      )
+  )
+    throw new FsScopeDeniedError('the path names an unsupported Windows device or stream');
+}
+
+async function makeNativeDirectory(
+  config: NodeFsCapabilityConfig,
+  native: NativeMetadataWriteAdapter,
+  path: string,
+  parent: UndoIdentity,
+  signal: AbortSignalLike | undefined,
+  beforeInvoke?: () => void,
+): Promise<UndoIdentity> {
+  if (!supportsStructuralChanges(native) || native.makeCheckedDirectory === undefined)
+    throw new ToolUnavailableError('make_directory', 'checked native directory operation');
+  const mask = await observeWriteCreationMask(config, native, signal);
+  const cancellation = native.createWriteCancellation();
+  const cancel = () => native.cancelWrite(cancellation);
+  beforeInvoke?.();
+  signal?.addEventListener('abort', cancel);
+  try {
+    if (signal?.aborted === true) cancel();
+    const result = readPublishedIdentity(
+      await native.makeCheckedDirectory(
+        { path: dirname(path), ...parent },
+        basename(path),
+        mask,
+        cancellation,
+      ),
+    );
+    if (result === undefined) throw nativeWriteAttentionFailure();
+    return result;
+  } catch (error) {
+    throw nativeWriteAttentionFailure(error);
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+  }
+}
+
+function nativeProvedNoEffect(error: unknown): boolean {
+  const facts = nativeWriteFailureFacts(error);
+  return (
+    (facts?.cleanup === 'not_needed' || facts?.cleanup === 'proven') &&
+    (facts.primary === 'changed' ||
+      facts.primary === 'unsupported' ||
+      facts.primary === 'access_denied' ||
+      facts.primary === 'cancelled')
+  );
+}
+
+async function prepareStructural(
+  config: NodeFsCapabilityConfig,
+  request: FsStructuralRequest,
+  signal: AbortSignalLike | undefined,
+  stage: FsStageInventory,
+): Promise<FsPreparedStructural> {
+  const toolId =
+    request.kind === 'mkdir'
+      ? 'make_directory'
+      : request.kind === 'move'
+        ? 'move_file'
+        : 'delete_file';
+  if (config.readOnly || config.operatorHomeDir === undefined)
+    throw new ToolUnavailableError(toolId, 'fs.prepareStructural');
+  const home = config.operatorHomeDir;
+  const input = request.kind === 'move' ? request.from : request.path;
+  assertStructuralPath(input);
+  if (request.kind === 'move') assertStructuralPath(request.to);
+  const admitted = await admitWriteTarget(config, input, signal, stage, toolId);
+  const path =
+    request.kind === 'mkdir'
+      ? admitted.intendedTarget
+      : (admitted.canonicalTarget ?? admitted.intendedTarget);
+  if (request.kind !== 'mkdir') await assertNotSymlink(admitted.intendedTarget);
+  const destination =
+    request.kind === 'move'
+      ? await admitWriteTarget(config, request.to, signal, stage, toolId)
+      : undefined;
+  const to = destination?.target;
+  const native = await loadNativeMetadataWriteAdapter();
+  const undo = config.undo;
+  let coverage: UndoCoverage = { state: 'uncovered', reason: 'undo_off' };
+  let mutated = false;
+  let notifyMutation: (() => void) | undefined;
+  const markMutation = () => {
+    if (mutated) return;
+    mutated = true;
+    notifyMutation?.();
+  };
+  const fields: { name: string; value: string }[] = [];
+  let removedText: string | undefined;
+  let execute: (current?: AbortSignalLike) => Promise<FsStructuralResult>;
+
+  async function recheck(executeSignal: AbortSignalLike | undefined): Promise<FsStageInventory> {
+    throwIfAborted(executeSignal);
+    const currentStage = await captureFsStageInventory(home, executeSignal);
+    const current = await admitWriteTarget(config, input, executeSignal, currentStage, toolId);
+    if (
+      current.intendedTarget !== admitted.intendedTarget ||
+      (request.kind !== 'mkdir' && current.canonicalTarget !== path) ||
+      current.deepest !== admitted.deepest ||
+      !sameUndoIdentity(undoIdentity(current.ancestor), undoIdentity(admitted.ancestor))
+    )
+      throw new ToolPreparationError('stale_file');
+    if (request.kind !== 'mkdir') await assertNotSymlink(current.intendedTarget);
+    else await checkDirectoryRoute(config, current.lexical);
+    if (request.kind === 'move' && destination !== undefined) {
+      const currentTo = await admitWriteTarget(
+        config,
+        request.to,
+        executeSignal,
+        currentStage,
+        toolId,
+      );
+      if (
+        currentTo.target !== to ||
+        !sameUndoIdentity(undoIdentity(currentTo.ancestor), undoIdentity(destination.ancestor))
+      )
+        throw new ToolPreparationError('stale_file');
+    }
+    return currentStage;
+  }
+
+  const report = async (outcome: UndoCoverage) => {
+    try {
+      await config.onUndoCapture?.(outcome);
+    } catch {
+      // No output failure changes the checked filesystem outcome.
+    }
+  };
+
+  async function captureEntry(
+    entry: Parameters<UndoJournal['begin']>[0],
+    before?: Buffer,
+  ): Promise<UndoCapture | undefined> {
+    if (undo === undefined || coverage.state !== 'covered') return undefined;
+    const capture = await undo.begin(entry, before);
+    if ('state' in capture) {
+      throw new ToolPreparationError('undo_capture_failed');
+    }
+    return capture;
+  }
+
+  if (request.kind === 'mkdir') {
+    await checkDirectoryRoute(config, admitted.lexical);
+    const previously = await statIfPresent(path);
+    if (previously !== undefined && (!previously.isDirectory() || previously.isSymbolicLink()))
+      throw new FsScopeDeniedError('refusing a symlink or unsafe target');
+    const chain = await missingParentChain(path);
+    const planned = chain.missing.reverse();
+    if (planned.length > 0 && planned.at(-1) !== path) throw new ToolPreparationError('stale_file');
+    const folders = planned.length === 0 ? 1 : planned.length;
+    fields.push({
+      name: 'Folders',
+      value: previously === undefined ? String(folders) : 'Already exists',
+    });
+    const entry = { op: 'mkdir', path, plannedDirs: planned } as const;
+    coverage = (await undo?.coverageForEntry(entry)) ?? coverage;
+    if (!supportsStructuralChanges(native) || native.makeCheckedDirectory === undefined)
+      coverage = { state: 'uncovered', reason: 'metadata_unverified' };
+    else if (planned.length > UNDO_DIRECTORY_LIMIT)
+      coverage = { state: 'uncovered', reason: 'store_full' };
+    execute = async (current) => {
+      await recheck(current);
+      const observed = await statIfPresent(path);
+      if (previously !== undefined) {
+        if (
+          observed === undefined ||
+          !observed.isDirectory() ||
+          !sameUndoIdentity(undoIdentity(observed), undoIdentity(previously))
+        )
+          throw new ToolPreparationError('stale_file');
+        return { path: relWorkspace(config, path), created: false };
+      }
+      const fresh = await missingParentChain(path);
+      const now = fresh.missing.reverse();
+      if (now.length !== planned.length || now.some((directory, i) => directory !== planned[i]))
+        throw new ToolPreparationError('stale_file');
+      const held = await captureEntry(entry);
+      const created: UndoDirectory[] = [];
+      let parentIdentity = undoIdentity(admitted.ancestor);
+      let nativeInvoked = false;
+      try {
+        for (const directory of planned) {
+          nativeInvoked = false;
+          throwIfAborted(current);
+          const parent = dirname(directory);
+          if ((await realpath(parent)) !== parent) throw new ToolPreparationError('stale_file');
+          const floor = await captureNativeRuntimeWriteFloor();
+          floor.assertPath(directory);
+          assertInScope(admitted.inScope, directory);
+          assertNotProtectedPath(directory, config.pathPolicy);
+          assertNotSensitiveReadPath(directory, config.pathPolicy);
+          assertFsPolicyPath(config.pathPolicy, admitted.lexical, directory);
+          parentIdentity = await makeNativeDirectory(
+            config,
+            native,
+            directory,
+            parentIdentity,
+            current,
+            () => {
+              nativeInvoked = true;
+            },
+          );
+          markMutation();
+          if (held !== undefined) {
+            const proof = { path: directory, identity: parentIdentity };
+            created.push(proof);
+            await held.createdDirectory(proof);
+          }
+        }
+      } catch (error) {
+        const uncertain = nativeInvoked && !nativeProvedNoEffect(error);
+        if (uncertain) markMutation();
+        if (mutated) {
+          if (uncertain || created.length === 0) held?.leaveUnsettled();
+          else if (held !== undefined) await held.settle({ dirs: created }).catch(() => undefined);
+          throw nativeWriteAttentionFailure(error);
+        }
+        await held?.voidBeforeEffect();
+        if (nativeInvoked && nativeProvedNoEffect(error)) {
+          throwIfAborted(current);
+          const facts = nativeWriteFailureFacts(error);
+          if (facts?.primary === 'unsupported')
+            throw new ToolPreparationError('structural_unavailable');
+          if (facts?.primary === 'access_denied')
+            throw new ToolPreparationError('structural_in_use');
+          throw new ToolPreparationError('stale_file');
+        }
+        throw error;
+      }
+      await held?.settle({ dirs: created });
+      if (mutated) await report(coverage);
+      const result = { path: relWorkspace(config, path), created: mutated };
+      if (mutated) recordUndoOutcome(result, coverage);
+      return result;
+    };
+  } else {
+    if (!supportsStructuralChanges(native))
+      throw new ToolUnavailableError(toolId, 'checked native file operation');
+    if (admitted.target === undefined)
+      throw new FsCapabilityError('the source file does not exist');
+    const before = await openFileSnapshot(path, UNDO_FILE_LIMIT, signal, stage, true);
+    if (before === null) throw new FsCapabilityError('the source file does not exist');
+    const identity = undoIdentity(before.info);
+    const expected = {
+      ...identity,
+      size: before.info.size.toString(),
+      mtimeNs: before.info.mtimeNs.toString(),
+      ctimeNs: before.info.ctimeNs.toString(),
+    };
+    const bytes = Number(before.info.size);
+    if (!Number.isSafeInteger(bytes)) throw new FsCapabilityError('the source file is too large');
+    const sha256 = before.bytes === undefined ? undefined : undoDigest(before.bytes);
+    const fromParent = { path: dirname(path), ...undoIdentity(admitted.ancestor) };
+    let target: NativeStructuralTarget | undefined;
+    if (request.kind === 'move') {
+      if (to === undefined || destination === undefined)
+        throw new FsCapabilityError('the destination directory does not exist');
+      if (to === path) throw new FsCapabilityError('the source and destination are the same path');
+      if (destination.ancestor.dev !== admitted.ancestor.dev)
+        throw new FsCapabilityError('the destination is on another filesystem');
+      const existing = await statIfPresent(to);
+      const caseOnly =
+        existing !== undefined &&
+        destination.canonicalTarget === admitted.canonicalTarget &&
+        dirname(to) === dirname(path) &&
+        /^[\x20-\x7e]+$/u.test(basename(path)) &&
+        /^[\x20-\x7e]+$/u.test(basename(to)) &&
+        basename(path).toLowerCase() === basename(to).toLowerCase() &&
+        (process.platform === 'darwin' || process.platform === 'win32');
+      if (existing !== undefined && !caseOnly)
+        throw new FsCapabilityError('the destination already exists');
+      target = {
+        parent: { path: dirname(to), ...undoIdentity(destination.ancestor) },
+        name: basename(to),
+        caseOnly,
+      };
+      fields.push({ name: 'From', value: relWorkspace(config, path) });
+      fields.push({ name: 'To', value: relWorkspace(config, to) });
+    }
+    fields.push({ name: 'Bytes', value: String(bytes) });
+    if (request.kind === 'delete') {
+      if (before.bytes !== undefined && !before.bytes.includes(0)) {
+        try {
+          removedText = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+            before.bytes,
+          );
+        } catch {
+          fields.push({ name: 'Preview', value: 'Binary file; byte count only.' });
+        }
+      } else {
+        fields.push({
+          name: 'Preview',
+          value:
+            before.bytes === undefined
+              ? 'File exceeds the preview limit.'
+              : 'Binary file; byte count only.',
+        });
+      }
+    }
+    coverage = undo?.coverageFor(bytes) ?? coverage;
+    let deletionProfile: NativeUndoMetadataProfile | undefined;
+    if (request.kind === 'delete' && coverage.state === 'covered') {
+      if (
+        native.undoDeleteProfile !== undefined &&
+        native.verifyUndoRestoreProfile !== undefined &&
+        before.bytes !== undefined
+      ) {
+        try {
+          const mask = await observeWriteCreationMask(config, native, signal);
+          deletionProfile = readNativeUndoMetadataProfile(
+            await native.undoDeleteProfile(fromParent, basename(path), expected, mask),
+          );
+        } catch {
+          throwIfAborted(signal);
+        }
+      }
+      if (deletionProfile === undefined)
+        coverage = { state: 'uncovered', reason: 'metadata_unverified' };
+    }
+    const entry: Parameters<UndoJournal['begin']>[0] | undefined =
+      sha256 === undefined
+        ? undefined
+        : to !== undefined
+          ? { op: 'move', path: to, from: path, sourceIdentity: identity, post: { bytes, sha256 } }
+          : deletionProfile === undefined
+            ? undefined
+            : {
+                op: 'delete',
+                path,
+                pre: { bytes, sha256, identity },
+                creationProfile: deletionProfile,
+              };
+    if (entry !== undefined && coverage.state === 'covered')
+      coverage = (await undo?.coverageForEntry(entry, bytes)) ?? coverage;
+    execute = async (current) => {
+      await recheck(current);
+      const cancellation = native.createWriteCancellation();
+      const cancel = () => native.cancelWrite(cancellation);
+      const mask =
+        deletionProfile === undefined
+          ? undefined
+          : await observeWriteCreationMask(config, native, current);
+      const held =
+        entry === undefined || coverage.state !== 'covered'
+          ? undefined
+          : await captureEntry(entry, entry.op === 'delete' ? before.bytes : undefined);
+      try {
+        throwIfAborted(current);
+      } catch (error) {
+        await held?.voidBeforeEffect();
+        throw error;
+      }
+      current?.addEventListener('abort', cancel);
+      try {
+        if (current?.aborted === true) cancel();
+        await native.applyStructuralChange(
+          fromParent,
+          basename(path),
+          expected,
+          before.bytes,
+          target,
+          false,
+          cancellation,
+          deletionProfile,
+          mask,
+        );
+        markMutation();
+      } catch (error) {
+        const failure = nativeWriteAttentionFailure(error);
+        const facts = nativeWriteFailureFacts(failure);
+        if (facts !== undefined && nativeProvedNoEffect(failure)) {
+          await held?.voidBeforeEffect();
+          throwIfAborted(current);
+          if (facts.primary === 'unsupported')
+            throw new ToolPreparationError('structural_unavailable');
+          if (facts.primary === 'access_denied')
+            throw new ToolPreparationError('structural_in_use');
+          throw new ToolPreparationError('stale_file');
+        }
+        markMutation();
+        held?.leaveUnsettled();
+        throw failure;
+      } finally {
+        current?.removeEventListener('abort', cancel);
+      }
+      await held?.settle({ ...(to === undefined ? {} : { identity }), dirs: [] });
+      await report(coverage);
+      if (to === undefined) {
+        const result = { path: relWorkspace(config, path), bytes };
+        recordUndoOutcome(result, coverage);
+        return result;
+      }
+      const result = { from: relWorkspace(config, path), to: relWorkspace(config, to), bytes };
+      recordNativeFileTouch(result, to);
+      recordUndoOutcome(result, coverage);
+      return result;
+    };
+  }
+  fields.push({ name: 'Undo', value: undoCoverageText(coverage) });
+  let started = false;
+  let released = false;
+  let pending: Promise<FsStructuralResult> | undefined;
+  return {
+    coverage,
+    didMutate: () => mutated,
+    preview: { kind: 'operation', target: relWorkspace(config, path), fields },
+    ...(removedText === undefined ? {} : { removedText }),
+    targets: destination === undefined ? [path] : [path, destination.intendedTarget],
+    execute(current, options) {
+      if (started || released)
+        return Promise.reject(new ToolUnavailableError(toolId, 'prepared operation'));
+      started = true;
+      notifyMutation = options?.onCheckedMutation;
+      const run = () => {
+        const work = guarded(() => execute(current));
+        pending = work;
+        return work;
+      };
+      return options?.retainWork === undefined ? run() : options.retainWork(run);
+    },
+    async release() {
+      released = true;
+      await pending?.catch(() => undefined);
+    },
+  };
+}
+
+function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspace {
+  async function admitted(path: string, signal?: AbortSignalLike) {
+    const config = configuration();
+    const home = config.operatorHomeDir;
+    if (home === undefined) throw new UndoApplyRefusal('outside scope now');
+    const stage = await captureFsStageInventory(home, signal);
+    const target = await admitWriteTarget(config, path, signal, stage);
+    if (target.intendedTarget !== path) throw new UndoApplyRefusal('outside scope now');
+    return { config, home, stage, target };
+  }
+
+  async function observe(path: string, signal?: AbortSignalLike): Promise<UndoObservation> {
+    try {
+      const { stage, target } = await admitted(path, signal);
+      const stat = await statIfPresent(path);
+      if (stat === undefined) return { kind: 'absent' };
+      if (stat.isDirectory() && !stat.isSymbolicLink()) {
+        stage.assertIdentity(stat);
+        const folder = await opendir(path);
+        try {
+          const children: string[] = [];
+          while (children.length <= UNDO_DIRECTORY_LIMIT) {
+            throwIfAborted(signal);
+            const child = await folder.read();
+            if (child === null)
+              return { kind: 'directory', identity: undoIdentity(stat), children };
+            children.push(child.name);
+          }
+          return { kind: 'directory', identity: undoIdentity(stat), children: undefined };
+        } finally {
+          await folder.close();
+        }
+      }
+      const snapshot = await openFileSnapshot(path, UNDO_FILE_LIMIT, signal, stage, false);
+      if (snapshot?.bytes === undefined) return { kind: 'blocked', why: 'unreadable now' };
+      return {
+        kind: 'file',
+        identity: undoIdentity(snapshot.info),
+        canonical: target.canonicalTarget ?? path,
+        bytes: snapshot.bytes.length,
+        sha256: undoDigest(snapshot.bytes),
+      };
+    } catch (error) {
+      throwIfAborted(signal);
+      return {
+        kind: 'blocked',
+        why:
+          error instanceof FsPolicyError || error instanceof HostDeniedError
+            ? 'outside scope now'
+            : error instanceof UndoApplyRefusal
+              ? error.reason
+              : 'unreadable now',
+      };
+    }
+  }
+
+  async function apply(
+    effect: UndoEffect,
+    image: Buffer | undefined,
+    beforePublish: () => Promise<void>,
+  ): Promise<UndoIdentity | undefined> {
+    const { config, home, stage, target } = await admitted(effect.path).catch(() => {
+      throw new UndoApplyRefusal('outside scope now');
+    });
+    const native = await loadNativeMetadataWriteAdapter().catch(() => {
+      throw new UndoApplyRefusal('unreadable now');
+    });
+    const current =
+      effect.kind === 'recreate' || effect.kind === 'remove_dir'
+        ? undefined
+        : await openFileSnapshot(effect.path, UNDO_FILE_LIMIT, undefined, stage, false).catch(
+            () => {
+              throw new UndoApplyRefusal('unreadable now');
+            },
+          );
+    if (
+      'expected' in effect &&
+      (current?.bytes === undefined ||
+        !sameUndoIdentity(undoIdentity(current.info), effect.expected.identity) ||
+        current.bytes.length !== effect.expected.bytes ||
+        undoDigest(current.bytes) !== effect.expected.sha256)
+    )
+      throw new UndoApplyRefusal('changed since');
+
+    if (effect.kind === 'restore' || effect.kind === 'recreate') {
+      if (image === undefined || effect.entry.pre?.sha256 !== undoDigest(image))
+        throw new UndoApplyRefusal('copy damaged');
+      const restore = effect.kind === 'restore';
+      if (!restore && (await observeUndoStat(effect.path)) !== undefined)
+        throw new UndoApplyRefusal('exists now');
+      const profile = effect.entry.creationProfile;
+      if (!restore && (profile === undefined || native.verifyUndoRestoreProfile === undefined))
+        throw new UndoApplyRefusal('unreadable now');
+      const mask = await observeWriteCreationMask(config, native).catch(() => {
+        throw new UndoApplyRefusal('unreadable now');
+      });
+      const prepared = await (
+        restore
+          ? native.prepareExistingMetadata(effect.path, false, mask)
+          : native.prepareNewMetadata(effect.path, mask)
+      ).catch(() => {
+        throw new UndoApplyRefusal('unreadable now');
+      });
+      try {
+        if (restore) {
+          const identity: unknown = await native.existingMetadataIdentity(prepared).catch(() => {
+            throw new UndoApplyRefusal('unreadable now');
+          });
+          const afterPrepare = await observeUndoStat(effect.path);
+          if (
+            typeof identity !== 'object' ||
+            identity === null ||
+            !('dev' in identity) ||
+            identity.dev !== effect.expected.identity.dev ||
+            !('ino' in identity) ||
+            identity.ino !== effect.expected.identity.ino ||
+            afterPrepare === undefined ||
+            !sameUndoIdentity(undoIdentity(afterPrepare), effect.expected.identity)
+          )
+            throw new UndoApplyRefusal('changed since');
+        }
+        const result = await runNativeStage({
+          adapter: native,
+          prepared,
+          before: current?.bytes ?? null,
+          after: image,
+          home,
+          nonce: randomUUID().replaceAll('-', ''),
+          stageMask: mask,
+          creationMask: () => observeWriteCreationMask(config, native),
+          beforePublish,
+          ...(profile === undefined ? {} : { undoProfile: profile }),
+        });
+        if (result === undefined) throw new UndoApplyRefusal('needs inspection');
+        return result;
+      } catch (error) {
+        const facts = nativeWriteFailureFacts(error);
+        if (nativeProvedNoEffect(error))
+          throw new UndoApplyRefusal(
+            facts?.primary === 'changed' ? 'changed since' : 'unreadable now',
+          );
+        throw error;
+      } finally {
+        if (restore) await native.releaseExistingMetadata(prepared);
+        else await native.releaseNewMetadata(prepared);
+      }
+    }
+
+    if (!supportsStructuralChanges(native)) throw new UndoApplyRefusal('unreadable now');
+    const file = effect.kind === 'remove_dir' ? await observeUndoStat(effect.path) : current?.info;
+    if (file === undefined) throw new UndoApplyRefusal('gone now');
+    const identity = undoIdentity(file);
+    if (
+      effect.kind === 'remove_dir' &&
+      (!file.isDirectory() || file.isSymbolicLink() || !sameUndoIdentity(identity, effect.identity))
+    )
+      throw new UndoApplyRefusal('changed since');
+    let destination: NativeStructuralTarget | undefined;
+    if (effect.kind === 'move_back') {
+      const allowed = await admitted(effect.to).catch(() => {
+        throw new UndoApplyRefusal('outside scope now');
+      });
+      const alias =
+        allowed.target.canonicalTarget === effect.path &&
+        (process.platform === 'darwin' || process.platform === 'win32');
+      if (!alias && (await observeUndoStat(effect.to)) !== undefined)
+        throw new UndoApplyRefusal('exists now');
+      if (allowed.target.parentReal === undefined) throw new UndoApplyRefusal('gone now');
+      destination = {
+        parent: { path: dirname(effect.to), ...undoIdentity(allowed.target.ancestor) },
+        name: basename(effect.to),
+        caseOnly: alias,
+      };
+    }
+    const cancellation = native.createWriteCancellation();
+    await beforePublish();
+    try {
+      await native.applyStructuralChange(
+        { path: dirname(effect.path), ...undoIdentity(target.ancestor) },
+        basename(effect.path),
+        {
+          ...identity,
+          size: file.size.toString(),
+          mtimeNs: file.mtimeNs.toString(),
+          ctimeNs: file.ctimeNs.toString(),
+        },
+        current?.bytes,
+        destination,
+        effect.kind === 'remove_dir',
+        cancellation,
+      );
+    } catch (error) {
+      const failure = nativeWriteAttentionFailure(error);
+      const facts = nativeWriteFailureFacts(failure);
+      if (facts?.primary === 'changed' && facts.cleanup === 'not_needed')
+        throw new UndoApplyRefusal(effect.kind === 'remove_dir' ? 'not empty' : 'changed since');
+      if (
+        process.platform === 'win32' &&
+        facts?.primary === 'access_denied' &&
+        facts.cleanup === 'not_needed'
+      )
+        throw new UndoApplyRefusal('in use');
+      if (
+        facts?.cleanup === 'not_needed' &&
+        (facts.primary === 'access_denied' || facts.primary === 'unsupported')
+      )
+        throw new UndoApplyRefusal('unreadable now');
+      throw failure;
+    }
+    return effect.kind === 'move_back' ? identity : undefined;
+  }
+
+  return { observe, apply };
+}
+
+async function observeUndoStat(path: string): Promise<BigIntStats | undefined> {
+  return statIfPresent(path).catch(() => {
+    throw new UndoApplyRefusal('unreadable now');
+  });
+}
+
+async function prepareWrite(
+  config: NodeFsCapabilityConfig,
+  capability: FsCapability,
+  maxBytes: number,
+  request: FsPrepareWriteRequest,
+  signal: AbortSignalLike | undefined,
+  stage: FsStageInventory,
+  managed?: MacosManagedOutput,
+): Promise<FsPreparedWrite> {
+  if (config.readOnly)
+    throw new ToolUnavailableError('write_file', 'fs (read-only in this session)');
+  const {
+    lexical,
+    inScope,
+    parent,
+    parentReal,
+    deepest,
+    ancestor,
+    target,
+    predicted,
+    intendedTarget,
+    canonicalTarget,
+  } = await admitWriteTarget(
+    config,
+    request.path,
+    signal,
+    stage,
+    request.kind === 'edit' ? 'edit_file' : 'write_file',
+  );
+  if (parentReal === undefined && (request.kind === 'edit' || request.createDirs !== true))
+    throw new FsCapabilityError(
+      'write_file: the target directory does not exist (set createDirs to create it)',
+    );
   const proposedText = request.kind === 'write' ? request.content : request.newString;
   if (Buffer.byteLength(proposedText, 'utf8') > maxBytes)
     throw new ToolPreparationError('diff_limit');
@@ -1340,6 +2273,13 @@ async function prepareWrite(
   const native = await loadNativeMetadataWriteAdapter();
   const before =
     target === undefined ? null : await snapshotPrepared(target, maxBytes, signal, stage);
+  if (
+    managed !== undefined &&
+    (process.platform !== 'darwin' ||
+      parentReal === undefined ||
+      (before === null) !== (managed.target === undefined))
+  )
+    throw new ToolPreparationError('stale_file');
   async function prepareAfter(): Promise<string> {
     let after: string;
     if (request.kind === 'edit') {
@@ -1420,13 +2360,8 @@ async function prepareWrite(
     return after;
   }
   const after = await prepareAfter();
-  const processes = config.nativeProcesses ?? createNativeProcessController();
-  const creationMask = async (maskSignal?: AbortSignalLike): Promise<number | undefined> => {
-    const required = native.requiresCreationMaskProbe();
-    if (typeof required !== 'boolean' || (required && process.platform !== 'darwin'))
-      throw new HostDeniedError('filesystem creation policy unavailable');
-    return captureRequiredCreationMask(processes, required, maskSignal);
-  };
+  const creationMask = (maskSignal?: AbortSignalLike) =>
+    observeWriteCreationMask(config, native, maskSignal);
   const initialMask = await creationMask(signal);
   async function assertPreparedSnapshot(path: string): Promise<void> {
     if (!equalSnapshot(before, await snapshotPrepared(path, maxBytes, signal, stage)))
@@ -1445,7 +2380,11 @@ async function prepareWrite(
     let nativePrepared: unknown;
     let preparationOwned = false;
     try {
-      const nativeTarget = target ?? join(deepest, `.relavium-fs-stage-v1.prepare.${randomUUID()}`);
+      const nativeTarget =
+        (before === null ? target : (canonicalTarget ?? target)) ??
+        (parentReal === undefined
+          ? join(deepest, `.relavium-fs-stage-v1.prepare.${randomUUID()}`)
+          : intendedTarget);
       nativePrepared =
         before === null
           ? await native.prepareNewMetadata(nativeTarget, initialMask)
@@ -1455,6 +2394,22 @@ async function prepareWrite(
               initialMask,
             );
       preparationOwned = true;
+      if (managed !== undefined) {
+        const verified =
+          managed.target === undefined
+            ? await native.checkMacosManagedNewWrite?.(
+                nativePrepared,
+                managed.parent,
+                managed.mode,
+                initialMask,
+              )
+            : await native.checkMacosManagedExistingWrite?.(
+                nativePrepared,
+                managed.parent,
+                managed.target,
+              );
+        if (verified !== true) throw new ToolPreparationError('stale_file');
+      }
       async function verifyPreparedIdentity(): Promise<void> {
         if (before !== null) {
           const identity = await native.existingMetadataIdentity(nativePrepared);
@@ -1530,8 +2485,74 @@ async function prepareWrite(
       )
     )
       throw new ToolPreparationError('stale_file');
+    const undo = config.undo;
+    const image = before === null ? undefined : Buffer.from(before.text, 'utf8');
+    const output = Buffer.from(after, 'utf8');
+    if (before !== null && target !== undefined && image?.equals(output) === true) {
+      // Recheck the normal native policy without replacing the same file's identity.
+      await executionCreationMask();
+      await assertPreparedSnapshot(target);
+      throwIfAborted(executeSignal);
+      const written = { path: relWorkspace(config, intendedTarget), bytesWritten: output.length };
+      recordNativeFileTouch(written, intendedTarget);
+      return written;
+    }
+    let capture: UndoCapture | undefined;
+    let createdParent = false;
+    let publicationStarted = false;
+    const createdDirs: UndoDirectory[] = [];
+    const plannedDirs =
+      undo === undefined || target !== undefined
+        ? []
+        : (await missingParentChain(parent)).missing
+            .reverse()
+            .map((directory) => join(deepest, relative(predicted.existing, directory)));
+    const afterDigest = undo === undefined ? undefined : undoDigest(output);
+    let undoOutcome: UndoCoverage | undefined;
+    const report = async (coverage: UndoCoverage) => {
+      undoOutcome = coverage;
+      try {
+        await config.onUndoCapture?.(coverage);
+      } catch {
+        // Presentation has no authority over a native file effect.
+      }
+    };
+    if (undo !== undefined && afterDigest !== undefined) {
+      if (before !== null && (before.ino === 0n || before.birthtimeNs <= 0n)) {
+        await report({ state: 'uncovered', reason: 'metadata_unverified' });
+      } else if (plannedDirs.length > 32) {
+        await report({ state: 'uncovered', reason: 'store_full' });
+      } else if (
+        plannedDirs.length > 0 &&
+        (!supportsStructuralChanges(native) || native.makeCheckedDirectory === undefined)
+      ) {
+        await report({ state: 'uncovered', reason: 'metadata_unverified' });
+      } else {
+        const captured = await undo.begin(
+          {
+            op: before === null ? 'create' : 'write',
+            path: canonicalTarget ?? intendedTarget,
+            ...(before === null
+              ? {}
+              : {
+                  pre: {
+                    bytes: Number(before.size),
+                    sha256: before.digest,
+                    identity: undoIdentity(before),
+                  },
+                }),
+            post: { bytes: output.length, sha256: afterDigest },
+            ...(plannedDirs.length > 0 ? { plannedDirs } : {}),
+          },
+          image,
+        );
+        if ('state' in captured) await report(captured);
+        else capture = captured;
+      }
+    }
     async function createParents(): Promise<void> {
       const { missing } = await missingParentChain(parent);
+      let parentIdentity = capture === undefined ? undefined : undoIdentity(freshAncestor);
       for (const directory of missing.reverse()) {
         throwIfAborted(executeSignal);
         const mask = await executionCreationMask();
@@ -1548,19 +2569,47 @@ async function prepareWrite(
         const expectedParent = dirname(join(deepest, relative(predicted.existing, directory)));
         if ((await realpath(dirname(directory)).catch(() => undefined)) !== expectedParent)
           throw new ToolPreparationError('stale_file');
+        let created = false;
+        let witnessed: UndoIdentity | undefined;
         try {
-          await mkdir(directory, { mode: 0o700 });
+          if (parentIdentity === undefined) await mkdir(directory, { mode: 0o700 });
+          else
+            witnessed = await makeNativeDirectory(
+              config,
+              native,
+              join(expectedParent, basename(directory)),
+              parentIdentity,
+              executeSignal,
+            );
+          created = true;
+          createdParent = true;
         } catch (error) {
-          if (errnoCode(error) !== 'EEXIST') throw error;
+          const nativeFailure = nativeWriteFailureFacts(error);
+          if (nativeFailure?.primary === 'possibly_published') createdParent = true;
+          if (errnoCode(error) !== 'EEXIST' && nativeFailure?.primary !== 'changed') throw error;
+          if ((await statIfPresent(directory))?.isDirectory() !== true) throw error;
         }
         const actual = await realpath(directory);
         executionNativeFloor.assertPath(actual);
         assertInScope(inScope, actual);
         assertNotProtectedPath(actual, config.pathPolicy);
         assertFsPolicyPath(config.pathPolicy, lexical, actual);
-        const info = await lstat(directory);
+        const info = await lstat(directory, { bigint: true });
         if (!info.isDirectory() || info.isSymbolicLink())
           throw new ToolPreparationError('stale_file');
+        if (capture !== undefined) {
+          parentIdentity = undoIdentity(info);
+          if (created) {
+            if (
+              witnessed === undefined ||
+              !plannedDirs.includes(actual) ||
+              !sameUndoIdentity(witnessed, parentIdentity)
+            )
+              throw nativeWriteAttentionFailure();
+            createdDirs.push({ path: actual, identity: witnessed });
+            await capture.createdDirectory({ path: actual, identity: witnessed });
+          }
+        }
         try {
           await native.recheckNewMetadata(nativePrepared, mask);
         } catch (error) {
@@ -1568,52 +2617,92 @@ async function prepareWrite(
         }
       }
     }
-    if (target === undefined) await createParents();
-    const jailed = await jailWriteTarget(config, inScope, request.path, false);
-    const finalTarget = jailed.finalTarget;
-    executionNativeFloor.assertPath(finalTarget);
-    assertNotProtectedPath(finalTarget, config.pathPolicy);
-    assertNotSensitiveReadPath(finalTarget, config.pathPolicy);
-    await assertNotSymlink(finalTarget);
-    // What is about to be written must be what the card named: the existing target, or the predicted canonical one
-    // when the parents were created just now.
-    if (finalTarget !== intendedTarget) throw new ToolPreparationError('stale_file');
-    const stageMask = await executionCreationMask();
-    if (target === undefined) {
-      try {
-        await native.recheckNewMetadata(nativePrepared, stageMask);
-        await native.releaseNewMetadata(nativePrepared);
-        nativePrepared = await native.prepareNewMetadata(finalTarget, stageMask);
-      } catch (error) {
-        throw nativeWriteAttentionFailure(error);
+    try {
+      if (target === undefined) await createParents();
+      const jailed = await jailWriteTarget(config, inScope, request.path, false);
+      const finalTarget = jailed.finalTarget;
+      executionNativeFloor.assertPath(finalTarget);
+      assertNotProtectedPath(finalTarget, config.pathPolicy);
+      assertNotSensitiveReadPath(finalTarget, config.pathPolicy);
+      await assertNotSymlink(finalTarget);
+      // What is about to be written must be what the card named: the existing target, or the predicted canonical one
+      // when the parents were created just now.
+      if (finalTarget !== intendedTarget) throw new ToolPreparationError('stale_file');
+      const stageMask = await executionCreationMask();
+      if (target === undefined) {
+        try {
+          await native.recheckNewMetadata(nativePrepared, stageMask);
+          // A new parent can only be pinned after it has been created. Retain the original
+          // native handle when the destination already had a parent at preparation.
+          if (parentReal === undefined) {
+            await native.releaseNewMetadata(nativePrepared);
+            nativePrepared = await native.prepareNewMetadata(finalTarget, stageMask);
+          }
+        } catch (error) {
+          throw nativeWriteAttentionFailure(error);
+        }
       }
-    }
-    if (
-      !equalSnapshot(
-        before,
-        await snapshotPrepared(finalTarget, maxBytes, executeSignal, executionStage),
+      if (
+        !equalSnapshot(
+          before,
+          await snapshotPrepared(finalTarget, maxBytes, executeSignal, executionStage),
+        )
       )
-    )
-      throw new ToolPreparationError('stale_file');
-    throwIfAborted(executeSignal);
-    await runNativeStage({
-      stageMask,
-      adapter: native,
-      prepared: nativePrepared,
-      before: before === null ? null : Buffer.from(before.text, 'utf8'),
-      after: Buffer.from(after, 'utf8'),
-      home: config.operatorHomeDir,
-      nonce: randomUUID().replaceAll('-', ''),
-      creationMask: executionCreationMask,
-      ...(executeSignal === undefined ? {} : { signal: executeSignal }),
-    });
-    return {
-      path: relWorkspace(config, finalTarget),
-      bytesWritten:
-        request.kind === 'write'
-          ? Buffer.byteLength(request.content, 'utf8')
-          : Buffer.byteLength(after, 'utf8'),
-    };
+        throw new ToolPreparationError('stale_file');
+      throwIfAborted(executeSignal);
+      publicationStarted = true;
+      const identity = await runNativeStage({
+        stageMask,
+        adapter: native,
+        prepared: nativePrepared,
+        before: image ?? null,
+        after: output,
+        home: config.operatorHomeDir,
+        nonce: randomUUID().replaceAll('-', ''),
+        creationMask: executionCreationMask,
+        ...(executeSignal === undefined ? {} : { signal: executeSignal }),
+      });
+      const captured = capture;
+      capture = undefined;
+      if (captured !== undefined) {
+        if (identity === undefined) {
+          captured.leaveUnsettled();
+          await report({ state: 'uncovered', reason: 'metadata_unverified' });
+        } else {
+          try {
+            await captured.settle({ identity, dirs: createdDirs });
+            await report({ state: 'covered' });
+          } catch {
+            await report({ state: 'uncovered', reason: 'store_unavailable' });
+          }
+        }
+      }
+      const written = {
+        path: relWorkspace(config, finalTarget),
+        bytesWritten:
+          request.kind === 'write'
+            ? Buffer.byteLength(request.content, 'utf8')
+            : Buffer.byteLength(after, 'utf8'),
+      };
+      recordNativeFileTouch(written, finalTarget);
+      if (undoOutcome !== undefined) recordUndoOutcome(written, undoOutcome);
+      return written;
+    } catch (error) {
+      if (capture !== undefined) {
+        const facts = nativeWriteFailureFacts(error);
+        const provenBeforePublication =
+          facts !== undefined &&
+          facts.cleanup !== 'uncertain' &&
+          (facts.primary === 'changed' ||
+            facts.primary === 'unsupported' ||
+            facts.primary === 'access_denied' ||
+            facts.primary === 'cancelled');
+        if (createdParent || (publicationStarted && !provenBeforePublication))
+          capture.leaveUnsettled();
+        else await capture.voidBeforeEffect().catch(() => undefined);
+      }
+      throw error;
+    }
   };
   return Object.freeze({
     path: relWorkspace(config, intendedTarget),
@@ -1665,6 +2754,11 @@ async function listOne(
   stage: FsStageInventory,
 ): Promise<DirListing> {
   throwIfAborted(signal);
+  assertLexicalPathNotSensitiveRead(
+    resolve(config.workspaceDir, path),
+    config.pathPolicy,
+    'list_directory',
+  );
   assertNotSensitiveReadPath(resolve(config.workspaceDir, path), config.pathPolicy);
   const inScope = buildScopeChecker(config);
   const realRoot = await jailExisting(config, inScope, path);
@@ -1813,7 +2907,9 @@ async function discover(
   const glob = find?.glob ?? search?.glob;
   assertDiscoveryArguments(path, glob, search);
   const inScope = buildScopeChecker(config);
-  assertNotSensitiveReadPath(lexicalTarget(config, path), config.pathPolicy);
+  const lexicalRoot = lexicalTarget(config, path);
+  assertLexicalPathNotSensitiveRead(lexicalRoot, config.pathPolicy, 'discovery');
+  assertNotSensitiveReadPath(lexicalRoot, config.pathPolicy);
   const root = await jailExisting(config, inScope, path);
   assertNotSensitiveReadPath(root, config.pathPolicy);
   stage.assertIdentity(await stat(root, { bigint: true }));
@@ -2638,7 +3734,9 @@ async function collectGlobFiles(
   const slash = portablePattern.lastIndexOf('/', meta < 0 ? portablePattern.length : meta);
   // Keep the trailing separator: C:/ must not become the drive-relative C: spelling.
   const prefix = slash < 0 ? '.' : portablePattern.slice(0, slash + 1);
-  assertNotSensitiveReadPath(lexicalTarget(config, prefix), config.pathPolicy);
+  const lexicalBase = lexicalTarget(config, prefix);
+  assertLexicalPathNotSensitiveRead(lexicalBase, config.pathPolicy, 'read_file');
+  assertNotSensitiveReadPath(lexicalBase, config.pathPolicy);
   const base = await jailExisting(config, inScope, prefix);
   assertNotSensitiveReadPath(base, config.pathPolicy);
   stage.assertIdentity(await stat(base, { bigint: true }));

@@ -11,6 +11,8 @@ import { exitKey, legend } from './legend.js';
 export interface ChatKey {
   readonly ctrl?: boolean;
   readonly meta?: boolean;
+  readonly super?: boolean;
+  readonly hyper?: boolean;
   readonly shift?: boolean;
   readonly return?: boolean;
   readonly backspace?: boolean;
@@ -70,6 +72,7 @@ export type ChatKeyAction =
   | EditorEditAction
   | { readonly kind: 'none' }
   | { readonly kind: 'submit'; readonly line: string }
+  | { readonly kind: 'queue'; readonly line: string }
   /** Shift+Tab — advance the chat mode (ask → plan → accept-edits → auto → ask), ADR-0057. */
   | { readonly kind: 'cycle-mode' }
   /** Ctrl+T — toggle the collapsible "thinking" panel (2.5.H); a pure UI-view flip, valid MID-turn (it is decided
@@ -192,15 +195,7 @@ export interface PasteEditableFlags {
  * token must never reach the fail-closed floor — ADR-0057). The Home ANDs its own `mode !== 'loading'` build gate on top.
  */
 export function pasteIsEditable(f: PasteEditableFlags): boolean {
-  return (
-    !f.running &&
-    !f.shellBusy &&
-    !f.submitBusy &&
-    !f.paletteOpen &&
-    !f.searchOpen &&
-    !f.mentionOpen &&
-    !f.approvalPending
-  );
+  return !f.paletteOpen && !f.searchOpen && !f.mentionOpen && !f.approvalPending;
 }
 
 /**
@@ -221,9 +216,8 @@ export const MODE_CHANGE_RUNNING_NOTICE = legend(
  * `Shift+Tab` always reduces to `cycle-mode` — the mode control decides
  * whether it may apply, and mid-turn it may not (the engine takes its turn policy once, at turn start, so a mode
  * picked while a turn runs could not reach it: {@link MODE_CHANGE_RUNNING_NOTICE}); `Esc` while `running` is a
- * mid-turn `abort` (EA7); while a turn is `running` every OTHER key is ignored (one turn at a time). Idle, the
- * buffer edits + cursor motions come from the shared {@link reduceEditorMotion}; a plain `Return` (which that
- * helper declines) submits the buffer. The edit/motion ops carry no buffer value — the caller folds them
+ * mid-turn `abort` (EA7); a plain `Return` queues while busy and submits while idle. Editing uses the
+ * shared {@link reduceEditorMotion}. The edit/motion ops carry no buffer value — the caller folds them
  * functionally over the accumulated editor, preserving the accumulating semantics across a batched multi-event
  * chunk.
  */
@@ -236,10 +230,16 @@ export function reduceChatKey(
   if (key.tab === true && key.shift === true) return { kind: 'cycle-mode' }; // Shift+Tab cycles the chat mode
   if (key.ctrl === true && char === 't') return { kind: 'toggle-reasoning' }; // Ctrl+T toggles the thinking panel (mid-turn OK)
   if (key.escape === true && running) return { kind: 'abort' }; // mid-turn abort, keeps the session (EA7)
-  if (running) return { kind: 'none' }; // one turn at a time — ignore typing while the assistant streams
   const edit = reduceEditorMotion(char, key);
   if (edit !== undefined) return edit;
-  if (key.return === true) return { kind: 'submit', line: input };
+  if (
+    key.return === true &&
+    key.meta !== true &&
+    key.ctrl !== true &&
+    key.super !== true &&
+    key.hyper !== true
+  )
+    return { kind: running ? 'queue' : 'submit', line: input };
   return { kind: 'none' };
 }
 

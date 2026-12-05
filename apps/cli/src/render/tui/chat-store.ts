@@ -12,6 +12,7 @@ import {
   type ToolRoundLimitDecision,
 } from '@relavium/core';
 
+import { createPickEnterLock } from './attachments.js';
 import { createReviewDocument, reviewBytes, type ReviewPage } from './tool-review-projection.js';
 import {
   approvalKeyRefusal,
@@ -34,6 +35,7 @@ import {
   createChordHistory,
   createLockDisplay,
   type ChordHistory,
+  type ChordKey,
   type LockDisplay,
 } from './chord-guard.js';
 import type { ToolDisplay } from './tool-display.js';
@@ -46,16 +48,49 @@ import {
 } from './question-card-model.js';
 import { questionTranscriptText } from './question-card-record.js';
 import { reduceCheckpointKey, type CheckpointCardState } from './checkpoint-card.js';
+import type { InstructionConsentHost } from '../../chat/ask-user-port.js';
+import {
+  openInstructionCard,
+  reduceInstructionKey,
+  type InstructionCardFrame,
+  type InstructionCardState,
+} from './instruction-consent-card.js';
 import type { CommandCardFacts } from '../../chat/command-facts.js';
+import { ReviewerState } from '../../chat/reviewer-state.js';
+import { rowVerb } from '../../chat/command-row-verbs.js';
 import type { ChatKey } from './chat-input.js';
+import { isInterruptKey } from './interrupt-keymap.js';
+import {
+  COALESCED_QUEUE_OPEN,
+  coalescedQueueAction,
+  plainQueueKey,
+  queuePrefixKey,
+} from './queue-controls.js';
+import {
+  EMPTY_QUEUE,
+  pauseQueue,
+  removeQueuedHead,
+  settleQueueTurn,
+  startQueueWork,
+  stopAndContinueQueue,
+  type QueueControls,
+  type QueueState,
+  type QueuedMessage,
+} from './type-ahead-queue.js';
 import { sanitizeUntrustedInline } from '../sanitize.js';
-import type { AbortSignalLike, Memory, ReasoningEffort } from '@relavium/shared';
+import {
+  REVIEWER_BOUNDS,
+  type AbortSignalLike,
+  type Memory,
+  type ReasoningEffort,
+} from '@relavium/shared';
 import { MarkdownStream } from '../markdown/index.js';
 import { TerminalStream } from '../terminal-stream.js';
 
 import {
   DEFAULT_CHAT_MODE,
   type ApprovalAnswer,
+  type ApprovalPresentation,
   type ApprovalPrompt,
   type ChatMode,
 } from '../../chat/chat-mode.js';
@@ -114,7 +149,7 @@ function previewHoldsNothing(preview: ToolPreview | undefined): boolean {
 }
 
 /** A pending per-tool approval the REPL renders as the docked approval card (ADR-0057, EA3/EA5; ADR-0129): `Ctrl+Y` allow,
- *  `Ctrl+G` allow for the session, `Ctrl+O` (a command only) remember it for the project, `Ctrl+N` deny, `Ctrl+R` deny with a
+ *  `Ctrl+G` allow for the session, `Ctrl+N` deny, `Ctrl+R` deny with a
  *  reason (a reject carrying WHY, via the `ToolApprovalDecision.reject.reason` seam), and `Esc`/`Ctrl+C`, which reject and stop
  *  the turn (ADR-0115 §2; `Esc` on the full view only steps back to the card, ADR-0137 §4). */
 export interface PendingApproval {
@@ -124,10 +159,13 @@ export interface PendingApproval {
   readonly cacheable: boolean;
   /** A command's standing, directory, warnings and the answers its card offers (ADR-0118 §1); absent for any other call. */
   readonly facts?: CommandCardFacts;
+  readonly why?: ApprovalPresentation['why'];
 }
 
 /** The immutable snapshot the ink component reads each frame (a stable reference between flushes). */
 export interface ChatStoreSnapshot {
+  readonly queue: QueueState;
+  readonly queueControls: QueueControls | undefined;
   readonly markdown: Pick<MarkdownStream, 'tail' | 'plainTail' | 'sourceTail' | 'elided'>;
   readonly displaySuspended: boolean;
   readonly state: SessionViewState;
@@ -153,8 +191,6 @@ export interface ChatStoreSnapshot {
    * card — a new review object — or five seconds ends it without any bookkeeping at those places.
    */
   readonly alwaysConfirm: boolean;
-  /** The first `Ctrl+O` was pressed and the card is waiting for ENTER to remember the command. */
-  readonly rememberConfirm: boolean;
   /**
    * The open `ask_user` card ([ADR-0132](../../../../../docs/decisions/0132-the-model-can-ask-the-user-a-structured-question.md)), if the
    * model asked the person a question. A NEW object on every change, so the measured-frame acknowledgement can tell one frame
@@ -172,6 +208,8 @@ export interface ChatStoreSnapshot {
    * §4), if the turn has used its interval of tool rounds and is waiting for the person. Host-authored fixed text and numbers only.
    */
   readonly checkpoint: CheckpointCardState | undefined;
+  readonly instructionConsent?: InstructionCardState;
+  readonly instructionFrame?: object;
   /** Identity of the frame the checkpoint card is showing: fresh when it opens and when the terminal is resized or resumed. */
   readonly checkpointFrame: object | undefined;
   readonly toolDisplays: ReadonlyMap<string, ToolDisplay>;
@@ -187,7 +225,35 @@ export interface ChatStore {
 
 /** The store plus the control surface the renderer's frame loop + REPL drive. */
 export interface ChatStoreController extends ChatStore {
+  updateQueue: (update: (queue: QueueState) => QueueState) => void;
+  beginComposerStop: (canContinue: boolean, repeat: boolean) => boolean;
+  pauseQueueForStop: () => void;
+  noteQueueOverlayEscape: () => void;
+  consumeHeldQueueInput: (input: string, key: ChordKey) => boolean;
+  handleQueueInput: (
+    input: string,
+    key: ChordKey,
+    composerOwnsInput: () => boolean,
+    onRemoved: () => void,
+  ) => boolean;
+  bindQueueFrame: (
+    head: QueuedMessage,
+    controls: QueueControls | undefined,
+    visible: () => boolean,
+  ) => () => void;
+  invalidateQueueFrame: () => void;
+  approvalConfirmationUntil: () => number | undefined;
+  setAttentionBell: (enabled: boolean) => void;
+  attentionBellEnabled: () => boolean;
   applyToolLiveEvent: (event: ToolLiveEvent) => void;
+  /**
+   * The reviewer's memory of this chat (ADR-0158 section 11). It rides the store because the store is what a `/models` reseat carries to
+   * the next session (`reviewerState.adopt`); `/clear`, a resume and a new process build a new store and so a new one.
+   */
+  readonly reviewerState: ReviewerState;
+  adoptReviewer: (from: Pick<ChatStoreController, 'reviewerState' | 'getSnapshot'>) => void;
+  /** A command ran without a card because the reviewer approved it: its row says so (`· reviewed`). */
+  markReviewed: (callId: string) => void;
   sealToolPreviews: () => void;
   openDetails: () => void;
   closeDetails: () => void;
@@ -215,7 +281,7 @@ export interface ChatStoreController extends ChatStore {
    */
   handleReviewInput: (
     input: string,
-    key: ChatKey,
+    key: ChordKey,
   ) => 'abort' | 'stop-answered' | 'handled' | undefined;
 
   /** Bind the frozen instance policy before the session receives input. */
@@ -224,8 +290,12 @@ export interface ChatStoreController extends ChatStore {
   setContextWindow?: (window: number | undefined) => void;
   /** Reduce a session event; flush immediately for a lifecycle event, else mark dirty (coalesced). */
   apply: (event: SessionStreamHandleEvent) => void;
+  /** Bind the current session's authority for a cap already reached on restore or during a turn. */
+  bindSessionTurnCap: (readReachedCap: () => number | undefined) => void;
   /** Add the user's typed text as a transcript entry (REPL submit) — flushes immediately. */
   appendUser: (text: string) => void;
+  /** Observe a queued request before its events are rendered. */
+  observeQueuedTurn: (observe: () => void) => () => void;
   /**
    * Surface a one-line note in the ⚠ warnings channel — sanitized, flushes. By default (`turn`) it answers a gesture the person made (an attachment cut
    * to fit, a refused mention or command) and is consumed when the next message is sent; `session` is for a fact about the session itself that a
@@ -273,12 +343,14 @@ export interface ChatStoreController extends ChatStore {
    */
   requestQuestion: (request: AskUserRequest, signal?: AbortSignalLike) => Promise<AskUserAnswer>;
   /** Insert a bracketed paste into the open question's own-answer field; `true` when a question is open (the paste is consumed). */
-  pasteIntoQuestion: (text: string) => boolean;
+  pasteIntoQuestion: (text: string, ineligible?: boolean) => boolean;
   /**
    * A paste reached the chat: it is typing, so it is a foreign key for the guards (a `Ctrl+Y` or `Ctrl+G` within the next second and a half is
    * not an answer), exactly as a typed key is when no card owns it. The paste itself goes wherever the host sends it.
    */
   noteForeignInput: () => void;
+  /** An Enter spent on the composer or picker cannot repeat into a question that opens next. */
+  noteClaimedEnter: () => void;
   /** Bind whether the question card's exact frame has been acknowledged visible (the host component owns the measurement). */
   bindQuestionVisibility: (visible: (() => boolean) | undefined) => void;
   /**
@@ -295,6 +367,9 @@ export interface ChatStoreController extends ChatStore {
   bindCheckpointVisibility: (visible: (() => boolean) | undefined) => void;
   /** The host flushed the checkpoint card's exact `frame`: from now the dwell before `Ctrl+Y` counts. A stale frame is ignored. */
   acknowledgeCheckpointFrame: (frame: object) => void;
+  requestInstructionConsent: InstructionConsentHost['requestInstructionConsent'];
+  bindInstructionVisibility: (visible: (() => boolean) | undefined) => void;
+  acknowledgeInstructionFrame: (frame: object, content: InstructionCardFrame) => void;
   /**
    * The host's report that the open question's frame is on screen: the settle before a choosing key counts runs from here (ADR-0132 §3).
    * A frame that is not the current one (a stale acknowledgement) is ignored.
@@ -356,12 +431,44 @@ export function createChatStore(
   options?: ChatStoreOptions,
 ): ChatStoreController {
   const listeners = new Set<() => void>();
+  const reviewerState = new ReviewerState();
   const markdown = new MarkdownStream();
   const terminal = new TerminalStream();
   // The screen's filter runs on the stream BEFORE the live tail is laid out (MVP-11 unit 9, review round 3, R3S-1): a rewrite can change a row's
   // width, so the tail must be laid out from the text as it is drawn. Chunk-safe: it holds back what a later chunk could still change.
   const screen = new ScreenStream();
   let state = initialSessionViewState(seed, transcriptBound);
+  let queue = EMPTY_QUEUE;
+  let readReachedCap: (() => number | undefined) | undefined;
+  let turnStopRequested = false;
+  let managedCommandNeedsAttention = false;
+  let observeQueuedTurn: (() => void) | undefined;
+  let queueControls: QueueControls | undefined;
+  let queueFrame:
+    | {
+        readonly head: QueuedMessage;
+        readonly controls: QueueControls | undefined;
+        readonly visible: () => boolean;
+      }
+    | undefined;
+  const claimedQueueEscape = createPickEnterLock();
+  const claimedQueueInput = createPickEnterLock();
+  let reportedQueueEscapeClaimed = false;
+  let reportedQueueInterruptClaimed = false;
+  const reportedQueueLetters = new Set<'q' | 'd'>();
+  let claimedQueueLetter: 'q' | 'd' | undefined;
+  let claimedQueueLetterIsStale = false;
+  const claimQueueEscape = (at: number): void => {
+    reportedQueueEscapeClaimed = true;
+    claimedQueueEscape.chosen(at);
+  };
+  const claimQueueLetter = (kind: QueueControls['kind'], stale = false): void => {
+    claimedQueueLetter = kind === 'prefix' ? 'q' : 'd';
+    claimedQueueLetterIsStale = stale;
+    if (!stale) reportedQueueLetters.add(claimedQueueLetter);
+    claimedQueueInput.chosen(performance.now());
+  };
+  const claimedEnter = createPickEnterLock();
   let mode: ChatMode = DEFAULT_CHAT_MODE;
   let reasoningEffort: ReasoningEffort | undefined;
   let reasoningVisible = false; // the "thinking" panel is collapsed by default (2.5.H); `/thinking` / Ctrl+T flips it
@@ -373,6 +480,7 @@ export function createChatStore(
   let cancelPendingApproval: (() => void) | undefined;
   // The open `ask_user` card and the settle pair of its pending promise (ADR-0132).
   let question: QuestionCardState | undefined;
+  let questionTypingUntil = Number.NEGATIVE_INFINITY;
   let pendingQuestion:
     | {
         readonly resolve: (answer: AskUserAnswer) => void;
@@ -397,6 +505,7 @@ export function createChatStore(
   const questionAcceptsKeys = (): boolean =>
     questionVisible?.() === true &&
     performance.now() - (questionShownAt ?? questionFrameAt) >= QUESTION_SETTLE_MS;
+  const questionTypingPending = (now: number): boolean => now < questionTypingUntil;
   // The open continue-checkpoint card and the settle pair of its pending promise (ADR-0136).
   let checkpoint: CheckpointCardState | undefined;
   let pendingCheckpoint:
@@ -409,7 +518,24 @@ export function createChatStore(
   let checkpointFrame: object | undefined;
   // When the checkpoint's current frame was acknowledged (monotonic), `undefined` while it has not been: `Ctrl+Y` waits for it.
   let checkpointShownAt: number | undefined;
+  let instructionConsent: InstructionCardState | undefined;
+  let instructionFrame: object | undefined;
+  let instructionShownAt: number | undefined;
+  let instructionVisible: (() => boolean) | undefined;
+  let instructionFrameContent: InstructionCardFrame | undefined;
+  let pendingInstruction:
+    | {
+        readonly resolve: (answer: 'approve' | 'skip') => void;
+        readonly reject: (error: Error) => void;
+      }
+    | undefined;
+  const resetInstructionFrame = (): void => {
+    instructionFrame = {};
+    instructionShownAt = undefined;
+    instructionFrameContent = undefined;
+  };
   let review: ToolReviewState | undefined;
+  let markApprovalShown: (() => void) | undefined;
   // What makes an affirmative approval key a DELIBERATE one (PR #99 security sitting E1 and the corrective sitting G1): the
   // review whose frame was acknowledged last and when, when the previous key of any kind arrived, when the last FOREIGN key
   // (one the card has no use for) arrived, and when a card was last resolved by a key. See `approvalKeyRefusal`. Every one
@@ -422,14 +548,15 @@ export function createChatStore(
   // on the Home, with the chord cards, so a key typed into a popup is seen by the guards of a card that opens next. Its own when none is given.
   const keyHistory: ChordHistory = options?.history ?? createChordHistory();
   // The session-wide grant is a two-step answer: the review the first `Ctrl+G` was pressed on and when. ENTER confirms it.
-  // `scope` is which answer it asks: the session-wide `Ctrl+G`, or `Ctrl+O` (remember this command for this project).
+  // The card offers a session or kind grant on `Ctrl+G`.
   let alwaysAsk:
     | {
         readonly review: ToolReviewState;
         readonly at: number;
-        readonly scope: 'always' | 'remember';
+        readonly scope: 'always' | 'kind';
       }
     | undefined;
+  let attentionBell = true;
   // Whether this card has already shown its one refusal note.
   let refusalNoted = false;
   // When the inspection popup (the full view) last stepped back to the card, on the monotonic clock (ADR-0148 §7): an `Esc` that arrives
@@ -451,9 +578,12 @@ export function createChatStore(
     now - alwaysAsk.at <= APPROVAL_CONFIRM_MAX_MS;
   // A card is open and the turn waits for the person (ADR-0147 §2): the store's tick has nothing of its own to repaint then.
   const waitingOnPerson = (): boolean =>
-    approval !== undefined || question !== undefined || checkpoint !== undefined;
+    approval !== undefined ||
+    question !== undefined ||
+    checkpoint !== undefined ||
+    instructionConsent !== undefined;
   // The frame last flushed still asks the confirmation of a wider grant, which lapses with time: the tick repaints until it is gone.
-  const confirmationShown = (): boolean => snapshot.alwaysConfirm || snapshot.rememberConfirm;
+  const confirmationShown = (): boolean => snapshot.alwaysConfirm;
   let toolDisplays = new Map<string, ToolDisplay>();
   let sealed = false;
   let reviewVisible: (() => boolean) | undefined;
@@ -462,6 +592,8 @@ export function createChatStore(
   let tickCount = 0;
   let dirty = false;
   let snapshot: ChatStoreSnapshot = {
+    queue,
+    queueControls,
     markdown,
     displaySuspended: false,
     state,
@@ -471,7 +603,6 @@ export function createChatStore(
     approval,
     review,
     alwaysConfirm: false,
-    rememberConfirm: false,
     question,
     questionFrame,
     checkpoint,
@@ -486,26 +617,47 @@ export function createChatStore(
     now: () => performance.now(),
     schedule: options?.lockSchedule ?? unrefTimeout,
     until: () =>
-      (approval !== undefined || checkpoint !== undefined) && approvalGuard.lockoutMs > 0
+      (approval !== undefined || checkpoint !== undefined || instructionConsent !== undefined) &&
+      approvalGuard.lockoutMs > 0
         ? keyHistory.lastResolvedAt + approvalGuard.lockoutMs
         : Number.NEGATIVE_INFINITY,
   });
 
   const flush = (): void => {
     answerLock.sync(); // a card opened or closed: the lock is read again (a listener hears only a change)
+    if (state.sessionTurnCap !== undefined || (queue.continueAfterStop && waitingOnPerson()))
+      queue = pauseQueue(queue);
+    if (
+      queueControls !== undefined &&
+      (queueControls.head !== queue.items[0] ||
+        queue.release !== undefined ||
+        queue.opening !== undefined ||
+        waitingOnPerson() ||
+        review !== undefined)
+    ) {
+      claimQueueLetter(queueControls.kind, true);
+      queueControls = undefined;
+    }
     snapshot = {
+      queue,
+      queueControls,
       state,
       mode,
       reasoningEffort,
       reasoningVisible,
       approval,
       review,
-      alwaysConfirm: alwaysAsked(performance.now()) && alwaysAsk?.scope === 'always',
-      rememberConfirm: alwaysAsked(performance.now()) && alwaysAsk?.scope === 'remember',
-      question,
+      alwaysConfirm: alwaysAsked(performance.now()),
+      question:
+        question !== undefined && questionTypingPending(performance.now())
+          ? { ...question, hint: 'Typed keys are ignored for a moment' }
+          : question,
       questionFrame,
       checkpoint,
       checkpointFrame,
+      ...(instructionConsent === undefined || instructionFrame === undefined
+        ? {}
+        : { instructionConsent, instructionFrame }),
       toolDisplays,
       tick: tickCount,
       color,
@@ -516,6 +668,26 @@ export function createChatStore(
       listener();
     }
     dirty = false;
+  };
+
+  const invalidateQueueFrame = (): void => {
+    if (queueControls === undefined) return;
+    claimQueueLetter(queueControls.kind, true);
+    queueControls = undefined;
+    queueFrame = undefined;
+    flush();
+  };
+
+  const closeInstructionCard = () => {
+    const previous = pendingInstruction;
+    pendingInstruction = undefined;
+    instructionConsent = undefined;
+    instructionFrame = undefined;
+    instructionShownAt = undefined;
+    instructionFrameContent = undefined;
+    state = { ...approvalClosed(state, Date.now()), instructionsPending: false };
+    flush();
+    return previous;
   };
 
   const copyReviewPage = (): void => {
@@ -573,11 +745,28 @@ export function createChatStore(
         toolDisplays.set(id, summary);
       } else bytes += cost;
     }
-    while (toolDisplays.size > 64) {
-      const id = [...toolDisplays.keys()].find((key) => key !== pinnedCallId);
-      if (id === undefined) break;
-      toolDisplays.delete(id);
+    // A command the reviewer let run keeps its `· reviewed` mark after the window of 64 (it ran without a card: the row must keep saying so), as a
+    // summary without its document. These are bounded too, by the most calls a chat's reviewer may make (`REVIEWER_BOUNDS.maxCalls.max`).
+    const ids = [...toolDisplays.keys()];
+    const pinnedOutside = pinnedCallId !== undefined && ids.indexOf(pinnedCallId) < ids.length - 64;
+    const window = new Set(ids.slice(Math.max(0, ids.length - (pinnedOutside ? 63 : 64))));
+    for (const id of ids) {
+      if (window.has(id) || id === pinnedCallId) continue;
+      const value = toolDisplays.get(id);
+      if (value?.reviewed === true) {
+        const summary = { ...value };
+        delete summary.document;
+        toolDisplays.set(id, summary);
+      } else toolDisplays.delete(id);
     }
+    const reviewedKept = [...toolDisplays].filter(
+      ([id, value]) => value.reviewed === true && id !== pinnedCallId,
+    );
+    for (const [id] of reviewedKept.slice(
+      0,
+      Math.max(0, reviewedKept.length - REVIEWER_BOUNDS.maxCalls.max),
+    ))
+      toolDisplays.delete(id);
     reconcileListSelection();
   };
 
@@ -632,15 +821,192 @@ export function createChatStore(
     if (checkpoint === undefined || settling === undefined) return;
     const rounds = checkpoint.rounds;
     clearCheckpoint();
-    // Remember a "stop" for the turn's summary line: the engine ends the turn with `turn_limit`, and the view says who stopped it.
-    if (answer === 'stop') state = checkpointStopped(state, rounds);
+    // Remember a "stop" for the turn's summary line: the engine ends the turn with `turn_limit`, and the view says who stopped it. It is also the
+    // person's word on what came before it, as an `Esc` at any card is: the words typed earlier are spent (ADR-0158 section 3).
+    if (answer === 'stop') {
+      state = checkpointStopped(state, rounds);
+      reviewerState.personSpoke();
+    }
     settling.resolve(answer);
     flush();
   };
 
+  const consumeHeldQueueInput = (
+    input: string,
+    key: ChordKey,
+    now = performance.now(),
+  ): boolean => {
+    if (key.escape !== true || key.eventType === 'press') claimedQueueEscape.typed();
+    if (key.escape === true && key.eventType === 'press') reportedQueueEscapeClaimed = false;
+    const heldEscape =
+      key.escape === true &&
+      (claimedQueueEscape.holds(now) || (key.eventType === 'repeat' && reportedQueueEscapeClaimed));
+    // Reported repeats keep their originating owner even across other keystrokes. The terminal's
+    // release reports are already filtered, so a fresh press is the next gesture for that key.
+    const reportedLetter =
+      key.eventType !== undefined && (input === 'q' || input === 'd') && plainQueueKey(key)
+        ? input
+        : undefined;
+    const heldQueueLetter =
+      claimedQueueLetter !== undefined &&
+      (key.eventType !== 'press' || claimedQueueLetterIsStale) &&
+      input[0] === claimedQueueLetter &&
+      (claimedQueueLetter === 'd' ? /^d+$/u.test(input) : /^q+$/u.test(input)) &&
+      plainQueueKey(key) &&
+      claimedQueueInput.holds(now);
+    if (reportedLetter !== undefined && key.eventType === 'press') {
+      if (heldQueueLetter) reportedQueueLetters.add(reportedLetter);
+      else reportedQueueLetters.delete(reportedLetter);
+      claimedQueueLetterIsStale = false;
+    }
+    if (!heldQueueLetter) {
+      claimedQueueLetter = undefined;
+      claimedQueueInput.typed();
+    }
+    const claimedInterrupt = reportedQueueInterruptClaimed && isInterruptKey(input, key);
+    if (claimedInterrupt && key.eventType === 'press') reportedQueueInterruptClaimed = false;
+    if (
+      heldEscape ||
+      heldQueueLetter ||
+      (claimedInterrupt && key.eventType === 'repeat') ||
+      (key.eventType === 'repeat' &&
+        reportedLetter !== undefined &&
+        reportedQueueLetters.has(reportedLetter))
+    ) {
+      keyHistory.previousKeyAt = now;
+      keyHistory.lastForeignKeyAt = now;
+      return true;
+    }
+    return false;
+  };
+
   return {
+    updateQueue: (update) => {
+      if (sealed) return;
+      const next = update(queue);
+      if (next === queue) return;
+      queue = next;
+      flush();
+    },
+    beginComposerStop: (canContinue, repeat) => {
+      const now = performance.now();
+      if (repeat || claimedQueueEscape.holds(now) || turnStopRequested) return false;
+      turnStopRequested = state.status === 'running';
+      const next =
+        canContinue &&
+        state.status === 'running' &&
+        queue.opening === undefined &&
+        !state.compacting &&
+        !waitingOnPerson() &&
+        review === undefined
+          ? stopAndContinueQueue(queue)
+          : pauseQueue(queue);
+      if (next !== queue) {
+        if (next.continueAfterStop) claimQueueEscape(now);
+        queue = next;
+        flush();
+      }
+      return true;
+    },
+    pauseQueueForStop: () => {
+      turnStopRequested = state.status === 'running';
+      const paused = pauseQueue(queue);
+      if (paused !== queue) {
+        queue = paused;
+        flush();
+      }
+    },
+    noteQueueOverlayEscape: () => {
+      if (queue.items.length > 0) claimQueueEscape(performance.now());
+    },
+    consumeHeldQueueInput,
+    handleQueueInput: (input, key, composerOwnsInput, onRemoved) => {
+      const controls = queueControls;
+      const open = input === COALESCED_QUEUE_OPEN;
+      const bundled = coalescedQueueAction(input);
+      if (controls === undefined && !open && !bundled && !queuePrefixKey(input, key)) return false;
+      if (!composerOwnsInput() || waitingOnPerson() || review !== undefined) return false;
+      if (bundled) return true;
+      const head =
+        queue.release === undefined && queue.opening === undefined ? queue.items[0] : undefined;
+      const frameMatches =
+        head !== undefined && queueFrame?.head === head && queueFrame.controls === controls;
+      const plain = plainQueueKey(key);
+      const press = key.eventType !== 'repeat' && key.eventType !== 'release';
+      if (controls === undefined) {
+        if (press && frameMatches) {
+          if (open && plain) reportedQueueLetters.add('q');
+          queueControls = { kind: open && plain ? 'remove' : 'prefix', head };
+          flush();
+        }
+        return true;
+      }
+      if (key.eventType === 'press' && plain && (input === 'q' || input === 'd'))
+        reportedQueueLetters.add(input);
+      const interrupt = isInterruptKey(input, key);
+      if (key.escape === true || key.return === true || interrupt) {
+        if (key.return === true) claimedEnter.chosen(performance.now());
+        if (key.escape === true) claimQueueEscape(performance.now());
+        if (interrupt) reportedQueueInterruptClaimed = true;
+        queueControls = undefined;
+        flush();
+      } else if (plain && press && controls.kind === 'prefix' && input === 'q') {
+        claimQueueLetter('prefix');
+        queueControls = { kind: 'remove', head: controls.head };
+        flush();
+      } else if (
+        plain &&
+        press &&
+        controls.kind === 'remove' &&
+        input === 'd' &&
+        frameMatches &&
+        queueFrame?.visible() === true
+      ) {
+        queueControls = undefined;
+        claimQueueLetter('remove');
+        queue = removeQueuedHead(queue, controls.head);
+        flush();
+        onRemoved();
+      }
+      return true;
+    },
+    bindQueueFrame: (head, controls, visible) => {
+      const frame = { head, controls, visible };
+      queueFrame = frame;
+      return () => {
+        if (queueFrame !== frame) return;
+        if (controls !== undefined && queueControls === controls) invalidateQueueFrame();
+        else queueFrame = undefined;
+      };
+    },
+    invalidateQueueFrame,
     keyHistory,
     answerLock,
+    reviewerState,
+    adoptReviewer(from) {
+      reviewerState.adopt(from.reviewerState);
+      const next = new Map(toolDisplays);
+      for (const [id, display] of from.getSnapshot().toolDisplays) {
+        if (display.reviewed !== true) continue;
+        const { callId, toolId, outcome } = display;
+        next.set(id, { callId, toolId, outcome, ...next.get(id), reviewed: true });
+      }
+      toolDisplays = next;
+      retainToolDisplays();
+      flush();
+    },
+    markReviewed: (callId) => {
+      if (sealed) return;
+      const previous = toolDisplays.get(callId);
+      toolDisplays = new Map(toolDisplays).set(
+        callId,
+        previous === undefined
+          ? { callId, toolId: 'run_command', outcome: 'running', reviewed: true }
+          : { ...previous, reviewed: true },
+      );
+      retainToolDisplays();
+      flush();
+    },
     applyToolLiveEvent: (event) => {
       if (sealed) return;
       state = reduceToolLiveEvent(state, event);
@@ -660,6 +1026,7 @@ export function createChatStore(
     sealToolPreviews: () => {
       if (sealed) return;
       sealed = true;
+      queue = EMPTY_QUEUE;
       toolDisplays = new Map();
       review = undefined;
       acknowledgedReview = undefined;
@@ -684,10 +1051,11 @@ export function createChatStore(
         clearCheckpoint();
         rejecting.reject(abortError());
       }
+      if (pendingInstruction !== undefined) closeInstructionCard()?.reject(abortError());
       flush();
     },
     openDetails: () => {
-      if (!sealed && approval === undefined) {
+      if (!sealed && approval === undefined && instructionConsent === undefined) {
         // The list opens on the newest call: the one the person has just seen happen is the one they are asking about.
         const ids = [...toolDisplays.keys()];
         review = {
@@ -706,6 +1074,7 @@ export function createChatStore(
       }
     },
     invalidateToolReview: () => {
+      invalidateQueueFrame();
       // A resize or a resume from suspend: the open question's frame must be measured and flushed again.
       if (question !== undefined) {
         mintQuestionFrame();
@@ -716,6 +1085,11 @@ export function createChatStore(
       if (checkpoint !== undefined) {
         checkpointFrame = {};
         checkpointShownAt = undefined;
+        flush();
+      }
+      if (instructionConsent !== undefined) {
+        instructionConsent = { ...instructionConsent, inspected: new Set(), page: 0 };
+        resetInstructionFrame();
         flush();
       }
       if (review !== undefined) {
@@ -732,6 +1106,9 @@ export function createChatStore(
     },
     acknowledgeReviewFrame: (expected, page) => {
       if (review !== expected) return;
+      const shown = markApprovalShown;
+      markApprovalShown = undefined;
+      shown?.();
       // The host acknowledges the same review again on every re-render (its wait clock's second, a flush for coalesced state, the lapsing
       // confirmation's tick); only a DIFFERENT review — a new card, a resize, a screen change, any state change — is a new frame the person
       // must be given time to read, so only that restarts the dwell.
@@ -748,23 +1125,102 @@ export function createChatStore(
       }
     },
     handleReviewInput: (input, key) => {
-      // The single choke point: the host routes EVERY key here first, including the ones the composer then drops while a
-      // turn runs and the ones a card swallows, so "the previous key" is the person's real previous key.
+      observeQueuedTurn?.();
+      // The input route includes keys the composer takes or drops and keys a card swallows.
       const now = performance.now();
+      if (consumeHeldQueueInput(input, key, now)) return 'handled';
+      const heldEnter = key.return === true && claimedEnter.holds(now);
+      if (key.return !== true) claimedEnter.typed();
       const previousKeyAt = keyHistory.previousKeyAt;
       keyHistory.previousKeyAt = now;
+      if (instructionConsent !== undefined) {
+        const action = reduceInstructionKey(
+          instructionConsent,
+          instructionFrameContent,
+          input,
+          key,
+        );
+        if (action.kind === 'skip' || action.kind === 'interrupt') {
+          if (action.kind === 'interrupt') queue = pauseQueue(queue);
+          keyHistory.lastResolvedAt = now;
+          closeInstructionCard()?.resolve('skip');
+          return action.kind === 'interrupt' ? 'stop-answered' : 'handled';
+        }
+        if (action.kind === 'approve') {
+          const refusal = approvalKeyRefusal(approvalGuard, {
+            now,
+            shownAt: instructionShownAt,
+            previousKeyAt,
+            lastForeignKeyAt: keyHistory.lastForeignKeyAt,
+            lastResolvedAt: keyHistory.lastResolvedAt,
+          });
+          if (
+            refusal === undefined &&
+            instructionVisible?.() === true &&
+            instructionFrameContent !== undefined &&
+            instructionFrameContent.required.every(
+              (id) => instructionConsent?.inspected.has(id) === true,
+            )
+          ) {
+            keyHistory.lastResolvedAt = now;
+            closeInstructionCard()?.resolve('approve');
+          } else if (
+            approvalGuard.lockoutMs > 0 &&
+            now - keyHistory.lastResolvedAt < approvalGuard.lockoutMs
+          ) {
+            keyHistory.lastResolvedAt = now;
+            answerLock.sync();
+          }
+          return 'handled';
+        }
+        if (action.kind === 'navigate') {
+          instructionConsent = action.next;
+          resetInstructionFrame();
+          flush();
+        } else {
+          keyHistory.lastForeignKeyAt = now;
+          if (
+            action.kind === 'copy' &&
+            instructionVisible?.() === true &&
+            instructionFrameContent?.review?.valid === true
+          )
+            void reviewClipboard?.(instructionFrameContent.review.maskedRows.join('\n')).catch(
+              () => false,
+            );
+        }
+        return 'handled';
+      }
       // An open question card owns the keyboard (ADR-0132 §3): the stop keys abort the turn, a choosing key is applied only
       // once the card's exact frame has been acknowledged visible, and every other key is consumed.
       if (question !== undefined) {
-        const action = reduceQuestionKey(question, input, key, questionAcceptsKeys());
+        const waiting = questionTypingPending(now);
+        const action = reduceQuestionKey(
+          question,
+          input,
+          key,
+          !heldEnter && !waiting && questionAcceptsKeys(),
+        );
         // Everything the question card takes — the characters of an own answer, the Enter that submits it, a choosing key, a
         // key typed before its frame settled — is a person at the keyboard, and the governed call the model made right after
         // the question opens its card a few milliseconds later: a key typed into the question is not an answer to THAT card
         // (PR #99 security sitting H3). Only the stop keys are exempt: they leave the turn, they do not type.
         if (action.kind !== 'stop') keyHistory.lastForeignKeyAt = now;
+        if (waiting && action.kind === 'none') {
+          questionTypingUntil = now + approvalGuard.typeaheadMs;
+        } else if (!waiting && questionTypingUntil !== Number.NEGATIVE_INFINITY) {
+          questionTypingUntil = Number.NEGATIVE_INFINITY;
+          if (action.kind === 'none') flush();
+        }
         switch (action.kind) {
-          case 'stop':
+          case 'stop': {
+            reviewerState.personSpoke();
+            const paused = pauseQueue(queue);
+            if (queue !== paused) {
+              queue = paused;
+              flush();
+            }
             return 'abort';
+          }
           case 'state':
             // The next question is a new frame the person has not seen: it needs its own acknowledgement and settle time.
             if (action.state.index !== question.index) mintQuestionFrame();
@@ -792,6 +1248,7 @@ export function createChatStore(
       if (checkpoint !== undefined) {
         const action = reduceCheckpointKey(input, key);
         if (action.kind === 'stop' || action.kind === 'interrupt') {
+          queue = pauseQueue(queue);
           keyHistory.lastResolvedAt = now;
           settleCheckpointWith('stop');
           return action.kind === 'interrupt' ? 'stop-answered' : 'handled';
@@ -829,7 +1286,6 @@ export function createChatStore(
       }
       const calls = [...toolDisplays.values()];
       const cacheable = approval?.cacheable === true;
-      const rememberOffered = approval?.facts?.offers.remember === true;
       const visible = reviewVisible?.() === true;
       const action = reduceToolReviewKey(
         review,
@@ -839,7 +1295,6 @@ export function createChatStore(
         reviewPage,
         cacheable,
         calls.length,
-        rememberOffered,
       );
       // What the guard compares THIS key against is what happened before it.
       const priorForeignKeyAt = keyHistory.lastForeignKeyAt;
@@ -853,17 +1308,15 @@ export function createChatStore(
         asked !== undefined &&
         isAlwaysConfirmKey(review, key) &&
         now - asked.at >= APPROVAL_CONFIRM_MIN_MS;
-      const confirmChord = asked?.scope === 'remember' ? 'o' : 'g';
       const grant = mayConfirm
         ? reduceToolReviewKey(
             review,
-            confirmChord,
+            'g',
             { ctrl: true },
             visible,
             reviewPage,
             cacheable,
             calls.length,
-            rememberOffered,
           )
         : undefined;
       const confirmed =
@@ -888,16 +1341,8 @@ export function createChatStore(
             // A key the card would act on once its frame is visible is the person using the card, not typing at it.
             (visible ||
               noteOnly(review, action) ||
-              reduceToolReviewKey(
-                review,
-                input,
-                key,
-                true,
-                reviewPage,
-                cacheable,
-                calls.length,
-                rememberOffered,
-              ).kind === 'none')))
+              reduceToolReviewKey(review, input, key, true, reviewPage, cacheable, calls.length)
+                .kind === 'none')))
       )
         keyHistory.lastForeignKeyAt = now;
       // A held key goes on being held: an affirmative key that arrives inside the lockout restarts it, so the key must be
@@ -950,6 +1395,7 @@ export function createChatStore(
         case 'abort':
           // An `Esc` mashed right after the one that stepped back from the full view: nothing is rejected and the turn goes on.
           if (mashedEscape(key, now)) return 'handled';
+          queue = pauseQueue(queue);
           // Reject FIRST (ADR-0115 §2): the pending call is settled as a rejection by the person — recorded as rejected, which is
           // true, and never as "cancelled, state unknown" — BEFORE the surface signals the abort. The settle resolves the hook's
           // promise and drops the store's own abort listener, so the abort that follows cannot turn it into a cancellation; the
@@ -971,7 +1417,7 @@ export function createChatStore(
           flush();
           break;
         case 'approve': {
-          // A `Ctrl+G` or `Ctrl+O` that arrives while the question is open is the key that CANCELS it (above): it neither grants nor
+          // A `Ctrl+G` that arrives while the question is open is the key that CANCELS it (above): it neither grants nor
           // asks again, so a held or repeated chord never keeps a confirmation alive for an Enter to land on.
           if (asked !== undefined && action.scope !== 'once') break;
           // A key that is not a deliberate answer changes nothing and is consumed (never composer text).
@@ -987,7 +1433,7 @@ export function createChatStore(
             break;
           }
           if (action.scope !== 'once' && approvalGuard.confirmAlways) {
-            // A grant that outlasts this call (the session-wide one, or remembering a command) takes two presses: this one only
+            // A grant that outlasts this call (the session-wide one) takes two presses: this one only
             // asks; ENTER, no other key between, grants.
             alwaysAsk = { review, at: now, scope: action.scope };
             flush();
@@ -1044,11 +1490,49 @@ export function createChatStore(
       };
     },
     getSnapshot: () => snapshot,
+    bindSessionTurnCap: (read) => {
+      readReachedCap = read;
+      const cap = read();
+      if (cap === undefined) return;
+      state = { ...state, sessionTurnCap: cap };
+      flush();
+    },
     apply: (event) => {
+      observeQueuedTurn?.();
       const next = reduceSessionEvent(state, event);
       const fresh =
         state.lastSequenceNumber === undefined || event.sequenceNumber > state.lastSequenceNumber;
       if (fresh) {
+        if (event.type === 'session:turn_started') {
+          turnStopRequested = false;
+          managedCommandNeedsAttention = false;
+          queue = startQueueWork(queue);
+        }
+        if (event.type === 'agent:tool_result' && event.managedCommandAttention !== undefined) {
+          managedCommandNeedsAttention = true;
+          queue = pauseQueue(queue);
+        }
+        if (event.type === 'session:turn_completed') {
+          turnStopRequested = false;
+          queue = settleQueueTurn(
+            queue,
+            !managedCommandNeedsAttention &&
+              event.stopReason === 'stop' &&
+              event.error === undefined &&
+              event.interruption === undefined,
+            !managedCommandNeedsAttention &&
+              state.status === 'running' &&
+              event.stopReason === 'aborted' &&
+              event.error === undefined &&
+              (event.interruption === undefined || event.interruption.reason === 'aborted'),
+          );
+        }
+        if (
+          event.type === 'session:compaction_failed' ||
+          event.type === 'session:compaction_budget_refused'
+        )
+          queue = pauseQueue(queue);
+        if (event.type === 'session:cancelled') queue = EMPTY_QUEUE;
         if (event.type === 'agent:token')
           markdown.append(screen.append(terminal.append(event.token)));
         else if (
@@ -1077,6 +1561,10 @@ export function createChatStore(
                 (event.type === 'cost:updated' && event.priced === false ? 1 : 0),
           }
         : next;
+      if (fresh && event.type === 'session:turn_completed') {
+        const cap = readReachedCap?.();
+        if (cap !== undefined) state = { ...state, sessionTurnCap: cap };
+      }
       if (HIGH_FREQUENCY_EVENTS.has(event.type)) {
         dirty = true; // coalesced to the next frame — no flood, no drop
       } else {
@@ -1086,6 +1574,12 @@ export function createChatStore(
     appendUser: (text) => {
       state = appendUserMessage(state, text);
       flush();
+    },
+    observeQueuedTurn: (observe) => {
+      observeQueuedTurn = observe;
+      return () => {
+        if (observeQueuedTurn === observe) observeQueuedTurn = undefined;
+      };
     },
     note: (message, lifetime) => {
       // sanitized — a config-derived note can't inject ANSI — and through the screen's filter, as every drawn row of text that is not the host's own
@@ -1098,6 +1592,7 @@ export function createChatStore(
       flush();
     },
     tick: () => {
+      observeQueuedTurn?.();
       tickCount += 1;
       // Repaint when there is coalesced state, or a turn is streaming and NOT blocked on the person (so the spinner animates live). A card
       // that waits keeps the turn `running`, and nothing it draws animates: its wait clock is its host's own display value, re-rendered by
@@ -1126,7 +1621,15 @@ export function createChatStore(
       state = { ...state, compacting: false };
       flush();
     },
-    requestApproval: (request, cacheable, signal, live, facts) =>
+    approvalConfirmationUntil: () =>
+      alwaysAsk !== undefined && alwaysAsked(performance.now())
+        ? alwaysAsk.at + APPROVAL_CONFIRM_MAX_MS
+        : undefined,
+    setAttentionBell: (enabled) => {
+      attentionBell = enabled;
+    },
+    attentionBellEnabled: () => attentionBell,
+    requestApproval: (request, cacheable, signal, live, facts, presentation) =>
       new Promise<ApprovalAnswer>((resolve, reject) => {
         // One overlay at a time, in BOTH directions: an approval under an open question card would be unreachable, because the
         // card consumes every key. (Tool calls dispatch sequentially, so this is unreachable today; the guard keeps it so.)
@@ -1134,6 +1637,7 @@ export function createChatStore(
           sealed ||
           settleApproval !== undefined ||
           pendingQuestion !== undefined ||
+          pendingInstruction !== undefined ||
           pendingCheckpoint !== undefined
         ) {
           reject(abortError());
@@ -1153,6 +1657,7 @@ export function createChatStore(
         }
         const clear = (): void => {
           approval = undefined;
+          markApprovalShown = undefined;
           review = undefined;
           acknowledgedReview = undefined;
           reviewPage = undefined;
@@ -1182,6 +1687,7 @@ export function createChatStore(
           cacheable,
           ...(live === undefined ? {} : { live }),
           ...(facts === undefined ? {} : { facts }),
+          ...(presentation === undefined ? {} : { why: presentation.why }),
         };
         alwaysAsk = undefined;
         refusalNoted = false; // a card of its own gets its own note
@@ -1197,6 +1703,7 @@ export function createChatStore(
           facts,
         );
         signal?.addEventListener('abort', onAbort);
+        markApprovalShown = presentation?.onShown;
         flush(); // render the approval card
       }),
     answerApproval: (answer) => {
@@ -1212,6 +1719,7 @@ export function createChatStore(
           sealed ||
           settleApproval !== undefined ||
           pendingQuestion !== undefined ||
+          pendingInstruction !== undefined ||
           pendingCheckpoint !== undefined
         ) {
           reject(abortError());
@@ -1241,6 +1749,8 @@ export function createChatStore(
         pendingQuestion = {
           resolve: (answer) => {
             signal?.removeEventListener('abort', onAbort);
+            // The person answered or skipped a question: whatever they typed before it may no longer be what they want (ADR-0158 section 3).
+            reviewerState.personSpoke();
             resolve(answer);
           },
           reject: (reason) => {
@@ -1249,16 +1759,36 @@ export function createChatStore(
           },
         };
         question = initialQuestionCard(request);
+        questionTypingUntil = keyHistory.lastForeignKeyAt + approvalGuard.typeaheadMs;
         mintQuestionFrame();
         state = approvalOpened(state, Date.now());
         flush();
       }),
     noteForeignInput: () => {
-      keyHistory.lastForeignKeyAt = performance.now();
+      const now = performance.now();
+      claimedQueueEscape.typed();
+      claimedQueueLetter = undefined;
+      claimedQueueInput.typed();
+      keyHistory.previousKeyAt = now;
+      keyHistory.lastForeignKeyAt = now;
+      if (alwaysAsk !== undefined) {
+        alwaysAsk = undefined;
+        flush();
+      }
+      if (question !== undefined && questionTypingPending(now)) {
+        questionTypingUntil = now + approvalGuard.typeaheadMs;
+      }
     },
-    pasteIntoQuestion: (text) => {
+    noteClaimedEnter: () => claimedEnter.chosen(performance.now()),
+    pasteIntoQuestion: (text, ineligible) => {
+      claimedEnter.typed();
       if (question === undefined) return false;
-      const next = pasteIntoQuestion(question, text, questionAcceptsKeys());
+      const next = pasteIntoQuestion(
+        question,
+        text,
+        !questionTypingPending(performance.now()) && questionAcceptsKeys(),
+        ineligible,
+      );
       if (next !== question) {
         question = next;
         flush();
@@ -1275,6 +1805,7 @@ export function createChatStore(
           sealed ||
           settleApproval !== undefined ||
           pendingQuestion !== undefined ||
+          pendingInstruction !== undefined ||
           pendingCheckpoint !== undefined
         ) {
           reject(abortError());
@@ -1320,6 +1851,49 @@ export function createChatStore(
       if (checkpoint === undefined || frame !== checkpointFrame || checkpointShownAt !== undefined)
         return;
       checkpointShownAt = performance.now();
+    },
+    requestInstructionConsent: (request, signal) =>
+      new Promise<'approve' | 'skip'>((resolve, reject) => {
+        if (sealed || signal.aborted || waitingOnPerson()) {
+          reject(abortError());
+          return;
+        }
+        const abort = (): void => {
+          closeInstructionCard()?.reject(abortError());
+        };
+        signal.addEventListener('abort', abort, { once: true });
+        pendingInstruction = {
+          resolve: (answer) => {
+            signal.removeEventListener('abort', abort);
+            // A person's answer at a card is their last word, an approval or a skip alike.
+            reviewerState.personSpoke();
+            resolve(answer);
+          },
+          reject: (cause) => {
+            signal.removeEventListener('abort', abort);
+            reject(cause);
+          },
+        };
+        if (review?.kind === 'details') review = undefined;
+        instructionConsent = openInstructionCard(request);
+        resetInstructionFrame();
+        state = { ...approvalOpened(state, Date.now()), instructionsPending: true };
+        flush();
+      }),
+    bindInstructionVisibility: (visible) => {
+      instructionVisible = visible;
+    },
+    acknowledgeInstructionFrame: (frame, content) => {
+      if (frame !== instructionFrame || instructionConsent === undefined) return;
+      instructionShownAt ??= performance.now();
+      instructionFrameContent = content;
+      if (content.disclosed !== undefined && !instructionConsent.inspected.has(content.disclosed)) {
+        instructionConsent = {
+          ...instructionConsent,
+          inspected: new Set([...instructionConsent.inspected, content.disclosed]),
+        };
+        flush();
+      }
     },
     acknowledgeQuestionFrame: (frame) => {
       if (question === undefined || frame !== questionFrame || questionShownAt !== undefined)
@@ -1388,8 +1962,9 @@ function denialAnswer(reason: string | undefined, unshowableCommand: boolean): A
 }
 
 /**
- * What a tool row shows as its target: the preview's, except a command's, which is its program and how many arguments it had (the
- * arguments themselves may hold a credential, and the row stays in the transcript; `/details` and the card show them).
+ * What a tool row shows as its target: the preview's, except a command's, which is its program, the one word of its first argument when that is
+ * an entry of the closed verb table (`git commit`), and how many arguments it had (the arguments themselves may hold a credential, and the row
+ * stays in the transcript; `/details` and the card show them).
  */
 function rowTarget(event: Extract<ToolLiveEvent, { phase: 'preview' }>): string | undefined {
   if (event.toolId !== 'run_command') return event.preview.target;
@@ -1397,7 +1972,9 @@ function rowTarget(event: Extract<ToolLiveEvent, { phase: 'preview' }>): string 
   const count = event.preview.fields.length - 1;
   if (program === undefined || count <= 0) return program;
   const noun = count === 1 ? 'argument' : 'arguments';
-  return `${program} (${String(count)} ${noun})`;
+  // The one word the row may add is a table entry, never the model's text (`command-row-verbs.ts`): `git commit (3 arguments)`.
+  const verb = rowVerb(program, event.preview.fields[1]?.value);
+  return `${verb === undefined ? program : `${program} ${verb}`} (${String(count)} ${noun})`;
 }
 
 function boundedDisplayText(source: string, limit: number): string {
@@ -1450,6 +2027,7 @@ function updateToolDisplay(
       ...next,
       outcome: event.outcome,
       ...(event.summary === undefined ? {} : { summary: boundedDisplayText(event.summary, 2048) }),
+      ...(event.undoUncovered === undefined ? {} : { undoUncovered: event.undoUncovered }),
     };
   return next;
 }

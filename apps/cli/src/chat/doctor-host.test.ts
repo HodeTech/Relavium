@@ -7,6 +7,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { GLOBAL_ARTIFACTS_REMEDY_TUI } from '../authoring/global-artifacts.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import type { KeychainStore } from '../secrets/keychain.js';
+import { NOTE_DEFAULTS } from '@relavium/shared';
+import { ChatNotes } from '../notes/port.js';
 import { checkConfig } from './doctor.js';
 import { assembleDoctorProbes } from './doctor-host.js';
 
@@ -19,6 +21,41 @@ const resolver: ProviderResolver = {
 const ref = (id: string): McpServerRef => ({ id });
 
 describe('assembleDoctorProbes', () => {
+  it('reports unsafe Notes indexes and scopes while retaining counts from readable notes', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-doctor-notes-'));
+    try {
+      const workspace = join(root, 'workspace');
+      const home = join(root, 'home');
+      mkdirSync(workspace);
+      mkdirSync(home, { mode: 0o700 });
+      const notes = new ChatNotes(home, workspace, NOTE_DEFAULTS, false, false);
+      expect(notes.remember('project', 'Temporary project sentence.')).toContain('Note saved');
+      expect(notes.remember('global', 'Temporary global sentence.')).toContain('Note saved');
+      const global = join(home, '.relavium/notes-v1/global');
+      const index = join(global, 'index.md');
+      rmSync(index);
+      mkdirSync(index);
+      const { notes: probe } = assembleDoctorProbes({
+        noticeSurface: 'tui',
+        cwd: workspace,
+        operatorHomeDir: home,
+        resolver,
+      });
+      const badIndex = await probe?.();
+      expect(badIndex).toMatchObject({ status: 'warn' });
+      expect(badIndex?.detail).toContain('1 project · 1 global');
+      expect(badIndex?.detail).toContain('global index could not be rebuilt safely');
+      rmSync(global, { recursive: true });
+      writeFileSync(global, 'not a Notes directory', { mode: 0o600 });
+      const badScope = await probe?.();
+      expect(badScope).toMatchObject({ status: 'warn' });
+      expect(badScope?.detail).toContain('1 project · 0 global');
+      expect(badScope?.detail).toContain('global scope could not be read safely');
+      expect(badScope?.detail).not.toContain(root);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   it('forwards the private home to ordinary filesystem reads without a native write profile', async () => {
     const root = mkdtempSync(join(tmpdir(), 'relavium-doctor-fs-'));
     try {

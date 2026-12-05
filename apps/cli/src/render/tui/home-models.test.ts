@@ -82,7 +82,7 @@ function homeModels(
 
 /** A Home over `deps`, its `openSettings` recorded, and the line typed and submitted. */
 function home(deps: Partial<HomeControllerDeps>) {
-  const opened: { command: SettingsKind; chat: SettingsPort }[] = [];
+  const opened: { command: SettingsKind | 'operator'; chat: SettingsPort }[] = [];
   const c = createHomeController({
     startChat: vi.fn(),
     homeStore,

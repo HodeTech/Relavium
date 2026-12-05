@@ -30,6 +30,22 @@ export interface NotALegend {
 
 export const NOT_A_LEGEND: readonly NotALegend[] = [
   {
+    file: 'render/tui/chat-keys.ts',
+    contains: 'Ctrl+X then q',
+    reason: 'the key sequence label in the /help table, with its description in the next column',
+  },
+  {
+    file: 'chat/auto-risks-text.ts',
+    contains: 'Esc stops a turn at any time',
+    reason:
+      'a sentence of the text a person reads before accepting `auto` (ADR-0174 §3); it names a key in prose and is not a legend',
+  },
+  {
+    file: 'commands/init.ts',
+    contains: 'Type yes to create the checkout, or press Enter to cancel.',
+    reason: 'the line-based managed checkout confirmation asks for a yes reply',
+  },
+  {
     file: 'render/tui/legend-golden/',
     reason:
       'this directory: the recorders drive the producers and quote what they say, and the guard’s own tables and tests name keys; none of it is shown to a person',

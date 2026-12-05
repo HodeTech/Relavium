@@ -87,6 +87,13 @@ pub(crate) struct NativeIdentity {
     pub(crate) node_ino: u64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UndoCreationProfile {
+    pub(crate) uid: u32,
+    pub(crate) gid: u32,
+    pub(crate) mode: u32,
+}
+
 /// Methods run inside the common component's owned task, never as model capabilities.
 /// Publication may only return success when the configured primitive meets atomicity;
 /// documented incompatible partial-failure behavior cannot be enabled as uncertainty.
@@ -94,6 +101,16 @@ pub(crate) trait Profile {
     type ExistingSnapshot: Send;
     type ParentSnapshot: Send;
     type NewFileSnapshot: Send;
+
+    fn plain_undo_file(_file: &File) -> Result<Option<UndoCreationProfile>, NativeFailure> {
+        Ok(None)
+    }
+    fn plain_undo_creation(
+        _parent: &File,
+        _mask: Option<u32>,
+    ) -> Result<Option<UndoCreationProfile>, NativeFailure> {
+        Ok(None)
+    }
 
     fn operation_context() -> Result<Vec<u8>, NativeFailure> {
         Ok(Vec::new())
@@ -196,6 +213,12 @@ pub(crate) trait Profile {
         stage: &File,
         stage_parent: &File,
         stage_name: &OsStr,
+        parent: &File,
+        target: &OsStr,
+    ) -> Result<(), NativeFailure>;
+    #[cfg(not(target_os = "macos"))]
+    fn verify_published_private(
+        payload: &File,
         parent: &File,
         target: &OsStr,
     ) -> Result<(), NativeFailure>;

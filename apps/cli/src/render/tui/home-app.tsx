@@ -2,6 +2,7 @@ import { createMeasuredFrameAcknowledgement } from './measured-frame-acknowledge
 import { ToolReviewHost } from './tool-review-view.js';
 import { QuestionCardHost } from './question-card-view.js';
 import { CheckpointCardHost } from './checkpoint-card-view.js';
+import { InstructionConsentHost } from './instruction-consent-view.js';
 import { CliError } from '../../process/cli-error.js';
 import { NativePromptView } from './native-prompt-view.js';
 import { bindPopupHost, type PopupSheetSources } from '../../popups/popup-bind.js';
@@ -53,6 +54,7 @@ import {
 } from './chat-ink.js';
 import { chatFrameRows } from './chat-layout.js';
 import { useVisibleRenderFlush } from './render-acknowledgement.js';
+import { isQueueReleasing } from './type-ahead-queue.js';
 import {
   createTranscriptAcknowledgement,
   type TranscriptAcknowledgement,
@@ -172,6 +174,7 @@ export interface RootAppProps {
   readonly clipboard?: ClipboardWriter | undefined;
   /** Explicit masked review copy; independent of mouse selection preferences. */
   readonly reviewClipboard?: ClipboardWriter | undefined;
+  readonly writeApprovalControl?: ((sequence: string) => void | Promise<void>) | undefined;
   /** `[preferences].show_banner` (2.6.F Step 5g) — forwarded verbatim to `HomeView` (`showsLandingBlock`: absent or `true` draws page 1's block). */
   readonly showBanner?: boolean | undefined;
   /**
@@ -193,6 +196,7 @@ function ChatRegion(
     reviewSize: { cols: number; rows: number };
     reviewCustody: () => boolean;
     reviewClipboard: ClipboardWriter | undefined;
+    writeApprovalControl: ((sequence: string) => void | Promise<void>) | undefined;
     acknowledgement: TranscriptAcknowledgement;
     editor: EditorState;
     /** What owns the keyboard, as of this render (`overlay-flags.ts`): the region draws no idle prompt under a submode. */
@@ -249,6 +253,8 @@ function ChatRegion(
   }
   const {
     state,
+    queue,
+    queueControls,
     tick,
     color,
     mode,
@@ -261,6 +267,7 @@ function ChatRegion(
     approval,
     question,
     checkpoint,
+    instructionConsent,
   } = useSyncExternalStore(props.store.subscribe, props.store.getSnapshot);
   // Whether a sheet is docked, read from the store this region renders (ADR-0147 §1: the sheet takes the prompt block's place). The host's own
   // flags are computed when the HOME renders, which a card that the store publishes on its own does not cause, so they can be a frame behind it.
@@ -268,6 +275,7 @@ function ChatRegion(
     approval: approval !== undefined,
     question: question !== undefined,
     checkpoint: checkpoint !== undefined,
+    instructionConsent: instructionConsent !== undefined,
   });
   // Read the clock in THIS per-frame component (see the `now` prop doc) so the elapsed advances live.
   const nowMs = props.now();
@@ -313,6 +321,9 @@ function ChatRegion(
         reasoningEffort={reasoningEffort}
         reasoningVisible={reasoningVisible}
         attachments={props.attachments}
+        queue={queue}
+        queueControls={queueControls}
+        queueStore={props.store}
         busyCommand={props.shellCommand}
         columns={props.cols}
         viewport={viewport}
@@ -338,6 +349,7 @@ function ChatRegion(
         size={props.reviewSize}
         hasCustody={props.reviewCustody}
         clipboard={props.reviewClipboard}
+        writeControl={props.writeApprovalControl}
         color={color}
         waitClock={waitClock}
       />
@@ -356,6 +368,15 @@ function ChatRegion(
         hasCustody={props.reviewCustody}
         color={color}
         waitClock={waitClock}
+      />
+      <InstructionConsentHost
+        store={props.store}
+        size={props.reviewSize}
+        hasCustody={props.reviewCustody}
+        color={color}
+        waitClock={waitClock}
+        canCopy={props.reviewClipboard !== undefined}
+        writeControl={props.writeApprovalControl}
       />
       {/* The history search and the `@` completion list are host-drawn rows below the prompt that show stored names (a history line, a file name):
           they stand in the content column of the grid like the prompt block above them, never in the margin (unit 9). */}
@@ -394,7 +415,7 @@ function ChatRegion(
  * Returns whether the key was consumed.
  */
 export function routeKeyThroughCards(
-  controller: Pick<HomeController, 'handleKey' | 'interruptAnswered' | 'disarmInterrupt'>,
+  controller: Pick<HomeController, 'stopFromCard' | 'interruptAnswered' | 'disarmInterrupt'>,
   store: Pick<ChatStoreController, 'handleReviewInput'> | undefined,
   input: string,
   key: Parameters<HomeController['handleKey']>[1],
@@ -408,8 +429,7 @@ export function routeKeyThroughCards(
     return true;
   }
   if (action === 'abort') {
-    if (interrupt) controller.handleKey(input, key);
-    else controller.handleKey('\u001b', { escape: true });
+    controller.stopFromCard(interrupt);
     return true;
   }
   return false;
@@ -512,6 +532,9 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     props.popups?.subscribe ?? noPopupSubscribe,
     props.popups?.getSnapshot ?? closedPopups,
   );
+  useEffect(() => {
+    controller.reconsiderQueue();
+  }, [controller, popupSnapshot.open, prompt.active]);
   const notification = useSyncExternalStore(
     props.notifications?.subscribe ?? noPopupSubscribe,
     props.notifications?.getSnapshot ?? noNotification,
@@ -1013,14 +1036,19 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   };
 
   const readHomeKey = (input: string, key: Key): void => {
-    if (props.inputEnabled?.() === false) return;
+    const chatStore = controller.getSnapshot().session?.store;
+    if (props.inputEnabled?.() === false) {
+      chatStore?.noteForeignInput();
+      return;
+    }
     // Ink raw mode parses Ctrl-Z as Ctrl+`z` (some harnesses surface the literal SUB byte). Consume it BEFORE mouse,
     // overlays, and the Home controller so it can neither type into a prompt nor answer a pending approval.
     if (
       input === '\x1a' ||
       (key.ctrl === true && key.meta !== true && input.toLowerCase() === 'z')
     ) {
-      controller.getSnapshot().session?.store.invalidateToolReview();
+      chatStore?.noteForeignInput();
+      chatStore?.invalidateToolReview();
       homeFrame.invalidate();
       cardFrame.invalidate();
       popupAcknowledgement?.invalidate();
@@ -1029,6 +1057,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     }
     if (props.nativePrompt?.getSnapshot().active === true) {
       if (consumeMouseReport(input)) return;
+      if (chatStore?.consumeHeldQueueInput(input, key) === true) return;
       if (nativeAcknowledgement?.inputVisible(input, key) !== true) {
         if (
           key.escape ||
@@ -1047,24 +1076,40 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       props.nativePrompt.input(input, key);
       return;
     }
-    if (controller.getSnapshot().nativeActionBusy) return;
+    if (controller.getSnapshot().nativeActionBusy) {
+      chatStore?.noteForeignInput();
+      return;
+    }
     // An open popup owns every key (ADR-0148 §2): this root is the one reader and routes them to it, as it routes them to a card. A mouse
     // report is consumed first so its bytes can never type into the popup.
     if (props.popups?.getSnapshot().open === true) {
       if (consumeMouseReport(input)) return;
+      if (chatStore?.consumeHeldQueueInput(input, key) === true) return;
       props.popups.input(input, key);
+      if (key.escape === true && !props.popups.getSnapshot().open)
+        chatStore?.noteQueueOverlayEscape();
       return;
     }
     if (consumeMouseReport(input)) return;
-    if (routeKeyThroughCards(controller, controller.getSnapshot().session?.store, input, key))
-      return;
+    if (routeKeyThroughCards(controller, chatStore, input, key)) return;
     if (routeHomeInput(input, key)) return;
     if (altChat) {
       // Esc DISMISSES a live selection. Gated on an IDLE chat: while a turn streams, Esc is the mid-turn ABORT that
       // `controller.handleKey` reduces, and shadowing an abort with a cosmetic clear would be a bad trade. Mirrors
       // ChatApp exactly — a click still clears the highlight mid-turn.
-      const chatRunning = state.session?.store.getSnapshot().state.status === 'running';
-      if (key.escape === true && !chatRunning && selectionRef.current !== undefined) {
+      const chat = chatStore?.getSnapshot();
+      const host = controller.getSnapshot();
+      const chatRunning =
+        chat?.state.status === 'running' ||
+        (chat !== undefined && isQueueReleasing(chat.queue)) ||
+        host.submitBusy ||
+        host.shellBusy;
+      if (
+        key.escape === true &&
+        chat?.queueControls === undefined &&
+        !chatRunning &&
+        selectionRef.current !== undefined
+      ) {
         applySelection(undefined);
         return;
       }
@@ -1083,20 +1128,27 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // one `text` event, so a multi-line block appends verbatim and a pasted approval token never reaches the key
   // reducers (ADR-0068). The controller gates it (drops behind an overlay / pending approval / mid-turn).
   usePaste((text) => {
-    if (props.inputEnabled?.() === false) return;
+    const current = controller.getSnapshot();
+    if (props.inputEnabled?.() === false) {
+      current.session?.store.noteForeignInput();
+      return;
+    }
     if (props.nativePrompt?.getSnapshot().active === true) {
       if (nativeAcknowledgement?.pasteVisible() === true) props.nativePrompt.paste(text);
       else props.nativePrompt.unseenInput();
       return;
     }
-    if (controller.getSnapshot().nativeActionBusy) return;
+    if (current.nativeActionBusy) {
+      current.session?.store.noteForeignInput();
+      return;
+    }
     // A paste goes into a popup's text field or nowhere: never to the composer behind it.
     if (props.popups?.getSnapshot().open === true) {
       props.popups.paste(text);
       return;
     }
     const live = getSizeRef.current();
-    if (controller.getSnapshot().mode !== 'chat' && !homeFitsTerminal(live.cols, live.rows)) return;
+    if (current.mode !== 'chat' && !homeFitsTerminal(live.cols, live.rows)) return;
     controller.handlePaste(text);
   });
   const flushVisible = useVisibleRenderFlush(
@@ -1149,6 +1201,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
               holdsCustody(liveOverlays())
             }
             reviewClipboard={props.reviewClipboard}
+            writeApprovalControl={props.writeApprovalControl}
             editor={state.input}
             composerCursor={drawing === undefined}
             provider={state.session.provider}
@@ -1444,7 +1497,7 @@ export function homePopupRefusal(
   const cards = cardFlagsFrom(state.session?.store.getSnapshot());
   return popupRefusal({
     starting: state.mode === 'loading',
-    cards: cards.approval || cards.review || cards.question || cards.checkpoint,
+    cards: cards.review || dockedCardOpen(cards),
     sheet:
       native?.active === true ||
       state.exitGuard !== undefined ||
@@ -1471,7 +1524,7 @@ export function homeSheetSources(
       const state = controller.getSnapshot();
       const cards = cardFlagsFrom(state.session?.store.getSnapshot());
       return {
-        card: cards.approval || cards.question || cards.checkpoint,
+        card: dockedCardOpen(cards),
         native: native?.getSnapshot().active === true,
         exitGuard: state.exitGuard !== undefined,
         gateCard: state.screen?.kind === 'gate-card',
@@ -1529,7 +1582,7 @@ function notificationHeld(
   size: { readonly cols: number; readonly rows: number },
 ): boolean {
   const cards = cardFlagsFrom(state.session?.store.getSnapshot());
-  if (cards.approval || cards.review || cards.question || cards.checkpoint) return true;
+  if (cards.review || dockedCardOpen(cards)) return true;
   if (prompt.active || state.exitGuard !== undefined || state.screen !== undefined) return true;
   if (popup.frame !== undefined && currentStep(popup.frame).spec.holds !== undefined) return true;
   if (flags.replacesBody || state.mode === 'loading' || !homeFitsTerminal(size.cols, size.rows))

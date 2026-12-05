@@ -22,7 +22,7 @@ import {
   normalizeNodeFsIdentity,
 } from './fs-stage-inventory.js';
 import { createSyntheticPinnedStage } from './fs-stage.test-support.js';
-import { createNodeFsCapability } from './fs.js';
+import { createNodeFsCapability, readJailedFile } from './fs.js';
 import { loadNativeMetadataWriteAdapter } from './fs-native-metadata.js';
 import { openLocalDb } from '../../db/open.js';
 import { prepareGlobalPreferences } from '../../config/write.js';
@@ -160,6 +160,25 @@ afterEach(async () => {
   seam.log.length = 0;
   await rm(home, { recursive: true, force: true });
 });
+
+it.skipIf(process.platform === 'win32')(
+  'refreshes the inventory for an opened payload registered after capture',
+  async () => {
+    const beforeRegistration = await captureFsStageInventory(home);
+    const { payload } = await createSyntheticPinnedStage(home, workspace);
+    const identity = await stat(payload, { bigint: true });
+    expect(() => beforeRegistration.assertIdentity(identity)).not.toThrow();
+    await expect(
+      readJailedFile(payload, 1024, true, undefined, undefined, undefined, beforeRegistration),
+    ).rejects.toBeInstanceOf(FsStageInventoryError);
+
+    const ordinary = join(workspace, 'payload');
+    await writeFile(ordinary, 'ordinary');
+    await expect(
+      readJailedFile(ordinary, 1024, true, undefined, undefined, undefined, beforeRegistration),
+    ).resolves.toMatchObject({ kind: 'file' });
+  },
+);
 
 it('protects the private index namespace and its opened objects independently of pinned stages', async () => {
   const lock = join(index, 'inventory.lock');

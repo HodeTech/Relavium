@@ -4,7 +4,7 @@ import type { RecordedResponse } from '../replay.js';
 /** Synthetic protocol seeds, authored independently of adapter lowering or captured requests. */
 export type WireProvider = 'anthropic' | 'openai' | 'deepseek' | 'gemini';
 export type WireMethod = 'generate' | 'stream';
-export type WireScenario = 'structured' | 'named' | 'continuation' | 'final';
+export type WireScenario = 'structured' | 'named' | 'continuation' | 'final' | 'cache';
 
 const jsonSchema = {
   type: 'object',
@@ -226,10 +226,42 @@ function expectedBody(
   provider: WireProvider,
   method: WireMethod,
   scenario: WireScenario,
+  cacheEnabled: boolean,
 ): JsonValue {
   const body = {
-    ...(scenario === 'structured' ? structuredBodies[provider] : toolBodies[provider]),
+    ...(scenario === 'structured' || scenario === 'cache'
+      ? structuredBodies[provider]
+      : toolBodies[provider]),
   };
+  if (scenario === 'cache') {
+    if (provider === 'anthropic') {
+      body['model'] = 'claude-haiku-5-5';
+      delete body['temperature'];
+      body['messages'] = [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: 'Prefix. ',
+              ...(cacheEnabled ? { cache_control: { type: 'ephemeral' } } : {}),
+            },
+            { type: 'text', text: 'Return JSON.' },
+          ],
+        },
+      ];
+      if (cacheEnabled) body['cache_control'] = { type: 'ephemeral' };
+    } else if (provider === 'gemini') {
+      body['contents'] = [
+        { role: 'user', parts: [{ text: 'Prefix. ' }, { text: 'Return JSON.' }] },
+      ];
+    } else {
+      body['messages'] = [
+        { role: 'system', content: 'Return the requested JSON object.' },
+        { role: 'user', content: 'Prefix. Return JSON.' },
+      ];
+    }
+  }
   if (scenario === 'named' || scenario === 'continuation' || scenario === 'final') {
     const named = scenario === 'named';
     if (provider === 'anthropic')
@@ -292,7 +324,8 @@ function response(
 ): RecordedResponse {
   const tool = scenario === 'named' || scenario === 'continuation';
   const signed = scenario === 'continuation';
-  const text = scenario === 'structured' ? '{"ok":true}' : 'Paris is sunny at 18 C.';
+  const text =
+    scenario === 'structured' || scenario === 'cache' ? '{"ok":true}' : 'Paris is sunny at 18 C.';
   let body: string;
   if (provider === 'anthropic') {
     const content = tool
@@ -481,6 +514,7 @@ export function canonicalWireExchange(
   provider: WireProvider,
   method: WireMethod,
   scenario: WireScenario,
+  cacheEnabled = true,
 ): ExpectedExchange {
   const origin =
     provider === 'anthropic'
@@ -508,7 +542,7 @@ export function canonicalWireExchange(
       path,
       query: provider === 'gemini' && method === 'stream' ? '?alt=sse' : '',
       headers,
-      body: { kind: 'json', value: expectedBody(provider, method, scenario) },
+      body: { kind: 'json', value: expectedBody(provider, method, scenario, cacheEnabled) },
     },
     response: response(provider, method, scenario),
   };

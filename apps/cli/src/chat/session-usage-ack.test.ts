@@ -4,6 +4,7 @@ import {
   createSessionUsageStore,
   runMigrations,
 } from '@relavium/db';
+import { noInstructions } from '../instructions/options.js';
 import type { RunOrSessionEvent } from '@relavium/shared';
 import { expect, it, vi } from 'vitest';
 
@@ -53,6 +54,8 @@ async function fixture(
   const usage = createSessionUsageStore(client.db);
   const notes: string[] = [];
   const built = await buildChatSession({
+    requestContext: 'none',
+    instructions: noInstructions,
     chat,
     agentRef: undefined,
     cwd: '/tmp',

@@ -12,6 +12,9 @@ export type ToolErrorCode =
   | 'effect_conflict' // another attempt already holds this effect's journal identity (ADR-0080) — a refusal
   | 'effect_unrecorded' // the effect LANDED and its journal record could not be completed (ADR-0080 §7)
   | 'execution_failed' // the host capability threw a non-cancel error
+  | 'timed_out' // a model's command ran past the session's time limit and was stopped (ADR-0174 §3.6)
+  | 'start_failed' // a model's command could not be started after it was prepared (ADR-0174 §3.6)
+  | 'unverified' // a model's confined command ran, but its outcome could not be proven (ADR-0174 §3.6)
   | 'cancelled'; // the run's AbortSignal fired during the tool — the cooperative-cancel path
 
 /** Base for every tool-dispatch error — narrow on {@link code}, never on `message`. */

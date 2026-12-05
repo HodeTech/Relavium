@@ -5,6 +5,7 @@
  * nothing; a typed `/mode` for the mode already in force says it once and writes no row; and the line a widening whose row could not be written
  * says is the product's own wording, short enough to be read whole beside a popup's way back.
  */
+import { noInstructions } from '../instructions/options.js';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,12 +28,10 @@ import { resolveConfig } from '../config/resolve.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import { MODE_CHANGE_RUNNING_NOTICE } from '../render/tui/chat-input.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
-import type { KeychainStore } from '../secrets/keychain.js';
 import { captureIo } from '../test-support.js';
 import { TURN_COMPLETED, TURN_STARTED } from './chat-mode-control.test-support.js';
+import { acceptanceStub } from '../chat/auto-acceptance.test-support.js';
 import { createChatLineHandler, type ChatLineHandler } from './chat.js';
-
-const keychain: KeychainStore = { get: () => null, set: () => undefined, delete: () => false };
 
 let cwd: string;
 let home: string;
@@ -88,6 +87,8 @@ afterEach(async () => {
 /** An interactive chat over a real session, store and persister, its announcements bound as the host binds them. */
 async function made(): Promise<Rig> {
   const built = await buildChatSession({
+    requestContext: 'none',
+    instructions: noInstructions,
     chat: resolveConfig({}).chat,
     outputStoreFactory: () => Promise.resolve(undefined),
     agentRef: undefined,
@@ -122,10 +123,10 @@ async function made(): Promise<Rig> {
       store: chat,
       persister,
       doctorProbes: { keychain: () => undefined, config: () => undefined, toolHost: {} },
+      autoAcceptance: acceptanceStub().acceptance,
     },
     {
-      keychain,
-      io: { ...io, stdoutIsTty: true },
+      io: { ...io, stdoutIsTty: true, stdinIsTty: true },
       global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
     },
   );

@@ -63,7 +63,10 @@ function events() {
       toolId,
       toolInput: {},
     }),
-    toolResult: (toolId: string, success = true): SessionStreamHandleEvent => ({
+    toolResult: (
+      toolId: string,
+      success = true,
+    ): Extract<SessionStreamHandleEvent, { type: 'agent:tool_result' }> => ({
       type: 'agent:tool_result',
       ...stamp(),
       nodeId: NODE,
@@ -71,13 +74,19 @@ function events() {
       success,
       outputSummary: success ? 'ok' : 'failed',
     }),
-    cost: (cumulative: number, model: string = MODEL): SessionStreamHandleEvent => ({
+    cost: (
+      cumulative: number,
+      model: string = MODEL,
+      cache: { read?: number; written?: number } = {},
+    ): SessionStreamHandleEvent => ({
       type: 'cost:updated',
       ...stamp(),
       nodeId: NODE,
       model, // defaults to the bound MODEL; a test passes a DIFFERENT id to simulate a within-turn failover
       inputTokens: 10,
       outputTokens: 5,
+      ...(cache.read === undefined ? {} : { cacheReadTokens: cache.read }),
+      ...(cache.written === undefined ? {} : { cacheWriteTokens: cache.written }),
       costMicrocents: cumulative,
       cumulativeCostMicrocents: cumulative,
     }),
@@ -122,6 +131,34 @@ const reduceAll = (evs: readonly SessionStreamHandleEvent[]): SessionViewState =
   evs.reduce(reduceSessionEvent, initialSessionViewState(undefined, INLINE_TRANSCRIPT_BOUND));
 
 describe('session-view-model', () => {
+  it('keeps verified writes and the inspection notice visible after an aborted turn', () => {
+    const ev = events();
+    const state = [
+      ev.started(),
+      ev.turnStarted(),
+      ev.toolCall('run_command'),
+      {
+        ...ev.toolResult('run_command', false),
+        managedCommandAttention: {
+          progress: {
+            exitCode: 0,
+            confirmedWrites: 1,
+            publication: 'refused' as const,
+            cleanup: 'released' as const,
+            pendingWrite: true,
+          },
+        },
+      },
+      ev.turnCompleted({ stopReason: 'aborted' }),
+    ].reduce(reduceSessionEvent, initialSessionViewState(undefined, INLINE_TRANSCRIPT_BOUND));
+    expect(state.transcript).toContainEqual(
+      expect.objectContaining({
+        role: 'notice',
+        text: 'The confined command exited with code 0. 1 file write confirmed. Publication needs verification. One later write needs verification. Inspect the workspace before repeating the command.',
+      }),
+    );
+  });
+
   it('records agent + model from session:started', () => {
     const e = events();
     const state = reduceAll([e.started()]);
@@ -849,6 +886,31 @@ describe('session-view-model — live-turn feedback + attribution (2.5.H)', () =
     ]);
     const last = state.transcript.at(-1);
     expect(last?.role === 'assistant' && last.summary?.model).toBe('claude-opus-4-8');
+  });
+
+  it("sums a turn's recorded cache tokens from its cost:updated events, and starts each turn from zero", () => {
+    const e = events();
+    const state = reduceAll([
+      e.started(),
+      e.turnStarted(),
+      e.cost(1, undefined, { read: 0, written: 900 }), // round 1 writes the cache
+      e.toolCall('read_file'),
+      e.cost(2, undefined, { read: 900, written: 50 }), // round 2 reads it back
+      e.token('done'),
+      e.turnCompleted(),
+      // A call between turns (a compaction summary) must not be counted into the next turn.
+      e.cost(3, undefined, { read: 7_000, written: 7_000 }),
+      e.turnStarted(),
+      e.cost(4), // the next turn's one call records no cache token at all
+      e.token('again'),
+      e.turnCompleted(),
+    ]);
+    const summaries = state.transcript.flatMap((entry) =>
+      entry.role === 'assistant' && entry.summary !== undefined ? [entry.summary] : [],
+    );
+    expect(summaries).toHaveLength(2);
+    expect(summaries[0]?.cache).toEqual({ input: 20, read: 900, written: 950 });
+    expect(summaries[1]).not.toHaveProperty('cache'); // no leak from the turn before, nor from the call between them
   });
 
   it('omits the summary model when the committed model equals the bound model (no redundant noise)', () => {

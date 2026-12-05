@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { noInstructions } from '../instructions/options.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +12,7 @@ import { createChatModeControl } from '../commands/chat.js';
 import { resolveConfig } from '../config/resolve.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
+import { acceptanceStub } from './auto-acceptance.test-support.js';
 import { buildChatSession } from './session-host.js';
 import { StartingModeAuthority, type StartingModePreference } from './starting-mode.js';
 import {
@@ -46,7 +48,7 @@ describe('starting auto at the real captured-turn final dispatch gate', () => {
     'not-revoked',
   ] as const)('%s while durable preparation is in flight', async (change) => {
     const workspace = mkdtempSync(join(tmpdir(), 'rlv-mode-dispatch-'));
-    const authority = new StartingModeAuthority(true, auto);
+    const authority = new StartingModeAuthority(true, auto, acceptanceStub().acceptance);
     let release: () => void = () => undefined;
     const preparing = new Promise<void>((resolve) => {
       release = resolve;
@@ -73,6 +75,8 @@ describe('starting auto at the real captured-turn final dispatch gate', () => {
     let claims = 0;
     let discards = 0;
     const built = await buildChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       startingMode: authority.resolve(() => auto),
       chat: resolveConfig({}).chat,
       operatorHomeDir: workspace,

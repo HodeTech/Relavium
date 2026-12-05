@@ -1,6 +1,8 @@
-import type { ToolHost } from '@relavium/core';
+import { ToolPreparationError, type ToolHost } from '@relavium/core';
+import type { AbortSignalLike } from '@relavium/shared';
 
 import type { ProviderResolver } from '../engine/providers.js';
+import { GitReadConfinementUnavailableError } from '../engine/tool-host/git-read.js';
 import { sanitizeInline } from '../render/sanitize.js';
 import { glyphOf, markWithWord, type StatusGlyphRole } from '../render/tui/glyphs.js';
 
@@ -99,6 +101,31 @@ export function checkTools(host: ToolHost): DoctorCheck {
   return okCheck('tools', 'wired tools', wired.length > 0 ? wired.join(', ') : 'none');
 }
 
+export async function checkGitRead(
+  host: ToolHost,
+  signal?: AbortSignalLike,
+): Promise<DoctorCheck | undefined> {
+  if (host.git?.availability === undefined) return undefined;
+  try {
+    const available = await host.git.availability(signal);
+    if (available === 'ready') return okCheck('git-read', 'Git inspection', 'available');
+    return warnCheck(
+      'git-read',
+      'Git inspection',
+      available === 'unsupported' ? 'requires Git 2.32 or newer' : 'trusted executable unavailable',
+    );
+  } catch (cause) {
+    return warnCheck(
+      'git-read',
+      'Git inspection',
+      cause instanceof GitReadConfinementUnavailableError ||
+        (cause instanceof ToolPreparationError && cause.reason === 'confinement_start_failed')
+        ? 'OS confinement could not be verified'
+        : 'could not check the local executable',
+    );
+  }
+}
+
 // ── the orchestrator ─────────────────────────────────────────────────────────
 
 /** The injected probes the checks run over — fast tier always; the `--deep` async probes only when present. */
@@ -107,6 +134,11 @@ export interface DoctorProbes {
   readonly config: () => void;
   readonly toolHost: ToolHost;
   readonly globalArtifacts?: () => string | undefined;
+  readonly notes?: () => Promise<DoctorCheck>;
+  readonly confinement?: (deep: boolean) => Promise<DoctorCheck>;
+  /** A chat's reviewer rows while it is `shadow` or `on` (ADR-0158 section 12): a local reading, none while it is `off`. */
+  readonly reviewer?: (deep: boolean) => readonly DoctorCheck[];
+  readonly instructions?: () => Promise<readonly DoctorCheck[]>;
   /** `--deep`: validate each configured provider key with a minimal live request (redacted on failure). */
   readonly deepProviders?: () => Promise<readonly DoctorCheck[]>;
   /** `--deep`: probe each declared MCP server (bounded timeout, closed immediately). */
@@ -126,9 +158,33 @@ export async function runDoctorChecks(deep: boolean, probes: DoctorProbes): Prom
     checkConfig(probes.config),
     checkTools(probes.toolHost),
   ];
+  if (probes.confinement !== undefined) checks.push(await probes.confinement(deep));
+  if (probes.reviewer !== undefined) checks.push(...probes.reviewer(deep));
   const artifacts = probes.globalArtifacts?.();
+  const git = await checkGitRead(probes.toolHost);
+  if (git !== undefined) checks.push(git);
   if (artifacts !== undefined)
     checks.push(warnCheck('global-artifacts', 'global artifacts', artifacts));
+  if (probes.instructions !== undefined) {
+    try {
+      checks.push(...(await probes.instructions()));
+    } catch {
+      checks.push(
+        warnCheck(
+          'instructions-sources',
+          'Instruction sources',
+          'the local files could not be inspected',
+        ),
+      );
+    }
+  }
+  if (probes.notes !== undefined) {
+    try {
+      checks.push(await probes.notes());
+    } catch {
+      checks.push(warnCheck('notes', 'Notes', 'the private Notes store could not be read'));
+    }
+  }
   if (deep) {
     // Run the two deep tiers CONCURRENTLY (each is itself a `Promise.all` over its targets), so the worst case is
     // the slower tier, not their sum. The output order (providers, then MCP) is preserved.

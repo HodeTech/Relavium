@@ -253,12 +253,11 @@ describe('assembleToolEnv', () => {
 });
 
 describe('wiredToolIds (advertise-filter)', () => {
-  // The arms are built by the real factory (lazy — no disk I/O until a method is called, and the filter only
-  // checks arm PRESENCE), so no unsafe casts. The workspace path is never touched here.
+  // The real factory pins the workspace. These tests inspect the advertised arms without dispatching work.
   const fsHost: ToolHost = assembleToolEnv({
     profile: 'workflow-read-write',
     fsScopeTier: 'sandboxed',
-    workspaceDir: '/tmp/relavium-advertise-filter',
+    workspaceDir: process.cwd(),
   }).host;
   const mcpHost: ToolHost = { ...fsHost, mcp: { call: () => Promise.resolve(undefined) } };
   const mcpCallDef = BUILTIN_TOOLS.find((d) => d.id === 'mcp_call');
@@ -266,9 +265,11 @@ describe('wiredToolIds (advertise-filter)', () => {
   const mcpTool: ToolDef = { ...mcpCallDef, id: 'mcp__server__read', source: 'mcp' };
   const defs = [...BUILTIN_TOOLS, mcpTool];
 
-  it('keeps fs/process tools when those arms are wired', () => {
-    const kept = wiredToolIds(['read_file', 'list_directory', 'git_status'], fsHost, defs);
-    expect(kept).toEqual(['read_file', 'list_directory', 'git_status']);
+  it('keeps fs and Git tools when their arms are wired', () => {
+    const grant = ['read_file', 'list_directory', 'git_status', 'git_inspect'];
+    expect(wiredToolIds(grant, fsHost, defs)).toEqual(grant);
+    const processOnly: ToolHost = fsHost.process === undefined ? {} : { process: fsHost.process };
+    expect(wiredToolIds(grant, processOnly, defs)).toEqual([]);
   });
 
   it('drops egress (http/search) tools when the egress arm is absent', () => {
@@ -400,12 +401,24 @@ describe('wiredToolIds (advertise-filter)', () => {
     expect(byId.get('invoke_agent')?.requiresDelegate).toBe('invokeAgent');
     expect(byId.get('read_media')?.requiresDelegate).toBe('mediaRead');
     expect(byId.get('ask_user')?.requiresDelegate).toBe('askUser');
+    expect(byId.get('propose_note')?.requiresDelegate).toBe('noteProposal');
+    expect(byId.get('recall_note')?.requiresDelegate).toBe('noteRecall');
+    expect(byId.get('use_skill')?.requiresDelegate).toBe('useSkill');
+    expect(byId.get('read_skill_file')?.requiresDelegate).toBe('readSkillFile');
     // And nothing else claims one — a stray declaration would silently un-advertise a working tool.
     expect(
       BUILTIN_TOOLS.filter((d) => d.requiresDelegate !== undefined)
         .map((d) => d.id)
         .sort(),
-    ).toEqual(['ask_user', 'invoke_agent', 'read_media']);
+    ).toEqual([
+      'ask_user',
+      'invoke_agent',
+      'propose_note',
+      'read_media',
+      'read_skill_file',
+      'recall_note',
+      'use_skill',
+    ]);
   });
 
   it('keeps os tools (read_clipboard/notify) even when host.os is absent — the EA1 backstop is their gate', () => {

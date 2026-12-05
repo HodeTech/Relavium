@@ -254,9 +254,13 @@ function setup(
 
 describe('driveHome native provider setup', () => {
   it(
-    'wires Home init to the shared native core without changing operator config or building a chat',
+    'reviews Home init instructions before writing and keeps provider setup and chat state intact',
     { timeout: 30_000 },
     async () => {
+      const operator = mkdtempSync(join(tmpdir(), 'relavium-init-operator-'));
+      paths.push(operator);
+      vi.stubEnv('HOME', operator);
+      vi.stubEnv('USERPROFILE', operator);
       const f = setup();
       const p = await f.ready();
       const ui = p.nativePrompt;
@@ -281,6 +285,21 @@ describe('driveHome native provider setup', () => {
           setTimeout(resolve, OPENING_LOCKOUT_WAIT_MS);
         });
         ui.input('y', { ...key, ctrl: true });
+        const instructions = join(dirname(f.path), 'AGENTS.md');
+        await vi.waitFor(
+          () => expect(ui.getSnapshot().message).toContain('AGENTS.md preview 1 of 2'),
+          { timeout: STEP_WAIT_MS },
+        );
+        expect(existsSync(instructions)).toBe(false);
+        await choose(ui, 'next');
+        await vi.waitFor(() => expect(ui.getSnapshot().kind).toBe('chord'), {
+          timeout: STEP_WAIT_MS,
+        });
+        expect(existsSync(instructions)).toBe(false);
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, OPENING_LOCKOUT_WAIT_MS);
+        });
+        ui.input('y', { ...key, ctrl: true });
         // A flow that wrote ends in its Done step, closed by `Esc`; nothing goes to the Home notice.
         await vi.waitFor(() => expect(ui.getSnapshot().final).toBe('ok'), {
           timeout: STEP_WAIT_MS,
@@ -290,12 +309,17 @@ describe('driveHome native provider setup', () => {
           timeout: STEP_WAIT_MS,
         });
         expect(readdirSync(marker).sort()).toEqual(['agents', 'workflows']);
+        expect(readFileSync(instructions, 'utf8')).toContain('Guidance for AI agents');
         expect(readFileSync(f.path, 'utf8'), '/init writes no operator config').toBe(skipped);
         expect(p.controller.getSnapshot().notice).toBeUndefined();
         expect(f.built).toEqual([]);
       } finally {
         ui.input('', { ...key, escape: true });
-        await f.end(p);
+        try {
+          await f.end(p);
+        } finally {
+          vi.unstubAllEnvs();
+        }
       }
     },
   );
@@ -377,7 +401,7 @@ describe('driveHome native provider setup', () => {
         let chosen: string;
         if (route === 'picker') {
           // The `/models` popup on the bare Home: another keyed OpenAI model, its form's `Enter` sets the default of new chats.
-          const popups = await openModelsPopup(p);
+          const popups = await openModelsPopup(p, { tryMs: 2_000 });
           const listed = popups.getSnapshot().frame?.steps[0]?.content;
           if (listed?.kind !== 'list') throw new Error('the /models popup listed nothing');
           const row = listed.rows.find(
@@ -395,8 +419,9 @@ describe('driveHome native provider setup', () => {
           const { state } = currentStep(frame);
           const index = visibleRows(state).findIndex((candidate) => candidate.id === chosen);
           if (index < 0) throw new Error('Selected model not visible');
-          while ((popups.getSnapshot().frame?.steps[0]?.selected ?? index) < index)
+          for (let press = state.selected; press < index; press += 1)
             popups.input('', { downArrow: true });
+          expect(popups.getSnapshot().frame?.steps[0]?.selected).toBe(index);
           popups.input('', { return: true });
           await settleModelsForm(popups); // the form is a frame of its own, with its own settle
           popups.input('', { return: true });
@@ -421,7 +446,7 @@ describe('driveHome native provider setup', () => {
         }
         expect(readFileSync(f.path, 'utf8')).toContain(chosen);
         // The popup opens on the default in force now: the model just saved.
-        const reopened = await openModelsPopup(p);
+        const reopened = await openModelsPopup(p, { tryMs: 2_000 });
         const frame = reopened.getSnapshot().frame;
         if (!frame) throw new Error('the /models popup did not open');
         const { state } = currentStep(frame);
@@ -441,8 +466,6 @@ describe('driveHome native provider setup', () => {
         await f.end(p);
       }
     },
-    // ~10 s of real waits each (two guarded rows, two popup settles, the /models form) at low load; a loaded CI runner needs the margin (AR-2).
-    30_000,
   );
 
   it('waits for mounted renderer and paints rewrite notice before granting a standard source and starter default', async () => {

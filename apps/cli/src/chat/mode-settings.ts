@@ -1,14 +1,16 @@
-import type { ChatMode } from '@relavium/shared';
+import { AUTO_RISKS_VERSION, type ChatMode } from '@relavium/shared';
 
 import {
   globalConfigPath,
+  prepareAutoRisksAccepted,
   prepareDefaultChatMode,
   type ConfigWriteResult,
   type PreparedConfigWrite,
 } from '../config/write.js';
 import { CliError } from '../process/errors.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
-import { CHAT_MODES, MODE_DESCRIPTION } from './chat-mode.js';
+import { acceptAndSaveWriterQuestion } from './auto-risks-text.js';
+import { CHAT_MODES } from './chat-mode.js';
 import { MODE_EFFECT } from './mode-effects.js';
 import {
   startingModePreference,
@@ -32,6 +34,12 @@ export interface ModeSettingsOptions {
     assertAdmitting: () => void,
   ) => ConfigWriteResult | Promise<ConfigWriteResult>;
   readonly prepare?: (mode: ChatMode) => PreparedConfigWrite;
+  /**
+   * `auto` only ([ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) §3): the person has read
+   * the text of the acceptance, and the ONE confirmation that follows writes `auto_risks_accepted` together with `default_mode = auto` in one
+   * publication. Set only by the popup that showed the text; the confirmation names the acceptance in place of the risk sentence.
+   */
+  readonly acceptRisks?: true;
 }
 
 function selectedMode(value: string | symbol): ChatMode | undefined {
@@ -84,16 +92,19 @@ export async function runModeSettings(options: ModeSettingsOptions): Promise<voi
         options: CHAT_MODES.map((value) => ({
           value,
           label: value,
-          hint: MODE_DESCRIPTION[value],
+          hint: MODE_EFFECT[value].short,
         })),
         initialValue: preference.globalMode,
       }),
     );
     assertAdmitting();
     if (mode === undefined) return;
-    const autoRisk = mode === 'auto' ? `${AUTO_RISK} ` : '';
+    const accepting = options.acceptRisks === true && mode === 'auto';
+    const autoRisk = mode === 'auto' && !accepting ? `${AUTO_RISK} ` : '';
     const confirmed = await options.flow.confirm(
-      `${autoRisk}Save ${mode} as the global startup default?${override}`,
+      accepting
+        ? `${acceptAndSaveWriterQuestion()}${override}`
+        : `${autoRisk}Save ${mode} as the global startup default?${override}`,
       false,
     );
     if (confirmed !== true) return;
@@ -105,19 +116,33 @@ export async function runModeSettings(options: ModeSettingsOptions): Promise<voi
     const confirmationRevision = options.runtime.authority.revocationRevision;
     const observer = publicationObserver(options.runtime, mode, preference.globalMode);
     assertAdmitting();
+    const target =
+      options.runtime.configPath === globalConfigPath(options.runtime.homeDir)
+        ? undefined
+        : options.runtime.configPath;
     const prepared =
       options.prepare?.(mode) ??
-      prepareDefaultChatMode(
-        mode,
-        options.runtime.homeDir,
-        options.runtime.configPath === globalConfigPath(options.runtime.homeDir)
-          ? undefined
-          : options.runtime.configPath,
-        observer,
-      );
+      (accepting
+        ? prepareAutoRisksAccepted(
+            AUTO_RISKS_VERSION,
+            options.runtime.homeDir,
+            target,
+            observer,
+            options.runtime.configWriteDirectories(options.cwd),
+            mode,
+          )
+        : prepareDefaultChatMode(
+            mode,
+            options.runtime.homeDir,
+            target,
+            observer,
+            options.runtime.configWriteDirectories(options.cwd),
+          ));
     const result = await options.publish(prepared, assertAdmitting);
     published = true;
     publishedMode = mode;
+    // Both keys went out in this one publication: the live value of this invocation follows at once (the confirmation said it would).
+    if (accepting) options.runtime.authority.acceptance.recordAccepted();
     // Publication remains factual after cancellation, but a stale UI continuation cannot widen authority.
     if (mode === 'auto') {
       assertAdmitting();
@@ -146,26 +171,24 @@ async function selectStartupAction(
   const action = await options.flow.select({
     message: `Current mode: ${current}. Change current mode or save a startup default.`,
     options: [
-      ...CHAT_MODES.map((mode) => ({ value: mode, label: mode, hint: MODE_DESCRIPTION[mode] })),
+      // `auto` is not offered here: this path shows no text and takes no acceptance, and `auto` needs both (ADR-0174 §3). It is chosen in `/mode`.
+      ...CHAT_MODES.filter((mode) => mode !== 'auto').map((mode) => ({
+        value: mode,
+        label: mode,
+        hint: MODE_EFFECT[mode].short,
+      })),
       {
         value: 'save-startup',
         label: 'Save startup default',
         hint: 'Separate global preference',
       },
     ],
-    initialValue: current,
+    initialValue: current === 'auto' ? 'save-startup' : current,
   });
   assertAdmitting();
   const mode = selectedMode(action);
   if (mode !== undefined) {
-    if (mode === 'auto') {
-      const confirmed = await options.flow.confirm(
-        `${AUTO_RISK} Use auto for this session?`,
-        false,
-      );
-      assertAdmitting();
-      if (confirmed !== true) return false;
-    }
+    if (mode === 'auto') return false; // never offered; a flow that answers it anyway changes nothing
     options.onCurrentMode(mode);
     options.notice(`Current mode: ${mode}. Startup default unchanged.`);
     return false;
@@ -231,6 +254,7 @@ export function runStartupDefaultSave(
     assertAdmitting: options.assertAdmitting,
     publish: options.publish,
     ...(options.prepare === undefined ? {} : { prepare: options.prepare }),
+    ...(options.acceptRisks === true ? { acceptRisks: true as const } : {}),
     flow: {
       ...flow,
       // The one selection of the startup branch, answered with the mode the person chose; a mode the branch does not offer saves nothing.

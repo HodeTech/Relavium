@@ -323,9 +323,12 @@ export {
   // Context compaction (ADR-0062): the auto-compaction default threshold + the summariser system prompt.
   DEFAULT_COMPACT_THRESHOLD,
   SessionStateError,
+  // The id scheme of a command the person typed (`!`): the reviewer is never asked about one (ADR-0158 section 2).
+  isUserCommandCallId,
 } from './engine/agent-session.js';
 export type {
   SessionDeps,
+  RequestComposition,
   AgentSessionParams,
   SessionEventSink,
   SessionStreamEvent,
@@ -341,6 +344,9 @@ export type {
   CompactionResult,
   MemoryPolicyRefusal,
   TrimResult,
+  // One tool-less auxiliary model call made through the session's own accounted path (the reviewer, ADR-0158 section 10).
+  AuxiliaryRequestInput,
+  AuxiliaryRequestResult,
 } from './engine/agent-session.js';
 // Session checkpoint/resume (1.Y) — reconstruct the in-flight state from a persisted transcript (1.X) so a
 // session continues after a restart; the host loads via the @relavium/db SessionStore and hands the result
@@ -401,9 +407,10 @@ export { createInputNodeExecutor, createOutputNodeExecutor } from './engine/node
 // tool-registry.md). Pure: zero platform imports, unit-testable against a stub host.
 export { createToolRegistry, scrubbedCommandDisplay } from './tools/registry.js';
 // Where the event preview's secret projection masks a text, as ranges of that text (the command card hides the same spans).
-export { secretShapedRanges } from './tools/bounding.js';
+export { redactSecretShapedText, secretShapedRanges } from './tools/bounding.js';
 export type { SecretShapedRange } from './tools/bounding.js';
 export { BUILTIN_TOOLS, BUILTIN_TOOL_IDS } from './tools/builtins.js';
+export { receiptLabel } from './engine/turn-receipts.js';
 // `ask_user` (ADR-0132): the question/answer contract a host's card implements, and its closed bounds.
 export { ASK_USER_BOUNDS, ASK_USER_OWN_ANSWER_GLYPH, plainTextRefusal } from './tools/ask-user.js';
 export type {
@@ -416,6 +423,13 @@ export type {
 export { DEFAULT_TOOL_RESULT_LIMITS } from './tools/types.js';
 export { markUntrusted, unwrapUntrusted, isUntrusted } from './tools/untrusted.js';
 export {
+  noRequestContext,
+  type HostNotice,
+  type RequestContextCapture,
+  type RequestContextSource,
+  type TailObservation,
+} from './engine/request-context.js';
+export {
   ToolDispatchError,
   UnknownToolError,
   ToolPolicyError,
@@ -423,6 +437,7 @@ export {
   ToolUnavailableError,
   ToolExecutionError,
   ToolCancelledError,
+  ToolCommandStoppedError,
   ToolDeniedByUserError,
 } from './tools/errors.js';
 export type {
@@ -461,6 +476,8 @@ export type {
   FsFindResult,
   FsSearchMatch,
   FsSearchResult,
+  PreparedCommand,
+  PreparedCommandFacts,
   ProcessCapability,
   EgressCapability,
   ToolHostCallOptions,
@@ -472,6 +489,9 @@ export type {
   DirEntry,
   DirListing,
   ProcessResult,
+  GitInspectRequest,
+  GitInspectResult,
+  GitReadCapability,
   EgressRequest,
   EgressResponse,
   SpilledResult,
@@ -499,6 +519,9 @@ export type {
 
 export {
   MoneyDurability,
+  // A realized-cost ledger write that did not become durable: a host that makes a side request (the reviewer's) must tell it from an ordinary failure,
+  // because it is the one fault that propagates (ADR-0074, ADR-0158 section 7).
+  isLedgerDurabilityError,
   type TurnMoneyPort,
   type SettledAttemptDraft,
   type PendingUsageDraft,
@@ -515,9 +538,60 @@ export type {
   ToolFileDiff,
   ToolPreview,
   FsPrepareWriteRequest,
+  FsPreparedStructural,
+  FsStructuralRequest,
+  FsStructuralResult,
+  UndoCoverage,
   FsPreparedWrite,
   ToolPreparedCall,
   ToolApprovalLiveContext,
   ToolLiveEvent,
   ToolLiveObserver,
 } from './tools/types.js';
+
+export { decideNoteCapture, type NotesExposure, type NotesCapture } from './notes/capture.js';
+export {
+  collapseNoteWhitespace,
+  normalizeNoteText,
+  verifyNoteQuote,
+  type NoteEvidence,
+  type VerifiedNoteQuote,
+} from './notes/quote.js';
+export {
+  NOTE_RECALL_EMPTY,
+  NOTE_RECALL_SHAPE,
+  NOTE_RECALL_UNAVAILABLE,
+  PROPOSE_NOTE,
+  RECALL_NOTE,
+  type NoteProposal,
+  type NoteProposalStatus,
+  type NoteRecall,
+  type NotesSessionPort,
+  type NotesToolTurn,
+} from './notes/tools.js';
+export {
+  READ_SKILL_FILE,
+  SKILL_FILE_TOO_LARGE,
+  SKILL_FILE_UNAVAILABLE,
+  SKILL_UNAVAILABLE,
+  USE_SKILL,
+  type SkillSessionPort,
+  type SkillToolTurn,
+} from './skills/tools.js';
+export {
+  parseRuleHeader,
+  parseSkillHeader,
+  type RuleHeader,
+  type SkillHeader,
+  type SkillHeaderFault,
+} from './skills/header.js';
+export {
+  buildSkillCatalog,
+  SKILL_CATALOG_ADVISORY,
+  skillCatalogBudget,
+  type SkillCatalog,
+  type SkillCatalogEntry,
+} from './skills/catalog.js';
+
+// The reviewer's pure modules (ADR-0158 section 11): the gate, the fit grammar, the frame, the parser and the request parameters.
+export * from './reviewer/index.js';

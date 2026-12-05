@@ -1,4 +1,6 @@
 import type { ReplCommand } from '../../commands/repl-commands.js';
+import { isAbsolutePathPrompt } from '../../commands/slash-line.js';
+import { isUnmarkedBulkInput } from '../../notes/quote-sources.js';
 import { dropLastCodePoint } from './chat-input.js';
 import {
   bestMatchIndex,
@@ -39,6 +41,8 @@ export interface PaletteKey {
 export interface PaletteState {
   readonly query: string;
   readonly index: number;
+  readonly navigated?: true;
+  readonly unmarkedBulk?: true;
 }
 
 /**
@@ -76,6 +80,28 @@ export function openPalette(entries: readonly PaletteEntry[], layout: PaletteLay
   return {
     state: { query: '', index: firstEnabledIndex(entries) },
     list: { entries, rows: entries, layout },
+  };
+}
+
+export function refreshPaletteEntries(
+  palette: OpenPalette,
+  entries: readonly PaletteEntry[],
+): OpenPalette {
+  const query = palette.state.query;
+  const selected = palette.list.rows[palette.state.index];
+  const rows = filterPaletteEntries(entries, query);
+  const retained =
+    palette.state.navigated === true && selected !== undefined
+      ? rows.findIndex((row) => row.command === selected.command && row.skill === selected.skill)
+      : -1;
+  return {
+    list: { ...palette.list, entries, rows },
+    state: {
+      query,
+      index: retained < 0 ? bestMatchIndex(rows, query) : retained,
+      ...(retained < 0 ? {} : { navigated: true }),
+      ...(palette.state.unmarkedBulk === true ? { unmarkedBulk: true } : {}),
+    },
   };
 }
 
@@ -136,6 +162,7 @@ export type PaletteStep =
   // `Enter` on a dim row (a typed exact name that is dim included): the host shows `reason` and keeps the palette open. Never "unknown
   // command", never run.
   | { readonly kind: 'unavailable'; readonly reason: string }
+  | { readonly kind: 'draft'; readonly text: string; readonly unmarkedBulk?: true }
   | { readonly kind: 'close' };
 
 /**
@@ -147,6 +174,17 @@ export type PaletteStep =
 export function foldPaletteKey(char: string, key: PaletteKey, palette: OpenPalette): PaletteStep {
   if (key.ctrl === true && char === 'c') return { kind: 'close' };
   return stepPalette(palette, reducePaletteKey(char, key, palette.list.layout));
+}
+
+/** A pasted absolute path leaves the picker in the editable prompt. Other pastes keep the picker open. */
+export function pathPastedInPalette(
+  palette: OpenPalette | undefined,
+  paste: string,
+): string | undefined {
+  if (palette === undefined) return;
+  const query = palette.state.query;
+  const text = query === '' && paste.startsWith('/') ? paste : `/${query}${paste}`;
+  return isAbsolutePathPrompt(text) ? text : undefined;
 }
 
 /** The next row from `from` in `direction` that can act, or `from` itself when there is none (no wrap-around). */
@@ -169,23 +207,44 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
     case 'cancel':
       return { kind: 'close' };
     case 'select': {
+      const typed = state.query.trim();
+      if (
+        list.entries.some(
+          ({ skill }) =>
+            skill !== undefined &&
+            typed.startsWith(skill) &&
+            /\s/u.test(typed.charAt(skill.length)),
+        )
+      )
+        return { kind: 'run', command: undefined };
       const row = list.rows[state.index];
       if (row === undefined) return { kind: 'run', command: undefined };
       if (!row.enabled) return { kind: 'unavailable', reason: row.reason ?? 'unavailable' };
+      if (row.skill !== undefined) return { kind: 'draft', text: `/${row.skill} ` };
       return { kind: 'run', command: row.command };
     }
     case 'append':
-      return edited(list, state.query + action.char);
+      return edited(
+        list,
+        state.query + action.char,
+        state.unmarkedBulk === true || isUnmarkedBulkInput(action.char),
+      );
     case 'backspace':
-      return edited(list, dropLastCodePoint(state.query));
+      return edited(list, dropLastCodePoint(state.query), state.unmarkedBulk === true);
     case 'move': {
       const index = nextEnabled(list.rows, state.index, action.delta > 0 ? 1 : -1);
-      return { kind: 'state', palette: { state: { query: state.query, index }, list } };
+      return {
+        kind: 'state',
+        palette: {
+          state: index === state.index ? state : { ...state, index, navigated: true },
+          list,
+        },
+      };
     }
     case 'jump': {
       const index =
         action.to === 'first' ? firstEnabledIndex(list.rows) : lastEnabledIndex(list.rows);
-      return { kind: 'state', palette: { state: { query: state.query, index }, list } };
+      return { kind: 'state', palette: { state: { ...state, index, navigated: true }, list } };
     }
     case 'none':
       return { kind: 'state', palette };
@@ -193,10 +252,16 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
 }
 
 /** A step to a new query: the rows are built ONCE here, from the entries the palette opened over, and the highlight follows them. */
-function edited(list: PaletteList, query: string): PaletteStep {
+function edited(list: PaletteList, query: string, unmarkedBulk: boolean): PaletteStep {
+  const text = `/${query}`;
+  const provenance = unmarkedBulk && query.length > 0 ? { unmarkedBulk: true as const } : {};
+  if (isAbsolutePathPrompt(text)) return { kind: 'draft', text, ...provenance };
   const rows = filterPaletteEntries(list.entries, query);
   return {
     kind: 'state',
-    palette: { state: { query, index: bestMatchIndex(rows, query) }, list: { ...list, rows } },
+    palette: {
+      state: { query, index: bestMatchIndex(rows, query), ...provenance },
+      list: { ...list, rows },
+    },
   };
 }

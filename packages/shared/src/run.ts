@@ -5,7 +5,7 @@ import { RelaviumError } from './relavium-error.js';
 
 import { nonEmptyString, nonNegativeInt } from './common.js';
 import { EXECUTION_MODES } from './constants.js';
-import { ErrorCodeSchema, type RunEvent } from './run-event.js';
+import { ErrorCodeSchema, type ManagedCommandProgress, type RunEvent } from './run-event.js';
 import { TriggerTypeSchema } from './workflow.js';
 
 /**
@@ -678,6 +678,7 @@ export interface EffectDispatchPort {
     state: Extract<EffectState, 'committed' | 'ambiguous'>,
     result?: unknown,
   ) => Promise<void>;
+  recordManagedCommandProgress?(slot: EffectSlot, progress: ManagedCommandProgress): Promise<void>;
   /**
    * Release a `prepared` claim for an effect that PROVABLY never left the process.
    *

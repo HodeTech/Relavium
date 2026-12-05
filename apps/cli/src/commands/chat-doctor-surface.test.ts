@@ -83,7 +83,7 @@ describe('the /doctor report a chat prints', () => {
       verbosity: 'normal',
     };
     const deps: ChatCommandDeps = {
-      io: { ...io, stdoutIsTty: interactive },
+      io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
       global,
       providers: scriptedResolver([textTurn('unused')]),
       openSessionStore: () => ({

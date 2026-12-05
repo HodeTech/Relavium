@@ -83,6 +83,10 @@
 > Implementation is pending; the [chat contract](../reference/cli/chat-session.md#proposed-mvp-3-interaction-contract)
 > owns the exact lifecycle.
 
+> Amended 2026-12-04 by [ADR-0191](0191-settings-controls-automatic-context-compaction.md).
+> Operators can set the automatic compaction defaults in `/settings context`. Existing
+> repository values and agent memory policy retain their precedence.
+
 ## Context
 
 A long `relavium chat` / Home session grows its transcript every turn. `AgentSession`

@@ -13,6 +13,13 @@
 
 import { parseDoctorLine } from './doctor-port.js';
 import {
+  homeOnlySettingsSection,
+  SETTINGS_SECTIONS,
+  type SettingsSection,
+} from '../config/operator-settings.js';
+import { looksLikeProviderKey } from '../render/provider-key-shape.js';
+import { skillInvocationFromLine } from './skills-port.js';
+import {
   parseReportLine,
   reportAvailable,
   type ParsedReportLine,
@@ -29,7 +36,13 @@ import {
 export type PopupRoute =
   | { readonly kind: 'doctor'; readonly deep: boolean }
   | { readonly kind: 'report'; readonly line: ParsedReportLine }
-  | { readonly kind: 'settings'; readonly command: SettingsKind };
+  | { readonly kind: 'operator-settings'; readonly section?: SettingsSection }
+  | {
+      readonly kind: 'settings';
+      readonly command: SettingsKind;
+      /** A typed `/mode auto` without the acceptance: the popup opens with `Risks` over its list (ADR-0174 §3). */
+      readonly risksFirst?: true;
+    };
 
 /** What the host has wired, as far as the routing needs it. */
 export interface PopupRouteAvailability {
@@ -44,6 +57,14 @@ export interface PopupRouteAvailability {
 /** The report `line` opens on a host whose report port is `reports`, or `undefined`. */
 function reportRoute(line: string, reports: ReportsPort | undefined): PopupRoute | undefined {
   if (reports === undefined) return undefined;
+  const skills = reports.skills;
+  const skill = skills === undefined ? undefined : skillInvocationFromLine(line, skills.peek?.());
+  if (
+    skill !== undefined &&
+    skills?.needsApproval?.(skill.name) === true &&
+    !looksLikeProviderKey(line)
+  )
+    return { kind: 'report', line: { kind: 'skills', skill } };
   const report = parseReportLine(line);
   return report !== undefined && reportAvailable(reports, report.kind)
     ? { kind: 'report', line: report }
@@ -53,6 +74,27 @@ function reportRoute(line: string, reports: ReportsPort | undefined): PopupRoute
 /** The setting `line` opens on a host whose settings port is `settings`, or `undefined`. */
 function settingsRoute(line: string, settings: SettingsPort | undefined): PopupRoute | undefined {
   if (settings === undefined) return undefined;
+  const [name, argument, ...rest] = line.trim().split(/\s+/u);
+  if (name === '/settings' && settings.operator !== undefined && rest.length === 0) {
+    if (argument === undefined) return { kind: 'operator-settings' };
+    const section = SETTINGS_SECTIONS.find(
+      ({ id }) => id === argument && (settings.surface === 'home' || !homeOnlySettingsSection(id)),
+    );
+    return section === undefined ? undefined : { kind: 'operator-settings', section: section.id };
+  }
+  // A typed `/mode auto` that the operator has not accepted opens the `/mode` popup on `Risks` instead of applying (ADR-0174 §3); with the
+  // acceptance, or on a host without the chat's member, it is the command's own dispatch, as before.
+  const mode = settings.mode;
+  if (
+    name === '/mode' &&
+    argument?.toLowerCase() === 'auto' &&
+    rest.length === 0 &&
+    mode?.scope === 'chat' &&
+    settingsAvailable(settings, 'mode') &&
+    mode.current() !== 'auto' &&
+    !mode.autoRisks.accepted()
+  )
+    return { kind: 'settings', command: 'mode', risksFirst: true };
   const setting = parseSettingsLine(line);
   return setting !== undefined && settingsAvailable(settings, setting.kind)
     ? { kind: 'settings', command: setting.kind }

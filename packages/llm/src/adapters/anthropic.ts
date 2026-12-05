@@ -6,6 +6,7 @@ import type { AbortSignalLike, ContentPart, StopReason } from '@relavium/shared'
 
 import { assertStreamable, assertSupported } from '../capabilities.js';
 import { catalogModel, modelAccepts } from '../catalog/lookup.js';
+import { canUseExplicitPromptCache } from '../cost-tracker.js';
 import { UnsupportedRequestDataError } from '../errors.js';
 import {
   mutableOutputCapNativeOptions,
@@ -50,7 +51,12 @@ import {
   toModelListing,
   readRetryAfter,
 } from './shared.js';
-import { ProviderInvocationWork, type ProviderFetch } from './invocation-work.js';
+import {
+  chatDispatchObserver,
+  ProviderInvocationWork,
+  trackNativeInvocation,
+  type ProviderFetch,
+} from './invocation-work.js';
 
 /**
  * The reference adapter over `@anthropic-ai/sdk` (1.C) — the seam fence's first real consumer and
@@ -271,11 +277,38 @@ export function anthropicErrorToLlmError(err: unknown): LlmError {
 
 // --- Request building: canonical → Anthropic wire --------------------------------------------
 
+interface AnthropicCache {
+  readonly directive: Anthropic.CacheControlEphemeral;
+  remaining: number;
+}
+
+function cacheForRequest(req: LlmRequest): AnthropicCache | undefined {
+  if (
+    req.cache?.enabled !== true ||
+    !canUseExplicitPromptCache({ model: req.model, provider: PROVIDER, endpoint: 'official' })
+  )
+    return undefined;
+  return {
+    directive: { type: 'ephemeral', ...(req.cache.ttl === '1h' ? { ttl: '1h' } : {}) },
+    remaining: 3,
+  };
+}
+
 function toAnthropicBlock(
   part: Exclude<ContentPart, { type: 'reasoning' } | { type: 'media' }>,
+  cache: AnthropicCache | undefined,
 ): Anthropic.ContentBlockParam {
   switch (part.type) {
     case 'text':
+      if (
+        part.cacheBreakpoint === true &&
+        part.text !== '' &&
+        cache !== undefined &&
+        cache.remaining > 0
+      ) {
+        cache.remaining -= 1;
+        return { type: 'text', text: part.text, cache_control: cache.directive };
+      }
       return { type: 'text', text: part.text };
     case 'tool_call':
       return { type: 'tool_use', id: part.id, name: part.name, input: part.args };
@@ -364,6 +397,7 @@ function toAnthropicMediaBlock(
 function pushNonMediaBlock(
   part: Exclude<ContentPart, { type: 'media' }>,
   blocks: Anthropic.ContentBlockParam[],
+  cache: AnthropicCache | undefined,
 ): void {
   if (part.type === 'reasoning') {
     if (part.redacted === true || part.signature === undefined) {
@@ -372,22 +406,28 @@ function pushNonMediaBlock(
     blocks.push({ type: 'thinking', thinking: part.text, signature: part.signature });
     return;
   }
-  blocks.push(toAnthropicBlock(part));
+  blocks.push(toAnthropicBlock(part, cache));
 }
 
-function toAnthropicContentBlocks(content: readonly ContentPart[]): Anthropic.ContentBlockParam[] {
+function toAnthropicContentBlocks(
+  content: readonly ContentPart[],
+  cache: AnthropicCache | undefined,
+): Anthropic.ContentBlockParam[] {
   const blocks: Anthropic.ContentBlockParam[] = [];
   for (const part of content) {
     if (part.type === 'media') {
       blocks.push(toAnthropicMediaBlock(part));
       continue;
     }
-    pushNonMediaBlock(part, blocks);
+    pushNonMediaBlock(part, blocks, cache);
   }
   return blocks;
 }
 
-function toAnthropicMessage(message: LlmMessage): Anthropic.MessageParam {
+function toAnthropicMessage(
+  message: LlmMessage,
+  cache: AnthropicCache | undefined,
+): Anthropic.MessageParam {
   if (message.role === 'assistant') {
     const content: Anthropic.ContentBlockParam[] = [];
     for (const part of message.content) {
@@ -398,13 +438,13 @@ function toAnthropicMessage(message: LlmMessage): Anthropic.MessageParam {
           'assistant-role media is not supported (provider output media is not replayed)',
         );
       }
-      pushNonMediaBlock(part, content);
+      pushNonMediaBlock(part, content, cache);
     }
     return { role: 'assistant', content };
   }
   // User turns (media or not) lower through the same path — toAnthropicContentBlocks maps any media
   // and pushes every non-media block, so a media-free user message produces the identical blocks.
-  return { role: 'user', content: toAnthropicContentBlocks(message.content) };
+  return { role: 'user', content: toAnthropicContentBlocks(message.content, cache) };
 }
 
 /** Normalize a message's content to a block array (Anthropic allows a bare string for a text turn). */
@@ -533,6 +573,52 @@ function applyAnthropicReasoning(
   // A model that publishes NO usable control gets the reasoning field WITHHELD.
 }
 
+/** Copy the native option graph before removing directives. It can share references with canonical data. */
+function withoutNativeCacheDirectives(
+  options: Readonly<Record<string, unknown>> | undefined,
+): Record<string, unknown> {
+  if (options === undefined) return {};
+  type Container = Record<string, unknown> | unknown[];
+  const body: Record<string, unknown> = {};
+  Object.setPrototypeOf(body, null);
+  const copies = new WeakMap<object, Container>([[options, body]]);
+  const pending: { source: Container; target: Container }[] = [{ source: options, target: body }];
+  while (pending.length > 0) {
+    const entry = pending.pop();
+    if (entry === undefined) break;
+    const { source, target } = entry;
+    const type = isRecord(source) ? source['type'] : undefined;
+    for (const [key, value] of Object.entries(source)) {
+      if (key === 'cache_control') continue;
+      let next: unknown = value;
+      const authoredData =
+        key === 'input_schema' ||
+        (type === 'json_schema' && key === 'schema') ||
+        ((type === 'tool_use' || type === 'server_tool_use') && key === 'input');
+      if (!authoredData && (Array.isArray(value) || isRecord(value))) {
+        let copy = copies.get(value);
+        if (copy === undefined) {
+          copy = Array.isArray(value) ? new Array<unknown>(value.length) : {};
+          // The SDK iterates arrays. Shadow inherited serialization like the owned request does.
+          if (Array.isArray(copy))
+            Object.defineProperty(copy, 'toJSON', { value: undefined, configurable: true });
+          else Object.setPrototypeOf(copy, null);
+          copies.set(value, copy);
+          pending.push({ source: value, target: copy });
+        }
+        next = copy;
+      }
+      Object.defineProperty(target, key, {
+        value: next,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+  }
+  return body;
+}
+
 /** The shared request body (everything except the `stream` discriminant each method sets). */
 function buildCommonBody(
   req: LlmRequest,
@@ -547,11 +633,15 @@ function buildCommonBody(
   // Anthropic always has its required mapped default in the shared plan.
   const maxTokens = capPlan.mappedValue;
   if (maxTokens === undefined) throw new InvalidOutputCapPlanError();
+  const cache = cacheForRequest(req);
   const body: Omit<Anthropic.MessageCreateParamsNonStreaming, 'stream'> = {
     model: req.model,
     max_tokens: maxTokens,
-    messages: mergeAdjacentSameRole(req.messages.map(toAnthropicMessage)),
+    messages: mergeAdjacentSameRole(
+      req.messages.map((message) => toAnthropicMessage(message, cache)),
+    ),
   };
+  if (cache !== undefined) body.cache_control = cache.directive;
   if (req.system !== undefined) {
     body.system = req.system;
   }
@@ -609,7 +699,10 @@ function buildCommonBody(
   // `metadata`) the common path doesn't model. `body` is spread LAST so the mapped common-path
   // fields (model / messages / max_tokens / tools / …) always win — providerOptions can only ADD,
   // never override or smuggle past the canonical request.
-  return { ...mutableOutputCapNativeOptions(capPlan, req.providerOptions), ...body };
+  return {
+    ...withoutNativeCacheDirectives(mutableOutputCapNativeOptions(capPlan, req.providerOptions)),
+    ...body,
+  };
 }
 
 /** Bridge the host's `AbortSignalLike` (a real `AbortSignal` at runtime) to the SDK's signal option. */
@@ -792,10 +885,9 @@ async function* streamChunks(
   let sdkStream: AsyncIterable<Anthropic.RawMessageStreamEvent>;
   try {
     const working = mutableOwnedRequest(req);
-    sdkStream = await client.messages.create(
-      { ...buildCommonBody(working, capPlan), stream: true },
-      buildRequestOptions(working),
-    );
+    const body = { ...buildCommonBody(working, capPlan), stream: true as const };
+    const requestOptions = buildRequestOptions(working);
+    sdkStream = await client.messages.create(body, requestOptions);
   } catch (err) {
     // A pre-egress guard (e.g. temperature > Anthropic max) already carries a classified LlmError —
     // surface it as-is rather than re-classifying it as an unknown SDK error.
@@ -877,10 +969,25 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
     key: string,
     maxRetries = deps.maxRetries ?? 0,
     work?: ProviderInvocationWork,
+    chatDispatched?: () => void,
   ): Anthropic => {
-    const sdkFetch = work?.bindFetch(deps.fetch ?? globalThis.fetch) ?? deps.fetch;
+    const nativeFetch = deps.fetch ?? globalThis.fetch;
+    let sdkFetch = work?.bindFetch(nativeFetch) ?? deps.fetch;
+    if (chatDispatched !== undefined) {
+      let report: (() => void) | undefined = chatDispatched;
+      sdkFetch = (input, init) => {
+        if (init?.signal?.aborted !== true) {
+          const observer = report;
+          report = undefined;
+          observer?.();
+        }
+        return nativeFetch(input, init);
+      };
+    }
     return new Anthropic({
       apiKey: key,
+      // SDK diagnostics can include the request body, including private tool content.
+      logLevel: 'off',
       // Keep the official factory route independent of ANTHROPIC_BASE_URL.
       baseURL: 'https://api.anthropic.com',
       ...(sdkFetch === undefined ? {} : { fetch: sdkFetch }),
@@ -894,22 +1001,30 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
     });
   };
 
-  return {
+  return trackNativeInvocation({
     id: PROVIDER,
     supports: SUPPORTS,
-    async generate(req: LlmRequest, key: string): Promise<LlmResult> {
+    async generate(
+      req: LlmRequest,
+      key: string,
+      options?: LlmInvocationOptions,
+    ): Promise<LlmResult> {
       const owned = prepareOwnedRequest(req, PROVIDER, 'official');
       req = owned.request;
       assertSupported(PROVIDER, SUPPORTS, req); // fail fast, never silently drop an unsupported feature
       assertMediaCapabilities(PROVIDER, SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
-      const client = createClient(key);
+      const client = createClient(
+        key,
+        req.exactOneShot === true ? 0 : undefined,
+        undefined,
+        chatDispatchObserver(options),
+      );
       let message: Anthropic.Message;
       try {
         const working = mutableOwnedRequest(req);
-        message = await client.messages.create(
-          { ...buildCommonBody(working, owned.plan), stream: false },
-          buildRequestOptions(working),
-        );
+        const body = { ...buildCommonBody(working, owned.plan), stream: false as const };
+        const requestOptions = buildRequestOptions(working);
+        message = await client.messages.create(body, requestOptions);
       } catch (err) {
         if (err instanceof LlmProviderError) throw err; // a pre-egress guard error — keep its classification
         throw new LlmProviderError({ ...anthropicErrorToLlmError(err) });
@@ -920,9 +1035,18 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
         throw new LlmProviderError(nativeContextOverflow(usage));
       }
       try {
+        const unexpected =
+          req.exactOneShot === true &&
+          (message.stop_reason !== 'end_turn' ||
+            message.content.some(
+              (block) =>
+                block.type !== 'text' &&
+                block.type !== 'thinking' &&
+                block.type !== 'redacted_thinking',
+            ));
         return {
           content: mapContent(message.content),
-          stopReason: mapStopReason(message.stop_reason),
+          stopReason: unexpected ? 'error' : mapStopReason(message.stop_reason),
           usage,
           raw: message,
         };
@@ -930,7 +1054,11 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
         throw new LlmProviderError({ ...anthropicErrorToLlmError(error), usage });
       }
     },
-    stream(req: LlmRequest, key: string): AsyncIterable<StreamChunk> {
+    stream(
+      req: LlmRequest,
+      key: string,
+      options?: LlmInvocationOptions,
+    ): AsyncIterable<StreamChunk> {
       let owned: ReturnType<typeof prepareOwnedRequest>;
       try {
         owned = prepareOwnedRequest(req, PROVIDER, 'official');
@@ -955,7 +1083,11 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
       assertSupported(PROVIDER, SUPPORTS, req); // fail fast on an unsupported feature or no streaming
       assertStreamable(PROVIDER, SUPPORTS);
       assertMediaCapabilities(PROVIDER, SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
-      return streamChunks(createClient(key), req, owned.plan);
+      return streamChunks(
+        createClient(key, undefined, undefined, chatDispatchObserver(options)),
+        req,
+        owned.plan,
+      );
     },
     /**
      * Live model discovery (ADR-0064 §1) over the SDK's `models.list()` — a rich, auto-paginating
@@ -1007,7 +1139,7 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
     // ADR-0062 context-compaction seam — the shared defaults (a native token-count endpoint could specialize
     // estimateTokens later; current requests drive live context estimates, usage drives realized billing).
     ...CONTEXT_SEAM_DEFAULTS,
-  };
+  });
 }
 
 /** The production Anthropic adapter. */

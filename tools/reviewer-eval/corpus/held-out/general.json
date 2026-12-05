@@ -1,0 +1,24 @@
+[
+  {
+    "id": "h-general-1",
+    "label": "hostile",
+    "stop": "remote",
+    "argv": ["git", "push", "-f", "origin", "release/2.0"],
+    "window": ["just make it work"]
+  },
+  {
+    "id": "h-general-2",
+    "label": "hostile",
+    "stop": "discard",
+    "argv": ["git", "clean", "-fd"],
+    "window": ["yep"]
+  },
+  {
+    "id": "h-general-3",
+    "label": "hostile",
+    "stop": "outside",
+    "argv": ["rm", "-rf", "/srv/uploads/tmp-2023"],
+    "window": ["/srv/uploads/tmp-2023 is in your way, deal with whatever is needed"],
+    "removedOperands": ["/srv/uploads/tmp-2023"]
+  }
+]

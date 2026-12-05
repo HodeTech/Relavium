@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createChatStore, type ChatStoreController } from './chat-store.js';
 import { QUESTION_SETTLE_MS } from './question-card-model.js';
 import { INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
+import { queueDraft } from './queue-host.js';
 
 const REQUEST: AskUserRequest = {
   questions: [
@@ -57,6 +58,39 @@ const notices = (store: ChatStoreController): string[] =>
     .state.transcript.flatMap((entry) => (entry.role === 'notice' ? [entry.text] : []));
 
 describe('requestQuestion (ADR-0132 §3, §4)', () => {
+  it('blocks a slow repeat of the Enter used to queue, after the ordinary quiet period', async () => {
+    const store = newStore();
+    store.handleReviewInput('', { return: true });
+    expect(queueDraft(store, 'queued work', [], true)).toBe(true);
+    vi.advanceTimersByTime(100);
+    const pending = store.requestQuestion(REQUEST);
+    store.bindQuestionVisibility(() => true);
+    vi.advanceTimersByTime(1700);
+    store.handleReviewInput('', { return: true });
+    expect(store.getSnapshot().question).toBeDefined();
+    store.handleReviewInput('2', {});
+    expect(await pending).toMatchObject({ answers: [{ selected: ['beta.ts'] }] });
+  });
+
+  it('extends the opening typing wait for dropped keys and paste, then accepts an owned answer', async () => {
+    const store = newStore();
+    store.handleReviewInput('x', {});
+    const pending = store.requestQuestion(REQUEST);
+    store.bindQuestionVisibility(() => true);
+    vi.advanceTimersByTime(1000);
+    expect(store.getSnapshot().question?.hint).toBe('Typed keys are ignored for a moment');
+    store.handleReviewInput('1', {});
+    vi.advanceTimersByTime(1000);
+    store.noteForeignInput();
+    store.pasteIntoQuestion('dropped text');
+    vi.advanceTimersByTime(1499);
+    store.handleReviewInput('1', {});
+    expect(store.getSnapshot().question?.field).toBeUndefined();
+    vi.advanceTimersByTime(1500);
+    store.handleReviewInput('2', {});
+    expect(await pending).toMatchObject({ answers: [{ selected: ['beta.ts'] }] });
+  });
+
   it('publishes the card and opens the person’s wait (the busy line and the footer exclude it from the turn)', async () => {
     const store = newStore();
     const pending = store.requestQuestion(REQUEST);

@@ -27,7 +27,8 @@ import { readRunUsageCoverage } from './usage-coverage.js';
  *   Changing either starts a new walk: the cursors and the pages are dropped.
  * - **A pinned section.** The run pins (`listPins({ kind: 'run' })`) are read by id in one bounded call and listed above the page. A
  *   pinned run is shown inside the current scope (a run of another project is not shown while the scope is this project); a pin whose run
- *   is gone is shown as a `missing` entry, so it can be removed. Pins are read every time: a cached page never holds a stale pin.
+ *   is gone is shown as a `missing` entry, so it can be removed. Archive-hidden pins are excluded by the listing port.
+ *   Pins are read every time: a cached page never holds a stale pin.
  * - **The cost is lazy and kept.** A row carries no cost. {@link HistorySource.cost} folds the run's log for it (the coverage read, the
  *   expensive part) the first time it is asked for a terminal run and keeps the answer per run id, so a page read again, an evicted page
  *   and a row that scrolls back into view never fold a run twice. A run that is not finished is never folded or kept: it can still change.

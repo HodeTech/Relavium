@@ -24,6 +24,9 @@ import {
   quoteCommandLine,
 } from '@relavium/shared';
 
+import { NOTE_PROPOSAL_RESULTS, PROPOSE_NOTE, noteProposalSummary } from '../notes/tools.js';
+import { isPrivateContextTool } from '../skills/tools.js';
+
 import {
   boundForModel,
   projectSecretShapedValue,
@@ -38,6 +41,7 @@ import {
   ToolEffectConflictError,
   ToolArgsInvalidError,
   ToolCancelledError,
+  ToolCommandStoppedError,
   ToolDeniedByUserError,
   ToolDispatchError,
   ToolExecutionError,
@@ -63,6 +67,8 @@ import {
   type ToolResultPart,
   type ToolRegistry,
   type ToolPreview,
+  type PreparedCommand,
+  type PreparedCommandFacts,
   type ToolPreparedCall,
   type ToolApprovalLiveContext,
   type ToolLiveEvent,
@@ -287,6 +293,35 @@ async function settleCommitted(
   }
 }
 
+/** The built-in `run_command`: the one tool whose stopped command the registry lets reach the model (ADR-0174 §3.6). */
+function isModelCommand(def: ToolDef): boolean {
+  return def.source === 'builtin' && def.id === 'run_command';
+}
+
+/**
+ * A stopped command's captured output, bounded as a result is: the same ceiling and the same spill, so a server's
+ * flood of lines reaches the model as a preview and a reference, never whole.
+ */
+async function boundedStoppedCommand(
+  cause: ToolCommandStoppedError,
+  toolId: ToolId,
+  host: ToolHost,
+  ctx: ToolDispatchContext,
+): Promise<ToolCommandStoppedError> {
+  if (cause.output === '' || (cause.needsManagedAttention && ctx.signal?.aborted === true))
+    return cause.withOutput(toolId, '');
+  const bounded = await boundForModel(
+    cause.output,
+    ctx.limits ?? DEFAULT_TOOL_RESULT_LIMITS,
+    host,
+    ctx.signal,
+  ).catch((error: unknown) => {
+    if (cause.needsManagedAttention && ctx.signal?.aborted === true) return undefined;
+    throw error;
+  });
+  return cause.withOutput(toolId, typeof bounded?.value === 'string' ? bounded.value : '');
+}
+
 /**
  * What a FAILED dispatch means for the journal row — the whole of §7 step 4, in one place.
  *
@@ -498,6 +533,20 @@ async function dispatch(
 ): Promise<ToolDispatchOutcome> {
   throwIfAborted(ctx, undefined);
   const def = resolveGrantedTool(tools, toolCall, ctx);
+  const privatePayload = def.source === 'builtin' && isPrivateContextTool(def.id);
+  if (def.source === 'builtin' && def.id === PROPOSE_NOTE && ctx.noteProposal?.admit() === false) {
+    const result = NOTE_PROPOSAL_RESULTS.limit;
+    return {
+      output: result,
+      toolResult: markUntrusted({ type: 'tool_result', toolCallId: toolCall.id, result }),
+      mediaAttachments: markUntrusted([]),
+      truncated: false,
+      events: {
+        call: { toolId: def.id, toolInput: {} },
+        result: { toolId: def.id, success: true, outputSummary: noteProposalSummary(result) },
+      },
+    };
+  }
   const { effective, args, target } = admitArgs(def, toolCall, ctx);
   const tier = journaledTier(def, args);
   const outputMapping = snapshotMapping(def, ctx);
@@ -511,8 +560,14 @@ async function dispatch(
   let replayHit = false;
   let replayed: ReplayEnvelope | typeof NOT_REPLAYED = NOT_REPLAYED;
   let prepared: ToolPreparedCall | undefined;
+  let preparedCommand: PreparedCommand | undefined;
+  let commandDisposition: Extract<
+    ToolApprovalDecision,
+    { outcome: 'approve' }
+  >['commandDisposition'];
   let preview: ToolPreview | undefined;
   let onDispatchSucceeded: (() => void) | undefined;
+  let onMutation: (() => void) | undefined;
   let primaryFailure = false;
   let outputMapped: unknown;
   let bounded: Awaited<ReturnType<typeof boundForModel>>;
@@ -531,6 +586,7 @@ async function dispatch(
     replayHit = true;
     replayed = asReplayEnvelope(result, outputMapping, def.id);
     onDispatchSucceeded = undefined;
+    onMutation = undefined;
     if (prepared !== undefined) {
       const unused = prepared;
       prepared = undefined;
@@ -575,13 +631,59 @@ async function dispatch(
           publish(prepared.preview);
         } else if (def.preview !== undefined && def.source === 'builtin')
           publish(def.preview(args));
+        if (
+          ctx.approval !== undefined &&
+          def.source === 'builtin' &&
+          def.prepareCommand !== undefined
+        ) {
+          preparedCommand = await def.prepareCommand(args, host, ctx);
+          throwIfAborted(ctx, def.id);
+        }
         const decision = await confirmDispatch(
           def,
           target,
           ctx,
           preview === undefined ? undefined : Object.freeze({ callId, preview }),
+          preparedCommand?.facts,
+          prepared,
         );
+        commandDisposition = decision?.commandDisposition;
+        if (commandDisposition !== undefined && preparedCommand === undefined)
+          throw new ToolExecutionError(
+            def.id,
+            'The approved command could not be prepared.',
+            undefined,
+            {
+              recoverable: true,
+              retryable: false,
+            },
+          );
+        if (
+          commandDisposition?.kind === 'require' &&
+          (commandDisposition.offerRelease !== undefined ||
+            commandDisposition.offerToolchainRelease !== undefined)
+        )
+          commandDisposition = {
+            ...commandDisposition,
+            beforeRelease: () => {
+              throwIfAborted(ctx, def.id);
+              ctx.beforeDispatch?.(def.id);
+            },
+          };
+        if (
+          commandDisposition?.kind === 'require' &&
+          tier !== undefined &&
+          isModelCommand(def) &&
+          ctx.effects.recordManagedCommandProgress !== undefined
+        ) {
+          const record = ctx.effects.recordManagedCommandProgress.bind(ctx.effects);
+          commandDisposition = {
+            ...commandDisposition,
+            recordManagedProgress: (progress) => record(ctx.effectSlot, progress),
+          };
+        }
         onDispatchSucceeded = decision?.onDispatchSucceeded;
+        onMutation = decision?.onMutation;
         if (tier !== undefined) {
           const verdict = await prepareEffect(def, tier, projection, ctx);
           effectDispatched = true;
@@ -591,16 +693,37 @@ async function dispatch(
       if (replayed === NOT_REPLAYED) {
         try {
           ctx.beforeDispatch?.(def.id);
+          if (def.source === 'mcp' || def.policy.os === true || def.policy.egress !== undefined)
+            ctx.noteExposure?.();
         } catch (cause) {
           if (tier !== undefined) await discardQuietly(ctx, def.id);
           throw cause;
         }
         let output: unknown;
+        let marked = false;
+        const mark = () => {
+          if (marked || onMutation === undefined) return;
+          marked = true;
+          onMutation();
+        };
+        const dispatchContext =
+          onMutation === undefined
+            ? ctx
+            : {
+                ...ctx,
+                hostCallOptions: { ...ctx.hostCallOptions, onCheckedMutation: mark },
+              };
         try {
           if (prepared !== undefined) effectDispatched = true;
           dispatchStarted = true;
           const dispatched = takeMediaAttachment(
-            await (prepared === undefined ? def.dispatch(args, host, ctx) : prepared.dispatch(ctx)),
+            await (preparedCommand !== undefined
+              ? commandDisposition === undefined
+                ? preparedCommand.dispatch(ctx.signal)
+                : preparedCommand.dispatch(ctx.signal, commandDisposition)
+              : prepared === undefined
+                ? def.dispatch(args, host, ctx)
+                : prepared.dispatch(dispatchContext)),
           );
           if (tier !== undefined && dispatched.media.length > 0)
             throw new ToolExecutionError(
@@ -612,15 +735,49 @@ async function dispatch(
           output = dispatched.value;
           mediaAttachments = dispatched.media;
         } catch (cause) {
+          if (
+            cause instanceof ToolPreparationError &&
+            (prepared?.targets !== undefined ||
+              ((cause.reason === 'confinement_start_failed' ||
+                cause.reason === 'confinement_start_cancelled' ||
+                cause.reason === 'confinement_release_preparation_failed' ||
+                cause.reason === 'confinement_release_declined') &&
+                preparedCommand !== undefined &&
+                commandDisposition?.kind === 'require'))
+          ) {
+            // Prepared structural hosts use this type only before a workspace
+            // mutation, including a native refusal that proves it never ran.
+            if (tier !== undefined) await discardQuietly(ctx, def.id);
+            effectDispatched = false;
+            if (cause.reason === 'confinement_release_declined') {
+              dispatchStarted = false;
+              throw new ToolDeniedByUserError(def.id, 'user_rejected', cause.message);
+            }
+            if (cause.reason === 'confinement_start_cancelled')
+              throw new ToolCancelledError(def.id, cause);
+            if (cause.reason === 'confinement_release_preparation_failed') {
+              dispatchStarted = false;
+              if (cause.cause instanceof ToolDispatchError) throw cause.cause;
+              throw new ToolExecutionError(def.id, cause.message, cause, { retryable: false });
+            }
+            throw new ToolExecutionError(def.id, cause.message, undefined, {
+              retryable: false,
+              recoverable: true,
+            });
+          }
           await journalDispatchFailure(ctx, def.id, tier, true, cause);
+          if (cause instanceof ToolCommandStoppedError && isModelCommand(def))
+            throw await boundedStoppedCommand(cause, def.id, host, ctx);
           throw cause;
+        } finally {
+          if (prepared?.didMutate?.() === true) mark();
         }
         throwIfAborted(ctx, def.id);
         outputMapped = applyOutputMapping(output, outputMapping ?? undefined);
         bounded = await boundForModel(
           output,
           ctx.limits ?? DEFAULT_TOOL_RESULT_LIMITS,
-          host,
+          privatePayload ? {} : host,
           ctx.signal,
         );
         // A tool whose result carries a person's own words supplies its own content-free summary (ADR-0132 §6); the
@@ -641,7 +798,7 @@ async function dispatch(
           await settleCommitted(ctx, def.id, bounded, outputMapped, outputMapping);
         throwIfAborted(ctx, def.id);
         // Provisional always authority is committed only once a real non-replay call succeeds.
-        onDispatchSucceeded?.();
+        if (prepared?.didMutate?.() !== false) onDispatchSucceeded?.();
       } else {
         const retained: ReplayEnvelope = replayed;
         outputMapped = retained.outputMapping === null ? retained.value : retained.mapped;
@@ -666,7 +823,9 @@ async function dispatch(
         events: {
           call: {
             toolId: def.id,
-            toolInput: sanitizeInput(def, effective, ctx.secretArgKeys, 'display'),
+            toolInput: privatePayload
+              ? {}
+              : sanitizeInput(def, effective, ctx.secretArgKeys, 'display'),
           },
           result: { toolId: def.id, success: true, outputSummary: bounded.summary },
         },
@@ -692,7 +851,20 @@ async function dispatch(
       !replayHit
     )
       throw cause;
-    if (isAbort(cause, ctx)) throw new ToolCancelledError(def.id, cause);
+    if (isAbort(cause, ctx)) {
+      if (
+        cause instanceof ToolCommandStoppedError &&
+        cause.needsManagedAttention &&
+        isModelCommand(def)
+      )
+        throw new ToolCancelledError(def.id, undefined, {
+          ...(cause.managedProgress === undefined ? {} : { progress: cause.managedProgress }),
+        });
+      throw new ToolCancelledError(def.id, cause);
+    }
+    // ADR-0174 §3.6: a model's command that was stopped or could not start is the one failure after effect admission that stays
+    // itself, so the model is told what happened. The journal row was settled above; it is never retried or replayed.
+    if (cause instanceof ToolCommandStoppedError && isModelCommand(def) && !replayHit) throw cause;
     if (cause instanceof ToolDispatchError) {
       if ((effectDispatched || replayHit) && (cause.retryable || cause.recoverable)) {
         // A refusal of a saved-result delivery (or of anything after an effect was admitted) stays FATAL, as it
@@ -918,6 +1090,8 @@ async function confirmDispatch(
   target: PolicyTarget,
   ctx: ToolDispatchContext,
   live?: ToolApprovalLiveContext,
+  preparedCommand?: PreparedCommandFacts,
+  prepared?: ToolPreparedCall,
 ): Promise<Extract<ToolApprovalDecision, { outcome: 'approve' }> | undefined> {
   const approval = ctx.approval;
   if (approval === undefined) {
@@ -944,6 +1118,13 @@ async function confirmDispatch(
     action,
     preview: previewFor(action, target),
     ...commandRequestFields(action, target, ctx),
+    ...(action === 'process' && preparedCommand !== undefined ? { preparedCommand } : {}),
+    ...(action === 'fs_write' && prepared?.coverage !== undefined
+      ? { coverage: Object.freeze({ ...prepared.coverage }) }
+      : {}),
+    ...(action === 'fs_write' && prepared?.targets !== undefined
+      ? { targets: Object.freeze([...prepared.targets]) }
+      : {}),
     // The same field selection, UNSCRUBBED, for CLASSIFICATION only (see the field's own doc). In-process:
     // it never reaches the event, so `preview` stays the one thing crossing the observability boundary.
     unredactedPreview: rawPreviewFor(action, target),
@@ -985,6 +1166,11 @@ async function confirmDispatch(
         : ' by the user';
     throw new ToolDeniedByUserError(def.id, 'user_rejected', `tool \`${def.id}\` denied${why}`, {
       denialClass: decision.denialClass ?? 'user',
+      ...(decision.steer === 'file_ops_use_typed_tools' ? { steer: decision.steer } : {}),
+      // Only an `unavailable` refusal can name a stop for a run with no person (ADR-0174 §3.5); any other class ignores the flag.
+      ...(decision.unattendedStop === true && decision.denialClass === 'unavailable'
+        ? { unattendedStop: true }
+        : {}),
       ...(decision.reason !== undefined && decision.reason.length > 0
         ? { explanation: decision.reason }
         : {}),

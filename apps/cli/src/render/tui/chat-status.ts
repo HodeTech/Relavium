@@ -40,6 +40,11 @@ export function chatStatusLine(
       turns: state.turnCount,
       cost: chatCostForms(state),
       contextPercent: context,
+      notesInbox: state.notesInbox,
+      instructionSources: state.instructionUsage?.sources,
+      instructionTokens: state.instructionUsage?.tokens,
+      instructionsPartial:
+        state.instructionsPending === true || state.instructionUsage?.partial === true,
     },
     columns,
     leftMargin,

@@ -7,7 +7,7 @@ import type { ConformanceFixtures } from '../spec.js';
  * live key records fresh ones** (testing.md); these seed PR mode until then.
  */
 
-const textMessage = JSON.stringify({
+const textWireReply = {
   id: 'chatcmpl_text',
   object: 'chat.completion',
   created: 0,
@@ -26,7 +26,8 @@ const textMessage = JSON.stringify({
     total_tokens: 19,
     prompt_tokens_details: { cached_tokens: 0 },
   },
-});
+};
+const textMessage = JSON.stringify(textWireReply);
 
 const toolMessage = JSON.stringify({
   id: 'chatcmpl_tool',
@@ -209,6 +210,18 @@ const modelsListDrift = JSON.stringify({
 // No reasoningStream fixture: OpenAI chat.completions emits no reasoning output (the conformance
 // reasoning scenario is skipped for this provider).
 export const OPENAI_FIXTURES: ConformanceFixtures = {
+  cacheUsage: {
+    status: 200,
+    body: JSON.stringify({
+      ...textWireReply,
+      usage: {
+        prompt_tokens: 12,
+        completion_tokens: 7,
+        total_tokens: 19,
+        prompt_tokens_details: { cached_tokens: 4 },
+      },
+    }),
+  },
   textGenerate: { status: 200, body: textMessage },
   toolGenerate: { status: 200, body: toolMessage },
   textStream: { status: 200, contentType: 'text/event-stream', body: textStream },
@@ -226,6 +239,10 @@ export const OPENAI_FIXTURES: ConformanceFixtures = {
     expected: { toolName: 'get_weather', finalText: 'Hello, world!' },
   },
   expected: {
+    cacheUsage: {
+      kind: 'complete',
+      usage: { inputTokens: 8, outputTokens: 7, cacheReadTokens: 4 },
+    },
     textGenerate: {
       stopReason: 'stop',
       text: 'Hello, world!',

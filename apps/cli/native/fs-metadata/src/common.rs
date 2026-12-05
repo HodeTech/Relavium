@@ -100,6 +100,154 @@ pub struct PreparedIdentity {
     pub ino: String,
 }
 
+#[napi(object)]
+pub struct PublishedIdentity {
+    pub dev: String,
+    pub ino: String,
+    pub birth_ns: String,
+}
+
+#[napi(object)]
+#[derive(Clone)]
+pub struct StructuralParent {
+    pub path: String,
+    pub dev: String,
+    pub ino: String,
+    pub birth_ns: String,
+}
+
+#[napi(object)]
+pub struct StructuralObject {
+    pub dev: String,
+    pub ino: String,
+    pub birth_ns: String,
+    pub size: String,
+    pub mtime_ns: String,
+    pub ctime_ns: String,
+}
+
+#[napi(object)]
+pub struct StructuralTarget {
+    pub parent: StructuralParent,
+    pub name: String,
+    pub case_only: bool,
+}
+
+#[napi(object)]
+pub struct SkillPublicationEntry {
+    pub parts: Vec<String>,
+    pub expected: StructuralObject,
+    pub directory: bool,
+}
+
+#[napi(object)]
+pub struct SkillManifestPublication {
+    pub expected: StructuralObject,
+    pub entries: Vec<SkillPublicationEntry>,
+}
+
+pub fn is_skill_stage(stage: &str) -> bool {
+    stage
+        .strip_prefix(".relavium-skill-import-")
+        .is_some_and(|nonce| {
+            nonce.len() == 32 && nonce.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+}
+
+pub fn valid_skill_publication(stage: &str, name: &str, entries: &[SkillPublicationEntry]) -> bool {
+    is_skill_stage(stage)
+        && !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && (1..=80).contains(&entries.len())
+        && entries
+            .iter()
+            .all(|entry| (1..=8).contains(&entry.parts.len()))
+}
+
+#[napi(object)]
+pub struct UndoMetadataProfile {
+    pub uid: u32,
+    pub gid: u32,
+    pub mode: u32,
+}
+
+impl From<crate::profile_api::UndoCreationProfile> for UndoMetadataProfile {
+    fn from(value: crate::profile_api::UndoCreationProfile) -> Self {
+        Self {
+            uid: value.uid,
+            gid: value.gid,
+            mode: value.mode,
+        }
+    }
+}
+
+impl From<&UndoMetadataProfile> for crate::profile_api::UndoCreationProfile {
+    fn from(value: &UndoMetadataProfile) -> Self {
+        Self {
+            uid: value.uid,
+            gid: value.gid,
+            mode: value.mode,
+        }
+    }
+}
+
+pub(crate) fn published_identity(file: &File) -> Option<PublishedIdentity> {
+    let identity = CurrentProfile::identity(file).ok()?;
+    let birth_ns = descriptor_birth_ns(file)?;
+    if birth_ns == 0 {
+        return None;
+    }
+    Some(PublishedIdentity {
+        dev: identity.node_dev.to_string(),
+        ino: identity.node_ino.to_string(),
+        birth_ns: birth_ns.to_string(),
+    })
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "musl")))]
+fn descriptor_birth_ns(file: &File) -> Option<u128> {
+    Some(
+        file.metadata()
+            .ok()?
+            .created()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos(),
+    )
+}
+
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+fn descriptor_birth_ns(file: &File) -> Option<u128> {
+    use std::mem::MaybeUninit;
+    use std::os::fd::AsRawFd;
+
+    // Rust's musl Metadata omits birth time. Ask the kernel about the held object.
+    let mut stat = MaybeUninit::<libc::statx>::zeroed();
+    if unsafe {
+        libc::syscall(
+            libc::SYS_statx,
+            file.as_raw_fd(),
+            c"".as_ptr(),
+            libc::AT_EMPTY_PATH,
+            libc::STATX_BTIME,
+            stat.as_mut_ptr(),
+        )
+    } != 0
+    {
+        return None;
+    }
+    let stat = unsafe { stat.assume_init() };
+    if stat.stx_mask & libc::STATX_BTIME == 0 || stat.stx_btime.tv_nsec >= 1_000_000_000 {
+        return None;
+    }
+    let seconds = u128::try_from(stat.stx_btime.tv_sec).ok()?;
+    Some(seconds * 1_000_000_000 + u128::from(stat.stx_btime.tv_nsec))
+}
+
 pub struct PreparedIdentityTask {
     prepared: SharedPrepared,
 }
@@ -473,7 +621,7 @@ fn publish_staged_existing(
     mut state: StagedExisting,
     mask: Option<u32>,
     cancelled: &std::sync::atomic::AtomicBool,
-) -> std::result::Result<(), crate::profile_api::NativeFailure> {
+) -> std::result::Result<Option<PublishedIdentity>, crate::profile_api::NativeFailure> {
     use crate::profile_api::NativeFailure;
     use std::sync::atomic::Ordering;
     let result = (|| {
@@ -534,9 +682,13 @@ fn publish_staged_existing(
             .recheck_authority()
             .map_err(|_| NativeFailure::PossiblyPublished)
     })();
+    let witness = result
+        .as_ref()
+        .ok()
+        .and_then(|()| published_identity(&state.payload));
     let cleanup = state.owned.cleanup();
     match (result, cleanup) {
-        (Ok(()), Ok(())) => Ok(()),
+        (Ok(()), Ok(())) => Ok(witness),
         (Ok(()), Err(_)) => Err(NativeFailure::PossiblyPublished.with_cleanup(true)),
         (Err(error), cleanup) => Err(error.with_cleanup(cleanup.is_err())),
     }
@@ -748,6 +900,8 @@ mod producer_tests {
             parent_path: root.clone(),
             parent_snapshot,
             target: "target".into(),
+            private: false,
+            executable: false,
         };
         let cancelled = AtomicBool::new(false);
         let stage = stage_new(
@@ -773,6 +927,8 @@ mod producer_tests {
             parent_path: root.clone(),
             parent_snapshot,
             target: "cancelled".into(),
+            private: false,
+            executable: false,
         };
         let staged = stage_new(
             prepared,
@@ -897,6 +1053,8 @@ pub struct PreparedNew {
     parent_path: PathBuf,
     parent_snapshot: <CurrentProfile as Profile>::ParentSnapshot,
     target: std::ffi::OsString,
+    private: bool,
+    executable: bool,
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -939,13 +1097,15 @@ mod macos_publication_tests {
         bytes: &[u8],
         dense: bool,
     ) -> (Fixture, OwnedPreparedStage, u32) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let root = std::env::temp_dir().join(format!(
-            "relavium-macos-publication-{}-{}",
+            "relavium-macos-publication-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .expect("clock")
-                .as_nanos()
+                .as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new()
@@ -1014,6 +1174,8 @@ mod macos_publication_tests {
                         parent_path: fixture.0.clone(),
                         parent_snapshot,
                         target: "target".into(),
+                        private: false,
+                        executable: false,
                     },
                     &home,
                     bytes,
@@ -1029,10 +1191,10 @@ mod macos_publication_tests {
     fn publish(state: OwnedPreparedStage, mask: u32) -> std::result::Result<(), NativeFailure> {
         match state {
             OwnedPreparedStage::Existing(state) => {
-                publish_staged_existing(state, Some(mask), &AtomicBool::new(false))
+                publish_staged_existing(state, Some(mask), &AtomicBool::new(false)).map(|_| ())
             }
             OwnedPreparedStage::New(state) => {
-                publish_staged_new(state, Some(mask), &AtomicBool::new(false))
+                publish_staged_new(state, Some(mask), &AtomicBool::new(false)).map(|_| ())
             }
         }
     }
@@ -1310,7 +1472,7 @@ mod macos_publication_tests {
                         for index in 0..110 {
                             let started = std::time::Instant::now();
                             proof
-                                .new_file(&state.snapshot)
+                                .new_file(state.snapshot.as_ref().expect("inherited fixture"))
                                 .expect("verified published target");
                             if index >= 10 {
                                 samples.push(started.elapsed().as_nanos());
@@ -1336,7 +1498,7 @@ pub struct StagedNew {
     payload: File,
     #[cfg(target_os = "macos")]
     payload_length: u64,
-    snapshot: <CurrentProfile as Profile>::NewFileSnapshot,
+    snapshot: Option<<CurrentProfile as Profile>::NewFileSnapshot>,
     owned: crate::stage_index::OwnedStage<CurrentProfile>,
 }
 
@@ -1403,42 +1565,64 @@ fn stage_new(
         let template = format!(".relavium-fs-stage-v1.template.{nonce}");
         #[cfg(test)]
         crate::test_hooks::checkpoint("stage-template-create");
-        let payload = trace_failure!(
-            "first-template",
-            CurrentProfile::create_inherited_empty(
-                &prepared.parent,
-                &prepared.parent_snapshot,
-                mask,
+        let payload = if prepared.private {
+            CurrentProfile::create_private_file_owned(
                 &stage_directory,
-                std::ffi::OsStr::new(&template),
                 std::ffi::OsStr::new("payload"),
-                &mut |payload| {
-                    #[cfg(test)]
-                    if crate::test_hooks::fail("template-adoption-hardlink") {
-                        std::fs::hard_link(
-                            &payload_path,
-                            prepared.parent_path.join("fixture-alias"),
-                        )
-                        .map_err(|_| NativeFailure::Unsupported)?;
-                        return Err(NativeFailure::Changed);
-                    }
-                    #[cfg(test)]
-                    if crate::test_hooks::fail("template-adoption") {
-                        return Err(NativeFailure::Unsupported);
-                    }
-                    owned.adopt_empty(&stage_directory, payload)
-                },
-            )
-        )?;
+                &mut |payload| owned.adopt_empty(&stage_directory, payload),
+            )?
+        } else {
+            trace_failure!(
+                "first-template",
+                CurrentProfile::create_inherited_empty(
+                    &prepared.parent,
+                    &prepared.parent_snapshot,
+                    mask,
+                    &stage_directory,
+                    std::ffi::OsStr::new(&template),
+                    std::ffi::OsStr::new("payload"),
+                    &mut |payload| {
+                        #[cfg(test)]
+                        if crate::test_hooks::fail("template-adoption-hardlink") {
+                            std::fs::hard_link(
+                                &payload_path,
+                                prepared.parent_path.join("fixture-alias"),
+                            )
+                            .map_err(|_| NativeFailure::Unsupported)?;
+                            return Err(NativeFailure::Changed);
+                        }
+                        #[cfg(test)]
+                        if crate::test_hooks::fail("template-adoption") {
+                            return Err(NativeFailure::Unsupported);
+                        }
+                        owned.adopt_empty(&stage_directory, payload)
+                    },
+                )
+            )?
+        };
+        #[cfg(unix)]
+        if prepared.executable {
+            use std::os::unix::fs::PermissionsExt;
+            let metadata = payload.metadata().map_err(|_| NativeFailure::Unsupported)?;
+            let mode = (metadata.permissions().mode() & 0o777) | 0o100;
+            payload
+                .set_permissions(std::fs::Permissions::from_mode(mode))
+                .map_err(|_| NativeFailure::Unsupported)?;
+        }
         #[cfg(test)]
         if crate::test_hooks::fail("diagnostic-unwrapped-primary") {
             return Err(NativeFailure::Changed);
         }
-        let snapshot = CurrentProfile::capture_inherited_stage(
-            &prepared.parent_snapshot,
-            &payload,
-            &payload_path,
-        )?;
+        let snapshot = if prepared.private {
+            CurrentProfile::verify_private_file(&payload)?;
+            None
+        } else {
+            Some(CurrentProfile::capture_inherited_stage(
+                &prepared.parent_snapshot,
+                &payload,
+                &payload_path,
+            )?)
+        };
         #[cfg(test)]
         crate::test_hooks::checkpoint("stage-pin");
         trace_failure!(
@@ -1503,7 +1687,7 @@ fn stage_new(
         }
         trace_failure!(
             "first-payload-verify",
-            CurrentProfile::verify_inherited_stage(&snapshot, &payload, &payload_path)
+            verify_new_payload(snapshot.as_ref(), &payload, &payload_path)
         )?;
         #[cfg(target_os = "macos")]
         crate::macos::verify_payload_length(&payload, after.len() as u64)?;
@@ -1525,12 +1709,32 @@ fn stage_new(
     })
 }
 
+fn verify_new_payload(
+    snapshot: Option<&<CurrentProfile as Profile>::NewFileSnapshot>,
+    payload: &File,
+    path: &Path,
+) -> std::result::Result<(), crate::profile_api::NativeFailure> {
+    match snapshot {
+        Some(snapshot) => CurrentProfile::verify_inherited_stage(snapshot, payload, path),
+        None => CurrentProfile::verify_private_file(payload),
+    }
+}
+
 #[allow(dead_code)]
 fn publish_staged_new(
+    state: StagedNew,
+    mask: Option<u32>,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> std::result::Result<Option<PublishedIdentity>, crate::profile_api::NativeFailure> {
+    publish_checked_new(state, mask, cancelled, None)
+}
+
+fn publish_checked_new(
     mut state: StagedNew,
     mask: Option<u32>,
     cancelled: &std::sync::atomic::AtomicBool,
-) -> std::result::Result<(), crate::profile_api::NativeFailure> {
+    skill: Option<&SkillManifestPublication>,
+) -> std::result::Result<Option<PublishedIdentity>, crate::profile_api::NativeFailure> {
     use crate::profile_api::NativeFailure;
     use std::sync::atomic::Ordering;
     let result = (|| {
@@ -1548,14 +1752,27 @@ fn publish_staged_new(
             mask,
         )?;
         CurrentProfile::verify_private_directory(state.owned.stage_path(), &state.stage_directory)?;
-        CurrentProfile::verify_inherited_stage(
-            &state.snapshot,
+        verify_new_payload(
+            state.snapshot.as_ref(),
             &state.payload,
             &state.owned.stage_path().join("payload"),
         )?;
         #[cfg(target_os = "macos")]
         crate::macos::verify_payload_length(&state.payload, state.payload_length)?;
         state.owned.recheck_authority()?;
+        if let Some(skill) = skill {
+            if state.prepared.target != std::ffi::OsStr::new("SKILL.md") {
+                return Err(NativeFailure::Unsupported);
+            }
+            crate::structural::verify_skill_entries(
+                &state.prepared.parent,
+                &skill.expected,
+                &skill.entries,
+            )?;
+        }
+        if cancelled.load(Ordering::Acquire) {
+            return Err(NativeFailure::Cancelled);
+        }
         CurrentProfile::publish_new(
             &state.payload,
             &state.stage_directory,
@@ -1564,25 +1781,51 @@ fn publish_staged_new(
             &state.prepared.target,
         )?;
         #[cfg(target_os = "macos")]
-        crate::macos::PublicationProof {
-            payload: &state.payload,
-            parent: &state.prepared.parent,
-            parent_path: &state.prepared.parent_path,
-            target: &state.prepared.target,
-            parent_snapshot: &state.prepared.parent_snapshot,
-            payload_length: state.payload_length,
-            mask,
+        {
+            let proof = crate::macos::PublicationProof {
+                payload: &state.payload,
+                parent: &state.prepared.parent,
+                parent_path: &state.prepared.parent_path,
+                target: &state.prepared.target,
+                parent_snapshot: &state.prepared.parent_snapshot,
+                payload_length: state.payload_length,
+                mask,
+            };
+            match state.snapshot.as_ref() {
+                Some(snapshot) => proof.new_file(snapshot),
+                None => proof.private_file(),
+            }
+            .map_err(|_| NativeFailure::PossiblyPublished)?;
         }
-        .new_file(&state.snapshot)
-        .map_err(|_| NativeFailure::PossiblyPublished)?;
+        #[cfg(not(target_os = "macos"))]
+        if state.prepared.private {
+            CurrentProfile::verify_published_private(
+                &state.payload,
+                &state.prepared.parent,
+                &state.prepared.target,
+            )
+            .map_err(|_| NativeFailure::PossiblyPublished)?;
+            let named_parent = CurrentProfile::open_parent(&state.prepared.parent_path)
+                .and_then(|parent| CurrentProfile::identity(&parent))
+                .map_err(|_| NativeFailure::PossiblyPublished)?;
+            let pinned_parent = CurrentProfile::identity(&state.prepared.parent)
+                .map_err(|_| NativeFailure::PossiblyPublished)?;
+            if named_parent != pinned_parent {
+                return Err(NativeFailure::PossiblyPublished);
+            }
+        }
         state
             .owned
             .recheck_authority()
             .map_err(|_| NativeFailure::PossiblyPublished)
     })();
+    let witness = result
+        .as_ref()
+        .ok()
+        .and_then(|()| published_identity(&state.payload));
     let cleanup = state.owned.cleanup();
     match (result, cleanup) {
-        (Ok(()), Ok(())) => Ok(()),
+        (Ok(()), Ok(())) => Ok(witness),
         (Ok(()), Err(_)) => Err(NativeFailure::PossiblyPublished.with_cleanup(true)),
         (Err(error), cleanup) => Err(error.with_cleanup(cleanup.is_err())),
     }
@@ -1590,7 +1833,7 @@ fn publish_staged_new(
 
 // These native methods are host-private building blocks. The CLI must keep the
 // model write gate closed until the complete adapter and target controls pass.
-type Cancellation = Arc<std::sync::atomic::AtomicBool>;
+pub(crate) type Cancellation = Arc<std::sync::atomic::AtomicBool>;
 type SharedNew = Arc<Mutex<Option<PreparedNew>>>;
 pub enum OwnedPreparedStage {
     Existing(StagedExisting),
@@ -1598,7 +1841,7 @@ pub enum OwnedPreparedStage {
 }
 type SharedStage = Arc<Mutex<Option<OwnedPreparedStage>>>;
 
-fn native_error(error: crate::profile_api::NativeFailure) -> Error {
+pub(crate) fn native_error(error: crate::profile_api::NativeFailure) -> Error {
     use crate::profile_api::{NativeFailure, NativePrimary};
     let (primary, cleanup) = match error {
         NativeFailure::CleanupFacts { primary, uncertain } => {
@@ -1651,6 +1894,9 @@ pub fn cancel_write(cancellation: External<Cancellation>) {
 pub struct PrepareNewTask {
     path: PathBuf,
     mask: Option<u32>,
+    expected_parent: Option<(u64, u64)>,
+    expected_skill_parent: Option<PublishedIdentity>,
+    executable: bool,
 }
 impl Task for PrepareNewTask {
     type Output = SharedNew;
@@ -1666,6 +1912,21 @@ impl Task for PrepareNewTask {
         let parent_path = self.path.parent().ok_or_else(refusal)?.to_path_buf();
         let target = self.path.file_name().ok_or_else(refusal)?.to_os_string();
         let parent = CurrentProfile::open_parent(&parent_path).map_err(native_error)?;
+        if let Some(expected) = self.expected_parent {
+            let observed = CurrentProfile::identity(&parent).map_err(native_error)?;
+            if (observed.node_dev, observed.node_ino) != expected {
+                return Err(native_error(crate::profile_api::NativeFailure::Changed));
+            }
+        }
+        if let Some(expected) = &self.expected_skill_parent {
+            if !published_identity(&parent).is_some_and(|observed| {
+                observed.dev == expected.dev
+                    && observed.ino == expected.ino
+                    && observed.birth_ns == expected.birth_ns
+            }) {
+                return Err(native_error(crate::profile_api::NativeFailure::Changed));
+            }
+        }
         let parent_snapshot =
             CurrentProfile::capture_parent(&parent, self.mask).map_err(native_error)?;
         Ok(Arc::new(Mutex::new(Some(PreparedNew {
@@ -1673,6 +1934,8 @@ impl Task for PrepareNewTask {
             parent_path,
             parent_snapshot,
             target,
+            private: self.expected_parent.is_some(),
+            executable: self.executable,
         }))))
     }
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -1685,7 +1948,134 @@ pub fn prepare_new_metadata(path: String, mask: Option<u32>) -> AsyncTask<Prepar
     AsyncTask::new(PrepareNewTask {
         path: PathBuf::from(path),
         mask,
+        expected_parent: None,
+        expected_skill_parent: None,
+        executable: false,
     })
+}
+
+#[napi]
+pub fn prepare_skill_new_metadata(
+    path: String,
+    mask: Option<u32>,
+    parent: PublishedIdentity,
+    executable: bool,
+) -> AsyncTask<PrepareNewTask> {
+    AsyncTask::new(PrepareNewTask {
+        path: PathBuf::from(path),
+        mask,
+        expected_parent: None,
+        expected_skill_parent: Some(parent),
+        executable,
+    })
+}
+
+#[cfg(target_os = "macos")]
+pub struct CheckManagedWriteReceipt {
+    source: Option<SharedPrepared>,
+    create: Option<SharedNew>,
+    parent: String,
+    target: Option<String>,
+    creation: Option<(u32, Option<u32>)>,
+}
+
+#[cfg(target_os = "macos")]
+fn managed_parent_writable(parent: &File) -> bool {
+    use std::os::fd::AsRawFd;
+    unsafe {
+        libc::faccessat(
+            parent.as_raw_fd(),
+            c".".as_ptr(),
+            libc::W_OK | libc::X_OK,
+            libc::AT_EACCESS,
+        ) == 0
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Task for CheckManagedWriteReceipt {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        use crate::macos_managed_admission::{writer_parent_receipt, writer_target_receipt};
+        match (&self.source, &self.create, &self.target) {
+            (Some(source), None, Some(target)) => {
+                let guard = source.lock().map_err(|_| refusal())?;
+                let prepared = guard.as_ref().ok_or_else(refusal)?;
+                Ok(writer_parent_receipt(&prepared.parent)? == self.parent
+                    && writer_target_receipt(&prepared.source)? == *target
+                    && managed_parent_writable(&prepared.parent))
+            }
+            (None, Some(create), None) => {
+                let guard = create.lock().map_err(|_| refusal())?;
+                let prepared = guard.as_ref().ok_or_else(refusal)?;
+                let (mode, mask) = self.creation.ok_or_else(refusal)?;
+                let current_mask = crate::macos::observed_mask(mask).map_err(native_error)?;
+                Ok(mode == (0o666 & !current_mask)
+                    && writer_parent_receipt(&prepared.parent)? == self.parent
+                    && managed_parent_writable(&prepared.parent))
+            }
+            _ => Err(refusal()),
+        }
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[napi]
+pub fn check_macos_managed_existing_write(
+    prepared: External<SharedPrepared>,
+    parent: String,
+    target: String,
+) -> AsyncTask<CheckManagedWriteReceipt> {
+    AsyncTask::new(CheckManagedWriteReceipt {
+        source: Some(Arc::clone(prepared.as_ref())),
+        create: None,
+        parent,
+        target: Some(target),
+        creation: None,
+    })
+}
+
+#[cfg(target_os = "macos")]
+#[napi]
+pub fn check_macos_managed_new_write(
+    prepared: External<SharedNew>,
+    parent: String,
+    mode: u32,
+    mask: Option<u32>,
+) -> AsyncTask<CheckManagedWriteReceipt> {
+    AsyncTask::new(CheckManagedWriteReceipt {
+        source: None,
+        create: Some(Arc::clone(prepared.as_ref())),
+        parent,
+        target: None,
+        creation: Some((mode, mask)),
+    })
+}
+
+#[napi]
+pub fn prepare_private_new_metadata(
+    path: String,
+    mask: Option<u32>,
+    parent_dev: String,
+    parent_ino: String,
+) -> Result<AsyncTask<PrepareNewTask>> {
+    let expected_parent = (
+        parent_dev.parse::<u64>().map_err(|_| refusal())?,
+        parent_ino.parse::<u64>().map_err(|_| refusal())?,
+    );
+    Ok(AsyncTask::new(PrepareNewTask {
+        path: PathBuf::from(path),
+        mask,
+        expected_parent: Some(expected_parent),
+        expected_skill_parent: None,
+        executable: false,
+    }))
 }
 
 pub struct StageExistingTask {
@@ -1804,15 +2194,19 @@ pub struct PublishTask {
     stage: SharedStage,
     mask: Option<u32>,
     cancelled: Cancellation,
+    skill: Option<SkillManifestPublication>,
 }
 impl Task for PublishTask {
-    type Output = bool;
-    type JsValue = bool;
-    fn compute(&mut self) -> Result<bool> {
+    type Output = Option<PublishedIdentity>;
+    type JsValue = Option<PublishedIdentity>;
+    fn compute(&mut self) -> Result<Self::Output> {
         let mut guard = self
             .stage
             .lock()
             .map_err(|_| native_error(crate::profile_api::NativeFailure::CleanupUncertain))?;
+        if self.skill.is_some() && !matches!(guard.as_ref(), Some(OwnedPreparedStage::New(_))) {
+            return Err(native_error(crate::profile_api::NativeFailure::Unsupported));
+        }
         let state = guard
             .take()
             .ok_or_else(|| native_error(crate::profile_api::NativeFailure::CleanupUncertain))?;
@@ -1820,12 +2214,13 @@ impl Task for PublishTask {
             OwnedPreparedStage::Existing(state) => {
                 publish_staged_existing(state, self.mask, &self.cancelled)
             }
-            OwnedPreparedStage::New(state) => publish_staged_new(state, self.mask, &self.cancelled),
+            OwnedPreparedStage::New(state) => {
+                publish_checked_new(state, self.mask, &self.cancelled, self.skill.as_ref())
+            }
         }
-        .map_err(native_error)?;
-        Ok(true)
+        .map_err(native_error)
     }
-    fn resolve(&mut self, _env: Env, output: bool) -> Result<bool> {
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
         Ok(output)
     }
 }
@@ -1839,6 +2234,70 @@ pub fn publish_metadata(
         stage: Arc::clone(stage.as_ref()),
         mask,
         cancelled: Arc::clone(cancellation.as_ref()),
+        skill: None,
+    })
+}
+
+#[napi]
+pub fn publish_skill_manifest(
+    stage: External<SharedStage>,
+    mask: Option<u32>,
+    cancellation: External<Cancellation>,
+    skill: SkillManifestPublication,
+) -> Result<AsyncTask<PublishTask>> {
+    if skill.entries.len() >= 80
+        || skill
+            .entries
+            .iter()
+            .any(|entry| !(1..=8).contains(&entry.parts.len()))
+    {
+        return Err(native_error(crate::profile_api::NativeFailure::Unsupported));
+    }
+    Ok(AsyncTask::new(PublishTask {
+        stage: Arc::clone(stage.as_ref()),
+        mask,
+        cancelled: Arc::clone(cancellation.as_ref()),
+        skill: Some(skill),
+    }))
+}
+
+pub struct VerifyUndoProfileTask {
+    stage: SharedStage,
+    expected: UndoMetadataProfile,
+}
+
+impl Task for VerifyUndoProfileTask {
+    type Output = ();
+    type JsValue = ();
+
+    fn compute(&mut self) -> Result<()> {
+        use crate::profile_api::NativeFailure;
+        let guard = self
+            .stage
+            .lock()
+            .map_err(|_| native_error(NativeFailure::Changed))?;
+        let Some(OwnedPreparedStage::New(state)) = guard.as_ref() else {
+            return Err(native_error(NativeFailure::Changed));
+        };
+        let actual = CurrentProfile::plain_undo_file(&state.payload).map_err(native_error)?;
+        if actual != Some((&self.expected).into()) {
+            return Err(native_error(NativeFailure::Changed));
+        }
+        Ok(())
+    }
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[napi]
+pub fn verify_undo_restore_profile(
+    stage: External<SharedStage>,
+    expected: UndoMetadataProfile,
+) -> AsyncTask<VerifyUndoProfileTask> {
+    AsyncTask::new(VerifyUndoProfileTask {
+        stage: Arc::clone(stage.as_ref()),
+        expected,
     })
 }
 
@@ -2191,6 +2650,8 @@ mod producer_crash_tests {
                 parent_path: root.clone(),
                 parent_snapshot,
                 target: "target".into(),
+                private: false,
+                executable: false,
             };
             crate::test_hooks::checkpoint("child-stage-new");
             let result = stage_new(
@@ -2508,6 +2969,8 @@ mod template_cleanup_tests {
             parent_path: root.to_owned(),
             parent_snapshot,
             target: "target".into(),
+            private: false,
+            executable: false,
         }
     }
 

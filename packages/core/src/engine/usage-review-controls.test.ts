@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { expect, it, vi } from 'vitest';
 import {
   AgentSchema,
@@ -193,6 +194,7 @@ it('actual custom SDK summary repair remains unknown in successful compaction co
         registry: h.params.registry,
         tools: [],
         newAbortController: () => new AbortController(),
+        requestContext: noRequestContext,
         reserveEffectTurnKey: () => 1,
         emit: () => undefined,
         money: h.money.turnPort(() => 0),

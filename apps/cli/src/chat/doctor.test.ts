@@ -29,7 +29,13 @@ const throwing =
 const baseProbes = (overrides: Partial<DoctorProbes> = {}): DoctorProbes => ({
   keychain: okProbe,
   config: okProbe,
-  toolHost: REAL_HOST,
+  toolHost: {
+    ...REAL_HOST,
+    git: {
+      availability: () => Promise.resolve('ready'),
+      inspect: () => Promise.reject(new Error('the doctor should only probe availability')),
+    },
+  },
   ...overrides,
 });
 
@@ -87,12 +93,12 @@ describe('checkTools', () => {
 describe('runDoctorChecks', () => {
   it('runs only the fast tier when deep is false', async () => {
     const report = await runDoctorChecks(false, baseProbes());
-    expect(report.checks.map((c) => c.id)).toEqual(['keychain', 'config', 'tools']);
+    expect(report.checks.map((c) => c.id)).toEqual(['keychain', 'config', 'tools', 'git-read']);
   });
 
   it('skips the deep tier when deep is true but no deep probes are wired', async () => {
     const report = await runDoctorChecks(true, baseProbes());
-    expect(report.checks).toHaveLength(3);
+    expect(report.checks).toHaveLength(4);
   });
 
   it('appends the deep provider + mcp checks when deep is true', async () => {
@@ -111,6 +117,7 @@ describe('runDoctorChecks', () => {
       'keychain',
       'config',
       'tools',
+      'git-read',
       'provider:anthropic',
       'mcp:fs',
     ]);

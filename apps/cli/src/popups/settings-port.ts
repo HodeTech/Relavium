@@ -21,12 +21,15 @@
  * A data module: it imports nothing from `ink`, `react` or `node:` (ADR-0145 §10), and its loader is a relative dynamic import.
  */
 
+import type { OperatorSettingsPort, SettingsSection } from './operator-settings-port.js';
 import type { ChatMode, ReasoningEffort } from '@relavium/shared';
 
 import type { ModelCatalogEntry, ProviderId } from '@relavium/llm';
 
+import type { ConfinementAvailability } from '../engine/tool-host/confinement/state.js';
 import type { RefreshReport } from '../engine/model-refresh.js';
 import type { PermissionsPort } from '../permissions/chat-permissions.js';
+import type { AutoRisksMember } from '../chat/auto-risks-text.js';
 import type { Surface } from '../render/surface.js';
 import type { PopupOrigin } from './frame-model.js';
 import type { Announce } from './notifications.js';
@@ -83,7 +86,13 @@ export interface StartupDefaultMember {
    * its publication, and what it came to as an outcome. Never rejects. Started as work once the list has closed; the chat's own mode does not
    * change.
    */
-  readonly saveStartupDefault: (mode: ChatMode) => Promise<StartupDefaultOutcome>;
+  readonly saveStartupDefault: (
+    mode: ChatMode,
+    /** `auto` only: the person has read the text; the ONE confirmation then writes the acceptance together with the default (ADR-0174 §3). */
+    acceptRisks?: true,
+  ) => Promise<StartupDefaultOutcome>;
+  /** The acceptance of `auto`'s risks: which routes to `auto` need the text first. */
+  readonly autoRisks: AutoRisksMember;
 }
 
 /**
@@ -94,6 +103,9 @@ export interface ChatModeMember extends StartupDefaultMember {
   readonly scope: 'chat';
   /** The mode the session is in now (the status line's). */
   readonly current: () => ChatMode;
+  readonly undoAvailable?: () => boolean;
+  /** The chat's reviewer is `on`: the list says so under `auto` (ADR-0158 section 12). */
+  readonly reviewerOn?: () => boolean;
   /**
    * Apply `mode` to THIS chat through the session's one mode setter (`ChatModeControl.onModeChange`): it records the change, refuses a
    * widening whose record could not be written, and says what it did on the host's channel itself (a change into `accept-edits` or `auto`,
@@ -187,6 +199,8 @@ export interface ModelsSettingsPort {
   readonly defaultEffort?: (() => ReasoningEffort | undefined) | undefined;
   /** What a person reads for a provider id (`OpenAI`, not `openai`; ADR-0145 §8). */
   readonly providerName: (provider: string) => string;
+  readonly notesForThisChat?: (() => boolean) | undefined;
+  readonly notesForNewChats?: (() => boolean) | undefined;
   /** The clock the catalog's age is told against (epoch milliseconds). Absent ⇒ the wall clock. */
   readonly now?: (() => number) | undefined;
   /** A chat's: switch THIS chat to another model, through the host's reseat. Called once the popup has closed. */
@@ -221,17 +235,21 @@ export const MODEL_SWITCH_FAILED = 'The model could not be switched; this chat s
 
 /**
  * What the `/permissions` popup of a chat reads and does ([ADR-0137](../../../../docs/decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md)
- * §2 in a popup, ADR-0148 §10): the project's remembered commands and this session's approvals, read when the popup opens and again after a
+ * §2 in a popup, ADR-0148 §10): this session's approvals, read when the popup opens and again after a
  * withdrawal, and a withdrawal carried out (the chat's own `createPermissionsPort(…, 'chat')`: it never throws, and says what happened when it
- * could not). A chat has it with its own port; the bare Home has it over the project's port (MVP-11 unit 8: the `/permissions` popup became a popup).
+ * could not). A chat has it with its own port; the bare Home has it over the project's port, a read-only report of the repository's allowlist
+ * (MVP-11 unit 8: the `/permissions` popup became a popup).
  */
 export interface PermissionsSettingsPort {
   readonly port: PermissionsPort;
   /**
-   * The mode the session is in now: what the note above the lists says a grant is worth in it. A chat's port has it; the bare Home's has none
+   * The mode the session is in now: what the note above the lists says an approval is worth in it. A chat's port has it; the bare Home's has none
    * (its port is the project's: no session, no mode, and its note names none: MVP-11 unit 8).
    */
   readonly mode?: (() => ChatMode) | undefined;
+  /** A chat's: whether `auto`'s risks are accepted now, said on one line under the mode note (ADR-0174 §3). Absent ⇒ the line is not drawn. */
+  readonly autoAccepted?: (() => boolean) | undefined;
+  readonly confinement?: ConfinementAvailability;
 }
 
 /** What a chat host hands the settings popups. Built once per chat session; nothing in it is read until a popup runs. */
@@ -249,6 +267,7 @@ export interface SettingsPort {
   readonly effort?: EffortSettingsPort | undefined;
   readonly models?: ModelsSettingsPort | undefined;
   readonly permissions?: PermissionsSettingsPort | undefined;
+  readonly operator?: OperatorSettingsPort | undefined;
 }
 
 /** One setting: the port member it needs, the command that names it, and what its typed argument does. */
@@ -283,7 +302,7 @@ export type SettingsKind = (typeof SETTINGS)[number]['kind'];
  * The members of a {@link SettingsPort} that come from the session's own line handler: the settings and the announcement it routes to the
  * host's channel (the host adds the surface and the owner).
  */
-export type SettingsMembers = Pick<SettingsPort, SettingsKind | 'announce'>;
+export type SettingsMembers = Pick<SettingsPort, SettingsKind | 'announce' | 'operator'>;
 
 export interface ParsedSettingsLine {
   readonly kind: SettingsKind;
@@ -338,8 +357,13 @@ export function effortAnnouncement(label: string, already: boolean): string {
 export interface SettingsOpenRequest {
   readonly host: PopupHost;
   readonly port: SettingsPort;
-  readonly command: SettingsKind;
+  readonly command: SettingsKind | 'operator';
+  readonly section?: SettingsSection | undefined;
   readonly origin: PopupOrigin;
+  /** A typed `/mode auto` without the acceptance: the `/mode` popup opens with `Risks` over its list (ADR-0174 §3). */
+  readonly risksFirst?: true | undefined;
+  /** Reuses the Home's local diagnostics after the settings frame has closed. */
+  readonly openDoctor?: (() => Promise<void>) | undefined;
   /**
    * Told when the popup closes, however it closed (never an answer): only the `/permissions` popup reads it, for a bare `relavium permissions`,
    * whose run ends when its popup does (MVP-11 unit 8).
@@ -353,6 +377,12 @@ export interface SettingsOpenRequest {
  * a fault of its own, as `openReport`'s caller does.
  */
 export async function openSettings(request: SettingsOpenRequest): Promise<void> {
+  if (request.command === 'operator') {
+    if (request.port.operator === undefined) return;
+    const { openOperatorSettings } = await import('./operator-settings-session.js');
+    openOperatorSettings(request, request.port.operator);
+    return;
+  }
   const { openSettingsPopup } = await import('./settings-session.js');
-  openSettingsPopup(request);
+  openSettingsPopup({ ...request, command: request.command });
 }

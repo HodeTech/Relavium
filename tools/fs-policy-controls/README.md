@@ -205,6 +205,10 @@ files under the unchanged ceilings. One new control's export at `209e7193` measu
 manifest of 203,728 bytes, so the larger shard's manifests come to 35,448,672 bytes (52.8 %
 of the bound); that is one local measurement, not a CI capture.
 
+The MVP-5 checkout outgrew the raw phase-manifest budget on both hosted filesystem
+shards. CI now uses three disjoint round-robin shards. The per-export file and byte
+limits and the required aggregate job stay in force.
+
 The declaration is not acceptance evidence by itself. The complete matrix
 still requires a stable committed head, all fixed/removal/restored phases,
 named semantic witnesses, child source/dependency receipts, byte-exact restoration,

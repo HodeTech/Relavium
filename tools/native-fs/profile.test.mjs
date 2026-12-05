@@ -373,15 +373,15 @@ test('Windows measurement case runs first while all production parents and eleve
   );
   assert.ok(windows.passed.includes(WINDOWS_OWNER_CASE));
   for (const [platform, count, ignored] of [
-    ['darwin', 84, 5],
-    ['linux', 52, 6],
+    ['darwin', 85, 5],
+    ['linux', 53, 6],
   ]) {
     const population = rustPopulation(platform);
     assert.equal(population.passed.length, count);
     assert.equal(population.ignored.length, ignored);
     assert.equal(population.passed.includes(WINDOWS_RENAME_PROBE_CASE), false);
   }
-  assert.equal(NODE_LIFECYCLE_CASES.length, 11);
+  assert.equal(NODE_LIFECYCLE_CASES.length, 13);
   const oldPopulation = windows.passed.filter((name) => name !== WINDOWS_RENAME_PROBE_CASE);
   assert.throws(() =>
     parseRustListing(

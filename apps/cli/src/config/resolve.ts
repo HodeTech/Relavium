@@ -1,9 +1,15 @@
 import {
   CHAT_LIMITS,
+  INSTRUCTION_DEFAULTS,
+  NOTE_DEFAULTS,
+  SKILL_DEFAULTS,
+  UNDO_DEFAULTS,
+  resolveReviewerSettings,
   type ChatLimitKey,
   type ChatMode,
   type GlobalConfig,
   type ProjectConfig,
+  type ReviewerSettings,
 } from '@relavium/shared';
 
 import { CliError } from '../process/errors.js';
@@ -21,13 +27,41 @@ type ProjectDefaults = NonNullable<ProjectConfig['defaults']>;
 type FsScope = ProjectDefaults['fs_scope'];
 type McpServerRegistration = NonNullable<GlobalConfig['mcp_servers']>[number];
 type ChatConfig = NonNullable<ProjectConfig['chat']>;
+export type CompactionPreference = 'auto_compact' | 'compact_threshold';
+
+/** Existing repository values precede the operator defaults (ADR-0191). */
+export function describeCompactionPreference<K extends CompactionPreference>(
+  key: K,
+  project: ChatConfig | undefined,
+  workspace: ChatConfig | undefined,
+  global: GlobalConfig | undefined,
+): {
+  readonly value: ChatConfig[K];
+  readonly source: 'Project' | 'Workspace' | 'Operator' | 'Default';
+} {
+  const projectValue = project?.[key];
+  if (projectValue !== undefined) return { value: projectValue, source: 'Project' };
+  const workspaceValue = workspace?.[key];
+  if (workspaceValue !== undefined) return { value: workspaceValue, source: 'Workspace' };
+  const preferences: Pick<ChatConfig, CompactionPreference> | undefined = global?.preferences;
+  const operator = preferences?.[key];
+  return { value: operator, source: operator === undefined ? 'Default' : 'Operator' };
+}
 
 /**
  * The resolved `[chat]` block — the agent-first chat entry point's defaults (config-spec.md, ADR-0024),
  * distinct from `[defaults]` (which governs workflow runs). Absent fields stay `undefined` so the chat
- * host falls back to its engine defaults (e.g. an absent `maxTurns` ⇒ `SessionDeps`'s built-in 50).
+ * host falls back to its engine defaults. An absent `maxTurns` leaves the session cap off.
  */
 export interface ResolvedChatConfig {
+  readonly promptCache?: { readonly mode: 'auto' | 'off'; readonly ttl: '5m' | '1h' } | undefined;
+  /** Operator preferences for approval cards and verify command classification (ADR-0154). */
+  readonly attentionBell?: boolean | undefined;
+  readonly verifyScripts?: readonly string[] | undefined;
+  readonly confinement?: 'auto' | 'off' | undefined;
+  readonly nodeTestConfinement?: boolean | undefined;
+  /** `[preferences].command_timeout_seconds` — how long a model's command may run in this session (ADR-0174 §3.6). Absent ⇒ 120. */
+  readonly commandTimeoutSeconds?: number | undefined;
   /** Strict project > workspace > operator > ask starting preference (ADR-0116). */
   readonly defaultMode: ChatMode;
   readonly defaultModeSource: 'project' | 'workspace' | 'global' | 'fallback';
@@ -37,20 +71,19 @@ export interface ResolvedChatConfig {
    *  built-in default chat agent skips id inference. Resolves like `default_model` (project → workspace → global
    *  `[preferences].default_provider`). Absent ⇒ inference from the id. */
   readonly defaultProvider: ChatConfig['default_provider'];
+  /** `[reviewer]` (ADR-0158 §9), global-only: the optional second model that may approve what `auto` would ask about. Off by default; absent keys take their defaults here, in code. Optional only so a hand-built config of a test stays constructible; the resolver always sets it. */
+  readonly reviewer?: ReviewerSettings | undefined;
+  /** Which layer set {@link ResolvedChatConfig.defaultModel}: a repository layer (`project`, `workspace`) or the operator's own (`global`); `none` when no layer sets one. The reviewer reads it (ADR-0158 §9). */
+  readonly defaultModelSource?: 'project' | 'workspace' | 'global' | 'none' | undefined;
   /** `[chat].fs_scope` — the filesystem permission tier for chat tool dispatch (same tiers as workflows). */
   readonly fsScope: ChatConfig['fs_scope'];
   /** Optional selectors inside the invocation's independently admitted grants (ADR-0105). */
   readonly extraRoots?: ChatConfig['extra_roots'];
-  /** `[chat].max_turns` — the hard session turn cap → `SessionDeps.maxTurns` (absent ⇒ default 50; an integer 1 to
-   *  1,000 — anything else is rejected at the config layer and again at session admission, never clamped; resolved with
-   *  {@link resolveChatLimit}, so a repository may only lower it); DISTINCT from `maxMessages` (a history-trim
-   *  threshold) and the within-turn tool-round limits. */
+  /** Optional user turn cap for a session (ADR-0171). */
   readonly maxTurns: ChatConfig['max_turns'];
-  /** `[chat].max_tool_turns` — tool rounds in a turn WHERE NOBODY CAN ANSWER (a hard stop; ADR-0136). Absent ⇒ the
-   *  published default (16). Resolved with {@link resolveChatLimit}: a repository layer may only lower it. */
+  /** Optional cumulative tool-round cap for one turn (ADR-0171). */
   readonly maxToolTurns?: ChatConfig['max_tool_turns'] | undefined;
-  /** `[chat].checkpoint_tool_turns` — tool rounds per interval WHERE A PERSON CAN ANSWER: the turn pauses and asks to
-   *  continue (ADR-0136). Absent ⇒ the published default (32). A repository layer may only lower it. */
+  /** Optional tool-round interval for a continue checkpoint in an interactive chat (ADR-0171). */
   readonly checkpointToolTurns?: ChatConfig['checkpoint_tool_turns'] | undefined;
   /** `[chat].max_tool_corrections` — consecutive no-progress rounds a turn tolerates (ADR-0131/0136). Absent ⇒ 3. */
   readonly maxToolCorrections?: ChatConfig['max_tool_corrections'] | undefined;
@@ -82,6 +115,16 @@ export interface ResolvedChatConfig {
   readonly reasoningEffort: ChatConfig['reasoning_effort'];
 }
 
+export function resolveChatStartingMode(
+  project: ChatConfig | undefined,
+  workspace: ChatConfig | undefined,
+  global: GlobalConfig | undefined,
+): ChatMode {
+  return (
+    project?.default_mode ?? workspace?.default_mode ?? global?.preferences?.default_mode ?? 'ask'
+  );
+}
+
 export interface ResolvedConfig {
   readonly updateChannel: GlobalConfig['update_channel'];
   /**
@@ -104,6 +147,10 @@ export interface ResolvedConfig {
   readonly mediaGcGraceMs: number | undefined;
   /** The resolved `[chat]` block (agent-first chat defaults, ADR-0024) — see {@link ResolvedChatConfig}. */
   readonly chat: ResolvedChatConfig;
+  readonly instructions: ResolvedInstructionsConfig;
+  readonly notes: ResolvedNotesConfig;
+  readonly skills: ResolvedSkillsConfig;
+  readonly undo: ResolvedUndoConfig;
   /** `[preferences].alt_screen` (2.6.F, ADR-0068 §e) — the full-screen alt-screen renderer opt-in/out. A GLOBAL-only
    *  preference (no project/workspace layer — it is a per-user UX choice, not a per-repo default), so it reads
    *  straight from the global config. `undefined` ⇒ the phase default in `resolveRenderMode`. */
@@ -133,6 +180,35 @@ export interface ConfigLayers {
   readonly project?: ProjectConfig | undefined;
 }
 
+export interface ResolvedInstructionsConfig {
+  readonly enabled: boolean;
+  readonly loadGlobal: boolean;
+  readonly maxTokens: number;
+  readonly maxFileTokens: number;
+  readonly extraFiles: readonly string[];
+  readonly silentDriftLines: number;
+  readonly reconfirmDays: number;
+}
+
+export interface ResolvedNotesConfig {
+  readonly capture: NonNullable<NonNullable<GlobalConfig['notes']>['capture']>;
+  readonly indexTokens: number;
+  readonly staleDays: number;
+  readonly maxNotesPerScope: number;
+}
+
+export interface ResolvedSkillsConfig {
+  readonly enabled: boolean;
+  readonly catalogTokens: number;
+}
+
+export interface ResolvedUndoConfig {
+  readonly enabled: boolean;
+  readonly retentionDays: number;
+  readonly maxSessionMb: number;
+  readonly maxStoreMb: number;
+}
+
 export function resolveConfig(layers: ConfigLayers): ResolvedConfig {
   const { global, workspace, project } = layers;
   return {
@@ -147,12 +223,64 @@ export function resolveConfig(layers: ConfigLayers): ResolvedConfig {
       project?.defaults?.media_cost_estimate ?? workspace?.defaults?.media_cost_estimate,
     mediaGcGraceMs: resolveGraceMs(project, workspace),
     chat: resolveChat(project, workspace, global),
+    instructions: resolveInstructions(layers),
+    notes: {
+      capture: global?.notes?.capture ?? NOTE_DEFAULTS.capture,
+      indexTokens: global?.notes?.index_tokens ?? NOTE_DEFAULTS.indexTokens,
+      staleDays: global?.notes?.stale_days ?? NOTE_DEFAULTS.staleDays,
+      maxNotesPerScope: global?.notes?.max_notes_per_scope ?? NOTE_DEFAULTS.maxNotesPerScope,
+    },
+    skills: {
+      enabled: global?.skills?.enabled ?? SKILL_DEFAULTS.enabled,
+      catalogTokens: global?.skills?.catalog_tokens ?? SKILL_DEFAULTS.catalogTokens,
+    },
+    undo: {
+      enabled: global?.undo?.enabled ?? UNDO_DEFAULTS.enabled,
+      retentionDays: global?.undo?.retention_days ?? UNDO_DEFAULTS.retentionDays,
+      maxSessionMb: global?.undo?.max_session_mb ?? UNDO_DEFAULTS.maxSessionMb,
+      maxStoreMb: global?.undo?.max_store_mb ?? UNDO_DEFAULTS.maxStoreMb,
+    },
     altScreen: global?.preferences?.alt_screen,
     mouse: global?.preferences?.mouse,
     copyOnSelect: global?.preferences?.copy_on_select,
     showBanner: global?.preferences?.show_banner,
     variables: { ...workspace?.variables, ...project?.variables },
     mcpServers: mergeMcpServers(global?.mcp_servers, workspace?.mcp_servers, project?.mcp_servers),
+  };
+}
+
+function resolveInstructions({
+  global,
+  project,
+  workspace,
+}: ConfigLayers): ResolvedInstructionsConfig {
+  const operator = global?.instructions;
+  const base = operator?.max_tokens ?? INSTRUCTION_DEFAULTS.maxTokens;
+  const projectBudget = project?.instructions?.max_tokens;
+  const workspaceBudget = workspace?.instructions?.max_tokens;
+  for (const [layer, value] of [
+    ['project', projectBudget],
+    ['workspace', workspaceBudget],
+  ] as const) {
+    if (value !== undefined && value > base)
+      throw new CliError(
+        'invalid_invocation',
+        `[instructions].max_tokens is ${String(value)} in the ${layer} config, above this machine's limit of ${String(base)}. ` +
+          'A repository can only lower a limit; raise it in your own global config under [instructions] max_tokens.',
+      );
+  }
+  const maxTokens = projectBudget ?? workspaceBudget ?? base;
+  return {
+    enabled: operator?.enabled ?? true,
+    loadGlobal: operator?.load_global ?? true,
+    maxTokens,
+    maxFileTokens: Math.min(
+      operator?.max_file_tokens ?? INSTRUCTION_DEFAULTS.maxFileTokens,
+      maxTokens,
+    ),
+    extraFiles: Object.freeze([...(operator?.extra_files ?? [])]),
+    silentDriftLines: operator?.silent_drift_lines ?? INSTRUCTION_DEFAULTS.silentDriftLines,
+    reconfirmDays: operator?.reconfirm_days ?? INSTRUCTION_DEFAULTS.reconfirmDays,
   };
 }
 
@@ -169,12 +297,10 @@ function resolveGraceMs(
 }
 
 /**
- * Resolve one chat limit across the layers ([ADR-0136](../../../../docs/decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md) §1).
+ * Resolve one chat limit across the layers (ADR-0171).
  *
- * The operator's base is the global `[preferences]` value, or the published default when there is none. A **repository**
- * layer (project, workspace) may only LOWER it: a larger `checkpoint_tool_turns` is a prompt a cloned repository removes,
- * and the starting-mode rule already says a clone can only tighten a person's protections
- * ([ADR-0116](../../../../docs/decisions/0116-the-built-in-chat-agent-can-edit-and-the-starting-mode-is-configurable.md)).
+ * A repository may set an optional count when the operator leaves it unset.
+ * A configured operator value or the default correction budget sets an upper bound.
  * A value above the base is a loud error naming the layer, the key, the value and the limit, never a clamp, and EVERY
  * supplied value is checked even when a higher-precedence one shadows it (a shadowed breach is still a breach).
  *
@@ -187,13 +313,25 @@ export function resolveChatLimit(
   workspace: ProjectConfig['chat'],
   global: GlobalConfig | undefined,
 ): number | undefined {
+  return describeChatLimit(key, project, workspace, global).value;
+}
+
+export function describeChatLimit(
+  key: ChatLimitKey,
+  project: ProjectConfig['chat'],
+  workspace: ProjectConfig['chat'],
+  global: GlobalConfig | undefined,
+): {
+  readonly value: number | undefined;
+  readonly source: 'Project' | 'Workspace' | 'Operator' | 'Default';
+} {
   const operator = global?.preferences?.[key];
   const base = operator ?? CHAT_LIMITS[key].default;
   for (const [layer, value] of [
     ['project', project?.[key]],
     ['workspace', workspace?.[key]],
   ] as const) {
-    if (value !== undefined && value > base) {
+    if (base !== undefined && value !== undefined && value > base) {
       throw new CliError(
         'invalid_invocation',
         `[chat].${key} is ${String(value)} in the ${layer} config, above this machine's limit of ${String(base)}. ` +
@@ -201,7 +339,29 @@ export function resolveChatLimit(
       );
     }
   }
-  return project?.[key] ?? workspace?.[key] ?? operator;
+  const projectValue = project?.[key];
+  if (projectValue !== undefined) return { value: projectValue, source: 'Project' };
+  const workspaceValue = workspace?.[key];
+  if (workspaceValue !== undefined) return { value: workspaceValue, source: 'Workspace' };
+  return operator === undefined
+    ? { value: undefined, source: 'Default' }
+    : { value: operator, source: 'Operator' };
+}
+
+/**
+ * Forward operator controls to a new chat driver, including a value removed since the process started.
+ */
+export function chatDriverPreferenceFields(chat: ResolvedChatConfig) {
+  return {
+    maxTurns: chat.maxTurns,
+    maxToolTurns: chat.maxToolTurns,
+    checkpointToolTurns: chat.checkpointToolTurns,
+    maxToolCorrections: chat.maxToolCorrections,
+    autoCompact: chat.autoCompact,
+    compactThreshold: chat.compactThreshold,
+    commandTimeoutSeconds: chat.commandTimeoutSeconds,
+    nodeTestConfinement: chat.nodeTestConfinement,
+  };
 }
 
 /**
@@ -211,7 +371,7 @@ export function resolveChatLimit(
  * the `/models` picker (model + its effort sub-step) and the onboarding wizard — so a user's "preferred model /
  * effort everywhere" applies to chat when no project/workspace `[chat]` override wins, mirroring how the workflow
  * default (`resolveConfig.defaultModel`) already reads `[preferences].default_model`. Absent at every layer ⇒
- * all-`undefined` fields, so the chat host falls back to its engine defaults (e.g. `maxTurns` ⇒ `SessionDeps`'s 50).
+ * all-`undefined` fields. The host leaves optional turn limits off (ADR-0171).
  */
 function resolveChat(
   project: ProjectConfig | undefined,
@@ -237,26 +397,52 @@ function resolveChat(
   // `[preferences]`. This is the same coupling `allowed_commands`/`allowed_command_globs` get just above.
   let defaultModel: ChatConfig['default_model'];
   let defaultProvider: ChatConfig['default_provider'];
+  let defaultModelSource: ResolvedChatConfig['defaultModelSource'] = 'none';
   if (p?.default_model !== undefined) {
     defaultModel = p.default_model;
     defaultProvider = p.default_provider;
+    defaultModelSource = 'project';
   } else if (w?.default_model !== undefined) {
     defaultModel = w.default_model;
     defaultProvider = w.default_provider;
+    defaultModelSource = 'workspace';
   } else if (global?.preferences?.default_model !== undefined) {
     defaultModel = global.preferences.default_model;
     defaultProvider = global.preferences.default_provider;
+    defaultModelSource = 'global';
   } else {
     // No layer sets a MODEL — so no layer's provider is coupled to one. A stray global `default_provider` (a
     // hand-edited config; the picker/wizard always write the pair) must NOT pair with the built-in DEFAULT model.
     defaultModel = undefined;
     defaultProvider = undefined;
   }
+  const cacheMode = global?.preferences?.prompt_cache;
+  const cacheTtl = global?.preferences?.prompt_cache_ttl;
   return {
     defaultModel,
     defaultProvider,
-    defaultMode: p?.default_mode ?? w?.default_mode ?? global?.preferences?.default_mode ?? 'ask',
+    defaultModelSource,
+    reviewer: resolveReviewerSettings(global?.reviewer),
+    defaultMode: resolveChatStartingMode(p, w, global),
     defaultModeSource: startingModeSource(p, w, global),
+    ...(cacheMode === undefined && cacheTtl === undefined
+      ? {}
+      : { promptCache: { mode: cacheMode ?? 'auto', ttl: cacheTtl ?? '5m' } }),
+    ...(global?.preferences?.attention_bell === undefined
+      ? {}
+      : { attentionBell: global.preferences.attention_bell }),
+    ...(global?.preferences?.verify_scripts === undefined
+      ? {}
+      : { verifyScripts: [...global.preferences.verify_scripts] }),
+    ...(global?.preferences?.confinement === undefined
+      ? {}
+      : { confinement: global.preferences.confinement }),
+    ...(global?.preferences?.node_test_confinement === undefined
+      ? {}
+      : { nodeTestConfinement: global.preferences.node_test_confinement }),
+    ...(global?.preferences?.command_timeout_seconds === undefined
+      ? {}
+      : { commandTimeoutSeconds: global.preferences.command_timeout_seconds }),
     fsScope: p?.fs_scope ?? w?.fs_scope,
     extraRoots: p?.extra_roots ?? w?.extra_roots,
     maxTurns: resolveChatLimit('max_turns', p, w, global),
@@ -264,8 +450,8 @@ function resolveChat(
     checkpointToolTurns: resolveChatLimit('checkpoint_tool_turns', p, w, global),
     maxToolCorrections: resolveChatLimit('max_tool_corrections', p, w, global),
     maxMessages: p?.max_messages ?? w?.max_messages,
-    autoCompact: p?.auto_compact ?? w?.auto_compact,
-    compactThreshold: p?.compact_threshold ?? w?.compact_threshold,
+    autoCompact: describeCompactionPreference('auto_compact', p, w, global).value,
+    compactThreshold: describeCompactionPreference('compact_threshold', p, w, global).value,
     maxCostMicrocents: p?.max_cost_microcents ?? w?.max_cost_microcents,
     maxTokens: p?.max_tokens ?? w?.max_tokens,
     onExceed: p?.on_exceed ?? w?.on_exceed,

@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import type { CapabilityFlags, LlmMessage, LlmProvider, StreamChunk } from '@relavium/llm';
 import {
   AgentSchema,
@@ -321,6 +322,7 @@ function depsFor(
     resolveProvider: () => provider,
     registry: noToolRegistry,
     tools: [],
+    requestContext: noRequestContext,
     reserveEffectTurnKey: (() => {
       let key = 0;
       return () => ++key;

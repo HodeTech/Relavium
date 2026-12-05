@@ -11,13 +11,13 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { parseWorkflow } from '@relavium/core';
+import { ADMISSION_CEILINGS, parseWorkflow } from '@relavium/core';
 import { createClient, createSessionStore, runMigrations, type DbClient } from '@relavium/db';
 import { AgentSchema, type AgentSessionRecord, type SessionMessage } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isCliError } from '../process/errors.js';
-import { exportSession } from './export.js';
+import { exportSession, prepareSessionExport } from './export.js';
 
 vi.mock('node:fs', async (original) => {
   const native = await original<typeof import('node:fs')>();
@@ -102,6 +102,21 @@ describe('exportSession (2.P)', () => {
     expect(yaml).toContain('type: agent'); // the one completed turn becomes an agent node
     expect(yaml).toContain('relaviumExport'); // the full transcript is preserved in metadata
     expect(yaml).toContain('hello'); // the transcript is in the metadata
+  });
+
+  it('refuses to publish or preview a conversation that exceeds the workflow node ceiling', () => {
+    store.createSession(record());
+    for (let turn = 0; turn < ADMISSION_CEILINGS.nodes - 1; turn += 1) {
+      store.appendMessage(message(turn * 2, 'user', 'hello'));
+      store.appendMessage(message(turn * 2 + 1, 'assistant', 'hi'));
+    }
+    const opts = { store, sessionId: 's1', cwd, homeDir };
+    const hint = `A workflow supports up to ${ADMISSION_CEILINGS.nodes}.`;
+    expect(() => exportSession({ ...opts, force: false })).toThrow(hint);
+    expect(() => prepareSessionExport({ ...opts, projectConfigDir: undefined })).toThrow(hint);
+    expect(existsSync(join(cwd, 's1.relavium.yaml'))).toBe(false);
+    expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+    expect(store.loadFull('s1')?.messages).toHaveLength((ADMISSION_CEILINGS.nodes - 1) * 2);
   });
 
   it('preserves authored agent literals and retained conversation archive for review without reconstructing memory', () => {

@@ -131,7 +131,7 @@ describe('standalone chat credential setup integration', () => {
     };
     const deps: ChatCommandDeps = {
       ...INERT,
-      io: { ...captured.io, env, stdoutIsTty: true },
+      io: { ...captured.io, env, stdoutIsTty: true, stdinIsTty: true },
       global,
       resolveKeys,
       openSessionStore: open,
@@ -218,7 +218,7 @@ describe('standalone chat credential setup integration', () => {
         {
           ...f.deps,
           global: { ...f.deps.global, json },
-          io: { ...f.deps.io, stdoutIsTty: tty, env: ci ? { CI: 'true' } : {} },
+          io: { ...f.deps.io, stdoutIsTty: tty, stdinIsTty: tty, env: ci ? { CI: 'true' } : {} },
           resolveKeys,
         },
       ),

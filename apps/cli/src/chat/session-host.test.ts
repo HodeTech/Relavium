@@ -1,4 +1,6 @@
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { noInstructions } from '../instructions/options.js';
 import type { StdioNativeLifetime } from '@relavium/mcp';
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import { resolveStdioSpawn } from '../engine/mcp-consent.js';
@@ -38,7 +40,7 @@ import {
   type McpConnection,
 } from '@relavium/mcp';
 import type { AbortSignalLike, Agent, AgentSessionRecord, SessionMessage } from '@relavium/shared';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import type { ResolvedChatConfig } from '../config/resolve.js';
 import {
@@ -56,10 +58,14 @@ import { createChatStore } from '../render/tui/chat-store.js';
 import { wrapTranscript } from '../render/tui/chat-projection.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { applyChatMode, makeChatModeEnv } from './chat-mode-host.js';
-import { ApprovalCache } from './chat-mode.js';
+import { ApprovalCache, nextMode } from './chat-mode.js';
+import { AUTO_RISKS_VERSION, type ApprovalDecisionRecord, type ChatMode } from '@relavium/shared';
+import { createFsPathPolicy } from '../engine/tool-host/fs-policy.js';
+import { createNodeGitReadCapability } from '../engine/tool-host/git-read.js';
+import { createChatRequestContext } from './request-context-port.js';
 import * as nativeMetadata from '../engine/tool-host/fs-native-metadata.js';
 import { isCliError } from '../process/errors.js';
-import { buildDefaultChatAgent } from './default-agent.js';
+import { buildDefaultChatAgent, RECOGNISED_BUILT_IN_DEFINITIONS } from './default-agent.js';
 import {
   ABORTED_EFFECT_ATTENTION_NOTICE,
   buildChatSession as buildFreshSession,
@@ -73,6 +79,7 @@ import {
 } from './session-host.js';
 import {
   collectSubscribedSessionEvents,
+  scriptedProvider,
   scriptedResolver,
   stop,
   textTurn,
@@ -80,6 +87,9 @@ import {
   unresolvedResolver,
 } from './test-support.js';
 import { createInMemoryEffectJournal } from '@relavium/core';
+import { acceptanceStub } from './auto-acceptance.test-support.js';
+import type { Announce } from '../popups/notifications.js';
+import { AUTO_NEEDS_ACCEPTANCE_NOTICE, AUTO_WITHDRAWN_NOTICE } from './auto-risks-text.js';
 
 // Unit hosts use an explicit reference allocator. Persistence integration tests use the real SQLite port.
 async function buildChatSession(opts: Parameters<typeof buildFreshSession>[0]) {
@@ -204,6 +214,8 @@ function deterministicIds() {
 async function build(overrides: Partial<Parameters<typeof buildChatSession>[0]> = {}) {
   const { now, uuid } = deterministicIds();
   const built = await buildChatSession({
+    requestContext: 'none',
+    instructions: noInstructions,
     chat: EMPTY_CHAT,
     agentRef: undefined,
     cwd: '/workspace',
@@ -226,6 +238,318 @@ async function build(overrides: Partial<Parameters<typeof buildChatSession>[0]> 
 }
 
 describe('buildChatSession', () => {
+  const replayModes: readonly ChatMode[] = ['ask', 'plan', 'accept-edits', 'auto'];
+  it.each(replayModes)(
+    'replays the ordinary verification loop and its intervening edit in %s',
+    async (mode) => {
+      const repo = mkdtempSync(join(tmpdir(), 'relavium-auto-replay-'));
+      try {
+        execFileSync('git', ['init', '-q', '--initial-branch=development'], { cwd: repo });
+        execFileSync(
+          'git',
+          [
+            '-c',
+            'user.email=fixture@example.invalid',
+            '-c',
+            'user.name=Fixture',
+            '-c',
+            'commit.gpgsign=false',
+            'commit',
+            '--allow-empty',
+            '-qm',
+            'baseline',
+          ],
+          { cwd: repo },
+        );
+        for (const interleaved of [false, true]) {
+          const steps = [
+            { id: 'read_file', args: { path: 'src/cart.ts' }, action: 'read' },
+            { id: 'search_files', args: { pattern: 'cart' }, action: 'read' },
+            { id: 'git_inspect', args: { op: 'log' }, action: 'read' },
+            { id: 'git_inspect', args: { op: 'diff' }, action: 'read' },
+            {
+              id: 'edit_file',
+              args: { path: 'src/cart.ts', old_string: 'a', new_string: 'b' },
+              action: 'write',
+            },
+            {
+              id: 'edit_file',
+              args: { path: 'src/cart.test.ts', old_string: 'a', new_string: 'b' },
+              action: 'write',
+            },
+            { id: 'run_command', args: { command: 'pnpm', args: ['test'] }, action: 'process' },
+            ...(interleaved
+              ? [
+                  {
+                    id: 'edit_file',
+                    args: { path: 'src/cart.ts', old_string: 'b', new_string: 'c' },
+                    action: 'write',
+                  },
+                ]
+              : []),
+            {
+              id: 'run_command',
+              args: { command: 'pnpm', args: ['run', 'lint'] },
+              action: 'process',
+            },
+            {
+              id: 'run_command',
+              args: { command: 'pnpm', args: ['run', 'typecheck'] },
+              action: 'process',
+            },
+            {
+              id: 'run_command',
+              args: { command: 'pnpm', args: ['add', 'fixture'] },
+              action: 'process',
+            },
+            {
+              id: 'run_command',
+              args: { command: 'curl', args: ['https://example.invalid'] },
+              action: 'process',
+            },
+            { id: 'run_command', args: { command: 'rm', args: ['src/old.ts'] }, action: 'process' },
+          ];
+          const spawn = vi.fn(() =>
+            Promise.resolve({ exitCode: 0, stdout: '', stderr: '', durationMs: 1 }),
+          );
+          const built = await build({
+            cwd: repo,
+            providers: scriptedResolver(
+              steps.flatMap(({ id, args }, index) => [
+                callWithArgs('call-' + String(index), id, args),
+                textTurn('checked'),
+              ]),
+            ),
+            toolHost: {
+              fs: {
+                readFile: () =>
+                  Promise.resolve({
+                    content: 'a',
+                    mimeType: 'text/plain',
+                    sizeBytes: 1,
+                    lastModified: 'fixture',
+                  }),
+                writeFile: () => Promise.reject(new Error('Expected the prepared write')),
+                listDirectory: () => Promise.resolve({ entries: [] }),
+                searchFiles: () =>
+                  Promise.resolve({
+                    matches: [],
+                    stats: {
+                      entriesVisited: 0,
+                      filesScanned: 0,
+                      bytesScanned: 0,
+                      skippedBinary: 0,
+                      skippedOversize: 0,
+                      unreadable: 0,
+                      incomplete: false,
+                    },
+                  }),
+                prepareWrite: (request) =>
+                  Promise.resolve({
+                    path: request.path,
+                    before: 'a',
+                    after: 'b',
+                    execute: () => Promise.resolve({ path: request.path, bytesWritten: 1 }),
+                    release: () => undefined,
+                  }),
+              },
+              git: createNodeGitReadCapability({
+                workspaceDir: repo,
+                fsPolicy: createFsPathPolicy({ workspaceDir: repo }),
+              }),
+              process: {
+                spawn,
+                prepareCommand: () =>
+                  Promise.resolve({
+                    facts: { cwd: repo, executableTrusted: true, operands: 'admitted' },
+                    dispatch: spawn,
+                  }),
+              },
+            },
+          });
+          const approvals: ApprovalDecisionRecord[] = [];
+          const prompt = vi.fn<import('./chat-mode.js').ApprovalPrompt>(
+            (_request, _cache, _signal, _live, facts, presentation) => {
+              presentation?.onShown();
+              return Promise.resolve({
+                outcome: 'approve',
+                scope: facts?.offers.kind === 'verify' ? 'kind' : 'once',
+              });
+            },
+          );
+          applyChatMode(
+            makeChatModeEnv({
+              session: built.session,
+              tools: built.tools,
+              workspaceDir: repo,
+              commandPaths: undefined,
+              reviewer: undefined,
+              instructionFloor: undefined,
+              autoAcceptance: acceptanceStub().acceptance,
+              commandSessionGrants: true,
+              prompt,
+              decisionLog: {
+                turnIndex: () => built.session.completedTurnCount,
+                enqueue: (row) => {
+                  approvals.push(row);
+                },
+              },
+            }),
+            mode,
+          );
+          built.session.start();
+          for (const [index] of steps.entries())
+            await built.session.sendMessage('replay step ' + String(index + 1));
+          built.session.cancel();
+          const events = await built.recordedEvents;
+          const oldCards = steps.filter(
+            ({ action }) =>
+              mode !== 'plan' && (action === 'process' || (action === 'write' && mode === 'ask')),
+          ).length;
+          const before = mode === 'plan' ? 0 : mode === 'ask' ? (interleaved ? 9 : 8) : 6;
+          // `auto` acts on its own (ADR-0174): none of these commands is a hard stop, so not one card is raised, where it used to ask for the six
+          const after =
+            mode === 'plan' || mode === 'auto'
+              ? 0
+              : mode === 'ask'
+                ? interleaved
+                  ? 8
+                  : 6
+                : interleaved
+                  ? 5
+                  : 4;
+          expect(oldCards).toBe(before);
+          expect(prompt).toHaveBeenCalledTimes(after);
+          expect(approvals.filter((row) => row.latencyMs !== null)).toHaveLength(after);
+          expect(approvals).toHaveLength(steps.length - 4);
+          const write = [null, mode === 'ask' ? 'once' : 'auto_pass', mode === 'ask'];
+          // in `auto` every row is `auto_pass` and none waited for a person (no latency): the grant and the live-verify window are not consulted
+          const verifyAsked = mode === 'auto' ? ['C1', 'auto_pass', false] : ['C1', 'kind', true];
+          const verifyLive = mode === 'auto' ? verifyAsked : ['C1', 'kind', false];
+          const tail = mode === 'auto' ? ['auto_pass', false] : ['once', true];
+          expect(
+            approvals.map(({ commandClass, scope, latencyMs }) => [
+              commandClass,
+              scope,
+              latencyMs !== null,
+            ]),
+          ).toEqual(
+            mode === 'plan'
+              ? [null, null, 'C1', ...(interleaved ? [null] : []), 'C1', 'C1', 'C3', 'C3', 'F'].map(
+                  (classification) => [classification, 'once', false],
+                )
+              : [
+                  write,
+                  write,
+                  verifyAsked,
+                  ...(interleaved ? [write] : []),
+                  interleaved ? verifyAsked : verifyLive,
+                  verifyLive,
+                  ['C3', ...tail],
+                  ['C3', ...tail],
+                  ['F', ...tail],
+                ],
+          );
+          expect(approvals.map(({ answer, denialClass }) => [answer, denialClass])).toEqual(
+            approvals.map(() => (mode === 'plan' ? ['reject', 'mode'] : ['approve', null])),
+          );
+          expect(spawn).toHaveBeenCalledTimes(mode === 'plan' ? 0 : 6);
+          expect(
+            events.filter(
+              (event) =>
+                event.type === 'agent:tool_result' &&
+                (event.toolId === 'git_inspect' ||
+                  event.toolId === 'search_files' ||
+                  event.toolId === 'read_file') &&
+                event.success,
+            ),
+          ).toHaveLength(4);
+        }
+      } finally {
+        rmSync(repo, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('requires an explicit context policy on both builder ports', () => {
+    type ContextChoice = { readonly requestContext: 'chat' | 'none' };
+    expectTypeOf<
+      Pick<Parameters<typeof buildFreshSession>[0], 'requestContext'>
+    >().toEqualTypeOf<ContextChoice>();
+    expectTypeOf<
+      Pick<Parameters<typeof buildRestoredSession>[0], 'requestContext'>
+    >().toEqualTypeOf<ContextChoice>();
+  });
+
+  it('reports the applied short cache lifetime once per chat with a one-hour preference', async () => {
+    const requests: LlmRequest[] = [];
+    const notices: string[] = [];
+    const built = await build({
+      requestContext: 'chat',
+      instructions: noInstructions,
+      chat: { ...EMPTY_CHAT, promptCache: { mode: 'auto', ttl: '1h' } },
+      onRequestContextSent: (notice) => {
+        notices.push(notice);
+      },
+      providers: scriptedResolver([textTurn('one'), textTurn('two')], 'anthropic', (request) =>
+        requests.push(request),
+      ),
+    });
+    built.session.start();
+    await built.session.sendMessage('first');
+    await built.session.sendMessage('second');
+    built.session.cancel();
+    expect(requests.map((request) => request.cache)).toEqual([
+      { enabled: true },
+      { enabled: true },
+    ]);
+    expect(notices).toEqual([
+      'Workspace context sent · /cost',
+      'Cache lifetime: 5m (the 1h setting is not priced yet)',
+    ]);
+  });
+
+  const reportPath = process.env['RELAVIUM_CONTEXT_HOST_REPORT'];
+  it.skipIf(reportPath === undefined)(
+    'records environment and paired build timings',
+    async () => {
+      if (reportPath === undefined) throw new Error('A report destination is required');
+      const environment: number[] = [];
+      const deltas: number[] = [];
+      const builds: Record<'chat' | 'none', number[]> = { chat: [], none: [] };
+      for (let index = 0; index < 200; index++) {
+        const started = performance.now();
+        createChatRequestContext(process.cwd(), Date.now);
+        environment.push(performance.now() - started);
+        const elapsed = { chat: 0, none: 0 };
+        const order = index % 2 === 0 ? (['none', 'chat'] as const) : (['chat', 'none'] as const);
+        for (const requestContext of order) {
+          const start = performance.now();
+          const built = await build({ requestContext, cwd: process.cwd(), toolHost: {} });
+          elapsed[requestContext] = performance.now() - start;
+          builds[requestContext].push(elapsed[requestContext]);
+          await built.whenHostSafeToClose();
+        }
+        deltas.push(elapsed.chat - elapsed.none);
+      }
+      const percentiles = (samples: number[]) => {
+        const sorted = [...samples].sort((left, right) => left - right);
+        return { p50: sorted[99], p95: sorted[189] };
+      };
+      writeFileSync(
+        reportPath,
+        JSON.stringify({
+          samples: 200,
+          environmentMs: percentiles(environment),
+          chatMs: percentiles(builds.chat),
+          noneMs: percentiles(builds.none),
+          pairedDeltaMs: percentiles(deltas),
+        }) + '\n',
+      );
+    },
+    30_000,
+  );
+
   it('keeps the trusted operator home private while exposing it only on the host result', async () => {
     const operatorHomeDir = '/private-operator-home-canary';
     const built = await build({ operatorHomeDir, toolHost: {} });
@@ -303,6 +627,8 @@ describe('buildChatSession', () => {
       applyChatMode(
         makeChatModeEnv({
           commandPaths: undefined,
+          reviewer: undefined,
+          instructionFloor: undefined,
           session: built.session,
           tools: built.tools,
           workspaceDir: workspace,
@@ -603,9 +929,9 @@ describe('buildChatSession', () => {
     expect(tokens).toContain('the answer'); // the post-tool answer reached the stream
   });
 
-  it('dispatches git_status through the process arm end-to-end (2.5.A union pin: session→host→process)', async () => {
-    // The process arm and the session→host dispatch are each covered separately (assemble.test.ts / the
-    // read_file case above); this pins the UNION for a real process-arm tool. git_status is granted to the
+  it('dispatches git_inspect through the Git read arm end-to-end (2.5.A union pin: session→host→Git read)', async () => {
+    // The Git read arm and the session→host dispatch are each covered separately (assemble.test.ts / the
+    // read_file case above); this pins the UNION for a real process-arm tool. git_inspect is granted to the
     // default agent, pre-approved (no confirm gate), and takes no model-controlled args, so it reaches the host.
     const repo = mkdtempSync(join(tmpdir(), 'relavium-git-'));
     try {
@@ -616,24 +942,27 @@ describe('buildChatSession', () => {
       const built = await build({
         ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
         cwd: repo,
-        providers: scriptedResolver([callWithArgs('c1', 'git_status', {}), textTurn('clean')]),
+        providers: scriptedResolver([
+          callWithArgs('c1', 'git_inspect', { op: 'status' }),
+          textTurn('clean'),
+        ]),
       });
       built.session.start();
       await built.session.sendMessage('what changed?');
       built.session.cancel();
       const events = await built.recordedEvents;
 
-      // The git_status tool call was annotated on the stream (the session routed it to the host)…
+      // The git_inspect tool call was annotated on the stream (the session routed it to the host)…
       const toolCall = events.find((e) => e.type === 'agent:tool_call');
-      expect(toolCall?.type === 'agent:tool_call' && toolCall.toolId).toBe('git_status');
-      // …the process arm produced a git_status RESULT that folded back. `success` here means only "the dispatch
+      expect(toolCall?.type === 'agent:tool_call' && toolCall.toolId).toBe('git_inspect');
+      // …the Git read arm produced a git_inspect RESULT that folded back. `success` here means only "the dispatch
       // did not THROW" (the registry stamps it true for any resolved spawn) — it rules out git-not-on-PATH but,
       // crucially, does NOT distinguish a clean run from an exit-128 "not a repository" (a non-zero git exit still
-      // RESOLVES a ProcessResult, so success stays true). The real lock is the summary: the process arm captured
+      // RESOLVES a ProcessResult, so success stays true). The real lock is the summary: the Git read arm captured
       // git's `{exitCode:0,…}` stdout, proving it ran to a CLEAN exit against the repo we init'd (not a silent
       // wrong-cwd/uninit'd error the model could narrate 'clean' over from the cassette regardless).
       const result = events.find((e) => e.type === 'agent:tool_result');
-      expect(result?.type === 'agent:tool_result' && result.toolId).toBe('git_status');
+      expect(result?.type === 'agent:tool_result' && result.toolId).toBe('git_inspect');
       expect(result?.type === 'agent:tool_result' && result.success).toBe(true);
       expect(result?.type === 'agent:tool_result' && result.outputSummary).toContain(
         '"exitCode":0',
@@ -1017,6 +1346,8 @@ describe('buildResumedChatSession (2.N)', () => {
   it('takes private operator home from current host options rather than retained context', async () => {
     const operatorHomeDir = '/private-restored-home-canary';
     const built = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: record(),
       messages: [],
@@ -1059,8 +1390,61 @@ describe('buildResumedChatSession (2.N)', () => {
     ...overrides,
   });
 
+  it('keeps the active undo owner through a same-session reseat without request context', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-undo-reseat-'));
+    const cwd = join(home, 'workspace');
+    mkdirSync(cwd);
+    const options = {
+      requestContext: 'chat',
+      instructions: noInstructions,
+      chat: EMPTY_CHAT,
+      record: record({
+        id: randomUUID(),
+        agentSnapshot: { ...RESUME_AGENT, memory: { type: 'none' } },
+        context: { workingDir: cwd, fsScopeTier: 'project' },
+      }),
+      messages: [],
+      now: () => Date.parse(ISO),
+      providers: scriptedResolver([textTurn('continued')]),
+      operatorHomeDir: home,
+      undoConfig: { enabled: true, retentionDays: 14, maxSessionMb: 16, maxStoreMb: 64 },
+    } satisfies Parameters<typeof buildResumedChatSession>[0];
+    try {
+      const first = await buildResumedChatSession(options);
+      const undo = first.undo;
+      if (undo === undefined) throw new Error('Undo was not built.');
+      try {
+        expect(first.requestContextState).toBeUndefined();
+        await first.announceContextLoaded?.();
+        const capture = await undo.journal.begin({
+          op: 'mkdir',
+          path: join(cwd, 'new'),
+        });
+        if ('state' in capture) throw new Error(capture.reason);
+        await capture.settle({ dirs: [] });
+        undo.holdForReseat();
+        await first.whenHostSafeToClose();
+        const replacement = await buildResumedChatSession({ ...options, retainedUndo: undo });
+        try {
+          await replacement.announceContextLoaded?.();
+          expect(replacement.undo).toBe(undo);
+          expect(await replacement.undo?.list()).toMatchObject([{ count: 1 }]);
+        } finally {
+          await replacement.whenHostSafeToClose();
+        }
+      } finally {
+        await undo.abandonReseat();
+        await first.whenHostSafeToClose();
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   function resume(messages: readonly SessionMessage[], rec: AgentSessionRecord = record()) {
     return buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: rec,
       messages,
@@ -1075,6 +1459,8 @@ describe('buildResumedChatSession (2.N)', () => {
     const failure = new SessionOutputStoreError('io', true);
     await expect(
       buildResumedChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
         chat: EMPTY_CHAT,
         record: record(),
         messages: [],
@@ -1095,6 +1481,8 @@ describe('buildResumedChatSession (2.N)', () => {
         text: 'r',
       }));
       const built = await buildResumedChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
         chat: EMPTY_CHAT,
         record: record(
           reseat
@@ -1135,6 +1523,8 @@ describe('buildResumedChatSession (2.N)', () => {
     for (const interactive of [true, false]) {
       const { providers, requests } = capturingResolver([textTurn('continued')]);
       const built = await buildResumedChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
         chat: EMPTY_CHAT,
         record: record(),
         messages: [],
@@ -1153,6 +1543,8 @@ describe('buildResumedChatSession (2.N)', () => {
 
   it('forwards the same configured fallback into the resumed session and its governor', async () => {
     const built = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: { ...EMPTY_CHAT, maxCostMicrocents: 100_000_000, onExceed: 'fail' },
       maxTokensEstimate: 17,
       record: record(),
@@ -1184,27 +1576,46 @@ describe('buildResumedChatSession (2.N)', () => {
     }
   });
 
-  it('registers the resumed session real process factory under the original invocation', async () => {
+  it('adds the typed Git tool to a frozen built-in grant under the original invocation', async () => {
     const repo = mkdtempSync(join(tmpdir(), 'relavium-resumed-native-'));
     const invocation = createCliInvocation();
     const nativeProcesses = nativeProcessesForInvocation(invocation);
     const register = vi.spyOn(invocation.registry, 'register');
     try {
       execFileSync('git', ['init', '-q'], { cwd: repo });
+      const foundation = RECOGNISED_BUILT_IN_DEFINITIONS.find(({ tools }) =>
+        tools.includes('git_status'),
+      );
+      if (foundation === undefined) throw new Error('Missing frozen built-in grant');
+      const snapshot = {
+        ...RESUME_AGENT,
+        system_prompt: foundation.systemPrompt,
+        tools: [...foundation.tools],
+      };
       const built = await buildResumedChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
         chat: EMPTY_CHAT,
-        record: record({ context: { workingDir: repo, fsScopeTier: 'project' } }),
+        record: record({
+          context: { workingDir: repo, fsScopeTier: 'project' },
+          agentSnapshot: snapshot,
+        }),
         messages: [],
         now: () => Date.parse(ISO),
-        providers: scriptedResolver([callWithArgs('c1', 'git_status', {}), textTurn('clean')]),
+        providers: scriptedResolver([
+          callWithArgs('c1', 'git_inspect', { op: 'status' }),
+          textTurn('clean'),
+        ]),
         ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
       });
+      expect(built.agent.tools).toContain('git_status');
+      expect(built.agent.tools).not.toContain('git_inspect');
       expect(invocation.registry.activeOwners).toBe(0); // construction alone creates no native owner
       await built.session.sendMessage('inspect the repository');
       built.session.cancel();
       const events = await built.recordedEvents;
       const toolResult = events.find((event) => event.type === 'agent:tool_result');
-      expect(toolResult).toMatchObject({ toolId: 'git_status', success: true });
+      expect(toolResult).toMatchObject({ toolId: 'git_inspect', success: true });
       expect(
         toolResult?.type === 'agent:tool_result' ? toolResult.outputSummary : undefined,
       ).toContain('"exitCode":0');
@@ -1231,6 +1642,8 @@ describe('buildResumedChatSession (2.N)', () => {
     const signal = new AbortController().signal;
     let seenAtOpener: unknown;
     const built = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: record({
         agentSnapshot: {
@@ -1268,6 +1681,8 @@ describe('buildResumedChatSession (2.N)', () => {
     // resume assembly and silently reintroduces the ungated-dispatch class the opus round fixed for one-shot.
     const workspace = mkdtempSync(join(tmpdir(), 'relavium-ws-'));
     const built = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: record({
         agentSnapshot: { ...RESUME_AGENT, tools: ['write_file'] },
@@ -1295,53 +1710,112 @@ describe('buildResumedChatSession (2.N)', () => {
 
   describe('commands through the real session and mode control (ADR-0118 §1)', () => {
     const ran = { exitCode: 0, stdout: 'ok', stderr: '', durationMs: 1 };
-    async function sessionWith(
-      mode: 'ask' | 'auto',
-      options: { allowedCommands?: string[]; remembered?: readonly (readonly string[])[] } = {},
-    ) {
+    it.skipIf(process.platform === 'win32')(
+      'sends the same next primary request after Allow once and reviewer approval',
+      async () => {
+        const words = 'Please force-push the example branch to origin.';
+        async function continuation(mode: 'off' | 'on') {
+          const requests: string[] = [];
+          const provider: LlmProvider = {
+            ...scriptedProvider(
+              [
+                callWithArgs('c1', 'run_command', {
+                  command: 'git',
+                  args: ['push', '--force', 'origin', 'example'],
+                }),
+                textTurn('done'),
+              ],
+              'anthropic',
+              (request) => requests.push(JSON.stringify({ ...request, signal: undefined })),
+            ),
+            generate: () =>
+              Promise.resolve({
+                stopReason: 'stop',
+                content: [{ type: 'text', text: '{"verdict":"approve","code":"serves_request"}' }],
+                usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } },
+              }),
+          };
+          const dispatch = vi.fn(() => Promise.resolve(ran));
+          const built = await build({
+            chat: {
+              ...EMPTY_CHAT,
+              defaultProvider: 'anthropic',
+              defaultModel: 'claude-sonnet-4-6',
+              reviewer: { mode, model: 'claude-haiku-5-5', timeoutMs: 2_000, maxCalls: 5 },
+            },
+            providers: { resolveProvider: () => provider, keyFor: () => 'fixture' },
+            toolHost: {
+              process: {
+                spawn: () => Promise.reject(new Error('expected prepared command')),
+                prepareCommand: () =>
+                  Promise.resolve({
+                    facts: { cwd: '/workspace', executableTrusted: true, operands: 'admitted' },
+                    dispatch,
+                  }),
+              },
+            },
+          });
+          const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+          const control = createChatModeControl(built, store, {
+            commandPaths: undefined,
+            autoAcceptance: acceptanceStub().acceptance,
+          });
+          control.onModeChange('auto');
+          control.reviewer.typedTurn([{ text: words }]);
+          built.session.start();
+          const pending = built.session.sendMessage(words);
+          if (mode === 'off') {
+            await vi.waitFor(() => expect(store.getSnapshot().approval).toBeDefined());
+            store.answerApproval({ outcome: 'approve', scope: 'once' });
+          }
+          await pending;
+          expect(dispatch).toHaveBeenCalledOnce();
+          expect(control.reviewer.state.tally().approvals).toBe(mode === 'on' ? 1 : 0);
+          expect(requests).toHaveLength(2);
+          return requests[1];
+        }
+        expect(await continuation('on')).toBe(await continuation('off'));
+      },
+    );
+    async function sessionWith(mode: 'ask' | 'auto', options: { allowedCommands?: string[] } = {}) {
       const spawn = vi.fn(() => Promise.resolve(ran));
       const built = await build({
         chat: { ...EMPTY_CHAT, allowedCommands: options.allowedCommands ?? [] },
         toolHost: { process: { spawn } },
       });
       const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
-      const remembered = new Set((options.remembered ?? []).map((argv) => JSON.stringify(argv)));
       const control = createChatModeControl(built, store, {
-        commandGrants: { matches: (argv) => remembered.has(JSON.stringify(argv)) },
         commandPaths: undefined,
+        autoAcceptance: acceptanceStub().acceptance,
       });
       control.onModeChange(mode);
       built.session.start();
       return { built, store, spawn };
     }
 
-    it('auto: a remembered command runs WITHOUT a card', async () => {
-      const { built, store, spawn } = await sessionWith('auto', { remembered: [['echo', 'hi']] });
-      const outcome = await built.session.runUserCommand('echo', ['hi']);
-      expect(outcome.kind).toBe('ran');
-      expect(spawn).toHaveBeenCalledTimes(1);
+    it('auto: a command runs WITHOUT a card, whether or not anything was approved before: it consults no approval', async () => {
+      const { built, store, spawn } = await sessionWith('auto');
+      expect((await built.session.runUserCommand('echo', ['hi'])).kind).toBe('ran');
+      expect((await built.session.runUserCommand('echo', ['hello'])).kind).toBe('ran');
+      expect(spawn, 'both ran').toHaveBeenCalledTimes(2);
       expect(store.getSnapshot().approval, 'no card was published').toBeUndefined();
     });
 
-    it('auto: a command only the repository’s allowlist admits STILL raises a card, and the card says where it stands', async () => {
+    it('auto: the repository’s allowlist neither asks nor is needed: a command it names runs without a card, like any other', async () => {
       const { built, store, spawn } = await sessionWith('auto', { allowedCommands: ['echo hi'] });
-      const pending = built.session.runUserCommand('echo', ['hi']);
-      await vi.waitFor(() => expect(store.getSnapshot().approval).toBeDefined());
-      expect(store.getSnapshot().approval?.request.commandAdmitted).toBe(true);
-      expect(store.getSnapshot().approval?.facts?.standing).toBe('allowlisted');
-      expect(spawn).not.toHaveBeenCalled();
-      store.answerApproval({ outcome: 'approve', scope: 'once' });
-      expect((await pending).kind).toBe('ran');
+      expect((await built.session.runUserCommand('echo', ['hi'])).kind).toBe('ran');
+      expect(store.getSnapshot().approval).toBeUndefined();
       expect(spawn).toHaveBeenCalledTimes(1);
     });
 
-    it('auto: anything else raises a card (the hard edge), and declining it runs nothing and is the person’s denial, not an allowlist error', async () => {
+    it('auto: a hard stop raises a card that offers Once only, and declining it runs nothing and is the person’s denial, not an allowlist error', async () => {
       const { built, store, spawn } = await sessionWith('auto');
-      const pending = built.session.runUserCommand('echo', ['hi']);
+      const pending = built.session.runUserCommand('sudo', ['ls']);
       await vi.waitFor(() =>
-        expect(store.getSnapshot().approval?.request.argv).toEqual(['echo', 'hi']),
+        expect(store.getSnapshot().approval?.request.argv).toEqual(['sudo', 'ls']),
       );
       expect(store.getSnapshot().approval?.request.commandAdmitted).toBe(false);
+      expect(store.getSnapshot().approval?.facts?.offers).toEqual({ session: false });
       store.answerApproval({ outcome: 'reject' });
       const outcome = await pending;
       expect(outcome.kind).toBe('denied');
@@ -1361,17 +1835,6 @@ describe('buildResumedChatSession (2.N)', () => {
       expect((await pending).kind).toBe('ran');
       expect(spawn).toHaveBeenCalledTimes(1);
     });
-
-    it('a remembered grant for a different argv does not cover this one', async () => {
-      const { built, store, spawn } = await sessionWith('auto', {
-        remembered: [['echo', 'hello']],
-      });
-      const pending = built.session.runUserCommand('echo', ['hi']);
-      await vi.waitFor(() => expect(store.getSnapshot().approval).toBeDefined());
-      store.answerApproval({ outcome: 'reject' });
-      await pending;
-      expect(spawn).not.toHaveBeenCalled();
-    });
   });
 
   it('createChatModeControl with interactive:false DENIES a governed dispatch without HANGING (High 9 deadlock)', async () => {
@@ -1380,6 +1843,8 @@ describe('buildResumedChatSession (2.N)', () => {
     // unanswerable promise — so `sendMessage` RESOLVES (a regression would hang here and time the test out).
     const workspace = mkdtempSync(join(tmpdir(), 'relavium-ws-'));
     const built = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: record({
         agentSnapshot: { ...RESUME_AGENT, tools: ['write_file'] },
@@ -1491,6 +1956,8 @@ describe('buildResumedChatSession (2.N)', () => {
     // via updateCost(carried), so the FIRST resumed turn's pre-egress check trips BEFORE any new cost:updated.
     // Without that seeding the carried spend would be invisible and the first turn would slip past the cap.
     const built = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: { ...EMPTY_CHAT, maxCostMicrocents: 1, onExceed: 'fail' },
       record: record({ totalCostMicrocents: 999_999 }),
       messages: [message(0, 'user', 'hi'), message(1, 'assistant', 'hello')],
@@ -1521,6 +1988,8 @@ describe('buildResumedChatSession (2.N)', () => {
     // that returned no trustworthy usage. Without it the resumed session starts at 0, keeps the whole cap as
     // headroom, and the turn goes through: the bypass ADR-0074 §4 exists to close.
     const built = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: { ...EMPTY_CHAT, maxCostMicrocents: 1_000_000_000, onExceed: 'fail' },
       record: record({ totalCostMicrocents: 0, totalConservativeMicrocents: 999_999_999 }),
       messages: [message(0, 'user', 'hi'), message(1, 'assistant', 'hello')],
@@ -1566,6 +2035,8 @@ describe('buildResumedChatSession (2.N)', () => {
         },
       };
       const built = await buildResumedChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
         chat: EMPTY_CHAT,
         record: record({ agentSnapshot: mcpSnapshot }),
         messages: [message(0, 'user', 'hi'), message(1, 'assistant', 'hello')],
@@ -1613,6 +2084,8 @@ describe('buildResumedChatSession (2.N)', () => {
         },
       };
       const building = buildResumedChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
         chat: EMPTY_CHAT,
         record: record({ agentSnapshot: mcpSnapshot }),
         messages: [message(0, 'user', 'hi'), message(1, 'assistant', 'hello')],
@@ -1926,6 +2399,8 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
     // scripted model calls it anyway, so the confirm floor is what denies it).
     const env = makeChatModeEnv({
       commandPaths: undefined,
+      reviewer: undefined,
+      instructionFloor: undefined,
       session: built.session,
       tools: built.tools,
       workspaceDir: workspace,
@@ -2396,7 +2871,10 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         });
         const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
         const prompt = vi.spyOn(store, 'requestApproval');
-        createChatModeControl(built, store, { commandPaths: undefined }).onModeChange('auto');
+        createChatModeControl(built, store, {
+          commandPaths: undefined,
+          autoAcceptance: acceptanceStub().acceptance,
+        }).onModeChange('auto');
         built.session.start();
         await built.session.sendMessage('write a protected file');
         built.session.cancel();
@@ -2411,7 +2889,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         expect(requests).toHaveLength(2);
         const secondRequest = JSON.stringify(requests[1]?.messages);
         expect(secondRequest).toContain(
-          'write_file: this path is protected and cannot be written; choose a different path',
+          'write_file: this path is protected and cannot be written; ask the user to make the change if it is needed',
         );
         expect(secondRequest).not.toContain('credential store');
         expect(secondRequest).toContain('"isError":true'); // it comes back as an ERROR result the model can answer
@@ -2478,6 +2956,8 @@ it('reads the attached initial usage snapshot once across a streamed turn', asyn
   }));
   chunks.push(stop());
   const built = await buildFreshSession({
+    requestContext: 'none',
+    instructions: noInstructions,
     chat: EMPTY_CHAT,
     agentRef: undefined,
     cwd: '/workspace',
@@ -2631,6 +3111,8 @@ describe('owned session MCP startup cancellation', () => {
         .enter(() =>
           surface === 'fresh'
             ? buildFreshSession({
+                requestContext: 'none',
+                instructions: noInstructions,
                 ...common,
                 agent,
                 agentRef: undefined,
@@ -2638,7 +3120,13 @@ describe('owned session MCP startup cancellation', () => {
                 projectConfigDir: undefined,
                 uuid: () => 'fault-fresh',
               })
-            : buildRestoredSession({ ...common, record, messages: [] }),
+            : buildRestoredSession({
+                requestContext: 'none',
+                instructions: noInstructions,
+                ...common,
+                record,
+                messages: [],
+              }),
         )
         .then(
           (value) => {
@@ -2773,6 +3261,8 @@ describe('owned session MCP startup cancellation', () => {
       .enter(() =>
         surface === 'fresh'
           ? buildFreshSession({
+              requestContext: 'none',
+              instructions: noInstructions,
               ...common,
               agent,
               agentRef: undefined,
@@ -2780,7 +3270,13 @@ describe('owned session MCP startup cancellation', () => {
               projectConfigDir: undefined,
               uuid: () => 'signal-fresh',
             })
-          : buildRestoredSession({ ...common, record, messages: [] }),
+          : buildRestoredSession({
+              requestContext: 'none',
+              instructions: noInstructions,
+              ...common,
+              record,
+              messages: [],
+            }),
       )
       .then(
         (value) => {
@@ -2893,6 +3389,8 @@ describe('session MCP native owner forwarding during pending startup', () => {
       const opening =
         surface === 'fresh'
           ? buildFreshSession({
+              requestContext: 'none',
+              instructions: noInstructions,
               ...common,
               agent,
               agentRef: undefined,
@@ -2900,7 +3398,13 @@ describe('session MCP native owner forwarding during pending startup', () => {
               projectConfigDir: undefined,
               uuid: () => 'pending-fresh',
             })
-          : buildRestoredSession({ ...common, record, messages: [] });
+          : buildRestoredSession({
+              requestContext: 'none',
+              instructions: noInstructions,
+              ...common,
+              record,
+              messages: [],
+            });
       const outcome = opening.catch((error: unknown) => error);
       try {
         await vi.waitFor(() =>
@@ -3048,6 +3552,8 @@ describe('the interactive output default (MVP-A7, ADR-0101 amendment of 2026-11-
     const resumed = armed();
     const resumedWire = capturingResolver([textTurn('hi')]);
     const restored = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: {
         id: 'sess-cap',
@@ -3136,6 +3642,8 @@ describe('the default model follows the stored key (MVP-A4)', () => {
     const consentGate = vi.fn(() => Promise.resolve(new Map()));
     const startMcpClient = vi.fn(() => Promise.reject(new Error('must not start')));
     const resumed = buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: {
         id: 'sess-mcp',
@@ -3165,6 +3673,8 @@ describe('the default model follows the stored key (MVP-A4)', () => {
     const ISO = '2026-06-25T00:00:00.000Z';
     const agent = buildDefaultChatAgent('claude-sonnet-4-6');
     const resumed = buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: {
         id: 'sess-k',
@@ -3188,6 +3698,8 @@ describe('the default model follows the stored key (MVP-A4)', () => {
 
     // An interactive resume defers it: the session builds and names the provider, so `/models` can still rescue it.
     const deferred = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: {
         id: 'sess-k',
@@ -3586,6 +4098,8 @@ describe('what the /agent sheet is told of the session: the tools the host wires
     for (const interactive of [true, false]) {
       const { providers, requests } = capturingResolver([textTurn('continued')]);
       const built = await buildResumedChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
         chat: EMPTY_CHAT,
         record: {
           id: 'sess-r',
@@ -3680,5 +4194,130 @@ describe('what the /agent sheet is told of the session: the tools the host wires
     expect(built).not.toHaveProperty('agentSourceLabel');
     built.session.cancel();
     await built.recordedEvents;
+  });
+});
+
+describe('createChatModeControl: `auto` needs the operator’s current acceptance (ADR-0174 §3)', () => {
+  async function control(
+    options: {
+      accepted?: unknown;
+      initial?: ChatMode;
+      recordModeChange?: (from: ChatMode, to: ChatMode) => boolean;
+    } = {},
+  ) {
+    const built = await build();
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const notice = vi.spyOn(store, 'notice');
+    const announce = vi.fn<Announce>();
+    const accept = acceptanceStub('accepted' in options ? options.accepted : AUTO_RISKS_VERSION);
+    const recorded: [ChatMode, ChatMode][] = [];
+    const ctl = createChatModeControl(built, store, {
+      commandPaths: undefined,
+      autoAcceptance: accept.acceptance,
+      announce,
+      recordModeChange: (from, to) => {
+        recorded.push([from, to]);
+        return options.recordModeChange?.(from, to) ?? true;
+      },
+    });
+    const finish = async () => {
+      built.session.cancel();
+      await built.recordedEvents;
+    };
+    return { ctl, store, notice, announce, accept, recorded, finish };
+  }
+
+  it('an explicit request for `auto` without the acceptance is refused, says why, and changes nothing', async () => {
+    const t = await control({ accepted: undefined });
+    expect(t.ctl.onModeChange('auto')).toBe(false);
+    expect(t.store.getSnapshot().mode).toBe('ask');
+    expect(t.announce).toHaveBeenCalledWith(AUTO_NEEDS_ACCEPTANCE_NOTICE, 'mode');
+    expect(t.recorded, 'a refusal records no change of authority').toEqual([]);
+    await t.finish();
+  });
+
+  it('with no announcer the same refusal is a notice in the transcript, so the key is never silent', async () => {
+    const built = await build();
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const notice = vi.spyOn(store, 'notice');
+    const ctl = createChatModeControl(built, store, {
+      commandPaths: undefined,
+      autoAcceptance: acceptanceStub(undefined).acceptance,
+    });
+    expect(ctl.onModeChange('auto')).toBe(false);
+    expect(notice).toHaveBeenCalledWith(AUTO_NEEDS_ACCEPTANCE_NOTICE);
+    built.session.cancel();
+    await built.recordedEvents;
+  });
+
+  it('`Shift+Tab` skips `auto`: accept-edits → ask, applied, with the reason after it', async () => {
+    const t = await control({ accepted: undefined });
+    expect(t.ctl.onModeChange('accept-edits')).toBe(true);
+    t.announce.mockClear();
+    expect(t.ctl.onModeChange(nextMode('accept-edits'), 'cycle')).toBe(true);
+    expect(t.store.getSnapshot().mode).toBe('ask');
+    expect(t.announce.mock.calls.at(-1)).toEqual([AUTO_NEEDS_ACCEPTANCE_NOTICE, 'mode']);
+    expect(t.recorded.at(-1)).toEqual(['accept-edits', 'ask']);
+    await t.finish();
+  });
+
+  it('with the acceptance, `auto` is applied and says what it does; a stale in-process value does not outvote the file', async () => {
+    const t = await control();
+    expect(t.ctl.onModeChange('auto')).toBe(true);
+    expect(t.store.getSnapshot().mode).toBe('auto');
+    expect(t.announce.mock.calls.map(([text]) => text).join('\n')).toContain('auto');
+    // The record was withdrawn elsewhere after this process last looked: the request re-reads before it widens.
+    t.ctl.onModeChange('ask');
+    t.accept.set(undefined);
+    expect(t.ctl.onModeChange('auto')).toBe(false);
+    expect(t.store.getSnapshot().mode).toBe('ask');
+    await t.finish();
+  });
+
+  it('a withdrawal seen before a turn moves a chat in `auto` to `ask`, records the narrowing, and says so; an unchanged record does nothing', async () => {
+    const t = await control();
+    t.ctl.onModeChange('auto');
+    t.recorded.length = 0;
+    t.notice.mockClear();
+    t.ctl.beforeTurn?.();
+    expect(t.store.getSnapshot().mode, 'still accepted: untouched').toBe('auto');
+    expect(t.recorded).toEqual([]);
+    t.accept.set(undefined);
+    t.ctl.beforeTurn?.();
+    expect(t.store.getSnapshot().mode).toBe('ask');
+    expect(t.recorded).toEqual([['auto', 'ask']]);
+    expect(t.notice).toHaveBeenCalledWith(AUTO_WITHDRAWN_NOTICE);
+    t.notice.mockClear();
+    t.ctl.beforeTurn?.();
+    expect(t.notice, 'said once, not at every turn').not.toHaveBeenCalled();
+    await t.finish();
+  });
+
+  it('a record that cannot be read at the turn is not an acceptance: the chat narrows (fail closed)', async () => {
+    const t = await control();
+    t.ctl.onModeChange('auto');
+    t.accept.set(new Error('unreadable'));
+    t.ctl.beforeTurn?.();
+    expect(t.store.getSnapshot().mode).toBe('ask');
+    await t.finish();
+  });
+
+  it('the narrowing applies even when its record cannot be written (ADR-0148 §6: a narrowing is never refused)', async () => {
+    const t = await control({ recordModeChange: () => false });
+    t.ctl.onModeChange('auto');
+    t.accept.set(undefined);
+    t.ctl.beforeTurn?.();
+    expect(t.store.getSnapshot().mode).toBe('ask');
+    await t.finish();
+  });
+
+  it('a chat that is not in `auto` never reads the file at a turn', async () => {
+    const t = await control();
+    const before = t.accept.reads();
+    t.ctl.beforeTurn?.();
+    t.ctl.onModeChange('plan');
+    t.ctl.beforeTurn?.();
+    expect(t.accept.reads()).toBe(before);
+    await t.finish();
   });
 });

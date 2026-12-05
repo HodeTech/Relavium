@@ -21,6 +21,9 @@
 export * from './relavium-error.js';
 export * from './bytes.js';
 export * from './canonical.js';
+export * from './auto-mode.js';
+export * from './reviewer.js';
+export * from './reviewer-checked.js';
 export * from './chat-limits.js';
 export * from './command-line.js';
 export * from './deep-equal.js';
@@ -31,6 +34,7 @@ export * from './json-schema-compiler.js';
 export * from './ordering.js';
 export * from './terminal-safe.js';
 export * from './constants.js';
+export * from './approval-decisions.js';
 export * from './declared-env.js';
 export * from './existing-ancestor.js';
 export * from './content.js';
@@ -46,6 +50,10 @@ export * from './session-content.js';
 export * from './session-history.js';
 export * from './run.js';
 export * from './config.js';
+export * from './notes.js';
+export * from './fs-path-component.js';
+export * from './glob.js';
+export * from './skills.js';
 export * from './usage-evidence.js';
 export * from './usage-coverage.js';
 
@@ -75,3 +83,10 @@ export type {
   RetainedValuePresence,
   RetainedMappingPresence,
 } from './retained-effect-envelope.js';
+export {
+  FORMAT_OR_DEFAULT_IGNORABLE_PATTERN,
+  sanitizeModelBoundText,
+  type ModelBoundResult,
+  type TextFinding,
+  type TextFindingKind,
+} from './model-bound-text.js';

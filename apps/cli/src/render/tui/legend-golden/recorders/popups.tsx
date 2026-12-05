@@ -60,6 +60,20 @@ import {
 import { costReadFailedContent } from '../../../../popups/cost-session.js';
 import { helpContent, helpSpec } from '../../../../popups/help-popup.js';
 import { copyControlsFor } from '../../../../popups/popup-copy.js';
+import {
+  CONTEXT_CONTROLS,
+  CONTEXT_STEP,
+  contextApprovalSpec,
+  contextDetail,
+  contextDetailControls,
+  contextList,
+  contextSpec,
+  withdrawInstructionLine,
+} from '../../../../popups/context-popup.js';
+import {
+  contextApprovalRequest,
+  contextSurfacePort,
+} from '../../surface-matrix/instruction-fixture.js';
 import type { CostReading } from '../../../../popups/report-port.js';
 import {
   workflowsContent,
@@ -106,6 +120,11 @@ import type { LegendExit, LegendItem } from '../../legend.js';
  * through the real frame model, at 80 columns, without colour and with it.
  */
 export const POPUP_PRODUCERS: readonly Producer[] = [
+  {
+    id: 'context-popup',
+    file: 'popups/context-popup.ts',
+    describe: 'the instruction report’s loading, list, detail and guarded withdrawal steps',
+  },
   {
     id: 'popup-frame-legend',
     file: 'popups/popup-reducer.ts',
@@ -220,7 +239,11 @@ export function frameRows(
   legendParts?: { readonly items: readonly LegendItem[]; readonly exit: LegendExit },
 ) {
   const { spec: current, state } = currentStep(frame);
-  const body = { ...state, filter: current.filter === true ? state.filter : undefined };
+  const body = {
+    ...state,
+    filter: current.filter === true ? state.filter : undefined,
+    integerEntry: current.integerEntry,
+  };
   const rail = railOf(frame);
   const geometry = popupGeometry({
     columns: 80,
@@ -302,6 +325,27 @@ const recordFrameLegend: Recorder = (): StateRows => {
     ...frameStates(
       label({ content: 'report' }),
       openFrame(spec([step({ content: { kind: 'report', lines: ['one line'] } })]), 1),
+    ),
+    ...frameStates(
+      label({ content: 'integer' }),
+      openFrame(
+        {
+          ...spec([
+            step(),
+            step({
+              back: 0,
+              content: { kind: 'report', lines: ['Whole number'] },
+              integerEntry: true,
+              filter: true,
+              closeGivesWay: true,
+              wholeReport: true,
+              enter: 'save',
+            }),
+          ]),
+          initialStep: 1,
+        },
+        1,
+      ),
     ),
     ...frameStates(
       label({ content: 'empty' }),
@@ -648,6 +692,8 @@ function costReading(held: boolean): CostReading {
         modelCatalogId: undefined,
         inputTokens: 1200,
         outputTokens: 800,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
         conservativeMicrocents: held ? 450 : 0,
         costMicrocents: 12_000,
         callCount: 3,
@@ -996,7 +1042,7 @@ const recordEffect: Recorder = (): StateRows => {
         label: 'auto',
         detail: 'approves granted actions',
         effect:
-          'Granted actions are approved without asking; a command still asks unless you remembered or approved it.',
+          'Granted actions are approved without asking; other commands ask unless approved here.',
       },
     ],
   };
@@ -1034,7 +1080,45 @@ const recordMode: Recorder = (): StateRows => {
   };
 };
 
+const recordContext: Recorder = async () => {
+  const initial = openFrame(contextSpec('chat'), 1);
+  const reading = await contextSurfacePort.read();
+  const row = reading.rows[0];
+  if (row === undefined || row.entry.source.kind !== 'source')
+    throw new Error('Missing instruction row');
+  const list = withContent(
+    initial,
+    CONTEXT_STEP.list,
+    contextList(reading),
+    CONTEXT_CONTROLS,
+    'details',
+  );
+  const detail = withContent(
+    list,
+    CONTEXT_STEP.detail,
+    contextDetail(row, reading),
+    contextDetailControls(row),
+  );
+  const withdraw = withContent(
+    list,
+    CONTEXT_STEP.withdraw,
+    withdrawInstructionLine(row.entry.source),
+  );
+  const approval = contextApprovalSpec(contextApprovalRequest, 'chat');
+  if (approval === undefined) throw new Error('Missing instruction approval');
+  const preview = openFrame(approval, 2);
+  return {
+    ...frameStates('loading', initial),
+    ...frameStates('list', list),
+    ...frameStates('details', { ...detail, stepIndex: CONTEXT_STEP.detail }),
+    ...frameStates('withdrawal', { ...withdraw, stepIndex: CONTEXT_STEP.withdraw }),
+    ...frameStates('approval-review', preview),
+    ...frameStates('approval-answer', { ...preview, stepIndex: approval.steps.length - 1 }),
+  };
+};
+
 export const POPUP_RECORDERS: Readonly<Record<string, Recorder>> = {
+  'context-popup': recordContext,
   'popup-frame-legend': recordFrameLegend,
   'popup-native-legend': recordNativeLegend,
   'popup-native-framed': recordNativeFramed,

@@ -20,6 +20,11 @@
       "import": "./dist/fs-root-limits.js",
       "default": "./dist/fs-root-limits.js"
     },
+    "./fs-path-component": {
+      "types": "./dist/fs-path-component.d.ts",
+      "import": "./dist/fs-path-component.js",
+      "default": "./dist/fs-path-component.js"
+    },
     "./terminal-safe": {
       "types": "./dist/terminal-safe.d.ts",
       "import": "./dist/terminal-safe.js",

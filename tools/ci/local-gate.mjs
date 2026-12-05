@@ -58,7 +58,7 @@ export const CI_OWNED = new Set(['pnpm smoke:cli-package', 'pnpm check:map-contr
  */
 export const LANES = new Map([
   ['check:secrets-mutations', 3],
-  ['check:fs-mutations', 2],
+  ['check:fs-mutations', 3],
   ['check:usage-mutations', 1],
   ['check:wire-mutations', 1],
 ]);

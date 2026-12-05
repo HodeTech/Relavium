@@ -15,6 +15,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -38,10 +39,13 @@ function load(binary) {
     'existingMetadataIdentity',
     'releaseExistingMetadata',
     'prepareNewMetadata',
+    'preparePrivateNewMetadata',
+    'prepareSkillNewMetadata',
     'releaseNewMetadata',
     'stageExistingMetadata',
     'stageNewMetadata',
     'publishMetadata',
+    'publishSkillManifest',
     'releaseMetadataStage',
     'recoverMetadataStaging',
   ])
@@ -87,6 +91,31 @@ function samePolicy(before, after) {
   if (process.platform !== 'win32')
     for (const key of ['uid', 'gid']) assert.equal(after[key], before[key]);
   if (process.platform !== 'win32') assert.equal(after.mode & 0o7777n, before.mode & 0o7777n);
+}
+
+function checkPublishedIdentity(receipt, stats) {
+  // Some filesystems cannot report a birth time through the native handle.
+  if (receipt === undefined || receipt === null) return;
+  assert.deepEqual(
+    Object.keys(receipt).sort((left, right) => left.localeCompare(right, 'en')),
+    ['birthNs', 'dev', 'ino'],
+  );
+  assert.equal(receipt.dev, BigInt.asUintN(64, stats.dev).toString());
+  assert.equal(receipt.ino, BigInt.asUintN(64, stats.ino).toString());
+  assert.equal(receipt.birthNs, stats.birthtimeNs.toString());
+  assert.match(receipt.birthNs, /^[1-9]\d*$/u);
+}
+
+function skillObject(path) {
+  const stat = statSync(path, { bigint: true });
+  return {
+    dev: BigInt.asUintN(64, stat.dev).toString(),
+    ino: BigInt.asUintN(64, stat.ino).toString(),
+    birthNs: stat.birthtimeNs.toString(),
+    size: stat.size.toString(),
+    mtimeNs: stat.mtimeNs.toString(),
+    ctimeNs: stat.ctimeNs.toString(),
+  };
 }
 function counts(value, removed, retained) {
   assert.deepEqual(Object.keys(value).sort(), ['removed', 'retained']);
@@ -253,9 +282,11 @@ export async function runLifecycle(binary) {
         const policy = statSync(context.target, { bigint: true });
         const stage = await stageExisting(addon, context, before, after, append);
         assert.deepEqual(readFileSync(context.target), before);
-        assert.equal(await addon.publishMetadata(stage, MASK, context.token), true);
+        const receipt = await addon.publishMetadata(stage, MASK, context.token);
         assert.deepEqual(readFileSync(context.target), after);
-        samePolicy(policy, statSync(context.target, { bigint: true }));
+        const published = statSync(context.target, { bigint: true });
+        samePolicy(policy, published);
+        checkPublishedIdentity(receipt, published);
         await assert.rejects(addon.publishMetadata(stage, MASK, context.token));
       },
     );
@@ -280,8 +311,9 @@ export async function runLifecycle(binary) {
     const after = Buffer.from('new reviewed bytes\n');
     const stage = await stageNew(addon, context, after);
     assert.equal(existsSync(context.target), false);
-    assert.equal(await addon.publishMetadata(stage, MASK, context.token), true);
+    const receipt = await addon.publishMetadata(stage, MASK, context.token);
     assert.deepEqual(readFileSync(context.target), after);
+    checkPublishedIdentity(receipt, statSync(context.target, { bigint: true }));
     samePolicy(policy, statSync(context.target, { bigint: true }));
     const sharedAfter = statSync(shared, { bigint: true });
     assert.equal(sharedAfter.dev, sharedBefore.dev);
@@ -296,6 +328,105 @@ export async function runLifecycle(binary) {
     writeFileSync(context.target, 'competing creator', { flag: 'wx' });
     await assert.rejects(addon.publishMetadata(stage, MASK, context.token));
     assert.equal(readFileSync(context.target, 'utf8'), 'competing creator');
+  });
+  await run('skill-manifest-companion-verification', async (context) => {
+    const directory = context.target;
+    const helpers = join(directory, 'references');
+    const helper = join(helpers, 'guide.md');
+    const target = join(directory, 'SKILL.md');
+    mkdirSync(helpers, { recursive: true });
+    writeFileSync(helper, 'original guide');
+    const bytes = Buffer.from('---\nname: release\ndescription: Review a release.\n---\n');
+    const { dev, ino, birthNs } = skillObject(directory);
+    const parent = { dev, ino, birthNs };
+    await assert.rejects(
+      addon.prepareSkillNewMetadata(target, MASK, { ...parent, birthNs: '0' }, false),
+      { message: 'RELAVIUM_NATIVE_WRITE:changed:not_needed' },
+    );
+    const stage = async () => {
+      const prepared = context.own(
+        await addon.prepareSkillNewMetadata(target, MASK, parent, true),
+        'releaseNewMetadata',
+      );
+      return context.own(
+        await addon.stageNewMetadata(prepared, context.home, bytes, nonce(), MASK, context.token),
+        'releaseMetadataStage',
+      );
+    };
+    const proof = () => ({
+      expected: skillObject(directory),
+      entries: [
+        { directory: true, parts: ['references'], expected: skillObject(helpers) },
+        { directory: false, parts: ['references', 'guide.md'], expected: skillObject(helper) },
+      ],
+    });
+    const first = await stage();
+    const reviewed = proof();
+    const edited = 'modified guide';
+    writeFileSync(helper, edited);
+    utimesSync(helper, 1735689600, 1735689600);
+    await assert.rejects(addon.publishSkillManifest(first, MASK, context.token, reviewed));
+    assert.equal(existsSync(target), false);
+    assert.equal(readFileSync(helper, 'utf8'), edited);
+
+    const reviewedAgain = await stage();
+    const receipt = await addon.publishSkillManifest(reviewedAgain, MASK, context.token, proof());
+    const installed = statSync(target, { bigint: true });
+    checkPublishedIdentity(receipt, installed);
+    if (process.platform !== 'win32') assert.equal(installed.mode & 0o100n, 0o100n);
+    assert.deepEqual(readFileSync(target), bytes);
+    assert.equal(readFileSync(helper, 'utf8'), edited);
+  });
+  await run('private-new-directory-binding', async (context) => {
+    const { root, home, token, own } = context;
+    const destination = join(root, 'shared-destination');
+    mkdirSync(destination);
+    if (process.platform !== 'win32') chmodSync(destination, 0o770);
+    const target = join(destination, 'notes.md');
+    const identity = statSync(destination, { bigint: true });
+    const other = statSync(home, { bigint: true });
+    const prepare = (path, parent) =>
+      addon.preparePrivateNewMetadata(
+        path,
+        MASK,
+        BigInt.asUintN(64, parent.dev).toString(),
+        BigInt.asUintN(64, parent.ino).toString(),
+      );
+    await assert.rejects(prepare(target, other), {
+      message: 'RELAVIUM_NATIVE_WRITE:changed:not_needed',
+    });
+    const bytes = Buffer.from('private synthetic Notes text\n');
+    const stage = async (path, cancellation) => {
+      const prepared = own(await prepare(path, identity), 'releaseNewMetadata');
+      return own(
+        await addon.stageNewMetadata(prepared, home, bytes, nonce(), MASK, cancellation),
+        'releaseMetadataStage',
+      );
+    };
+    const published = await stage(target, token);
+    assert.equal(existsSync(target), false);
+    const receipt = await addon.publishMetadata(published, MASK, token);
+    assert.deepEqual(readFileSync(target), bytes);
+    checkPublishedIdentity(receipt, statSync(target, { bigint: true }));
+    if (process.platform !== 'win32')
+      assert.equal(statSync(target, { bigint: true }).mode & 0o777n, 0o600n);
+
+    const occupied = join(destination, 'occupied.md');
+    const competing = await stage(occupied, token);
+    writeFileSync(occupied, 'competing creator', { flag: 'wx' });
+    await assert.rejects(addon.publishMetadata(competing, MASK, token));
+    assert.equal(readFileSync(occupied, 'utf8'), 'competing creator');
+
+    const cancelled = addon.createWriteCancellation();
+    const abandoned = join(destination, 'abandoned.md');
+    const pending = await stage(abandoned, cancelled);
+    addon.cancelWrite(cancelled);
+    await assert.rejects(addon.publishMetadata(pending, MASK, cancelled));
+    assert.equal(existsSync(abandoned), false);
+    assert.equal(
+      readdirSync(destination).some((name) => name.startsWith('.relavium-fs-stage-v1.')),
+      false,
+    );
   });
   await run('existing-byte-change-refusal', async (context) => {
     writeFileSync(context.target, 'before');

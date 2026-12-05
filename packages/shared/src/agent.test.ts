@@ -27,6 +27,19 @@ describe('AgentSchema', () => {
     expect(once).toEqual(summarizer);
   });
 
+  it('accepts independent opt-in limits and rejects invalid or unknown settings', () => {
+    const limits = { max_turns: 75, max_tool_turns: 24, checkpoint_tool_turns: 8 };
+    expect(AgentSchema.parse({ ...summarizer, limits }).limits).toEqual(limits);
+    for (const invalid of [
+      { max_turns: 0 },
+      { max_turns: 1001 },
+      { max_tool_turns: 257 },
+      { checkpoint_tool_turns: 1.5 },
+      { off: true },
+    ])
+      expect(AgentSchema.safeParse({ ...summarizer, limits: invalid }).success).toBe(false);
+  });
+
   it('rejects a missing model', () => {
     expect(AgentSchema.safeParse({ ...summarizer, model: undefined }).success).toBe(false);
   });

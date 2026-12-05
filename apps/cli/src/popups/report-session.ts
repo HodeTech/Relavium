@@ -15,11 +15,15 @@
 
 import { agentContent, agentSpec, agentUnreadableContent } from './agent-popup.js';
 import { openCostPopup } from './cost-session.js';
+import { openContextPopup } from './context-session.js';
 import { openExportPopup } from './export-session.js';
 import type { PopupContent } from './frame-model.js';
 import { helpContent, helpSpec } from './help-popup.js';
 import { copyControlsFor, copyReport } from './popup-copy.js';
 import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
+import { openNotesPopup } from './notes-session.js';
+import { openSkillsPopup } from './skills-session.js';
+import { openUndoPopup } from './undo-session.js';
 import { macrotask, startPopupWork } from './popup-work.js';
 import type { ReportKind, ReportOpenRequest, ReportsPort } from './report-port.js';
 import {
@@ -113,12 +117,44 @@ function openExport(request: ReportOpenRequest): PopupOpenResult {
   return port === undefined ? MISSING : openExportPopup(request, port);
 }
 
+function openContext(request: ReportOpenRequest): PopupOpenResult {
+  const context = request.port.context;
+  return context === undefined ? MISSING : openContextPopup(request, context);
+}
+
 /** What opens each report: the one table of this file, typed over every kind of the port, so a kind without an opener does not compile. */
 const OPENERS: Readonly<Record<ReportKind, (request: ReportOpenRequest) => PopupOpenResult>> = {
   agent: openAgent,
   cost: openCost,
   workflows: openWorkflows,
   help: openHelp,
+  context: openContext,
+  notes: (request) =>
+    request.port.notes === undefined
+      ? MISSING
+      : openNotesPopup({
+          host: request.host,
+          notes: request.port.notes,
+          origin: request.origin,
+          turnInFlight: request.turnInFlight,
+          workOwner: request.port.workOwner,
+        }),
+  skills: (request) =>
+    request.port.skills === undefined
+      ? MISSING
+      : openSkillsPopup({
+          ...request.port,
+          host: request.host,
+          origin: request.origin,
+          turnInFlight: request.turnInFlight,
+          skills: request.port.skills,
+          ...(request.submitApprovedSkill === undefined
+            ? {}
+            : { submitApproved: request.submitApprovedSkill }),
+          ...(request.line.skill === undefined ? {} : { invocation: request.line.skill }),
+        }),
+  undo: (request) =>
+    request.port.undo === undefined ? MISSING : openUndoPopup(request, request.port.undo),
   export: openExport,
 };
 

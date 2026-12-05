@@ -36,8 +36,8 @@ persistent session, keep the flow that proves useful, and graduate it into a rev
 `.relavium.yaml` workflow. The conversation and the workflow are not separate products —
 they are two entry points into the same engine, tool registry, model seam, and event stream.
 
-> **Right now:** the CLI is on npm as `relavium@0.1.1`. The next release, v0.2.0, is built
-> and held back on purpose; the work that makes the terminal feel like one product is in review.
+> **Right now:** the CLI is on npm as `relavium@0.1.1`. Work toward v0.2.0 continues on
+> `development`. The roadmap tracks work remaining before publication.
 > Desktop, VS Code, and cloud execution are planned. [Where things stand](#where-things-stand)
 > says exactly what is in which state.
 
@@ -177,8 +177,8 @@ purpose, because "built" and "published" are not the same thing:
 | State | What it is |
 |---|---|
 | **Published** — `relavium@0.1.1` on npm | The workflow runtime, the chat, authoring, and the inbound MCP client, listed in full [below](#whats-in-relavium011). |
-| **Built on `main`, not published** — on the way to v0.2.0 | `relavium` opens a full-screen **Home** where you do everything ([ADR-0122](docs/decisions/0122-the-home-is-the-interactive-product.md)): connect a provider, start a project, chat, run a workflow, answer its gates, browse and resume past work. The chat can read, search and edit files and run commands, under four honest modes (`ask`, `plan`, `accept-edits`, `auto`) with a docked approval card and remembered command permissions. |
-| **In review** — [PR #103](https://github.com/HodeTech/Relavium/pull/103) | **One surface language** for the whole CLI (MVP-11): reports, settings and flows as centred popups, the questions the system asks as bottom sheets, an ordered slash palette, a calm two-page Home, and a transcript with a margin the host draws, so the product's own marks and the words a model writes stay apart. Its [close-out evidence](docs/roadmap/phases/mvp-11/closeout-evidence.md) lists what is still owed. |
+| **Built on `main`, not published** — on the way to v0.2.0 | `relavium` opens a full-screen **Home** where you do everything ([ADR-0122](docs/decisions/0122-the-home-is-the-interactive-product.md)): connect a provider, start a project, chat, run a workflow, answer its gates, browse and resume past work. The chat can read, search and edit files and run commands, under four honest modes (`ask`, `plan`, `accept-edits`, `auto`) with a docked approval card and per-session command approvals. One **surface language** runs through the whole CLI ([PR #103](https://github.com/HodeTech/Relavium/pull/103), MVP-11): reports, settings and flows are centred popups, the questions the system asks are bottom sheets, the slash palette is ordered, the Home is calm and two pages deep, and the transcript has a margin the host draws, so the product's own marks and the words a model writes stay apart. Its [close-out evidence](docs/roadmap/phases/mvp-11/closeout-evidence.md) lists what is still owed. |
+| **In development** | MVP-5 adds project instructions, Notes, Skills, file Undo, waiting messages, operator settings and a revised Auto mode. See the [MVP-5 implementation record](docs/roadmap/phases/mvp-5/implementation-log.md). |
 | **Planned** | A Tauri desktop app (the agent-management center, not an IDE), a VS Code extension, managed inference, and cloud execution. |
 
 Publication of v0.2.0 is held by a release guard until the pre-1.0 release path is decided,

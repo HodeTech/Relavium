@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { noInstructions } from '../instructions/options.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,6 +41,8 @@ async function rig(): Promise<Rig> {
   const workspace = mkdtempSync(join(tmpdir(), 'relavium-refusal-withdrawal-'));
   dirs.push(workspace);
   const built = await buildChatSession({
+    requestContext: 'none',
+    instructions: noInstructions,
     chat: resolveConfig({}).chat,
     operatorHomeDir: workspace,
     outputStoreFactory: () => Promise.resolve(undefined),
@@ -144,6 +147,8 @@ describe('the refusal of a mode change while a turn runs is withdrawn when that 
     const workspace = mkdtempSync(join(tmpdir(), 'relavium-refusal-nochannel-'));
     dirs.push(workspace);
     const built = await buildChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: resolveConfig({}).chat,
       operatorHomeDir: workspace,
       outputStoreFactory: () => Promise.resolve(undefined),

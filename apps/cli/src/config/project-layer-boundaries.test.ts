@@ -35,7 +35,10 @@ describe('automatic project configuration target boundaries', () => {
   it.each(['workspace.toml', 'project.toml'])(
     'rejects a later %s global alias on the next owned read without reopening it for fallback',
     (name) => {
-      writeFileSync(join(globalDir, 'config.toml'), '[preferences]\ndefault_mode="auto"\n');
+      writeFileSync(
+        join(globalDir, 'config.toml'),
+        '[preferences]\nauto_risks_accepted=1\ndefault_mode="auto"\n',
+      );
       const runtime = createStartingModeRuntime(loadResolvedConfig({ cwd, home }), true);
       const { loaded, startingMode } = runtime.resolve(cwd);
       const target = join(globalDir, name);

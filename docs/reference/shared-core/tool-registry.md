@@ -581,12 +581,12 @@ while everything else ends the turn. Two disjoint sources set it:
   effect), stamped at the wrap from `governedAction`; a governed / side-effecting failure stays `false` (fail-fast,
   so the model never re-attempts a non-idempotent side effect — a half-run command, a POST that may have landed).
 - A **SCOPE denial** (Step 14) — a `tool_denied` refused BEFORE any side effect, so it is safe to feed back and the
-  model can adapt to an in-bounds path (the floor still denies every attempt). Exactly three refusals decided before any side effect carry it (two scope denials and the lexical protected-path arm): the engine's
+  model can adapt to an in-bounds path (the floor still denies every attempt). Exactly four refusals decided before any side effect carry it (two scope denials and the two lexical arms, protected-path and confidential-read): the engine's
   `ToolPolicyError('media_scope_denied')`, and the CLI `fs` arm's **pure scope-tier escape** (`FsScopeDeniedError`
   `'the path escapes the allowed filesystem scope'`, thrown by `assertInScope` before any write; the only residual
   is an already-accepted parent-symlink-swap race whose sole preceding effect is an idempotent empty `mkdir`, never
-  the payload write), and the CLI `fs` arm's **lexical protected-path arm** (`FsScopeDeniedError` with the fixed `PROTECTED_PATH_REFUSAL`, decided from the path text alone before any resolution — see [built-in-tools.md](built-in-tools.md#refusals-that-return-to-the-model)). Every OTHER `tool_denied` stays fatal (`false`), except the person's own decision: a `ToolDeniedByUserError` with reason `user_rejected` is `recoverable` too (ADR-0117, MVP-3b), while its fail-closed wiring faults stay fatal. The rest: the other `ToolPolicyError` guardrail reasons (the command-allowlist miss included: where an approval regime is present a miss is no error but a request to the host's hook, [ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §1, and in a workflow, which has none, it is a fatal `command_not_allowed`), an egress **SSRF** denial, and the fs
-  **confidentiality** (secret-store read) / post-resolution protected-path / symlink refusals — feeding those back would re-deny,
+  the payload write), and the CLI `fs` arm's **lexical protected-path arm** (`FsScopeDeniedError` with the fixed `PROTECTED_PATH_REFUSAL`, decided from the path text alone before any resolution — see [built-in-tools.md](built-in-tools.md#refusals-that-return-to-the-model)) and its **lexical confidential-read arm** (`FsScopeDeniedError` with the fixed `sensitiveReadRefusal(tool)`, a read whose path text names a credential/secret store, decided the same way; ADR-0117's 2026-12-01 amendment). Every OTHER `tool_denied` stays fatal (`false`), except the person's own decision: a `ToolDeniedByUserError` with reason `user_rejected` is `recoverable` too (ADR-0117, MVP-3b), while its fail-closed wiring faults stay fatal. The rest: the other `ToolPolicyError` guardrail reasons (the command-allowlist miss included: where an approval regime is present a miss is no error but a request to the host's hook, [ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §1, and in a workflow, which has none, it is a fatal `command_not_allowed`), an egress **SSRF** denial, and the fs
+  **confidentiality** (a secret-store read that only resolution reveals) / post-resolution protected-path / symlink refusals — feeding those back would re-deny,
   risk a re-execution, or leak a probe oracle. (The scope-escape signal a model can gather across the bounded
   `maxToolCorrections` rounds is a secret-free workspace-boundary probe, accepted — the reason interpolates no path
   and the same round-bounded feedback already existed for an idempotent not-found read.)
@@ -990,3 +990,184 @@ projection of taint **after final model/mapping/config precedence** to top-level
 argument keys, including parents of tainted nested paths, before approval persistence or
 effect dispatch. Marker serialization cannot clear provenance. That is a prerequisite for
 a future feature, not an implemented or exercised mapping producer in this wave.
+
+## Proposed registry and host additions — MVP-5
+
+The typed Git read capability, prepared process facts, decision labels, Notes and skills delegates, and prepared
+structural operations are implemented on `development`. The confinement hint remains Proposed. The tool arguments and approval behavior are in
+[built-in-tools.md](built-in-tools.md#notes-skills-git-inspection-and-planned-file-structure-tools--mvp-5). The
+decisions are [ADR-0155 (file changes are snapshotted and can be undone)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
+[ADR-0154 (the policy of asking in auto)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md),
+[ADR-0153 (Relavium keeps project and global notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md),
+[ADR-0152 (skills are a catalog the model and the user can open)](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md),
+[ADR-0156 (commands run confined by the operating system where it can)](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md)
+and, for one note on the confinement hint, [ADR-0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md);
+the builds are MVP-5 units [2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md),
+[4](../../roadmap/phases/mvp-5/unit-4-notes.md), [5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md),
+[6](../../roadmap/phases/mvp-5/unit-6-undo.md) and [8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md). Every addition
+is additive and optional, so an older host and a host that wires none of them keep working; new core exports go through
+the same curated public-API approval as the MVP-3 additions. Method and field names below are this page's baseline
+*(proposed — OD-R1)* and are confirmed by the owning unit's design review.
+
+### 1. `FsCapability` — one prepared structural operation
+
+[ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §4 adds a single optional method that
+prepares a structural operation, in the shape of `prepareWrite`. The three tools differ in the request they send.
+The contract and the interactive CLI host are implemented on `development`.
+
+```ts
+interface FsCapability {
+  // ...every existing member unchanged...
+  prepareStructural?(request: FsStructuralRequest, signal?: AbortSignalLike): Promise<FsPreparedStructural>;
+}
+type FsStructuralRequest =
+  | { readonly kind: 'mkdir'; readonly path: string }
+  | { readonly kind: 'move'; readonly from: string; readonly to: string }
+  | { readonly kind: 'delete'; readonly path: string };
+
+// The typed fact the approval hook decides on: ADR-0155 §4's shape, plain values, no I/O.
+type ToolCoverage =
+  | { readonly state: 'covered' }
+  | { readonly state: 'uncovered'; readonly reason: 'file_over_8_mib' | 'undo_off' | 'store_full' | 'store_unavailable' };
+
+interface FsPreparedStructural {            // owned like FsPreparedWrite: one-shot, released on every outcome
+  readonly preview: ToolPreview;
+  readonly coverage: ToolCoverage;           // host-set; the model cannot influence it
+  execute(signal?: AbortSignalLike, options?: ToolHostCallOptions): Promise<StructuralResult>;
+  release(): void | Promise<void>;
+}
+// ToolPreparedCall gains the same optional, host-set `coverage`, and the in-process ToolApprovalRequest that the engine's
+// confirmDispatch builds gains `coverage` and `targets` (below), so the registry can hand both to the approval hook.
+// ToolDef.requiresFsMethod widens from 'findFiles' | 'searchFiles' | 'prepareWrite' to name the new method too.
+```
+
+The method and type names are placeholders; unit 6's design review fixes them *(proposed — OD-R1)*; the `coverage` value and
+the request kinds are [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §4's and
+[unit 6](../../roadmap/phases/mvp-5/unit-6-undo.md)'s, copied here and not decided here. The closed uncovered reasons are
+`file_over_8_mib`, `undo_off`, `store_full` and `store_unavailable`; a card words them as `file over 8 MiB`, `undo is
+off`, `undo store full` and `undo store unavailable`. A request with no `coverage` reads as uncovered (the fail-closed
+side). The results are `{ path, created }`, `{ from, to, bytes }` and `{ path, bytes }`.
+
+1. **Optional, like every capability.** A host that does not wire the method never advertises `make_directory`, `move_file`
+   or `delete_file` (the advertise filter reads `requiresFsMethod`); a dispatch that reaches an absent method throws the
+   existing `ToolUnavailableError`, which stays the authoritative backstop.
+2. **The same checks as a prepared write.** The lexical and canonical scope, the protected-path floor (the lexical arm decided
+   from the path text before any resolution), the sensitive-read floor, the invocation path policy and the stage-inventory
+   identity capture all apply. The operations use plain filesystem calls on already-admitted canonical paths and never the
+   native write adapter, because none publishes new bytes. **A call that names two paths has each of them classified**, by
+   the registry's protected-target check before any card (over `targets`, item 4) and again by the host method.
+3. **Capture before act.** The host writes the undo copy and its index line durably, then performs the operation, in
+   `execute`, immediately before the `unlink`, the link-and-unlink or the `mkdir` and after the final strict comparison. The
+   engine neither sees nor imports the store (it stays platform-free); it sees a prepared call that resolves or throws. A
+   call prepared as covered whose capture then fails is **not applied**: it returns a recoverable failure with the fixed
+   text of the tool catalog page, and nothing has changed.
+4. **Approval decides on `coverage`.** The engine's `confirmDispatch` copies the prepared call's `coverage` into two optional,
+   in-process fields of the confirm request `ToolApprovalRequest`, beside `unredactedPreview`: `coverage` (the typed value
+   above) and `targets` (the unredacted list of **every** path the call names: `[from, to]` for a move, otherwise the one
+   path; for classification only, so the protected-path check and the instruction-file floor of ADR-0151 judge a move's
+   destination as well as its source). Neither is ever read from an event or an argument, logged or forwarded. Covered means no card in `accept-edits`
+   and `auto`, uncovered means a card that names the reason with the why code `undo_uncovered` (`undo cannot cover this ·
+   asks every time`; the why-asked table of [command-permissions.md](../cli/command-permissions.md)), `ask` always asks (its card's code is `mode_ask`, covered or not; `undo_uncovered` is produced only in
+   `accept-edits` and `auto`), and `plan` refuses the call whatever its coverage.
+   `agent:approval_requested` and every durable event keep their closed schemas and gain nothing.
+5. **Governed as `fs_write` and journaled.** The policy is the file-write policy (`fsScoped`, `fsWrite`), `policyTarget`
+   returns `{ path }` for the display target (the second path of a move travels in the preview, and `PolicyTarget` gains no
+   field), and `effect` is tier 3 like `write_file`. The tools declare a `prepare` hook, so they take the whole
+   [Dispatch ordering](#dispatch-ordering), including early replay inspection: a retained result takes the saved-result
+   path and performs no filesystem operation.
+
+### 2. Host delegates for the note and skill tools
+
+The Notes tools use the optional dispatch-delegate pattern established by `ask_user`. The planned
+skills tools `use_skill` and `read_skill_file` use the same capability boundary.
+
+| Property | Rule |
+|----------|------|
+| Wiring | `propose_note` requires `noteProposal` and `recall_note` requires `noteRecall`. `ToolDelegateName` and `ToolDispatchContext` carry the two optional capabilities independently. Unit 5 owns the skills delegate design. |
+| Advertisement | `ToolDef.requiresDelegate` names it, so the advertise filter drops the tool on a surface that wired none. The dispatch check stays authoritative: an absent delegate throws `ToolUnavailableError`. |
+| Condition | The CLI supplies Notes delegates to an eligible interactive chat with a ready store and model Notes enabled. The proposed skills delegate depends on a populated catalog. |
+| Ownership | The engine owns the tool schemas, dispatch and observer projection. The host owns the stores, file reads and Notes admission counters. |
+| Governance | The Notes tools carry no action class or effect journal entry. The host capture policy decides where a proposal is stored, and the Notes store owns its review and recovery. |
+| Per-turn state | The CLI creates the Notes proposal and recall closures once per turn. The proposal closure enforces admission and its turn limits. |
+| Inheritance | Delegated child agents and workflow nodes receive no Notes delegates. |
+| Failure | A delegate resolves, or rejects with an `AbortError`; any other throw is a `ToolExecutionError` with its cause kept off the message. |
+| Text safety | Text a delegate returns (a note, a skill body, a skill file) has already passed the model-bound sanitiser on the host side, and is bounded and branded untrusted by the registry like every result. |
+
+### 3. Per-attempt command confinement
+
+[ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md)
+defines the CLI policy. An approved command may carry a host-only
+`commandDisposition`. The registry passes it only to the same
+`PreparedCommand.dispatch` that supplied the checked facts. Returning a saved
+result, cancelling the call or failing preparation creates no authority for a
+later attempt. A disposition without a prepared command fails closed.
+
+| Value | Meaning |
+|-------|---------|
+| `release` | The invocation uses the person's current approval and runs as approved. |
+| `require` | The host admitted this attempt through confinement. A start failure refuses the attempt with `the command was not run: OS confinement could not start`. |
+| absent | No command authority is conveyed by this field. The host uses its existing policy. |
+
+The model-visible `run_command` schema, workflow process interface and
+persistent approval records carry no disposition. The dedicated typed Git read
+launcher applies the host confinement policy independently. Any retry outside
+confinement requires a fresh one-time answer for the same prepared command.
+A confined command does not advance the file-tool write epoch. See
+[command-permissions.md](../cli/command-permissions.md#confinement-in-auto-and-the-escalation-card)
+for the operator-facing contract.
+
+### 4. The `git-readonly` environment profile
+
+`ToolHost` provides an optional typed Git read capability for the two built-in Git inspection tools.
+A host without that capability returns a fixed unavailability result. The core tool passes the closed
+operation and validated arguments. The host owns physical roots, the Git binary, revision admission and
+the read floor as documented by the [built-in tool reference](built-in-tools.md#git_inspect--read-only-typed-git).
+
+The environment profile sets `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` to the platform's null device,
+`GIT_TERMINAL_PROMPT=0` and `GIT_CEILING_DIRECTORIES` to the parent of the admitted checkout. Host-owned
+values override the base environment. `GIT_NO_LAZY_FETCH=1` disables on-demand object hydration where supported, and
+an empty `GIT_ALLOW_PROTOCOL` denies every transport across the supported Git versions.
+See [Git lazy-fetch configuration](https://git-scm.com/docs/git#Documentation/git.txt-GITNOLAZYFETCH) and
+[Git 2.32 transport configuration](https://git-scm.com/docs/git/2.32.0#Documentation/git.txt-GITALLOWPROTOCOL).
+Declared `GIT_*` keys remain forbidden. The profile supplies the
+platform-specific empty hooks location and uses the same resolved executable and total deadline for
+every operation. The executable and workspace identities do not come from model arguments.
+
+The host neither selects the profile by command name nor applies it to `run_command`. That tool uses
+its separate governed process path. Plain chat, the Home, resumed and authored grants share the same
+specific Git read capability.
+
+### 5. Receipt and decision labels derive from the catalog
+
+`receiptLabel(name)` classifies a name into `BUILTIN_TOOL_IDS` plus the fixed marker `other_tool`. The eight new built-in
+ids therefore become closed receipt labels, and the `approval_decisions.tool_label` set, automatically, and need no second
+list. Unit 2 alone takes the catalog from 17 to 18 (`git_inspect`); 25 is the total after units 4, 5 and 6, and the reviewer
+(unit 9) adds no tool. A receipt of a new tool stays content-free: the label and an outcome word. The pins that enumerate the catalog (the
+identifier-order, builtins, registry and model-schema tests, and the CLI default-agent test) change with the catalog.
+
+### 6. Built-in tool → capability map, additions
+
+| Tool | Capability / delegate | Guardrail |
+|------|----------------------|-----------|
+| `git_inspect`, `git_status` | `host.git` under the `git-readonly` profile | typed arguments, revision grammar, read-floor paths, fixed argv template; no `policyTarget`, so ungoverned like `git_status` |
+| `make_directory` / `move_file` / `delete_file` | `host.fs` (the prepared structural method) | scope tier and floors; `fs_write` approval, decided on typed undo `coverage`; undo copy first |
+| `propose_note` / `recall_note` | the notes delegate | quote evidence, limits and the auto-save content gate in the host; capture policy; not governed |
+| `use_skill` / `read_skill_file` | the skills delegate | consent covers the file's hash; confined to the skill folder; not governed |
+
+No error class is added: a refusal is a `ToolPolicyError` or the fs arm's scope and protected-path errors, an absent method
+or delegate is `ToolUnavailableError`, and a host failure is `ToolExecutionError`, with the mapping the
+[Error taxonomy](#error-taxonomy) already gives.
+
+### 7. Pins that change with this section
+
+`ToolDelegateName` and `requiresFsMethod` unions and their advertise-filter tests; the process capability's environment
+merge (profile wins, a declared `GIT_*` variable is still refused, `run_command` gets no profile); the structural method's
+scope, protected-path and no-overwrite tests, including a move that names a protected second path and a covered call whose
+capture fails; the approval hook's decision on `coverage` (a model-supplied value is never read); the serialised
+`run_command` schema before and after the `confinement` hint; and a release being recorded only for an approval that a
+person's answer or a fresh grant produced. The host-side mutation controls that pin `fs.ts` anchors and the process spawn site are run explicitly when these
+change.
+
+### 8. Open decisions
+
+- **OD-R1.** The method, type and field names of this section (`prepareStructural`, `FsStructuralRequest`, `FsPreparedStructural`, `ToolCoverage`, the two delegate names, the typed option that selects a host environment profile, and the way the `core.hooksPath` value reaches the argv) are this page's baseline and not final. Recommendation: keep them unless the owning unit's design review finds a clash; a rename is made in this page and in the unit plans in one commit.

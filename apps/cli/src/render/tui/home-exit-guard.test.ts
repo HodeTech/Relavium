@@ -120,7 +120,7 @@ function scriptedHost(
 
 const PERMISSIONS_PORT: PermissionsPort = {
   surface: 'project',
-  load: () => ({ project: { ok: true, rows: [] }, session: undefined }),
+  load: () => ({ session: undefined }),
   withdraw: () => ({ tone: 'done', text: 'Withdrawn.' }),
 };
 

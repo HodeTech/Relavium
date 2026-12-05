@@ -289,6 +289,7 @@ function expectOutcome(
     expect(call.attempts[0]?.cost).toEqual({
       inputTokens: evidence.usage.inputTokens,
       outputTokens: evidence.usage.outputTokens,
+      cacheReadTokens: 0,
       costMicrocents: expectedMicrocents,
       cumulativeCostMicrocents: expectedMicrocents,
     });

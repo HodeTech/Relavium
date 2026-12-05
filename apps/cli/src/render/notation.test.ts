@@ -17,6 +17,7 @@ import {
   formatPricePair,
   formatRefreshed,
   formatTimeUntil,
+  formatTokensCompact,
   formatUsd,
   formatUsdExact,
   IN_THE_FUTURE,
@@ -28,6 +29,36 @@ import {
   usdDecimal,
   withoutTrailingZeros,
 } from './notation.js';
+
+describe('formatTokensCompact', () => {
+  it.each([
+    [0, '0'],
+    [999, '999'],
+    [1_000, '1k'],
+    [1_099, '1k'],
+    [1_100, '1.1k'],
+    [7_449, '7.4k'],
+    [7_450, '7.4k'],
+    [7_999, '7.9k'],
+    [9_999, '9.9k'],
+    [10_000, '10k'],
+    [12_999, '12k'],
+    [999_999, '999k'],
+    [1_000_000, '1M'],
+    [1_250_000, '1.2M'],
+    [9_999_999, '9.9M'],
+    [10_000_000, '10M'],
+    [999_999_999, '999M'],
+    [1_000_000_000, '999M+'],
+    [Number.MAX_SAFE_INTEGER, '999M+'],
+    [-1, AMOUNT_UNAVAILABLE],
+    [1.5, AMOUNT_UNAVAILABLE],
+    [Number.NaN, AMOUNT_UNAVAILABLE],
+    [Number.MAX_SAFE_INTEGER + 1, AMOUNT_UNAVAILABLE],
+  ])('formats %s as %s', (tokens, shown) => {
+    expect(formatTokensCompact(tokens)).toBe(shown);
+  });
+});
 
 /** The micro-cents a shown USD amount stands for, read by an independent parser over BigInt (no float anywhere). */
 function microcentsOfShown(text: string): bigint {

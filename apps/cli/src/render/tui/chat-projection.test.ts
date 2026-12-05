@@ -186,6 +186,22 @@ describe('chat-projection', () => {
       expect(line).not.toContain('x'.repeat(41));
     });
 
+    it('names the time limit, not a path, when a command was one of the calls that ended the turn', () => {
+      const line = formatTurnSummary({
+        stopReason: 'error',
+        tokensUsed: { input: 0, output: 0 },
+        errorCode: 'tool_failed',
+        errorMessage: 'must not be shown',
+        failedTools: [{ toolId: 'run_command', count: 4 }],
+      });
+      expect(line).toContain('failed calls ended the turn: run_command \u00d74');
+      expect(line).toContain(
+        'a command may have run past its time limit: /settings > Command time limit',
+      );
+      expect(line).not.toContain("outside this session's workspace");
+      expect(line).not.toContain('must not be shown');
+    });
+
     it('falls back to the generic hint when no failed tool is known (a restored or legacy summary)', () => {
       const line = formatTurnSummary({
         stopReason: 'error',
@@ -250,6 +266,22 @@ describe('chat-projection', () => {
       expect(parts[0]).toBe('aborted'); // the aborted turn renders its stop reason, not an error
       expect(line).not.toContain('error');
       expect(line).toContain(formatTokens({ input: 7, output: 4 }));
+    });
+
+    it('puts the cache share right after the tokens, and only when the turn recorded cache tokens', () => {
+      const withCache = formatTurnSummary({
+        stopReason: 'stop',
+        tokensUsed: { input: 16, output: 8486 },
+        cache: { input: 16, read: 9_000, written: 1_000 },
+        durationMs: 47_000,
+      });
+      expect(withCache.split(' · ')).toEqual(['stop', '↑16 ↓8486', 'cache 90%', '47.0s']);
+      const without = formatTurnSummary({
+        stopReason: 'stop',
+        tokensUsed: { input: 16, output: 8486 },
+        durationMs: 47_000,
+      });
+      expect(without.split(' · ')).toEqual(['stop', '↑16 ↓8486', '47.0s']);
     });
 
     it('omits the duration segment when the duration is unknown (stop + tokens only)', () => {

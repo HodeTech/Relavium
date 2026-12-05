@@ -93,7 +93,8 @@ describe('the report says what costNotice says', () => {
     const lines = costReportLines(READINGS['legacy'] ?? costReading());
     const continued = lines.filter((line) => line.startsWith('    ') && !line.startsWith('     '));
     expect(continued.length).toBeGreaterThan(0);
-    for (const line of lines.slice(1)) expect(line.startsWith('  ')).toBe(true);
+    expect(lines.at(-1)).toBe('Cache: no cache tokens recorded');
+    for (const line of lines.slice(1, -1)) expect(line.startsWith('  ')).toBe(true);
   });
 });
 

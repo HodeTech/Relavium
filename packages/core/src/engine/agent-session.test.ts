@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import type {
   CapabilityFlags,
   EstimateTokensInput,
@@ -177,6 +178,7 @@ function harness(
     resolveProvider: () => provider,
     registry,
     tools: [],
+    requestContext: noRequestContext,
     reserveEffectTurnKey: (() => {
       let key = 0;
       return () => ++key;
@@ -249,6 +251,36 @@ describe('ADR-0086 §6 — the session checks the SAME agent ceilings the compil
         },
       ),
     ).not.toThrow();
+  });
+
+  it('reopens a history that exceeds the host argument limit and records a new turn', async () => {
+    const turnCount = 70_000;
+    const user: LlmMessage = { role: 'user', content: [{ type: 'text', text: 'past' }] };
+    const assistant: LlmMessage = { role: 'assistant', content: [{ type: 'text', text: 'ok' }] };
+    const messages = Array.from({ length: turnCount * 2 }, (_, index) =>
+      index % 2 === 0 ? user : assistant,
+    );
+    const completedTurnSpans = Array.from({ length: turnCount }, (_, index) => ({
+      start: index * 2,
+      end: index * 2 + 2,
+      receipts: KNOWN_EMPTY_RECEIPTS,
+    }));
+    const agent = AgentSchema.parse({ ...AGENT, memory: { type: 'none' } });
+    const { deps } = harness([textTurn('continued')]);
+    const restored = AgentSession.resume(
+      { sessionId: 'long-history', agentRef: agent.id, agent, context: CONTEXT, deps },
+      {
+        messages,
+        completedTurnSpans,
+        turnCount,
+        cumulativeCostMicrocents: 0,
+        conservativeCostMicrocents: 0,
+      },
+    );
+    await restored.sendMessage('continue');
+    expect(restored.completedTurnCount).toBe(turnCount + 1);
+    expect(messages).toHaveLength(turnCount * 2);
+    expect(completedTurnSpans).toHaveLength(turnCount);
   });
 
   it('admits an agent AT the ceiling — the negative control', () => {
@@ -380,6 +412,7 @@ describe('AgentSession — the effect correlation advances with the turn (ADR-00
         },
       };
       const { deps, events } = harness([], {
+        requestContext: noRequestContext,
         reserveEffectTurnKey: () => key,
         resolveProvider: () => provider,
       });
@@ -404,6 +437,7 @@ describe('AgentSession — the effect correlation advances with the turn (ADR-00
       },
     };
     const { deps, events } = harness([], {
+      requestContext: noRequestContext,
       reserveEffectTurnKey: () => 1,
       resolveProvider: () => provider,
     });
@@ -416,6 +450,7 @@ describe('AgentSession — the effect correlation advances with the turn (ADR-00
       error: { code: 'internal', message: 'session effect identity could not be reserved' },
     });
     const broken = harness([], {
+      requestContext: noRequestContext,
       reserveEffectTurnKey: () => {
         throw new Error('private-cause-sentinel');
       },
@@ -543,6 +578,7 @@ describe('AgentSession (1.V) — multi-turn entry point over the shared turn cor
       resolveProvider: () => provider,
       registry: echoRegistry,
       tools: [],
+      requestContext: noRequestContext,
       reserveEffectTurnKey: (() => {
         let key = 0;
         return () => ++key;
@@ -754,6 +790,7 @@ describe('AgentSession (1.V) — multi-turn entry point over the shared turn cor
       resolveProvider: () => undefined, // a fixed wiring gap — every turn fails pre-egress, none engages
       registry: noToolRegistry,
       tools: [],
+      requestContext: noRequestContext,
       reserveEffectTurnKey: (() => {
         let key = 0;
         return () => ++key;
@@ -922,6 +959,7 @@ describe('AgentSession (1.V) — multi-turn entry point over the shared turn cor
       resolveProvider: () => undefined, // a host-wiring gap — no adapter for the agent's provider
       registry: noToolRegistry,
       tools: [],
+      requestContext: noRequestContext,
       reserveEffectTurnKey: (() => {
         let key = 0;
         return () => ++key;
@@ -1057,9 +1095,43 @@ describe('AgentSession (1.V) — multi-turn entry point over the shared turn cor
     }).toThrow(SessionStateError);
   });
 
-  it('exposes a finite default hard cap', () => {
-    expect(DEFAULT_SESSION_MAX_TURNS).toBeGreaterThan(0);
-    expect(Number.isInteger(DEFAULT_SESSION_MAX_TURNS)).toBe(true);
+  it('continues past 50 completed turns with default settings', async () => {
+    const count = 51;
+    const { deps, events } = harness(Array.from({ length: count }, () => textTurn('answer')));
+    const s = session(deps);
+    expect(DEFAULT_SESSION_MAX_TURNS).toBeUndefined();
+    expect(s.turnLimits.max_turns).toBeUndefined();
+    s.start();
+    for (let i = 0; i < count; i += 1) await s.sendMessage('next');
+    expect(s.completedTurnCount).toBe(count);
+    expect(
+      events.filter(
+        (event) => event.type === 'session:turn_completed' && event.error !== undefined,
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    [undefined, 2, 2],
+    [3, 2, 2],
+    [1, 2, 1],
+  ] as const)('combines host limit %s with agent limit %s', async (host, authored, effective) => {
+    const { deps, events } = harness(Array.from({ length: effective }, () => textTurn('answer')));
+    const s = new AgentSession({
+      sessionId: 'sess-1',
+      agentRef: AGENT.id,
+      agent: { ...AGENT, limits: { max_turns: authored } },
+      context: CONTEXT,
+      deps: { ...deps, ...(host === undefined ? {} : { maxTurns: host }) },
+    });
+    expect(s.turnLimits.max_turns).toBe(effective);
+    s.start();
+    for (let i = 0; i <= effective; i += 1) await s.sendMessage('next');
+    expect(s.completedTurnCount).toBe(effective);
+    const terminal = events.at(-1);
+    expect(terminal?.type === 'session:turn_completed' ? terminal.error?.code : undefined).toBe(
+      'turn_limit',
+    );
   });
 });
 
@@ -1073,6 +1145,7 @@ describe('AgentSession → createSessionEventSink → RunEventBus → SessionHan
       resolveProvider: () => scriptedProvider([textTurn('hello back')]),
       registry: noToolRegistry,
       tools: [],
+      requestContext: noRequestContext,
       reserveEffectTurnKey: (() => {
         let key = 0;
         return () => ++key;
@@ -1713,6 +1786,7 @@ describe('AgentSession.runUserCommand — the `!`-shell escape (2.5.D, ADR-0061)
     const { deps, events } = harness(
       [call('provider-secret-1'), call('provider-secret-2'), textTurn('done')],
       {
+        requestContext: noRequestContext,
         reserveEffectTurnKey: () => ++allocations,
         effects: (correlation) => journal.for(correlation),
         toolPolicy: { allowedCommands: ['ls'] },
@@ -1936,6 +2010,7 @@ describe('a server-supplied tool description carries its provenance to the model
           resolveProvider: () => provider,
           registry: noToolRegistry,
           tools: [def],
+          requestContext: noRequestContext,
           reserveEffectTurnKey: (() => {
             let key = 0;
             return () => ++key;
@@ -2023,6 +2098,7 @@ function compactHarness(
     resolveProvider: () => provider,
     registry: noToolRegistry,
     tools: [],
+    requestContext: noRequestContext,
     reserveEffectTurnKey: (() => {
       let key = 0;
       return () => ++key;
@@ -2661,6 +2737,7 @@ describe('AgentSession — a restored compaction summary stays out of `system` (
           resolveProvider: () => provider,
           registry: echoRegistry,
           tools: BUILTIN_TOOLS.filter((t) => t.id === 'echo'),
+          requestContext: noRequestContext,
           reserveEffectTurnKey: (() => {
             let key = 0;
             return () => ++key;
@@ -2715,6 +2792,7 @@ describe('AgentSession — a restored compaction summary stays out of `system` (
             resolveProvider: () => provider,
             registry: echoRegistry,
             tools: BUILTIN_TOOLS,
+            requestContext: noRequestContext,
             reserveEffectTurnKey: (() => {
               let key = 0;
               return () => ++key;

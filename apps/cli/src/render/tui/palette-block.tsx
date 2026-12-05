@@ -81,7 +81,7 @@ export function PaletteAbovePrompt(
         </Box>
       )}
       <Text {...dimProps(color)} wrap="truncate-end">
-        {paletteLegend(palette.list)}
+        {paletteLegend(palette.list, palette.state.index)}
       </Text>
     </Box>
   );

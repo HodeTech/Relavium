@@ -166,9 +166,16 @@ const ANSWERS: Readonly<Record<string, (home: Home) => void | Promise<void>>> = 
     );
   },
   permissions: (home) => {
-    expect(home.controller.getSnapshot().notice).toBe(
-      'Remembered commands are not available here.',
-    );
+    expect(home.controller.getSnapshot().notice).toBe('/permissions is not available here.');
+  },
+  settings: (home) => {
+    expect(home.controller.getSnapshot().notice).toBe('Settings are not available here.');
+  },
+  skills: (home) => {
+    expect(home.controller.getSnapshot().notice).toBe('Skills are unavailable for this folder.');
+  },
+  notes: (home) => {
+    expect(home.controller.getSnapshot().notice).toBe('Notes are not available here.');
   },
   workflows: (home) => {
     expect(home.controller.getSnapshot().notice).toBe(
@@ -386,15 +393,8 @@ describe('a word the registry does not know', () => {
     expect(home.startChat).not.toHaveBeenCalled();
   });
 
-  it.each([
-    '/Users/x/file.txt',
-    '/etc/passwd',
-    '/Users',
-    '/Zzzz',
-    '/a/b',
-    '/Users/x/notes.md please read',
-  ])(
-    'a line that starts with a slash and is not a word (%s) is said to be unknown as the chat says it, and starts no chat',
+  it.each(['/Users', '/Zzzz'])(
+    'an unknown single slash word (%s) is reported and starts no chat',
     (line) => {
       const home = mount();
       pasted(home, line);
@@ -441,23 +441,23 @@ describe('a word the registry does not know', () => {
 
   it('shows a line that is not a word as the chat does: printable ASCII only, and at most 64 characters', () => {
     const control = mount();
-    pasted(control, `/Users/x${String.fromCharCode(27)}[31mred`);
+    pasted(control, `/Users${String.fromCharCode(27)}[31mred`);
     // The escape never enters the draft (a paste drops every C0, DEL and C1 control but TAB and LF: `draftText`, round 2 F6), so the notice has no `?`
     // where it stood; what the notice itself does with a character it cannot show is pinned by the next case (`é` and the line break).
     expect(control.controller.getSnapshot().notice).toBe(
-      'Unknown command: /Users/x[31mred. /help lists the commands.',
+      'Unknown command: /Users[31mred. /help lists the commands.',
     );
 
     const multiline = mount();
-    pasted(multiline, '/Users/x\nsecond line é');
+    pasted(multiline, '/Users\nsecond line é');
     expect(multiline.controller.getSnapshot().notice).toBe(
-      'Unknown command: /Users/x?second line ?. /help lists the commands.',
+      'Unknown command: /Users?second line ?. /help lists the commands.',
     );
 
     const long = mount();
-    pasted(long, `/Users/${'x'.repeat(100)}`);
+    pasted(long, `/Users${'x'.repeat(100)}`);
     const notice = long.controller.getSnapshot().notice ?? '';
-    expect(notice).toBe(`Unknown command: /Users/${'x'.repeat(57)}. /help lists the commands.`);
+    expect(notice).toBe(`Unknown command: /Users${'x'.repeat(58)}. /help lists the commands.`);
     for (const home of [control, multiline, long])
       expect(home.startChat, 'none of them is sent').not.toHaveBeenCalled();
   });

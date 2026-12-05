@@ -85,6 +85,11 @@ writeFileSync(
     root: owned,
     resolve: {
       alias: {
+        '@relavium/shared/relavium-error': join(
+          repository,
+          'packages/shared/src/relavium-error.ts',
+        ),
+        '@relavium/shared/terminal-safe': join(repository, 'packages/shared/src/terminal-safe.ts'),
         '@relavium/shared': join(repository, 'packages/shared/src/index.ts'),
         '@relavium/llm': join(repository, 'packages/llm/src/index.ts'),
         yaml: requireCore.resolve('yaml'),

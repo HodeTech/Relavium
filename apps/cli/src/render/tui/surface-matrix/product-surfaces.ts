@@ -25,12 +25,9 @@ const CHAT_ROWS: readonly (readonly [string, string])[] = [
     'settings-models-apply',
     'the /models popup’s second step: the effort, where it applies and where the conversation goes',
   ],
-  [
-    'permissions-list',
-    'the /permissions popup: the remembered commands and the session’s approvals',
-  ],
+  ['permissions-list', 'the /permissions popup: the session’s approvals'],
   ['permissions-armed', 'the /permissions popup: a withdrawal’s line, answered by Enter'],
-  ['permissions-empty', 'the /permissions popup: nothing remembered and nothing approved'],
+  ['permissions-empty', 'the /permissions popup: nothing approved in this session'],
   [
     'mode-confirm',
     'the /mode popup’s `[s]` over the chat: the confirmation of the startup default, the Ctrl+Y chord step',
@@ -41,6 +38,8 @@ const CHAT_ROWS: readonly (readonly [string, string])[] = [
   ['approval-command', 'the approval card of a command'],
   ['question-card', 'the agent’s question card (ask_user)'],
   ['continue-checkpoint', 'the continue checkpoint card'],
+  ['instruction-consent', 'repository instruction consent'],
+  ['report-context', 'the /context report with a loaded instruction'],
   ['full-view', 'the approval card’s full view'],
   ['details-list', 'the /details list of tool calls'],
   ['details-view', 'one tool call in the details view'],
@@ -69,6 +68,7 @@ const CHAT_ROWS: readonly (readonly [string, string])[] = [
   ['report-help', 'the /help popup: the commands and keys of a chat'],
   ['export-confirm', 'the /export confirmation popup: the file it writes, and the review sentence'],
   ['settings-effort', 'the /effort popup: the tiers of the bound model, the one in force marked'],
+  ['settings-operator', 'the /settings popup in chat: turn limits and the selected config'],
   [
     'settings-form',
     'a form popup: the test layer’s tabs, radio group and warning (the body of the /models second step)',
@@ -139,9 +139,10 @@ export const PRODUCT_SURFACES: readonly ProductSurface[] = [
   row('home.agents-unreadable', 'the /agents popup: a catalogue that could not be listed'),
   row(
     'home.permissions-popup',
-    'the /permissions popup on the Home: the remembered commands and the allowlist',
+    'the /permissions popup on the Home: a read-only report with the allowlist',
   ),
   row('home.notice', 'a command’s one-line answer as the Home’s notice'),
+  row('home.settings-operator', 'the /settings popup on the Home: the resolved startup limits'),
   // The `/doctor` popup (ADR-0148 §8), in each of its states.
   row('home.doctor-checks', 'the /doctor popup: the quick tier’s checks'),
   row('home.doctor-detail', 'the /doctor popup: a row’s detail step'),

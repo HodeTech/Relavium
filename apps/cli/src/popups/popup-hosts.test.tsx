@@ -20,6 +20,10 @@ import {
 } from '../render/tui/surface-matrix/chat-host.js';
 import { KEYS, mountHome, type HomeMount } from '../render/tui/surface-matrix/home-host.js';
 import {
+  contextApprovalRequest,
+  contextSurfacePort,
+} from '../render/tui/surface-matrix/instruction-fixture.js';
+import {
   popupBoxOf,
   TEST_POPUP_TITLE,
   testReportPopup,
@@ -36,6 +40,7 @@ import {
 import { createPopupHost, type PopupHost } from './popup-host.js';
 import { POPUP_SELECT_SETTLE_MS } from './opening-guard.js';
 import { currentStep, openFrame, popupLegend, type PopupSpec } from './popup-reducer.js';
+import type { ContextPort } from './context-port.js';
 
 type Host = 'home' | 'standalone-chat' | 'chat';
 type Mounted = HomeMount | ChatMount;
@@ -384,6 +389,85 @@ describe('a native prompt a flow drew as a popup (the channel’s descriptor, AD
     },
   );
 });
+
+describe('/context approval view on the chat renderers', () => {
+  it.each(
+    RENDERERS.flatMap((renderer) => [
+      { renderer, size: { cols: 80, rows: 24 }, hosted: false },
+      { renderer, size: { cols: 100, rows: 30 }, hosted: true },
+    ]),
+  )(
+    'reviews and confirms in the report’s child ($renderer, $size, hosted=$hosted)',
+    async ({ renderer, size, hosted }) => {
+      const answered = vi.fn();
+      const context: ContextPort = {
+        ...contextSurfacePort,
+        read: async () => {
+          const data = await contextSurfacePort.read();
+          return { ...data, rows: data.rows.map((row) => ({ ...row, mayApprove: true })) };
+        },
+        approve: async (_source, confirm, signal) => {
+          const answer = await confirm(contextApprovalRequest, signal);
+          answered(answer);
+          return answer === 'approve' ? 'saved' : 'skipped';
+        },
+      };
+      const variant: Variant = { renderer, color: false, size };
+      const setup = { reports: { surface: 'standalone-chat' as const, context } };
+      const mount = hosted
+        ? await mountHostedChat(variant, setup)
+        : mountStandaloneChat(variant, setup);
+      try {
+        await mount.typeLine('/context');
+        await mount.until(() => mount.text().includes('[a]'));
+        await pause(POPUP_SELECT_SETTLE_MS + OPENING_SETTLE_MARGIN_MS);
+        mount.key('a');
+        await mount.until(() => mount.text().includes('Approve instructions'));
+        expect(mount.popups.getSnapshot().depth).toBe(2);
+        expect(mount.text()).toContain('<U+200B>');
+        expect(answered).not.toHaveBeenCalled();
+        const stages = mount.popups.getSnapshot().frame?.spec.steps.length ?? 0;
+        for (let index = 1; index < stages; index += 1) {
+          await pause(POPUP_SELECT_SETTLE_MS + OPENING_SETTLE_MARGIN_MS);
+          mount.key(KEYS.enter);
+          await mount.until(() => mount.popups.getSnapshot().frame?.stepIndex === index);
+        }
+        await mount.until(() => mount.text().includes('exact file and target'));
+        await pause(2_100);
+        mount.key('\u0019');
+        await mount.until(() => mount.popups.getSnapshot().depth === 1);
+        expect(answered).toHaveBeenCalledExactlyOnceWith('approve');
+        expect(mount.text()).toContain('/context');
+      } finally {
+        mount.unmount();
+      }
+    },
+    30_000,
+  );
+});
+
+it('draws the whole guarded withdrawal line at the inline floor', async () => {
+  const withdraw = vi.fn(() => true);
+  const mount = mountStandaloneChat(
+    { renderer: 'inline', color: false, size: { cols: 80, rows: 24 } },
+    { reports: { surface: 'standalone-chat', context: { ...contextSurfacePort, withdraw } } },
+  );
+  try {
+    await mount.typeLine('/context');
+    await mount.until(() => mount.text().includes('[t]'));
+    await pause(POPUP_SELECT_SETTLE_MS + OPENING_SETTLE_MARGIN_MS);
+    mount.key('t');
+    await mount.until(() => mount.text().includes('Enter withdraw'));
+    expect(mount.text()).toContain('ask for approval.');
+    expect(withdraw).not.toHaveBeenCalled();
+    await pause(900);
+    mount.key(KEYS.enter);
+    await mount.until(() => withdraw.mock.calls.length === 1);
+    expect(mount.popups.getSnapshot().depth).toBe(1);
+  } finally {
+    mount.unmount();
+  }
+}, 15_000);
 
 /** A popup host whose acknowledgement the test can read, on a manual clock: the visibility the root binds and every NEW frame it reports. */
 function observedPopups(

@@ -1,0 +1,133 @@
+# Operator settings
+
+[ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md)
+adds `/settings` to the Home and both interactive chats. Open it with the
+palette or type `/settings`. In a chat, open it between turns. A section name
+opens that section directly, for example `/settings limits`.
+
+| Section name | What you can do |
+| --- | --- |
+| `models` | Open the existing model, mode, effort and permissions views. The Home sets startup effort through Models. |
+| `safeguards` | Review Auto consent, set up Confinement and configure the Reviewer. |
+| `limits` | Set session turns, tool rounds per task, the continue checkpoint, the separate no-progress correction count and the command time limit. |
+| `context` | Configure automatic compaction, instruction and rule loading, Skills, Notes capture, and Undo. |
+| `terminal` | Set the alternate screen, mouse reporting, copy on select, the Home banner and the attention bell. |
+| `requests` | Set prompt caching and automatic catalog refresh when listing models from the shell. |
+| `install` | On the Home, inspect the CLI version, platform, Node runtime, launch entry, local files and repository layers. Open local diagnostics with `Enter`. |
+| `maintenance` | On the Home, restore editable preferences, archive settled history for this project, and restore an archive. |
+
+Use the arrows and `Enter` to open a section. Highlight a row to read
+what it changes, where it applies and when a saved value takes effect.
+Press `/` to search by setting name or description. A search result
+opens its section on the matching row. Select an unavailable setting to
+read why it is unavailable. Press `f` for the full operator
+config path. On a setting row, `Enter` changes a switch or opens a value
+editor. An integer editor shows the allowed range. Type a
+value, use the arrows to adjust it, or press `Esc` to discard the draft.
+Use `d` to reset a saved value. A switch or accepted value is saved to the
+selected config one setting at a time. The popup stays open and shows the
+result. Where a change needs confirmation, read the effect and press
+`Ctrl+Y`. This covers the consent-sensitive settings and writes that
+would reformat a manually edited file. If the full config path spans
+several pages, scroll through it and press `Enter` to reach the save
+confirmation.
+
+The three optional turn limits are Off by default. Setting one to Off
+removes the operator value. A repository or agent can still provide a
+limit. A lower operator cap can conflict with an existing setting in
+another repository. Chats show the saved operator value and the live
+driver's limit separately. Start a new chat, reopen one or rebuild its
+driver to use updated turn limits. See
+[config precedence and limits](../contracts/config-spec.md#chat-limits) and
+[authored agent limits](../contracts/agent-yaml-spec.md#turn-limits).
+Terminal preferences marked for the next start use the invocation flags
+when Relavium next starts.
+
+In **Context & memory**, use **Automatic compaction** to enable or disable the
+operator default. **Automatic compaction threshold** takes a whole percentage
+from 1 to 100 and defaults to 80%. Relavium measures the projected next request
+against the known context window. It can compact earlier to leave room for the
+response. The rows show when a project or workspace supplies the effective
+value. An authored agent's memory policy governs whether compaction is allowed.
+Use `/compact` to request manual compaction independently of the automatic
+threshold. Changes apply to new or reopened chats. [Compaction settings](../contracts/config-spec.md#chat-limits)
+
+The target defaults to the operator's `~/.relavium/config.toml`. When
+`--config` is supplied the selected file is read and edited. Discovered
+project and workspace layers are read-only. If the operator file changes
+while a save is pending, the popup refuses that save and shows how to retry.
+The file can still be edited by another program in the interval between
+the final check and atomic rename. For configuration, defaults and
+publication outcomes, see the [operator config contract](../contracts/config-spec.md).
+
+## Auto & safeguards
+
+Open this section with `/settings safeguards`. Use **Auto mode risks**
+to review the current acceptance or withdraw it. **Confinement** and
+**Reviewer** label groups within the section. Use the arrows to select
+the controls beneath each heading.
+
+**Reviewer** controls a second model request for certain actions in Auto.
+Off skips the review. Shadow records what the reviewer would decide. On
+can approve an eligible action and falls back to your approval when the
+reviewer cannot approve it. Each review sends your eligible recent typed
+messages and the command as shown to the session’s model provider.
+**Reviewer model** chooses the model for that request. **Reviewer time limit**
+sets how long it can take in milliseconds.
+**Reviewer calls per chat** limits the number of extra requests. New chats
+and model reseats check the saved model against the provider again.
+[Reviewer configuration](../contracts/config-spec.md#reviewer)
+
+**Confinement for Node tests** starts Off. Enable it for the next eligible
+macOS chat. Use `node --test --experimental-test-isolation=none`
+with Node 22 or `node --test --test-isolation=none` with Node 24. Test files share
+one Node process. The signed Node version and macOS build must match a
+[current-project profile](../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
+or a [managed checkout profile](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md).
+`/mode`, `/permissions`, and `/doctor` show confinement status.
+[Supported scope](command-permissions.md#confinement-in-auto)
+
+In **Auto & safeguards**, the global switch applies to new chats and
+**Current project confinement** gives eligible tests access to a private
+copy of the current checkout. **Node for confined tests** chooses which
+executable runs those tests. It can use the absolute path of an official
+signed executable. Select **Use Relavium’s Node for confined tests** to
+restore the default. The project grant opens a review of the exact project
+and what tests can read and send as output. After reading the scope, press
+`Enter` and confirm with `Ctrl+Y`. Use the same row to withdraw a grant.
+The grant takes effect across open chats. Start a new chat to apply a
+changed global Node confinement switch. Each eligible call prepares its
+own copy.
+[Current-project confinement](command-permissions.md#current-project-confinement)
+
+The proposed MVP-9 [catalog controls](provider-and-model-management.md#catalog-health-and-change-review)
+and [model preferences](provider-and-model-management.md#model-picker-and-preferences) extend these settings.
+
+## Installation and maintenance
+
+`This install` shows the running version first. A bundled CLI reports its package version,
+including a locally built bundle. Running the source directly reports `0.0.0-dev`.
+
+To restore editable preferences, open Maintenance on the Home and select **Restore editable
+preferences**. Scroll through all changes, press `Enter`, then confirm with `Ctrl+Y`.
+The preview shows what the next chat uses in the current project, including any repository turn
+limit that still applies. Startup model and mode choices, credential and permission data,
+file-only preferences, and repository files are outside this action's scope.
+The reset publishes an owner-only config and requires an operator-owned, writable file in a
+trusted directory. The bulk action is unavailable on Windows, where this writer cannot verify
+durable private recovery publication. Individual editors remain available.
+
+The result shows where Relavium kept the original configuration bytes under
+`~/.relavium/settings-recovery/`. To recover those settings, use the copy identified in the result,
+review it against the current operator file, and restore the desired values in that file. These
+copies are retained on disk. See [ADR-0173](../../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md).
+
+**Archive local history** previews the settled conversations and workflow runs in the current
+project. Scroll through the preview, press `Enter`, and confirm with `Ctrl+Y`. The entries are
+hidden from History and Resume. They remain on disk with their saved costs, pins, and media
+references. Active or unsettled records remain visible. Archiving does not reclaim space.
+
+**Restore archived history** lists this project's archives by date. Choose one and confirm its
+preview to return its entries to History and Resume. Both actions require sole access to the local
+database at publication. If another Relavium instance has it open, close the other instance and
+retry from a fresh preview.

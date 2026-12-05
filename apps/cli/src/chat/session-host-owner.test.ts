@@ -4,6 +4,7 @@ import {
   createSessionUsageStore,
   runMigrations,
 } from '@relavium/db';
+import { noInstructions } from '../instructions/options.js';
 import { describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -47,6 +48,8 @@ function invocationFixture() {
 
 function options(): BuildChatSessionOptions {
   return {
+    requestContext: 'none',
+    instructions: noInstructions,
     chat: resolveConfig({}).chat,
     agentRef: undefined,
     cwd: '/tmp',

@@ -111,13 +111,17 @@ function rig(options: RigOptions = {}) {
     options.read ??
       (() => {
         if (options.manualReads !== true)
-          return Promise.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+          return Promise.resolve({
+            content: CONTENT,
+            sizeBytes: CONTENT.length,
+          });
         const next = deferred<MentionReadResult>();
         pending.push(next);
         return next.promise;
       }),
   );
   const sent: { line: string; display: string | undefined }[] = [];
+  const sources: Parameters<HomeChatSession['processLine']>[2][] = [];
   const announce = vi.fn<(text: string) => void>();
   const openProviders = vi.fn<() => Promise<void>>(() => Promise.resolve());
   const session = (): HomeChatSession => ({
@@ -125,8 +129,9 @@ function rig(options: RigOptions = {}) {
     sessionId: 'sess-mention',
     // The chat's own reader, over the same scripted files: the chat in front picks through it (`chatMentions`).
     mentionReader: { list, read },
-    processLine: (line, display) => {
+    processLine: (line, display, source) => {
       sent.push({ line, display });
+      sources.push(source);
       return Promise.resolve();
     },
     shouldStop: () => false,
@@ -173,6 +178,7 @@ function rig(options: RigOptions = {}) {
     read,
     pending,
     sent,
+    sources,
     announce,
     startChat,
     popups,
@@ -248,6 +254,95 @@ describe('@ opens the chat’s picker on the Home’s prompts', () => {
 });
 
 describe('a chosen file is queued exactly as in a chat', () => {
+  it('does not nominate a picker-generated filename as Notes evidence when its marker is edited', async () => {
+    const r = rig();
+    r.type('Open this chat.');
+    r.c.handleKey('', ENTER);
+    await until(() => r.c.getSnapshot().mode === 'chat');
+    await settle();
+    await pickNotes(r);
+    r.c.handleKey('a', CTRL);
+    r.c.handleKey('', { rightArrow: true });
+    r.c.handleKey('', { backspace: true });
+    expect(r.c.getSnapshot().input.text).toBe('notes.md ');
+    expect(r.c.getSnapshot().attachments).toHaveLength(0);
+    r.advance(PICK_ENTER_LOCKOUT_MS + 1);
+    r.c.handleKey('', ENTER);
+    await settle();
+    expect(r.sent.at(-1)?.line).toBe('notes.md ');
+    expect(r.sources.at(-1)).toBeUndefined();
+  });
+
+  it('withholds a picked filename inserted inside a word after an asynchronous read', async () => {
+    const r = rig({ manualReads: true });
+    r.type('Daily preference ');
+    await openPicker(r);
+    r.c.handleKey('', DOWN);
+    r.c.handleKey('', ENTER);
+    r.c.handleKey('', { leftArrow: true });
+    r.c.handleKey('', { leftArrow: true });
+    r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+    await settle();
+    expect(r.c.getSnapshot().input.text).toBe('Daily preferenc@notes.md e ');
+    expect(r.c.getSnapshot().attachments).toHaveLength(0);
+    r.advance(PICK_ENTER_LOCKOUT_MS + 1);
+    r.c.handleKey('', ENTER);
+    await settle();
+    expect(r.sent.at(-1)?.line).toBe('Daily preferenc@notes.md e');
+    expect(r.sources.at(-1)).toBeUndefined();
+  });
+
+  it.each(['start', 'end'])(
+    'withholds ambiguous Notes evidence when a path is picked twice (second pick at %s)',
+    async (at) => {
+      const r = rig();
+      r.type('Open this chat.');
+      r.c.handleKey('', ENTER);
+      await until(() => r.c.getSnapshot().mode === 'chat');
+      await settle();
+      await pickNotes(r);
+      if (at === 'start') r.c.handleKey('a', CTRL);
+      await pickNotes(r);
+      expect(r.c.getSnapshot().input.text).toBe('@notes.md @notes.md ');
+      r.c.handleKey('a', CTRL);
+      const steps = at === 'start' ? '@notes.md '.length + 1 : 1;
+      for (let i = 0; i < steps; i += 1) r.c.handleKey('', { rightArrow: true });
+      r.c.handleKey('', { backspace: true });
+      expect(r.c.getSnapshot().attachments).toHaveLength(1);
+      r.advance(PICK_ENTER_LOCKOUT_MS + 1);
+      r.c.handleKey('', ENTER);
+      await settle();
+      expect(r.sent.at(-1)?.display).toContain(
+        at === 'start' ? '@notes.md notes.md' : 'notes.md @notes.md',
+      );
+      expect(r.sources.at(-1)).toBeUndefined();
+    },
+  );
+
+  it('drops a picked attachment when a paste replaces its original occurrence', async () => {
+    const r = rig();
+    const name = 'project preferences-policy.md';
+    r.list.mockImplementation(() => Promise.resolve([{ name, type: 'file', path: name }]));
+    r.type('Open this chat.');
+    r.c.handleKey('', ENTER);
+    await until(() => r.c.getSnapshot().mode === 'chat');
+    await settle();
+    await openPicker(r);
+    r.c.handleKey('', ENTER);
+    await settle();
+    expect(r.c.getSnapshot().input.text).toBe(`@${name} `);
+    r.c.handleKey('a', CTRL);
+    for (let i = 0; i < '@project '.length; i += 1) r.c.handleKey('', { rightArrow: true });
+    r.c.handlePaste('preferences-policy.md continuation ');
+    expect(r.c.getSnapshot().input.text).toBe(`@${name} continuation preferences-policy.md `);
+    expect(r.c.getSnapshot().attachments).toHaveLength(0);
+    r.advance(PICK_ENTER_LOCKOUT_MS + 1);
+    r.c.handleKey('', ENTER);
+    await settle();
+    expect(r.sent.at(-1)?.display).toContain(`@${name} continuation preferences-policy.md`);
+    expect(r.sources.at(-1)).toBeUndefined();
+  });
+
   it('the compact `@path` marker is inserted and the file is a pending attachment; its content is never in the draft or a notice', async () => {
     const r = rig();
     await pickNotes(r);
@@ -255,7 +350,13 @@ describe('a chosen file is queued exactly as in a chat', () => {
     expect(r.read).toHaveBeenCalledExactlyOnceWith('notes.md');
     expect(state.input.text).toBe('@notes.md ');
     expect(state.attachments).toEqual([
-      { kind: 'file', path: 'notes.md', content: CONTENT, sizeBytes: CONTENT.length },
+      {
+        kind: 'file',
+        path: 'notes.md',
+        content: CONTENT,
+        sizeBytes: CONTENT.length,
+        markerStarts: [0],
+      },
     ]);
     expect(state.notice).toBeUndefined();
     expect(r.announce).not.toHaveBeenCalled();

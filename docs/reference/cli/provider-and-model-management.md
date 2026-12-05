@@ -1,0 +1,259 @@
+# Provider and model management
+
+- **Status**: Proposed for [MVP-9](../../roadmap/phases/mvp-9.md).
+- **Related**: [Home](home.md), [surface language](surface-language.md), [accessibility](accessibility.md), [settings](settings.md), [provider and model resolution](../shared-core/provider-and-model-resolution.md), [signed catalog](../shared-core/signed-model-catalog.md).
+
+## Entry points
+
+Home and interactive chat share one provider/model coordinator. First run opens
+the existing setup frame when a usable provider is missing. `/providers` opens
+a searchable management popup. `/models` stays the model picker. `/settings`
+opens the operator's catalog and model preferences. `/doctor` shows diagnostics
+and opens the relevant in-app recovery. Shell and script uses share the same
+operations through the [command reference](commands.md#mvp-9-provider-model-and-catalog-commands-proposed).
+
+| Where the user starts | What they can do | What returns to the caller |
+|---|---|---|
+| First run | Pick a curated provider, add a known URL, import a reviewed file or skip. Local runtime setup is an explicit entry. | A ready connection and chosen model, an inactive draft, or a skipped state with a recoverable entry on the Home. |
+| `/providers` | Review connection health. Add, test, change key, rebind, refresh this account's models, inspect availability and price scope, disable, remove, or export. | Updated provider state and a concrete action. In chat, the active model changes through the chooser at a safe boundary. |
+| `/models` on the Home | Search, filter, favorite, hide, alias, inspect, add a model manually, select a default or use for the next chat. | The chosen scope and model. Existing run/session state remains inspectable. |
+| `/models` in a chat | Choose this chat's model and see history/context implications before reseat. | An announced model change after the current turn, or the original selection when cancelled or refused. |
+| `/settings → Catalog` | Status, update, changes, freshness policy, explicit pin/import, restore and export choices. `/doctor` gives a short route back to these actions. | The installed or retained generation and a concise reason. |
+| Shell/CI | Script validation, explicit update, qualification, checkout-independent model refs or diagnostics. | Existing machine contract plus versioned, content-free diagnostics for new invocations. |
+
+## Connect a provider
+
+```mermaid
+flowchart LR
+  A["First run or Add provider"] --> B["Catalog, URL, local runtime or file"]
+  B --> C["Review resolved route and key source"]
+  C --> D["Approve and enter masked key"]
+  D --> E["Check account and model"]
+  E -->|Ready| F["Save connection and choose model"]
+  E -->|Recoverable| G["Explain and retry, change input or save inactive"]
+  G --> C
+  G -->|Leave inactive| H["Return to caller"]
+  F --> H
+```
+
+1. **Choose.** Present connected and action-required providers first. Keep an
+   explicit searchable catalog action for curated providers, a custom URL action
+   and an import action. Curated providers can autofill connection shape and
+   recommend one chat model. A highlight never starts a request.
+2. **Review.** Show resolved origin, meaningful route path or tenant, auth source,
+   provider provenance, billing class and any terms with source and date. A file
+   preview shows what the operator is granting. The confirmation is tied to the
+   exact route used by the subsequent request. Request only the input the chosen
+   provider needs.
+3. **Verify.** A masked prompt reuses the native private input owner.
+   `Test connection` shows what will be sent and whether the minimal generation
+   test may incur charges. An approved account discovery is a cheap first check.
+   When no list route is available, ask for a model id and test that model.
+   Report account authentication, model availability, synthetic generation and
+   usage evidence as separate facts. If pricing policy bars a synthetic request,
+   report the evidence collected and offer the applicable price or account
+   action. An extended adapter test is a deliberate follow-up action with
+   its own stated bounds.
+4. **Finish.** On success show the selected model and `Start chat` or `Choose a model`.
+   First-run selection saves a default in the scope the user confirmed.
+   Subsequent connections leave the current selection until the user requests
+   a change. Verification skipped, cancelled or failed can be saved explicitly
+   as an inactive draft with a repair. Writing a secret alone does not mark
+   the draft ready.
+
+System questions use the existing sheet and chord grammar. The user-opened flow
+stays a centered popup with the existing input, resize, keyboard ownership and
+return focus contracts. Keep useful UI drawn while a test runs. Both cancellation
+and terminal resize clear sensitive input when ownership or display evidence
+is lost. Test results from a previous popup lifecycle cannot change its new
+selection or publish credentials. Inline and small terminal alternatives
+reach the same actions, including escape and recovery.
+
+### Connection state and focus
+
+The coordinator owns a connection flow id, candidate revision, current
+screen, focused item id, pending operation and last durable result. Host
+operations return typed evidence and a durable disposition. The frame owns
+only transient input. Key text remains in the masked input owner and outside
+both the coordinator's general-purpose state and accessibility messages.
+
+| Screen or action | Transition and focus |
+|---|---|
+| Choose source | Enter picks the highlighted source. Search or resize keeps the highlighted provider id. Escape restores the invoking row/action or the Home prompt on first run. A missing saved id picks the first available action in stable display order. |
+| Edit definition | Validate fields as they are completed and focus the first invalid field on continue. Carry safe text through back and resize. Recompute the preview and retire its approval challenge when any effective route field, policy revision or imported file bytes change. |
+| Review and confirm | Focus the destination summary before the consent action. Only the explicit confirm action proceeds to masked input or a no-key test. Back returns to the last edited field. A simultaneous edit or revoked policy returns to review with the changed fact. |
+| Key entry and checking | The key prompt owns Enter and Escape. After submission show a usable summary and wait indicator. Cancel pending discovery or probe at its ownership boundary. On decline focus the action that repairs the observed error. If input ownership was lost, re-enter the key. |
+| Save and finish | While committing, show the pending action and allow leaving the screen once its disposition is known. On commit, focus `Start chat` when the selected chat model is eligible and `Choose model` otherwise. On conflict re-read the committed projection and preserve the proposed safe fields for review. |
+| Return | For a draft or a cancelled flow, restore the original focus and model selection. An already committed connection appears when the provider view is reopened. A known committed change always gets a single confirmation message. |
+
+Cancel/back and resize send explicit coordinator events. Every asynchronous
+completion carries the flow id, operation id and candidate revision. Apply a
+completion only when all three match the active request. Late results may
+update the correctly scoped durable store when the host has already committed.
+The next local read reflects that commit. They never move focus or replace input
+in a newer frame.
+
+### Terminal sketches
+
+The examples show content hierarchy at 80×24 using the existing frames and status
+tokens.
+
+```text
+ Providers                                         from Home
+ ───────────────────────────────────────────────────────────
+ Search providers…
+ › OpenAI          Connected · 8 available
+   Example AI      Needs key · api.example.com
+   Team gateway    Review address change
+   Add provider…
+ ───────────────────────────────────────────────────────────
+ ↑↓ move   Enter details   Esc close
+```
+
+```text
+ Add provider                                      Connection
+ ───────────────────────────────────────────────────────────
+ Example AI
+ Destination    https://api.example.com/v1
+ Key source     OS keychain
+ Pricing        Metered · catalog estimate
+ Check          Account and one short request with a test prompt
+ ───────────────────────────────────────────────────────────
+ Ctrl+Y test   Ctrl+N cancel   Esc back
+```
+
+```text
+ Models                                              in Chat
+ ───────────────────────────────────────────────────────────
+ Search models…                         Available · Favorites
+ › Example Small       Example AI · Current · Tools
+   Example Large       Example AI · Ready   · Tools · Vision
+   Example Preview     Example AI · Price pending
+   View unavailable models…
+ ───────────────────────────────────────────────────────────
+ ↑↓ move   Enter details   Esc close
+```
+
+Use the existing popup conventions to move between filter and action rows. Enter
+opens details for the focused provider or model. The details actions retain
+the candidate identity if discovery updates the list. Show a single primary
+repair action for a blocked row, with further operations in the detail view. The
+connection sketch shows the data an approval sheet discloses when the system
+needs authorization for a new external recipient. It uses the sheet frame and
+wait clock specified by the surface language.
+
+## Model picker and preferences
+
+- Open from the prepared local projection on the current or default model. Keep
+  focus by provider-qualified identity through refresh or filter, with a stable
+  nearest-row fallback when it disappears. The first frame is usable with cached
+  results. Provider fetch and public catalog fetch have separate actions and
+  independent status.
+- Search display name, exact model id, provider and alias. Exact qualified matches
+  rank first, followed by visible favorites, recent and stable local ranking.
+  Provide discoverable filters by provider, availability, reasoning, tools,
+  vision and pricing class. Default view shows configured providers and the
+  operator's curated set. An empty curated set shows available models. Adding
+  an account to a curated set prompts an action to include its models.
+- Model details show exact reference, approved route, account availability,
+  limits, features, verified/estimated/unknown price and its date, source,
+  lifecycle and why an action is disabled. Use compact facts on a row and
+  the detail pane for evidence. Label unsupported and unverified separately.
+- Allow hiding, favoriting, renaming a local alias, listing recent, adding a
+  manual id and restoring hidden entries. Keep favorites when a model is
+  temporarily unavailable. A retired model or unsupported protocol returns
+  the applicable history/explanation and replacement path. Catalog-only
+  models present a connect action.
+- Make scope explicit and display its origin. One-shot flags apply to that
+  invocation. Resumed sessions keep their stored selection. Explicit chat
+  reseat changes the live session after an eligible boundary. Authored
+  workflow and fallback references resolve as authored. Project and user
+  defaults follow their documented precedence for new work. Choosing a model
+  inside a chat offers `Use in this chat` and, separately, `Set default` with
+  the destination scope. Reviewer selection uses the same browser with its
+  own disabled reasons and eligibility rules.
+- For a provider or price edit that can invalidate execution, retain the old
+  active route evidence or suspend it under the [approval lifecycle](../shared-core/provider-and-model-resolution.md#approval-and-credential-lifecycle).
+  A hide/remove confirmation tells the user how dependent defaults, workflows
+  and stored sessions will behave. Disabling a connection and deleting its
+  credential are separate actions. Both preserve past runs.
+
+Give the picker stable row keys even when the same model is available on
+multiple approved routes. An exact model match with several eligible routes
+opens the route choices. Mark the current selection, default and hover/focus
+independently. Enter opens the scoped action when the highlighted row needs
+connection, price review or route selection. Escape closes the most recent
+chooser and returns to the originating input. Clearing a filter resets
+visible results and keeps focus when its row remains. Preserve hidden
+favorites in preference state and show them in the deliberate hidden view.
+For no matching results, offer `Clear filters`. For an empty connected
+account, offer `Refresh account models` or `Add model by id`. For a cold
+offline home, show the bundled curated choices and the explicit import action.
+
+## Catalog health and change review
+
+Use one short visible line when freshness affects work. Details show source,
+generation, age, verification state, last attempt and reason, and pending changes.
+Present price increase, pending decline, new model, retirement and required route
+review as distinct changes. When a price affects a current or saved model, show
+estimated impact with unit and route attribution. `/models` displays the effective
+price. Catalog details explain rejected or pending revisions and offer `Review changes`.
+
+Opening the Home, popup or doctor reads local facts. Show `Checking for updates…`
+alongside usable data when background work is running. Preserve the previous
+selection and latest accepted generation when a refresh fails. For a catalog
+error, detail offers `Try update again` or `Import verified bundle`. The pin
+flow explains age, effects and revocation. The
+[network disclosure](../shared-core/signed-model-catalog.md#network-privacy-and-performance)
+names the request, host and off switch.
+
+### Catalog sketch
+
+```text
+ Catalog                                             from Settings
+ ───────────────────────────────────────────────────────────────
+ stable · Verified · checked 3 h ago
+ + 2 models   ·   1 price increase   ·   1 price pending
+ › Review changes
+   Update catalog     Import verified bundle
+ ───────────────────────────────────────────────────────────────
+ ↑↓ move   Enter open   Esc back
+```
+
+## Error and recovery language
+
+| Situation | Status and next action |
+|---|---|
+| Wrong key, locked keychain, or missing credential | `Key not accepted` or `Keychain unavailable` with `Replace key`, `Unlock and retry` or the documented operator source. |
+| Address or route approval changed | `Review address change` with old and new destination summaries, `Review` and `Keep existing route` where applicable. |
+| No model list, stale cache, or authorization scope | Show the last good model list or `Add model by id`. Mark known account absence separately from a failed refresh. |
+| Unsupported feature, endpoint, protocol or profile | Explain the unsupported capability at its action. Offer a compatible model, route or client upgrade where supported. |
+| Unpriced, stale or incomplete rate | `Price unknown`, `Price pending` or `Price too old for this run`. Offer `Inspect estimate`, `Set verified price`, `Choose model` or `Update catalog` as permitted. |
+| Provider terms, 429, credit exhausted or outcome unknown | `Open provider terms`, `Retry after …`, `Choose model` or `Check request status` when supported. Confirm legal actions at the provider. Treat an unknown outcome as needing review before repeat. |
+| Invalid or old signed generation | `Catalog update rejected · using generation …`. Offer a redacted inspection and one deliberate recovery action. |
+
+Messages name in-app actions in the TUI. Script diagnostics include a stable
+cause and an actionable command where applicable. Use existing notation for
+money and dates and announce important changes once through the accessible
+renderer. External labels, ids, links and errors pass the terminal display
+boundary. Diagnostics carry bounded, content-free facts.
+
+## Responsiveness and validation
+
+Use a prepared local index keyed by catalog generation and overlay
+revision. Build or replace it away from keyboard handling and publish it
+as an immutable projection. Keep the latest complete projection while
+building the next. Normalize display text once for search and compare the
+original id for exact resolution. Render viewport rows plus a bounded
+overscan. Coalesce obsolete search terms before doing work and apply the
+result only if the query, overlay revision and view still match. A popup
+open, row selection, resize or shortcut can use the already prepared index
+while background tasks are slow or unavailable.
+
+Cache and refresh by provider/credential route identity, deduplicate concurrent
+requests, bound global concurrency and keep the progress of unaffected providers
+visible. Use one stable live progress region per task. Repeated retries update
+that region without stealing focus or announcing each frame. Diagnostics
+read stored observations until the user requests a live check. The
+[MVP-9 evidence protocol](../../roadmap/phases/mvp-9.md#acceptance-and-evidence)
+owns latency and accessibility qualification.

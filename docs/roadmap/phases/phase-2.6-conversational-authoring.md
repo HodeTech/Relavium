@@ -132,6 +132,7 @@ and the deferred-tasks items each workstream absorbs (mapped in the
   text-only-transcript notice.
 - **File-snapshot undo** (revert of a message *and its file changes*) — 2.6.E ships
   conversation-level `/rewind`/`/fork` only.
+  *(Amended 2026-11-29, D89: file-snapshot undo of the agent's file-tool edits is now in MVP-5 unit 6, [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md); conversation-level `/rewind` and `/fork` are still not built.)*
 - **retry-from-node** ([ADR-0040](../../decisions/0040-node-retry-budget-above-the-chain.md) Part B — needs the
   run-attempt model). The 2.6.G run-detail browser must be designed so a later "retry from this node"
   action slots in without rework, but the engine work is Phase 3.
@@ -187,6 +188,10 @@ the same core.
   ("`create`, `import` and `export` all run the same run-equivalent catalog pre-flight") depends on this
   function being correct.
   *(M · `packages/core/src/validate-catalog.ts`; #88)*
+  **Code check, 2026-12-04.** `56a315db` already fixed the inline-agent lookup. `candidateModels` uses
+  the node override or the inline agent's model, then includes the agent's fallback models. Preserve
+  that behavior in the shared pre-flight. External `$ref` agents still need host resolution so the
+  pre-flight can see their models and grants. [Open `$ref` work](../deferred-tasks.md#phase-265-w6-residuals--cr-64-adr-0094-2026-09-02)
 - **Run-path tool pre-flight for the unwired egress/os arms:** `build-engine.ts` always assembles the tool
   host at `profile: 'workflow-read-write'`, and `assemble.ts`'s `wireEgressOs` only wires
   `host.egress`/`host.os` when `profile === 'chat-read-write'` — so a workflow agent node granted
@@ -278,8 +283,31 @@ deferred items.
 **Acceptance:** a free-text request yields a strict-valid `.relavium.yaml` passing the same pre-flight as
 `relavium run`; an invalid draft is corrected via the secret-free loop; files are written only with
 approval; `/create` works from the Home; a malformed agent YAML surfaces its field-named, positioned
-diagnostic on every surface; the untrusted-import consent gate holds; a security review of the write
-surface + the secret-taint gate + the import gate passes. **Required ADR:** shared with 2.6.A (ADR-0058).
+diagnostic on every surface. A security review covers the write surface and secret-taint gate. The
+existing local MCP spawn consent still applies when a workflow runs under
+[ADR-0084](../../decisions/0084-consent-before-a-local-mcp-spawn.md). **Required ADR:** shared with 2.6.A (ADR-0058).
+
+#### Chat orchestration and the CLI MVP boundary
+
+**Scope check, 2026-12-04.** Availability refers to the current CLI source on `development`.
+[The current roadmap](../current.md#next-work--the-cli-mvp) governs delivery order.
+
+| Capability | Delivery |
+|---|---|
+| Choose the current chat's model or reasoning effort | Already available through [`/models` and `/effort`](../../reference/cli/chat-session.md#model-reseat-models). This is a user choice on the current chat. |
+| Run a workflow with distinct models and parallel branches | Already supported by authored [`agent`](../../reference/contracts/workflow-yaml-spec.md#agent-node) and [`parallel` / `merge` nodes](../../reference/contracts/workflow-yaml-spec.md#parallel-and-merge-nodes). The operator starts it from the [Home launch flow](../../reference/cli/home.md#running-a-workflow-run-mvp-8-step-3-increment-5a-2026-11-23). One hosted run can continue while a chat is in front, under [ADR-0139 §2–3](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md#3-a-leg-lives-in-the-background-a-pause-hands-off). |
+| Ask chat to author a workflow and run the saved result | **MVP-6.** Chat drafts a project workflow against the existing YAML vocabulary, validates it, saves it through the authoring write path and offers the operator-confirmed launch. An authored DAG can use the existing parallel and per-agent model features. Session `/export` remains the [linear scaffold](../../reference/contracts/agent-session-spec.md#export-to-workflow). |
+| Delegate to an existing sub-agent from chat | **Post-MVP, [2.6.N](#26n--child-session-foundation-catalog-spawn-standardized-io-lineage).** A user starts a catalog agent with `/spawn` or the chat delegates with `invoke_agent`. The first version admits one active child and allows the parent to keep working. The child uses its authored model configuration. |
+| Generate a specialist or one-off workflow and execute it from chat | **Post-MVP, [2.6.O](#26o--on-the-fly-generation--parallel-orchestration-highest-risk).** This workstream builds on catalog delegation and MVP-6 validation. It also plans concurrent child agents. Task-driven model and effort selection and the background lifecycle need explicit design in its ADR. |
+
+**Maintainer direction, 2026-12-04.** A child starts independently of the parent turn. The parent can
+wait explicitly for a dependency. Both the operator and parent can steer a live child, and results,
+questions and approvals return to the originating chat. Recoverable work needs a continuation path.
+The [child execution analysis](../../analysis/chat-child-execution-2026-12-04.md) compares recovery and
+artifact retention options and records the scenarios for the 2.6.N and 2.6.O ADRs. Chat-initiated work
+uses the workflow host's admission and gate boundaries. Authored workflow nesting belongs to
+[2.6.P](#26p--workflow-composition-the-subworkflow-node--schema_version-11), and runtime selection from
+inside a workflow agent node follows [D57](../current.md#wave-gating-decisions).
 
 ### 2.6.C — Mid-session model reseat — residual + transcript-carry fix — ✅ **Done (PR #75, merged 2026-07-13)**
 
@@ -416,8 +444,7 @@ The competitor-parity chat ergonomics (the theme system moved to 2.6.L; tool-cal
   spawned children: does the fork include the child lineage or start clean? The answer affects the
   `reconstructSessionState` machinery and the parent-child DB model; a dedicated design spike during
   2.6.E implementation will resolve both cases before the feature lands.
-- **Type-ahead message queue**: messages typed while a turn runs are queued (navigate/edit the queue), sent
-  on turn end — with a steer-now affordance considered (send-as-interrupt).
+- **Type-ahead message queue**: while the chat works, up to eight messages can wait. They advance together in one new turn after an ordinary completion or a plain composer `Esc` once the turn settles. Typed text never answers an approval. [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) · [ADR-0170](../../decisions/0170-waiting-messages-form-one-follow-up-turn.md)
 - **Input history search**: `Ctrl+R` reverse search over per-project prompt history.
 - **`$EDITOR` compose** (`Ctrl+G`): edit the pending prompt in the external editor.
 - **`/copy`**: copy the last assistant reply to the system clipboard. Additionally,
@@ -734,6 +761,10 @@ ADR-0036 additively).
 
 ### 2.6.I — Provider & MCP management from the Home
 
+> **MVP-9 scope direction, 2026-12-04 (D104).** The [MVP-9 plan](mvp-9.md) owns the full provider
+> and model lifecycle across 2.6.I and the catalog successor. This workstream retains the original
+> MCP scope and acceptance, as well as the history of the provider work.
+
 Closing the two biggest "must drop to shell / must hand-edit TOML" gaps: provider/key CRUD outside the
 onboarding wizard, and MCP servers, which today are managed **only** by hand-editing `[[mcp_servers]]`
 config (there is no `relavium mcp` command at all; the only runtime visibility is `/doctor --deep`).
@@ -856,6 +887,8 @@ resume core is the only resume path (no duplication). **Required ADR:** none new
 the security review is the gate.
 
 ### 2.6.L — `/settings`, the theme system, and localization
+
+> **D102 (2026-12-02).** The [Unit 10 popup](mvp-5/unit-10-settings.md) owns the single `/settings` entry point under [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md). This workstream extends that popup for its later preferences.
 
 The personalization arm: a settings surface over an extended config-write contract, a real theme system,
 and the first localized agentic CLI (a genuine differentiator — competitor i18n is white space).
@@ -1079,23 +1112,19 @@ single over-large 2.6.N on 2026-07-09 along a safety gradient: **N is the safe m
 high-risk model-generated-and-executed half** with its own security review, **P the schema-versioned
 workflow-composition half**). 2.6.N is the foundation: let a chat session spawn a **catalog-resolved**
 sub-agent — user-initiated or model-driven — with a standardized I/O contract, parent-child lineage, cost
-roll-up, abort propagation, and the host artifact-store substrate. **On-the-fly generation is deliberately
+roll-up, scoped cancellation, and the host artifact-store substrate. **On-the-fly generation is deliberately
 NOT here** (2.6.O); **the authored `subworkflow` node is NOT here** (2.6.P). Requires a dedicated ADR
 before implementation.
 
 **Tasks:**
 
-- **Child-session ADR (foundation)**: record the architecture for parent-child execution relationships —
-  the child spawn lifecycle (start → run → collect → cleanup), the `parentSessionId` / `parentRunId`
-  schema additions to `agent_sessions` and `runs`, the cost-attribution model (child costs roll up to the
-  parent), the abort/cancel propagation contract (parent cancel cascades to children; child failure
-  surfaces in parent without killing the parent), and the context-sharing model (a child agent receives the
-  parent's task description as a system prompt, never the full transcript). Extends ADR-0024 (AgentSession)
-  and ADR-0036 (event bus); amends the database schema additively.
-  **Analysis gate:** the child's intermediate steps (tool calls, reasoning, partial outputs) must be
-  visible to the parent in some form — the ADR must decide whether the parent sees a real-time stream of
-  child events (inline in the parent transcript), a terminal summary only, or a collapsible detail panel.
-  The trade-off is UX richness vs transcript noise.
+- **Child-session ADR (foundation)**: record independent start, explicit dependency wait, steering,
+  recovery, result delivery and cleanup. Add parent-child lineage and cost attribution. Decide separate
+  scopes for interrupting a turn, cancelling a child, ending a conversation and closing the host. A child
+  failure is visible to the parent and leaves independent parent work available. Pass explicit task
+  context as provenance-labelled input under the child's authored prompt. Specify visible progress and
+  authorized output details. Use the [child execution analysis](../../analysis/chat-child-execution-2026-12-04.md)
+  for acceptance scenarios. Extends ADR-0024 (AgentSession) and ADR-0036 (event bus).
 - **Standardized agent/workflow I/O contract**: define a canonical I/O contract that every agent and
   workflow honors — a structured input (task description + optional context and file references) and a
   structured output (result text + optional artifact references + optional error). The exact schema is
@@ -1107,25 +1136,22 @@ before implementation.
   contract is the interop surface, and it is the seam 2.6.O's generation and 2.6.P's `subworkflow` node both
   target.
 - **Engine: `invokeAgent` delegate wired for chat — catalog-resolved only**: inject `ctx.invokeAgent` into
-  the `AgentSession`'s tool dispatch context. When an agent calls `invoke_agent` (or the model emits it
-  autonomously for a complex sub-task) naming an agent slug/path in the catalog (`.relavium/agents/` or the
-  built-in set), the engine: (1) resolves the catalog agent; (2) creates a child `AgentSession` (or child
-  `WorkflowEngine` run) with `parentSessionId`/`parentRunId` set; (3) injects the standardized input as the
-  child's first message; (4) runs the child to completion, collecting its output; (5) returns the
-  standardized result to the parent turn as a tool result; (6) records the child in `history.db` with full
-  lineage. The parent sees structured output and continues. **Generation of a NEW one-off agent when no
-  catalog agent matches is 2.6.O** — in 2.6.N a no-match is a clean typed error, never a silent generation.
-  Spawn in 2.6.N is **sequential** (one child at a time); parallel fan-out is 2.6.O.
-- **Ephemeral artifact management — the two-root model + the host artifact-store port** *(resolved
-  2026-07-09 by the artifact-directory analysis; foundational infra 2.6.O/2.6.P build on)*: Relavium keeps
-  **two distinct artifact roots**, split by ownership, not convenience:
+  the `AgentSession`'s tool dispatch context. Resolve the catalog agent and submit a child session with
+  explicit input and durable lineage. Return its identity and launch status to the caller. Deliver the
+  bounded outcome and result separately to the parent, including when it is busy or later reopens.
+  The parent and the person may send addressed follow-ups, inspect or wait for the child. A missing
+  catalog entry returns a typed error. 2.6.N admits one active child alongside the parent. 2.6.O adds
+  sibling fan-out and generation of a new one-off definition.
+- **Artifact management and the host artifact-store port.** The 2026-07-09 two-root model separates
+  project files and private host files by ownership. Under the 2026-12-04 direction, recoverable work
+  keeps the private state it needs across composer and process lifetimes.
   - **Project `.relavium/`** (walk-up-discovered) — the **user-facing, committable** artifacts (authored
     workflows/agents the user reviews and commits). Unchanged.
-  - **A central device-level ephemeral root** under `~/.relavium/` — the **machine-scoped agent-harness**
-    artifacts (per-session memory, tool/agent intermediate outputs, harness scratch; and, in 2.6.O,
-    model-generated one-off YAML). Per-session isolation (`<parentSessionId>/`), `0700`, cleaned up on
-    parent session end (`/exit` / `/cancel` / process exit); a crashed session's dir is aged out by a GC
-    pass on the `engine.reconcile()` path (2.6.F). **Never** in the project directory.
+  - **A private device-level root** under `~/.relavium/` for per-session scratch and larger retained
+    artifacts where required. Isolate by owner. Cleanup can discard scratch when the owner retires.
+    The ADR must define retention for recoverable children, admitted definitions, checkpoints, and
+    pending deliveries before reclaiming their state. Evaluate the existing history store for bounded
+    snapshots and metadata using the [retention analysis](../../analysis/chat-child-execution-2026-12-04.md#generated-definitions-project-catalog-and-retention).
   - **Core-purity (rule #5):** `packages/core` cannot know `~/.relavium/` or do filesystem I/O. The engine
     defines an **artifact-store port** (write/read/list/cleanup keyed by `parentSessionId`); the **CLI
     host** implements it against the central root, injected like the `MediaStore` / `Checkpointer` ports.
@@ -1140,54 +1166,47 @@ before implementation.
     prompt; its result returns as a notice in the transcript.
   - **Child result panel**: the child's full output is available in a collapsible detail panel (the
     `/details` toggle from 2.6.M's render v2); the parent transcript carries a one-line summary.
-  - **Permission model + hard guardrails (bind everything, incl. 2.6.O)**: an auto-spawned sub-agent
-    inherits the parent's mode and approval cache — a child never escalates beyond the parent's grant (a
-    child whose parent denied `run_command` cannot run commands; a child cannot switch to `auto` if the
-    parent is in `ask`). A user `/spawn` runs under the current chat mode. Two engine-enforced limits, one fixed and one
+  - **Permission model + hard guardrails (bind everything, incl. 2.6.O)**: bound a child's effective
+    authority by the parent grant and the child's own host policy. The ADR must define any allowed
+    grant reuse and respect scope and approval lifetimes. Route a child's information request or
+    approval to the originating chat with its identity. Apply required approval through the owning
+    host and the operator action it requires. Two engine-enforced limits, one fixed and one
     tunable: maximum nesting depth is **3** (parent → child → grandchild; a grandchild cannot spawn further)
     and is **not configurable**; maximum concurrent children per turn is a **configurable ceiling**
     (default **5**). Fixing the depth bound — and giving the concurrency ceiling a known default — lets
     downstream UX (error messages, history tree views, cost indentation) design against stable limits from day one.
-    **Analysis gate:** stress-test the inheritance model — (a) a child switching modes via its own `/mode`
-    (denied — mode is inherited, not child-ownable); (b) a child requesting escalation, surfaced to the
-    parent's approval prompt **with the child's identity** so the user knows who is asking. The ADR records
-    the resolved policy per case. *(The generated-agent self-grant case is 2.6.O.)*
+    **Analysis gate:** test a child trying to widen its mode, parent or queued text offered as approval,
+    and a response targeting a stale or different request. *(The generated-agent self-grant case is 2.6.O.)*
 - **Cost attribution**: child run costs (tokens, tool usage) roll up to the parent's `cost:updated` event
   with a `childRunId` discriminator. `/cost` shows a hierarchical breakdown (parent total, then per-child
   contributions indented); the 2.6.H run-history drill-down includes child runs as expandable rows.
-- **Child abort / partial output**: when a child is cancelled (parent `/cancel`, `Esc`, or timeout), the
-  engine captures the child's **partial output** (tool results + intermediate text before the abort) and
-  returns it to the parent as `{ result: "<partial>", error: { code: "cancelled", message: "child was
-  aborted" } }`. The parent can inspect the partial work and retry, continue differently, or report.
-  Partial output is bounded (the standard tool-result ceiling) and sanitized.
+- **Child interruption / partial output**: distinguish cancellation, recoverable pause and terminal
+  failure. Surface authorized, bounded partial work and unsupported or uncertain effects. Ordinary
+  parent-turn interruption does not target the child. Continue an eligible child from the last safe
+  durable boundary under the effective limits and authority. Retain lineage and prior spend.
 
-**Acceptance:** a chat agent resolves a complex request by spawning a **catalog** sub-agent and
-incorporates its result; `/spawn code-reviewer "review the last change"` works inline; child session/run
-records carry full parent lineage in `history.db`; a parent cancel propagates to children; child cost
-rolls up to the parent; the artifact-store port + central ephemeral root are wired (host-side) with the
-fs-floor home-anchoring fix landed; the depth-3 / concurrency-ceiling guardrails hold. On-the-fly
-generation and parallel fan-out are explicitly out (2.6.O). **Required ADR:** child-session foundation
-(new — extends ADR-0024/ADR-0036; the artifact-store port + standardized I/O + lineage schema).
+**Acceptance:** launch a catalog agent from chat and finish an independent parent operation while it
+runs. Deliver an addressed follow-up, route a child information request and an approval, and recover the
+child's result across reopen. Demonstrate eligible continuation after interruption and scoped cancellation.
+Keep durable lineage, cost roll-up, the host artifact boundary and the depth and concurrency ceilings.
+**Required ADR:** child-session foundation (extends ADR-0024 and ADR-0036).
 
 ### 2.6.O — On-the-fly generation + parallel orchestration (highest-risk)
 
-The two highest-value, highest-risk orchestration capabilities, split out of the foundation because each
-carries a security surface the safe mechanism does not: the model **generating and immediately executing**
-a one-off agent/workflow, and **parallel** sub-agent fan-out. Gated behind 2.6.N (the spawn mechanism) and
-2.6.B (the authoring loop generation reuses), and behind a **dedicated security review** before the
-generation capability ships.
+2.6.O adds model-generated one-off agents and workflows and concurrent sibling execution. It builds on
+2.6.N's independent child lifecycle and 2.6.B's authoring loop. Generated execution requires a dedicated
+security review. The [child execution analysis](../../analysis/chat-child-execution-2026-12-04.md) records
+the background workflow, recovery and result-delivery cases for the ADR.
 
 **Tasks:**
 
-- **On-the-fly agent/workflow generation**: extend 2.6.N's `invokeAgent`/`invokeWorkflow` so that when the
-  model describes a task with **no matching catalog agent** (e.g. "analyze this CSV and find outliers"),
-  the engine uses the 2.6.B conversational-authoring infrastructure to generate a valid `.agent.yaml` (or
-  one-off `.relavium.yaml`) on the fly — written to the central ephemeral root (2.6.N's artifact-store
-  port, `<parentSessionId>/agents/<uuid>.agent.yaml`), **validated before it can execute** —
-  `validateAuthoredAgent` for a generated `.agent.yaml`, `validateAuthoredWorkflow` for a one-off
-  `.relavium.yaml` (both from 2.6.A), with the parent-grant clamp enforced **inside the validator**, not
-  only at spawn — then spawned. The model is not limited to
-  pre-existing catalog agents — it **composes tooling on demand**.
+- **On-the-fly agent/workflow generation.** Use the authoring infrastructure to prepare a specialist
+  when the catalog has no match, or a one-off workflow when the task needs a DAG. Validate before
+  execution with 2.6.A's `validateAuthoredAgent` or `validateAuthoredWorkflow`. Preserve the agent
+  validator's parent-grant clamp and apply the workflow host's authority and admission rules to runs.
+  Expose the selected model route and govern what context it receives. Keep preparation and execution
+  independent of the parent turn. Retain the admitted definition as private recovery state according
+  to the ADR. Project publication requires a separate, reviewed save.
 - **Generation security review (mandatory, dedicated — the plan's highest-risk surface):** generating and
   running model-authored agents is a **prompt-injection → code-execution** path. Untrusted content in the
   parent's context (a tool result, a fetched web page, a read file) can steer the model to generate an
@@ -1200,24 +1219,18 @@ generation capability ships.
   **Analysis gate:** measure (a) generation success rate on a representative task corpus, (b) that
   malformed generated YAML never reaches execution (the pre-flight is the gate), (c) generation latency
   acceptable for an interactive turn.
-- **Parallel sub-agent spawn**: when the parent issues multiple `invoke_agent` calls in one turn (e.g.
-  "review frontend" + "review backend" + "audit db schema"), the engine runs them **concurrently** — each
-  child starts independently, streams status into the parent transcript as parallel inline indicators
-  (`⏳ 3 agents running · code-reviewer (12s) · security-audit (8s) · db-check (15s)`), and the turn
-  completes when the last finishes (or per the error policy). The concurrency ceiling (2.6.N's guardrail,
-  default 5) bounds fan-out. This is the primary orchestration differentiator over sequential spawn.
-  **Analysis gate:** the exact `fail_fast` semantics (cancel in-flight siblings? wait-but-discard? expose
-  partial sibling results?) and the `error_policy` surface (`fail_fast` vs `collect_all` vs
-  `timeout_per_child`) are decided during implementation.
+- **Parallel sub-agent spawn.** Multiple children run concurrently within the ceiling, each with its
+  own visible status and result. The parent can continue independently and wait where a dependency asks
+  for one or several results. The ADR must decide how a requested group wait handles sibling failure,
+  timeout, cancellation, and completed partial results. Preserve the workflow host's separate
+  concurrency boundary for hosted runs.
 
-**Acceptance:** a chat agent with no suitable catalog agent **generates** a valid one-off agent, which
-passes the pre-flight and runs, its result folded into the parent turn — with the generation security
-review passed; a generated agent never escalates tools or carries a secret; **a generated agent naming an
-unknown tool, an uncatalogued model, or a grant wider than its parent's is rejected by
-`validateAuthoredAgent` before spawn, reject-path tested**; a parent fans out to multiple
-children concurrently under an explicit error policy and collects their results in one turn. **Required
-ADR:** on-the-fly generation + parallel orchestration security (new — the generation-as-codegen threat
-model, tool-grant clamping, the parallel error-policy contract; sits on ADR-0060's taint precedent).
+**Acceptance.** A one-off agent and a one-off workflow pass pre-flight, run independently of the
+parent, and deliver results to the originating chat. Exercise gated workflow resume and show a clean
+project catalog. Reject generated agent definitions with unknown tools, uncatalogued models, secret
+values or grants wider than the parent's. Demonstrate sibling overlap and explicit dependency waits
+under the chosen error policy. **Required ADR.** On-the-fly generation and parallel orchestration,
+with the dedicated security review, tool-grant clamp, and ADR-0060 provenance boundary.
 
 ### 2.6.P — Workflow composition: the `subworkflow` node + `schema_version` 1.1
 
@@ -1274,7 +1287,13 @@ events attribute to the parent; the parser/spec/migration-note establish the reu
 path. **Required ADR:** `subworkflow` node + `schema_version` 1.1 additive migration (new — the
 first versioned-schema bump; the nested-run event namespace; the recorded deferral of dynamic `invoke_workflow`).
 
+<a id="phase-2-6-q"></a>
+
 ### 2.6.Q — Dynamic model-catalog enrichment (models.dev): per-model capability matrix + pricing long-tail — 🟡 **P1–P5 landed (PR #76, 2026-07-26); P6 and the `/settings` → `/models` toggle open**
+
+> **MVP-9 scope direction, 2026-12-04 (D104).** The [MVP-9 plan](mvp-9.md) owns adoption, migration
+> and retirement of this catalog path for the CLI MVP. The existing runtime follows the accepted
+> ADRs recorded below until its replacements are accepted and implemented.
 
 Added **2026-07-11** from three maintainer manual-test findings that share one root cause — **Relavium has no
 per-model economics or capability data beyond a ~12-entry hand-maintained registry**, and no provider API
@@ -1400,8 +1419,8 @@ on 2026-11-08, when MVP-2 was re-planned around the Home
 | MVP-A13 | 2.6.M | **`[chat].default_mode`.** The starting mode is configurable (default `ask`), with a one-time hint that Shift+Tab changes it (ADR-0057 amendment, D62). |
 | MVP-A14 | 2.6.M | **Default grant (D62).** The built-in agent gets the read, search and find tools, `write_file` and `edit_file` (hidden in ask/plan, per-call diff approval in accept-edits) and `run_command` under MVP-A15; egress stays opt-in. Lands only after the approval diff; ADR-0057 amendment and security review. *(Updated 2026-11-16 by [ADR-0130](../../decisions/0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md): the edit tools are offered in `ask` with a card on every call; `accept-edits` applies workspace file edits without a card; a repository config layer cannot choose `accept-edits`.)* |
 | MVP-A15 | 2.6.G | **`run_command` approval card (D63).** A non-allowlisted command prompts once / for the session / to remember; remembered grants live outside the repository, in an operator-owned append-only file keyed by project root ([ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md), 2026-11-19); accept-edits keeps prompting for allowlisted commands; headless paths stay fail-closed; `!` uses the same card. New ADR amending ADR-0029(a)/0061/0063, and a security sitting. |
-| MVP-A16 | 2.6.D | **Project instructions.** A project instructions file (`AGENTS.md`) and an environment block enter the system prompt under explicit provenance rules (new ADR; independent of ADR-0060's `{{ctx.*}}`). |
-| MVP-A17 | 2.6.E | **Session entry flags.** `relavium chat --model/--provider` and a one-shot prompt mode; headless stays fail-closed; both follow ADR-0110's compatibility rules. |
+| MVP-A16 | 2.6.D | **Project instructions.** A project instructions file (`AGENTS.md`) and an environment block enter the system prompt under explicit provenance rules (new ADR; independent of ADR-0060's `{{ctx.*}}`). **Amended 2026-11-29 (D86, D87):** "enter the system prompt" is read as "enter the model-facing context under explicit provenance" — a labelled user-role region, never `system` ([ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md), [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md)); the scope grows to global and project layers, content-hash consent, scoped rules, skills and Notes (MVP-5 U3–U5, [plan](mvp-5.md)). |
+| MVP-A17 | 2.6.E | **Session entry flags.** `relavium chat --model/--provider` and a one-shot prompt mode; headless stays fail-closed; both follow ADR-0110's compatibility rules. **Planned 2026-11-29:** MVP-5 unit 7 ([plan](mvp-5/unit-7-input-and-entry.md)), together with the type-ahead queue ([ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)). |
 | MVP-A18 | 2.6.B | **A minimal `relavium init`** scaffolds `.relavium/` instead of being a dead command. **Home-first (2026-11-08):** `/init` in the Home shares its core and shows what it will create before writing; the search for a project's `.relavium/` stops treating the global `~/.relavium` as a project folder ([MVP-2 plan](#mvp-2-plan--home-first-2026-11-08), decision 9). |
 | MVP-A19 | 2.6.B | **Starter content.** Two or three starter workflows and agents a new user can run unchanged. |
 | MVP-A20 | 2.6.I | **Masked `provider set-key` on a TTY** instead of refusing an interactive terminal. Secret-input sitting. |
@@ -5336,15 +5355,12 @@ flowchart LR
    gate TOCTOU is store-closed; crashed runs reconcile; cross-process live watch works.
 6. `/settings`, the theme system (incl. the accessibility pair), and **`en` + `tr`** localization ship with
    CI key-parity.
-7. **Orchestration ships across the safety gradient**: (2.6.N) a chat agent spawns a **catalog** sub-agent
-   — `/spawn <agent> <task>` and model-driven — with standardized I/O, full parent lineage in `history.db`,
-   cost roll-up, and parent-cancel propagation, over the host artifact-store port + central ephemeral root
-   (the fs-floor home-anchoring fix landed); (2.6.O) the model **generates and runs** a one-off agent when
-   no catalog agent matches — **behind a passed dedicated generation security review** (tool-grants clamped
-   to the parent, secrets excluded) — and fans out to parallel children under an explicit error policy;
-   (2.6.P) a workflow calls another via an authored `subworkflow` node under `schema_version: '1.1'` while
-   existing `1.0` files parse unchanged. Auto-generated artifacts live in the central ephemeral root under
-   `~/.relavium/`, **never** in the project directory.
+7. **Orchestration ships across the safety gradient.** 2.6.N implements independent catalog child
+   execution with addressed follow-ups, question and approval routing, scoped cancellation, recovery,
+   result delivery, lineage and cost roll-up. 2.6.O adds model-generated one-offs and parallel siblings
+   under a dedicated generation security review, with bounded private recovery state. 2.6.P adds the
+   authored `subworkflow` node under `schema_version: '1.1'` and keeps `1.0` files readable. See the
+   [child execution analysis](../../analysis/chat-child-execution-2026-12-04.md) for the N and O cases.
 8. The required ADRs are Accepted, and every touched spec's canonical home
    ([commands.md](../../reference/cli/commands.md), [home.md](../../reference/cli/home.md),
    [chat-session.md](../../reference/cli/chat-session.md),
@@ -5375,11 +5391,21 @@ flowchart LR
 | 9b | [ADR-0116](../../decisions/0116-the-built-in-chat-agent-can-edit-and-the-starting-mode-is-configurable.md) | Built-in chat editing/search grant and configurable starting mode (D62, amends ADR-0057) | **Accepted**; MVP-3 filesystem grant/startup-mode slice independently implemented/reviewed on `development`, 2026-11-12 ([Step 3](#mvp-3-step-3-acceptance-2026-11-12)); command permissions remain MVP-4. | 2.6.M |
 | 10 | *(new)* | i18n + theming architecture | Drafted when 2.6.L starts | 2.6.L |
 | 11 | *(new)* | Syntax highlighting dependency (`highlight.js` + `cli-highlight` via `ink-syntax-highlight`) + markdown rendering architecture | Drafted when 2.6.E starts *Split 2026-11-04 for the MVP: part 1 is an in-house markdown/code-block renderer with no dependency (MVP-2); the highlighter decision follows the MVP.* **Part 2 decided 2026-11-23: an in-house scanner with no dependency, [ADR-0144](../../decisions/0144-fenced-code-is-highlighted-by-an-in-house-lexical-scanner.md), Accepted.** | 2.6.E |
-| 12 | *(new)* | Child-session **foundation** (extends ADR-0024/ADR-0036; parent-child lineage schema, standardized I/O contract, the **host artifact-store port** + central ephemeral root + fs-floor home-anchoring, catalog spawn, cost roll-up, abort propagation, depth/concurrency guardrails) | Drafted when 2.6.N starts | 2.6.N |
+| 12 | *(new)* | Child-session **foundation** (extends ADR-0024/ADR-0036). Independent catalog starts, standardized I/O, lineage, steering, approval routing, recovery, result delivery, scoped cancellation, host artifact boundaries, cost roll-up and depth/concurrency guardrails. | Drafted when 2.6.N starts | 2.6.N |
 | 13 | *(new)* | On-the-fly **generation + parallel orchestration security** (the generation-as-codegen threat model, schema-valid≠safe, tool-grant clamping, the parallel error-policy contract; sits on ADR-0060's taint precedent) — **mandatory security review is the ship-gate** | Drafted when 2.6.O starts | 2.6.O |
 | 14 | *(new)* | `subworkflow` node + **`schema_version` 1.1** additive migration (the first versioned-schema bump — additive/opt-in, subworkflow-only not `loop`; the nested-run event namespace; the recorded deferral of dynamic `invoke_workflow`) | Drafted when 2.6.P starts | 2.6.P |
 | 15 | [ADR-0071][] | models.dev as the model-metadata source | **Accepted** | 2.6.Q |
 | 15b | [ADR-0072][] | Model metadata in the DB behind a generated offline floor | **Accepted** | 2.6.Q |
+| 16 | [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) | The model request has a labelled context region (user-role carrier, environment block, tail observation, model-bound sanitiser) | Accepted 2026-11-30 | MVP-5 U1 |
+| 16b | [ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) | Prompt caching is a seam hint with measured accounting | Accepted 2026-11-30 | MVP-5 U1 |
+| 17 | [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) | Repository instruction files are consented by content and labelled as data (MVP-A16) | Accepted 2026-11-30 | MVP-5 U3 |
+| 17b | [ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) | Skills are a catalog the model and the user can open | Accepted | MVP-5 U5 |
+| 17c | [ADR-0153](../../decisions/0153-relavium-keeps-project-and-global-notes.md) | Relavium keeps project and global Notes | Accepted 2026-11-30 | MVP-5 U4 |
+| 18 | [ADR-0154](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) | The policy of asking in `auto`: classes, families and a decision record (amends ADR-0118, 0130, 0137, 0138) | Accepted 2026-11-30 | MVP-5 U2 |
+| 18b | [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) | File changes are snapshotted and can be undone | Accepted 2026-12-01 | MVP-5 U6 |
+| 18c | [ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) | Commands run confined by the operating system where it can (spike-gated) | Accepted for implementation 2026-12-01 | MVP-5 U8 |
+| 19 | [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) | Input typed ahead is queued and never answers a card (2.6.E) | Accepted for implementation 2026-12-02 | MVP-5 U7 |
+| 20 | [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) | A second model may approve what `auto` would ask and can never refuse or grant (the reviewer; opt-in) | Accepted 2026-12-03 | MVP-5 U9 |
 
 [ADR-0058]: ../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md
 [ADR-0059]: ../../decisions/0059-cli-mid-session-model-reseat.md
@@ -5450,8 +5476,8 @@ advancing MVP-4/5. This register records follow-ups, not implementation acceptan
 | MVP-4 / MVP-A15 / ADR-0118 | Distinguish executable-plus-argv execution (`shell: false`) from explicit interpreter execution. An installed executable is not a grant; file-tool roots do not isolate a subprocess. Inspect the full admitted command/cwd and settle any shell-interpreter policy in its own approved design. | Controlled command fixtures; Once/Session/Remember and revocation; headless refusal; cancellation/output bounds/producer join. Never imply pipes or redirection work as shell syntax by default. |
 | MVP-3b/MVP-3c/MVP-4 / MVP-A10/A12 / ADR-0117/0119 | Keep user denial final and describe recorded outcomes accurately. Failed/aborted turn markers (MVP-3c) are separate from successful-turn historical receipts but render through the same block. | Pre-dispatch refusal is not execution; partial effects and interruption remain truthful; no unsupported success claims or automatic approval. |
 | MVP-4 / ADR-0118 / file rename, move, delete | The default agent has no rename/move/delete tool and none is planned; the planned route is an approved `run_command` (`mv`, `rm`); the model already says it cannot rename and offers a copy (observed 2026-11-15). A dedicated typed tool needs its own ADR and security sitting. See the [register entry](../deferred-tasks-parked.md#the-default-chat-agent-cannot-rename-move-copy-or-delete-a-file-found-2026-11-15). | A rename through the approved command path and a refusal when the card is declined; a copy is still never described as a rename. |
-| MVP-5 / MVP-A16 | Typed execution-host OS/architecture, project/cwd, actual runner kind, observed shell, IANA timezone, date/offset and current capabilities/mode. Unknown facts stay unknown; remote/container/WSL execution can differ from the client. Do not infer location/language from timezone. | Platform and timezone transitions; no wholesale environment, credentials or unrelated machine inventory in prompts. Host observations and repository instructions retain their separate provenance. |
-| MVP-5 / prompt caching | Keep stable instructions/tool schemas separate from changing time observations. Measure cache hit/miss and prefix invalidation under equivalent tasks rather than promising a latency reduction from aggregate usage. | Token classes when actually reported; identical correctness/approval behavior; no silent effort/model changes or raw-content diagnostic capture. |
+| MVP-5 / MVP-A16 | Typed execution-host OS/architecture, project/cwd, actual runner kind, observed shell, IANA timezone, date/offset and current capabilities/mode. Unknown facts stay unknown; remote/container/WSL execution can differ from the client. Do not infer location/language from timezone. | Platform and timezone transitions; no wholesale environment, credentials or unrelated machine inventory in prompts. Host observations and repository instructions retain their separate provenance. *Planned 2026-11-29: MVP-5 unit 1, [plan](mvp-5/unit-1-request-foundation.md).* |
+| MVP-5 / prompt caching | Keep stable instructions/tool schemas separate from changing time observations. Measure cache hit/miss and prefix invalidation under equivalent tasks rather than promising a latency reduction from aggregate usage. | Token classes when actually reported; identical correctness/approval behavior; no silent effort/model changes or raw-content diagnostic capture. *Planned 2026-11-29: MVP-5 unit 1, [plan](mvp-5/unit-1-request-foundation.md); [ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md).* |
 | CR-70 / v0.2.1 | Full raw tool-content carrying and in-turn overflow continuation retain their existing trigger and schedule. The historical facts in the proposed receipt correction are not a full-content archive. | Future design still resolves bounds/toggle, live handoff, provider signatures/conformance and restart/storage privacy. Do not mark CR-70 complete from receipts. |
 | Context correction / ADR-0128 (Accepted 2026-11-15) | Bounded recorded call/outcome notes from existing structural evidence; no raw arguments, paths or results. | See the [canonical projection](../../reference/contracts/agent-session-spec.md#content-free-action-receipts--adr-0128) and the ADR's acceptance set. |
 | Performance investigation | Start with controlled offline session/registry measurements; separate request rounds/attempts, first stream frame, first visible text, tool work and persistence using monotonic time. Actual-provider attribution requires an approved observation boundary if a public API changes. | Missing timing/usage is unknown, not zero; overlapping phases are not additive. Optimize only a measured bottleneck, keeping admission, money/durability acknowledgements and native safety proofs. |
@@ -6543,3 +6569,49 @@ What the PR carried:
 This checkpoint closes MVP-8's implementation, review, security and maintainer-merge gates except the Windows evidence and the maintainer decisions above. Pending-gate wording ("opened", "open for review",
 "implemented on `development`") in the dated records above is historical and is superseded by this checkpoint. **[MVP-11](mvp-11.md) (one surface language for the CLI) is next** under
 [the execution order](../current.md#next-work--the-cli-mvp): its Step 1 (decisions, ADRs, a real-terminal spike and a baseline, no product code) comes first. Phase 2.6, Phase 2.5.5 and milestone M3.5 remain open.
+
+### PR #103 merge checkpoint (2026-11-28)
+
+**Merged to `main`: MVP-11 (one surface language for the CLI) is complete.** The maintainer merged [PR #103](https://github.com/HodeTech/Relavium/pull/103) on 2026-11-28 at 21:38:04Z (00:38 on 2026-11-29 in the maintainer's time zone) as
+`79479a62f056d06ee9e338d98ace46bfc9f8a613`. Its Git tree, `95bf4a70029ebd477ffd555731cfb3a440791720`, is identical to head `66e362a7`'s, and `development` was fast-forwarded to the merge commit, so the two branches have the same content.
+The PR was opened on 2026-11-28 at 00:47Z and carried 108 non-merge commits (`c17e9763..66e362a7`; 1,244 files, +216,202 −30,509 lines, which counts the README images and their generator, the frames and the documents). npm still serves `0.1.1`; the D59 release guard is unchanged.
+
+What the PR carried:
+
+- [x] **MVP-11's ten units** ([plan](mvp-11.md), [implementation log](mvp-11/implementation-log.md)): the decisions and ADRs 0145 to 0148 (accepted 2026-11-24, before any code); the registry with a class for every command and the palette order; one hint grammar, one glyph
+  table and the host-glyph set; the popup host and the four reports; the settings as popups (`/models`, `/mode`, `/effort`, `/permissions`); the flows and the first run as popups; the calm two-page Home and the chat's presentation; the sheets with a wait
+  clock, the inspection popup, the Home's management popups, the Runs screen and the one-list `/mode`; the chat's transcript grid with a margin the host owns; and the close-out. Each unit had its review rounds and, where the D64 tier required one, a separate security sitting (unit 9: six sittings, then a differential against tmux by the maintainer's ruling).
+- [x] **The close-out evidence** ([closeout-evidence.md](mvp-11/closeout-evidence.md)): of the 17 acceptance criteria, **5 are met, 2 met with a deviation, 8 partly met and 2 not met and owed** (13: nothing ran on a real Windows, iTerm2, VS Code or SSH terminal; 15: the usability
+  protocol needs volunteers). The surface-language reference page, the glossary entries and four rewritten reference documents are in.
+- [x] **The answers to the external review** (three reports, each claim checked by a read-only agent before it was acted on; about one in five was refuted or ruled), their fixes, and the register entries for what stays open (the [PR #103 review follow-ups](../deferred-tasks.md#mvp-11-pr-103-review-follow-ups-2026-11-28)).
+- [x] **The CI findings of its first heads** and their fixes (closeout evidence, "CI on the pull request's first head"): tests that were only wrong on a slow runner, the worker-RPC timeout from a file that never yielded, and twelve SonarCloud bugs and twenty-two vulnerabilities.
+- [x] **The README** with a pastel hero, two diagrams and a tour of the Home made of real frames (`assets/readme/`, its generator and a verifier of the hand-written GIF encoder), and an honest status table.
+- [x] **The last three commits are about the tests' limits, not the product** (`395b8815`, `b29a0adc`, `66e362a7`): a limit in a test is a **ceiling on a hang, never a measure of speed** (`vitest.config.ts`: 60 s a test and a hook, 30 s for `expect.poll`; 37 named waits, 38 `waitFor` limits and 10 child watchdogs at 30 s), two tests that
+  raced were fixed where they raced (`report-hosts` asserted "no popup" 30 ms before one opened; `openModelsPopup` opened with one `Enter`), and the causal controls' 15-second fence on every test of the files they run (`tools/causal-controls/timeout-setup.mjs`) was met by putting four limits back
+  (`66e362a7`, the maintainer's commit). The rule and its evidence are in the closeout's CI table and the log's lessons.
+
+**Final-head evidence, and what it does not show.**
+
+- **No CI run on the final head is claimed.** The runs on the last four heads were: `2d6f7a8e` red (five tests on the default limits and one wall-clock bound), `395b8815` red (one test, the `/models` popup's wait), `b29a0adc` red in three secrets shards (the 15-second fence above; the run was cancelled by the next push) and
+  `66e362a7`, the head that was merged, whose run (`46192569156`) and whose merge commit's run (`46192591449`) had **not finished** when this was written (the first jobs had succeeded); read them in the Actions tab. The merge commit's tree is the tree of `66e362a7`.
+- **What was run locally.** The whole CLI suite under four workers and thirty busy loops (a closer imitation of the runner than the two-worker run before it, which passed where the runner failed): before the last fixes it failed once (`report-hosts`), after them it ran 1,132 files and 29,407 tests with none failing (894 s);
+  the five other packages pass on the new limits; and the four secrets controls that use the two files the fence concerned pass (fixed, mutated, restored). **No full `pnpm gate` run on the final head is claimed.**
+- **SonarCloud's gate on the pull request is OK** (read on 2026-11-29). Its analysis of the merge commit on `main` was not there yet (the last analysis of `main` is `c17e9763`'s, 2026-11-24); a status is per branch, so the pull request's marks do not reach `main`.
+- **The conditional acceptance stays conditional.** Every live row of [the Windows interrupt-evidence runbook](../../runbooks/windows-interrupt-evidence.md) (56 of its 59 rows are live, rows 1 to 16 are MVP-4's, 17 to 38 MVP-8's, 39 to 59 MVP-11's) is owed on real terminals; the usability protocol was not run; and rows 51 to 53 were derived from the
+  reference, not observed.
+- **Open decisions and deferrals** are in the register, not repeated here: the maintainer's list (gate messages on `--json`, the inline spinner against ADR-0145 §9, the 12-row inspection body, the approval card's chord tokens, the invisible-character set, History's roots, the approval card's chrome against its 12-row budget, `relavium run`'s refusal of a
+  credential-store workspace, the Node 22.13 floor job, `plainTextRefusal`) and the unowned deferrals. **Two are new from the last commits:** the cause of the one `/models` popup miss on the runner was not found (the helper now repeats the line and names its tries and the Home's answer, and a retry is a remedy, not a diagnosis); and the 1,090
+  `vi.waitFor` calls on vitest's one-second default and the wall-clock bounds that guard a cost's shape were left alone on purpose.
+
+This checkpoint closes MVP-11's implementation, review, security and maintainer-merge gates except the real-terminal evidence, the usability protocol, the final-head CI read and the maintainer decisions above. Pending-gate wording ("in review", "open, not merged") in the dated records above is historical and is superseded by this checkpoint.
+**MVP-5 (context and parity) is next** under [the execution order](../current.md#next-work--the-cli-mvp) and was **redesigned on 2026-11-29** (D85–D100; the plan is [mvp-5.md](mvp-5.md), the ADRs 0149 to 0158 are Proposed; nothing is built), then MVP-6, MVP-7, MVP-9 and MVP-10 (v0.2.0). Phase 2.6, Phase 2.5.5 and milestone M3.5 remain open.
+
+### MVP-5 implementation and close-out evidence
+
+MVP-5 adds the labelled context region, consented instructions under MVP-A16,
+Notes, Skills, scoped rules, file Undo, waiting messages and standalone entry
+options under MVP-A17, operator Settings and the Auto policy with an opt-in
+reviewer. The [MVP-5 implementation record](mvp-5/implementation-log.md)
+tracks unit acceptance and review. The [phase exit criteria](mvp-5.md#9-acceptance-and-exit-criteria)
+cover final-head checks and the remaining evidence. Automatic OS confinement
+has its own [platform qualification](mvp-5/implementation-log.md#u8-activation-evidence).

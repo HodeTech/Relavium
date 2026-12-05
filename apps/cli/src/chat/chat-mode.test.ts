@@ -15,6 +15,7 @@ import {
   type ApprovalAnswer,
   type ApprovalPrompt,
 } from './chat-mode.js';
+import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
 
 function builtin(id: string): ToolDef {
   const def = BUILTIN_TOOLS.find((d) => d.id === id);
@@ -80,6 +81,9 @@ describe('isGovernedTool — mirrors the registry governedAction (advertise-filt
       new Set([
         'write_file',
         'edit_file',
+        'make_directory',
+        'move_file',
+        'delete_file',
         'run_command',
         'git_commit',
         'http_request',
@@ -140,7 +144,12 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
     governed: governedToolIds(BUILTIN_TOOLS),
     prompt: vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'approve', scope: 'once' })),
     cache: new ApprovalCache(),
+    autoAccepted: () => true,
     commandPaths: undefined,
+    reviewer: undefined,
+    commandProject: TEST_COMMAND_PROJECT,
+    instructionFloor: undefined,
+    decisionLog: undefined,
     ...over,
   });
 
@@ -284,7 +293,15 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
       preview: { host: 'api.example.com' },
     });
     expect(await successful(policy.confirm!(egressReq))).toEqual({ outcome: 'approve' });
-    expect(prompt).toHaveBeenNthCalledWith(1, egressReq, true, undefined, undefined); // cacheable=true (a concrete host)
+    expect(prompt).toHaveBeenNthCalledWith(
+      1,
+      egressReq,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      expect.objectContaining({ why: 'mode_ask' }),
+    ); // cacheable=true (a concrete host)
     // A concrete-preview grant IS cached — the second call short-circuits (proves isBlankPreview's `host` check).
     expect(
       await policy.confirm!(
@@ -312,12 +329,26 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
       const request = req({ toolId: 'write_file', action: 'fs_write', preview });
       expect(await successful(policy.confirm!(request))).toEqual({ outcome: 'approve' });
       // cacheable=false: the card offers no `[Ctrl+G]`, and the "always" is downgraded to a once.
-      expect(prompt).toHaveBeenLastCalledWith(request, false, undefined, undefined);
+      expect(prompt).toHaveBeenLastCalledWith(
+        request,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        expect.objectContaining({ why: 'mode_ask' }),
+      );
     }
     // …so a LATER call still prompts rather than short-circuiting on a cached grant.
     const later = req({ toolId: 'write_file', action: 'fs_write', preview: { path: '/tmp/x' } });
     await policy.confirm!(later);
-    expect(prompt).toHaveBeenLastCalledWith(later, true, undefined, undefined);
+    expect(prompt).toHaveBeenLastCalledWith(
+      later,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      expect.objectContaining({ why: 'mode_ask' }),
+    );
   });
 
   it('ask: a PARTLY redacted preview still counts — real content survived', async () => {
@@ -332,7 +363,14 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
       preview: { path: '/etc/[redacted]/config' },
     });
     expect(await successful(policy.confirm!(request))).toEqual({ outcome: 'approve' });
-    expect(prompt).toHaveBeenLastCalledWith(request, true, undefined, undefined);
+    expect(prompt).toHaveBeenLastCalledWith(
+      request,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      expect.objectContaining({ why: 'mode_ask' }),
+    );
   });
 
   it('ask: a COMMAND is remembered for the session by its exact argv, never by tool id (ADR-0118 §2); a hand-built command request with no argv is not remembered', async () => {
@@ -357,8 +395,9 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
       undefined,
       expect.objectContaining({
         standing: 'not-pre-approved',
-        offers: { session: true, remember: false },
+        offers: { session: true },
       }),
+      expect.objectContaining({ why: 'mode_ask' }),
     ); // cacheable: the exact-argv session answer
     if (decision.outcome !== 'approve') throw new Error('expected an approval');
     decision.onDispatchSucceeded?.(); // the engine calls this after a real successful call
@@ -385,7 +424,15 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
     const blank = req({ toolId: 'mcp_call', action: 'egress', preview: {} }); // no path/command/host to review
     expect(await policy.confirm!(blank)).toEqual({ outcome: 'approve' });
     // The prompt is told cacheable=false (the card offers no `[Ctrl+G]`), and the "always" is downgraded to once…
-    expect(prompt).toHaveBeenNthCalledWith(1, blank, false, undefined, undefined);
+    expect(prompt).toHaveBeenNthCalledWith(
+      1,
+      blank,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      expect.objectContaining({ why: 'mode_ask' }),
+    );
     // …so the SECOND identical call re-prompts (not blanket-approved for the whole session).
     expect(await policy.confirm!(blank)).toEqual({ outcome: 'approve' });
     expect(prompt).toHaveBeenCalledTimes(2);
@@ -403,8 +450,15 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
       preview: { command: 'ls -la' },
     });
     await policy.confirm!(request, signal);
-    // The secret-free preview + the cacheable hint (true in accept-edits) + the cancel signal reach the host.
-    expect(prompt).toHaveBeenCalledWith(request, true, signal, undefined);
+    // The request and cancel signal reach the host. A command without argv cannot get a standing grant.
+    expect(prompt).toHaveBeenCalledWith(
+      request,
+      false,
+      signal,
+      undefined,
+      undefined,
+      expect.objectContaining({ why: 'mode_ask' }),
+    );
   });
 
   it('ask: an "always" grant is scoped to its tool id — a DIFFERENT governed tool still prompts', async () => {
@@ -473,7 +527,14 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
     });
     const decision = await policy.confirm!(protectedReq, signal);
     expect(prompt).toHaveBeenCalledTimes(1);
-    expect(prompt).toHaveBeenCalledWith(protectedReq, false, signal, undefined);
+    expect(prompt).toHaveBeenCalledWith(
+      protectedReq,
+      false,
+      signal,
+      undefined,
+      undefined,
+      expect.objectContaining({ why: 'protected_path' }),
+    );
     expect(decision.outcome).toBe('reject');
   });
 
@@ -496,6 +557,38 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
     await acceptPolicy.confirm!(req());
     expect(prompt).toHaveBeenCalledTimes(2); // auto's prompt + ask's prompt (no short-circuit)
   });
+
+  it('auto without the operator’s acceptance decides exactly as ask does: every governed action raises a card (ADR-0174 §3 backstop)', async () => {
+    const decide = async (mode: 'ask' | 'auto', autoAccepted: boolean) => {
+      const prompt = vi.fn<ApprovalPrompt>(() =>
+        Promise.resolve<ApprovalAnswer>({ outcome: 'reject', reason: 'asked' }),
+      );
+      const policy = buildTurnPolicy(mode, deps({ prompt, autoAccepted: () => autoAccepted }));
+      const outcomes: string[] = [];
+      for (const request of GOVERNED_REQUESTS)
+        outcomes.push((await successful(policy.confirm!(request))).outcome);
+      return { outcomes, asked: prompt.mock.calls.length };
+    };
+    const asked = await decide('ask', true);
+    const unaccepted = await decide('auto', false);
+    expect(unaccepted).toEqual(asked);
+    expect(unaccepted.asked, 'a card for each of the four').toBe(GOVERNED_REQUESTS.length);
+    // The control: the same four with the acceptance do not all raise a card, so the check above measures the gate and not the fixture.
+    expect((await decide('auto', true)).asked).toBeLessThan(GOVERNED_REQUESTS.length);
+  });
+
+  it('a withdrawal after the policy was built narrows the VERY NEXT decision of the same policy (the flag is read per call, not at build)', async () => {
+    let accepted = true;
+    const prompt = vi.fn<ApprovalPrompt>(() =>
+      Promise.resolve<ApprovalAnswer>({ outcome: 'approve', scope: 'once' }),
+    );
+    const policy = buildTurnPolicy('auto', deps({ prompt, autoAccepted: () => accepted }));
+    expect(await successful(policy.confirm!(req()))).toEqual({ outcome: 'approve' });
+    expect(prompt).not.toHaveBeenCalled();
+    accepted = false;
+    expect(await successful(policy.confirm!(req()))).toEqual({ outcome: 'approve' });
+    expect(prompt, 'the second write raised a card').toHaveBeenCalledTimes(1);
+  });
 });
 
 async function successful(decision: Promise<import('@relavium/core').ToolApprovalDecision>) {
@@ -508,7 +601,7 @@ describe('the /mode descriptions', () => {
   // a protected path is refused by the filesystem layer before any card exists, so no description may
   // promise that a mode will ASK about one; accept-edits says what really happens.
   it('says accept-edits refuses a protected path, and never that it asks or prompts for one', () => {
-    const clauses = MODE_DESCRIPTION['accept-edits'].split(';').map((clause) => clause.trim());
+    const clauses = MODE_DESCRIPTION['accept-edits'].split(/[.;,]/u).map((clause) => clause.trim());
     const protectedClauses = clauses.filter((clause) => /protected/iu.test(clause));
     expect(protectedClauses.length).toBeGreaterThan(0);
     for (const clause of protectedClauses) {
@@ -516,8 +609,14 @@ describe('the /mode descriptions', () => {
       expect(clause).not.toMatch(/\bask|prompt/iu);
     }
     // The rest of the sentence is unchanged: edits are applied, commands and network still ask.
-    expect(MODE_DESCRIPTION['accept-edits']).toMatch(/applies file edits without asking/u);
-    expect(MODE_DESCRIPTION['accept-edits']).toMatch(/still asks for commands and network/u);
+    expect(MODE_DESCRIPTION['accept-edits']).toMatch(/Edits apply without asking/u);
+    expect(MODE_DESCRIPTION['accept-edits']).toMatch(/Commands, network and OS ask/u);
+  });
+
+  it('says what each mode does and nothing it does not: no plan is drafted in `plan`, and `auto` asks only at a hard stop', () => {
+    expect(MODE_DESCRIPTION.plan).toMatch(/cannot write, run commands or use the network/u);
+    expect(MODE_DESCRIPTION.plan).not.toMatch(/draft/iu);
+    expect(MODE_DESCRIPTION.auto).toMatch(/It asks only before admin rights/u);
   });
 });
 
@@ -526,7 +625,12 @@ describe('accept-edits — file edits are applied without a card, everything els
     governed: governedToolIds(BUILTIN_TOOLS),
     cache: new ApprovalCache(),
     prompt: vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'reject', reason: 'asked' })),
+    autoAccepted: () => true,
     commandPaths: undefined,
+    reviewer: undefined,
+    commandProject: TEST_COMMAND_PROJECT,
+    instructionFloor: undefined,
+    decisionLog: undefined,
     ...over,
   });
 
@@ -565,7 +669,14 @@ describe('accept-edits — file edits are applied without a card, everything els
     });
     await policy.confirm!(protectedReq);
     expect(d.prompt).toHaveBeenCalledTimes(1);
-    expect(d.prompt).toHaveBeenCalledWith(protectedReq, false, undefined, undefined);
+    expect(d.prompt).toHaveBeenCalledWith(
+      protectedReq,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      expect.objectContaining({ why: 'protected_path' }),
+    );
   });
 
   it('never waves a delivered saved result through — it asks, as in ask mode', async () => {
@@ -582,13 +693,13 @@ describe('accept-edits — file edits are applied without a card, everything els
     const cache = new ApprovalCache();
     cache.rememberAlways('run_command');
     const d = deps({ cache });
-    // The session cache is shared: a remembered grant for the tool id still applies to the process action.
+    // A process approval requires exact argv or an admitted kind.
     expect(
       await buildTurnPolicy('accept-edits', d).confirm!(
         req({ toolId: 'run_command', action: 'process', preview: { command: 'ls' } }),
       ),
-    ).toEqual({ outcome: 'approve' });
-    expect(d.prompt).not.toHaveBeenCalled();
+    ).toEqual({ outcome: 'reject', reason: 'asked' });
+    expect(d.prompt).toHaveBeenCalledOnce();
   });
 });
 
@@ -597,7 +708,12 @@ describe('provisional always decisions', () => {
     governed: governedToolIds(BUILTIN_TOOLS),
     cache: new ApprovalCache(),
     prompt: vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'approve', scope: 'once' })),
+    autoAccepted: () => true,
     commandPaths: undefined,
+    reviewer: undefined,
+    commandProject: TEST_COMMAND_PROJECT,
+    instructionFloor: undefined,
+    decisionLog: undefined,
     ...over,
   });
   it('never remembers the first file card when atomic prepare subsequently finds a saved result', async () => {
@@ -618,7 +734,14 @@ describe('provisional always decisions', () => {
       preview: { kind: 'saved-result', fields: [] },
     } satisfies import('@relavium/core').ToolApprovalLiveContext;
     const replay = await policy.confirm!(req(), undefined, live);
-    expect(prompt).toHaveBeenLastCalledWith(req(), false, undefined, live);
+    expect(prompt).toHaveBeenLastCalledWith(
+      req(),
+      false,
+      undefined,
+      live,
+      undefined,
+      expect.objectContaining({ why: 'saved_result' }),
+    );
     expect(replay).toEqual({ outcome: 'approve' });
     expect(d.cache.isAlways('write_file')).toBe(false);
     await policy.confirm!(req());

@@ -968,3 +968,12 @@ procedure to this graph, modes/recovery and symbolication; do not relabel histor
 single-bundle evidence as testing this design. Before whole-wave acceptance merge
 this approved design contract into implemented reference status and remove stale proposal
 banners only for actually accepted mechanisms.
+
+
+### Linux OS confinement
+
+[ADR-0162](../../decisions/0162-linux-auto-confinement-requires-copy-on-write.md)
+requires an operator-installed non-setuid bubblewrap with verified
+unprivileged copy-on-write support. Relavium uses the ordinary approval matrix
+when the wrapper, workspace or toolchain does not qualify. Platform activation
+requires the Unit 8 evidence.

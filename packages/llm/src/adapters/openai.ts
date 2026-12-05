@@ -31,6 +31,7 @@ import {
   retiringStream,
   isProviderInvocationCancelled,
   captureInvocationOptions,
+  trackNativeInvocation,
   type ProviderFetch,
 } from './invocation-work.js';
 import { assertStreamable, assertSupported } from '../capabilities.js';
@@ -928,7 +929,7 @@ function buildCommonBody(
   if (
     req.temperature !== undefined &&
     modelAccepts(req.model, 'temperature') &&
-    !hasLearnedRejection(provider, scope, req.model, 'temperature')
+    (req.exactOneShot === true || !hasLearnedRejection(provider, scope, req.model, 'temperature'))
   ) {
     body.temperature = req.temperature;
   }
@@ -1007,7 +1008,11 @@ function applyReasoningControl(
   if (provider === 'openai') {
     // Self-healing (see `createWithParamFallback`): once the live API has 400'd on `reasoning_effort` for this
     // model, withhold it from every later request — the catalog claimed a tier the model does not actually take.
-    if (hasLearnedRejection(provider, scope, req.model, 'reasoning_effort')) return;
+    if (
+      req.exactOneShot !== true &&
+      hasLearnedRejection(provider, scope, req.model, 'reasoning_effort')
+    )
+      return;
     // `off` IS an effort value on OpenAI (`'none'`), so it needs no branch of its own: `gpt-5.4-pro` publishes
     // ['medium','high','xhigh'] and rejects BOTH `low` and `off`, and one membership test covers them.
     // `openAiWireValue` reads the MODEL's ladder so `max` reaches a published `'max'` (the gpt-5.6 family) instead
@@ -1305,6 +1310,7 @@ async function* streamChunks(
           Promise.resolve(),
       );
     sdkStream = await (work === undefined ? open() : work.retainWork(open));
+    work?.markChatDispatched();
   } catch (err) {
     yield { type: 'error', error: openaiErrorToLlmError(err, provider, key) };
     return;
@@ -1388,6 +1394,8 @@ export interface OpenAiAdapterDeps {
   readonly baseURL?: string;
   /** Inject a `fetch` (the replayer/recorder) in place of the network. */
   readonly fetch?: ProviderFetch;
+  /** The host fetch has local checks. It reports admission when it enters the connection. */
+  readonly fetchChecksBeforeDispatch?: boolean;
   /**
    * Override the SDK's own retry count. **Defaults to `0`** — the vendor SDK's built-in retry is deliberately
    * OFF in production, because `FallbackChain` owns the retry/fallback policy (ADR-0011: "the runner — not the
@@ -1443,10 +1451,13 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
     maxRetries = deps.maxRetries ?? 0,
     work?: ProviderInvocationWork,
   ): OpenAI => {
-    const sdkFetch = work?.bindFetch(deps.fetch ?? globalThis.fetch) ?? deps.fetch;
+    const sdkFetch =
+      work?.bindFetch(deps.fetch ?? globalThis.fetch, deps.fetchChecksBeforeDispatch) ?? deps.fetch;
     return new OpenAI({
       apiKey: key,
       baseURL,
+      // The SDK's ambient debug mode prints request bodies. Relavium owns public diagnostics.
+      logLevel: 'off',
       ...(sdkFetch === undefined ? {} : { fetch: sdkFetch }),
       // ALWAYS passed, never conditionally: an absent option means the SDK's own default (2), which is
       // exactly the pre-emption #276 is about. Explicit beats implicit. Floored, because a negative value
@@ -1458,7 +1469,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
     });
   };
 
-  return {
+  return trackNativeInvocation({
     id: providerId,
     customEndpoint: endpoint === 'custom',
     supports,
@@ -1479,31 +1490,35 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
       let result: LlmResult;
       let cleanupFailure: { readonly cause: unknown } | undefined;
       try {
-        const client = createClient(key, undefined, work);
+        const client = createClient(key, req.exactOneShot === true ? 0 : undefined, work);
+        const create = () => {
+          const working = mutableOwnedRequest(req);
+          const body = {
+            ...buildCommonBody(working, providerId, owned.plan, rejectionScope),
+            stream: false as const,
+          };
+          applicable = billingApplicability(req, body);
+          audioMime = outputAudioMime({ ...req, providerOptions: { audio: body.audio } });
+          const requestOptions = buildRequestOptions(working);
+          work?.assertActive();
+          options?.nativeInvocationStarted?.();
+          return client.chat.completions.create(body, requestOptions);
+        };
         const invoke = () =>
-          createWithParamFallback(
-            () => {
-              const working = mutableOwnedRequest(req);
-              const body = {
-                ...buildCommonBody(working, providerId, owned.plan, rejectionScope),
-                stream: false as const,
-              };
-              applicable = billingApplicability(req, body);
-              audioMime = outputAudioMime({ ...req, providerOptions: { audio: body.audio } });
-              const requestOptions = buildRequestOptions(working);
-              work?.assertActive();
-              options?.nativeInvocationStarted?.();
-              return client.chat.completions.create(body, requestOptions);
-            },
-            providerId,
-            rejectionScope,
-            req.model,
-            work?.assertActive.bind(work),
-            (error) =>
-              options?.beforeNativeRetry?.(openaiErrorToLlmError(error, providerId, key)) ??
-              Promise.resolve(),
-          );
+          req.exactOneShot === true
+            ? create()
+            : createWithParamFallback(
+                create,
+                providerId,
+                rejectionScope,
+                req.model,
+                work?.assertActive.bind(work),
+                (error) =>
+                  options?.beforeNativeRetry?.(openaiErrorToLlmError(error, providerId, key)) ??
+                  Promise.resolve(),
+              );
         const completion = await (work === undefined ? invoke() : work.retainWork(invoke));
+        work?.markChatDispatched();
         usage = mapUsage(completion.usage, providerId === 'deepseek', applicable);
         const choice = completion.choices[0];
         if (nativeFieldPresent(choice?.message, 'audio'))
@@ -1511,11 +1526,23 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
         // A non-null refusal is a safety decline — normalize to content_filter, not a clean stop.
         const refused =
           typeof choice?.message.refusal === 'string' && choice.message.refusal.length > 0;
+        const unexpectedEnd =
+          req.exactOneShot === true &&
+          (completion.choices.length !== 1 ||
+            choice?.finish_reason !== 'stop' ||
+            typeof choice?.message.content !== 'string' ||
+            choice.message.function_call != null ||
+            choice.message.audio != null ||
+            (choice.message.tool_calls?.length ?? 0) !== 0);
         // Response MIME is captured from the admitted owned effective wire selector above.
         result = {
           // An empty `choices` array is a complete-but-empty 200 — a clean empty stop, not an error.
           content: choice === undefined ? [] : mapContent(choice.message, providerId, audioMime),
-          stopReason: refused ? 'content_filter' : mapStopReason(choice?.finish_reason),
+          stopReason: refused
+            ? 'content_filter'
+            : unexpectedEnd
+              ? 'error'
+              : mapStopReason(choice?.finish_reason),
           usage,
           raw: completion,
         };
@@ -1767,7 +1794,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
     // ADR-0062 context-compaction seam — the shared defaults (covers both OpenAI and DeepSeek via this one
     // factory; current requests drive live context estimates, usage drives realized billing).
     ...CONTEXT_SEAM_DEFAULTS,
-  };
+  });
 }
 
 /**

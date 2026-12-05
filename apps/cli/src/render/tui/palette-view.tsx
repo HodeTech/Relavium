@@ -4,7 +4,7 @@ import type { ReactElement } from 'react';
 
 import { sanitizeInline } from '../sanitize.js';
 import { exitKey, legend } from './legend.js';
-import type { PaletteEntry } from './palette-entries.js';
+import { paletteEntryName, type PaletteEntry } from './palette-entries.js';
 import type { PaletteList, PaletteState } from './palette-reducer.js';
 import { withGlyphForm } from './glyphs.js';
 import { paletteGapCount, paletteLines, paletteRowBudget } from './palette-window.js';
@@ -65,13 +65,21 @@ const LEGEND = legend(
 
 /** What the legend says when nothing matches: there is no entry to select or run, so only the key that closes is named. */
 const NO_MATCH_LEGEND = legend([], exitKey.close());
+const SKILL_LEGEND = legend(
+  [
+    { keys: '↑/↓', verb: 'select' },
+    { keys: 'Enter', verb: 'insert' },
+  ],
+  exitKey.close(),
+);
 
 /**
  * The palette's legend: what a chat draws on its hint row while the palette is open (the Home's palette draws the same words on its own legend
  * line). One function, so the two layouts cannot say different things.
  */
-export function paletteLegend(list: Pick<PaletteList, 'rows'>): string {
-  return list.rows.length === 0 ? NO_MATCH_LEGEND : LEGEND;
+export function paletteLegend(list: Pick<PaletteList, 'rows'>, index = -1): string {
+  if (list.rows.length === 0) return NO_MATCH_LEGEND;
+  return list.rows[index]?.skill === undefined ? LEGEND : SKILL_LEGEND;
 }
 
 /**
@@ -95,7 +103,7 @@ export function chatPaletteRows(terminalRows: number, list: Pick<PaletteList, 'r
 export const PALETTE_NAME_COLUMN_MAX = 16;
 
 /** A command's name as the palette draws it: the slash and the sanitised name. */
-const nameLabel = (entry: PaletteEntry): string => `/${sanitizeInline(entry.command.name)}`;
+const nameLabel = (entry: PaletteEntry): string => `/${sanitizeInline(paletteEntryName(entry))}`;
 
 /**
  * The width of the name column of the lines drawn now: the widest NAME of the entries in the window (a name the window hides does not widen it),
@@ -113,7 +121,10 @@ function EntryRow(
     ? sanitizeInline(entry.description)
     : `${UNAVAILABLE_PREFIX}${sanitizeInline(entry.reason ?? '')}`;
   // the same cut as every other free text of the chat's chrome: the start kept, the host's one `…`, a wide character never split
-  const name = keepStart(nameLabel(entry), props.nameColumn);
+  const fullName = nameLabel(entry);
+  const expanded =
+    selected && entry.skill !== undefined && displayWidth(fullName) > props.nameColumn;
+  const name = expanded ? fullName : keepStart(fullName, props.nameColumn);
   const padding = ' '.repeat(Math.max(0, props.nameColumn - displayWidth(name)));
   return (
     <Text
@@ -125,7 +136,7 @@ function EntryRow(
       </SelectableText>
       <Text {...dimProps(color)}>
         {/* the dimmed words of the selected row are inverse with it but not bold: the two contradict, and both close with ESC[22m */}
-        <SelectableNote selected={selected}>{words}</SelectableNote>
+        <SelectableNote selected={selected}>{expanded ? '' : words}</SelectableNote>
       </Text>
     </Text>
   );
@@ -143,7 +154,7 @@ export function PaletteView(props: Readonly<PaletteViewProps>): ReactElement {
   );
   const legendLine = (
     <Text key="legend" {...dimProps(color)} wrap="truncate-end">
-      {paletteLegend(list)}
+      {paletteLegend(list, state.index)}
     </Text>
   );
   // The lines the window draws, once: the name column is the widest name among the entries IN it.
@@ -180,7 +191,7 @@ export function PaletteView(props: Readonly<PaletteViewProps>): ReactElement {
         if (entry === undefined) return null;
         return (
           <EntryRow
-            key={entry.command.name}
+            key={paletteEntryName(entry)}
             entry={entry}
             selected={line.index === state.index}
             color={color}

@@ -18,6 +18,13 @@ extern "C" {
         flags: libc::c_uint,
     ) -> libc::c_int;
     fn acl_get_fd(fd: libc::c_int) -> *mut libc::c_void;
+    fn acl_valid(acl: *mut libc::c_void) -> libc::c_int;
+    fn acl_get_entry(
+        acl: *mut libc::c_void,
+        id: libc::c_int,
+        entry: *mut *mut libc::c_void,
+    ) -> libc::c_int;
+    fn acl_get_tag_type(entry: *mut libc::c_void, tag: *mut libc::c_uint) -> libc::c_int;
     fn acl_size(acl: *mut libc::c_void) -> libc::ssize_t;
     fn acl_copy_ext(
         buffer: *mut libc::c_void,
@@ -105,6 +112,14 @@ struct VolumeCapabilities {
 
 /// Do not treat an unsupported or unreadable ACL interface as an empty ACL.
 pub(crate) fn capture_acl(fd: RawFd) -> Result<Option<Vec<u8>>, MetadataCopyFailure> {
+    if has_extended_acl(fd)? {
+        capture_explicit_acl(fd).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+fn has_extended_acl(fd: RawFd) -> Result<bool, MetadataCopyFailure> {
     let mut filesystem = std::mem::MaybeUninit::<libc::statfs>::uninit();
     if unsafe { libc::fstatfs(fd, filesystem.as_mut_ptr()) } != 0 {
         return Err(MetadataCopyFailure::Inspection);
@@ -168,10 +183,50 @@ pub(crate) fn capture_acl(fd: RawFd) -> Result<Option<Vec<u8>>, MetadataCopyFail
     if unsafe { filesec_query_property(security.0, 5, &mut present) } != 0 {
         return Err(MetadataCopyFailure::Inspection);
     }
-    if present == 0 {
-        return Ok(None);
+    Ok(present != 0)
+}
+
+pub(crate) fn verify_permission_state(file: &std::fs::File) -> Result<(), MetadataCopyFailure> {
+    use std::os::unix::fs::MetadataExt;
+    let info = file
+        .metadata()
+        .map_err(|_| MetadataCopyFailure::Inspection)?;
+    if (!info.is_dir() && (!info.is_file() || info.nlink() != 1))
+        || info.uid() != unsafe { libc::geteuid() }
+        || info.mode() & 0o7022 != 0
+    {
+        return Err(MetadataCopyFailure::Verification);
     }
-    capture_explicit_acl(fd).map(Some)
+    let fd = file.as_raw_fd();
+    if !has_extended_acl(fd)? {
+        return Ok(());
+    }
+    let pointer = unsafe { acl_get_fd(fd) };
+    if pointer.is_null() {
+        return Err(MetadataCopyFailure::Inspection);
+    }
+    let acl = Acl(pointer);
+    if unsafe { acl_valid(acl.0) } != 0 {
+        return Err(MetadataCopyFailure::Inspection);
+    }
+    // Darwin sys/acl.h. A deny-only ACL cannot extend access beyond the POSIX mode.
+    // Default macOS homes carry an everyone-deny-delete ACE.
+    const FIRST: libc::c_int = 0;
+    const NEXT: libc::c_int = -1;
+    const DENY: libc::c_uint = 2;
+    let mut id = FIRST;
+    let mut entry = ptr::null_mut();
+    while unsafe { acl_get_entry(acl.0, id, &mut entry) } == 0 {
+        let mut tag = 0;
+        if unsafe { acl_get_tag_type(entry, &mut tag) } != 0 || tag != DENY {
+            return Err(MetadataCopyFailure::Verification);
+        }
+        id = NEXT;
+    }
+    if std::io::Error::last_os_error().raw_os_error() != Some(libc::EINVAL) {
+        return Err(MetadataCopyFailure::Inspection);
+    }
+    Ok(())
 }
 
 fn quarantine(fd: RawFd) -> Result<Option<Vec<u8>>, MetadataCopyFailure> {
@@ -321,7 +376,9 @@ pub(crate) fn get_creation_mask() -> Option<libc::mode_t> {
     Some(unsafe { get() })
 }
 
-fn observed_mask(host_mask: Option<u32>) -> Result<u32, crate::profile_api::NativeFailure> {
+pub(crate) fn observed_mask(
+    host_mask: Option<u32>,
+) -> Result<u32, crate::profile_api::NativeFailure> {
     use crate::profile_api::NativeFailure;
     if host_mask.is_some_and(|mask| mask > 0o777) {
         return Err(NativeFailure::Unsupported);
@@ -670,6 +727,44 @@ fn supported_xattrs(
 }
 
 impl crate::profile_api::Profile for MacosProfile {
+    fn plain_undo_file(
+        file: &std::fs::File,
+    ) -> Result<Option<crate::profile_api::UndoCreationProfile>, crate::profile_api::NativeFailure>
+    {
+        use crate::profile_api::{NativeFailure, UndoCreationProfile};
+        let facts = source_state(file)?;
+        if facts.flags != 0
+            || facts.mode & 0o7000 != 0
+            || capture_acl(file.as_raw_fd())
+                .map_err(|_| NativeFailure::Unsupported)?
+                .is_some()
+            || !supported_xattrs(file.as_raw_fd(), AttributeRole::File)?.is_empty()
+        {
+            return Ok(None);
+        }
+        Ok(Some(UndoCreationProfile {
+            uid: facts.uid,
+            gid: facts.gid,
+            mode: facts.mode & 0o777,
+        }))
+    }
+
+    fn plain_undo_creation(
+        parent: &std::fs::File,
+        mask: Option<u32>,
+    ) -> Result<Option<crate::profile_api::UndoCreationProfile>, crate::profile_api::NativeFailure>
+    {
+        use crate::profile_api::UndoCreationProfile;
+        let facts = parent_snapshot(parent, mask)?;
+        if facts.flags != 0 || facts.acl.is_some() || !facts.attributes.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(UndoCreationProfile {
+            uid: facts.effective_uid,
+            gid: facts.gid,
+            mode: 0o666 & !facts.creation_mask,
+        }))
+    }
     type ExistingSnapshot = MacosExistingSnapshot;
     type ParentSnapshot = MacosParentSnapshot;
     type NewFileSnapshot = MacosNewFileSnapshot;
@@ -1336,6 +1431,11 @@ impl PublicationProof<'_> {
     ) -> Result<(), crate::profile_api::NativeFailure> {
         use crate::profile_api::Profile;
         self.verify(|path| MacosProfile::verify_inherited_stage(snapshot, self.payload, path))
+    }
+
+    pub(crate) fn private_file(&self) -> Result<(), crate::profile_api::NativeFailure> {
+        use crate::profile_api::Profile;
+        self.verify(|_| MacosProfile::verify_private_file(self.payload))
     }
 }
 

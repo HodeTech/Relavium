@@ -1,6 +1,6 @@
 # Database Schema (Local SQLite)
 
-> Last updated: 2026-11-10
+> Last updated: 2026-11-29
 
 - **Status**: Reference
 - **Surface**: Shared — Desktop (Tauri v2, `tauri-plugin-sql`/SQLCipher), CLI (`better-sqlite3`, [ADR-0021](../../decisions/0021-node-sqlite-driver-better-sqlite3.md)/[ADR-0050](../../decisions/0050-cli-history-db-at-rest-posture.md)), and VS Code (a wasm SQLite build). One schema, three drivers — see [Concurrency & transaction behavior](#concurrency--transaction-behavior) and [Encryption at rest](#encryption-at-rest) for the per-surface divergences.
@@ -293,6 +293,7 @@ Registered LLM providers. The dedicated provider API-key field holds only a refe
 | `pricing_reference_url` | TEXT | NULL — a pricing-page URL (a UX pointer for user-supplied pricing, S10), added by migration `0008` (ADR-0065 §5) |
 | `is_active` | INTEGER (bool) | NOT NULL DEFAULT 1 |
 | `deleted_at` | INTEGER | NULL |
+
 | `created_at` | INTEGER | NOT NULL |
 | `updated_at` | INTEGER | NOT NULL |
 
@@ -577,6 +578,23 @@ CREATE INDEX idx_runs_created       ON runs (created_at DESC, id DESC) WHERE del
 -- order (created_at DESC, id DESC), index-served with no filesort. A project-and-status filter rides it too.
 CREATE INDEX idx_runs_project_created ON runs (project_root, created_at DESC, id DESC) WHERE deleted_at IS NULL;
 ```
+
+#### `history_archives`
+
+The CLI's reversible history archives use the existing `deleted_at` tombstone on both `runs`
+and `agent_sessions`. Migration `0027` adds a nullable `history_archive_id` referencing
+`history_archives(id)` to each and indexes the associated rows. An archive records `id`,
+`project_root`, `archived_at`, `restored_at`, `session_count`, and `run_count`. Its index serves
+the current project's unrestored archives in descending creation order.
+
+Applying an archive sets both owner fields in the same SQLite transaction as the archive insert.
+Restoration clears the matching tombstones and marks that archive restored in one transaction.
+The archive changes visibility and keeps the original owners and their dependent rows.
+The CLI validates run events in cancellable pages during preview. At publication, it verifies
+the original database file's identity and the preview's database revision under exclusive WAL
+access before writing the tombstones. Migration `0027` includes `history_archive_id` in the
+session usage revision trigger's business column inventory.
+See [ADR-0173](../../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md).
 
 #### `step_executions`
 
@@ -1018,6 +1036,8 @@ The durable **per-`(session, model)` money attribution** ([ADR-0070](../../decis
 | `model_catalog_id` | TEXT | NULL REFERENCES `model_catalog(id)` — a **written** join column for enrichment; **never** the key |
 | `input_tokens` | INTEGER | NOT NULL DEFAULT 0 |
 | `output_tokens` | INTEGER | NOT NULL DEFAULT 0 |
+| `cache_read_tokens` | INTEGER | NOT NULL DEFAULT 0 — sum of the provider-reported cache reads |
+| `cache_write_tokens` | INTEGER | NOT NULL DEFAULT 0 — sum of the provider-reported cache writes |
 | `cost_microcents` | INTEGER | NOT NULL DEFAULT 0 |
 | `conservative_microcents` | INTEGER | NOT NULL DEFAULT 0 — the per-model **conservative** attribution ([ADR-0074](../../decisions/0074-durable-conservative-budget-commitments.md) §4), on the SAME `(session_id, model, is_legacy)` key as the realized figure so the two are joinable per model. An estimate; a surface renders it as *estimated, possibly billed* and never sums it into `cost_microcents` |
 | `call_count` | INTEGER | NOT NULL DEFAULT 0 — **every** `cost:updated` folded into this row, priced or not. **Since ADR-0074 §4 a row may exist with `call_count = 0` and `is_legacy = 0`** — a conservative commitment made before any realized egress on that model. Any repair/audit query that treated `call_count = 0` as "not a real egress row" must account for it |
@@ -1037,6 +1057,18 @@ CREATE INDEX        idx_session_costs_session       ON session_costs (session_id
 > SQLite and Postgres** — so keying on it would make `ON CONFLICT` never match: every uncataloged egress would insert
 > a *new* row, and two different uncataloged models would collapse into one indistinguishable bucket.
 >
+Migration 0024 adds the cache columns with two `ALTER TABLE … ADD COLUMN` statements.
+It preserves the existing index, three usage triggers and older writers whose inserts omit the columns.
+Each settlement folds the cache counters in the same transaction as money. Existing rows start at zero.
+The cache counters use integer addition through the JavaScript safe-integer limit. `9007199254740992`
+marks overflow for that counter and persists across later settlements. The report qualifies a model total
+or a cross-model share outside the reporting range. Costs and call counts still settle normally.
+
+`input_tokens` is net. The share of recorded input read from cache is
+`cache_read_tokens / (input_tokens + cache_read_tokens + cache_write_tokens)`.
+A zero counter can mean the provider reported zero or omitted that class. The cost report describes this
+as recorded usage and includes known counts across resumed models and fallback.
+
 > **Counters, not booleans.** `unpriced_calls` is a count because 2.6.Q can price a model **mid-session**, so one
 > `(session, model)` row folds both priced and unpriced egresses; a boolean would become meaningless the moment that
 > happens.
@@ -1523,6 +1555,180 @@ Byte/format verification and exact host shapes live in the
 
 > **Retention / GC ([ADR-0042](../../decisions/0042-engine-media-storage-substrate-mediastore-deinline-retention.md) §4).** A handle whose reference count reaches zero enters a **grace window** (default **7 days**, measured from `last_referenced_at`); refcount-GC reclaims the bytes and sets `deleted_at` only after it elapses — distinct from the 90-day `run_events` prune. GC ownership is the host's (Rust on desktop / filesystem on CLI/VS Code).
 
+## Proposed approval-decision and active-context tables — MVP-5
+
+The prompt-cache counters and approval decisions are implemented on `development`. Active context and reviewer
+outcomes follow their owning units.
+
+| Addition | Decision | Build |
+|----------|----------|-------|
+| two columns on `session_costs` | [ADR-0150 (prompt caching is a seam hint with measured accounting)](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) | [unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md) |
+| table `approval_decisions` | [ADR-0154 (the policy of asking in auto: command classes, a session grant for a kind, typed git inspection and a decision record)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) | [unit 2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md) |
+| table `session_active_context` | [ADR-0152 (skills are a catalog the model and the user can open)](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) | [unit 5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md) |
+| one nullable column `reviewer` on `approval_decisions`, and the scope value `reviewer_pass`: **created with the table** (no second migration, no rebuild) | [ADR-0158 (a second model may approve what auto would ask and can never refuse or grant)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) | created by [unit 2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md), written by [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) |
+
+The cache counters and approval decisions are in `packages/db/src/schema.ts` as of migrations `0024` and `0025`.
+The DDL blocks below describe the **shape** each
+unit implements, not the generated migration (drizzle-kit writes that). Vocabularies are closed lists written from the code's
+own constants, as the tables above do. Where this page picks a value the proposed design leaves open, it says
+*(proposed — OD-D…)* and the unit's design review confirms it.
+
+### What is stored, and what is deliberately not
+
+Every durable fact added here is **content-free**: a closed vocabulary, an integer, a time in epoch milliseconds, a count, a relative path
+or a hash — never a prompt, a note, an instruction, a skill body, a command line, a file's bytes, a URL or a user's own
+words. That is [ADR-0095](../../decisions/0095-what-an-agent-session-remembers-across-turns.md)'s invariants 1 and 2 (no tool
+content at rest; nothing model- or server-chosen in a stored part) applied to the new tables, on the footing of
+[ADR-0050](../../decisions/0050-cli-history-db-at-rest-posture.md) (on the CLI `history.db` is unencrypted and guarded by
+`0600`/`0700` permissions, so it holds nothing the operator would not leave on disk).
+
+The following are **not in the database**, by design. They are files under `~/.relavium/`, outside the model's filesystem
+authority, with their own lifecycle:
+
+| Content | Where it lives | Owned by |
+|---------|----------------|----------|
+| Notes (project and global) | `notes-v1/` | [ADR-0153 (Relavium keeps project and global notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md) |
+| The instruction-consent ledger and the approved baseline copies | `instruction-consent.ndjson`, `instruction-baselines-v1/` | [ADR-0151 (repository instruction files are consented by content and labelled as data)](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) |
+| Skill and rule bodies | read from the repository or home on demand; never copied | ADR-0152 |
+| Undo pre-images (file bytes before an agent's file operation) | `undo-v1/<sessionId>/` | [ADR-0155 (file changes are snapshotted and can be undone)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) |
+
+Their raw text never enters `history.db`, the frozen `agent_snapshot`, or the session export of
+[ADR-0026](../../decisions/0026-session-export-to-workflow.md). A notes store outlives sessions, a consent ledger is
+revocable, and an undo store is garbage-collected by age and size, so none of them fits a table whose rows live and die with
+a session. The two new session events (`session:context_loaded`, `session:undo_applied`) carry counts only and are not
+written to any table (the persister's no-op list).
+
+### `approval_decisions`
+
+One row per **governed approval decision** the chat host takes: what class of action, in which mode, answered how, and how
+long the person took. It is the only durable decision record: `agent:approval_requested` is a request event the persister
+drops, and no decision event exists (the reasons are in
+[ADR-0154](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) §7). A read that never
+reaches the approval hook (class C0) is not a row, which makes the denominator "governed decisions". It is a measurement
+aid, not an audit log: a process running as the same operating-system user can edit it, and the cap forgets. Local only; no
+Postgres counterpart is designed.
+
+| Column | Type | Constraints |
+|--------|------|-------------|
+| `id` | INTEGER | PRIMARY KEY, monotonic (AUTOINCREMENT is the baseline *(unit 2 confirms)*); it is also the retention key |
+| `session_id` | TEXT | NOT NULL REFERENCES `agent_sessions(id)` ON DELETE CASCADE, like the neighbouring session tables |
+| `turn_index` | INTEGER | NOT NULL — the session's completed-turn count at the decision (`!` commands included); safe non-negative integer (`typeof` check, `0..9007199254740991`) |
+| `created_at` | INTEGER | NOT NULL — epoch ms |
+| `action_class` | TEXT | NOT NULL — `CHECK` in (`fs_write`, `process`, `egress`, `os`): the list `TOOL_ACTION_CLASSES` in `@relavium/shared` |
+| `tool_label` | TEXT | NOT NULL — **no `CHECK`**. The closed set is `BUILTIN_TOOL_IDS` plus the fixed marker `other_tool` (the same `receiptLabel` classification the ADR-0128 receipts use); an MCP or plugin tool, whose name a server or an author chose, is stored as `other_tool` and its name is discarded. There is no `CHECK` over the list (and none on its length), so adding a built-in never needs a table rebuild; the store validates the label at its boundary (1 to 64 characters, a member of the set) |
+| `mode` | TEXT | NOT NULL — `CHECK` in (`ask`, `plan`, `accept-edits`, `auto`): the mode in force after the no-approver degrade |
+| `command_class` | TEXT | NULL — `CHECK` null or in (`C0`, `C1`, `F`, `C2`, `C3`). The class the host's classifier assigned to a command; never a label the model supplied. `CHECK` that it is null unless `action_class = 'process'`; the store requires it for a `process` row |
+| `scope` | TEXT | NOT NULL — `CHECK` in (`once`, `session`, `kind`, `remember`, `tool_always`, `auto_pass`, `reviewer_pass`): the basis of the decision (`reviewer_pass` is created here and written only by unit 9). A rejection is `once` (it grants nothing) |
+| `answer` | TEXT | NOT NULL — `CHECK` in (`approve`, `reject`) |
+| `denial_class` | TEXT | NULL — `CHECK` null or in (`user`, `mode`, `unavailable`): the three classes of [ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md). Cross-column `CHECK`: present **iff** `answer = 'reject'` |
+| `latency_ms` | INTEGER | NULL — milliseconds from card shown to answered; **`NULL` when no card was shown** (a mode's own rule, a headless refusal), which is what makes a card countable; otherwise a safe non-negative integer |
+| `reviewer` | TEXT | NULL — **created with the table by unit 2's migration** (nothing writes it until unit 9). `CHECK` null or in (`approve`, `abstain`, `timeout`, `error`, `shadow_approve`, `shadow_abstain`): the outcome of the optional reviewer for this decision; null when it was not consulted. Cross-column validity (store boundary, not `CHECK`): non-null only when `action_class = 'process'`, a process command class of any value and `mode = 'auto'`; `reviewer = 'approve'` iff `scope = 'reviewer_pass'`; no `denial_class` on a `reviewer_pass` row. Never a prompt, reasoning text or command text |
+
+```sql
+CREATE INDEX idx_approval_decisions_session ON approval_decisions (session_id, id DESC);
+```
+
+The index serves "the latest decisions of this session" (the `/permissions` Recent decisions list, newest first, 20
+shown). `id` order is the order of decisions, so the retention prune needs no second index.
+
+**Vocabulary meanings** (the cross-column validity is enforced at the store boundary, not by `CHECK`, so a list can grow
+without a table rebuild):
+
+| `scope` | Meaning | Applies to |
+|---------|---------|-----------|
+| `once` | one call, one answer; also the scope of every `reject` | any class |
+| `session` | an exact-argv approval kept for the session | `process` |
+| `kind` | a session grant for a *kind* of command (the verify kind) | `process`, `command_class = 'C1'` |
+| `remember` | a project-remembered command grant (*no writer after unit 9 if the maintainer retires Remember, OD-U9-38; old rows stay readable*) | `process` |
+| `tool_always` | a tool-level always grant (`Ctrl+G` on the tool), withdrawable from `/permissions` | any class |
+| `auto_pass` | approved by a rule of the mode (or of OS confinement) with no card shown | any class; the `mode` column says which rule |
+| `reviewer_pass` | *(written by unit 9)* approved by the reviewer with no card shown; not remembered, creates no grant | `process`, `mode = 'auto'`, `reviewer = 'approve'`; any command class with a reviewable hard stop ([ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md), Accepted 2026-12-03) |
+
+`command_class` meanings (C0 free, C1 session-grantable verify, F file-structure command shown but still asked, C2 default,
+C3 carrier, network, privilege, destructive or install) are owned by ADR-0154 and
+[command-permissions.md](../cli/command-permissions.md); this page stores the letter and nothing else.
+
+**Write rule** (owned by ADR-0154 §7). The row is written from inside `confirmFor`, the one choke point every governed
+dispatch passes, after the decision is fixed and before it returns to the registry, by a required decision-log port. The
+write is best effort and never changes the outcome; a failure is counted and told once per session in `/permissions`. A call
+cancelled before an answer is not recorded. A committed Remember surviving cancellation is recorded. An `Esc` at the
+card is recorded as a user rejection. A repeated refusal of an identical call within the same turn
+(the "repeat" text of ADR-0117) reuses the original decision (OD-D2).
+
+**Retention: at most 5,000 rows per database, oldest first.** The prune runs at session start and on every 100th insert, so
+the table can reach 5,100 rows before it is cut back. The cut is one statement, for example
+`DELETE FROM approval_decisions WHERE id <= (SELECT id FROM approval_decisions ORDER BY id DESC LIMIT 1 OFFSET 5000)`.
+A physical delete of a session cascades its rows; a soft-deleted session (`deleted_at` set) keeps them until the prune.
+
+**Why unit 9 adds no migration (OD-D6 and OD-U9-6, accepted with ADR-0154 on 2026-11-30).** Unit 2's migration creates `approval_decisions` **with** the nullable `reviewer` column and with `reviewer_pass` already in the `scope` check. SQLite cannot alter a `CHECK`, so widening the check later would rebuild the table (copy, drop, rename); carrying both from the start avoids that rebuild at the price of a nullable column and an enumerated scope that have no U2 producer. Their use starts after ADR-0158 is accepted and U9 lands. Unit 9 therefore changes the table's writer and reader and adds no DDL; the upgrade test of unit 2 asserts the column and the scope value exist from the first migration.
+
+**Reads.** `/permissions` reads the newest 20 rows of the current session (a reviewer outcome, where there is one, reads as a word beside the basis). A contributor reads the table with plain queries
+on their own database to measure how often cards appear, how they are answered and how long they wait, before any class is
+widened (ADR-0154 §10). Nothing in this table is exported, sent anywhere, copied into `agent_snapshot`, read by any model-facing
+path or counted as telemetry.
+
+### `session_active_context`
+
+Migration `0026` adds content-free rows for the session's skills, scoped rules and nested instructions.
+The [Skills reference](../cli/skills.md#6-the-active-set) owns activation and projection behavior.
+
+| Column | Type | Constraints |
+|--------|------|-------------|
+| `session_id` | TEXT | NOT NULL REFERENCES `agent_sessions(id)` ON DELETE CASCADE |
+| `kind` | TEXT | NOT NULL, one of `skill`, `rule`, `nested_instruction` |
+| `rel_path` | TEXT | NOT NULL, length 1–1024. The checked consent ledger path, relative to the work root or `~/` for an operator skill |
+| `root_key` | TEXT | NOT NULL, 64 lowercase hexadecimal digits. The bound work root or operator scope |
+| `sha256` | TEXT | NOT NULL, 64 lowercase hexadecimal digits. Digest of the checked source bytes |
+| `real_digest` | TEXT | NOT NULL, 64 lowercase hexadecimal digits. Digest of the checked filesystem route |
+| `state` | TEXT | NOT NULL, `active` or `suppressed`. Suppression is valid for `rule` rows |
+| `activated_seq` | INTEGER | NOT NULL, non-negative safe integer. The transcript sequence at activation |
+| `activated_ordinal` | INTEGER | NOT NULL, non-negative safe integer. The order inside the activation transaction |
+
+The primary key is `(session_id, kind, rel_path)`. `idx_session_active_context_order` indexes
+`(session_id, activated_seq, activated_ordinal)`. The store retains up to 32 active items, including
+at most 16 scoped rules. The checked name limit also bounds persisted rule suppressions per session.
+The repository compares the prior set inside the write transaction. A concurrent stale update fails
+with a fixed error and the transaction rolls back.
+
+A completed turn applies its context changes in the same `writeTurn` transaction as the transcript.
+Idle operator actions use a separate owned transaction. A stopped rule remains suppressed after resume
+and reseat until explicit restoration or a new session. The host revalidates checked routes, hashes and
+current consent when it restores or reloads active items. Request capture uses the held, verified
+projection. The rows carry no descriptions, file text, arguments or provider output.
+
+### `session_costs` — two additive columns
+
+Migration 0024 implements the [session cost columns](#session_costs) in unit 1.
+
+### Migration numbers and the generation flow
+
+1. **Number rule.** The next migration is the one after the highest committed (currently `0024`). Unit 1 used `0024`. Units 2 and 5 each generate one migration when they land. Unit 2 creates the reviewer column and scope value that unit 9 uses. **A migration is never
+   shared between two units**: each unit generates its own, even when two land in the same change. A number is **never
+   reserved or hand-assigned in a plan**: it comes out of `db:generate` at implementation time.
+2. **Ordering.** Drizzle's snapshots form one linear chain (`meta/NNNN_snapshot.json` with the journal) and a migration
+   that has been applied is immutable. The unit that lands second therefore rebases `schema.ts` on the first, runs
+   `db:generate` again and takes the next number; it never renumbers a published file.
+3. **Flow.** Edit `packages/db/src/schema.ts` → `pnpm --filter @relavium/db db:generate` (runs
+   `tools/db-sync/generate.mjs`) → commit the generated SQL, snapshot and journal → `pnpm db:sync-check` (regenerates and
+   fails if anything under `packages/db/drizzle` changes; it is part of `pnpm run ci`) → update this page → add
+   `migration-NNNN-upgrade.test.ts` → mirror the generated migration into the CLI through its existing build path.
+4. **Upgrade test.** The test opens a database at the previous migration, adds legacy rows, applies the new migration and
+   checks the rows, the ADR-0104 triggers and the constraints, then opens it with an older writer that omits the new
+   columns followed by a new reader.
+5. **`session_messages` is not touched.** Its closed `record_kind` check (`mode_change`, `cost_release`) is not widened: a
+   widening would need the table rebuild that migration `0023` avoided because it drops the ADR-0104 triggers and moves the
+   root page. New durable facts take new tables, as above.
+
+### Open decisions of this section
+
+| Id | Question | State |
+|----|----------|-------|
+| OD-D2 | A refusal that repeats an identical call within a turn (the "repeat" text of ADR-0117) writes no `approval_decisions` row | accepted for U2: reuse the original refusal record |
+| OD-D4 | The stored form of `rel_path`: a leading `~/` means home-relative (a global skill), anything else is work-root-relative | proposed as written in the table |
+| OD-D5 | What a rolled-back turn leaves in `session_active_context` | **closed**: the row is written in the activating turn's own transaction, so a rolled-back turn leaves none (the session spec's OD-SES5 says the same) |
+| OD-D6 | Whether unit 9 needs a migration for the `reviewer` column | **resolved** 2026-11-29: unit 2's migration creates the column and the `reviewer_pass` scope value, so unit 9 adds none |
+| OD-S1 | The active-set cap of 32 items | defined in the open-decisions list of ADR-0152 |
+
 ## Common query patterns
 
 | Pattern | Where it's used | Index relied on |
@@ -1757,3 +1963,69 @@ CREATE UNIQUE INDEX idx_usage_agg_daily_org_day_model ON usage_aggregates_daily 
 CREATE INDEX idx_usage_agg_daily_org_day ON usage_aggregates_daily (org_id, day DESC);
 ALTER TABLE usage_aggregates_daily ENABLE ROW LEVEL SECURITY;
 ```
+
+## MVP-9 provider, catalog and spend persistence (proposed)
+
+[MVP-9](../../roadmap/phases/mvp-9.md) introduces a forward-only storage
+transition. Existing DDL above governs the deployed CLI. New row fields
+below are proposed for [provider resolution](provider-and-model-resolution.md)
+and the [signed catalog](signed-model-catalog.md). Generate migration
+numbers at landing under the [migration workflow](#migration-numbers-and-the-generation-flow).
+
+| Logical table | Key and stored projection |
+|---|---|
+| `provider_routes` | `(provider_uuid, route_id, revision)`. Provider FK, approved route fingerprint, definition digest, schema version, resolved immutable non-secret definition, approval timestamps, active/suspended/retired state. At most one active revision for a route. Definition paths and aliases remain operator-owned metadata. |
+| `provider_route_bindings` | `(provider_uuid, route_id, binding_revision)`. References the exact route revision and fingerprint. Source kind is keychain, operator environment or qualified no-key. Holds only host-side keychain account reference or approved variable name and environment binding revision. Active uniqueness and a scope-constrained owner. |
+| `provider_mutations` | Host-owned mutation UUID, provider/route, expected revision, target digests, staged state, optional staged key reference and cleanup status. One open mutation per route. Compare-and-set state transitions and resume under owner lock. No secret values. |
+| `provider_model_observations` | `(provider_uuid, route_id, binding_revision, model_id)`. Last authenticated listing and capability projection, completeness, observed/expiry times, exact bytewise id and bounded source fields. Keep failed fetch status separately from the last complete listing. |
+| `operator_model_preferences` | `(scope, scope_id, provider_uuid, model_id)`. Alias, hidden/favorite markers and recent selection information. Alias uniqueness scoped to provider and preference scope. Billing overrides use a validated route-bound record and source version. |
+| `catalog_trust` | Channel key. Highest accepted key-set version and digest, epoch/minimum sequence, highest accepted generation identity, installed generation pointer, checked time, verified freshness, bounded last failure and optional operator pin. Trust state is independent from account discovery. |
+| `catalog_generations` | `(channel, epoch, sequence, manifest_sha256)`. Verified immutable object digest and expected lengths, verification time, local origin kind and policy outcome. Keep a unique sequence per channel and epoch for accepted records. Record equivocation as a diagnostic and preserve the accepted digest. Immutable payloads reside in a generation-owned local directory. |
+| `catalog_price_admissions` | `(provider_id, model_id, route_template, candidate_digest)`. Active and pending effective rate basis, observed time, not-before time, rolling reference evidence and decision reason. Catalog writer advances the accepted view and decisions together. Operator override history is keyed by its own route revision and never replaced by catalog install. |
+| `llm_price_bases` | Digest of canonical immutable price evidence. Unit, effective rate schedule or a typed unavailable reason, dispatch-time evidence, and generation reference. Preserve enough exact evidence to explain a retained receipt after catalog garbage collection. Contains no endpoint text, credential refs or model payload. |
+| `llm_spend_receipts` | The existing durable invocation/effect identity plus a unique receipt role key. Owner run or session, provider/model, approved route key, basis digest, unit, reserved/realized/uncertain amount and coverage. Committed roles reconcile to the existing usage/approval ledger atomically. Conflicting duplicates fail visibly. |
+| `session_cost_attribution` | `(session_id, attribution_key, unit)`. A known key is computed from provider/model/route. A legacy/unknown key is derived from the legacy source row's identity with a distinct tag. Keep token and call counts and disjoint realized/conservative amounts. Read legacy totals for migration and compatibility. The qualified writer owns the live aggregates after cutover. |
+
+Amounts use checked integers in the units described by the model contract.
+Keep stored uint/safe-int bounds and non-negative count checks. Query hot
+indexes by provider/route/active status, last complete discovery revision,
+and session/run plus unit, with stable tie order. Route/provider removal
+soft-deactivates rows. Preserve existing `model_catalog.id` UUIDs and foreign
+keys used by agents, steps, history and exports. A new observation may be
+absent without removing the old model row or breaking history.
+
+### Upgrade and cutover
+
+1. Add qualified tables and readers before publishing any dynamic id.
+   Backfill official route identity only when provider and destination are
+   proven by persisted data. Unproved legacy routes and ambiguous historical
+   usage keep their typed legacy attribution. Never assign an old price
+   override to a different provider merely because its model id matches.
+2. For the check-in baseline, compare the entire old known model set and
+   authoritative user rates to the first candidate projection, with an
+   explicit fixture list of intentional corrections. Resolve legacy rows
+   by referential identity, legal slug and bytewise model id. Verify row
+   counts, preserved primary keys and ledger equality by unit and owner.
+3. Run cutover under the existing database migration and run/session
+   ownership policy. A live owner or unreadable legacy state gets a typed
+   retry or recovery result. Keep migration batches bounded and restartable
+   with an idempotent checkpoint. Commit the cutover marker only after
+   validation. Legacy read-only archive and explicit operator backup
+   provide rollback evidence. Older writers use a pre-cutover copy per the
+   existing forward-only migration policy.
+4. Until the new catalog is verified, legacy metadata may support the
+   documented baseline or display as legacy. The first admitted generation
+   becomes the single public metadata authority. Keep explicit operator
+   prices and durable session/model preferences. Mark legacy refreshed
+   rows superseded after import. They do not return as an independent
+   pricing overlay.
+5. Write the qualified basis and aggregates in the existing transaction
+   that owns the attempt/receipt. Do not insert a new receipt by reasoning
+   from replay output. Preserve legacy run totals and accepted media
+   submission amounts. An unresolved quote or missing old executable basis
+   triggers revalidation and, where required, new authorization.
+
+Test a copied legacy home, a partially completed backfill, competing CLI
+opens, change of key while discovery is in flight, binding publish failure,
+late revocation during install, repeated settlement and false cross-provider
+matches. Exercise the actual store/engine before claiming totals reconcile.

@@ -303,3 +303,23 @@ export type {
   SessionPageCursor,
   SessionPageOptions,
 } from './session-discovery.js';
+export {
+  createApprovalDecisionStore,
+  MAX_APPROVAL_DECISION_BATCH,
+  type ApprovalDecisionStore,
+} from './approval-decision-store.js';
+export {
+  createActiveContextStore,
+  SessionActiveContextError,
+  type SessionActiveContextCommit,
+  type SessionActiveContextItem,
+} from './active-context.js';
+export {
+  createHistoryArchiveStore,
+  HistoryArchiveError,
+  type HistoryArchive,
+  type HistoryArchiveCounts,
+  type HistoryArchiveResult,
+  type HistoryArchiveStore,
+  type PreparedHistoryArchive,
+} from './history-archive-store.js';

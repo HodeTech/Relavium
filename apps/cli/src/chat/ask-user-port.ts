@@ -27,6 +27,12 @@ import type {
 } from '@relavium/core';
 import type { AbortSignalLike } from '@relavium/shared';
 
+import type { InstructionConsentDelegate } from '../instructions/loader.js';
+import {
+  prepareInstructionCard,
+  type InstructionCardRequest,
+} from '../render/tui/instruction-consent-card.js';
+
 /** What draws the card: the chat view store. */
 export interface QuestionHost {
   requestQuestion(request: AskUserRequest, signal?: AbortSignalLike): Promise<AskUserAnswer>;
@@ -40,17 +46,29 @@ export interface CheckpointHost {
   ): Promise<ToolRoundLimitDecision>;
 }
 
+export interface InstructionConsentHost {
+  readonly requestInstructionConsent: (
+    request: InstructionCardRequest,
+    signal: AbortSignal,
+  ) => Promise<'approve' | 'skip'>;
+}
+
+type CardHost = QuestionHost & CheckpointHost & InstructionConsentHost;
+
 export interface AskUserPort {
   /** Stable for the session's life; routes to whatever store is bound when a question is asked. */
   readonly delegate: AskUserDelegate;
   /** Stable for the session's life; routes to whatever store is bound when a turn reaches its checkpoint. */
   readonly checkpoint: ToolRoundLimitHook;
+  /** The build can start before its view exists. The instruction sheet waits for that bind. */
+  readonly instructions: InstructionConsentDelegate;
   /** Attach the store that draws the cards. Idempotent; the last bind wins. */
-  bind(host: QuestionHost & CheckpointHost): void;
+  bind(host: CardHost): void;
 }
 
 export function createAskUserPort(): AskUserPort {
-  let host: (QuestionHost & CheckpointHost) | undefined;
+  let host: CardHost | undefined;
+  const waiting = new Set<(next: CardHost) => void>();
   return {
     delegate: (request, signal) =>
       host === undefined
@@ -60,8 +78,30 @@ export function createAskUserPort(): AskUserPort {
       host === undefined
         ? Promise.reject(new Error('no checkpoint card is bound to this session'))
         : host.requestCheckpoint(info, signal),
+    instructions: async (request, signal) => {
+      signal.throwIfAborted();
+      if (request.purpose !== 'load') return 'skip';
+      const owner =
+        host ??
+        (await new Promise<CardHost>((resolve, reject) => {
+          const take = (next: CardHost): void => {
+            waiting.delete(take);
+            signal.removeEventListener('abort', cancel);
+            resolve(next);
+          };
+          const cancel = (): void => {
+            waiting.delete(take);
+            reject(new DOMException('Instruction consent was cancelled.', 'AbortError'));
+          };
+          waiting.add(take);
+          signal.addEventListener('abort', cancel, { once: true });
+        }));
+      signal.throwIfAborted();
+      return owner.requestInstructionConsent(prepareInstructionCard(request), signal);
+    },
     bind: (next) => {
       host = next;
+      for (const take of waiting) take(next);
     },
   };
 }

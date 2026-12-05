@@ -1,10 +1,21 @@
 import type { NativeProcessController } from '../../process/native-process-owner.js';
-import type { FsScopeTier, ToolDef, ToolDelegateName, ToolHost, ToolHostArm } from '@relavium/core';
+import type {
+  FsScopeTier,
+  ToolDef,
+  ToolDelegateName,
+  ToolHost,
+  ToolHostArm,
+  UndoCoverage,
+} from '@relavium/core';
 import type { ToolPolicy } from '@relavium/shared';
+import type { UndoJournal } from '../../undo/journal.js';
+import type { UndoWorkspace } from '../../undo/plan.js';
 
 import { createNodeEgressCapability } from './egress.js';
-import { createNodeFsCapability } from './fs.js';
+import { createNodeFsEnvironment } from './fs.js';
 import type { FsPathPolicy, HostScratchRoot } from './fs-policy.js';
+import { createNodeGitReadCapability } from './git-read.js';
+import type { SessionConfinement } from './confinement/provider.js';
 import { createNodeOsCapability } from './os.js';
 import { createNodeProcessCapability } from './process.js';
 
@@ -56,6 +67,13 @@ export function unwiredToolArms(profile: ToolEnvProfile): readonly ToolHostArm[]
 export interface AssembleToolEnvOptions {
   /** Invocation-owned native creation authority, inert until a capability actually spawns. */
   readonly nativeProcesses?: NativeProcessController;
+  readonly confinement?: SessionConfinement;
+  /**
+   * How long a command may run, in ms: the capability's default AND its ceiling, so a repository agent's own `timeout_ms` can
+   * lower the limit and never raise it (ADR-0174 §3.6). Absent ⇒ the capability's own 30 s default and 120 s ceiling, which
+   * `agent run`, workflows and the other surfaces keep.
+   */
+  readonly commandTimeoutMs?: number;
   readonly profile: ToolEnvProfile;
   /** The active filesystem scope tier (chat: `[chat].fs_scope` ?? sandboxed; run: the workflow's `fs_scope`). */
   readonly fsScopeTier: FsScopeTier;
@@ -63,6 +81,8 @@ export interface AssembleToolEnvOptions {
   readonly workspaceDir: string;
   /** Explicit host-owned operator home for the staging inventory. */
   readonly operatorHomeDir?: string;
+  readonly undo?: UndoJournal;
+  readonly onUndoCapture?: (coverage: UndoCoverage) => void | Promise<void>;
   /** Immutable host-only invocation policy; never a project-authored grant. */
   readonly fsPolicy?: FsPathPolicy;
   /** Exact host-issued private scratch descriptor; its producer owns the separate lifetime. */
@@ -84,6 +104,7 @@ export interface AssembledToolEnv {
   readonly host: ToolHost;
   /** The chat-default policy (empty allowlists). The run path overrides per node with the workflow policy. */
   readonly policy: ToolPolicy;
+  readonly undoWorkspace?: UndoWorkspace;
 }
 
 /**
@@ -110,26 +131,56 @@ export function assembleToolEnv(opts: AssembleToolEnvOptions): AssembledToolEnv 
   // Each arm reads its own entry, so a profile that leaves only one unwired wires the other, and the pre-flight
   // refuses exactly the arm this host lacks.
   const unwired = unwiredToolArms(opts.profile);
+  // Strings in committed config cannot grant roots. Capture exactly one shared host policy.
+  const {
+    capability: fs,
+    pathPolicy,
+    undoWorkspace,
+  } = createNodeFsEnvironment({
+    tier,
+    workspaceDir: opts.workspaceDir,
+    ...(opts.operatorHomeDir === undefined ? {} : { operatorHomeDir: opts.operatorHomeDir }),
+    ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
+    readOnly,
+    ...(opts.undo === undefined || opts.profile !== 'chat-read-write'
+      ? {}
+      : { undo: opts.undo, structuralOperations: true }),
+    ...(opts.onUndoCapture === undefined ? {} : { onUndoCapture: opts.onUndoCapture }),
+    ...(opts.fsPolicy === undefined ? {} : { pathPolicy: opts.fsPolicy }),
+    ...(opts.scratch === undefined ? {} : { scratch: opts.scratch }),
+  });
   const host: ToolHost = {
     yieldControl: () => new Promise<void>((resolve) => setImmediate(resolve)),
-    // Strings in committed config cannot grant roots: only the pre-admitted host policy can widen project scope.
-    fs: createNodeFsCapability({
-      tier,
-      workspaceDir: opts.workspaceDir,
-      ...(opts.operatorHomeDir === undefined ? {} : { operatorHomeDir: opts.operatorHomeDir }),
-      ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
-      readOnly,
-      ...(opts.fsPolicy === undefined ? {} : { pathPolicy: opts.fsPolicy }),
-      ...(opts.scratch === undefined ? {} : { scratch: opts.scratch }),
-    }),
+    fs,
     // The process arm itself has no read-only notion — chat-safety rests ENTIRELY on the policy layer above:
     // the allowlist, which a workflow (no approval regime) still enforces alone, and, in a chat,
     // the mode-aware approval hook, where a command outside the allowlist is a card or a refusal (ADR-0118 §1). `git_status` exposes
     // no model-controlled command. Loosening the chat `allowedCommands` in a future profile is a security-review trigger.
     process: createNodeProcessCapability({
       workspaceDir: opts.workspaceDir,
+      ...(opts.commandTimeoutMs === undefined
+        ? {}
+        : { defaultTimeoutMs: opts.commandTimeoutMs, maxTimeoutMs: opts.commandTimeoutMs }),
+      ...(opts.profile !== 'workflow-read-write' && opts.confinement !== undefined
+        ? { confinement: opts.confinement }
+        : {}),
+      ...(pathPolicy === undefined ? {} : { fsPolicy: pathPolicy }),
       ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
     }),
+    ...(pathPolicy === undefined
+      ? {}
+      : {
+          git: createNodeGitReadCapability({
+            workspaceDir: opts.workspaceDir,
+            ...(opts.profile !== 'workflow-read-write' && opts.confinement !== undefined
+              ? { confinement: opts.confinement }
+              : {}),
+            fsPolicy: pathPolicy,
+            ...(opts.nativeProcesses === undefined
+              ? {}
+              : { nativeProcesses: opts.nativeProcesses }),
+          }),
+        }),
     // egress + os: wired ONLY for the full-capability `chat-read-write` profile (ADR-0057 closes the 2.5.A
     // deferral). BOTH are GOVERNED classes that ride the fail-closed approval floor — `egress` (an
     // exfiltration sink) and `os` (`read_clipboard` reads ambient secret-bearing OS state; `notify` paints a
@@ -160,7 +211,7 @@ export function assembleToolEnv(opts: AssembleToolEnvOptions): AssembledToolEnv 
   // policy; the `{ host, policy }` shape is the ADR-0055 seam that 2.5.E/ADR-0057 populates with per-mode
   // allowlists. Pinned by the factory test so the chat default can't silently drift.
   const policy: ToolPolicy = {};
-  return { host, policy };
+  return { host, policy, ...(undoWorkspace === undefined ? {} : { undoWorkspace }) };
 }
 
 /**
@@ -229,6 +280,7 @@ function requiredArmPresent(
   if (def.requiresDelegate !== undefined && !delegates.has(def.requiresDelegate)) return false;
   if (def.policy.fsScoped)
     return host.fs !== undefined && !(readOnly && def.policy.fsWrite === true);
+  if (def.requiresGit === true) return host.git !== undefined;
   if (def.policy.spawnsProcess) return host.process !== undefined;
   if (def.policy.egress === 'mcp') return host.mcp !== undefined; // the `mcp_call` built-in also uses host.mcp
   if (def.policy.egress !== undefined) return host.egress !== undefined; // `http` / `search` → host.egress

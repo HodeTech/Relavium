@@ -1,0 +1,188 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { unwrapUntrusted } from '@relavium/core';
+import type { SessionActiveContextCommit, SessionActiveContextItem } from '@relavium/db';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { createChatRequestContext } from '../chat/request-context-port.js';
+import { resolveWorkRoot } from '../config/work-root.js';
+import type { InstructionSource } from '../instructions/discover.js';
+
+import { activeSource } from './active.js';
+import { settleSkillsScan } from './inventory.js';
+import { scanSkills } from './scan.js';
+import { ChatSkills } from './session.js';
+import { SkillTouches } from './touch.js';
+
+const cleanup: string[] = [];
+afterEach(() => {
+  for (const path of cleanup.splice(0)) rmSync(path, { recursive: true, force: true });
+});
+
+function fixture() {
+  const directory = realpathSync.native(mkdtempSync(join(tmpdir(), 'relavium-active-skills-')));
+  cleanup.push(directory);
+  const cwd = join(directory, 'project');
+  const home = join(directory, 'operator');
+  mkdirSync(join(cwd, '.git'), { recursive: true });
+  mkdirSync(home, { mode: 0o700 });
+  const skill = join(cwd, '.agents', 'skills', 'release');
+  const rules = join(cwd, '.relavium', 'rules');
+  mkdirSync(skill, { recursive: true });
+  mkdirSync(rules, { recursive: true });
+  writeFileSync(
+    join(skill, 'SKILL.md'),
+    '---\nname: release\ndescription: Plan a release.\n---\nPrivate checklist.',
+  );
+  writeFileSync(join(rules, 'release.md'), '---\npaths: []\n---\nPrivate rule.');
+  let seed: readonly SessionActiveContextItem[] = [];
+  const commitIdle = vi.fn((update: SessionActiveContextCommit) => {
+    expect(update.expected).toEqual(seed);
+    seed = update.next;
+  });
+  const store = { load: () => seed, commitIdle };
+  const project = resolveWorkRoot(cwd, home);
+  function inventory() {
+    const scan = scanSkills(project, home);
+    const approved = [...scan.skills, ...scan.rules].flatMap((entry) =>
+      entry.status === 'checked' ? [entry.source] : [],
+    );
+    return settleSkillsScan(scan, new Set(approved));
+  }
+  const context = createChatRequestContext(cwd, () => 0, home, 'UTC');
+  function open() {
+    const actor = new ChatSkills(
+      'test-session',
+      { maxFileTokens: 4000, maxTokens: 8000 },
+      500,
+      context.frameSkill,
+    );
+    actor.bindStore(store);
+    actor.setInventory(inventory());
+    context.bindSkills(actor);
+    return actor;
+  }
+  function capture(windowTokens: number) {
+    return context.source({
+      operation: 'turn',
+      turnPolicy: undefined,
+      firstAttempt: { windowTokens },
+    });
+  }
+  return { open, inventory, capture, store, skill, rules, cwd, home };
+}
+
+it('keeps model opens in-turn until committed and never includes their bodies in the version rows', async () => {
+  const { open, capture, store } = fixture();
+  const actor = open();
+  expect(capture(32_000).sections.map(unwrapUntrusted).join('')).toContain('Plan a release.');
+  actor.prepareTurn();
+  const tool = actor.beginTurn().useSkill;
+  if (tool === undefined) throw new Error('Expected an available tool.');
+  expect(await tool('release')).toContain('Private checklist.');
+  expect(capture(32_000).sections.map(unwrapUntrusted).join('')).not.toContain(
+    'Private checklist.',
+  );
+  const update = actor.pending(12);
+  if (update === undefined) throw new Error('Expected a staged activation.');
+  expect(JSON.stringify(update)).not.toContain('Private checklist.');
+  actor.discardTurn();
+  expect(actor.pending(12)).toBeUndefined();
+  expect(store.load()).toEqual([]);
+  actor.prepareTurn();
+  expect(await tool('release')).toContain('Private checklist.');
+  actor.commitIdle(12);
+  expect(capture(32_000).sections.map(unwrapUntrusted).join('')).toContain('Private checklist.');
+  expect(store.load()).toMatchObject([{ kind: 'skill', state: 'active', activatedSeq: 12 }]);
+});
+
+it('keeps a fitting required skill when the optional omission frames do not fit', () => {
+  const { open, capture, cwd } = fixture();
+  for (let index = 0; index < 30; index++) {
+    const name = `optional-${index}`;
+    const dir = join(cwd, '.agents', 'skills', name);
+    mkdirSync(dir);
+    writeFileSync(
+      join(dir, 'SKILL.md'),
+      `---\nname: ${name}\ndescription: Check an optional example.\n---\nOrdinary optional guidance.\n`,
+    );
+  }
+  const actor = open();
+  actor.prepareTurn();
+  for (let index = 0; index < 30; index++)
+    expect(actor.stageSkill(`optional-${index}`, true)).toBe('active');
+  actor.commitIdle(0);
+  actor.prepareTurn();
+  expect(actor.requireSkill('release')).toBe('active');
+  const request = capture(2_000);
+  expect(request.requiredContext).toBe(true);
+  expect(request.tokens).toBeLessThanOrEqual(500);
+  const text = request.sections.map(unwrapUntrusted).join('');
+  expect(text).toContain('Private checklist.');
+  expect(text).not.toContain('Ordinary optional guidance.');
+});
+
+it('requires explicit skill text to fit and publishes no staged body after a refusal', () => {
+  const { open, capture } = fixture();
+  const actor = open();
+  actor.prepareTurn();
+  expect(actor.requireSkill('release')).toBe('active');
+  const required = capture(32_000);
+  expect(required.requiredContext).toBe(true);
+  expect(required.sections.map(unwrapUntrusted).join('')).toContain('Private checklist.');
+  expect(capture(100).requiredContext).toBeUndefined();
+  actor.discardTurn();
+  expect(capture(32_000).requiredContext).toBeUndefined();
+  expect(capture(32_000).sections.map(unwrapUntrusted).join('')).not.toContain(
+    'Private checklist.',
+  );
+});
+
+it('drops changed active bodies on reload and preserves a stopped rule across resume', () => {
+  const { open, inventory, store, skill, rules } = fixture();
+  const actor = open();
+  const rule = inventory().rules[0];
+  if (rule?.status !== 'available') throw new Error('Expected an approved rule.');
+  actor.prepareTurn();
+  expect(actor.stageRule(rule, true)).toBe('active');
+  expect(actor.stageSkill('release', true)).toBe('active');
+  actor.commitIdle(0);
+  expect(actor.stopIdle(activeSource(rule))).toBe(true);
+  writeFileSync(
+    join(skill, 'SKILL.md'),
+    '---\nname: release\ndescription: New version.\n---\nNew body.',
+  );
+  writeFileSync(join(rules, 'release.md'), '---\npaths: []\n---\nChanged stopped rule.');
+  const resumed = open();
+  expect(resumed.claimChanged()).toEqual(['release']);
+  expect(resumed.projection()).toEqual([]);
+  expect(resumed.isSuppressed(activeSource(rule))).toBe(true);
+  expect(store.load()).toMatchObject([{ kind: 'rule', state: 'suppressed' }]);
+});
+
+it('primes nested context from a checked sibling path and keeps attachment timing distinct', async () => {
+  const { open, capture, cwd, home } = fixture();
+  const child = join(cwd, 'components', 'account');
+  const elsewhere = join(cwd, 'apps', 'shell');
+  const dependency = join(child, 'node_modules', 'third-party');
+  for (const path of [child, elsewhere, dependency]) mkdirSync(path, { recursive: true });
+  writeFileSync(join(child, 'AGENTS.md'), 'Private account guidance.');
+  writeFileSync(join(dependency, 'AGENTS.md'), 'Unrelated vendored guidance.');
+  const actor = open();
+  const touches = new SkillTouches(resolveWorkRoot(elsewhere, home), home, []);
+  const signal = new AbortController().signal;
+  const admit = vi.fn((sources: readonly InstructionSource[]) => Promise.resolve(new Set(sources)));
+  actor.prepareTurn();
+  await touches.touch(actor, join(child, 'description.ts'), false, signal, admit);
+  expect(admit.mock.calls[0]?.[0]).toMatchObject([{ path: 'components/account/AGENTS.md' }]);
+  expect(capture(32_000).sections.map(unwrapUntrusted).join('')).not.toContain('Private account');
+  actor.discardTurn();
+  actor.prepareTurn();
+  await touches.touch(actor, join(child, 'description.ts'), true, signal, admit);
+  expect(capture(32_000).sections.map(unwrapUntrusted).join('')).toContain('Private account');
+  await touches.touch(actor, join(dependency, 'index.ts'), false, signal, admit);
+  expect(admit.mock.calls.at(-1)?.[0]).toEqual([]);
+  actor.discardTurn();
+});

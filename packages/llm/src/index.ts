@@ -162,7 +162,14 @@ export type { ModelPricing } from './pricing.js';
 // The pure live/static/user merge helper (ADR-0064 §6) — reused by every surface's model catalog / picker.
 export { collapseAliasDatedPinPairs, datedPinBase, mergeModelCatalog } from './model-catalog.js';
 export type { ModelCatalogEntry, MergeModelCatalogInput, PricingSource } from './model-catalog.js';
-export { priceModel, cost, mediaCost, CostTracker } from './cost-tracker.js';
+export {
+  canBillCacheWrites,
+  canUseExplicitPromptCache,
+  priceModel,
+  cost,
+  mediaCost,
+  CostTracker,
+} from './cost-tracker.js';
 export type { CostUpdate, MediaCost, PricingOverlay } from './cost-tracker.js';
 export {
   estimateMaxNextCost,
@@ -292,6 +299,7 @@ export {
 
 export {
   estimateRequestTokens,
+  estimateTextTokens,
   MEDIA_INPUT_TOKENS,
   UNSERIALIZABLE_INPUT_TOKENS,
 } from './request-estimator.js';

@@ -13,12 +13,22 @@ import { nextMode } from '../../chat/chat-mode.js';
 import { CHAT_KEYS, type ChatKeyPress } from './chat-keys.js';
 import { CHAT_HEADER_ROWS } from './chat-layout.js';
 import { chatGrid } from './chat-grid.js';
+import { queueDraft } from './queue-host.js';
+import {
+  beginQueuedTurn,
+  claimQueued,
+  pauseQueue,
+  removeQueuedHead,
+  settleQueueTurn,
+  stopAndContinueQueue,
+} from './type-ahead-queue.js';
 import {
   mountHostedChat,
   mountStandaloneChat,
   type ChatMount,
 } from './surface-matrix/chat-host.js';
-import type { Variant } from './surface-matrix/variants.js';
+import { testReportPopup } from './surface-matrix/popup-fixture.js';
+import { cellsOf, type Variant } from './surface-matrix/variants.js';
 import type { SessionViewSeed } from './session-view-model.js';
 import type { ClipboardWriter } from '../clipboard.js';
 
@@ -62,6 +72,134 @@ const MENTION_READER = {
   read: () => Promise.resolve({ content: 'x', sizeBytes: 1 }),
 };
 
+describe.each(['home', 'standalone'] as const)('%s claimed Enter', (host) => {
+  it('does not release a paused head on a repeat of Enter pressed before the stop settled', async () => {
+    const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
+    const onAbort = vi.fn();
+    const mounted =
+      host === 'home'
+        ? await mountHostedChat(variant, { hosted: { session: { onAbort } } })
+        : mountStandaloneChat(variant, { standalone: { onAbort } });
+    const event = { sessionId: 'matrix-session', timestamp: '2026-12-02T00:00:00.000Z' };
+    const clock = vi.spyOn(performance, 'now');
+    const start = performance.now();
+    try {
+      await mounted.settle();
+      clock.mockReturnValue(start);
+      mounted.store.apply({ ...event, type: 'session:turn_started', sequenceNumber: 10 });
+      await mounted.typeLine('queued message');
+      expect(mounted.store.getSnapshot().queue.items).toHaveLength(1);
+      clock.mockReturnValue(start + 2100);
+      mounted.key('\x03');
+      await vi.waitFor(() => expect(onAbort).toHaveBeenCalledOnce());
+      expect(mounted.store.getSnapshot().queue.paused).toBe(true);
+      expect(mounted.store.getSnapshot().state.status).toBe('running');
+      clock.mockReturnValue(start + 2200);
+      mounted.key('\r');
+      await mounted.settle();
+      mounted.store.apply({
+        ...event,
+        type: 'session:turn_completed',
+        sequenceNumber: 11,
+        stopReason: 'aborted',
+        tokensUsed: { input: 0, output: 0 },
+      });
+      await mounted.settle();
+      clock.mockReturnValue(start + 4000);
+      mounted.key('\r');
+      await mounted.settle();
+      expect(mounted.submitted).toEqual([]);
+      expect(mounted.store.getSnapshot().queue.items).toHaveLength(1);
+      clock.mockReturnValue(start + 6101);
+      mounted.key('\r');
+      await mounted.settle();
+      expect(mounted.submitted).toEqual(['queued message']);
+    } finally {
+      clock.mockRestore();
+      mounted.unmount();
+    }
+  });
+
+  it.each(['release', 'picker'] as const)(
+    'does not repeat from %s into a later question',
+    async (action) => {
+      const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
+      const reader = {
+        ...MENTION_READER,
+        list: () =>
+          Promise.resolve([{ name: 'README.md', type: 'file' as const, path: 'README.md' }]),
+      };
+      const mounted =
+        host === 'home'
+          ? await mountHostedChat(variant, { hosted: { session: { mentionReader: reader } } })
+          : mountStandaloneChat(variant, { standalone: { mentionReader: reader } });
+      let restoreClock = (): void => {};
+      const turnStarted = {
+        type: 'session:turn_started',
+        sessionId: 'matrix-session',
+        sequenceNumber: 10,
+        timestamp: '2026-12-02T00:00:00.000Z',
+      } as const;
+      try {
+        await mounted.settle();
+        if (action === 'release') {
+          queueDraft(mounted.store, 'queued message', [], true);
+          mounted.store.updateQueue(pauseQueue);
+        } else {
+          mounted.store.apply(turnStarted);
+          mounted.key('@');
+          expect(await mounted.until(() => mounted.text().includes('README.md'))).toBe(true);
+        }
+        const started = performance.now();
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(started);
+        restoreClock = () => {
+          clock.mockRestore();
+        };
+        mounted.key('\r');
+        await mounted.settle();
+        if (action === 'release') {
+          expect(mounted.submitted).toEqual(['queued message']);
+          mounted.store.apply(turnStarted);
+        }
+        clock.mockReturnValue(started + 100);
+        let answer: unknown;
+        const question = mounted.store.requestQuestion({
+          questions: [
+            {
+              header: 'Pick',
+              question: 'Select an answer?',
+              multiSelect: false,
+              options: [
+                { label: 'First', description: 'Default' },
+                { label: 'Second', description: 'Explicit' },
+              ],
+            },
+          ],
+        });
+        void question.then(
+          (value) => {
+            answer = value;
+          },
+          () => {},
+        );
+        expect(await mounted.until(() => mounted.text().includes('Select an answer?'))).toBe(true);
+        await mounted.settle();
+        clock.mockReturnValue(started + 1800);
+        mounted.key('\r');
+        await mounted.settle();
+        expect(mounted.store.getSnapshot().question).toBeDefined();
+        mounted.key('2');
+        await mounted.settle();
+        expect(answer).toMatchObject({ answers: [{ selected: ['Second'] }] });
+      } finally {
+        restoreClock();
+        mounted.store.sealToolPreviews();
+        mounted.unmount();
+      }
+    },
+  );
+});
+
 /** A conversation long enough to scroll in the full-screen view. */
 const LONG: SessionViewSeed = {
   transcript: Array.from({ length: 40 }, (_, turn) => [
@@ -87,6 +225,7 @@ async function mount(
   variant: Variant,
   seed?: SessionViewSeed,
   wiring: Wiring = {},
+  afterSubmit?: (message: string) => Promise<void>,
 ): Promise<Mounted> {
   const onModeChange = vi.fn();
   const onAbort = vi.fn();
@@ -95,10 +234,12 @@ async function mount(
     host === 'chat'
       ? await mountHostedChat(variant, {
           ...(seed === undefined ? {} : { seed }),
+          ...(afterSubmit === undefined ? {} : { afterSubmit }),
           hosted: { session: ports, home: { props: wiring } },
         })
       : mountStandaloneChat(variant, {
           ...(seed === undefined ? {} : { seed }),
+          ...(afterSubmit === undefined ? {} : { afterSubmit }),
           standalone: { ...ports, ...wiring },
         });
   await m.settle();
@@ -106,6 +247,522 @@ async function mount(
 }
 
 const ALT: Variant = { renderer: 'alt', color: false, size: { cols: 100, rows: 30 } };
+
+describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host) => {
+  const event = { sessionId: 'matrix-session', timestamp: '2026-12-02T00:00:00.000Z' };
+  const startTurn = (m: ChatMount, sequenceNumber: number) =>
+    m.store.apply({ ...event, type: 'session:turn_started', sequenceNumber });
+  const finishTurn = (m: ChatMount, sequenceNumber: number, stopReason: 'stop' | 'aborted') =>
+    m.store.apply({
+      ...event,
+      type: 'session:turn_completed',
+      sequenceNumber,
+      stopReason,
+      tokensUsed: { input: 0, output: 0 },
+    });
+
+  it.each(cellsOf(({ size }) => size.rows >= 24))(
+    'keeps the waiting status and auto disclosure together in $renderer color=$color $size.cols×$size.rows',
+    async (variant) => {
+      const { m } = await mount(host, variant);
+      try {
+        m.store.setMode('auto');
+        queueDraft(m.store, 'first pending', [], true);
+        queueDraft(m.store, 'second pending', [], true);
+        m.store.updateQueue(stopAndContinueQueue);
+        await vi.waitFor(() => {
+          expect(m.text()).toContain('continuing after stop');
+          expect(m.text()).toMatch(/auto (unasked|can continue without asking)/u);
+        });
+        m.store.updateQueue((queue) => claimQueued(settleQueueTurn(queue, true), false));
+        await vi.waitFor(() => {
+          expect(m.text()).toContain('preparing to send');
+          expect(m.text()).toMatch(/auto (unasked|can continue without asking)/u);
+        });
+        m.store.updateQueue((queue) =>
+          queue.release === undefined ? queue : beginQueuedTurn(queue, queue.release),
+        );
+        startTurn(m, 10);
+        queueDraft(m.store, 'added during preparation', [], true);
+        await vi.waitFor(() => {
+          const text = m.text();
+          expect(text).toContain('2 preparing to send · 1 waiting');
+          expect(text).toContain('first pending');
+          expect(text).toContain('added during preparation');
+          expect(text).toContain('Esc pauses the queue');
+          expect(text).not.toContain('Esc stop & continue');
+          expect(text).toMatch(/auto (unasked|can continue without asking)/u);
+        });
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+
+  it.each([
+    ['alt', true],
+    ['inline', true],
+    ['alt', false],
+    ['inline', false],
+  ] as const)(
+    'keeps waiting messages recoverable at the session cap in %s (known cap %s)',
+    async (renderer, proactive) => {
+      const { m } = await mount(host, { ...ALT, renderer, size: { cols: 80, rows: 24 } });
+      try {
+        let reached = false;
+        if (proactive) m.store.bindSessionTurnCap(() => (reached ? 50 : undefined));
+        startTurn(m, 10);
+        queueDraft(m.store, 'first waiting', [], true);
+        queueDraft(m.store, 'second waiting', [], true);
+        reached = true;
+        m.store.apply({
+          ...event,
+          type: 'session:turn_completed',
+          sequenceNumber: 11,
+          stopReason: proactive ? 'stop' : 'error',
+          tokensUsed: { input: 0, output: 0 },
+          ...(proactive
+            ? {}
+            : {
+                error: {
+                  code: 'turn_limit',
+                  message: 'session reached its hard cap of 50 turns',
+                  retryable: false,
+                },
+              }),
+        });
+        await vi.waitFor(() => {
+          const text = m.text();
+          expect(text).toContain('Turn limit 50 reached');
+          if (!proactive) expect(text).toContain('Session turn limit reached (limit 50)');
+          expect(text).toContain('↑ take back');
+          expect(text).not.toContain('Enter send waiting');
+        });
+        m.key('\r');
+        await m.settle();
+        expect(m.submitted).toEqual([]);
+        expect(m.store.getSnapshot().queue.items.map(({ text }) => text)).toEqual([
+          'first waiting',
+          'second waiting',
+        ]);
+        m.key('\x1b[A');
+        await vi.waitFor(() => expect(m.store.getSnapshot().queue.items).toHaveLength(1));
+        m.key('\r');
+        await m.settle();
+        expect(m.text()).toMatch(/[›>] second waiting/u);
+        expect(m.submitted).toEqual([]);
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+
+  it.each(['alt', 'inline'] as const)(
+    'sends one turn with all waiting messages after the composer stop in %s',
+    async (renderer) => {
+      const batch = 'first follow-up\n\nsecond follow-up';
+      const stop = renderer === 'inline' ? '\x1b[27;1:1u' : '\x1b';
+      const repeat = renderer === 'inline' ? '\x1b[27;1:2u' : '\x1b';
+      let finishFirstTurn = (): void => {};
+      const firstTurn = new Promise<void>((resolve) => {
+        finishFirstTurn = resolve;
+      });
+      const questionStop = new AbortController();
+      const { m, onAbort } = await mount(
+        host,
+        { renderer, color: false, size: { cols: 80, rows: 24 } },
+        undefined,
+        {},
+        (message) => (message === batch ? firstTurn : Promise.resolve()),
+      );
+      try {
+        startTurn(m, 10);
+        await m.typeLine('first follow-up');
+        await m.typeLine('second follow-up');
+        m.key('unsent draft ');
+        await m.settle();
+        m.key('@');
+        await vi.waitFor(() => expect(m.text()).toContain('README.md'));
+        m.key('\x1b[B');
+        await m.settle();
+        m.key('\r');
+        await vi.waitFor(() => {
+          expect(m.text()).toContain('@README.md');
+          expect(m.text()).toContain('2 messages waiting');
+          expect(m.text()).toContain('Esc stop & continue');
+          expect(m.text()).toContain('[Ctrl+C] pause');
+          expect(m.text()).not.toMatch(/1\s+first follow-up/u);
+        });
+        m.key(stop);
+        await vi.waitFor(() => expect(onAbort).toHaveBeenCalledOnce());
+        expect(m.submitted).toEqual([]);
+        finishTurn(m, 11, 'aborted');
+        await vi.waitFor(() => expect(m.submitted).toEqual([batch]));
+        startTurn(m, 12);
+        const question = m.store.requestQuestion(
+          {
+            questions: [
+              {
+                header: 'Pick',
+                question: 'Continue?',
+                multiSelect: false,
+                options: [
+                  { label: 'One', description: 'First choice' },
+                  { label: 'Two', description: 'Second choice' },
+                ],
+              },
+            ],
+          },
+          questionStop.signal,
+        );
+        const questionRejected = expect(question).rejects.toThrow();
+        await vi.waitFor(() => expect(m.store.getSnapshot().question).toBeDefined());
+        if (renderer === 'inline') {
+          m.key('\x1b[D');
+          await m.settle();
+        }
+        m.key(repeat);
+        await m.settle();
+        expect(onAbort).toHaveBeenCalledOnce();
+        expect(m.store.getSnapshot().question).toBeDefined();
+        questionStop.abort();
+        await questionRejected;
+        finishTurn(m, 13, 'stop');
+        finishFirstTurn();
+        m.key(repeat);
+        await m.settle();
+        expect(m.submitted).toEqual([batch]);
+        expect(m.text()).toContain('unsent draft @README.md');
+        expect(m.store.getSnapshot().queue.items).toHaveLength(0);
+      } finally {
+        questionStop.abort();
+        finishFirstTurn();
+        m.unmount();
+      }
+    },
+  );
+
+  it.each(['normal completion', 'manual resume'] as const)(
+    'sends one waiting turn on %s',
+    async (trigger) => {
+      const { m, onAbort } = await mount(host, ALT);
+      try {
+        startTurn(m, 10);
+        await m.typeLine('prepare the report');
+        await m.typeLine('show only totals');
+        if (trigger === 'manual resume') {
+          m.key('\x03');
+          await vi.waitFor(() => expect(onAbort).toHaveBeenCalledOnce());
+          finishTurn(m, 11, 'aborted');
+          await m.settle();
+          expect(m.submitted).toEqual([]);
+          expect(m.store.getSnapshot().queue.items).toHaveLength(2);
+          m.key('\x1b[D');
+          await vi.waitFor(() => expect(m.text()).toContain('Enter send waiting'));
+          m.key('\r');
+        } else {
+          finishTurn(m, 11, 'stop');
+        }
+        await vi.waitFor(() =>
+          expect(m.submitted).toEqual(['prepare the report\n\nshow only totals']),
+        );
+        expect(m.store.getSnapshot().queue.items).toHaveLength(0);
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+
+  it('keeps pending messages paused when a question owns the stop', async () => {
+    const { m, onAbort } = await mount(host, ALT);
+    try {
+      const abort = new AbortController();
+      onAbort.mockImplementation(() => abort.abort());
+      startTurn(m, 10);
+      await m.typeLine('waiting for the question');
+      const answer = m.store.requestQuestion(
+        {
+          questions: [
+            {
+              header: 'Pick',
+              question: 'Choose?',
+              multiSelect: false,
+              options: [
+                { label: 'One', description: 'First choice' },
+                { label: 'Two', description: 'Second choice' },
+              ],
+            },
+          ],
+        },
+        abort.signal,
+      );
+      const rejected = expect(answer).rejects.toThrow();
+      await vi.waitFor(() => expect(m.store.getSnapshot().question).toBeDefined());
+      m.key('\x1b');
+      await rejected;
+      await vi.waitFor(() => expect(onAbort).toHaveBeenCalledOnce());
+      finishTurn(m, 11, 'aborted');
+      await m.settle();
+      expect(m.submitted).toEqual([]);
+      expect(m.store.getSnapshot().queue.paused).toBe(true);
+    } finally {
+      m.unmount();
+    }
+  });
+
+  it.each(['prefix', 'remove'] as const)(
+    'drops stale %s keys when the head changes',
+    async (kind) => {
+      const { m, onAbort } = await mount(host, ALT);
+      try {
+        startTurn(m, 10);
+        await m.typeLine('first pending');
+        await m.typeLine('second pending');
+        m.key('draft');
+        await vi.waitFor(() => {
+          expect(m.text()).toContain('> draft');
+          expect(m.text()).toContain('[Ctrl+X] [q] Queue');
+        });
+        m.key('\x18qd');
+        await m.settle();
+        expect(m.store.getSnapshot().queue.items).toHaveLength(2);
+        expect(m.text()).not.toMatch(/draft[qd]/u);
+        m.key(kind === 'prefix' ? '\x18' : '\x18q');
+        await vi.waitFor(() =>
+          expect(m.text()).toContain(
+            kind === 'prefix' ? '[q] Queue · Esc back' : '[d] Remove message',
+          ),
+        );
+        const head = m.store.getSnapshot().queue.items[0];
+        if (head === undefined) throw new Error('Expected the displayed pending message');
+        m.store.updateQueue((queue) => removeQueuedHead(queue, head));
+        m.key(kind === 'prefix' ? 'q' : 'd');
+        await m.settle();
+        expect(m.store.getSnapshot().queue.items.map((item) => item.text)).toEqual([
+          'second pending',
+        ]);
+        expect(m.text()).not.toMatch(/draft[qd]/u);
+        expect(onAbort).not.toHaveBeenCalled();
+        expect(m.submitted).toEqual([]);
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+
+  it.each(['prefix', 'remove'] as const)(
+    'keeps a held Escape from stopping the answer after closing %s',
+    async (kind) => {
+      const { m, onAbort } = await mount(host, ALT);
+      try {
+        startTurn(m, 10);
+        await m.typeLine('waiting message');
+        m.key(kind === 'prefix' ? '\x18' : '\x18q');
+        await vi.waitFor(() => expect(m.store.getSnapshot().queueControls?.kind).toBe(kind));
+        m.key('\x1b');
+        await vi.waitFor(() => expect(m.store.getSnapshot().queueControls).toBeUndefined());
+        m.key('\x1b');
+        await m.settle();
+        expect(onAbort).not.toHaveBeenCalled();
+        expect(m.submitted).toEqual([]);
+        expect(m.store.getSnapshot().queue.continueAfterStop).toBeUndefined();
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+
+  it('offers removal only when the focused preview contains visible message text', async () => {
+    const { m } = await mount(host, { ...ALT, size: { cols: 80, rows: 24 } });
+    try {
+      startTurn(m, 10);
+      await m.typeLine('─'.repeat(80) + 'first pending');
+      await m.typeLine('\u2800');
+      m.key('\x18q');
+      await vi.waitFor(() => {
+        expect(m.text()).toContain('first pending');
+        expect(m.text()).toContain('[d] Remove message');
+      });
+      await m.settle();
+      m.key('d');
+      await vi.waitFor(() => expect(m.store.getSnapshot().queue.items).toHaveLength(1));
+      m.key('\x18q');
+      await vi.waitFor(() => {
+        expect(m.text()).toContain('Preview unavailable');
+        expect(m.text()).toContain('Esc back');
+        expect(m.text()).not.toContain('[d] Remove message');
+      });
+      await m.settle();
+      m.key('\x1b[100;1:1u');
+      await m.settle();
+      m.key('\x1b');
+      await vi.waitFor(() => expect(m.store.getSnapshot().queueControls).toBeUndefined());
+      m.key('\x1b[100;1:2u');
+      await m.settle();
+      expect(m.text()).not.toMatch(/> d/u);
+      expect(m.store.getSnapshot().queue.items.map((item) => item.text)).toEqual(['\u2800']);
+      expect(m.submitted).toEqual([]);
+    } finally {
+      m.unmount();
+    }
+  });
+
+  it('keeps a reported repeat of the removal key out of the draft after typing', async () => {
+    const { m } = await mount(host, ALT);
+    try {
+      startTurn(m, 10);
+      await m.typeLine('first pending');
+      await m.typeLine('second pending');
+      m.key('\x18q');
+      await vi.waitFor(() => expect(m.text()).toContain('[d] Remove message'));
+      await m.settle();
+      m.key('\x1b[100;1:1u');
+      await vi.waitFor(() => expect(m.store.getSnapshot().queue.items).toHaveLength(1));
+      m.key('draft');
+      await vi.waitFor(() => expect(m.text()).toContain('> draft'));
+      m.key('\x1b[100;1:2u');
+      await m.settle();
+      expect(m.text()).not.toContain('draftd');
+      m.key('\x1b[100;1:1u');
+      await vi.waitFor(() => expect(m.text()).toContain('> draftd'));
+    } finally {
+      m.unmount();
+    }
+  });
+
+  it('pauses on a legacy double-Escape chunk that is indistinguishable from Alt+Escape', async () => {
+    const { m, onAbort } = await mount(host, ALT);
+    try {
+      startTurn(m, 10);
+      await m.typeLine('waiting message');
+      m.key('\x1b\x1b');
+      await vi.waitFor(() => expect(onAbort).toHaveBeenCalledOnce());
+      finishTurn(m, 11, 'aborted');
+      await m.settle();
+      expect(m.submitted).toEqual([]);
+      expect(m.store.getSnapshot().queue.paused).toBe(true);
+    } finally {
+      m.unmount();
+    }
+  });
+
+  it('keeps the file picker dismissal from stopping the answer on a held Escape', async () => {
+    const { m, onAbort } = await mount(host, ALT);
+    try {
+      startTurn(m, 10);
+      await m.typeLine('waiting message');
+      m.key('@');
+      await vi.waitFor(() => expect(m.text()).toContain('README.md'));
+      m.key('\x1b');
+      await vi.waitFor(() => expect(m.text()).not.toContain('README.md'));
+      m.key('\x1b');
+      await m.settle();
+      expect(onAbort).not.toHaveBeenCalled();
+      expect(m.text()).toContain('> @');
+      expect(m.submitted).toEqual([]);
+    } finally {
+      m.unmount();
+    }
+  });
+
+  it('keeps a reported Escape repeat from closing a later report popup', async () => {
+    const { m } = await mount(host, ALT);
+    try {
+      queueDraft(m.store, 'waiting message', [], true);
+      m.store.updateQueue(pauseQueue);
+      await vi.waitFor(() => expect(m.text()).toContain('[Ctrl+X] [q] Queue'));
+      m.key('\x18q');
+      await vi.waitFor(() => expect(m.text()).toContain('[d] Remove message'));
+      m.key('\x1b[27;1:1u');
+      await vi.waitFor(() => expect(m.store.getSnapshot().queueControls).toBeUndefined());
+      expect(m.popups.openForUser(testReportPopup('chat')).opened).toBe(true);
+      await m.settle();
+      m.key('\x1b[27;1:2u');
+      await m.settle();
+      expect(m.popups.getSnapshot().open).toBe(true);
+      m.key('\x1b[27;1:1u');
+      await vi.waitFor(() => expect(m.popups.getSnapshot().open).toBe(false));
+    } finally {
+      m.unmount();
+    }
+  });
+
+  it('keeps a reported interrupt repeat in its dismissed queue view', async () => {
+    const { m, onAbort } = await mount(host, ALT);
+    try {
+      startTurn(m, 10);
+      await m.typeLine('waiting message');
+      m.key('\x18q');
+      await vi.waitFor(() => expect(m.text()).toContain('[d] Remove message'));
+      m.key('\x1b[99;5:1u');
+      await vi.waitFor(() => expect(m.store.getSnapshot().queueControls).toBeUndefined());
+      m.key('\x1b[99;5:2u');
+      await m.settle();
+      expect(onAbort).not.toHaveBeenCalled();
+      m.key('\x1b[99;5:1u');
+      await vi.waitFor(() => expect(onAbort).toHaveBeenCalledOnce());
+      expect(m.store.getSnapshot().queue.paused).toBe(true);
+    } finally {
+      m.unmount();
+    }
+  });
+});
+
+it('gives the Home queue controls the first Escape during a transcript selection', async () => {
+  const { m } = await mount('chat', ALT);
+  try {
+    m.store.appendUser('Select this piece of chat');
+    queueDraft(m.store, 'pending while idle', [], true);
+    m.store.updateQueue(pauseQueue);
+    await vi.waitFor(() => expect(m.text()).toContain('[Ctrl+X] [q] Queue'));
+    await m.settle();
+    const row = m.frame().findLastIndex((line) => line.includes('Select this piece of chat')) + 1;
+    expect(row).toBeGreaterThan(0);
+    m.key(`\x1b[<0;1;${row}M`);
+    await m.settle();
+    m.key('\x18q');
+    await vi.waitFor(() => expect(m.text()).toContain('[d] Remove message'));
+    m.key('\x1b');
+    await vi.waitFor(() => expect(m.store.getSnapshot().queueControls).toBeUndefined());
+    expect(m.store.getSnapshot().queue.items).toHaveLength(1);
+    expect(m.submitted).toEqual([]);
+  } finally {
+    m.unmount();
+  }
+});
+
+it.each(['alt', 'inline'] as const)(
+  'invalidates a removal frame at a row-only resize in standalone %s',
+  async (renderer) => {
+    const { m } = await mount('standalone-chat', {
+      renderer,
+      color: false,
+      size: { cols: 80, rows: 24 },
+    });
+    try {
+      m.store.apply({
+        type: 'session:turn_started',
+        sessionId: 'matrix-session',
+        sequenceNumber: 10,
+        timestamp: new Date().toISOString(),
+      });
+      await m.typeLine('first pending');
+      await m.typeLine('second pending');
+      m.key('\x18q');
+      await vi.waitFor(() => expect(m.text()).toContain('[d] Remove message'));
+      await m.settle();
+      m.resize(80, 23);
+      m.key('d');
+      await m.settle();
+      expect(m.store.getSnapshot().queue.items.map((item) => item.text)).toEqual([
+        'first pending',
+        'second pending',
+      ]);
+    } finally {
+      m.unmount();
+    }
+  },
+);
 
 /**
  * A key that moves by a word: back from the end of `one two` to the start of `two` (where the `X` lands), and forward again past it (where the `Y`
@@ -145,6 +802,83 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       await m.settle();
       pressAll(m, 'send');
       await vi.waitFor(() => expect(m.submitted).toEqual(['hello', '/mode']));
+      m.store.apply({
+        type: 'session:turn_started',
+        sessionId: 'matrix-session',
+        sequenceNumber: 10,
+        timestamp: '2026-11-25T00:00:00.000Z',
+      });
+      await m.typeLine('next draft');
+      await vi.waitFor(() => expect(m.store.getSnapshot().queue.items).toHaveLength(1));
+      expect(m.submitted).toEqual(['hello', '/mode']);
+      m.store.apply({
+        type: 'session:turn_completed',
+        sessionId: 'matrix-session',
+        sequenceNumber: 11,
+        timestamp: '2026-11-25T00:00:01.000Z',
+        stopReason: 'stop',
+        tokensUsed: { input: 0, output: 0 },
+      });
+      await vi.waitFor(() => expect(m.submitted).toEqual(['hello', '/mode', 'next draft']));
+    } finally {
+      m.unmount();
+    }
+  },
+  queueRecall: async (host) => {
+    const { m } = await mount(host, ALT);
+    try {
+      m.store.apply({
+        type: 'session:turn_started',
+        sessionId: 'matrix-session',
+        sequenceNumber: 10,
+        timestamp: '2026-11-25T00:00:00.000Z',
+      });
+      await m.typeLine('first item');
+      await m.typeLine('newest item');
+      pressAll(m, 'queueRecall');
+      await vi.waitFor(() => {
+        expect(m.store.getSnapshot().queue.items.map((item) => item.text)).toEqual(['first item']);
+        expect(m.text()).toContain('newest item');
+      });
+      expect(m.submitted).toEqual([]);
+    } finally {
+      m.unmount();
+    }
+  },
+  queueManage: async (host) => {
+    const { m, onAbort } = await mount(host, { ...ALT, size: { cols: 80, rows: 24 } });
+    try {
+      m.store.apply({
+        type: 'session:turn_started',
+        sessionId: 'matrix-session',
+        sequenceNumber: 10,
+        timestamp: '2026-12-02T00:00:00.000Z',
+      });
+      await m.typeLine('\nremove this');
+      await m.typeLine('keep this');
+      m.key('my draft');
+      await m.settle();
+      await vi.waitFor(() => expect(m.text()).toContain('[Ctrl+X] [q] Queue'));
+      pressAll(m, 'queueManage', 0);
+      await vi.waitFor(() => expect(m.text()).toContain('[q] Queue · Esc back'));
+      pressAll(m, 'queueManage', 1);
+      await vi.waitFor(() => {
+        expect(m.text()).toContain('[d] Remove message · Esc back');
+        expect(m.text()).toContain('remove this');
+        expect(m.text()).not.toContain('Esc stops the turn');
+      });
+      await m.settle();
+      m.key('d');
+      await vi.waitFor(() => {
+        expect(m.store.getSnapshot().queue.items.map((item) => item.text)).toEqual(['keep this']);
+        expect(m.text()).toContain('Removed the waiting message · Esc stop & continue');
+      });
+      m.key('dd');
+      await m.settle();
+      expect(m.text()).toContain('my draft');
+      expect(m.text()).not.toContain('my draftd');
+      expect(m.submitted).toEqual([]);
+      expect(onAbort).not.toHaveBeenCalled();
     } finally {
       m.unmount();
     }
@@ -333,7 +1067,7 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       const was = m.store.getSnapshot().mode;
       pressAll(m, 'mode');
       await vi.waitFor(() => expect(onModeChange).toHaveBeenCalledOnce());
-      expect(onModeChange).toHaveBeenCalledWith(nextMode(was));
+      expect(onModeChange).toHaveBeenCalledWith(nextMode(was), 'cycle');
     } finally {
       m.unmount();
     }
@@ -499,7 +1233,17 @@ describe('every key `/help` lists for a chat does what its verb says', () => {
 
   it('says exactly these words for exactly these keys, in this order (a verb changed to say something else is a decision, not a drift)', () => {
     expect(Object.entries(CHAT_KEYS).map(([id, key]) => [id, key.keys, key.verb])).toEqual([
-      ['send', 'Enter', 'send what you typed, or run the command'],
+      [
+        'send',
+        'Enter',
+        'queue a plain draft during work. When idle, send the draft, run the command, or send waiting messages together from an empty prompt',
+      ],
+      ['queueRecall', '↑', 'from an empty draft, take the last queued message back to edit it'],
+      [
+        'queueManage',
+        'Ctrl+X then q',
+        'open the waiting message controls to remove the shown message',
+      ],
       ['newline', 'Ctrl+J', 'add a line to what you are typing'],
       [
         'history',
@@ -518,7 +1262,7 @@ describe('every key `/help` lists for a chat does what its verb says', () => {
       ['search', 'Ctrl+R', 'search the messages you sent before'],
       ['mode', 'Shift+Tab', 'change the mode, between turns'],
       ['thinking', 'Ctrl+T', 'show or hide the reasoning of the model'],
-      ['stop', 'Esc', 'stop the running turn and keep the chat'],
+      ['stop', 'Esc', 'stop the running turn from the composer and continue with waiting messages'],
       ['scroll', 'PgUp/PgDn', 'scroll the conversation (the full-screen view)'],
       ['wheel', 'Mouse wheel', 'scroll the conversation (the full-screen view)'],
       ['select', 'Mouse drag', 'select text and copy it (the full-screen view)'],
@@ -530,7 +1274,7 @@ describe('every key `/help` lists for a chat does what its verb says', () => {
       [
         'interrupt',
         'Ctrl+C',
-        'clear what you typed; on an empty prompt, press twice to end the chat (back to the Home, in a chat the Home opened)',
+        'stop the turn and pause waiting messages. When idle, clear the draft, then a paused queue. Press twice when empty to leave',
       ],
     ]);
   });

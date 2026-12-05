@@ -374,8 +374,7 @@ workflow:
 });
 
 describe('the chat turn limits (ADR-0136)', () => {
-  it('keeps the published bounds and the absolute backstop in step', () => {
-    // The checkpoint interval and the hard stop may be set up to the number the engine will never pass.
+  it('keeps the published configured bounds in step', () => {
     expect(CHAT_LIMITS.checkpoint_tool_turns.max).toBe(ABSOLUTE_TOOL_ROUNDS);
     expect(CHAT_LIMITS.max_tool_turns.max).toBe(ABSOLUTE_TOOL_ROUNDS);
     expect(ABSOLUTE_TOOL_ROUNDS * ADMISSION_CEILINGS.toolCallsPerResponse).toBe(4096);
@@ -417,17 +416,13 @@ describe('the chat turn limits (ADR-0136)', () => {
 
   it('refuses a REQUIRED limit that is absent (an untyped caller), while an optional one may be', () => {
     const issues: GraphIssue[] = [];
-    collectTurnLimitIssues(
-      { maxToolTurns: undefined as never, maxToolCorrections: 3 },
-      undefined,
-      issues,
-    );
+    collectTurnLimitIssues({ maxToolCorrections: 3 }, undefined, issues);
     collectTurnLimitIssues(
       { maxToolTurns: 16, maxToolCorrections: undefined as never },
       undefined,
       issues,
     );
-    expect(issues.map((i) => i.field)).toEqual(['maxToolTurns', 'maxToolCorrections']);
+    expect(issues.map((i) => i.field)).toEqual(['maxToolCorrections']);
     const optionalOnly: GraphIssue[] = [];
     collectTurnLimitIssues({ maxToolTurns: 16, maxToolCorrections: 3 }, undefined, optionalOnly);
     expect(optionalOnly).toEqual([]);

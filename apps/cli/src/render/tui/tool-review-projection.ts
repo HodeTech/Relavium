@@ -1,8 +1,7 @@
 import { secretShapedRanges, type ToolPreview } from '@relavium/core';
-import { secretMaskRanges } from '@relavium/llm/scrub-secrets';
-import { sanitizeUntrusted, stripTerminalControls } from '../sanitize.js';
+import { untrustedSecretMaskRanges } from '../sanitize.js';
 import { isNarrowEmojiBase, isWidthRiskCodePoint } from './screen-text.js';
-import { displayWidth, isPrepend } from './viewport.js';
+import { BLANK_DISPLAY_CODE_POINTS, displayWidth, isPrepend } from './viewport.js';
 
 export interface SourceRange {
   readonly field: number;
@@ -120,17 +119,8 @@ function unionRanges(
  * runs before the engine's are added.
  */
 function analyseText(text: string, command = false): TextAnalysis {
-  let spans: readonly SourceSpan[] = secretMaskRanges(text);
-  let projected = '',
-    cursor = 0;
-  for (const span of spans) {
-    projected += text.slice(cursor, span.start) + '[REDACTED]';
-    cursor = span.end;
-  }
-  projected += text.slice(cursor);
-  if (stripTerminalControls(projected) !== sanitizeUntrusted(text))
-    spans = [{ start: 0, end: text.length }];
-  if (command) spans = unionRanges(spans, secretShapedRanges(text));
+  const diagnostic = untrustedSecretMaskRanges(text);
+  const spans = command ? unionRanges(diagnostic, secretShapedRanges(text)) : diagnostic;
   const byteIndex = [{ offset: 0, bytes: 0 }];
   let offset = 0,
     bytes = 0,
@@ -402,7 +392,7 @@ function buildReviewDocument(
 }
 
 const INVISIBLE = /[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/u;
-const BLANKS = new Set([0x2800, 0x16fe4, 0x1d159]);
+const BLANKS = new Set<number>(BLANK_DISPLAY_CODE_POINTS);
 const COMBINING = /\p{M}/u;
 /** The halfwidth voiced and semi-voiced sound marks: they extend the cluster before them, so after an emoji they join it (review round 5). */
 const HALFWIDTH_VOICED = /^[\uFF9E\uFF9F]$/u;

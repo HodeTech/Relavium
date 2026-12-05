@@ -1,0 +1,86 @@
+# Operate the model catalog
+
+- **Status**: Proposed operator runbook for [MVP-9](../roadmap/phases/mvp-9.md).
+- **Related**: [Signed model catalog](../reference/shared-core/signed-model-catalog.md), [CLI catalog commands](../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands-proposed).
+
+Use staging and test trust roots until the stable environment passes the plan's
+qualification. The commands referenced here belong to the proposed implementation.
+This runbook records who acts, what to verify and how to recover. The catalog
+reference owns the publishing and verification contract.
+
+## Take custody
+
+1. Name the publisher owners, a backup with authority to act, and the root
+   custodians. Record who can change repository policy, request a signature,
+   deploy static metadata or change the domain. Practice restoring those roles
+   using the documented recovery process.
+2. Verify the stable origin and TLS, accessible mirrors/bundle access,
+   source-use conditions, domain recovery and log retention. Establish
+   independent staging trust and protected publication.
+3. Run the staleness, mismatch, missing object and key loss exercises with
+   fixture credentials and archived public metadata. Save the evidence in the
+   MVP-9 acceptance record.
+
+## Add or correct a catalog entry
+
+1. Verify the provider and exact deployment, allowed source and effective
+   billing facts. Ask for a redacted conformance result with the supported
+   protocol, test conditions, capability limits and known failure modes.
+   A provider should have a support and correction route.
+2. Open a contribution containing the attributable facts and evidence. Preview
+   the client effect for fresh and aged views and current old-client versions.
+   Route changes need protected review and operator relinking. Paid-to-free,
+   credit/unit changes and material decreases require the review in the
+   [publication rules](../reference/shared-core/signed-model-catalog.md#authority-and-publication).
+3. Have the protected job produce a candidate and verify it with the client
+   verifier. Run the staging matrix for first run, current refresh, offline
+   bundle and unsupported client version. Compare the expected accepted,
+   pending and refused changes.
+4. Promote the complete generation. Confirm new and previous generations'
+   immutable artifacts resolve from the production origin before testing
+   the mutable pointer. Check the stable client status, two regional reads
+   and the visible update on an installed client. Record publication time,
+   generation, signer and verification result.
+5. Retain the source, authority and evidence used for the change. Keep unsupported
+   or retired records at the qualified publication state so history remains
+   explainable. Send back a source or compatibility requirement for incomplete
+   submissions.
+
+## Respond to an incident
+
+| Report | First response | Recovery proof |
+|---|---|---|
+| Broken pointer, stale mirror, partial deploy or cache inconsistency | Compare the reported generation and origin against an independent verification. Restore availability of immutable referenced files and enforce revalidation. | A new client and a previously installed client verify a complete result or visibly retain an authorized local view. |
+| Wrong rate or model metadata | Determine the provider, deployment, meter, affected range and decision state. Publish a reviewed correction under a newer generation. | The candidate's diff and client decision account for the affected rates. Old runs retain their basis. |
+| Unauthorized route or compromised feed signer | Suspend publication. Convene root custodians to revoke the affected authorization and publish a verified recovery under the approved epoch. | Fresh requests cannot use revoked generations. An old and a current compatible client recover through the documented trust chain. |
+| Offline, blocked or restricted network | Provide a verified bundle through the documented operator channel. Point to catalog status, compatible age and explicit pin scope. | The local client imports without a network dependency. A stale/revoked view fails safely when required. |
+| Stale client or lost root threshold | Identify the oldest compatible trusted build and approved recovery path; escalate to the release owner where a new trust root needs distribution. | The updated client verifies the intended origin and seed and can recover from the older data boundary. |
+
+A correction uses durable catalog versions rather than mutating immutable
+published paths. Credential-bearing operational evidence stays in its approved
+custody system. Share customer-facing impact and recovery through authorized
+incident channels using generation, dates, public model identifiers, affected
+billing units and redacted error classes.
+
+## Run the operating trial
+
+Count proposed and accepted changes, false proposals, unavailable sources,
+human time, missed prices/launches, age and propagation. Inspect root/key expiry
+and restoration at each scheduled rehearsal. Review any unusually stale
+provider row. Compare the results with the [MVP-9 evidence plan](../roadmap/phases/mvp-9.md#acceptance-and-evidence).
+
+During the four-week trial, log each evidence arrival, human review start
+and end, promotion, and successful verification by the reference clients.
+Check public updates daily. Test the first and last approved generation
+from two distinct networks or regions, and age a mirror to exercise the
+unconditional recheck. Measure the 24-hour response target from the time
+qualified launch or increase evidence reaches the publisher. Use a proposed
+budget of six owner-hours per week for routine maintenance. Record exceptions
+and the response to any observed price/capability drift.
+
+Use reviewed manual signing and publication if automatic promotion has no
+qualification. If routine maintenance exceeds that budget for two of the four
+weeks or leaves known material changes past the response target, qualify a
+smaller support set or add an accountable backup before promotion. Write down
+the owner, the declared provider coverage, unresolved sources and the correction
+cadence. Both operating modes use the same verification, provenance and policy.

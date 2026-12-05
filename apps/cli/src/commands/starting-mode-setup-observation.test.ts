@@ -52,7 +52,7 @@ afterEach(() => {
 function globalMode(mode: 'ask' | 'auto'): void {
   writeFileSync(
     join(home, '.relavium', 'config.toml'),
-    `[preferences]\ndefault_mode = "${mode}"\n`,
+    `[preferences]\nauto_risks_accepted = 1\ndefault_mode = "${mode}"\n`,
   );
 }
 function deps() {
@@ -68,7 +68,7 @@ function deps() {
   });
   const d: ChatCommandDeps = {
     ...inertTerminal,
-    io: { ...io, stdoutIsTty: true },
+    io: { ...io, stdoutIsTty: true, stdinIsTty: true },
     global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
     providers: scriptedResolver([]),
     openSessionStore: () => ({ store, db: client.db, close: () => {} }),

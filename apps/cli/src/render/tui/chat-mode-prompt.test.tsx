@@ -222,7 +222,10 @@ describe('mounted standalone chat mode prompt', () => {
     const f = fixture();
     await f.rendered();
     mkdirSync(join(f.runtime.homeDir, '.relavium'));
-    writeFileSync(f.runtime.configPath, '[preferences]\ndefault_mode = "ask"\n');
+    writeFileSync(
+      f.runtime.configPath,
+      '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "ask"\n',
+    );
     const task = f.settings();
     await f.choose('save-startup');
     await f.rendered();
@@ -234,7 +237,7 @@ describe('mounted standalone chat mode prompt', () => {
     );
     f.input.push('\r\r');
     await f.rendered();
-    expect(f.channel.ui.getSnapshot().message).toContain('without asking');
+    expect(f.channel.ui.getSnapshot().message).toContain('run unasked');
     expect(f.channel.ui.getSnapshot().options[f.channel.ui.getSnapshot().selected]?.value).toBe(
       'no',
     );

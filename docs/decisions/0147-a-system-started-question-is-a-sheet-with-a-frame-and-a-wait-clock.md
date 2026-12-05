@@ -89,3 +89,5 @@ Built in MVP-11 **unit 8** (the record is [implementation-log.md](../roadmap/pha
 ### Implementation note — 2026-11-28 (PR #103 review: "unchanged" in the header)
 
 The header's acceptance evidence says "the floor pins re-run and unchanged on the new frames", and the note above says the pins "that changed" are listed in the unit's log. The second is the true one: the sheets' floor was tightened and never loosened across units 4 to 8 (the 2 s lockouts, the chord-step count, `plainEnter`, the guarded-form lockout and the exit guard's `Ctrl+Y`; see [closeout-evidence.md](../roadmap/phases/mvp-11/closeout-evidence.md), criterion 8). "Unchanged" means no guard was relaxed, not that no pin was edited. The decisions stand.
+
+> **Amended 2026-11-30 by [ADR-0151](0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md).** The Instruction files sheet is the eighth system-started question. It follows the same wait-clock and frame acknowledgement rules. If inspection is required, the inspection and the returned sheet each earn their own acknowledgement.

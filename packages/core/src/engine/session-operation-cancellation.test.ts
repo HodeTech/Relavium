@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
 import { AgentSchema, SessionContextSchema, type RunOrSessionEvent } from '@relavium/shared';
 import type { LlmProvider, StreamChunk } from '@relavium/llm';
@@ -65,6 +66,7 @@ function make(deps: Partial<SessionDeps> = {}) {
       keyFor: () => 'synthetic',
       newAbortController: createAbortController,
       sleep: () => Promise.resolve(),
+      requestContext: noRequestContext,
       reserveEffectTurnKey: () => ++seq,
       tools: [],
       registry: createToolRegistry({ tools: [], host: {} }),

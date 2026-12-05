@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 
 import { isProtectedPath } from '../engine/tool-host/fs.js';
 import type { DisplayPathRoots } from '../render/notation.js';
+import type { CommandClassification } from './command-classifier.js';
 
 /**
  * What the command card says about a command and which answers it offers ([ADR-0118](../../../../docs/decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md)
@@ -40,6 +41,7 @@ const INTERPRETERS: ReadonlySet<string> = new Set([
   'nodejs',
   'pypy',
   'py',
+  'rscript',
 ]);
 /** The flags that hand an interpreter a program inline. `node build.js` and `python -m pytest` carry none of them. */
 const INLINE_CODE_FLAGS: ReadonlySet<string> = new Set([
@@ -72,7 +74,9 @@ const WRAPPERS: ReadonlySet<string> = new Set([
 ]);
 /** The option-like arguments before the first operand: where an interpreter's own flags live (`python -Bc 'code'`, `node -pe …`). */
 function leadingOptions(rest: readonly string[]): readonly string[] {
-  const end = rest.findIndex((argument) => !argument.startsWith('-') || argument === '-');
+  const end = rest.findIndex(
+    (argument) => !argument.startsWith('-') || argument === '-' || argument === '--',
+  );
   return end < 0 ? rest : rest.slice(0, end);
 }
 
@@ -82,6 +86,7 @@ function givesInlineCode(rest: readonly string[]): boolean {
   return leadingOptions(rest).some(
     (argument) =>
       /^--(?:eval|command|print)=/u.test(argument) ||
+      /^-[ceEpr]./u.test(argument) ||
       (/^-[A-Za-z]{2,}$/u.test(argument) && /[cEepr]/u.test(argument)),
   );
 }
@@ -94,6 +99,14 @@ function stripTrailing(text: string, drop: (character: string) => boolean): stri
   let end = text.length;
   while (end > 0 && drop(text.charAt(end - 1))) end -= 1;
   return text.slice(0, end);
+}
+
+/** The family of a name already normalized to its base program. */
+export function commandFamily(name: string): string {
+  return stripTrailing(
+    name,
+    (character) => character === '.' || (character >= '0' && character <= '9'),
+  );
 }
 
 /** The program's base name, compared case-folded and without a trailing `.exe` (`C:\Tools\Python.EXE` is `python`). */
@@ -118,11 +131,8 @@ export function codeCarrier(argv: readonly string[]): CodeCarrierKind | undefine
   const rest = argv.slice(1);
   if (SHELLS.has(name)) return 'shell';
   // `python3.12`, `node22`, `perl5.36`: the version is not part of the family.
-  const family = stripTrailing(
-    name,
-    (character) => character === '.' || (character >= '0' && character <= '9'),
-  );
-  if (name === 'deno' && rest[0] === 'eval') return 'inline-code';
+  const family = commandFamily(name);
+  if (family === 'deno' && rest[0] === 'eval') return 'inline-code';
   if ((INTERPRETERS.has(name) || INTERPRETERS.has(family)) && givesInlineCode(rest))
     return 'inline-code';
   if (WRAPPERS.has(name)) return 'wrapper';
@@ -138,6 +148,14 @@ export function codeCarrier(argv: readonly string[]): CodeCarrierKind | undefine
  * the file system and carries no probe oracle.
  */
 export function namesProtectedPath(argv: readonly string[], cwd: string): boolean {
+  for (const candidate of namedCommandPathOperands(argv)) {
+    if (isProtectedPath(resolve(cwd, candidate))) return true;
+  }
+  return false;
+}
+
+/** Literal path candidates for both the protected-path and instruction-path approval floors. */
+export function* namedCommandPathOperands(argv: readonly string[]): Iterable<string> {
   for (const [index, argument] of argv.entries()) {
     if (argument === '' || argument.includes('\0')) continue;
     for (const candidate of pathCandidates(argument)) {
@@ -149,10 +167,9 @@ export function namesProtectedPath(argv: readonly string[], cwd: string): boolea
         ((index === 0 && !/[\\/]/u.test(argument)) || argument.startsWith('-'))
       )
         continue;
-      if (isProtectedPath(resolve(cwd, candidate))) return true;
+      yield candidate;
     }
   }
-  return false;
 }
 
 /**
@@ -169,7 +186,7 @@ function pathCandidates(argument: string): readonly string[] {
       if (at >= 0) out.push(text.slice(at + 1));
     }
     if (text.startsWith('@')) out.push(text.slice(1));
-    if (/^-[A-Za-z][^A-Za-z-]/u.test(text)) out.push(text.slice(2));
+    if (/^(?:-[A-Za-z][^A-Za-z-]|-o[A-Za-z])/u.test(text)) out.push(text.slice(2));
     return out;
   };
   for (const first of peel(argument)) {
@@ -180,38 +197,29 @@ function pathCandidates(argument: string): readonly string[] {
 }
 
 /** Where a command stands before the person answers. A command approved earlier this session never reaches a card. */
-export type CommandStanding = 'allowlisted' | 'remembered' | 'not-pre-approved';
+export type CommandStanding = 'allowlisted' | 'not-pre-approved';
 
-/** Where a command stands: the person's own grant first, then the repository's allowlist, else neither. */
-function commandStanding(remembered: boolean, commandAdmitted: boolean): CommandStanding {
-  if (remembered) return 'remembered';
+/** Where a command stands: on the repository's allowlist (which pre-approves nothing), else on no list. */
+function commandStanding(commandAdmitted: boolean): CommandStanding {
   return commandAdmitted ? 'allowlisted' : 'not-pre-approved';
 }
 
 export interface CommandOffers {
   /** `Ctrl+G`, Enter: this exact argv for the rest of this session (in memory). */
   readonly session: boolean;
-  /** `Ctrl+O`, Enter: this exact argv for this project, kept in the operator's grants file. */
-  readonly remember: boolean;
+  readonly kind?: 'verify';
 }
 
 /** Everything a command card needs besides the command itself. */
 export interface CommandCardFacts {
+  readonly commandClass?: CommandClassification['class'];
   readonly standing: CommandStanding;
-  /**
-   * The command is remembered but asks anyway in `auto`, because this session has approved a file write since (ADR-0118 §2): the
-   * write may have changed what it does. Only the card's standing row says so.
-   */
-  readonly filesChanged?: boolean | undefined;
-  /**
-   * The command is remembered but asks anyway in `auto`, because a file write was recorded for this project after the grant was made
-   * (ADR-0138), in this chat or an earlier one. Remember renews it.
-   */
-  readonly grantOutdated?: boolean | undefined;
-  /** The command is a code carrier: its card says it runs code, and Remember is not offered. */
+  /** The command is a code carrier: its card says it runs code. */
   readonly runsCode: boolean;
   /** An argument names a protected path: its card says so and the only answer that approves is Once. */
   readonly protectedPath: boolean;
+  /** The hard stop that raised the card, when one did: its `Asked because` row says it, so the card adds no warning row of its own. */
+  readonly stop?: CommandClassification['stop'];
   /** The directory the command will run in: the host's, never the model's. Always the absolute path: the protected-path check reads it. */
   readonly cwd: string;
   /**
@@ -223,51 +231,38 @@ export interface CommandCardFacts {
 }
 
 export interface CommandFactsInput {
+  readonly classification?: CommandClassification;
   readonly argv: readonly string[];
   readonly commandAdmitted: boolean;
-  readonly remembered: boolean;
-  /** `auto` asks about a remembered command because this session has approved a file write. */
-  readonly filesChanged?: boolean;
-  /** The remembered grant is older than the last file write recorded for this project (ADR-0138). */
-  readonly grantOutdated?: boolean;
-  /** The mode is `auto`, the only one that consults a grant: an outdated grant is only a reason the card asks there. */
-  readonly autoAsks?: boolean;
   readonly cwd: string;
   /** The roots the card shortens `cwd` against; absent ⇒ the card draws it as it is. */
   readonly paths?: DisplayPathRoots | undefined;
   /** Whether the host offers a session answer at all (a delivered saved result, a blank preview or the headless path do not). */
   readonly sessionOffered: boolean;
-  /** Whether the grants store can write a grant right now (it is usable, has room, and is not a headless surface's). */
-  readonly rememberAvailable: boolean;
 }
 
 /**
- * The facts and the answers a card offers: Once always; Session unless the command names a protected path (Once only there);
- * Remember only when the store can write, the command is not a code carrier and it names no protected path.
+ * The facts and the answers a card offers: Once always; Session unless the command names a protected path (Once only there); the verify
+ * kind for a test, lint or build command.
  */
 export function commandCardFacts(input: CommandFactsInput): CommandCardFacts {
   const runsCode = codeCarrier(input.argv) !== undefined;
-  const protectedPath = namesProtectedPath(input.argv, input.cwd);
+  const protectedPath =
+    input.classification?.protectedPath ?? namesProtectedPath(input.argv, input.cwd);
+  const commandClass = input.classification?.class;
+  const onceOnly = protectedPath || commandClass === 'F' || commandClass === 'C3';
+  const verificationOffer = input.sessionOffered && !onceOnly && commandClass === 'C1';
   return {
-    // The person's own grant outranks the repository's allowlist on the standing row: it is the stronger fact, and the one `auto`
-    // acts on (the allowlist pre-approves nothing there).
-    standing: commandStanding(input.remembered, input.commandAdmitted),
-    filesChanged: input.filesChanged === true && input.remembered,
-    grantOutdated: input.grantOutdated === true && input.remembered && input.autoAsks === true,
+    ...(commandClass === undefined ? {} : { commandClass }),
+    standing: commandStanding(input.commandAdmitted),
     runsCode,
     protectedPath,
+    ...(input.classification?.stop === undefined ? {} : { stop: input.classification.stop }),
     cwd: input.cwd,
     ...(input.paths === undefined ? {} : { paths: input.paths }),
     offers: {
-      session: input.sessionOffered && !protectedPath,
-      // Remember is for a command no grant of the person's covers: an unremembered one (a listed command included: the allowlist is the
-      // repository's say and `auto` does not run it unasked, so a grant is what the person adds) or a grant a later file write has
-      // outdated (renewing it). A grant that stands needs nothing.
-      remember:
-        input.rememberAvailable &&
-        !runsCode &&
-        !protectedPath &&
-        (!input.remembered || input.grantOutdated === true),
+      session: input.sessionOffered && !onceOnly && !verificationOffer,
+      ...(verificationOffer ? { kind: 'verify' as const } : {}),
     },
   };
 }

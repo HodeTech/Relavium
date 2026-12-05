@@ -94,7 +94,23 @@ export function assertObservedGroupRefusal({ platform, mode, result, observed, r
   assert.ok(positivePid(pid));
   assert.equal(started[0].detached, true);
   assert.equal(started[0].exitCallbacksBeforeEntry, 1);
-  const signals = observed.filter((item) => item.operation === 'native-signal-observed');
+  const preparations = observed.filter((item) => item.operation === 'native-preparation-spawn');
+  const preparation = new Set(preparations.map((item) => item.pid));
+  if (preparations.length !== 0) {
+    assert.deepEqual(
+      preparations.map(({ phase }) => phase),
+      ['version', 'checkout', 'config'],
+    );
+    assert.equal(preparation.size, 3);
+    assert.ok(preparations.every(({ pid: prep }) => positivePid(prep) && prep !== pid));
+  }
+  const signals = observed.filter((item) => {
+    if (item.operation !== 'native-signal-observed') return false;
+    if (!preparation.has(-item.target)) return true;
+    assert.equal(item.owned, true);
+    assert.equal(item.signal, 'SIGKILL');
+    return false;
+  });
   assert.equal(signals.length, 3);
   for (const item of signals) {
     assert.equal(item.owned, true);
@@ -334,6 +350,7 @@ export async function assertInstalledNativeProcesses(context, { bootstrap = fals
     for (const mode of modes) {
       const cwd = join(home, mode);
       mkdirSync(cwd, { mode: 0o700 });
+      mkdirSync(join(cwd, '.git'), { mode: 0o700 });
       const log = join(cwd, 'native.ndjson');
       const release = join(cwd, 'release-close');
       const configuration = join(cwd, 'witness.json');
@@ -734,7 +751,9 @@ export async function assertInstalledNativeProcesses(context, { bootstrap = fals
       'Native offline control attempted a provider/keychain/forbidden service',
     );
     // Windows fatal/output modes each own a target plus a real helper; background owns only its target.
-    const expectedSpawns = bootstrap && process.platform === 'win32' ? 5 : 3;
+    // Every admitted mode proves the version, checkout and local configuration before status.
+    const prepSpawns = modes.filter((mode) => mode !== 'facility-refusal').length * 3;
+    const expectedSpawns = (bootstrap && process.platform === 'win32' ? 5 : 3) + prepSpawns;
     assert.equal(
       observed.filter((call) => call.operation === 'native-owned-spawn').length,
       expectedSpawns,

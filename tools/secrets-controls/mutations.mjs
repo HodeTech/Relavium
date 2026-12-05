@@ -351,7 +351,7 @@ function coreProjectionControl(id, before, after, targets, marker = coreProjecti
   );
 }
 /** The complete registry test file the journal-identity control runs. */
-const REGISTRY_CASES = 127;
+const REGISTRY_CASES = 131;
 /** The complete scrubber test file every LLM diagnostic control runs. */
 const LLM_SCRUB_CASES = 224;
 function diagnosticControl(id, before, after, targets, marker = diagnosticMarker) {
@@ -634,8 +634,19 @@ export const mutations = [
   control(
     'run-action-stdin-forwarding',
     'apps/cli/src/commands/specs.ts',
-    '      options[option.binding] = readOption(raw, option.binding);',
-    "      options[option.binding] = executorId === 'run' && option.binding === 'secretInputsStdin' ? undefined : readOption(raw, option.binding);",
+    `      options[option.binding] = inherited
+        ? readOption(parent.opts(), option.binding)
+        : option.negated && command.getOptionValueSource(option.binding) === 'default'
+          ? undefined
+          : readOption(raw, option.binding);`,
+    `      options[option.binding] =
+        executorId === 'run' && option.binding === 'secretInputsStdin'
+          ? undefined
+          : inherited
+            ? readOption(parent.opts(), option.binding)
+            : option.negated && command.getOptionValueSource(option.binding) === 'default'
+              ? undefined
+              : readOption(raw, option.binding);`,
     ['apps/cli/src/commands/specs-forwarding.test.ts'],
     14,
     'SECRETS_CAUSAL_RUN_STDIN_FLAG_FORWARDED: run forwards the boolean through its real action',
@@ -852,7 +863,7 @@ export const mutations = [
     '        emitOutput(SESSION_EXPORT_REVIEW_NOTICE.trimEnd());\n',
     '',
     ['apps/cli/src/commands/chat.test.ts'],
-    185,
+    198,
     "reports fixed continuity and review notice on stderr after live 'human' /export",
     'W2_EXPORT_LIVE_NOTICE',
     [
@@ -872,7 +883,7 @@ export const mutations = [
     '        emitOutput(SESSION_EXPORT_REVIEW_NOTICE.trimEnd());\n',
     '        deps.io.writeErr(SESSION_EXPORT_REVIEW_NOTICE);\n',
     ['apps/cli/src/commands/chat.test.ts'],
-    185,
+    198,
     "renders the live export 'success' through the interactive transcript",
     'W2_EXPORT_LIVE_RENDERED_NOTICE',
   ),
@@ -1798,7 +1809,7 @@ export const mutations = [
     "export const RepositoryChatModeSchema = ChatModeSchema.exclude(['auto', 'accept-edits']);",
     'export const RepositoryChatModeSchema = ChatModeSchema;',
     ['packages/shared/src/config-chat-mode.test.ts'],
-    16,
+    17,
     'refuses repository mode auto',
     'W2_STARTUP_REPOSITORY_AUTO_REFUSAL',
   ),
@@ -1932,8 +1943,15 @@ export const mutations = [
   control(
     'startup-writer-read-failure',
     'apps/cli/src/config/write.ts',
-    '    observer?.failed();\n',
-    '',
+    '  } catch (cause) {\n' +
+      '    if (!(cause instanceof ConfigWriteRefusedError)) observer?.failed();\n' +
+      '    throw cause;\n' +
+      '  }\n' +
+      "  observer?.observed(existing.preferences?.default_mode ?? 'ask');\n",
+    '  } catch (cause) {\n' +
+      '    throw cause;\n' +
+      '  }\n' +
+      "  observer?.observed(existing.preferences?.default_mode ?? 'ask');\n",
     ['apps/cli/src/config/write-observation.test.ts', 'apps/cli/src/chat/mode-settings.test.ts'],
     // 52 since MVP-11 unit 6 (was 48): the sixth writer (the remembered first-run skip).
     52,
@@ -1955,20 +1973,41 @@ export const mutations = [
         marker: 'W2_STARTUP_WRITER_INSPECTION_FAILURE',
       },
       {
+        target: 'parent replaced by a file revokes at actual source inspection',
+        marker: 'W2_STARTUP_WRITER_INSPECTION_FAILURE',
+      },
+      {
         target: 'auto preparation observes a newer invalid source after confirmation',
         marker: 'W2_STARTUP_WRITER_READ_FAILURE',
       },
     ],
   ),
   control(
-    'startup-writer-inspection-failure',
+    'startup-writer-revision-observation',
     'apps/cli/src/config/write.ts',
-    '    if (!(cause instanceof ConfigWriteRefusedError)) observer?.failed();\n',
-    '    void observer;\n',
-    ['apps/cli/src/config/write-observation.test.ts'],
-    // 27 since MVP-11 unit 6 (was 23): six writers × four source states, and the three inspection cases.
-    27,
-    'parent replaced by a file revokes at actual source inspection',
-    'W2_STARTUP_WRITER_INSPECTION_FAILURE',
+    '    if (observer !== undefined) {\n' +
+      '      try {\n' +
+      '        const mode =\n' +
+      '          current === undefined\n' +
+      "            ? 'ask'\n" +
+      '            : (parseConfigRevision(target, GlobalConfigSchema, current).preferences?.default_mode ??\n' +
+      "              'ask');\n" +
+      '        observer.observed(mode);\n' +
+      '      } catch {\n' +
+      '        observer.failed();\n' +
+      '      }\n' +
+      '    }\n' +
+      '    throw new ConfigRevisionChangedError(target);\n',
+    '    throw new ConfigRevisionChangedError(target);\n',
+    ['apps/cli/src/config/write.test.ts'],
+    43,
+    'observes ask when a retained writer detects a conflict before rename',
+    'W2_STARTUP_WRITER_REVISION_OBSERVATION',
+    [
+      {
+        target: 'observes malformed when a retained writer detects a conflict before rename',
+        marker: 'W2_STARTUP_WRITER_REVISION_OBSERVATION',
+      },
+    ],
   ),
 ];

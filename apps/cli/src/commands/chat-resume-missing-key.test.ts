@@ -165,7 +165,7 @@ describe('chat-resume when the session’s provider has no key (MVP-A4)', () => 
     };
     const deps: ChatResumeCommandDeps = {
       ...INERT_HOIST,
-      io: { ...io, stdoutIsTty: true }, // interactive ⇒ the deferred refusal
+      io: { ...io, stdoutIsTty: true, stdinIsTty: true }, // interactive ⇒ the deferred refusal
       global: globalOptions(cwd),
       providers,
       openSessionStore: () => ({ store, db: client.db, close: () => undefined }),

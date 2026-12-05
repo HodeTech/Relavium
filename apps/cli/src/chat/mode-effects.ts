@@ -5,11 +5,15 @@
  * same thing and none of them skips the risk text.
  *
  * The wording follows what the policy actually does ([ADR-0130](../../../../docs/decisions/0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md),
- * [ADR-0118](../../../../docs/decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md),
- * [ADR-0138](../../../../docs/decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md)): in `accept-edits` a file
- * edit is applied without a card while a command, the network and an ambient OS action still ask, and a protected path is refused; in `auto`
- * a granted action is approved without a card, but a command still asks unless the operator remembered it or approved it for the session
- * (never because the repository's allowlist names it), and the scope and protected-path rules hold in every mode.
+ * [ADR-0118](../../../../docs/decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md)): in `plan` the agent cannot
+ * write, run a command or use the network (nothing here makes it draft a plan); in `accept-edits` a file edit is applied without a card while a
+ * command, the network and an ambient OS action (the clipboard, a notification) still ask, and a protected path is refused; in `auto` (once the
+ * person has accepted its risks, [ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)) the agent
+ * acts on its own: a file edit, a command, a network call and any other granted action run without a card, and it asks only at a hard stop
+ * (administrator rights, a secret file, an instruction file, remote publishing, a change outside the project, discarding uncommitted work); the
+ * scope and protected-path rules hold in every mode. The one canonical table of this is [chat-session.md](../../../../docs/reference/cli/chat-session.md#chat-modes--per-tool-approval-25e-adr-0057);
+ * the bare `/mode` list and the startup-default choice read the sentences below (`MODE_DESCRIPTION` is not a second copy), and the model's own
+ * prompt (`default-agent.ts`) says the same of the modes it can meet. `mode-effects.test.ts` pins each claim to what the policy does.
  *
  * A data module (ADR-0145 §10): no `ink`, no `react`, no Node built-in; the CLI's data-module fence covers it.
  */
@@ -23,23 +27,36 @@ export interface ModeEffect {
   readonly short: string;
 }
 
+const UNDO_APPROVAL_EFFECT = 'Moves, deletes and new folders ask unless undo covers them.';
+
+/**
+ * `mode`'s whole effect as the popup states it: where undo is unavailable the clause about what undo covers says so. `auto` has no such clause
+ * (it acts on its own whether or not undo covers a change; a change undo does not cover says `not undoable` on its transcript row), so its
+ * sentence is the same either way.
+ */
+export function modeEffectForUndo(mode: ChatMode, available: boolean): string {
+  const effect = MODE_EFFECT[mode].full;
+  if (available) return effect;
+  return effect.replace(UNDO_APPROVAL_EFFECT, 'Undo unavailable. Moves, deletes and folders ask.');
+}
+
 /** The effect of every mode (the one source; ADR-0148 §6). */
 export const MODE_EFFECT: Readonly<Record<ChatMode, ModeEffect>> = {
   ask: {
-    full: 'Every write, command and network call asks first.',
+    full: 'Writes, commands, network calls and OS actions ask first. Session approvals and a live verify grant still apply.',
     short: 'every action asks first',
   },
   plan: {
-    full: 'Read-only: nothing is changed, and the agent drafts a plan first.',
+    full: 'Read-only: nothing is changed; the agent cannot write, run commands or use the network.',
     short: 'read-only, nothing is changed',
   },
   'accept-edits': {
-    full: 'Files are edited without asking; commands and network still ask, and protected paths stay refused.',
+    full: `Edits apply without asking. ${UNDO_APPROVAL_EFFECT} Commands, network and OS ask unless approved here or by live verify. Protected paths refused.`,
     short: 'files are edited without asking',
   },
   auto: {
-    full: 'File edits, network calls and other granted actions are approved without asking; a command still asks unless you remembered or approved it, and scope and protected-path rules still apply.',
-    short: 'commands ask; granted actions run unasked',
+    full: 'Acts on its own: edits, commands, network and MCP run unasked. It asks only before admin rights, secret files, instruction files, remote publishing or force-pushes, changes outside the project and discarding uncommitted work.',
+    short: 'acts on its own; asks only at hard stops',
   },
 };
 
@@ -54,6 +71,26 @@ export const MODE_AUTHORITY_RANK: Readonly<Record<ChatMode, number>> = {
   'accept-edits': 2,
   auto: 3,
 };
+
+/**
+ * The `Risk:` rows the `/mode` list states under the highlighted `auto` until the person has accepted its risks, and the startup-default
+ * confirmation states beside the effect. The words are the product's own and closed; each starts `Risk:` so it reads the same without colour. The
+ * long form the person reads before first using `auto` is `AUTO_RISKS_TEXT` (`auto-risks-text.ts`).
+ */
+export const AUTO_RISK_ROWS: readonly string[] = Object.freeze([
+  'Risk: commands run unasked, with your permissions',
+  'Risk: text the agent reads can steer what it runs',
+  'Risk: network, MCP and OS actions run unasked, even on queued turns',
+  'Risk: undo does not cover what commands change',
+]);
+
+/** What the `/mode` list says under `auto` in place of {@link AUTO_RISK_ROWS} once the person has accepted the risks. */
+export const AUTO_RISKS_ACCEPTED_ROW = 'Risks accepted · /settings';
+
+/** The rows under the highlighted `auto`: the four risks until they are accepted, then one line saying where they can be withdrawn. */
+export function autoModeRisks(accepted: boolean): readonly string[] {
+  return accepted ? [AUTO_RISKS_ACCEPTED_ROW] : AUTO_RISK_ROWS;
+}
 
 /** The authority rank of `mode` (see {@link MODE_AUTHORITY_RANK}): higher lets more happen without a card. */
 export function modeAuthorityRank(mode: ChatMode): number {

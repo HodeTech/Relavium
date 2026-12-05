@@ -1,4 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import type { StdioNativeLifetime, StdioNativeObserver } from '@relavium/mcp';
 
@@ -38,11 +39,26 @@ export interface NativeProcessReservation {
   /** One cancellation operation; settlement waits actual target and already-created helper close. */
   readonly stop: () => Promise<void>;
   readonly whenClosed: Promise<void>;
+  /** Observe absence of the known POSIX group after closure without sending another signal. */
+  readonly groupIsAbsent?: () => boolean;
 }
 
 export interface NativeProcessController {
   readonly reserve: (kind: 'group' | 'pid') => Promise<NativeProcessReservation>;
   readonly observeMcp: () => Promise<McpNativeReservation>;
+}
+
+/** Observe a retired POSIX group without targeting an id that might have been reused. */
+export async function confirmNativeGroupAbsent(
+  groupIsAbsent: NativeProcessReservation['groupIsAbsent'],
+  deadline: number,
+): Promise<boolean> {
+  const boundary = Math.min(deadline, performance.now() + 150);
+  for (;;) {
+    if (groupIsAbsent?.() === true) return true;
+    if (groupIsAbsent === undefined || performance.now() >= boundary) return false;
+    await delay(10);
+  }
 }
 
 export interface McpNativeReservation extends StdioNativeObserver {
@@ -160,6 +176,7 @@ class NativeCreation {
   #retired = false;
   #targetClosed = false;
   #groupPid: number | undefined;
+  #closedGroupPid: number | undefined;
   #cancelEntered = false;
   #cooperativeEntered = false;
   #helper: ChildProcess | undefined;
@@ -235,6 +252,17 @@ class NativeCreation {
         return this.#closed;
       },
       whenClosed: this.#closed,
+      groupIsAbsent: () => {
+        if (!this.#retired || this.#failure || this.#kind !== 'group') return false;
+        const pid = this.#closedGroupPid;
+        if (pid === undefined) return this.#target?.readPid() === undefined;
+        try {
+          this.#ports.signal(-pid, 0);
+          return false;
+        } catch (cause) {
+          return absentTarget(cause);
+        }
+      },
     });
   }
 
@@ -520,6 +548,7 @@ class NativeCreation {
     if (this.#retired || !this.#targetClosed || !this.#helperClosed) return;
     this.#retired = true;
     this.#clearHelperTimer();
+    this.#closedGroupPid = this.#groupPid;
     this.#groupPid = undefined;
     try {
       this.#released();

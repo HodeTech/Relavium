@@ -31,7 +31,7 @@ export function moneyFingerprint(model: CatalogModel): string {
   const tiers = (model.contextTiers ?? [])
     .map(
       (t) =>
-        `${t.aboveContextTokens}:${t.inputPerMtokMicrocents}/${t.outputPerMtokMicrocents}/${t.cachedInputPerMtokMicrocents ?? '-'}`,
+        `${t.aboveContextTokens}:${t.inputPerMtokMicrocents}/${t.outputPerMtokMicrocents}/${t.cachedInputPerMtokMicrocents ?? '-'}/${t.cacheWritePerMtokMicrocents ?? '-'}`,
     )
     .join(',');
   return [

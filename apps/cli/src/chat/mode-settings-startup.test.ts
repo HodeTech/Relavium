@@ -40,7 +40,7 @@ function fixture(initial: ChatMode = 'ask', interactive = true) {
   mkdirSync(join(home, '.relavium'), { recursive: true });
   mkdirSync(cwd);
   const configPath = join(home, '.relavium', 'config.toml');
-  const original = `[preferences]\ndefault_mode = "${initial}"\ntheme = "kept"\n`;
+  const original = `[preferences]\nauto_risks_accepted = 1\ndefault_mode = "${initial}"\ntheme = "kept"\n`;
   writeFileSync(configPath, original);
   const runtime = createStartingModeRuntime(loadResolvedConfig({ cwd, home }), interactive);
   const confirmations: Array<boolean | symbol> = [];

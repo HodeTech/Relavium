@@ -31,8 +31,12 @@ import {
   type ReportState,
 } from './report-fixture.js';
 import { chatExportSurface } from './export-fixture.js';
+import { contextSurfacePort, instructionRequest } from './instruction-fixture.js';
 import {
+  driveOperatorSettings,
   driveSettings,
+  OPERATOR_SETTINGS_SURFACE,
+  operatorSettingsPortFor,
   settingsPopupBox,
   settingsPortFor,
   SETTINGS_LANDMARKS,
@@ -163,7 +167,7 @@ const COMMAND_FACTS: CommandCardFacts = {
   runsCode: false,
   protectedPath: false,
   cwd: '/work/project',
-  offers: { session: true, remember: true },
+  offers: { session: true },
 };
 
 const QUESTION: AskUserRequest = {
@@ -458,7 +462,7 @@ function chatPermissionsSurface(state: PermissionsState, title: string): ChatSur
     exitKey: 'Esc',
     landmark: PERMISSIONS_LANDMARKS[state],
     legendRow: PERMISSIONS_LEGEND_ROW[state],
-    ...(state === 'list' ? { selectedRow: 'npm, 1 argument' } : {}),
+    ...(state === 'list' ? { selectedRow: 'npm test' } : {}),
     belowFloor: /too small for this popup/iu,
     popup: settingsPopupBox,
     setup: () => ({
@@ -508,6 +512,18 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
   ),
   chatReportSurface('help', 'The /help popup over the chat: its commands and keys'),
   chatExportSurface(SHORT_CONVERSATION),
+  {
+    name: 'settings-operator',
+    ...OPERATOR_SETTINGS_SURFACE,
+    setup: () => ({
+      seed: SHORT_CONVERSATION,
+      settings: { ...settingsPortFor('standalone-chat'), operator: operatorSettingsPortFor() },
+    }),
+    open: async (m) => {
+      recordBaseline(m);
+      await driveOperatorSettings(m, (line) => m.typeLine(line));
+    },
+  },
   chatSettingsSurface('effort', 'The /effort popup over the chat: the tiers of the bound model'),
   chatSettingsSurface(
     'form',
@@ -591,17 +607,14 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
     'form',
     'The /models popup’s second step over the chat: the effort, where it applies, where the conversation goes',
   ),
-  chatPermissionsSurface(
-    'list',
-    'The /permissions popup over the chat: the remembered commands and the session’s approvals',
-  ),
+  chatPermissionsSurface('list', 'The /permissions popup over the chat: the session’s approvals'),
   chatPermissionsSurface(
     'armed',
     'The /permissions popup over the chat: a withdrawal’s line, answered by Enter',
   ),
   chatPermissionsSurface(
     'empty',
-    'The /permissions popup over the chat: nothing remembered and nothing approved',
+    'The /permissions popup over the chat: nothing approved in this session',
   ),
   chatModeSaveSurface(
     'mode-confirm',
@@ -673,6 +686,43 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
     open: async (m) => {
       m.store.requestCheckpoint({ rounds: 32, interval: 32 }).catch(() => undefined);
       await m.until(() => m.text().includes('Continue for 32 more?'));
+    },
+  },
+  {
+    name: 'instruction-consent',
+    title: 'Repository instruction consent',
+    exitKey: 'Esc',
+    landmark: 'Read this instruction file from this project?',
+    belowFloor: /terminal too small/iu,
+    open: async (m) => {
+      const signal = new AbortController().signal;
+      void m.store.requestInstructionConsent(instructionRequest(), signal).catch(() => undefined);
+      await m.until(
+        () =>
+          m.text().includes('Read this instruction file from this project?') ||
+          m.text().includes('Terminal too small'),
+      );
+    },
+  },
+  {
+    name: 'report-context',
+    title: 'The /context report with a loaded instruction',
+    exitKey: 'Esc',
+    landmark: 'Instructions · 1 loaded',
+    belowFloor: /too small for this popup/iu,
+    popup: reportPopupBox,
+    setup: () => ({
+      seed: SHORT_CONVERSATION,
+      reports: { surface: 'standalone-chat', context: contextSurfacePort },
+    }),
+    open: async (m) => {
+      recordBaseline(m);
+      await m.typeLine('/context');
+      await m.until(
+        () =>
+          m.text().includes('Instructions · 1 loaded') ||
+          m.text().includes('too small for this popup'),
+      );
     },
   },
   {

@@ -116,14 +116,14 @@ It runs in two modes:
 
 **Implementation qualification — 2026-10-10:** the ordinary shared response suites use
 hand-authored synthetic seeds; Gemini's older suite uses a transport double. W8 adds a
-separate 24-case [canonical installed-SDK HTTP matrix](../../packages/llm/src/conformance/canonical-wire.test.ts)
+separate 32-case [canonical installed-SDK HTTP matrix](../../packages/llm/src/conformance/canonical-wire.test.ts)
 for Anthropic, OpenAI, DeepSeek and Gemini: generate/stream structured output, named tools and
-two-turn continuations, including applicable signatures. Independently authored static request
+two-turn continuations, including applicable signatures, and prompt-cache hints. Independently authored static request
 expectations verify method, endpoint, query, protocol headers and structural JSON. Its internal
 [exchange harness](../../packages/llm/src/conformance/README.md) owns projection, sequence,
 recording and credential safeguards. The ordinary LLM test task runs this matrix in required CI.
 
-`pnpm check:wire-mutations` independently changes three actual production-lowering sites in
+`pnpm check:wire-mutations` independently changes five production-lowering sites in
 isolated byte copies and requires wire mismatches, then exact restoration and a passing full
 matrix after each change. The [runner guide](../../tools/wire-conformance/README.md) owns its
 procedure and report format. This explicit offline author/reviewer command supplements the

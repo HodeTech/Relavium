@@ -137,7 +137,7 @@ describe('interactive resume after skipped credential setup', () => {
           {
             ...inert,
             global,
-            io: { ...captured.io, stdoutIsTty: true },
+            io: { ...captured.io, stdoutIsTty: true, stdinIsTty: true },
             drive,
             resolveKeys: () => ({ providers, prepareInteractiveSetup: setup }),
             openSessionStore: () => ({ store, db: client.db, close }),

@@ -1,4 +1,5 @@
 import {
+  noRequestContext,
   AgentSession,
   createAbortController,
   createToolRegistry,
@@ -69,6 +70,7 @@ describe('R12 independent native SQLite plus actual session command registry pri
           newAbortController: createAbortController,
           tools: [tool],
           registry: createToolRegistry({ tools: [tool], host: {} }),
+          requestContext: noRequestContext,
           reserveEffectTurnKey: () => ++turn,
           effects: (c) =>
             createEffectJournalPort(store, c, { providerAttempt: 1, toolCallId: 'fallback' }),

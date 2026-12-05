@@ -157,3 +157,22 @@ survey recorded in
 10. **The command row is implemented (2026-11-19, MVP-4 steps 3 and 4).** `ask` and `accept-edits` ask for every command (the command card), `plan` refuses with a fixed text that returns to the model, `auto` runs only a command the person remembered (until a file write is approved in the session) or approved for the session, and asks otherwise, the repository's allowlist included (ADR-0118, round 2 ruling), and the session memory for a command is keyed by its exact argv. See [ADR-0118's implementation notes](0118-a-command-outside-the-allowlist-asks-instead-of-failing.md#implementation-note--2026-11-19-mvp-4-step-4).
 
 > Amended 2026-11-21 by [ADR-0138](0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md): "(until a file write is approved in the session)" in note 10 reads "until a file write a chat applied in this project outdated the grant": the write is recorded per project, not per session, so `/clear`, a reseat, a resume and a later chat keep asking until the grant is renewed with *Remember*. A *Session* answer ends the asking for one chat only. [command-permissions.md](../reference/cli/command-permissions.md#the-write-marks) is the reference.
+
+> **Amended 2026-11-30 by [ADR-0154](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md).** ADR-0154 adds the verify kind, command-specific offers and exact approval descriptions. A saved-result write continues through its review card in auto. The permission reference owns the updated mode matrix.
+
+> **Amended 2026-11-30 by [ADR-0151](0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md).** An instruction-file edit takes a non-cacheable approval in each mode that can write. `plan` refuses it and the filesystem safety floor still applies before preparation. See the instruction-file reference for the full policy.
+
+### Amendment — 2026-11-30
+
+[ADR-0153](0153-relavium-keeps-project-and-global-notes.md) permits a validated Notes proposal in
+`plan` to enter the operator's private inbox. The tool and local notice identify it as pending.
+Specific operator approval is required before it becomes eligible for model context. The mode
+continues to refuse governed writes and other governed actions under this ADR.
+
+> **Amended 2026-12-01 by [ADR-0155](0155-file-changes-are-snapshotted-and-can-be-undone.md).** In ask, structural file operations require fresh Once approval. Accept-edits and auto run a structural call without a card only with verified coverage. Uncovered structural calls require fresh Once approval in each write-capable mode. Protected file paths are refused before approval; instruction paths still require their specific approval.
+
+> **Amended 2026-12-03 by [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (D103).** After unit 9 the `auto` row reads: acts on its own after the person's one-time acceptance of its risks, and asks only at the hard stops. §4 and amendment 6 for a one-shot run gain `relavium chat -p --mode auto`, admitted by the stored acceptance or by `--accept-auto-risks <version>` for that run, with every hard stop refused. This takes effect when unit 9 ships.
+
+### MVP-5 Unit 9 implementation update
+
+**2026-12-04.** Entry to Auto requires the current versioned risk acceptance. The Auto mode chooser opens the risk disclosure and confirmation when needed. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)

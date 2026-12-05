@@ -79,8 +79,8 @@ export const APPROVAL_TYPEAHEAD_MS = 1500;
  */
 export const APPROVAL_LOCKOUT_MS = 2000;
 /**
- * The two wider grants are TWO-step answers, and the second step is a DIFFERENT key: the first `Ctrl+G` (this tool or command for the
- * session) or `Ctrl+O` (this exact command for the project, ADR-0118 §1) asks, and only ENTER — no other key between, and pressed
+ * The wider grant is a TWO-step answer, and the second step is a DIFFERENT key: the first `Ctrl+G` (this tool, command or verify kind for the
+ * session) asks, and only ENTER — no other key between, and pressed
  * at least {@link APPROVAL_CONFIRM_MIN_MS} and at most {@link APPROVAL_CONFIRM_MAX_MS} after the chord — grants. A second press of
  * the same chord can never be the confirmation: the same key twice is what a held key and its auto-repeat produce, whatever the
  * gap between them (PR #99 security sitting H1, when the grant was still a bare `a`, measured a gap-based second `a` granting at
@@ -104,7 +104,7 @@ export interface ApprovalGuard {
   readonly typeaheadMs?: number;
   /** {@link APPROVAL_LOCKOUT_MS}. */
   readonly lockoutMs?: number;
-  /** Whether `Ctrl+G` and `Ctrl+O` need the Enter confirmation (default true). `false` makes the first press grant, as before. */
+  /** Whether `Ctrl+G` needs the Enter confirmation (default true). `false` makes the first press grant, as before. */
   readonly confirmAlways?: boolean;
 }
 export const DEFAULT_APPROVAL_GUARD: Required<ApprovalGuard> = Object.freeze({
@@ -130,7 +130,7 @@ export function resolveApprovalGuard(guard: ApprovalGuard | undefined): Required
 export type ApprovalRefusal = 'lockout' | 'typeahead' | 'quiet' | 'dwell';
 
 /**
- * Why an affirmative key (`Ctrl+Y`, `Ctrl+G`, `Ctrl+O`) does NOT count as the person's DELIBERATE answer, or `undefined` when it does. Every layer
+ * Why an affirmative key (`Ctrl+Y`, `Ctrl+G`) does NOT count as the person's DELIBERATE answer, or `undefined` when it does. Every layer
  * must pass (`0` switches one off):
  *  - dwell: the review's frame has been on screen for `settleMs` (a review whose frame was never acknowledged has not been
  *    on screen at all);
@@ -324,7 +324,7 @@ export function acknowledgeToolReview(state: ToolReviewState, page: ReviewPage):
 }
 export type ReviewKeyAction =
   | { readonly kind: 'state'; readonly state: ToolReviewState }
-  | { readonly kind: 'approve'; readonly scope: 'once' | 'always' | 'remember' }
+  | { readonly kind: 'approve'; readonly scope: 'once' | 'always' | 'kind' }
   | { readonly kind: 'deny'; readonly reason?: string }
   | { readonly kind: 'abort' | 'copy' | 'close' | 'select' | 'none' };
 
@@ -340,11 +340,10 @@ export type ReviewKeyAction =
  *  - `Ctrl+Y` — allow this call once;
  *  - `Ctrl+G` — ask for the session-wide grant (a TWO-step answer: ENTER, never another chord, confirms — see
  *    {@link APPROVAL_CONFIRM_MIN_MS});
- *  - `Ctrl+O` — a command card only: ask to remember this exact command for this project (a TWO-step answer, like `Ctrl+G`);
  *  - `Ctrl+N` — deny;
  *  - `Ctrl+R` — deny with a reason (opens the reason box on the card).
  */
-export type ReviewAnswer = 'allow' | 'always' | 'remember' | 'deny' | 'reason';
+export type ReviewAnswer = 'allow' | 'always' | 'deny' | 'reason';
 export function reviewAnswerKey(input: string, key: ChatKey): ReviewAnswer | undefined {
   if (key.ctrl !== true || key.meta === true) return undefined;
   switch (input) {
@@ -352,8 +351,6 @@ export function reviewAnswerKey(input: string, key: ChatKey): ReviewAnswer | und
       return 'allow';
     case 'g':
       return 'always';
-    case 'o':
-      return 'remember';
     case 'n':
       return 'deny';
     case 'r':
@@ -372,7 +369,6 @@ export function reduceToolReviewKey(
   page: ReviewPage | undefined,
   cacheable: boolean,
   callCount: number,
-  rememberOffered = false,
 ): ReviewKeyAction {
   // `Ctrl+C` stops, everywhere (ADR-0115 §1): it rejects the approval and stops the turn, or closes a details view. `Esc` steps
   // back ONE level (ADR-0115 §3, ADR-0137 §4): inside the reason box or the search box of an approval it closes the box and
@@ -392,9 +388,7 @@ export function reduceToolReviewKey(
     // review (an unreadable identity, a terminal too small) must still be able to refuse it without stopping the
     // turn. Every answer that GRANTS something stays behind the visible frame.
     if (answer === 'deny') return { kind: 'deny' };
-    return visible
-      ? reduceApprovalAnswer(state, answer, page, cacheable, rememberOffered)
-      : { kind: 'none' };
+    return visible ? reduceApprovalAnswer(state, answer, page, cacheable) : { kind: 'none' };
   }
   const modal = reduceModalReviewKey(state, input, key, visible, callCount);
   if (modal !== undefined) return modal;
@@ -455,10 +449,7 @@ export function isAffirmativeReviewKey(
     state.screen !== 'list' &&
     state.denial === undefined &&
     !state.searching &&
-    // `Ctrl+O` belongs to a command card only: on any other card it stays the foreign key it always was.
-    (answer === 'allow' ||
-      answer === 'always' ||
-      (answer === 'remember' && state.facts !== undefined))
+    (answer === 'allow' || answer === 'always')
   );
 }
 
@@ -545,6 +536,7 @@ export function toolReviewPage(
   columns: number,
   rows: number,
   chromeRows?: number,
+  noteRows = 0,
 ): ReviewPage | undefined {
   const document = state.document;
   if (document === undefined || state.screen === 'list') return undefined;
@@ -565,6 +557,7 @@ export function toolReviewPage(
   const cardRowsFor = (changesNotShown: number, linesNotShown: number): number => {
     const cardChrome =
       CARD_RULE_ROWS +
+      noteRows +
       Math.max(1, target?.rows.length ?? 0) +
       // The tool-identity row: a command card has none (its title already says `Run`, and its warnings say what is not shown),
       // which is the row it needs for its facts.
@@ -822,7 +815,6 @@ function reduceApprovalAnswer(
   answer: ReviewAnswer,
   page: ReviewPage | undefined,
   cacheable: boolean,
-  rememberOffered: boolean,
 ): ReviewKeyAction {
   if (answer === 'reason') {
     return state.screen === 'card' ? reviewChange(state, { denial: '' }) : { kind: 'none' };
@@ -831,10 +823,17 @@ function reduceApprovalAnswer(
   if (
     reviewInspected(state, page?.requiredTarget) &&
     page?.valid !== false &&
-    (answer === 'allow' ||
-      reviewOffersAlways(state, page, answer === 'remember' ? rememberOffered : cacheable))
+    (answer === 'allow' || reviewOffersAlways(state, page, cacheable))
   )
-    return { kind: 'approve', scope: answer === 'allow' ? 'once' : answer };
+    return {
+      kind: 'approve',
+      scope:
+        answer === 'always' && state.facts?.offers.kind === 'verify'
+          ? 'kind'
+          : answer === 'allow'
+            ? 'once'
+            : answer,
+    };
   return { kind: 'none' };
 }
 

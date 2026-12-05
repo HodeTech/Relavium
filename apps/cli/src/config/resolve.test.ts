@@ -1,7 +1,11 @@
-import type { GlobalConfig, ProjectConfig } from '@relavium/shared';
+import {
+  GlobalConfigSchema,
+  ProjectConfigSchema,
+  type GlobalConfig,
+  type ProjectConfig,
+} from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
-import { CliError } from '../process/errors.js';
 import { resolveConfig } from './resolve.js';
 
 describe('resolveConfig', () => {
@@ -28,10 +32,107 @@ describe('resolveConfig', () => {
         strictCostCap: false, // ADR-0071 §K7: default off — the cost cap degrades to allow on an unpriced model
         allowedCommands: undefined,
         allowedCommandGlobs: undefined,
+        defaultModelSource: 'none',
+        // ADR-0158 §9: off unless the operator turned it on; a missing key takes its default here, in code.
+        reviewer: { mode: 'off', model: 'session', timeoutMs: 8_000, maxCalls: 50 },
       },
+      instructions: {
+        enabled: true,
+        loadGlobal: true,
+        maxTokens: 8_000,
+        maxFileTokens: 4_000,
+        extraFiles: [],
+        silentDriftLines: 40,
+        reconfirmDays: 90,
+      },
+      notes: { capture: 'mode', indexTokens: 2_000, staleDays: 90, maxNotesPerScope: 200 },
+      skills: { enabled: true, catalogTokens: 0 },
+      undo: { enabled: true, retentionDays: 14, maxSessionMb: 256, maxStoreMb: 1024 },
       variables: {},
       mcpServers: [],
     });
+  });
+
+  it('lets only the operator configure undo and validates both resolved capacity limits', () => {
+    const undo = { enabled: false, retention_days: 90, max_session_mb: 64, max_store_mb: 64 };
+    const global = GlobalConfigSchema.parse({ undo });
+    expect(resolveConfig({ global }).undo).toEqual({
+      enabled: false,
+      retentionDays: 90,
+      maxSessionMb: 64,
+      maxStoreMb: 64,
+    });
+    expect(ProjectConfigSchema.safeParse({ undo }).success).toBe(false);
+    for (const invalid of [
+      { retention_days: 0 },
+      { retention_days: 91 },
+      { max_session_mb: 15 },
+      { max_session_mb: 2049 },
+      { max_store_mb: 16385 },
+      { max_store_mb: 64 },
+      { max_session_mb: 128, max_store_mb: 64 },
+      { future_key: true },
+    ]) {
+      expect(GlobalConfigSchema.safeParse({ undo: invalid }).success).toBe(false);
+    }
+  });
+
+  it('keeps Notes controls in the operator settings and accepts explicit off values', () => {
+    expect(
+      resolveConfig({
+        global: {
+          notes: { capture: 'off', index_tokens: 0, stale_days: 0, max_notes_per_scope: 20 },
+        },
+      }).notes,
+    ).toEqual({ capture: 'off', indexTokens: 0, staleDays: 0, maxNotesPerScope: 20 });
+    expect(ProjectConfigSchema.safeParse({ notes: { capture: 'mode' } }).success).toBe(false);
+    expect(ProjectConfigSchema.safeParse({ notes: { index_tokens: 8_000 } }).success).toBe(false);
+  });
+
+  it('reads Skills settings only from the operator layer', () => {
+    expect(
+      resolveConfig({ global: { skills: { enabled: false, catalog_tokens: 500 } } }).skills,
+    ).toEqual({ enabled: false, catalogTokens: 500 });
+    expect(ProjectConfigSchema.safeParse({ skills: { enabled: false } }).success).toBe(false);
+    expect(ProjectConfigSchema.safeParse({ skills: { catalog_tokens: 8_000 } }).success).toBe(
+      false,
+    );
+  });
+
+  it('narrows the instruction budget while retaining operator preferences', () => {
+    const global = {
+      instructions: {
+        enabled: false,
+        load_global: false,
+        max_tokens: 5_000,
+        max_file_tokens: 3_000,
+        extra_files: ['guides/checks.md'],
+        silent_drift_lines: 0,
+        reconfirm_days: 0,
+      },
+    };
+    const workspace = { instructions: { max_tokens: 2_500 } };
+    const project = { instructions: { max_tokens: 1_000 } };
+    expect(resolveConfig({ global, workspace, project }).instructions).toEqual({
+      enabled: false,
+      loadGlobal: false,
+      maxTokens: 1_000,
+      maxFileTokens: 1_000,
+      extraFiles: ['guides/checks.md'],
+      silentDriftLines: 0,
+      reconfirmDays: 0,
+    });
+    expect(resolveConfig({ global, workspace }).instructions.maxTokens).toBe(2_500);
+  });
+
+  it('refuses an over-limit instruction budget in either repository layer, even when shadowed', () => {
+    const global = { instructions: { max_tokens: 3_000 } };
+    const over = { instructions: { max_tokens: 3_001 } };
+    const below = { instructions: { max_tokens: 2_000 } };
+    expect(() => resolveConfig({ global, project: over })).toThrow(/project config/);
+    expect(() => resolveConfig({ global, workspace: over, project: below })).toThrow(
+      /workspace config/,
+    );
   });
 
   it('resolves the [chat] `!`-shell allowlist as a COUPLED unit — a project that sets EITHER field owns the whole policy (ADR-0061)', () => {
@@ -62,6 +163,24 @@ describe('resolveConfig', () => {
     expect(optOut.allowedCommandGlobs).toBeUndefined(); // NOT inherited — the opt-out is real
     // Absent everywhere ⇒ undefined ⇒ `!`-shell disabled (secure default).
     expect(resolveConfig({}).chat.allowedCommands).toBeUndefined();
+  });
+
+  it('resolves automatic compaction one field at a time with existing repository precedence', () => {
+    const global = { preferences: { auto_compact: false, compact_threshold: 0.72 } };
+    const workspace = { chat: { compact_threshold: 0.825 } };
+    const project = { chat: { auto_compact: true } };
+    expect(resolveConfig({ global }).chat).toMatchObject({
+      autoCompact: false,
+      compactThreshold: 0.72,
+    });
+    expect(resolveConfig({ global, workspace }).chat).toMatchObject({
+      autoCompact: false,
+      compactThreshold: 0.825,
+    });
+    expect(resolveConfig({ global, workspace, project }).chat).toMatchObject({
+      autoCompact: true,
+      compactThreshold: 0.825,
+    });
   });
 
   describe('the chat limits: an operator sets the base, a repository can only lower it (ADR-0136 §1)', () => {
@@ -103,35 +222,22 @@ describe('resolveConfig', () => {
       },
     );
 
-    it.each(keys)(
-      '%s: a repository value above the default (no operator base) is a loud error, never a clamp',
-      (key, _field, dflt) => {
+    it.each(keys.filter(([key]) => key !== 'max_tool_corrections'))(
+      '%s: a repository may opt in when the operator has no preference',
+      (key, field, previousDefault) => {
         for (const layers of [
-          { project: { chat: { [key]: dflt + 1 } } },
-          { workspace: { chat: { [key]: dflt + 1 } } },
-        ] as const) {
-          expect(() => resolveConfig(layers)).toThrow(
-            new RegExp(
-              `\\[chat\\]\\.${key} is ${dflt + 1} in the (project|workspace) config, above this machine's limit of ${dflt}`,
-            ),
-          );
-        }
-        // It is exit-2 invalid config (a CliError), and the message tells the person where to raise it.
-        const refusal: unknown = (() => {
-          try {
-            resolveConfig({ project: { chat: { [key]: dflt + 1 } } });
-            return undefined;
-          } catch (error) {
-            return error;
-          }
-        })();
-        expect(refusal).toBeInstanceOf(CliError);
-        expect(refusal instanceof CliError ? refusal.code : '').toBe('invalid_invocation');
-        expect(refusal instanceof CliError ? refusal.message : '').toContain(
-          `[preferences] ${key}`,
-        );
+          { project: { chat: { [key]: previousDefault + 1 } } },
+          { workspace: { chat: { [key]: previousDefault + 1 } } },
+        ] as const)
+          expect(resolveConfig(layers).chat[field]).toBe(previousDefault + 1);
       },
     );
+
+    it('keeps the default no-progress correction policy as the repository ceiling', () => {
+      expect(() => resolveConfig({ project: { chat: { max_tool_corrections: 4 } } })).toThrow(
+        "above this machine's limit of 3",
+      );
+    });
 
     it('treats zero as a real value for max_tool_corrections, not as "absent": an operator base of 0, a repository 0 over a workspace value', () => {
       // Zero is legal for this limit only (the first round in which nothing ran ends the turn). A `||` instead of `??` anywhere in

@@ -28,12 +28,18 @@ function spyContext(): { ctx: ReplCommandContext; calls: () => Map<string, numbe
     showWorkflows: vi.fn(),
     showAgent: vi.fn(),
     showCost: vi.fn(),
+    settingsUnavailable: vi.fn(),
+    showContext: vi.fn(),
+    showNotes: vi.fn(),
+    showSkills: vi.fn(),
+    remember: vi.fn(),
     managePermissions: vi.fn(),
     runDoctor: vi.fn(),
     setMode: vi.fn(),
     setReasoningEffort: vi.fn(),
     toggleReasoning: vi.fn(),
     openDetails: vi.fn(),
+    undoUnavailable: vi.fn(),
     compactHistory: vi.fn(),
     trimHistory: vi.fn(),
     clearSession: vi.fn(),
@@ -63,11 +69,17 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'effort',
       'thinking',
       'permissions',
+      'settings',
+      'context',
+      'remember',
+      'notes',
       'trim',
       'compact',
       'cost',
       'details',
+      'undo',
       'agent',
+      'skills',
       'workflows',
       'doctor',
       'help',
@@ -93,6 +105,16 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     expect(command?.positional).toBeUndefined();
     // A rejected token says where the job went, since the typed forms have no replacement in the grammar.
     expect(command?.rejectHint).toBe('Open /permissions and press [d] on a row to withdraw it.');
+  });
+
+  it('/permissions says what each surface shows: the Home the repository’s allowlist (nothing is approved there), a chat what it approved', () => {
+    expect(placementOf('permissions', 'home')?.description).toBe(
+      'The repository’s command allowlist; approvals live in a chat.',
+    );
+    for (const surface of ['standalone-chat', 'home-chat'] as const)
+      expect(placementOf('permissions', surface)?.description, surface).toBe(
+        'See what this session approved and the recent decisions; [d] withdraws an approval.',
+      );
   });
 
   it('/agent takes no argument and is a chat command: one capability, in the chat palette and /help, not in the bare Home’s palette (ADR-0140 §3)', async () => {
@@ -146,11 +168,15 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       ['workflows', 'showWorkflows'],
       ['cost', 'showCost'],
       ['permissions', 'managePermissions'],
+      ['context', 'showContext'],
+      ['remember', 'remember'],
+      ['notes', 'showNotes'],
       ['doctor', 'runDoctor'],
       ['mode', 'setMode'],
       ['effort', 'setReasoningEffort'],
       ['thinking', 'toggleReasoning'],
       ['details', 'openDetails'],
+      ['undo', 'undoUnavailable'],
       ['compact', 'compactHistory'],
       ['trim', 'trimHistory'],
       ['clear', 'clearSession'],
@@ -199,7 +225,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
 
   it('replCommandList renders the slash hint, formatReplHelp lists every command', () => {
     expect(replCommandList()).toBe(
-      '/models, /mode, /effort, /thinking, /permissions, /trim, /compact, /cost, /details, /agent, /workflows, /doctor, /help, /copy, /export, /edit, /scrollback, /clear, /cancel, /exit',
+      '/models, /mode, /effort, /thinking, /permissions, /settings, /context, /remember, /notes, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /doctor, /help, /copy, /export, /edit, /scrollback, /clear, /cancel, /exit',
     );
     const help = formatReplHelp();
     for (const command of REPL_COMMANDS) {
@@ -209,7 +235,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
   });
 
   /**
-   * `/help` and the unknown-slash hint as a stand-alone chat printed them before the surfaces were told apart (the text at commit b2103932). The
+   * `/help` and the unknown-slash hint as a stand-alone chat prints them (including /context from ADR-0151). The
    * plain, `--json` and one-shot drivers print it to standard error, so it is byte for byte what they print now: the default surface is the
    * stand-alone chat's, and naming no surface changes nothing.
    */
@@ -219,12 +245,18 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     '  /mode  Choose the mode; Shift+Tab changes this chat only.',
     '  /effort  Set the reasoning-effort tier: off / low / medium / high / max.',
     '  /thinking  Show or hide the reasoning ("thinking") panel (or [Ctrl+T] to toggle).',
-    '  /permissions  See the commands remembered for this project and approved for this session; [d] withdraws one.',
+    '  /permissions  See what this session approved and the recent decisions; [d] withdraws an approval.',
+    '  /settings  View operator preferences and the settings this chat uses.',
+    '  /context  Inspect the instructions loaded in this chat.',
+    '  /remember  Save a project note, or use --global to save it for every project.',
+    '  /notes  Review pending, project and global notes.',
     '  /trim  Deterministically drop older messages (no LLM call); /trim [n], default [chat].max_messages.',
     '  /compact  Summarise the conversation so far to reclaim context (spends tokens).',
     "  /cost  Show this session's cumulative cost; --release clears held estimates.",
     '  /details  Inspect recent tool calls and their available previews.',
+    '  /undo  Review and revert recorded file-tool changes.',
     '  /agent  Show the agent this chat is bound to.',
+    '  /skills  Browse skills and rules, or use a skill by name.',
     '  /workflows  List the workflows and agents discovered in this project.',
     '  /doctor  Check your setup; --deep also validates keys and MCP.',
     '  /help  List the available slash commands.',
@@ -237,7 +269,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     '  /exit  End the chat session.',
   ].join('\n')}\n`;
 
-  it('a stand-alone chat’s /help and hint are byte for byte what they were, with or without naming the surface', () => {
+  it('a stand-alone chat’s /help and hint match the pinned text, with or without naming the surface', () => {
     expect(formatReplHelp()).toBe(STAND_ALONE_HELP);
     expect(formatReplHelp('standalone-chat')).toBe(STAND_ALONE_HELP);
     expect(replCommandList('standalone-chat')).toBe(replCommandList());
@@ -260,18 +292,21 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     expect(help).not.toBe(STAND_ALONE_HELP);
   });
 
-  it('effects are sound: export + compact write, clear destructive, the rest read', () => {
+  it('declares the write effects of export, compact and operator settings', () => {
     expect(REPL_COMMANDS_BY_NAME.get('export')?.effect).toBe('write');
     expect(REPL_COMMANDS_BY_NAME.get('compact')?.effect).toBe('write'); // /compact spends tokens (ADR-0062)
+    expect(REPL_COMMANDS_BY_NAME.get('settings')?.effect).toBe('write');
     expect(REPL_COMMANDS_BY_NAME.get('clear')?.effect).toBe('destructive'); // /clear ends the session (ADR-0062 §7)
     for (const name of [
       'help',
       'exit',
       'cancel',
       'agent',
+      'skills',
       'workflows',
       'cost',
       'permissions',
+      'context',
       'doctor',
       'mode',
       'effort',
@@ -300,11 +335,17 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'effort',
       'thinking',
       'permissions',
+      'settings',
+      'context',
+      'remember',
+      'notes',
       'trim',
       'compact',
       'cost',
       'details',
+      'undo',
       'agent',
+      'skills',
       'workflows',
       'doctor',
       'help',
@@ -330,11 +371,14 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'run',
       'workflows',
       'agents',
+      'skills',
+      'notes',
       'providers',
       'models',
       'mode',
       'permissions',
       'pricing',
+      'settings',
       'init',
       'import',
       'doctor',

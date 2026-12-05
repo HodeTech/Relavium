@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { BUILTIN_TOOLS, BUILTIN_TOOL_IDS } from './builtins.js';
-import { ToolDeniedByUserError, ToolPolicyError } from './errors.js';
+import { ToolDeniedByUserError, ToolPolicyError, ToolPreparationError } from './errors.js';
 import { createToolRegistry } from './registry.js';
 import type {
   ToolApprovalDecision,
@@ -58,6 +58,161 @@ function context(
 }
 
 describe('an allowlist miss under an approval regime reaches the host (ADR-0118 §1)', () => {
+  it.each([
+    'confinement_start_failed',
+    'confinement_start_cancelled',
+    'confinement_release_declined',
+  ] as const)(
+    'discards an attempt that provably did not start under confinement (%s)',
+    async (reason) => {
+      let dispatches = 0;
+      const controller = new AbortController();
+      const host: ToolHost = {
+        process: {
+          spawn: () => Promise.reject(new Error('Expected prepared command dispatch.')),
+          prepareCommand: () =>
+            Promise.resolve({
+              facts: { cwd: '/fixture', executableTrusted: true, operands: 'admitted' },
+              dispatch: (_signal, disposition) => {
+                dispatches += 1;
+                if (disposition?.kind === 'require') {
+                  if (reason === 'confinement_release_declined') controller.abort();
+                  return Promise.reject(new ToolPreparationError(reason));
+                }
+                return Promise.resolve({
+                  exitCode: 0,
+                  stdout: 'released',
+                  stderr: '',
+                  durationMs: 1,
+                });
+              },
+            }),
+        },
+      };
+      const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host });
+      const command = call('cat', ['fixture']);
+      const initial = context([], () =>
+        Promise.resolve({
+          outcome: 'approve',
+          commandDisposition: { kind: 'require' },
+        }),
+      );
+      await expect(
+        registry.dispatch(command, { ...initial, signal: controller.signal }),
+      ).rejects.toMatchObject(
+        reason === 'confinement_start_cancelled'
+          ? { code: 'cancelled' }
+          : reason === 'confinement_release_declined'
+            ? { code: 'tool_denied', reason: 'user_rejected', recoverable: true }
+            : {
+                recoverable: true,
+                retryable: false,
+                message: 'The command was not run: OS confinement could not start.',
+              },
+      );
+      await registry.dispatch(command, {
+        ...initial,
+        approval: {
+          confirm: () =>
+            Promise.resolve({
+              outcome: 'approve',
+              commandDisposition: { kind: 'release' },
+            }),
+        },
+      });
+      expect(dispatches).toBe(2);
+    },
+  );
+
+  it.each(['escalation', 'toolchain'] as const)(
+    'rechecks trusted host admission after %s release approval',
+    async (kind) => {
+      let admitted = true;
+      let reran = false;
+      const revoked = new ToolDeniedByUserError(
+        'run_command',
+        'user_rejected',
+        'Live admission expired.',
+        {
+          fatal: true,
+        },
+      );
+      const approve = () => {
+        admitted = false;
+        return Promise.resolve(true);
+      };
+      const approveToolchain = async () => {
+        await approve();
+        return 'approve' as const;
+      };
+      const initial = context([], () =>
+        Promise.resolve({
+          outcome: 'approve',
+          commandDisposition: {
+            kind: 'require',
+            ...(kind === 'escalation'
+              ? { offerRelease: approve }
+              : { offerToolchainRelease: approveToolchain }),
+          },
+        }),
+      );
+      const confinedResult = { exitCode: 1, stdout: '', stderr: 'fixture', durationMs: 1 };
+      const host: ToolHost = {
+        process: {
+          spawn: () => Promise.reject(new Error('Expected prepared command dispatch.')),
+          prepareCommand: () =>
+            Promise.resolve({
+              facts: { cwd: '/fixture', executableTrusted: true, operands: 'admitted' },
+              dispatch: async (_signal, disposition) => {
+                if (disposition?.kind === 'release') return { ...confinedResult, exitCode: 0 };
+                if (disposition?.kind !== 'require')
+                  throw new Error('Expected required confinement.');
+                const approved =
+                  kind === 'escalation'
+                    ? await disposition.offerRelease?.(confinedResult)
+                    : (await disposition.offerToolchainRelease?.()) === 'approve';
+                if (approved) {
+                  try {
+                    disposition.beforeRelease?.();
+                  } catch (cause) {
+                    if (kind === 'toolchain')
+                      throw new ToolPreparationError('confinement_release_preparation_failed', {
+                        cause,
+                      });
+                    throw cause;
+                  }
+                  reran = true;
+                }
+                return confinedResult;
+              },
+            }),
+        },
+      };
+      const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host });
+      await expect(
+        registry.dispatch(call('cat', ['fixture']), {
+          ...initial,
+          beforeDispatch: () => {
+            if (!admitted) throw revoked;
+          },
+        }),
+      ).rejects.toBe(revoked);
+      expect(admitted).toBe(false);
+      expect(reran).toBe(false);
+      if (kind === 'toolchain') {
+        await expect(
+          registry.dispatch(call('cat', ['fixture']), {
+            ...initial,
+            approval: {
+              confirm: () =>
+                Promise.resolve({ outcome: 'approve', commandDisposition: { kind: 'release' } }),
+            },
+          }),
+        ).resolves.toBeDefined();
+      }
+    },
+  );
+
   it('asks with the exact argv and commandAdmitted false, and runs the command when the host approves', async () => {
     const { host, spawned } = recordingHost();
     const seen: ToolApprovalRequest[] = [];

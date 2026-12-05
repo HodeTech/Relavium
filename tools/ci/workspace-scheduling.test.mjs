@@ -141,7 +141,7 @@ test('required and local CI share all workspace tasks and uncached per-invocatio
   assert.equal(workspace.run, 'pnpm ci:workspaces');
   assert.equal(workspace.if, undefined);
   assert.equal(workspace['continue-on-error'], undefined);
-  assert.equal(ci['timeout-minutes'], 45);
+  assert.equal(ci['timeout-minutes'], 55);
   // It starts with the control jobs, after the native component only; a skipped or failed native build skips it, and the
   // aggregate refuses the skip.
   assert.equal(ci.needs, 'native-fs-assets');
@@ -214,7 +214,7 @@ test('required and local CI share all workspace tasks and uncached per-invocatio
     rmSync(temporary, { recursive: true, force: true });
   }
   const floor = workflow.jobs['floor-check'];
-  assert.equal(floor['timeout-minutes'], 45);
+  assert.equal(floor['timeout-minutes'], 55);
   assert.equal(workflow.jobs.coverage['timeout-minutes'], 45);
   assert.equal(
     workflow.jobs.coverage.steps.find((step) => step.run === 'pnpm coverage:enforced')?.name,
@@ -611,6 +611,7 @@ const WORKSPACE_COMMANDS = [
   'pnpm ci:workspaces',
   'pnpm typecheck:tools',
   'pnpm turbo run build',
+  'pnpm test:reviewer-eval',
   'pnpm lint:bundle-closure',
   'pnpm smoke:cli-bootstrap',
   'pnpm db:sync-check',
@@ -632,11 +633,13 @@ function checkWorkspaceSteps(workflow) {
   assert.ok(checkout.uses.startsWith('actions/checkout@'));
   // The replay check verifies frozen blobs against a predecessor commit, so the whole history is needed.
   assert.deepEqual(checkout.with, { 'persist-credentials': false, 'fetch-depth': 0 });
-  assert.equal(work['timeout-minutes'], 45);
+  assert.equal(work['timeout-minutes'], 55);
   for (const command of WORKSPACE_COMMANDS) {
     const steps = work.steps.filter((step) => step.run === command);
     assert.equal(steps.length, 1, `${command} must be exactly one step of the workspace job`);
   }
+  const indexOf = (command) => work.steps.findIndex((step) => step.run === command);
+  assert.ok(indexOf('pnpm turbo run build') < indexOf('pnpm test:reviewer-eval'));
   // The root ci script's own steps (less the controls, the acceptance tools and CI's package checks) are all among them.
   const chain = packageJson.scripts.ci.split(' && ');
   const owned = new Set(['smoke:cli-package', 'check:map-controls', 'test:acceptance-tools']);

@@ -44,6 +44,10 @@ function mediaTokens(part: MediaPart): number {
 function partTokens(part: ContentPart): number {
   try {
     if (part.type === 'media') return mediaTokens(part);
+    if (part.type === 'text' && part.cacheBreakpoint === true) {
+      const { cacheBreakpoint, ...text } = part;
+      if (cacheBreakpoint) return serializedTokens(text);
+    }
     if (part.type === 'tool_result') {
       // Only this typed media position is exempt. Media-looking objects inside args/result are
       // ordinary opaque data and keep their complete serialized-length floor.
@@ -78,4 +82,8 @@ export function estimateRequestTokens(input: EstimateTokensInput): number {
     tokens += UNSERIALIZABLE_INPUT_TOKENS;
   }
   return tokens;
+}
+/** Estimate one already-rendered text block with the same heuristic as a request. */
+export function estimateTextTokens(text: string): number {
+  return Math.ceil(text.length / CHARS_PER_TOKEN);
 }

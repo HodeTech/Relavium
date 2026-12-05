@@ -5,6 +5,7 @@ import type { FsScopeTier } from '@relavium/core';
 import { FS_ROOT_LIMITS } from '@relavium/shared/fs-root-limits';
 
 import { HostDeniedError } from './errors.js';
+import { foldPathComponent } from './fs-path-component.js';
 
 export class FsPolicyError extends HostDeniedError {
   constructor() {
@@ -41,6 +42,7 @@ interface PolicyData {
   readonly extra: readonly DirectoryPin[];
   readonly grants: readonly DirectoryPin[];
   readonly scratch: ScratchData | undefined;
+  readonly operatorSkills?: readonly string[];
 }
 
 const invocations = new WeakMap<InvocationFsGrants, readonly DirectoryPin[]>();
@@ -248,6 +250,43 @@ export function composeFsPathPolicyScratch(
   return descriptor;
 }
 
+function foldedNativePath(path: string): string {
+  const normalized = process.platform === 'win32' ? path.replaceAll('\\', '/') : path;
+  return normalized
+    .split('/')
+    .map((component) => foldPathComponent(component))
+    .join('/');
+}
+
+/** A read floor can only narrow this descriptor. It supplies no filesystem roots. */
+export function composeFsPolicyOperatorSkills(
+  policy: FsPathPolicy,
+  home: string | undefined,
+): FsPathPolicy {
+  if (home === undefined) return policy;
+  const data = policyData(policy);
+  const lexicalHome = resolve(home);
+  const anchors = [lexicalHome];
+  try {
+    anchors.push(realpathSync.native(lexicalHome));
+  } catch {
+    // The lexical tree is still excluded if the operator home cannot be resolved.
+  }
+  const operatorSkills = [
+    ...new Set(anchors.map((root) => foldedNativePath(join(root, '.agents', 'skills')))),
+  ];
+  const descriptor: FsPathPolicy = Object.freeze({ kind: 'owned-fs-policy' });
+  policies.set(descriptor, Object.freeze({ ...data, operatorSkills }));
+  return descriptor;
+}
+
+export function fsPolicyOperatorSkillPath(policy: FsPathPolicy, path: string): boolean {
+  const roots = policyData(policy).operatorSkills;
+  if (roots === undefined || !/skill/iu.test(path)) return false;
+  const folded = foldedNativePath(path);
+  return roots.some((root) => folded === root || folded.startsWith(root + '/'));
+}
+
 /** Validate current root identities before every capability operation; no silent replacement grant. */
 export function fsPolicyScopeRoots(
   policy: FsPathPolicy | undefined,
@@ -270,6 +309,15 @@ export function fsPolicyScopeRoots(
     ...(tier === 'project' ? data.extra.map((pin) => pin.canonical) : []),
     ...(data.scratch === undefined ? [] : [data.scratch.root.canonical]),
   ];
+}
+
+/** Linux confinement cannot carry invocation-granted roots outside its verified view. */
+export function fsPolicyHasExternalRoots(policy: FsPathPolicy | undefined): boolean {
+  if (policy === undefined) return false;
+  const data = policyData(policy);
+  return [...data.grants, ...data.extra].some(
+    ({ canonical }) => !isWithinFsRoot(data.workspace.canonical, canonical),
+  );
 }
 
 /** A scratch access must be inside the exact issued root in BOTH lexical and canonical views. */
@@ -346,6 +394,24 @@ function scratchFloorPath(
 
 export function fsPolicyWorkspace(policy: FsPathPolicy | undefined): string {
   return policyData(policy).workspace.canonical;
+}
+
+/**
+ * The roots a command's "outside the project" is measured against: the workspace, each folder the person added, and each the invocation granted
+ * (the project of [the hard stops](../../../../../docs/reference/cli/command-permissions.md#outside-the-project)). Both spellings of a root are
+ * returned (the typed one and the real one), because a command names a path as the model typed it. Reads no file and validates nothing:
+ * the capability checks the pins on every operation, and this only draws a line for a card.
+ */
+export function fsPolicyAuthorisedRoots(policy: FsPathPolicy | undefined): readonly string[] {
+  const data = policyData(policy);
+  return [
+    ...new Set(
+      [data.workspace, ...data.extra, ...data.grants].flatMap((pin) => [
+        pin.lexical,
+        pin.canonical,
+      ]),
+    ),
+  ];
 }
 
 /**

@@ -27,7 +27,10 @@ function fixture(initial: ChatMode = 'auto', interactive = true) {
   mkdirSync(join(home, '.relavium'), { recursive: true });
   mkdirSync(cwd);
   const configPath = join(home, '.relavium', 'config.toml');
-  writeFileSync(configPath, `[preferences]\ndefault_mode = "${initial}"\ntheme = "kept"\n`);
+  writeFileSync(
+    configPath,
+    `[preferences]\nauto_risks_accepted = 1\ndefault_mode = "${initial}"\ntheme = "kept"\n`,
+  );
   const runtime = createStartingModeRuntime(loadResolvedConfig({ cwd, home }), interactive);
   const answers: Array<string | symbol> = [];
   const confirmations: Array<boolean | symbol> = [];
@@ -136,14 +139,16 @@ describe('shared explicit mode settings', () => {
     expect(f.flow.end).toHaveBeenCalledOnce();
   });
 
-  it('requires explicit risk confirmation for current auto without restoring startup authority', async () => {
+  it('does not offer auto for the current mode, and changes nothing if a flow answers it anyway (ADR-0174 §3)', async () => {
     const f = fixture('ask');
     const onCurrentMode = vi.fn<(mode: ChatMode) => void>();
     f.answers.push('auto');
-    f.confirmations.push(true);
     await runModeSettings({ ...f.options, currentMode: () => 'ask', onCurrentMode });
-    expect(f.flow.confirm).toHaveBeenCalledWith(expect.stringContaining('without asking'), false);
-    expect(onCurrentMode).toHaveBeenCalledExactlyOnceWith('auto');
+    const offered = (f.flow.select.mock.calls[0]?.[0].options ?? []).map((option) => option.value);
+    expect(offered).not.toContain('auto');
+    expect(offered).toContain('accept-edits');
+    expect(f.flow.confirm).not.toHaveBeenCalled();
+    expect(onCurrentMode).not.toHaveBeenCalled();
     expect(f.publish).not.toHaveBeenCalled();
     expect(() =>
       f.runtime.authority.resolve(() => ({
@@ -233,7 +238,7 @@ describe('shared explicit mode settings', () => {
       });
       expect(f.runtime.resolve(f.cwd).startingMode.mode).toBe('auto');
       expect(f.flow.confirm).toHaveBeenCalledWith(
-        expect.stringContaining('scope and protected-path rules still apply'),
+        expect.stringContaining('It asks only before admin rights'),
         false,
       );
       expect(f.notice).toHaveBeenCalledWith(
@@ -274,7 +279,7 @@ describe('shared explicit mode settings', () => {
       f.flow.confirm.mockImplementationOnce(() => {
         writeFileSync(
           f.configPath,
-          `[preferences]\ndefault_mode="${source === 'invalid' ? 'PRIVATE_INVALID_MODE' : source}"\n`,
+          `[preferences]\nauto_risks_accepted=1\ndefault_mode="${source === 'invalid' ? 'PRIVATE_INVALID_MODE' : source}"\n`,
         );
         return Promise.resolve(true);
       });
@@ -332,7 +337,7 @@ describe('shared explicit mode settings', () => {
       await ready;
       writeFileSync(
         f.configPath,
-        `[preferences]\ndefault_mode = "${observation === 'narrower' ? 'plan' : 'private-invalid'}"`,
+        `[preferences]\nauto_risks_accepted = 1\ndefault_mode = "${observation === 'narrower' ? 'plan' : 'private-invalid'}"`,
       );
       if (observation === 'narrower') f.runtime.read(f.cwd);
       else expect(() => f.runtime.read(f.cwd)).toThrow();

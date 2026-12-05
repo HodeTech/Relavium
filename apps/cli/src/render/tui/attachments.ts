@@ -1,13 +1,18 @@
 import { scrubbedCommandDisplay } from '@relavium/core';
 
+import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
+
+import { MAX_PENDING_ATTACHMENTS } from './attachment-limits.js';
 import { boundInjection, injectionNonce, INJECT_MAX_CHARS } from './injection.js';
 import {
   estimateTokens,
   formatMentionInjection,
   mentionNonce,
+  type MentionReader,
   MENTION_TOKEN_WARN,
 } from './mention.js';
 import { commandLine, formatCommandInjection, type ShellCommand } from './shell.js';
+import type { QueuedAttachment } from './type-ahead-queue.js';
 
 /**
  * The `@`/`!` pending-attachment model (2.5.D, [ADR-0061](../../../../../docs/decisions/0061-cli-input-layer-file-injection-and-shell-escape.md)).
@@ -25,6 +30,10 @@ export type PendingAttachment =
       readonly path: string;
       readonly content: string;
       readonly sizeBytes: number;
+      /** Offsets of the occurrences inserted by the picker in the current draft. */
+      readonly markerStarts?: readonly number[];
+      readonly canonicalTouch?: string;
+      readonly needsRefresh?: true;
     }
   | {
       readonly kind: 'command';
@@ -65,8 +74,64 @@ export function attachmentsOfDraft(
   draft: string,
   list: readonly PendingAttachment[],
 ): readonly PendingAttachment[] {
-  const kept = list.filter((a) => a.kind === 'command' || mentionPresent(draft, a.path));
-  return kept.length === list.length ? list : kept;
+  const kept = list.flatMap((item): PendingAttachment[] => {
+    if (item.kind === 'command') return [item];
+    if (item.markerStarts === undefined) return mentionPresent(draft, item.path) ? [item] : [];
+    const marker = mentionMarker(item.path);
+    const markerStarts = item.markerStarts.filter((start) => markerAt(draft, marker, start));
+    if (markerStarts.length === 0) return [];
+    return [markerStarts.length === item.markerStarts.length ? item : { ...item, markerStarts }];
+  });
+  return kept.length === list.length && kept.every((item, index) => item === list[index])
+    ? list
+    : kept;
+}
+
+function markerAt(draft: string, marker: string, start: number): boolean {
+  return (
+    draft.startsWith(marker, start) &&
+    /\s/u.test(draft[start - 1] ?? ' ') &&
+    /\s/u.test(draft[start + marker.length] ?? ' ')
+  );
+}
+
+type DraftPosition = { readonly text: string; readonly cursor: number };
+
+/** Carry selected occurrences through verified editor splices. A replacement cannot inherit a selection. */
+export function attachmentsAfterEdit(
+  before: DraftPosition,
+  after: DraftPosition,
+  current: readonly PendingAttachment[],
+): readonly PendingAttachment[] {
+  if (current.length === 0 || before.text === after.text) return current;
+  const shift = after.text.length - before.text.length;
+  const from = shift > 0 ? before.cursor : after.cursor;
+  const oldEnd = from + Math.max(0, -shift);
+  const newEnd = from + Math.max(0, shift);
+  const splice =
+    shift !== 0 &&
+    (shift > 0 ? after.cursor === newEnd : before.cursor >= from && before.cursor <= oldEnd) &&
+    before.text.slice(0, from) === after.text.slice(0, from) &&
+    before.text.slice(oldEnd) === after.text.slice(newEnd);
+  const rebased = current.flatMap((item): PendingAttachment[] => {
+    if (item.kind !== 'file' || item.markerStarts === undefined) return [item];
+    if (!splice) return [];
+    const length = mentionMarker(item.path).length;
+    const markerStarts = item.markerStarts.flatMap((start) =>
+      from < start + length && oldEnd > start ? [] : [oldEnd <= start ? start + shift : start],
+    );
+    if (markerStarts.length === 0) return [];
+    return [
+      markerStarts.length === item.markerStarts.length &&
+      markerStarts.every((start, index) => start === item.markerStarts?.[index])
+        ? item
+        : { ...item, markerStarts },
+    ];
+  });
+  const kept = attachmentsOfDraft(after.text, rebased);
+  return kept.length === current.length && kept.every((item, index) => item === current[index])
+    ? current
+    : kept;
 }
 
 /**
@@ -142,13 +207,31 @@ export interface Outbound {
   readonly consumed: readonly PendingAttachment[];
 }
 
+export function withSubmittedFileTouches(
+  source: SubmittedNoteSource | undefined,
+  consumed: readonly PendingAttachment[],
+): SubmittedNoteSource | undefined {
+  const fileTouches = [
+    ...new Set(
+      consumed.flatMap((item) =>
+        item.kind === 'file' && item.canonicalTouch !== undefined ? [item.canonicalTouch] : [],
+      ),
+    ),
+  ];
+  return fileTouches.length === 0 ? source : { ...source, text: source?.text ?? '', fileTouches };
+}
+
 /**
  * Build the outbound message + compact display for a submitted `line`. A FILE attachment is included only if its
  * `@path` marker is still present in `line`; a COMMAND attachment is always included (carried context). The framed
  * blocks are appended AFTER the prose (each begins with its own `\n\n` separator).
  */
-export function buildOutbound(line: string, attachments: readonly PendingAttachment[]): Outbound {
-  const consumed = attachments.filter((a) => a.kind === 'command' || mentionPresent(line, a.path));
+export function buildOutbound(
+  line: string,
+  attachments: readonly PendingAttachment[],
+  draft = line,
+): Outbound {
+  const consumed = attachmentsOfDraft(draft, attachments);
   const message = line + consumed.map(expandOne).join('');
   const commands = consumed.filter((a) => a.kind === 'command');
   // The display is what the transcript keeps and what the session stores as `user_display_text`: a command's note is its SCRUBBED line,
@@ -156,6 +239,45 @@ export function buildOutbound(line: string, attachments: readonly PendingAttachm
   const display =
     commands.length > 0 ? `${line} [📎 ${commands.map(storedChip).join(', ')}]` : line;
   return { message, display, consumed };
+}
+
+/** Restore chips without retaining or reading any file contents until an actual send. */
+export function restoreQueuedAttachments(
+  attachments: readonly QueuedAttachment[],
+): readonly PendingAttachment[] {
+  return attachments.map((item) =>
+    item.kind === 'command' ? item : { ...item, content: '', sizeBytes: 0, needsRefresh: true },
+  );
+}
+
+/** Reread selected files through the current host's admitted reader. */
+export async function refreshAttachments(
+  attachments: readonly PendingAttachment[],
+  reader: MentionReader | undefined,
+  current: () => boolean,
+): Promise<readonly PendingAttachment[] | undefined> {
+  const prepared: PendingAttachment[] = [];
+  for (const item of attachments) {
+    if (!current()) return undefined;
+    if (item.kind === 'command' || item.needsRefresh !== true) {
+      prepared.push(item);
+      continue;
+    }
+    if (reader === undefined || item.canonicalTouch === undefined) return undefined;
+    try {
+      const result = await reader.read(item.path);
+      if (result.canonicalTouch !== item.canonicalTouch) return undefined;
+      prepared.push({
+        ...result,
+        kind: 'file',
+        path: item.path,
+        ...(item.markerStarts === undefined ? {} : { markerStarts: item.markerStarts }),
+      });
+    } catch {
+      return undefined;
+    }
+  }
+  return current() ? prepared : undefined;
 }
 
 /** The soft size warning for an accepted FILE attachment, computed from the ACTUALLY-INJECTED (bounded) length — NOT
@@ -207,8 +329,7 @@ export function commandResultPreview(
   return [header, ...shown].join('\n');
 }
 
-/** Bound the number of pending attachments (defensive — the chip bar + expansion should never grow unbounded). */
-export const MAX_PENDING_ATTACHMENTS = 20;
+export { MAX_PENDING_ATTACHMENTS } from './attachment-limits.js';
 
 /**
  * Append `a` to `list`, deduping a FILE by path (a repeat `@path` is a no-op) and evicting the OLDEST to keep the
@@ -220,8 +341,17 @@ export function appendAttachment(
   list: readonly PendingAttachment[],
   a: PendingAttachment,
 ): { readonly list: readonly PendingAttachment[]; readonly dropped: number } {
-  if (a.kind === 'file' && list.some((x) => x.kind === 'file' && x.path === a.path)) {
-    return { list, dropped: 0 }; // dedup — one entry per file path
+  if (a.kind === 'file') {
+    const at = list.findIndex((item) => item.kind === 'file' && item.path === a.path);
+    const previous = list[at];
+    if (previous?.kind === 'file') {
+      if (a.markerStarts === undefined) return { list, dropped: 0 };
+      const markerStarts =
+        previous.canonicalTouch === a.canonicalTouch
+          ? [...(previous.markerStarts ?? []), ...a.markerStarts].slice(-64)
+          : a.markerStarts;
+      return { list: list.with(at, { ...a, markerStarts }), dropped: 0 };
+    }
   }
   const grown = [...list, a];
   const dropped = Math.max(0, grown.length - MAX_PENDING_ATTACHMENTS);

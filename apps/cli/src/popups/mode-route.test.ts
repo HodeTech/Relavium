@@ -9,16 +9,19 @@ import { describe, expect, it } from 'vitest';
 
 import { routePopupLine } from './popup-route.js';
 import { settingsAvailable, type ModeSettingsPort, type SettingsPort } from './settings-port.js';
+import { autoRisksFake } from './auto-risks.test-support.js';
 
 const MODE: ModeSettingsPort = {
   scope: 'chat',
   current: () => 'ask',
   apply: () => true,
+  autoRisks: autoRisksFake(),
   startup: () => 'ask',
   saveStartupDefault: () => Promise.resolve({ kind: 'said' }),
 };
 const HOME_MODE: ModeSettingsPort = {
   scope: 'home',
+  autoRisks: autoRisksFake(),
   startup: () => 'ask',
   saveStartupDefault: () => Promise.resolve({ kind: 'said' }),
 };
@@ -73,5 +76,58 @@ describe('routing /mode', () => {
         routePopupLine('/mode', { doctor: false, settings: portOn(surface, HOME_MODE) }),
       ).toBeUndefined();
     }
+  });
+});
+
+describe('routing a typed `/mode auto` (ADR-0174 §3)', () => {
+  const unaccepted = (current: 'ask' | 'auto' = 'ask') =>
+    ({
+      ...MODE,
+      current: () => current,
+      autoRisks: autoRisksFake({ accepted: false }),
+    }) as ModeSettingsPort;
+
+  it('without the operator’s acceptance it opens the `/mode` popup with Risks first, whatever the case or the spacing', () => {
+    const settings = portOn('standalone-chat', unaccepted());
+    for (const line of ['/mode auto', '  /mode   auto  ', '/mode AUTO', '/mode Auto'])
+      expect(routePopupLine(line, { doctor: false, settings }), line).toEqual({
+        kind: 'settings',
+        command: 'mode',
+        risksFirst: true,
+      });
+  });
+
+  it('with the acceptance, or with `auto` already in force, it is the command’s own dispatch', () => {
+    expect(
+      routePopupLine('/mode auto', { doctor: false, settings: portOn('standalone-chat', MODE) }),
+    ).toBeUndefined();
+    expect(
+      routePopupLine('/mode auto', {
+        doctor: false,
+        settings: portOn('standalone-chat', unaccepted('auto')),
+      }),
+    ).toBeUndefined();
+  });
+
+  it('no other typed mode, and no `auto` with a second word, takes the popup', () => {
+    const settings = portOn('standalone-chat', unaccepted());
+    for (const line of [
+      '/mode plan',
+      '/mode ask',
+      '/mode accept-edits',
+      '/mode auto now',
+      '/mode autos',
+    ])
+      expect(routePopupLine(line, { doctor: false, settings }), line).toBeUndefined();
+  });
+
+  it('only a CHAT’s member does: the Home’s and a port without the member never take the typed line', () => {
+    const home: ModeSettingsPort = { ...HOME_MODE, autoRisks: autoRisksFake({ accepted: false }) };
+    expect(
+      routePopupLine('/mode auto', { doctor: false, settings: portOn('home', home) }),
+    ).toBeUndefined();
+    expect(
+      routePopupLine('/mode auto', { doctor: false, settings: portOn('standalone-chat') }),
+    ).toBeUndefined();
   });
 });

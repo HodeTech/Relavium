@@ -292,7 +292,7 @@ describe('chat-sheet-retired: what stays', () => {
   });
 
   it('a plain, `--json` or one-shot chat prints the same sentence, byte for byte, from the same dispatch line', () => {
-    expect(NOT_AVAILABLE).toBe('Remembered commands are not available in this chat.');
+    expect(NOT_AVAILABLE).toBe('Permissions are not available in this chat.');
     const chat = PRODUCTION.find((entry) => entry.file === 'commands/chat.ts')?.text ?? '';
     expect(chat).toContain('emitOutput(PERMISSIONS_NOT_AVAILABLE);');
   });

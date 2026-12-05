@@ -1,5 +1,12 @@
-import { AMOUNT_UNAVAILABLE, cutPathLead, cutPathNames, PATH_ELLIPSIS } from '../notation.js';
+import {
+  AMOUNT_UNAVAILABLE,
+  cutPathLead,
+  cutPathNames,
+  formatTokensCompact,
+  PATH_ELLIPSIS,
+} from '../notation.js';
 import { flowLine } from './flow-text.js';
+import { glyph } from './glyphs.js';
 import { homeMargin } from './home-layout.js';
 import { LEGEND_SEPARATOR } from './legend.js';
 import { displayWidth, fitColumns } from './viewport.js';
@@ -67,7 +74,16 @@ const MODEL_LAST_FLOOR = 4;
 const DIRECTORY_FRAGMENT_MIN = 4;
 
 /** What the line can lose or shorten, in the names a caller can show in a `title` or a test can assert. */
-export type StatusPart = 'directory' | 'model' | 'provider' | 'turns' | 'context' | 'cost';
+export type StatusPart =
+  | 'directory'
+  | 'model'
+  | 'provider'
+  | 'turns'
+  | 'context'
+  | 'cost'
+  | 'notes'
+  | 'instr'
+  | 'instrTokens';
 
 /** The cost of a chat in the two forms the caller wrote, and whether it is a qualified figure (a lower bound, or usage unverified). */
 export interface StatusCost {
@@ -96,6 +112,10 @@ export interface ChatStatusInput {
   readonly cost: StatusCost;
   /** 0 to 100; absent when the model's window is unknown or no turn has completed (the segment is then not drawn). */
   readonly contextPercent?: number | undefined;
+  readonly notesInbox?: number | undefined;
+  readonly instructionSources?: number | undefined;
+  readonly instructionTokens?: number | undefined;
+  readonly instructionsPartial?: boolean | undefined;
 }
 
 export type StatusLineInput = HomeStatusInput | ChatStatusInput;
@@ -351,6 +371,9 @@ interface ChatShape {
   /** Whether the cost is a qualified figure: the last resort then writes the fixed word instead of a figure it cannot fit. */
   readonly qualified: boolean;
   readonly context: string | undefined;
+  readonly instr: string | undefined;
+  readonly notes: string | undefined;
+  readonly instrTokens: string | undefined;
 }
 
 function chatText(shape: ChatShape): string {
@@ -362,10 +385,16 @@ function chatText(shape: ChatShape): string {
     shape.turns,
     shape.cost,
     shape.context,
+    shape.instr,
+    shape.instr === undefined ? undefined : shape.instrTokens,
+    shape.notes,
   ]);
 }
 
 const CHAT_STEPS: readonly CutStep<ChatShape>[] = [
+  { part: 'instrTokens', apply: (shape) => ({ ...shape, instrTokens: undefined }) },
+  { part: 'instr', apply: (shape) => ({ ...shape, instr: undefined }) },
+  { part: 'notes', apply: (shape) => ({ ...shape, notes: undefined }) },
   { part: 'turns', apply: (shape) => ({ ...shape, turns: undefined }) },
   { part: 'context', apply: (shape) => ({ ...shape, context: undefined }) },
   {
@@ -413,7 +442,7 @@ const CHAT_STEPS: readonly CutStep<ChatShape>[] = [
  * The parts a chat line takes back after the ladder, in the order it tries them (OB7-L3): the reverse of the loss order (the turns go first, then the
  * context), so when only one fits it is the context, which the ADR's order values over the turns. Changing the order is this one line.
  */
-const RESTORE_ORDER = ['context', 'turns'] as const;
+const RESTORE_ORDER = ['context', 'turns', 'notes', 'instr', 'instrTokens'] as const;
 
 /**
  * The ladder gives up the turns and then the context until the line fits, and is not minimal: it may drop both for the few columns it needs and
@@ -436,8 +465,8 @@ function restoreDropped(
   let { shape, cut } = fitted;
   for (const part of RESTORE_ORDER) {
     if (!cut.includes(part) || start[part] === undefined) continue;
-    const restored: ChatShape =
-      part === 'turns' ? { ...shape, turns: start.turns } : { ...shape, context: start.context };
+    if (part === 'instrTokens' && shape.instr === undefined) continue;
+    const restored: ChatShape = { ...shape, [part]: start[part] };
     if (displayWidth(chatText(restored)) > budget) continue;
     shape = restored;
     cut = cut.filter((dropped) => dropped !== part);
@@ -473,6 +502,8 @@ function contextWord(percent: number | undefined): string | undefined {
 
 function chatStatus(input: ChatStatusInput, budget: number): StatusLine {
   const cost = costForms(input.cost);
+  const sources = input.instructionSources ?? 0;
+  const partial = input.instructionsPartial === true;
   const start: ChatShape = {
     provider: isText(input.provider) ? clean(input.provider) : undefined,
     model: clean(input.model),
@@ -483,6 +514,18 @@ function chatStatus(input: ChatStatusInput, budget: number): StatusLine {
     shortCost: cost.short,
     qualified: input.cost.qualified,
     context: contextWord(input.contextPercent),
+    notes:
+      input.notesInbox !== undefined && input.notesInbox > 0
+        ? `notes +${input.notesInbox}`
+        : undefined,
+    instr:
+      sources > 0 || partial
+        ? `instr ${String(sources)}${partial ? ` ${glyph('warning')}` : ''}`
+        : undefined,
+    instrTokens:
+      input.instructionTokens === undefined || sources === 0
+        ? undefined
+        : formatTokensCompact(input.instructionTokens),
   };
   const fitted = restoreDropped(
     fit(start, CHAT_STEPS, (shape) => displayWidth(chatText(shape)), budget),

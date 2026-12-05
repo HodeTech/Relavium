@@ -487,12 +487,13 @@ test('plain Node executes the actual bundled host helper through the staged name
       assert.ok(statSync(join(assetDirectory, name)).nlink > 1);
     }
     const helper = resolve(repository, 'apps/cli/src/engine/tool-host/fs-native-metadata.ts');
-    // These three runtime seams are the complete package imports of this fixture's source graph.
+    // These runtime seams are the complete package imports of this fixture's source graph.
     // Package exports point at dist; acceptance-tool jobs intentionally run before workspace builds.
     const sourceAliases = {
       '@relavium/shared/relavium-error': 'packages/shared/src/relavium-error.ts',
       '@relavium/core/tool-dispatch-error': 'packages/core/src/tools/dispatch-error.ts',
       '@relavium/shared/fs-root-limits': 'packages/shared/src/fs-root-limits.ts',
+      '@relavium/shared/fs-path-component': 'packages/shared/src/fs-path-component.ts',
     };
     const assertSourceInputs = (metafile) => {
       const inputs = Object.keys(metafile.inputs).map((path) =>
@@ -562,7 +563,7 @@ test('plain Node executes the actual bundled host helper through the staged name
             build.onResolve(
               {
                 filter:
-                  /^@relavium\/(?:shared\/(?:relavium-error|fs-root-limits)|core\/tool-dispatch-error)$/,
+                  /^@relavium\/(?:shared\/(?:relavium-error|fs-root-limits|fs-path-component)|core\/tool-dispatch-error)$/,
               },
               (args) => ({ path: resolve(repository, sourceAliases[args.path]) }),
             );

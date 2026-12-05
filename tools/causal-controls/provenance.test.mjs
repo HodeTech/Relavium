@@ -285,9 +285,9 @@ test('secrets workload corrections retain independent complete-count and reader-
   assert.equal(secretsControls.length, 139);
   assert.equal(
     secretsControls.reduce((count, control) => count + 1 + (control.witnesses ?? []).length, 0),
-    // 552 since MVP-11 unit 6 (was 549): the remembered first-run skip is the sixth config writer, a witness of its own in
-    // `startup-writer-mode-observation` ('ask', 'absent') and in `startup-writer-read-failure` ('invalid').
-    552,
+    // ADR-0172 combines initial source read and inspection failures. Both witnesses remain
+    // covered, and two more pin mode observation on conflicting publication-time reads.
+    554,
   );
   for (const [id, file, expectedTests] of [
     ['run-default-secret-reader', 'apps/cli/src/commands/run.test.ts', 85],
@@ -295,8 +295,8 @@ test('secrets workload corrections retain independent complete-count and reader-
     ['gate-consumed-stdin-prompt-authority', 'apps/cli/src/commands/gate.test.ts', 77],
     ['export-command-review-notice', 'apps/cli/src/commands/chat-export.test.ts', 20],
     // Seventeen interruption-disclosure and five denial-printer cases extend 143; MVP-4's chat `/permissions` cases and the chat-mode wiring take it to 171; MVP-8 step 3's /workflows case takes it to 172; MVP-8 step 5 and its follow-ups (the /agent, /agents, /import and /pricing entries and the typed-word rule) take it to 185.
-    ['export-live-review-notice', 'apps/cli/src/commands/chat.test.ts', 185],
-    ['export-live-interactive-notice-routing', 'apps/cli/src/commands/chat.test.ts', 185],
+    ['export-live-review-notice', 'apps/cli/src/commands/chat.test.ts', 198],
+    ['export-live-interactive-notice-routing', 'apps/cli/src/commands/chat.test.ts', 198],
   ]) {
     const control = secretsControls.find((entry) => entry.id === id);
     assert.ok(control, `${id}: missing control`);
@@ -364,7 +364,7 @@ test('secrets workload corrections retain independent complete-count and reader-
       'core-summary-escape-view',
       'core-summary-pem-markers',
     ].map((id) => [id, ['packages/core/src/tools/bounding.test.ts'], 234]),
-    ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 127],
+    ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 131],
     ...[
       'diagnostic-joined-before-masking',
       'diagnostic-joined-original-boundary',

@@ -89,7 +89,7 @@ export interface AsyncBusyRetryOptions extends BusyRetryBudget {
 }
 
 /** A `better-sqlite3` `SqliteError` carries a string `.code` (e.g. `SQLITE_BUSY`); match structurally. */
-function isRetryableLockError(err: unknown): boolean {
+export function isRetryableLockError(err: unknown): boolean {
   return (
     typeof err === 'object' &&
     err !== null &&

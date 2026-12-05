@@ -2,7 +2,7 @@ import { useApp, useInput, usePaste, useStdout } from 'ink';
 import type { SuspendPort } from '../suspend.js';
 import { useEffect, useState, useSyncExternalStore, type ReactElement } from 'react';
 import type { NoticeFlush } from '../../engine/effect-retention.js';
-import { pressesOnly } from './chord-guard.js';
+import { pressesOnly, type ChordKey } from './chord-guard.js';
 import { useVisibleRenderFlush } from './render-acknowledgement.js';
 import type { NativePromptUi } from './native-prompt-channel.js';
 import { NativePromptView } from './native-prompt-view.js';
@@ -16,6 +16,7 @@ export function NativePromptHost({
   ui,
   color,
   inputEnabled,
+  consumeHeldInput,
   onSuspend,
   suspendPort,
   ownsSuspendAttachment = true,
@@ -31,6 +32,8 @@ export function NativePromptHost({
   acknowledgement?: NativePromptAcknowledgement | undefined;
   color: boolean;
   inputEnabled?: () => boolean;
+  /** A live chat can retain ownership of keys pressed in its waiting-message controls. */
+  consumeHeldInput?: (input: string, key: ChordKey) => boolean;
   onSuspend?: () => void;
   suspendPort?: SuspendPort | undefined;
   /** An enclosing live chat already owns the same mount's suspend attachment. */
@@ -86,9 +89,11 @@ export function NativePromptHost({
     pressesOnly((input, key) => {
       if (inputEnabled?.() === false) return;
       if (input === '\x1a' || (key.ctrl && !key.meta && input.toLowerCase() === 'z')) {
+        ui.unseenInput(input, key);
         onSuspend?.();
         return;
       }
+      if (consumeHeldInput?.(input, key) === true) return;
       if (!acknowledgement.inputVisible(input, key)) {
         if (
           key.escape ||

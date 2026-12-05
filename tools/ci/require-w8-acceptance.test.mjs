@@ -113,7 +113,7 @@ test('the actual required workflow joins both full offline controls and checks t
   // 64-MiB retained-evidence bound, which one export of either whole cohort no longer fits.
   // The shard counts are the ones the local gate (`pnpm gate`) cuts the same families into; its own test keeps them equal.
   for (const [kind, directory, minutes, shards] of [
-    ['fs', 'filesystem', 60, 2],
+    ['fs', 'filesystem', 60, 3],
     ['secrets', 'secrets', 75, 3],
   ]) {
     const job = workflow.jobs[`${kind}-mutations`];

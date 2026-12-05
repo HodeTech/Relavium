@@ -1147,6 +1147,7 @@ export class BudgetGovernor {
         outputTokens,
         mediaUnitsEstimate,
         this.#overlay,
+        info.route === 'text' && info.cacheWritePossible === true,
       );
       return estimate.kind === 'priced'
         ? {

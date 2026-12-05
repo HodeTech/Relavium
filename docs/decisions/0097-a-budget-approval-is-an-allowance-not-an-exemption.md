@@ -144,6 +144,11 @@
 
 ## Context
 
+> Amended 2026-12-02 by [ADR-0171](0171-agent-turn-limits-are-opt-in.md). Text
+> turns with tools and no configured tool-round cap use 17 model requests to
+> size the finite budget allowance. The amount and the pre-egress debit govern
+> continued work.
+
 Under `on_exceed: pause_for_approval`, approving a paused step removes the cap for that step:
 
 ```ts

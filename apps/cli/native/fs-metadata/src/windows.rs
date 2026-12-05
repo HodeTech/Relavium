@@ -12,8 +12,11 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
 use std::ptr;
+use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FileRenameInformationEx, NtSetInformationFile, NtSetSecurityObject, FILE_RENAME_INFORMATION,
+    FileRenameInformationEx, NtOpenFile, NtSetInformationFile, NtSetSecurityObject,
+    FILE_NON_DIRECTORY_FILE, FILE_OPEN_REPARSE_POINT, FILE_RENAME_INFORMATION,
+    FILE_SYNCHRONOUS_IO_NONALERT,
 };
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Security::Authorization::*;
@@ -110,7 +113,7 @@ fn wide(path: &OsStr) -> Result<Vec<u16>, NativeFailure> {
     value.push(0);
     Ok(value)
 }
-fn component(name: &OsStr) -> Result<(), NativeFailure> {
+pub(crate) fn component(name: &OsStr) -> Result<(), NativeFailure> {
     let value: Vec<u16> = name.encode_wide().collect();
     if value.is_empty()
         || value.len() > 255
@@ -154,7 +157,7 @@ fn reopen(file: &File, access: u32) -> Result<File, NativeFailure> {
     }
     Ok(unsafe { File::from_raw_handle(result) })
 }
-fn info(file: &File) -> Result<BY_HANDLE_FILE_INFORMATION, NativeFailure> {
+pub(crate) fn info(file: &File) -> Result<BY_HANDLE_FILE_INFORMATION, NativeFailure> {
     let mut value = BY_HANDLE_FILE_INFORMATION::default();
     if unsafe { GetFileInformationByHandle(handle(file), &mut value) } == 0 {
         return Err(failure());
@@ -214,7 +217,7 @@ fn ntfs(file: &File) -> Result<(), NativeFailure> {
     }
     Ok(())
 }
-fn path_for(file: &File) -> Result<PathBuf, NativeFailure> {
+pub(crate) fn path_for(file: &File) -> Result<PathBuf, NativeFailure> {
     let mut value = vec![0u16; PATH_LIMIT];
     let length = unsafe {
         GetFinalPathNameByHandleW(
@@ -771,7 +774,8 @@ fn capture(
     Ok(snapshot)
 }
 
-fn private_security() -> Result<(SECURITY_DESCRIPTOR, Vec<u64>, Vec<u8>), NativeFailure> {
+pub(crate) fn private_security() -> Result<(SECURITY_DESCRIPTOR, Vec<u64>, Vec<u8>), NativeFailure>
+{
     let mut sid = current_sid()?;
     let size = size_of::<ACL>() + size_of::<ACCESS_ALLOWED_ACE>() - size_of::<u32>() + sid.len();
     let mut acl = vec![0u64; size.div_ceil(8)];
@@ -879,7 +883,12 @@ struct RenameContext<'a> {
     iosb: Box<IO_STATUS_BLOCK>,
 }
 
-fn rename(stage: &File, parent: &File, target: &OsStr, replace: bool) -> Result<(), NativeFailure> {
+pub(crate) fn rename(
+    stage: &File,
+    parent: &File,
+    target: &OsStr,
+    replace: bool,
+) -> Result<(), NativeFailure> {
     component(target)?;
     ntfs(stage)?;
     ntfs(parent)?;
@@ -1615,6 +1624,49 @@ impl Profile for WindowsProfile {
     ) -> Result<(), NativeFailure> {
         bind(stage, &child(stage_parent, stage_name)?, false)?;
         rename(stage, parent, target, false)
+    }
+
+    fn verify_published_private(
+        payload: &File,
+        parent: &File,
+        target: &OsStr,
+    ) -> Result<(), NativeFailure> {
+        component(target)?;
+        let mut name: Vec<u16> = target.encode_wide().collect();
+        let length = (name.len() * size_of::<u16>()) as u16;
+        let object_name = UNICODE_STRING {
+            Length: length,
+            MaximumLength: length,
+            Buffer: name.as_mut_ptr(),
+        };
+        let attributes = OBJECT_ATTRIBUTES {
+            Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+            RootDirectory: handle(parent),
+            ObjectName: &object_name,
+            Attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
+            ..Default::default()
+        };
+        let mut observed = ptr::null_mut();
+        let mut iosb = IO_STATUS_BLOCK::default();
+        // Relative to the pinned NTFS parent. The existing leaf is opened without following reparses.
+        let status = unsafe {
+            NtOpenFile(
+                &mut observed,
+                FILE_READ_ATTRIBUTES | READ_CONTROL_ACCESS | SYNCHRONIZE,
+                &attributes,
+                &mut iosb,
+                SHARE,
+                FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            )
+        };
+        if status != STATUS_SUCCESS || observed.is_null() {
+            return Err(NativeFailure::Changed);
+        }
+        let observed = unsafe { File::from_raw_handle(observed) };
+        if identity(&observed)? != identity(payload)? {
+            return Err(NativeFailure::Changed);
+        }
+        Self::verify_private_file(&observed)
     }
 }
 

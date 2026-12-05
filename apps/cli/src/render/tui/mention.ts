@@ -1,6 +1,8 @@
 import type { FsCapability } from '@relavium/core';
 import { byCodeUnit } from '@relavium/shared';
 
+import { nativeFileTouches } from '../../engine/tool-host/fs-touch.js';
+
 import { dropLastCodePoint } from './chat-input.js';
 import { compileIgnore, type IgnoreMatcher } from './gitignore.js';
 import { frameUntrusted } from './injection.js';
@@ -214,6 +216,7 @@ const NOISE_DIRS: ReadonlySet<string> = new Set([
 export interface MentionReadResult {
   readonly content: string;
   readonly sizeBytes: number;
+  readonly canonicalTouch?: string;
 }
 
 export interface MentionReader {
@@ -278,7 +281,12 @@ export function createMentionReader(fs: FsCapability): MentionReader {
     },
     async read(path) {
       const file = await fs.readFile(path, {});
-      return { content: file.content, sizeBytes: file.sizeBytes };
+      const touch = nativeFileTouches(file)[0];
+      return {
+        content: file.content,
+        sizeBytes: file.sizeBytes,
+        ...(touch === undefined ? {} : { canonicalTouch: touch }),
+      };
     },
   };
 }

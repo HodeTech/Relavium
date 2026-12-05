@@ -42,6 +42,15 @@ describe('EARLY_DEBUG_EXACT_VALUE', () => {
 });
 
 describe('EARLY_GLOBAL_POSITION_AND_TERMINATOR', () => {
+  it.each(['--version', '-V', '--json', '--', '--help'])(
+    'preserves %s as a print operand through root option parsing',
+    (operand) => {
+      expect(extractGlobalOptions(argv('chat', '-p', operand, '--json'))).toEqual({
+        raw: { json: true },
+        rest: argv('chat', `--print=${operand}`),
+      });
+    },
+  );
   // Independent shipping grammar fixture: importing descriptors here would hide missing paths.
   const commandPaths = [
     ['run', 'workflow.yaml'],

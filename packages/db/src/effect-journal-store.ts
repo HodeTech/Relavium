@@ -15,7 +15,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { and, asc, eq, gte, lt, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, lt, ne, or, sql } from 'drizzle-orm';
 
 import {
   canonicalJson,
@@ -39,10 +39,12 @@ import {
   nodeIdFromRunScope,
   type EffectState,
   type EffectTier,
+  ManagedCommandProgressSchema,
+  type ManagedCommandProgress,
   parseSessionToolCallId,
 } from '@relavium/shared';
 
-import type { Db } from './client.js';
+import type { Db, TxDb } from './client.js';
 import { withBusyRetry } from './retry.js';
 import { runEffects, sessionMessages, type NewRunEffectRow } from './schema.js';
 import { fromSessionMessageRow } from './session-store.js';
@@ -63,6 +65,7 @@ export interface SessionEffectDisclosure {
   readonly toolId: string;
   readonly state: EffectState;
   readonly reason: 'unresolved' | 'turn_incomplete' | 'unattributable';
+  readonly managedCommand?: ManagedCommandProgress;
 }
 
 export interface SessionEffectDisclosureSnapshot {
@@ -102,6 +105,10 @@ export interface EffectJournalStore {
     identity: EffectIdentity,
     state: Extract<EffectState, 'committed' | 'ambiguous'>,
     result?: unknown,
+  ) => void;
+  recordManagedCommandProgress: (
+    identity: EffectIdentity,
+    progress: ManagedCommandProgress,
   ) => void;
   /** Release a `prepared` claim for an effect that provably never left the process — see the impl. */
   discard: (identity: EffectIdentity) => void;
@@ -154,6 +161,24 @@ export interface EffectJournalStore {
  */
 function scopeRange(prefix: string): { readonly from: string; readonly toExclusive: string } {
   return { from: prefix, toExclusive: `${prefix.slice(0, -1)};` };
+}
+
+/** Archive admission needs an existence check and never reads retained effect payloads. */
+export function hasUnsettledHistoryEffect(db: TxDb, kind: 'run' | 'session', id: string): boolean {
+  const { from, toExclusive } = scopeRange(`${kind}:${encodeURIComponent(id)}:`);
+  return (
+    db
+      .select({ id: runEffects.id })
+      .from(runEffects)
+      .where(
+        and(
+          gte(runEffects.scope, from),
+          lt(runEffects.scope, toExclusive),
+          ne(runEffects.state, 'committed'),
+        ),
+      )
+      .get() !== undefined
+  );
 }
 
 /** Session audit reads never select legacy result bytes; runs retain their replay evidence. */
@@ -296,6 +321,37 @@ export function createEffectJournalStore(db: Db, deps: EffectJournalStoreDeps): 
           { behavior: 'immediate' },
         ),
       ),
+
+    recordManagedCommandProgress: (identity, progress) => {
+      const receipt = ManagedCommandProgressSchema.safeParse(progress);
+      if (
+        !identity.scope.startsWith('session:') ||
+        identity.toolId !== 'run_command' ||
+        !receipt.success
+      )
+        throw new EffectTransitionError(identity, 'prepared', 0);
+      const encoded = JSON.stringify(receipt.data);
+      withBusyRetry(() => {
+        const changed = db
+          .update(runEffects)
+          .set({
+            attemptJson: sql`json_set(${runEffects.attemptJson}, '$.managedCommand', json(${encoded}))`,
+            updatedAt: deps.now(),
+          })
+          .where(
+            and(
+              whereIdentity(identity),
+              eq(runEffects.state, 'prepared'),
+              sql`coalesce(json_extract(${runEffects.attemptJson}, '$.managedCommand.confirmedWrites'), 0) <= ${receipt.data.confirmedWrites}`,
+              sql`coalesce(json_extract(${runEffects.attemptJson}, '$.managedCommand.exitCode'), ${receipt.data.exitCode}) = ${receipt.data.exitCode}`,
+              sql`coalesce(json_extract(${runEffects.attemptJson}, '$.managedCommand.publication'), 'pending') in ('pending', ${receipt.data.publication})`,
+              sql`coalesce(json_extract(${runEffects.attemptJson}, '$.managedCommand.cleanup'), 'pending') in ('pending', ${receipt.data.cleanup})`,
+            ),
+          )
+          .run().changes;
+        if (changed !== 1) throw new EffectTransitionError(identity, 'prepared', changed);
+      });
+    },
 
     settle: (identity, state, result) =>
       withBusyRetry(() =>
@@ -446,8 +502,20 @@ export function createEffectJournalStore(db: Db, deps: EffectJournalStoreDeps): 
         const disclosures: SessionEffectDisclosure[] = [];
         for (const row of rows) {
           const state = coerceEffectState(row.state);
+          const disclose = (reason: SessionEffectDisclosure['reason']) => {
+            const managedCommand =
+              row.toolId === 'run_command'
+                ? readManagedCommandProgress(row.attemptJson)
+                : undefined;
+            disclosures.push({
+              toolId: row.toolId,
+              state,
+              reason,
+              ...(managedCommand === undefined ? {} : { managedCommand }),
+            });
+          };
           if (state !== 'committed') {
-            disclosures.push({ toolId: row.toolId, state, reason: 'unresolved' });
+            disclose('unresolved');
             continue;
           }
           committed.push({
@@ -464,15 +532,15 @@ export function createEffectJournalStore(db: Db, deps: EffectJournalStoreDeps): 
             row.slot !== parsed.slot ||
             (id !== undefined && duplicates.has(id))
           ) {
-            disclosures.push({ toolId: row.toolId, state, reason: 'unattributable' });
+            disclose('unattributable');
           } else if (id !== undefined && calls.has(id) && calls.get(id) !== row.toolId) {
-            disclosures.push({ toolId: row.toolId, state, reason: 'unattributable' });
+            disclose('unattributable');
           } else if (id !== undefined && interruptedCalls.has(id)) {
-            disclosures.push({ toolId: row.toolId, state, reason: 'turn_incomplete' });
+            disclose('turn_incomplete');
           } else if (id !== undefined && calls.has(id) && !completedCalls.has(id)) {
-            disclosures.push({ toolId: row.toolId, state, reason: 'unattributable' });
+            disclose('unattributable');
           } else if (id === undefined || !calls.has(id)) {
-            disclosures.push({ toolId: row.toolId, state, reason: 'turn_incomplete' });
+            disclose('turn_incomplete');
           }
         }
         return { committed, disclosures };
@@ -599,6 +667,10 @@ export function createEffectJournalPort(
         return Promise.reject(error instanceof Error ? error : new Error(String(error)));
       }
     },
+    recordManagedCommandProgress: async (slot, progress) => {
+      store.recordManagedCommandProgress(identityFor(slot, 'run_command'), progress);
+      await Promise.resolve();
+    },
     discard: (slot, toolId) => {
       try {
         store.discard(identityFor(slot, toolId));
@@ -672,6 +744,18 @@ function sessionAttemptToolCallId(json: string): string | undefined {
     typeof attempt.toolCallId === 'string'
     ? attempt.toolCallId
     : undefined;
+}
+
+function readManagedCommandProgress(json: string): ManagedCommandProgress | undefined {
+  try {
+    const attempt: unknown = JSON.parse(json);
+    if (attempt === null || typeof attempt !== 'object' || !('managedCommand' in attempt))
+      return undefined;
+    const progress = ManagedCommandProgressSchema.safeParse(attempt.managedCommand);
+    return progress.success ? progress.data : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

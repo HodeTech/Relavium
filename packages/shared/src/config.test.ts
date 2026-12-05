@@ -5,6 +5,75 @@ import { GlobalConfigSchema, McpServerRegistrationSchema, ProjectConfigSchema } 
 import { MCP_CONNECT_TIMEOUT_CEILING_MS } from './constants.js';
 
 describe('config schemas', () => {
+  it('keeps Skills operator-owned and bounds the catalog token override', () => {
+    for (const catalog_tokens of [0, 200, 8_000]) {
+      expect(
+        GlobalConfigSchema.safeParse({ skills: { enabled: false, catalog_tokens } }).success,
+      ).toBe(true);
+    }
+    for (const catalog_tokens of [-1, 1, 199, 200.5, 8_001, '200']) {
+      expect(GlobalConfigSchema.safeParse({ skills: { catalog_tokens } }).success).toBe(false);
+    }
+    expect(GlobalConfigSchema.safeParse({ skills: { extra: true } }).success).toBe(false);
+    expect(ProjectConfigSchema.safeParse({ skills: {} }).success).toBe(false);
+  });
+
+  it('keeps instruction preferences operator-owned except for a repository token budget', () => {
+    const instructions = {
+      enabled: false,
+      load_global: false,
+      max_tokens: 256,
+      max_file_tokens: 200,
+      extra_files: ['guides/build.md', 'notes with spaces.md'],
+      silent_drift_lines: 0,
+      reconfirm_days: 0,
+    };
+    expect(GlobalConfigSchema.safeParse({ instructions }).success).toBe(true);
+    expect(ProjectConfigSchema.safeParse({ instructions }).success).toBe(false);
+    expect(ProjectConfigSchema.safeParse({ instructions: { max_tokens: 256 } }).success).toBe(true);
+    expect(
+      GlobalConfigSchema.safeParse({ instructions: { max_tokens: 256, max_file_tokens: 257 } })
+        .success,
+    ).toBe(false);
+  });
+
+  it.each(
+    [
+      ['../handbook.md'],
+      ['/handbook.md'],
+      ['C:/handbook.md'],
+      ['docs\\handbook.md'],
+      ['docs//handbook.md'],
+      ['agents.md'],
+      ['AGENTS.local.md'],
+      ['docs/handbook.md', 'Docs/HANDBOOK.md.'],
+      ['x'.repeat(129)],
+      Array.from({ length: 9 }, (_, index) => `handbook-${String(index)}.md`),
+    ].map((extra_files) => ({ extra_files })),
+  )('rejects invalid instruction extras $extra_files', (instructions) => {
+    expect(GlobalConfigSchema.safeParse({ instructions }).success).toBe(false);
+  });
+
+  it('keeps verify scripts and the attention bell owned by the operator', () => {
+    const preferences = { verify_scripts: ['test', 'check:types'], attention_bell: false };
+    expect(GlobalConfigSchema.safeParse({ preferences }).success).toBe(true);
+    expect(GlobalConfigSchema.safeParse({ preferences: { verify_scripts: [] } }).success).toBe(
+      true,
+    );
+    expect(
+      GlobalConfigSchema.safeParse({ preferences: { verify_scripts: ['--run'] } }).success,
+    ).toBe(false);
+    expect(
+      GlobalConfigSchema.safeParse({
+        preferences: { verify_scripts: Array.from({ length: 33 }, () => 'check') },
+      }).success,
+    ).toBe(false);
+    expect(ProjectConfigSchema.safeParse({ preferences }).success).toBe(false);
+    expect(
+      ProjectConfigSchema.safeParse({ chat: { verify_scripts: ['test'], attention_bell: true } })
+        .success,
+    ).toBe(false);
+  });
   it('accepts a global config.toml shape', () => {
     expect(
       GlobalConfigSchema.safeParse({
@@ -423,10 +492,10 @@ describe('config schemas', () => {
 
   it('publishes the limits as data the schema reads (one source for loader, engine and docs)', () => {
     expect(CHAT_LIMITS).toEqual({
-      checkpoint_tool_turns: { min: 1, max: 256, default: 32 },
-      max_tool_turns: { min: 1, max: 256, default: 16 },
+      checkpoint_tool_turns: { min: 1, max: 256, default: undefined, suggested: 32 },
+      max_tool_turns: { min: 1, max: 256, default: undefined, suggested: 16 },
       max_tool_corrections: { min: 0, max: 10, default: 3 },
-      max_turns: { min: 1, max: 1000, default: 50 },
+      max_turns: { min: 1, max: 1000, default: undefined, suggested: 50 },
     });
     expect(isChatLimitInBounds('max_turns', 1000)).toBe(true);
     expect(isChatLimitInBounds('max_turns', 1001)).toBe(false);

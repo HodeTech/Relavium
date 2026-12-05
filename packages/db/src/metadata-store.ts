@@ -104,7 +104,14 @@ function fullUpsertSet(
   };
 }
 
-export function createModelMetadataStore(db: Db, deps: ModelMetadataStoreDeps): ModelMetadataStore {
+type ModelMetadataDb = Pick<Db, 'select' | 'insert' | 'update'> & {
+  transaction<T>(callback: () => T, config?: Parameters<Db['transaction']>[1]): T;
+};
+
+export function createModelMetadataStore(
+  db: ModelMetadataDb,
+  deps: ModelMetadataStoreDeps,
+): ModelMetadataStore {
   return {
     readAll: () => db.select().from(modelMetadata).all(),
 

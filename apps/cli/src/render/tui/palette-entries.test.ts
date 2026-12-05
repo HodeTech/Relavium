@@ -23,11 +23,11 @@ const HOME = { hasSession: false, hasKey: true, hasSavedSessions: true, turnRunn
 const CHAT = { hasSession: true, hasKey: true, turnRunning: false };
 
 describe('buildPaletteEntries: the registry’s order, with what each row can do now', () => {
-  it('lists 15, 20 and 21 entries in the surfaces’ order, with a group start where a group begins', () => {
+  it('lists 18, 26 and 27 entries in the surfaces’ order, with a group start where a group begins', () => {
     const home = buildPaletteEntries('home', HOME);
     expect(names(home)).toEqual([
-      'resume', 'run', 'workflows', 'agents',
-      'providers', 'models', 'mode', 'permissions', 'pricing', 'init', 'import',
+      'resume', 'run', 'workflows', 'agents', 'skills', 'notes',
+      'providers', 'models', 'mode', 'permissions', 'pricing', 'settings', 'init', 'import',
       'doctor', 'help',
       'clear', 'exit',
     ]); // prettier-ignore
@@ -39,18 +39,18 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     ]);
 
     const chat = buildPaletteEntries('standalone-chat', CHAT);
-    expect(chat).toHaveLength(20);
+    expect(chat).toHaveLength(26);
     expect(groupStarts(chat), 'Model, Context, Inspect, Take away, End').toEqual([
       'models',
-      'trim',
+      'context',
       'cost',
       'copy',
       'clear',
     ]);
 
     const homeChat = buildPaletteEntries('home-chat', CHAT);
-    expect(homeChat).toHaveLength(21);
-    expect(groupStarts(homeChat)).toEqual(['models', 'trim', 'cost', 'copy', 'resume']);
+    expect(homeChat).toHaveLength(27);
+    expect(groupStarts(homeChat)).toEqual(['models', 'context', 'cost', 'copy', 'resume']);
   });
 
   it('carries the surface’s own words and group on each entry', () => {
@@ -97,9 +97,9 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
 
   it('puts /providers FIRST on the Home with no key, as a group of its own, and changes nothing else', () => {
     const keyless = buildPaletteEntries('home', { ...HOME, hasKey: false });
-    expect(keyless).toHaveLength(15);
+    expect(keyless).toHaveLength(18);
     expect(names(keyless)[0]).toBe('providers');
-    expect(new Set(names(keyless)).size, 'no row is listed twice').toBe(15);
+    expect(new Set(names(keyless)).size, 'no row is listed twice').toBe(18);
     expect(names(keyless).slice(1)).toEqual(
       names(buildPaletteEntries('home', HOME)).filter((name) => name !== 'providers'),
     );
@@ -117,7 +117,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
 
   it('ignores a surface inside the context: the surface is the argument', () => {
     const entries = buildPaletteEntries('standalone-chat', { ...CHAT, surface: 'home' });
-    expect(entries).toHaveLength(20);
+    expect(entries).toHaveLength(26);
   });
 });
 
@@ -199,8 +199,9 @@ describe('filterPaletteEntries ranks a typed query (ADR-0145 §7.6)', () => {
   });
 
   it('puts the commands that end a session or spend tokens after the others of the same tier', () => {
-    // `c` starts cost, copy, compact, clear and cancel (a name tier), and nothing else of a chat.
-    expect(names(filterPaletteEntries(chat, 'c')).slice(0, 5)).toEqual([
+    // `c` starts context, cost, copy, compact, clear and cancel (a name tier), and nothing else of a chat.
+    expect(names(filterPaletteEntries(chat, 'c')).slice(0, 6)).toEqual([
+      'context',
       'cost',
       'copy',
       'compact',

@@ -3,7 +3,7 @@ import type { MediaBilledModality } from '@relavium/shared';
 import { catalogPricing, pricedModelIds } from './catalog/pricing.js';
 import { UnknownModelError } from './errors.js';
 import type { ModelPricing } from './pricing.js';
-import { UsageSchema, type MediaUnitsEntry, type Usage } from './types.js';
+import { UsageSchema, type MediaUnitsEntry, type ProviderId, type Usage } from './types.js';
 
 /**
  * Cost tracking Relavium owns, keyed on the canonical model id — never read from a provider
@@ -68,13 +68,74 @@ export function priceModel(modelId: string, overlay?: PricingOverlay): ModelPric
   throw new UnknownModelError(modelId, pricedModelIds());
 }
 
+function hasCachePrice(
+  input: number,
+  cached: number | undefined,
+  write: number | undefined,
+): boolean {
+  return (
+    Number.isSafeInteger(input) &&
+    cached !== undefined &&
+    Number.isSafeInteger(cached) &&
+    cached >= 0 &&
+    cached < input &&
+    write !== undefined &&
+    Number.isSafeInteger(write) &&
+    write > 0
+  );
+}
+
+/** Explicit caching needs a stated write price and a read discount at every available tier. */
+export function canBillCacheWrites(modelId: string, overlay?: PricingOverlay): boolean {
+  return hasCacheWriteRates(overlay?.get(modelId) ?? catalogPricing(modelId));
+}
+
+function hasCacheWriteRates(price: ModelPricing | undefined): boolean {
+  return (
+    price !== undefined &&
+    hasCachePrice(
+      price.inputPerMtokMicrocents,
+      price.cachedInputPerMtokMicrocents,
+      price.cacheWritePerMtokMicrocents,
+    ) &&
+    (price.contextTiers ?? []).every((tier) =>
+      hasCachePrice(
+        tier.inputPerMtokMicrocents,
+        tier.cachedInputPerMtokMicrocents,
+        tier.cacheWritePerMtokMicrocents,
+      ),
+    )
+  );
+}
+
+/** Both the adapter's offline catalog and the session's effective price must admit explicit caching. */
+export function canUseExplicitPromptCache(
+  candidate: {
+    readonly model: string;
+    readonly provider: ProviderId;
+    readonly endpoint: 'official' | 'custom';
+  },
+  overlay?: PricingOverlay,
+): boolean {
+  if (candidate.provider !== 'anthropic' || candidate.endpoint !== 'official') return false;
+  const catalog = catalogPricing(candidate.model);
+  const effective = overlay?.get(candidate.model) ?? catalog;
+  return (
+    catalog?.provider === candidate.provider &&
+    effective?.provider === candidate.provider &&
+    hasCacheWriteRates(catalog) &&
+    (effective === catalog || hasCacheWriteRates(effective))
+  );
+}
+
 const TOKENS_PER_MTOK = 1_000_000;
 
-/** The three input-side rates that a context tier can move. Output moves too; it rides alongside. */
+/** The four disjoint per-token rates for a price tier. */
 export interface Rates {
   readonly input: number;
   readonly output: number;
   readonly cachedInput: number;
+  readonly cacheWrite: number;
 }
 
 /**
@@ -88,11 +149,8 @@ export interface Rates {
  * All of it is context the model has to hold this turn, and it is a long conversation's cached history that pushes
  * it over the threshold in the first place.
  *
- * One gap, deliberately not papered over: **cache WRITES are billed at the flat rate**, never a tier's. The catalog's
- * tier carries `input`, `output` and `cache_read` only: `toPriceTiers` drops the `cache_write` models.dev has published
- * for some tiers since 2026-11 (24 rows, among them `claude-haiku-5-5`), and inventing one by scaling would be a guess on
- * a money path. Filed in deferred-tasks, with the date the trigger fired. The exposure today is none (no adapter sends
- * `cache_control`, so no request writes the cache); it becomes real with the first adapter that does.
+ * Older prices may lack a tier write rate. Preserve their historic flat rate for realized usage.
+ * Explicit caching separately requires a published rate for each tier (ADR-0150).
  */
 export interface RateBasis {
   readonly rates: Rates;
@@ -104,6 +162,7 @@ function rateBasisFor(p: ModelPricing, contextTokens: number): RateBasis {
     input: p.inputPerMtokMicrocents,
     output: p.outputPerMtokMicrocents,
     cachedInput: p.cachedInputPerMtokMicrocents,
+    cacheWrite: p.cacheWritePerMtokMicrocents ?? 0,
   };
   if (p.contextTiers === undefined || p.contextTiers.length === 0) return { rates: flat };
   let best: Rates = flat;
@@ -119,6 +178,7 @@ function rateBasisFor(p: ModelPricing, contextTokens: number): RateBasis {
         // what it costs. It does NOT carry the base tier's discount forward, and it does not need to: every shipped
         // model with a real base cache discount states one at the tier level too.
         cachedInput: tier.cachedInputPerMtokMicrocents ?? tier.inputPerMtokMicrocents,
+        cacheWrite: tier.cacheWritePerMtokMicrocents ?? flat.cacheWrite,
       };
     }
   }
@@ -208,11 +268,36 @@ export function snapshotAccountableUsage(modelId: string, usage: Usage): Usage {
   return Object.freeze(snapshot);
 }
 
-export function cost(modelId: string, usage: Usage, overlay?: PricingOverlay): MediaCost {
-  return costSnapshot(modelId, snapshotAccountableUsage(modelId, usage), overlay);
+export function cost(
+  modelId: string,
+  usage: Usage,
+  overlay?: PricingOverlay,
+  cacheWritePossible = false,
+): MediaCost {
+  return costSnapshot(
+    modelId,
+    snapshotAccountableUsage(modelId, usage),
+    overlay,
+    cacheWritePossible,
+  );
 }
 
-function costSnapshot(modelId: string, usage: Usage, overlay?: PricingOverlay): MediaCost {
+/** Eligible cache rates are whole microcents. Keep their half-up rounding exact at large values. */
+export function roundedCacheTokenCharge(tokens: number, rate: number): number {
+  const scaled = tokens * rate;
+  if (Number.isSafeInteger(scaled) || !Number.isInteger(tokens) || !Number.isSafeInteger(rate)) {
+    return Math.round(scaled / TOKENS_PER_MTOK);
+  }
+  const units = BigInt(TOKENS_PER_MTOK);
+  return Number((BigInt(tokens) * BigInt(rate) + units / 2n) / units);
+}
+
+function costSnapshot(
+  modelId: string,
+  usage: Usage,
+  overlay: PricingOverlay | undefined,
+  cacheWritePossible: boolean,
+): MediaCost {
   const p = priceModel(modelId, overlay);
   const cacheReadTokens = usage.cacheReadTokens ?? 0;
   const cacheWriteTokens = usage.cacheWriteTokens ?? 0;
@@ -221,15 +306,16 @@ function costSnapshot(modelId: string, usage: Usage, overlay?: PricingOverlay): 
   const rates = ratesFor(p, usage.inputTokens + cacheReadTokens + cacheWriteTokens);
   const perClass = (tokens: number, ratePerMtok: number): number =>
     Math.round((tokens * ratePerMtok) / TOKENS_PER_MTOK);
+  const promptCharge = cacheWritePossible ? roundedCacheTokenCharge : perClass;
   // Media is a DISJOINT addend (1.AF/D17, ADR-0044 §3) — priced per image / audio-second / video-second,
   // never mixed into the token cost path, so the cumulative figure folds realized media spend.
   const media = mediaCost(p, usage.mediaUnits);
   return {
     microcents:
-      perClass(usage.inputTokens, rates.input) +
+      promptCharge(usage.inputTokens, rates.input) +
       perClass(usage.outputTokens, rates.output) +
-      perClass(cacheReadTokens, rates.cachedInput) +
-      perClass(cacheWriteTokens, p.cacheWritePerMtokMicrocents ?? 0) +
+      promptCharge(cacheReadTokens, rates.cachedInput) +
+      promptCharge(cacheWriteTokens, rates.cacheWrite) +
       media.microcents,
     unpricedModalities: media.unpricedModalities,
   };
@@ -301,6 +387,8 @@ export function mediaCost(
 export interface CostUpdate {
   readonly inputTokens: number;
   readonly outputTokens: number;
+  readonly cacheReadTokens?: number | undefined;
+  readonly cacheWriteTokens?: number | undefined;
   readonly costMicrocents: number;
   readonly cumulativeCostMicrocents: number;
   /**
@@ -336,9 +424,9 @@ export class CostTracker {
    * defence, but a tracker is also handed to custom hosts and callers, so the invariant is asserted here too,
    * where the arithmetic actually happens. Fail loud: a bad number is a defect, never something to round away.
    */
-  record(modelId: string, usage: Usage): CostUpdate {
+  record(modelId: string, usage: Usage, cacheWritePossible = false): CostUpdate {
     const snapshot = snapshotAccountableUsage(modelId, usage);
-    const priced = costSnapshot(modelId, snapshot, this.#overlay);
+    const priced = costSnapshot(modelId, snapshot, this.#overlay, cacheWritePossible);
     // The PRICED part is what folds into the running total. An unpriced modality adds nothing here on purpose:
     // fabricating a figure for it would put an invented number inside the cap, which is worse than a known gap.
     // The gap rides out on `unpricedModalities` so the caller can mark the egress unpriced (ADR-0089 §4).
@@ -346,6 +434,12 @@ export class CostTracker {
     return {
       inputTokens: snapshot.inputTokens,
       outputTokens: snapshot.outputTokens,
+      ...(snapshot.cacheReadTokens === undefined
+        ? {}
+        : { cacheReadTokens: snapshot.cacheReadTokens }),
+      ...(snapshot.cacheWriteTokens === undefined
+        ? {}
+        : { cacheWriteTokens: snapshot.cacheWriteTokens }),
       costMicrocents: priced.microcents,
       cumulativeCostMicrocents: this.#cumulativeMicrocents,
       ...(priced.unpricedModalities.length === 0

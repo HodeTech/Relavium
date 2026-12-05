@@ -11,6 +11,13 @@ import {
 const argv = (...tokens: string[]): string[] => ['node', 'relavium', ...tokens];
 
 describe('extractGlobalOptions', () => {
+  it('preserves a print prompt that spells a global option', () => {
+    const { raw, rest } = extractGlobalOptions(argv('chat', '-p', '--json', '-q'));
+    expect(raw.json).toBeUndefined();
+    expect(raw.quiet).toBe(true);
+    expect(rest).toEqual(argv('chat', '--print=--json'));
+  });
+
   it('extracts globals from after the subcommand and leaves command tokens intact', () => {
     const { raw, rest } = extractGlobalOptions(argv('run', 'wf', '--input', 'a=1', '--json', '-v'));
     expect(raw.json).toBe(true);

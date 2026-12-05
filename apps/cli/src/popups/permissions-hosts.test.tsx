@@ -43,11 +43,7 @@ afterEach(() => {
 });
 
 const SNAPSHOT: PermissionsSnapshot = {
-  project: {
-    ok: true,
-    rows: [{ id: 'a', label: 'npm, 1 argument', remembered: '2026-11-20 09:12Z' }],
-  },
-  session: [{ argv: ['git', 'status'], text: 'git status', alsoRemembered: false }],
+  session: [{ argv: ['git', 'status'], text: 'git status' }],
 };
 
 /** A settings port whose only member is `/permissions` over a fake port, every withdrawal and announcement recorded. */
@@ -69,8 +65,8 @@ function permissionsSettings() {
         load: () => current,
         withdraw: (entry): WithdrawAnswer => {
           withdrawn.push(entry);
-          if (entry.kind === 'project') current = { ...current, project: { ok: true, rows: [] } };
-          return { tone: 'done', text: 'Withdrawn. Auto mode asks about it again.' };
+          if (entry.kind === 'session') current = { ...current, session: [] };
+          return { tone: 'done', text: 'Session approval withdrawn.' };
         },
       },
     },
@@ -123,7 +119,7 @@ async function openList(m: ChatMount): Promise<void> {
     timeout: WAIT_MS,
     interval: 15,
   });
-  await vi.waitFor(() => expect(m.text()).toContain('This project · remembered (1)'), {
+  await vi.waitFor(() => expect(m.text()).toContain('This session · approved (1)'), {
     timeout: WAIT_MS,
     interval: 15,
   });
@@ -148,7 +144,7 @@ async function arm(m: ChatMount): Promise<void> {
     },
     { timeout: WAIT_MS, interval: 400 },
   );
-  await vi.waitFor(() => expect(m.text()).toContain('Withdraw this remembered command?'), {
+  await vi.waitFor(() => expect(m.text()).toContain('Withdraw this session approval?'), {
     timeout: WAIT_MS,
     interval: 15,
   });
@@ -188,14 +184,20 @@ describe.each(HOSTS)('/permissions in the %s host', (host) => {
           timeout: WAIT_MS,
           interval: 15,
         });
-        expect(settings.withdrawn[0]).toMatchObject({ kind: 'project', row: { id: 'a' } });
-        await vi.waitFor(() => expect(m.text()).toContain('This project · remembered (0)'), {
-          timeout: WAIT_MS,
-          interval: 15,
+        expect(settings.withdrawn[0]).toMatchObject({
+          kind: 'session',
+          row: { argv: ['git', 'status'] },
         });
+        await vi.waitFor(
+          () => expect(m.text()).toContain('Nothing is approved for this session.'),
+          {
+            timeout: WAIT_MS,
+            interval: 15,
+          },
+        );
         expect(m.popups.getSnapshot().open, 'the popup stays on the lists').toBe(true);
-        expect(settings.announced).toEqual(['Withdrawn: npm, 1 argument']);
-        await vi.waitFor(() => expect(m.text()).toContain('Withdrawn: npm, 1 argument'), {
+        expect(settings.announced).toEqual(['Withdrawn: git status']);
+        await vi.waitFor(() => expect(m.text()).toContain('Withdrawn: git status'), {
           timeout: WAIT_MS,
           interval: 15,
         });

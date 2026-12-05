@@ -1,16 +1,17 @@
-import { access, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { access, link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { ToolCommandStoppedError } from '@relavium/core';
 import { forbiddenDeclaredEnvNames, forbiddenDeclaredEnvPrefixes } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   createNodeProcessCapability,
-  ProcessCapabilityError,
   ProcessDeniedError,
   type NodeProcessCapabilityConfig,
 } from './process.js';
+import { trustedExecutableRoute, windowsExecutablePath } from './executable-route.js';
 
 /**
  * The node `process` capability is a 2.5.A security surface — the tests focus on the subprocess ENVIRONMENT
@@ -60,6 +61,24 @@ function controllableSignal(): {
   };
 }
 
+describe('Windows executable admission', () => {
+  const cwd = String.raw`C:\workspace`;
+
+  it('resolves a normal explicit path to the exact native lookup spelling', () => {
+    expect(windowsExecutablePath(cwd, String.raw`.\tools\check.exe`)).toBe(
+      String.raw`C:\workspace\tools\check.exe`,
+    );
+    expect(windowsExecutablePath(cwd, String.raw`D:\tools\check.com`)).toBe(
+      String.raw`D:\tools\check.com`,
+    );
+  });
+
+  it.each(['check', 'check.', 'check.exe ', 'check.exe:stream', 'D:check.exe'])(
+    'does not attest to an ambiguous Windows spelling %s',
+    (name) => expect(windowsExecutablePath(cwd, name)).toBeUndefined(),
+  );
+});
+
 describe('createNodeProcessCapability — execution', () => {
   it('runs a command and captures stdout + exit code', async () => {
     const r = await proc().spawn(NODE, ['-e', 'process.stdout.write("hello")'], {}, {});
@@ -93,6 +112,112 @@ describe('createNodeProcessCapability — execution', () => {
     const r = await proc().spawn(NODE, ['-e', 'process.stdout.write(process.cwd())'], {}, {});
     expect(await realpath(r.stdout)).toBe(workspace);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'preserves the selected argv0 when dispatching a prepared executable alias',
+    async () => {
+      const alias = join(workspace, 'fixture-alias');
+      await symlink(NODE, alias);
+      const command = await proc().prepareCommand?.(
+        './fixture-alias',
+        ['-p', 'process.argv0'],
+        {},
+        {},
+      );
+      expect(command).toBeDefined();
+      expect((await command?.dispatch())?.stdout.trim()).toBe('./fixture-alias');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'preserves the selected spelling for an executable script alias',
+    async () => {
+      const script = join(workspace, 'fixture-program');
+      await writeFile(script, '#!/bin/sh\nprintf "%s" "$0"\n', { mode: 0o700 });
+      await symlink(script, join(workspace, 'fixture-alias'));
+      const command = await proc().prepareCommand?.('./fixture-alias', [], {}, {});
+      expect(command).toBeDefined();
+      expect((await command?.dispatch())?.stdout).toBe('./fixture-alias');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'checks the same filesystem spelling as the selected script invocation',
+    async () => {
+      const folder = join(workspace, 'folder');
+      const child = join(folder, 'child');
+      await mkdir(child, { recursive: true });
+      await symlink(child, join(workspace, 'folder-alias'));
+      await writeFile(join(folder, 'fixture'), '#!/bin/sh\nprintf fixture\n', { mode: 0o700 });
+      const command = await proc().prepareCommand?.('./folder-alias/../fixture', [], {}, {});
+      expect(command).toBeDefined();
+      expect((await command?.dispatch())?.stdout).toBe('fixture');
+    },
+  );
+
+  it('holds the unavailable preparation result for the same call', async () => {
+    const path = join(workspace, 'fixture');
+    const command = await proc().prepareCommand?.(path, [], {}, {});
+    expect(command?.facts).toMatchObject({ executableTrusted: false, operands: 'unknown' });
+    await writeFile(path, 'ordinary fixture contents');
+    if (command === undefined) throw new Error('Expected a prepared refusal');
+    await expect(command.dispatch()).rejects.toThrow('unavailable during inspection');
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'checks the physical route of an alias before trusting the executable',
+    async () => {
+      const outside = await realpath(await mkdtemp(join(tmpdir(), 'relavium-proc-alias-')));
+      try {
+        const tool = join(outside, 'direct');
+        const directoryAlias = join(outside, 'directory');
+        await symlink(NODE, tool);
+        await symlink(workspace, directoryAlias);
+        await symlink(NODE, join(workspace, 'tool'));
+        const capability = proc();
+        const direct = await capability.prepareCommand?.(tool, ['--version'], {}, {});
+        expect(direct?.facts.executableTrusted).toBe(true);
+        const throughWorkspace = await capability.prepareCommand?.(
+          join(directoryAlias, 'tool'),
+          ['--version'],
+          {},
+          {},
+        );
+        expect(throughWorkspace?.facts.executableTrusted).toBe(false);
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'excludes a directory by identity when the filesystem also accepts a case alias',
+    async ({ skip }) => {
+      const editable = join(workspace, 'Editable');
+      const alternateSpelling = join(workspace, 'EDITABLE');
+      const fixture = join(workspace, 'fixture.txt');
+      await mkdir(editable);
+      const alternate = await realpath(alternateSpelling).catch(() => undefined);
+      if (alternate === undefined) return skip();
+      await writeFile(fixture, 'fixture');
+      await symlink(fixture, join(editable, 'file-alias'));
+      expect(await trustedExecutableRoute(fixture, [editable])).toBe(fixture);
+      expect(
+        await trustedExecutableRoute(join(alternateSpelling, 'file-alias'), [editable]),
+      ).toBeUndefined();
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'withholds operand admission for a multiply-linked workspace file',
+    async () => {
+      const fixture = join(workspace, 'first.txt');
+      await writeFile(fixture, 'fixture');
+      await link(fixture, join(workspace, 'alias.txt'));
+      const command = await proc().prepareCommand?.('mkdir', ['alias.txt'], {}, {});
+      expect(command?.facts.operands).toBe('protected');
+    },
+  );
 });
 
 describe('createNodeProcessCapability — environment (no secret leak)', () => {
@@ -192,12 +317,12 @@ describe('createNodeProcessCapability — environment (no secret leak)', () => {
 });
 
 describe('createNodeProcessCapability — bounds', () => {
-  it('kills a command that exceeds the timeout (retryable ProcessCapabilityError, not a fatal denial)', async () => {
+  it('kills a command that exceeds the timeout (a stopped-command error the model is told about, not a fatal denial)', async () => {
     const err: unknown = await proc()
       .spawn(NODE, ['-e', 'setTimeout(() => {}, 10000)'], {}, { timeoutMs: 100 })
       .catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(ProcessCapabilityError); // a timeout is transient → tool_failed (retryable)
-    if (err instanceof ProcessCapabilityError) expect(err.message).toMatch(/timed out/);
+    expect(err).toBeInstanceOf(ToolCommandStoppedError); // ADR-0174 §3.6: never a bare `tool_failed`, never retried
+    expect(err).toMatchObject({ code: 'timed_out', recoverable: true, retryable: false });
   });
 
   it('caps the timeout at the configured ceiling', async () => {
@@ -209,7 +334,7 @@ describe('createNodeProcessCapability — bounds', () => {
         {},
         { timeoutMs: 10_000 },
       ),
-    ).rejects.toThrow(/timed out/);
+    ).rejects.toMatchObject({ code: 'timed_out' });
   });
 
   it('truncates output past the per-stream cap', async () => {
@@ -258,7 +383,7 @@ describe('createNodeProcessCapability — bounds', () => {
   it('applies the configured defaultTimeoutMs when the call pins none', async () => {
     await expect(
       proc({ defaultTimeoutMs: 100 }).spawn(NODE, ['-e', 'setTimeout(() => {}, 10000)'], {}, {}),
-    ).rejects.toThrow(/timed out/);
+    ).rejects.toMatchObject({ code: 'timed_out' });
   });
 });
 

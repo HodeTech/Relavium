@@ -28,6 +28,11 @@ import {
 } from './source-graph.mjs';
 import { mutations, permanentFiles } from './mutations.mjs';
 import { exportAcceptanceEvidence } from '../acceptance-evidence/export.mjs';
+import {
+  captureCausalNativeAssets,
+  verifyCausalNativeAssets,
+  verifyCausalNativeInputs,
+} from '../native-fs/causal-assets.mjs';
 import { causalWitnesses } from './causal-witnesses.mjs';
 import { checkOutcome } from './outcome.mjs';
 import {
@@ -305,7 +310,7 @@ function inventory(data, graph) {
   );
   return tests;
 }
-async function runPhase(mechanism, graph, phase) {
+async function runPhase(mechanism, graph, phase, nativeCapture) {
   const output = join(scratch, mechanism.id, phase);
   mkdirSync(output, { recursive: true });
   const manifest = currentManifest(graph);
@@ -331,7 +336,11 @@ async function runPhase(mechanism, graph, phase) {
     evaluationHelper: toUrl(join(graph, 'tools/usage-coverage-controls/evaluation.mjs')),
     phase,
     mutationId: mechanism.id,
-    infrastructure: [{ path: config, bytes: configBytes.length, sha256: digest(configBytes) }],
+    infrastructure: [
+      { path: config, bytes: configBytes.length, sha256: digest(configBytes) },
+      ...(nativeCapture?.assets.map((entry) => ({ ...entry, path: join(graph, entry.path) })) ??
+        []),
+    ],
   });
   let result;
   if (mechanism.mode) {
@@ -457,6 +466,10 @@ async function runPhase(mechanism, graph, phase) {
     result = { process: processResult, tests, runtime };
   }
   assertStable(graph, manifest);
+  if (nativeCapture !== undefined) {
+    verifyCausalNativeAssets(graph, nativeCapture);
+    verifyCausalNativeInputs(repository, nativeCapture);
+  }
   json(join(output, 'result.json'), result);
   console.log(
     `${mechanism.id} ${phase}: ${result.tests.filter((t) => t.status === 'passed').length} passed, ${result.tests.filter((t) => t.status === 'failed').length} semantic failures`,
@@ -504,7 +517,11 @@ try {
   }
   if (requested.length === 0) {
     const permanent = { id: 'permanent-native-and-scale', files: permanentFiles };
-    summary.permanent = await runPhase(permanent, sourceVariant(permanent), 'fixed');
+    const graph = sourceVariant(permanent);
+    // Real permission admission on macOS loads the same verified addon from the isolated tree.
+    const nativeCapture =
+      process.platform === 'darwin' ? captureCausalNativeAssets(repository, graph) : undefined;
+    summary.permanent = await runPhase(permanent, graph, 'fixed', nativeCapture);
     assertPermanentWorkload(summary.permanent);
     assert.deepEqual(
       [...new Set(summary.mechanisms.map((m) => m.group))].sort(),

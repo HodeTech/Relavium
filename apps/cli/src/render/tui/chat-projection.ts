@@ -1,10 +1,15 @@
 import type { ToolDisplay } from './tool-display.js';
-import type { Memory } from '@relavium/shared';
+import { UNDO_REASON } from '../../undo/coverage-display.js';
+import {
+  looksLikeContextOverflow,
+  type ManagedCommandProgress,
+  type Memory,
+} from '@relavium/shared';
 
 import { sanitizeInline, sanitizeUntrustedInline, stripTerminalControls } from '../sanitize.js';
 import { parseMarkdown, layoutMarkdown, type MarkdownBlock } from '../markdown/index.js';
 import type { MarkdownSpan } from '../markdown/types.js';
-import { formatReportedCost, formatTokens } from './format.js';
+import { formatCacheShare, formatReportedCost, formatTokens } from './format.js';
 import { blankMarkerGlyphs, glyph, glyphWithWord, withGlyphForm } from './glyphs.js';
 import { noticeLines, TEXT_FORM_YOUR_TURN } from './transcript-guard.js';
 import { startsWithMarginWord, type ChatGrid, type MarginRole } from './chat-grid.js';
@@ -17,7 +22,7 @@ import type {
   TranscriptEntry,
   TurnSummary,
 } from './session-view-model.js';
-import { exitKey, keyToken, legend } from './legend.js';
+import { exitKey, keyToken, legend, type LegendExit } from './legend.js';
 import type { ScrollGeometry } from './scroll.js';
 import { expandTabs, wrapText, type DisplayLine, type LineStyle } from './viewport.js';
 import { clipLine } from './sheet-frame.js';
@@ -30,6 +35,22 @@ import { clipLine } from './sheet-frame.js';
  */
 
 export { stripTerminalControls };
+
+export function formatManagedCommandAttention(
+  progress: ManagedCommandProgress | undefined,
+): string {
+  const details =
+    progress === undefined
+      ? 'The outcome of the confined command needs verification.'
+      : [
+          `The confined command exited with code ${String(progress.exitCode)}.`,
+          `${String(progress.confirmedWrites)} file ${progress.confirmedWrites === 1 ? 'write' : 'writes'} confirmed.`,
+          ...(progress.publication === 'complete' ? [] : ['Publication needs verification.']),
+          ...(progress.pendingWrite ? ['One later write needs verification.'] : []),
+          ...(progress.cleanup === 'released' ? [] : ['Cleanup needs verification.']),
+        ].join(' ');
+  return `${details} Inspect the workspace before repeating the command.`;
+}
 
 /** The max length of a typed denial reason (`[c]`, Step 14) — bounds what rides the `ToolDeniedByUserError` into
  *  the turn outcome / `--json` / logs, so a pasted wall of text can't blow up one error line. */
@@ -138,10 +159,14 @@ export function formatTurnSummary(summary: TurnSummary): string {
         return count > 1 ? `${name} \u00d7${count}` : name;
       })
       .filter((entry) => entry.length > 0);
+    // A command that kept running ends the turn with the same code (ADR-0174 §3.6): its cause is the time limit, not a path.
+    const cause = (summary.failedTools ?? []).some(({ toolId }) => toolId === 'run_command')
+      ? 'a command may have run past its time limit: /settings > Command time limit'
+      : "a path may be outside this session's workspace, or the target was unavailable";
     head =
       failed.length === 0
-        ? "error: tool_failed — a tool call failed (a path may be outside this session's workspace, or the target was unavailable)"
-        : `error: tool_failed — failed calls ended the turn: ${failed.join(', ')} (a path may be outside this session's workspace, or the target was unavailable)`;
+        ? `error: tool_failed — a tool call failed (${cause})`
+        : `error: tool_failed — failed calls ended the turn: ${failed.join(', ')} (${cause})`;
   } else {
     head = `error: ${summary.errorCode}`;
   }
@@ -154,6 +179,8 @@ export function formatTurnSummary(summary: TurnSummary): string {
     // the bound model), so it surfaces exactly when attribution differs from the footer. Sanitized like every id.
     summary.model === undefined ? undefined : `via ${sanitizeInline(summary.model)}`,
     formatTokens(summary.tokensUsed),
+    // `↑` is net of cache, so a turn that reused a cached prefix would read as a tiny request; say what share came from it.
+    summary.cache === undefined ? undefined : formatCacheShare(summary.cache),
     // The time the SYSTEM took: a wait on an approval card is the person's, shown on its own.
     summary.durationMs === undefined
       ? undefined
@@ -163,33 +190,6 @@ export function formatTurnSummary(summary: TurnSummary): string {
       : `${formatDuration(summary.waitedMs)} waiting for you`,
   ].filter((part): part is string => part !== undefined);
   return parts.join(' · ');
-}
-
-/**
- * Context-overflow heuristic (2.5.H): a request that exceeds the model context window surfaces as `validation` (a
- * provider `bad_request`), a code shared with an authoring/shape error — so we can only DISTINGUISH the overflow by
- * a keyword match on the (never-displayed) provider MESSAGE (`error.message`, never the error `code`). The markers
- * cover the common provider message phrasings: OpenAI "maximum context length", Anthropic "prompt is too long" AND
- * "…exceed context limit", Gemini "input token count … exceeds". They are deliberately CONTEXT/TOKEN-qualified (no
- * bare "exceeds the maximum" / "token limit", which a param 400 like "temperature exceeds the maximum" would
- * false-match). This is a SECONDARY net — 2.5.F auto-compaction (ADR-0062) pre-empts most overflows; it fires for a
- * model with no known window or `auto_compact = false`. Reading the message for a keyword is NOT displaying it (the
- * hint returned is a STATIC host string), so no provider text is echoed.
- */
-const CONTEXT_OVERFLOW_MARKERS: readonly string[] = [
-  'context window',
-  'context length', // OpenAI "maximum context length is N tokens"
-  'context limit', // Anthropic "input length and max_tokens exceed context limit"
-  'maximum context',
-  'prompt is too long', // Anthropic
-  'too many tokens',
-  'input token count', // Gemini
-];
-
-function looksLikeContextOverflow(message: string | undefined): boolean {
-  if (message === undefined || message.length === 0) return false;
-  const lower = message.toLowerCase();
-  return CONTEXT_OVERFLOW_MARKERS.some((marker) => lower.includes(marker));
 }
 
 /** One policy-aware remedy for classified overflows and the legacy endpoint-message heuristic. */
@@ -217,13 +217,16 @@ export function contextOverflowRemedy(
  * `session:turn_completed.error` path: a cancel settles as `stopReason: 'aborted'` with **no** `error`, so
  * `cancelled` never appears there; `sandbox_error` and `run_timeout` are WorkflowEngine-only (a provider timeout on
  * the session path classifies as `provider_unavailable`). The returned string is ALWAYS a static host label — it
- * never interpolates the provider `message` (only the context-overflow heuristic READS it, to pick the right hint).
+ * never interpolates the provider `message`. The session limit uses a bounded number from the view state.
  */
 
 export function errorRecoveryHint(
   code: string | undefined,
   message?: string,
-  context?: Pick<TurnSummary, 'memoryPolicy' | 'toolsRan' | 'stoppedAtCheckpoint'>,
+  context?: Pick<
+    TurnSummary,
+    'memoryPolicy' | 'toolsRan' | 'stoppedAtCheckpoint' | 'sessionTurnCap'
+  >,
 ): string | undefined {
   switch (code) {
     case 'provider_rate_limit':
@@ -265,9 +268,9 @@ export function errorRecoveryHint(
     case 'turn_limit':
       if (context?.stoppedAtCheckpoint !== undefined)
         return 'You stopped the turn at a checkpoint. The session is still active; send another message to continue.';
-      // Two producers: the per-turn tool-call ceiling AND the session HARD round cap (agent-session.ts). "Send
-      // another message" fixes the first but is re-blocked by the second — so cover both without asserting a cause.
-      return 'The turn hit a turn/tool-call limit. The session is still active; send another message — if it is blocked again immediately, the session hit its hard turn cap (`/clear` to start fresh).';
+      if (context?.sessionTurnCap !== undefined)
+        return `Session turn limit reached (limit ${context.sessionTurnCap}). No message was sent. Take back and copy waiting drafts with ↑ before /clear. Check max_turns in your settings, project or saved agent.`;
+      return 'This task reached a tool limit. The session is still active. Start a smaller task or review the configured tool-round limit.';
     case 'internal':
       // No `correlationId` on the session path (that field is WorkflowEngine-only, ADR-0036), so do not send the
       // user looking for a log id that this surface never produces — and no dangling "report it" with no channel.
@@ -753,6 +756,7 @@ export interface BusyLine {
  */
 export function formatBusyLine(input: {
   readonly spinner: string;
+  readonly hideStopHint?: boolean;
   readonly compacting: boolean;
   readonly busyCommand?: string | undefined;
   readonly liveTokens: string;
@@ -770,20 +774,18 @@ export function formatBusyLine(input: {
   readonly maxRows?: number | undefined;
 }): BusyLine {
   const { spinner } = input;
+  const status = (text: string, exit: LegendExit): BusyLine => ({
+    text: input.hideStopHint === true ? text : legend([{ text }], exit),
+    dim: true,
+  });
   if (input.compacting) {
-    return {
-      text: legend([{ text: `${spinner} ⟳ Summarizing conversation…` }], CANCEL_IT),
-      dim: true,
-    };
+    return status(`${spinner} ⟳ Summarizing conversation…`, CANCEL_IT);
   }
   if (input.busyCommand !== undefined) {
-    return {
-      text: legend(
-        [{ text: `${spinner} ! ${screenText(sanitizeInline(input.busyCommand))} — running` }],
-        CANCEL_IT,
-      ),
-      dim: true,
-    };
+    return status(
+      `${spinner} ! ${screenText(sanitizeInline(input.busyCommand))} — running`,
+      CANCEL_IT,
+    );
   }
   // While a card waits for the person there is no busy line: the sheet takes the prompt block's place and its rule carries the wait clock
   // (ADR-0147 §2: the `Waiting for your answer` row and its spinner retired).
@@ -796,7 +798,7 @@ export function formatBusyLine(input: {
   if (sanitized.length === 0) {
     const label = input.reasoningActive === true ? 'Thinking…' : 'Working…';
     const elapsed = input.elapsedMs === undefined ? '' : ` ${formatElapsed(input.elapsedMs)}`;
-    return { text: legend([{ text: `${spinner} ${label}${elapsed}` }], STOP_THE_TURN), dim: true };
+    return status(`${spinner} ${label}${elapsed}`, STOP_THE_TURN);
   }
   // The alt screen's live region is a FIXED-HEIGHT box: an unbounded busy line does not scroll, it collides with its
   // siblings and overwrites them. Bound it to the caller's row budget, the same discipline the reasoning panel uses.
@@ -1088,7 +1090,13 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
     display?.stats === undefined
       ? ''
       : ` · +${display.stats.addedLines} -${display.stats.removedLines}`;
-  return `${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)))} ${marks[outcome]}${target}${stats}`;
+  const undo =
+    display?.undoUncovered === undefined
+      ? ''
+      : ` · not undoable · ${UNDO_REASON[display.undoUncovered]}`;
+  // A fixed word, never a command or a verdict's text: the reviewer approved this one in place of a card (ADR-0158 section 10).
+  const reviewed = display?.reviewed === true ? ' · reviewed' : '';
+  return `${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)))} ${marks[outcome]}${target}${stats}${undo}${reviewed}`;
 }
 
 function legacyToolOutcome(call: ToolCallView): NonNullable<ToolCallView['outcome']> | 'running' {

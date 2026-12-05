@@ -233,7 +233,7 @@ const SHELL_FACTS: CommandCardFacts = {
   runsCode: false,
   protectedPath: false,
   cwd: '/work/project',
-  offers: { session: true, remember: true },
+  offers: { session: true },
 };
 
 /** A shell command that never finishes: the chat is "running" it for as long as the test looks. */

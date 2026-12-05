@@ -9,12 +9,37 @@ import type {
   ToolApprovalLiveContext,
   ToolLiveObserver,
 } from '@relavium/core';
-import { CHAT_MODES, type AbortSignalLike, type ChatMode } from '@relavium/shared';
+import { isUserCommandCallId, receiptLabel } from '@relavium/core';
+import {
+  CHAT_MODES,
+  quoteCommandLine,
+  type AbortSignalLike,
+  type ApprovalDecisionRecord,
+  type ApprovalDecisionScope,
+  type ApprovalReviewerOutcome,
+  type ChatMode,
+} from '@relavium/shared';
 
-import type { GrantStanding } from '../permissions/command-grants.js';
+import {
+  supportsNodeTestMajor,
+  unavailableDetail,
+  type ConfinementAvailability,
+} from '../engine/tool-host/confinement/state.js';
 
 import type { DisplayPathRoots } from '../render/notation.js';
-import { commandCardFacts, namesProtectedPath, type CommandCardFacts } from './command-facts.js';
+import type { InstructionWriteFloor } from '../instructions/write-floor.js';
+import { commandCardFacts, type CommandCardFacts } from './command-facts.js';
+import { readStopLayers } from './command-stops.js';
+import {
+  classifyCommand,
+  DEFAULT_VERIFY_SCRIPTS,
+  inProcessNodeTestMajor,
+  type CommandClassification,
+  type CommandProject,
+} from './command-classifier.js';
+import { MODE_EFFECT } from './mode-effects.js';
+import { STOP_WHY, unattendedStopWords, type ApprovalWhy } from './approval-why.js';
+import type { ReviewerPort, ReviewerQuestion, ShadowHandle } from './reviewer-port.js';
 
 export { CHAT_MODES } from '@relavium/shared';
 export type { ChatMode } from '@relavium/shared';
@@ -34,7 +59,8 @@ export type { ChatMode } from '@relavium/shared';
  * read-only — governed tools are hidden and a call that arrives anyway is refused with a fixed message that
  * RETURNS to the model (ADR-0117), so the turn continues; `accept-edits` applies file edits (inside the
  * workspace or a root the operator authorised) without a card (the write is never silent — its row keeps the target and diff stats) but still
- * prompts for commands, network and ambient OS actions; `auto` auto-approves every granted governed action.
+ * prompts for commands, network and ambient OS actions; `auto` approves file edits, network calls and ambient OS actions without a card, but a
+ * command still asks unless the operator approved it in this chat (ADR-0118; the repository's allowlist never counts).
  * A protected path is not a prompt in any mode: the fs layer refuses it while the write is being prepared,
  * before any card exists — the floor beneath every mode. The protected-target branches in {@link confirmFor}
  * (a prompt that is never offered "always") are a defensive fallback behind that refusal, not a path a
@@ -53,13 +79,16 @@ export const MODE_LABEL: Record<ChatMode, string> = {
   auto: 'auto',
 };
 
-/** One-line descriptions, listed by the bare `/mode` output (the chat command's mode-discovery affordance). */
-export const MODE_DESCRIPTION: Record<ChatMode, string> = {
-  ask: 'asks before each write, command or network call — the default',
-  plan: 'read-only — nothing is changed; the agent drafts a plan first',
-  'accept-edits':
-    'applies file edits without asking; still asks for commands and network; refuses protected paths',
-  auto: 'approves granted actions; a command still asks unless you remembered or approved it; scope and protected-path rules apply',
+/**
+ * What each mode does, in one sentence: listed by the bare `/mode` output (the chat command's mode-discovery affordance) and shown beside a mode
+ * in the startup-default choice. It IS {@link MODE_EFFECT}'s whole sentence (ADR-0148 §6), not a second copy of it, so the `/mode` popup, the
+ * typed list and the choice cannot disagree about what a mode does.
+ */
+export const MODE_DESCRIPTION: Readonly<Record<ChatMode, string>> = {
+  ask: MODE_EFFECT.ask.full,
+  plan: MODE_EFFECT.plan.full,
+  'accept-edits': MODE_EFFECT['accept-edits'].full,
+  auto: MODE_EFFECT.auto.full,
 };
 
 /** The fixed label the mode refusal carries to the model (ADR-0117 §2): the mode's name, never a target. */
@@ -90,17 +119,18 @@ function isChatMode(value: string): value is ChatMode {
 /**
  * The REPL's interactive answer to an approval prompt — RICHER than the engine's approve/reject because it
  * carries the SCOPE (the engine only needs the final approve/reject). `always` is remembered for the tool id for the rest of the
- * session instance — for a command, for that exact argv; `once` approves just this invocation; `remember` (a command only, ADR-0118
- * §1) records a keyed digest of the exact argv in the project's grants file (the file never holds the command) and also acts as
- * `always` for this session.
+ * session instance — for a command, for that exact argv; `once` approves just this invocation; `kind` (a verify command only) allows the
+ * test, lint and build kind until the next file write.
  */
 export type ApprovalAnswer =
-  | { readonly outcome: 'approve'; readonly scope: 'once' | 'always' | 'remember' }
+  | { readonly outcome: 'approve'; readonly scope: 'once' | 'always' | 'kind' }
   | {
       readonly outcome: 'reject';
       readonly reason?: string;
       /** Why no one said yes — `user` (the default) or `unavailable` (no one can answer). See ADR-0117. */
       readonly denialClass?: ToolDenialClass;
+      /** A run with no person refused an action it names (a hard stop, a protected path, an instruction file): `reason` is its fixed words (ADR-0174 §3.5). */
+      readonly unattendedStop?: true;
     };
 
 /**
@@ -111,7 +141,7 @@ export type ApprovalAnswer =
  * the `toDecision` floor still enforces the same rule if a prompt returns `always` anyway.
  *
  * For a command, `facts` is what its card says and offers (ADR-0118 §1): `always` then means THIS exact command for the
- * session and `remember` means this exact command for this project; the hook narrows any answer the card did not offer.
+ * session; the hook narrows any answer the card did not offer.
  */
 export type ApprovalPrompt = (
   request: ToolApprovalRequest,
@@ -119,7 +149,85 @@ export type ApprovalPrompt = (
   signal?: AbortSignalLike,
   live?: ToolApprovalLiveContext,
   facts?: CommandCardFacts,
+  presentation?: ApprovalPresentation,
 ) => Promise<ApprovalAnswer>;
+
+export interface ApprovalPresentation {
+  readonly why: ApprovalWhy;
+  readonly onShown: () => void;
+}
+
+export interface ApprovalDecisionLog {
+  readonly enqueue: (record: ApprovalDecisionRecord) => void;
+  readonly turnIndex: () => number;
+}
+
+interface DecisionTrace {
+  scope: ApprovalDecisionScope;
+  shownAt: number | undefined;
+  answeredAt: number | undefined;
+  mode: ChatMode;
+  readonly classification: CommandClassification | undefined;
+  /** What the optional reviewer did about this command, for the decision row (ADR-0158 section 7); absent when it was not consulted. */
+  reviewer: ApprovalReviewerOutcome | undefined;
+  settleReviewer?: (used: boolean) => void;
+}
+
+async function promptDecision(
+  deps: TurnPolicyDeps,
+  trace: DecisionTrace,
+  why: ApprovalWhy,
+  request: ToolApprovalRequest,
+  cacheable: boolean,
+  signal: AbortSignalLike | undefined,
+  live: ToolApprovalLiveContext | undefined,
+  facts?: CommandCardFacts,
+): Promise<ApprovalAnswer> {
+  // A one-shot `auto` run has no card to show: what would have asked is refused, with the stop's own words for the model (ADR-0174 §3.5).
+  const words =
+    actsAlone(trace, deps) && deps.canAsk === false ? unattendedStopWords(why) : undefined;
+  if (words !== undefined)
+    return { outcome: 'reject', reason: words, denialClass: 'unavailable', unattendedStop: true };
+  let answer: ApprovalAnswer;
+  try {
+    answer = await deps.prompt(request, cacheable, signal, live, facts, {
+      why,
+      onShown: () => {
+        if (trace.shownAt === undefined) trace.shownAt = performance.now();
+      },
+    });
+  } catch (error) {
+    // `Esc` or `Ctrl+C` at a card stops the turn: the person's words so far are spent, as for a plain refusal.
+    deps.reviewer?.personRejected(commandArgv(request));
+    throw error;
+  }
+  if (trace.shownAt !== undefined) trace.answeredAt = performance.now();
+  // A person's refusal at any card (`Ctrl+N`, `Ctrl+R`) closes the reviewer's window for this turn and remembers a command's argv as denied.
+  if (answer.outcome === 'reject' && (answer.denialClass ?? 'user') === 'user')
+    deps.reviewer?.personRejected(commandArgv(request));
+  return answer;
+}
+
+/** Whether `auto` acts on its own for this decision: a person can answer, or this is a one-shot `--mode auto` run (ADR-0174 §3.5). */
+function actsAlone(trace: DecisionTrace, deps: TurnPolicyDeps): boolean {
+  return trace.mode === 'auto' && (deps.canAsk !== false || deps.unattendedAuto === true);
+}
+
+/** The reason row of a card no more specific fact explains. `auto` never reaches it with a person to ask: its cards name a stop, a protected path or an instruction file. */
+function modeWhy(mode: ChatMode): ApprovalWhy {
+  return mode === 'accept-edits' ? 'mode_accept_edits' : 'mode_ask';
+}
+
+function basicWhy(
+  trace: DecisionTrace,
+  deps: TurnPolicyDeps,
+  request: ToolApprovalRequest,
+  live: ToolApprovalLiveContext | undefined,
+): ApprovalWhy {
+  if (deps.isProtectedTarget?.(request) === true) return 'protected_path';
+  if (live?.preview.kind === 'saved-result') return 'saved_result';
+  return modeWhy(trace.mode);
+}
 
 /**
  * The canonical fail-closed {@link ApprovalPrompt} for a NON-INTERACTIVE surface (Step 14 — the one home for the
@@ -143,8 +251,55 @@ export function nonInteractiveApprovalPrompt(context: string): ApprovalPrompt {
 export class ApprovalCache {
   readonly #always = new Set<string>();
   /** Commands approved for the rest of this session, keyed by their exact argv (see {@link isAlwaysCommand}). */
-  readonly #commands = new Map<string, string | undefined>();
-  #wrote = false;
+  readonly #commands = new Set<string>();
+  #confinementIntroduced = false;
+  #unconfinedFallbackNoted = false;
+
+  /** The first confined verify command of the chat: true once, so its notice is said once. */
+  introduceConfinement(): boolean {
+    if (this.#confinementIntroduced) return false;
+    this.#confinementIntroduced = true;
+    return true;
+  }
+
+  /** The first verify command whose confined launch was refused before any process existed: true once per chat, so its notice is said once. */
+  noteUnconfinedFallback(): boolean {
+    if (this.#unconfinedFallbackNoted) return false;
+    this.#unconfinedFallbackNoted = true;
+    return true;
+  }
+
+  #writeEpoch = 0;
+  #verifyEpoch: number | undefined;
+  #pausedAt: number | undefined;
+  #lastWriteAt: number | undefined;
+
+  get writeEpoch(): number {
+    return this.#writeEpoch;
+  }
+
+  verifyKind(): 'live' | 'paused' | 'none' {
+    if (this.#verifyEpoch === undefined) return 'none';
+    return this.#verifyEpoch === this.#writeEpoch ? 'live' : 'paused';
+  }
+
+  allowVerify(epoch: number): boolean {
+    if (this.#verifyEpoch !== undefined && this.#verifyEpoch > epoch) return false;
+    this.#verifyEpoch = epoch;
+    this.#pausedAt = epoch === this.#writeEpoch ? undefined : this.#lastWriteAt;
+    return this.verifyKind() === 'live';
+  }
+
+  forgetVerify(): boolean {
+    if (this.#verifyEpoch === undefined) return false;
+    this.#verifyEpoch = undefined;
+    this.#pausedAt = undefined;
+    return true;
+  }
+
+  get verifyPausedAt(): number | undefined {
+    return this.#pausedAt;
+  }
   /** Whether this tool id was previously "always"-approved this session. */
   isAlways(toolId: string): boolean {
     return this.#always.has(toolId);
@@ -152,6 +307,12 @@ export class ApprovalCache {
   /** Remember an "always" approval for a tool id (the remainder of this session instance). */
   rememberAlways(toolId: string): void {
     this.#always.add(toolId);
+  }
+  alwaysTools(): readonly string[] {
+    return [...this.#always];
+  }
+  forgetAlways(toolId: string): boolean {
+    return this.#always.delete(toolId);
   }
   /**
    * Whether this EXACT argv was approved for the rest of this session ([ADR-0118](../../../../docs/decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md)
@@ -162,30 +323,17 @@ export class ApprovalCache {
   isAlwaysCommand(argv: readonly string[]): boolean {
     return this.#commands.has(JSON.stringify(argv));
   }
-  /** Remember one exact argv for the remainder of this session instance. */
-  rememberAlwaysCommand(argv: readonly string[], grantId?: string): void {
-    this.#commands.set(JSON.stringify(argv), grantId);
-  }
-  /**
-   * Take back the session approvals that a *Remember* created for the remembered grant `grantId`, so withdrawing that grant makes the
-   * command ask again in THIS chat too (the session approval a Remember adds would otherwise keep it running). The number withdrawn.
-   */
-  forgetCommandsByGrant(grantId: string): number {
-    let removed = 0;
-    for (const [key, id] of this.#commands) {
-      if (id !== grantId) continue;
-      this.#commands.delete(key);
-      removed += 1;
-    }
-    return removed;
+  /** Allow one exact argv for the remainder of this session instance. */
+  rememberAlwaysCommand(argv: readonly string[]): void {
+    this.#commands.add(JSON.stringify(argv));
   }
   /** The commands approved for this session, in the order they were approved (the `/permissions` popup lists them so). */
   commandApprovals(): readonly SessionCommandApproval[] {
     const approvals: SessionCommandApproval[] = [];
-    for (const [key, grantId] of this.#commands) {
+    for (const key of this.#commands) {
       const parsed: unknown = JSON.parse(key);
       if (Array.isArray(parsed) && parsed.every((element) => typeof element === 'string'))
-        approvals.push({ argv: parsed, remembered: grantId !== undefined });
+        approvals.push({ argv: parsed });
     }
     return approvals;
   }
@@ -195,29 +343,27 @@ export class ApprovalCache {
    */
   forgetCommandApproval(argv: readonly string[]): SessionCommandApproval | undefined {
     const key = JSON.stringify(argv);
-    if (!this.#commands.has(key)) return undefined;
-    const grantId = this.#commands.get(key);
-    this.#commands.delete(key);
-    return { argv: [...argv], remembered: grantId !== undefined };
+    if (!this.#commands.delete(key)) return undefined;
+    return { argv: [...argv] };
   }
   /**
-   * Note that this session approved a file write (ADR-0118 §2, the security sitting's ruling): from then on a REMEMBERED command no
-   * longer runs unasked in `auto`, because the write may have changed what the command does (`package.json`'s `test` script, a
-   * Makefile). A session approval of the exact argv, which the person gave knowingly, is not affected.
+   * Note that this session approved a file write: the verify kind pauses, because the write may have changed what a test, lint or build
+   * command does (`package.json`'s `test` script, a Makefile). A session approval of the exact argv, which the person gave knowingly, is
+   * not affected. Returns whether a live verify kind was paused.
    */
-  noteWrite(): void {
-    this.#wrote = true;
-  }
-  /** Whether {@link noteWrite} has been called in this session. */
-  get wrote(): boolean {
-    return this.#wrote;
+  noteWrite(pauseVerify = true): boolean {
+    if (!pauseVerify) return false;
+    const wasLive = this.verifyKind() === 'live';
+    this.#writeEpoch += 1;
+    this.#lastWriteAt = Date.now();
+    if (wasLive) this.#pausedAt = this.#lastWriteAt;
+    return wasLive;
   }
 }
 
-/** A command approved for the rest of this session; `remembered` when a *Remember* made it (the project's grant also covers it). */
+/** A command approved for the rest of this session. */
 export interface SessionCommandApproval {
   readonly argv: readonly string[];
-  readonly remembered: boolean;
 }
 
 /**
@@ -248,23 +394,6 @@ export function governedToolIds(defs: readonly ToolDef[]): ReadonlySet<string> {
   return out;
 }
 
-/** What the command rows need of the remembered-grants store: matching always, and writing when the card may offer Remember. */
-export interface CommandGrantsPort {
-  readonly matches: (argv: readonly string[]) => boolean;
-  /**
-   * Where a remembered grant stands against the file writes recorded for this project (ADR-0138). A port without it treats a
-   * grant it matches as standing, which is the rule before the writes were recorded.
-   */
-  readonly standing?: (argv: readonly string[]) => GrantStanding;
-  /** Record that a file write was applied, so a grant made before it asks again in `auto` (ADR-0138). */
-  readonly noteFileWrite?: () => boolean;
-  /** Whether Remember can be offered for this command (the argv matters: renewing a grant needs no new slot). */
-  readonly canRemember?: (argv?: readonly string[]) => { readonly ok: boolean };
-  readonly remember?: (
-    argv: readonly string[],
-  ) => Promise<{ readonly ok: boolean; readonly reason?: string; readonly id?: string }>;
-}
-
 /** The inputs {@link buildTurnPolicy} needs beyond the mode itself — the session-scoped consent machinery. */
 export interface TurnPolicyDeps {
   readonly onToolLiveEvent?: ToolLiveObserver;
@@ -279,15 +408,30 @@ export interface TurnPolicyDeps {
    * The confirm floor still refuses if the model names a hidden tool. Absent ⇒ `true`.
    */
   readonly canAsk?: boolean;
+  /**
+   * A one-shot run started with `--mode auto` (ADR-0174 §3.5): no person can answer ({@link TurnPolicyDeps.canAsk} is `false`), yet the mode is
+   * `auto` by the run's own argument and the acceptance. `auto` then acts on its own and advertises every granted tool, and each action that would
+   * have reached a card (a hard stop, a protected path, an instruction file) is refused as `unavailable` with its fixed words, never asked.
+   */
+  readonly unattendedAuto?: boolean;
+  /**
+   * Whether the operator has accepted the current text of `auto`'s risks (ADR-0174 §3), read LIVE: the policy is built once per mode change and
+   * the engine takes it once per turn, so the `auto` arm asks this on every confirm call (the host answers it from the record, which one `stat`
+   * confirms unchanged, so a withdrawal in another process reaches a running turn at its next governed call). `auto` without it is `ask`, whatever
+   * route asked for it (the backstop). A REQUIRED key, so that a host that forgot it does not silently run `auto` unaccepted or silently never run it.
+   */
+  readonly autoAccepted: () => boolean;
+  /**
+   * Called when a decision found `auto` built into this policy but no longer accepted (the record went while a turn ran): the host moves the chat
+   * out of `auto` at once (footer, policy, Notes, the notice), so what a card says and what the footer shows agree. Idempotent for the host; absent
+   * for a host with nothing to move.
+   */
+  readonly onAutoLost?: () => void;
   /** The session once/always memory. */
   readonly cache: ApprovalCache;
+  readonly confinement?: ConfinementAvailability;
   /**
-   * The remembered command grants for this project root (ADR-0118 §2): a command that matches one is PRE-APPROVED, which is what
-   * lets `auto` run it without a card. Absent ⇒ nothing is remembered. A store that cannot answer says `false`.
-   */
-  readonly commandGrants?: CommandGrantsPort;
-  /**
-   * Whether the card offers "this exact command for the session" and "remember it" (ADR-0118 §1 "Session", "Remember"). `false` ⇒
+   * Whether the card offers "this exact command for the session" (ADR-0118 §1 "Session"). `false` ⇒
    * a command's card offers Once and Deny only. Switched on together with the command card that words them truthfully: a card
    * that did not would read a session answer as "all `run_command` calls", which it must not.
    */
@@ -295,12 +439,28 @@ export interface TurnPolicyDeps {
   /** The directory a command runs in — the host's, shown on the card and the anchor of its protected-path check. */
   readonly commandCwd?: string;
   /**
+   * What the hard stops measure "outside the project" against (the work root, the authorised roots, the system temporary directory). A REQUIRED key: a
+   * host that forgot it would run `auto` with no stop to measure, which nothing would show.
+   */
+  readonly commandProject: CommandProject;
+  readonly verifyScripts?: readonly string[];
+  /**
    * What the command card shortens {@link TurnPolicyDeps.commandCwd} against (the project and the home). A REQUIRED key, `undefined` when the
    * host has none (the one-shot `agent run`, a test): a host that forgot it would draw the host's absolute path where every other surface
    * draws a short one, with nothing to say so, so each host says it.
    */
   readonly commandPaths: DisplayPathRoots | undefined;
-  /** Where a note for the person goes (a Remember that could not be written). Never given a command. */
+  readonly decisionLog: ApprovalDecisionLog | undefined;
+  readonly instructionFloor: InstructionWriteFloor | undefined;
+  /**
+   * The optional second model that may approve a reviewable hard stop of an interactive `auto` chat, and never refuse or grant (ADR-0158). A REQUIRED
+   * key, `undefined` when the host has none (the reviewer is off, or this is the one-shot `agent run` or the print path): a host that forgot it would
+   * silently never consult it, with nothing to say so, so each host says it.
+   */
+  readonly reviewer: ReviewerPort | undefined;
+  /** Called with the call's id when the reviewer's approval let a command run: its row then ends `· reviewed`. */
+  readonly onReviewed?: (callId: string) => void;
+  /** Where a note for the person goes (a notice such as a paused verify kind). Never given a command. */
   readonly notify?: (message: string) => void;
   /**
    * Whether the approval REQUEST targets a protected path, so `auto` falls back to a prompt rather than
@@ -323,12 +483,18 @@ export interface TurnPolicyDeps {
  */
 export function buildTurnPolicy(requested: ChatMode, deps: TurnPolicyDeps): SessionTurnPolicy {
   const canAsk = deps.canAsk !== false;
+  // The one case of `auto` with no one to ask: a one-shot `--mode auto` run (ADR-0174 §3.5).
+  const unattended = !canAsk && requested === 'auto' && deps.unattendedAuto === true;
   // Fail closed HERE, not only in the callers: with no one to answer a card, a mode that approves a governed
   // action without one (accept-edits, auto) is never honoured — it degrades to `ask`, which asks every time and so
-  // refuses through the non-interactive prompt. `plan` already refuses everything and stays as it is.
+  // refuses through the non-interactive prompt. `plan` already refuses everything and stays as it is. The one exception is the one-shot
+  // `auto` above, whose cards are refusals by construction.
   const mode: ChatMode =
-    !canAsk && (requested === 'accept-edits' || requested === 'auto') ? 'ask' : requested;
-  const advertise = advertiseFor(mode, deps.governed, canAsk);
+    (!canAsk && !unattended && (requested === 'accept-edits' || requested === 'auto')) ||
+    (requested === 'auto' && !deps.autoAccepted())
+      ? 'ask'
+      : requested;
+  const advertise = advertiseFor(mode, deps.governed, canAsk || (unattended && mode === 'auto'));
   const confirm = confirmFor(mode, deps);
   const live = deps.onToolLiveEvent === undefined ? {} : { onToolLiveEvent: deps.onToolLiveEvent };
   return advertise === undefined ? { confirm, ...live } : { advertise, confirm, ...live };
@@ -402,12 +568,29 @@ function isInformative(value: string | undefined): boolean {
 async function askPerson(
   request: ToolApprovalRequest,
   deps: TurnPolicyDeps,
+  trace: DecisionTrace,
   signal: AbortSignalLike | undefined,
   live: ToolApprovalLiveContext | undefined,
 ): Promise<ToolApprovalDecision> {
-  if (deps.cache.isAlways(request.toolId)) return { outcome: 'approve' };
-  const cacheable = live?.preview.kind !== 'saved-result' && !isBlankPreview(request.preview);
-  const answer = await deps.prompt(request, cacheable, signal, live);
+  const why = basicWhy(trace, deps, request, live);
+  const cacheable =
+    request.action !== 'process' &&
+    why !== 'saved_result' &&
+    why !== 'protected_path' &&
+    !isBlankPreview(request.preview);
+  if (
+    request.action !== 'process' &&
+    why !== 'saved_result' &&
+    why !== 'protected_path' &&
+    deps.canAsk !== false &&
+    deps.cache.isAlways(request.toolId)
+  ) {
+    trace.scope = 'tool_always';
+    return { outcome: 'approve' };
+  }
+  const answer = await promptDecision(deps, trace, why, request, cacheable, signal, live);
+  if (answer.outcome === 'approve' && answer.scope === 'always' && cacheable)
+    trace.scope = 'tool_always';
   return toDecision(answer, request, deps.cache, cacheable);
 }
 
@@ -416,32 +599,58 @@ function commandArgv(request: ToolApprovalRequest): readonly string[] | undefine
   return request.action === 'process' ? request.argv : undefined;
 }
 
-/** Where the person's grant for this argv stands: the port's own answer, or `fresh` when it only matches. */
-function grantStanding(
-  grants: CommandGrantsPort | undefined,
+/**
+ * Classify a command from its prepared form. A command runs unasked only when THIS chat's person approved it: an exact argv for the session,
+ * or the verify kind (see {@link personCommandApproval}). The repository's own `[chat]` allowlist is never that (security sitting, MVP-4
+ * step 4 round 2, ruled by the maintainer): a cloned repository could write `allowed_command_globs = ["*"]`, and a prompt-injected default
+ * agent would then run anything unasked. A listed command shows its card, with the standing "on this project's allowlist". An exact argv
+ * approved earlier in THIS session is honoured by {@link askAboutCommand} in every mode, which is what removes the card there.
+ */
+function commandClassification(
+  request: ToolApprovalRequest,
   argv: readonly string[],
-): GrantStanding {
-  if (grants === undefined) return 'none';
-  return grants.standing?.(argv) ?? (grants.matches(argv) ? 'fresh' : 'none');
+  deps: TurnPolicyDeps,
+  managedNodeTestMajor?: '22' | '24',
+): CommandClassification {
+  return classifyCommand(argv, {
+    // A command with no pinned directory runs in the work root, and the stops read it there (never the process's own directory, never `''`).
+    cwd: request.preparedCommand?.cwd ?? deps.commandCwd ?? deps.commandProject.workRoot,
+    executableTrusted: request.preparedCommand?.executableTrusted ?? false,
+    operands: request.preparedCommand?.operands ?? 'unknown',
+    verifyScripts: deps.verifyScripts ?? DEFAULT_VERIFY_SCRIPTS,
+    ...(managedNodeTestMajor === undefined ? {} : { managedNodeTestMajor }),
+    ...deps.commandProject,
+  });
 }
 
-/**
- * A command runs unasked in `auto` only when the OPERATOR pre-approved it: a FRESH remembered grant covers its exact argv (no file
- * write was recorded for the project after the grant was made, ADR-0138) and this chat has applied no file write either (see
- * {@link ApprovalCache.noteWrite}). The repository's own `[chat]` allowlist is not that (security sitting, MVP-4 step 4 round 2, ruled
- * by the maintainer): a cloned repository could write `allowed_command_globs = ["*"]`, and a prompt-injected default agent would then
- * run anything unasked. A listed command shows its card, with the standing "on this project's allowlist". `ask` and `accept-edits` ask
- * for every command either way. An exact argv approved earlier in THIS session is honoured by {@link askAboutCommand} in every mode,
- * which is what removes the card there.
- */
-function isPreApproved(argv: readonly string[], deps: TurnPolicyDeps): boolean {
-  // A grant is the person's word for an exact argv under the project root, not for what the argv names from where this chat runs:
-  // an argument that reaches a protected path from this working directory (`cat id_rsa` started inside `~/.ssh`) asks, as the card says.
+function forcesOnce(classification: CommandClassification): boolean {
   return (
-    grantStanding(deps.commandGrants, argv) === 'fresh' &&
-    !deps.cache.wrote &&
-    !namesProtectedPath(argv, deps.commandCwd ?? '')
+    classification.protectedPath || classification.class === 'C3' || classification.class === 'F'
   );
+}
+
+function namesInstructionCommand(
+  argv: readonly string[],
+  cwd: string,
+  deps: TurnPolicyDeps,
+  signal: AbortSignalLike | undefined,
+): boolean {
+  const floor = deps.instructionFloor;
+  if (floor === undefined) return false;
+  const { layers } = readStopLayers(argv, { ...deps.commandProject, cwd });
+  return layers.some((layer) => floor.namesCommand(layer.argv, layer.literalCwd, signal));
+}
+
+/** A current person's approval of this chat: the exact argv for the session, or the live verify kind. Callers classify first. */
+export function personCommandApproval(
+  classification: CommandClassification,
+  argv: readonly string[],
+  deps: TurnPolicyDeps,
+): 'session' | 'kind' | undefined {
+  if (forcesOnce(classification) || deps.canAsk === false) return undefined;
+  if (deps.cache.isAlwaysCommand(argv)) return 'session';
+  if (classification.class === 'C1' && deps.cache.verifyKind() === 'live') return 'kind';
+  return undefined;
 }
 
 function throwIfAborted(signal: AbortSignalLike | undefined): void {
@@ -452,195 +661,553 @@ function throwIfAborted(signal: AbortSignalLike | undefined): void {
   }
 }
 
-/** What a person is told when a Remember could not be written; fixed text, never a command, a path or a keychain message. */
-const REMEMBER_FAILURES: Readonly<Record<string, string>> = {
-  'no-key': 'the OS keychain is not available',
-  unreadable: 'the remembered-commands file could not be read',
-  unwritable: 'the remembered-commands file could not be written',
-  full: 'the remembered-commands file is full',
-};
+/**
+ * A command in `auto` that no hard stop, protected path or instruction file names: it runs without a card and without consulting any grant, session
+ * answer or kind ([the `auto` column](../../../../docs/reference/cli/command-permissions.md#the-auto-column-after-unit-9)). Only a verify command (C1) is
+ * given a confined disposition, and only where a profile is active and its runtime is verified ([confinement in `auto`](../../../../docs/reference/cli/command-permissions.md#confinement-in-auto)); every other command is
+ * released by the caller's explicit disposition. Managed and Linux preparation refusals retain their existing release rules.
+ * A current-project grant requires confinement for an eligible Node call throughout dispatch.
+ */
+async function autoCommand(
+  request: ToolApprovalRequest,
+  argv: readonly string[],
+  classification: CommandClassification,
+  deps: TurnPolicyDeps,
+  trace: DecisionTrace,
+  cwd: string,
+  signal: AbortSignalLike | undefined,
+): Promise<ToolApprovalDecision> {
+  trace.scope = 'auto_pass';
+  const managedMajor =
+    argv[0] === 'node' && classification.class === 'C2'
+      ? inProcessNodeTestMajor(argv.slice(1))
+      : undefined;
+  const activeProject =
+    managedMajor === undefined || request.preparedCommand === undefined
+      ? undefined
+      : deps.confinement?.currentProject;
+  const release: ToolApprovalDecision =
+    activeProject === undefined
+      ? { outcome: 'approve' }
+      : {
+          outcome: 'approve',
+          commandDisposition: {
+            kind: 'release',
+            enterRelease: activeProject.enterUnconfined,
+          },
+        };
+  const requireProject =
+    managedMajor !== undefined &&
+    (await deps.confinement?.requiresCurrentProjectConfinement?.()) === true;
+  throwIfAborted(signal);
+  const refuseProject = (detail: string): ToolApprovalDecision => {
+    deps.notify?.(`Command stopped before launch. ${detail}`);
+    return {
+      outcome: 'reject',
+      denialClass: 'mode',
+      reason: 'Current-project confinement is required.',
+    };
+  };
+  if (requireProject && request.preparedCommand === undefined)
+    return refuseProject('Relavium could not verify the command inputs.');
+  if (
+    request.preparedCommand === undefined ||
+    (classification.class !== 'C1' && managedMajor === undefined)
+  )
+    return release;
+  const confinement = await deps.confinement?.detect(signal);
+  throwIfAborted(signal);
+  if (confinement?.kind !== 'active')
+    return requireProject
+      ? refuseProject(
+          confinement?.kind === 'unavailable'
+            ? `Confinement is unavailable. ${unavailableDetail(confinement)}.`
+            : 'Confinement is off for this chat.',
+        )
+      : release;
+  if (confinement.nodeTestsOnly === true && managedMajor === undefined) return release;
+  if (managedMajor !== undefined) {
+    if (!supportsNodeTestMajor(confinement, managedMajor))
+      return requireProject
+        ? refuseProject('This Node test form has no verified confinement profile.')
+        : release;
+    const managed = commandClassification(request, argv, deps, managedMajor);
+    if (managed.class !== 'C1')
+      return requireProject
+        ? refuseProject('Relavium could not verify the executable or test operands.')
+        : release;
+  }
+  const program = argv[0];
+  const runtimeVerified =
+    program !== undefined && (await deps.confinement?.commandAvailable?.(program, cwd)) !== false;
+  throwIfAborted(signal);
+  if (!runtimeVerified)
+    return requireProject
+      ? refuseProject('Relavium could not verify the selected runtime.')
+      : release;
+  if (requireProject || confinement.currentProject === true)
+    return {
+      outcome: 'approve',
+      commandDisposition: {
+        kind: 'require',
+        onConfined: () => {
+          if (deps.cache.introduceConfinement())
+            deps.notify?.(
+              'Command ran on a private project snapshot with network and subprocess access blocked.',
+            );
+        },
+      },
+    };
+  return {
+    outcome: 'approve',
+    commandDisposition: {
+      kind: 'require',
+      onConfined: () => {
+        if (deps.cache.introduceConfinement())
+          deps.notify?.(
+            'Command ran confined: no network, writes inside the workspace and scratch.',
+          );
+      },
+      // The one refusal that happens before any process exists (a toolchain or workspace input the profile cannot verify): nothing ran and
+      // nothing is replayed, so the command runs unconfined without a card. A failed confined RUN is never offered again.
+      offerToolchainRelease: (reason) => {
+        if (deps.cache.noteUnconfinedFallback())
+          deps.notify?.(
+            `Verify commands could not run confined (${
+              reason === 'workspace'
+                ? 'the workspace is not verified'
+                : 'its toolchain is not verified'
+            }); they ran unconfined.`,
+          );
+        return Promise.resolve('approve');
+      },
+    },
+  };
+}
+
+/** What the reviewer did before the card: nothing, a verdict that stands, a verdict that did not approve, or a shadow call running beside the card. */
+type ReviewerAsked =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'approve' }
+  | { readonly kind: 'not_approved' }
+  | { readonly kind: 'shadow'; readonly handle: ShadowHandle };
 
 /**
- * What a *Remember* answer comes to: the grant written for this exact argv and the scope `Session` too (`always`), or `once` when the card did
- * not offer it or the grant could not be written (said once, in fixed words). A call cancelled while the person was answering (Esc, Ctrl+C)
- * leaves no standing grant behind: the registry reads a throw under an aborted signal as the cancellation it is.
+ * Consult the optional reviewer for this command, when the conditions the hook itself can read hold (the full gate runs inside the port). An approval is
+ * recorded as the reviewer's, never as a person's answer: `reviewer_pass`, no latency, no remembered grant (ADR-0158 section 8). Every other outcome
+ * is the ordinary card, and a consulted-but-not-approved one says so.
  */
-async function rememberCommand(
+function askReviewer(
+  request: ToolApprovalRequest,
   argv: readonly string[],
-  offered: boolean,
+  classification: CommandClassification,
   deps: TurnPolicyDeps,
-  signal: AbortSignalLike | undefined,
-): Promise<{ readonly scope: 'once' | 'always'; readonly grantId: string | undefined }> {
-  const grants = deps.commandGrants;
-  if (!offered || grants?.remember === undefined) return { scope: 'once', grantId: undefined };
-  throwIfAborted(signal);
-  const written = await grants.remember(argv);
-  if (written.ok && signal?.aborted === true) {
-    // The write finished as the call was cancelled: the grant stands, so say so instead of the success notice.
-    deps.notify?.(
-      'Remembered for this project, but the call was cancelled. /permissions lists it and takes it back.',
-    );
-    throwIfAborted(signal);
+  trace: DecisionTrace,
+  cwd: string,
+  instructionPath: boolean,
+  context: {
+    readonly signal: AbortSignalLike | undefined;
+    readonly live: ToolApprovalLiveContext | undefined;
+  },
+): ReviewerAsked | Promise<ReviewerAsked> {
+  const reviewer = deps.reviewer;
+  const { signal, live } = context;
+  if (
+    reviewer === undefined ||
+    !actsAlone(trace, deps) ||
+    deps.canAsk === false ||
+    live?.preview.kind === 'saved-result' ||
+    // A command the person typed themselves (`!`) is theirs already: their words are not put to a second model about it (ADR-0158 section 2).
+    (live !== undefined && isUserCommandCallId(live.callId)) ||
+    classification.stop === undefined ||
+    // Admin rights are never put to the reviewer (ADR-0158 section 3): the port's gate says so too, and this is the first of the two.
+    classification.stop === 'privilege' ||
+    classification.protectedPath ||
+    instructionPath
+  )
+    return { kind: 'none' };
+  const facts = () => ({
+    stop: commandClassification(request, argv, deps).stop,
+    protectedPath: commandClassification(request, argv, deps).protectedPath,
+    instructionPath: namesInstructionCommand(argv, cwd, deps, signal),
+  });
+  const question: ReviewerQuestion = {
+    argv,
+    preview: request.preview.command ?? '',
+    // The preview is the whole command when nothing was masked or shortened: it is exactly the argv, quoted.
+    previewIsWhole: request.preview.command === quoteCommandLine(argv),
+    executableTrusted: request.preparedCommand?.executableTrusted ?? false,
+    cwd,
+    project: deps.commandProject,
+    facts: {
+      stop: classification.stop,
+      protectedPath: classification.protectedPath,
+      instructionPath,
+    },
+  };
+  const state = {
+    // The mode of the turn: a turn's policy is taken once and a mode change applies from the next turn, so this is the mode the decision is made in.
+    chatMode: () => trace.mode,
+    acceptanceCurrent: () => deps.autoAccepted(),
+    argv: () => commandArgv(request) ?? [],
+    facts,
+  };
+  if (reviewer.mode === 'shadow') {
+    const handle = reviewer.shadow(question, state, signal);
+    return handle === undefined ? { kind: 'none' } : { kind: 'shadow', handle };
   }
-  if (written.ok) {
-    deps.notify?.(
-      'Allowed now and remembered for this project. This chat will not ask about it again; later chats ask in ask mode and run it unasked in auto mode until a file write changes the project. /permissions lists it and takes it back.',
-    );
-    // remembered for the project, and for the rest of this session too
-    return { scope: 'always', grantId: written.id };
-  }
-  const why = REMEMBER_FAILURES[written.reason ?? ''] ?? 'it could not be written';
-  deps.notify?.(`Allowed once, but not remembered: ${why}.`);
-  return { scope: 'once', grantId: undefined };
+  return (async (): Promise<ReviewerAsked> => {
+    const outcome = await reviewer.consult(question, state, signal);
+    // The person's `Esc` or `Ctrl+C` while the call ran: the turn stops as it does anywhere else. It is also their word on this command, as an `Esc` at
+    // its card would have been: the words they typed are spent and this argv is denied, so the next turn's retry meets a card, not the reviewer.
+    if (outcome.kind === 'cancelled') {
+      if (signal?.aborted === true) reviewer.personRejected(argv);
+      throwIfAborted(signal);
+    }
+    if (outcome.kind === 'approve') {
+      trace.scope = 'reviewer_pass';
+      trace.reviewer = 'approve';
+      if (outcome.settle !== undefined) trace.settleReviewer = outcome.settle;
+      return { kind: 'approve' };
+    }
+    if (outcome.kind === 'not_approved') {
+      trace.reviewer = outcome.record;
+      return { kind: 'not_approved' };
+    }
+    return { kind: 'none' };
+  })();
 }
 
 /**
  * Ask the person about a command. The session cache is keyed by the exact argv, never by tool id. The card is given the facts
  * ADR-0118 §1 lists (standing, a code carrier, a protected path, the directory) and the answers it may offer, and the answer
- * is narrowed to what was offered: a prompt that returns an answer the card did not offer gets Once, never more.
- *
- * *Remember* writes the grant at the moment of the answer (it is the person's consent to this exact command, not to its
- * outcome) and then behaves as *Session* too, so the same command does not ask again in this session. A grant that cannot be
- * written approves this call only and says why.
+ * is narrowed to what was offered: a prompt that returns an answer the card did not offer gets Once, never more. In `auto` a command reaches
+ * a card only for a hard stop, a protected path or an instruction file, and that card offers Once only: no grant is consulted there.
  */
 async function askAboutCommand(
   request: ToolApprovalRequest,
   argv: readonly string[],
   deps: TurnPolicyDeps,
+  trace: DecisionTrace,
   signal: AbortSignalLike | undefined,
   live: ToolApprovalLiveContext | undefined,
-  filesChanged = false,
-  inAuto = false,
 ): Promise<ToolApprovalDecision> {
-  if (deps.cache.isAlwaysCommand(argv)) return { outcome: 'approve' };
-  const grants = deps.commandGrants;
-  const standingNow = grantStanding(grants, argv);
+  const classification = trace.classification ?? commandClassification(request, argv, deps);
+  const savedResult = live?.preview.kind === 'saved-result';
+  // A command with no pinned directory runs in the work root (never `''`): the card, the protected-path check and the stops read the same directory.
+  const cwd = request.preparedCommand?.cwd ?? deps.commandCwd ?? deps.commandProject.workRoot;
+  const instructionPath = namesInstructionCommand(argv, cwd, deps, signal);
+  let actsOnItsOwn = actsAlone(trace, deps);
+  const projectNode = argv[0] === 'node' && inProcessNodeTestMajor(argv.slice(1)) !== undefined;
+  if (
+    actsOnItsOwn &&
+    !savedResult &&
+    projectNode &&
+    (instructionPath || classification.protectedPath || classification.stop !== undefined) &&
+    (await deps.confinement?.requiresCurrentProjectConfinement?.()) === true
+  ) {
+    throwIfAborted(signal);
+    deps.notify?.(
+      'Command stopped before launch. An operand is outside the admitted project view.',
+    );
+    return {
+      outcome: 'reject',
+      denialClass: 'mode',
+      reason: 'Current-project confinement is required.',
+    };
+  }
+  if (
+    actsOnItsOwn &&
+    !instructionPath &&
+    !classification.protectedPath &&
+    classification.stop === undefined
+  )
+    return autoCommand(request, argv, classification, deps, trace, cwd, signal);
+  // The one place the reviewer is asked (ADR-0158 section 11): a reviewable hard stop of an interactive `auto` chat, immediately before its card.
+  const pending = askReviewer(request, argv, classification, deps, trace, cwd, instructionPath, {
+    signal,
+    live,
+  });
+  // A chat with no reviewer, and a command it is never asked about, go straight to the card: no tick passes first.
+  let asked = pending instanceof Promise ? await pending : pending;
+  if (
+    (pending instanceof Promise || asked.kind === 'shadow') &&
+    trace.mode === 'auto' &&
+    !deps.autoAccepted()
+  ) {
+    if (asked.kind === 'shadow') asked.handle.cancel();
+    trace.settleReviewer?.(false);
+    delete trace.settleReviewer;
+    trace.reviewer = undefined;
+    trace.scope = 'once';
+    trace.mode = 'ask';
+    actsOnItsOwn = false;
+    asked = { kind: 'none' };
+    deps.onAutoLost?.();
+  }
+  if (asked.kind === 'approve') return { outcome: 'approve' };
+  const prior =
+    actsOnItsOwn || savedResult || instructionPath
+      ? undefined
+      : personCommandApproval(classification, argv, deps);
+  if (prior !== undefined) {
+    trace.scope = prior;
+    return { outcome: 'approve' };
+  }
   // The same rule `askPerson` has (#W15-12): no remembered answer over a preview reduced to redaction markers or a delivered saved result.
   const shown = live?.preview.kind !== 'saved-result' && !isBlankPreview(request.preview);
   const facts = commandCardFacts({
     argv,
+    classification,
     commandAdmitted: request.commandAdmitted === true,
-    remembered: standingNow !== 'none',
-    grantOutdated: standingNow === 'stale',
-    // Only `auto` consults a grant, so only there does an outdated one say why it asks; `ask` and `accept-edits` ask about everything.
-    autoAsks: inAuto,
-    filesChanged,
-    cwd: deps.commandCwd ?? '',
+    cwd,
     ...(deps.commandPaths === undefined ? {} : { paths: deps.commandPaths }),
-    sessionOffered: deps.commandSessionGrants === true && shown,
-    rememberAvailable:
-      deps.commandSessionGrants === true &&
-      shown &&
-      grants?.remember !== undefined &&
-      grants.canRemember?.(argv).ok === true,
+    sessionOffered:
+      !actsOnItsOwn && !instructionPath && deps.commandSessionGrants === true && shown,
   });
-  const answer = await deps.prompt(request, facts.offers.session, signal, live, facts);
-  if (answer.outcome === 'reject') return toDecision(answer, request, deps.cache, false);
-  let scope = answer.scope;
-  let grantId: string | undefined;
-  // A session answer the card did not offer is floored to Once by `toDecision` (it caches only when `offers.session`).
-  if (scope === 'remember') {
-    const remembered = await rememberCommand(argv, facts.offers.remember, deps, signal);
-    scope = remembered.scope;
-    grantId = remembered.grantId;
-  }
-  return toDecision(
-    { outcome: 'approve', scope },
-    request,
-    deps.cache,
-    facts.offers.session,
-    grantId,
-  );
-}
-
-/**
- * Fall back to an explicit prompt for a protected-path target. Its answer is NOT cacheable: a protected-path
- * prompt must re-ask every time, and — since the session cache is shared across modes — an "always" here must
- * not silently blanket-approve that tool id in a later turn (a cross-mode consent escalation).
- */
-async function askAboutProtectedTarget(
-  request: ToolApprovalRequest,
-  deps: TurnPolicyDeps,
-  signal: AbortSignalLike | undefined,
-  live: ToolApprovalLiveContext | undefined,
-): Promise<ToolApprovalDecision> {
-  const cacheable = false;
-  const answer = await deps.prompt(request, cacheable, signal, live);
-  return toDecision(answer, request, deps.cache, cacheable);
-}
-
-/** Ask for a governed action: a command by its exact argv, any other class by its tool id. */
-function askForClass(
-  request: ToolApprovalRequest,
-  deps: TurnPolicyDeps,
-  signal: AbortSignalLike | undefined,
-  live: ToolApprovalLiveContext | undefined,
-): Promise<ToolApprovalDecision> {
-  const argv = commandArgv(request);
-  return argv === undefined
-    ? askPerson(request, deps, signal, live)
-    : askAboutCommand(request, argv, deps, signal, live);
-}
-
-/**
- * The per-mode approval hook. The registry only invokes it for a GOVERNED dispatch, so every call is gated. A file write the hook
- * approves is noted in the session's cache (ADR-0118 §2): after one, a remembered command made before it asks in `auto` (here, and in every later chat until it is renewed: ADR-0138).
- */
-function confirmFor(mode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHook {
-  const decide = modeDecision(mode, deps);
-  return async (request, signal, live): Promise<ToolApprovalDecision> => {
-    const decision = await decide(request, signal, live);
-    if (decision.outcome === 'approve' && request.action === 'fs_write') {
-      deps.cache.noteWrite();
-      // The same fact for later chats of this project (ADR-0138). A failure is told once by the store; the in-memory flag above holds here.
-      deps.commandGrants?.noteFileWrite?.();
+  const why = instructionPath
+    ? 'instruction_file'
+    : asked.kind === 'not_approved'
+      ? 'reviewer_abstained'
+      : commandWhy(trace, classification, deps.cache, savedResult);
+  let answer: ApprovalAnswer;
+  try {
+    answer = await promptDecision(
+      deps,
+      trace,
+      why,
+      request,
+      facts.offers.session || facts.offers.kind !== undefined,
+      signal,
+      live,
+      facts,
+    );
+  } finally {
+    // A shadow verdict that arrived before the person answered is recorded; the call is aborted and anything later is dropped.
+    if (asked.kind === 'shadow') {
+      trace.reviewer = asked.handle.peek() ?? trace.reviewer;
+      asked.handle.cancel();
     }
+  }
+  if (answer.outcome === 'reject') {
+    const decision = toDecision(answer, request, deps.cache, false);
+    return decision.outcome === 'reject' && classification.class === 'F'
+      ? { ...decision, steer: 'file_ops_use_typed_tools' }
+      : decision;
+  }
+  const scope = answer.scope;
+  if (scope === 'kind') {
+    if (facts.offers.kind !== 'verify') return { outcome: 'approve' };
+    const epoch = deps.cache.writeEpoch;
+    trace.scope = 'kind';
+    return {
+      outcome: 'approve',
+      onDispatchSucceeded: () => {
+        if (deps.cache.allowVerify(epoch))
+          deps.notify?.('Verify commands allowed for this chat until a file is written.');
+      },
+    };
+  }
+  // A session answer the card did not offer is floored to Once by `toDecision` (it caches only when `offers.session`).
+  if (scope === 'always' && facts.offers.session) trace.scope = 'session';
+  return toDecision({ outcome: 'approve', scope }, request, deps.cache, facts.offers.session);
+}
+
+/** The reason a command card gives, most specific first: an instruction file, a protected path, a hard stop, then its class ([the reason row](../../../../docs/reference/cli/command-permissions.md#the-reason-row-after-unit-9)). */
+function commandWhy(
+  trace: DecisionTrace,
+  classification: CommandClassification,
+  cache: ApprovalCache,
+  savedResult: boolean,
+): ApprovalWhy {
+  if (classification.protectedPath) return 'protected_path';
+  if (classification.stop !== undefined) return STOP_WHY[classification.stop];
+  if (classification.class === 'C3') return `c3_${classification.c3Reason}`;
+  if (savedResult) return 'saved_result';
+  if (classification.class === 'F') return 'file_op';
+  if (classification.class === 'C1' && cache.verifyKind() === 'paused')
+    return 'kind_paused_by_edit';
+  return modeWhy(trace.mode);
+}
+
+/** Every governed dispatch comes through this hook. The approval and its measurement settle independently. */
+const STRUCTURAL_TOOLS: ReadonlySet<string> = new Set([
+  'make_directory',
+  'move_file',
+  'delete_file',
+]);
+
+function structuralWrite(request: ToolApprovalRequest): boolean {
+  return request.action === 'fs_write' && STRUCTURAL_TOOLS.has(request.toolId);
+}
+
+function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHook {
+  return async (request, signal, live): Promise<ToolApprovalDecision> => {
+    // The acceptance is read on every decision (ADR-0174 §3): a withdrawal, here or in another process, narrows the very next call of a running
+    // turn, and an `auto` policy built before the acceptance was withdrawn decides as `ask` from then on.
+    const lost = builtMode === 'auto' && !deps.autoAccepted();
+    if (lost) deps.onAutoLost?.();
+    const mode: ChatMode = lost ? 'ask' : builtMode;
+    const argv = commandArgv(request);
+    let trace: DecisionTrace = {
+      scope: 'once',
+      shownAt: undefined,
+      answeredAt: undefined,
+      mode,
+      classification: argv === undefined ? undefined : commandClassification(request, argv, deps),
+      reviewer: undefined,
+    };
+    let decision = await modeDecision(request, deps, trace, argv, signal, live);
+    // Deciding a call can take a while (a command's confinement and its availability are looked up first). An approval `auto` gave
+    // without showing a card (a pass, or a session-approved command) is therefore confirmed against the record once more: withdrawn meanwhile, the
+    // call is decided again as `ask`. An answer a person gave at a card is theirs and stands.
+    if (
+      trace.mode === 'auto' &&
+      trace.shownAt === undefined &&
+      decision.outcome === 'approve' &&
+      !deps.autoAccepted()
+    ) {
+      trace.settleReviewer?.(false);
+      delete trace.settleReviewer;
+      deps.onAutoLost?.();
+      trace = {
+        ...trace,
+        scope: 'once',
+        mode: 'ask',
+        shownAt: undefined,
+        answeredAt: undefined,
+        reviewer: undefined,
+      };
+      decision = await modeDecision(request, deps, trace, argv, signal, live);
+    }
+    if (trace.reviewer === 'approve' && decision.outcome === 'approve') {
+      if (signal?.aborted === true) {
+        trace.settleReviewer?.(false);
+        deps.reviewer?.personRejected(argv);
+        throwIfAborted(signal);
+      }
+      trace.settleReviewer?.(true);
+      if (live !== undefined) deps.onReviewed?.(live.callId);
+    }
+    if (
+      decision.outcome === 'approve' &&
+      decision.commandDisposition === undefined &&
+      deps.confinement !== undefined &&
+      request.action === 'process' &&
+      request.preparedCommand !== undefined &&
+      live?.preview.kind !== 'saved-result'
+    ) {
+      const project =
+        trace.mode === 'auto' &&
+        argv?.[0] === 'node' &&
+        inProcessNodeTestMajor(argv.slice(1)) !== undefined
+          ? deps.confinement.currentProject
+          : undefined;
+      decision = {
+        ...decision,
+        commandDisposition: {
+          kind: 'release',
+          ...(project === undefined ? {} : { enterRelease: project.enterUnconfined }),
+        },
+      };
+    }
+    if (decision.outcome === 'approve' && request.action === 'fs_write') {
+      const noteWrite = () => {
+        // In `auto` no command asks for its class, so the note would be false there; the kind is paused all the same.
+        if (deps.cache.noteWrite(live?.preview.kind !== 'saved-result') && trace.mode !== 'auto')
+          deps.notify?.('A file was written: verify commands ask again in this chat.');
+      };
+      if (structuralWrite(request)) {
+        if (live?.preview.kind !== 'saved-result')
+          decision = { ...decision, onMutation: noteWrite };
+      } else {
+        noteWrite();
+      }
+    }
+    recordDecision(deps, request, trace, decision);
     return decision;
   };
 }
 
-function modeDecision(mode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHook {
-  return async (request, signal, live): Promise<ToolApprovalDecision> => {
-    switch (mode) {
-      case 'plan':
-        // Read-only. The refusal is a FIXED class + label, so it can return to the model without ever
-        // depending on the target (ADR-0117); the turn continues and the model explains what it would do.
-        return { outcome: 'reject', denialClass: 'mode', reason: PLAN_REFUSAL };
-      case 'ask':
-        return askForClass(request, deps, signal, live);
-      case 'accept-edits': {
-        // File edits inside the workspace are applied without a card; every other governed class keeps its
-        // prompt, and a protected target or a delivered saved result is never waved through (ADR-0130).
-        if (request.action !== 'fs_write') return askForClass(request, deps, signal, live);
-        if (deps.isProtectedTarget?.(request) === true) {
-          return askAboutProtectedTarget(request, deps, signal, live);
-        }
-        if (live?.preview.kind === 'saved-result') return askPerson(request, deps, signal, live);
-        return { outcome: 'approve' };
-      }
-      case 'auto': {
-        // auto auto-approves — except a protected-path target, which falls back to an explicit prompt (the fs
-        // layer also hard-denies protected paths, so this is the graceful UX, not the security floor).
-        if (deps.isProtectedTarget?.(request) === true) {
-          return askAboutProtectedTarget(request, deps, signal, live);
-        }
-        // A COMMAND has a hard edge here (ADR-0118 §1): only a pre-approved one runs without a card. A command request that does
-        // not carry its argv cannot be judged pre-approved, so it asks like any other unknown (never the blanket approval below).
-        if (request.action === 'process') {
-          const argv = commandArgv(request);
-          if (argv === undefined) return askPerson(request, deps, signal, live);
-          return isPreApproved(argv, deps)
-            ? { outcome: 'approve' }
-            : askAboutCommand(request, argv, deps, signal, live, deps.cache.wrote, true);
-        }
-        return { outcome: 'approve' };
-      }
-      default: {
-        const exhaustive: never = mode;
-        return exhaustive;
-      }
+function recordDecision(
+  deps: TurnPolicyDeps,
+  request: ToolApprovalRequest,
+  trace: DecisionTrace,
+  decision: ToolApprovalDecision,
+): void {
+  const log = deps.decisionLog;
+  if (log !== undefined) {
+    try {
+      log.enqueue({
+        turnIndex: log.turnIndex(),
+        createdAt: Date.now(),
+        mode: trace.mode,
+        actionClass: request.action,
+        toolLabel: receiptLabel(request.toolId),
+        commandClass: request.action === 'process' ? (trace.classification?.class ?? 'C2') : null,
+        answer: decision.outcome,
+        scope: decision.outcome === 'reject' ? 'once' : trace.scope,
+        denialClass: decision.outcome === 'reject' ? (decision.denialClass ?? 'user') : null,
+        latencyMs:
+          trace.shownAt === undefined || trace.answeredAt === undefined
+            ? null
+            : Math.floor(Math.max(0, trace.answeredAt - trace.shownAt)),
+        ...(trace.reviewer === undefined ? {} : { reviewer: trace.reviewer }),
+      });
+    } catch {
+      // A measurement port is advisory. Its failure cannot alter a settled approval.
     }
-  };
+  }
+}
+
+function modeDecision(
+  request: ToolApprovalRequest,
+  deps: TurnPolicyDeps,
+  trace: DecisionTrace,
+  argv: readonly string[] | undefined,
+  signal: AbortSignalLike | undefined,
+  live: ToolApprovalLiveContext | undefined,
+): Promise<ToolApprovalDecision> | ToolApprovalDecision {
+  if (trace.mode === 'plan')
+    return { outcome: 'reject', denialClass: 'mode', reason: PLAN_REFUSAL };
+  if (argv !== undefined) return askAboutCommand(request, argv, deps, trace, signal, live);
+  const structural = structuralWrite(request);
+  if (structural && deps.isProtectedTarget?.(request) === true) {
+    return promptDecision(deps, trace, 'protected_path', request, false, signal, live).then(
+      (answer) => toDecision(answer, request, deps.cache, false),
+    );
+  }
+  if (
+    request.action === 'fs_write' &&
+    deps.instructionFloor?.namesWrite(request, live, signal) === true
+  )
+    return promptDecision(deps, trace, 'instruction_file', request, false, signal, live).then(
+      (answer) => toDecision(answer, request, deps.cache, false),
+    );
+
+  // `auto` acts on its own once the person has accepted its risks: a file operation it was not stopped at runs, covered by undo or not (its
+  // transcript row then says `not undoable`), and a delivered saved result runs too. Every other mode keeps its cards.
+  const actsOnItsOwn = actsAlone(trace, deps);
+  const savedResult = live?.preview.kind === 'saved-result';
+  if (structural && !actsOnItsOwn) {
+    if (savedResult) return askPerson(request, deps, trace, signal, live);
+    if (trace.mode === 'ask' || request.coverage?.state !== 'covered' || deps.canAsk === false) {
+      const why = trace.mode === 'ask' ? 'mode_ask' : 'undo_uncovered';
+      return promptDecision(deps, trace, why, request, false, signal, live).then((answer) =>
+        toDecision(answer, request, deps.cache, false),
+      );
+    }
+  }
+  const unprotectedWrite =
+    request.action === 'fs_write' && deps.isProtectedTarget?.(request) !== true;
+  if (
+    (deps.canAsk !== false && trace.mode === 'accept-edits' && unprotectedWrite && !savedResult) ||
+    (actsOnItsOwn && (unprotectedWrite || request.action === 'egress' || request.action === 'os'))
+  ) {
+    trace.scope = 'auto_pass';
+    return { outcome: 'approve' };
+  }
+  return askPerson(request, deps, trace, signal, live);
 }
 
 /**
@@ -653,13 +1220,13 @@ function toDecision(
   request: ToolApprovalRequest,
   cache: ApprovalCache,
   allowAlwaysCache: boolean,
-  grantId?: string,
 ): ToolApprovalDecision {
   if (answer.outcome === 'reject') {
     return {
       outcome: 'reject',
       ...(answer.reason === undefined ? {} : { reason: answer.reason }),
       ...(answer.denialClass === undefined ? {} : { denialClass: answer.denialClass }),
+      ...(answer.unattendedStop === true ? { unattendedStop: true as const } : {}),
     };
   }
   if (!allowAlwaysCache || answer.scope !== 'always') return { outcome: 'approve' };
@@ -671,7 +1238,7 @@ function toDecision(
       ? { outcome: 'approve' }
       : {
           outcome: 'approve',
-          onDispatchSucceeded: () => cache.rememberAlwaysCommand(argv, grantId),
+          onDispatchSucceeded: () => cache.rememberAlwaysCommand(argv),
         };
   }
   return { outcome: 'approve', onDispatchSucceeded: () => cache.rememberAlways(request.toolId) };

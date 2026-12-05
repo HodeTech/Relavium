@@ -1,0 +1,13 @@
+{
+  "name": "relavium-confinement-workload-fixtures",
+  "private": true,
+  "packageManager": "pnpm@9.12.3",
+  "dependencies": {
+    "jest": "29.7.0",
+    "yarn": "1.22.22"
+  },
+  "optionalDependencies": {
+    "@oven/bun-darwin-aarch64": "1.4.5",
+    "@oven/bun-darwin-x64": "1.4.5"
+  }
+}

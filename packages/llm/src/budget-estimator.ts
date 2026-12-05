@@ -15,6 +15,7 @@ export type {
 
 import {
   priceModel,
+  roundedCacheTokenCharge,
   worstCaseRateBasis,
   worstCaseRates,
   type MediaCost,
@@ -67,6 +68,7 @@ export function estimateResolvedRequestCost(
   outputTokensReservation: number,
   mediaUnitsEstimate: readonly MediaUnitsEstimate[] = [],
   overlay?: PricingOverlay,
+  cacheWritePossible = false,
 ): ResolvedRequestEstimate {
   assertEstimate(inputTokensEstimate);
   assertEstimate(outputTokensReservation);
@@ -80,11 +82,32 @@ export function estimateResolvedRequestCost(
   const selected = worstCaseRateBasis(pricing);
   assertEstimate(selected.rates.input);
   assertEstimate(selected.rates.output);
+  let inputRate = selected.rates.input;
+  if (cacheWritePossible) {
+    inputRate = Math.max(
+      inputRate,
+      pricing.inputPerMtokMicrocents,
+      pricing.cacheWritePerMtokMicrocents ?? 0,
+    );
+    for (const tier of pricing.contextTiers ?? []) {
+      inputRate = Math.max(
+        inputRate,
+        tier.inputPerMtokMicrocents,
+        tier.cacheWritePerMtokMicrocents ?? 0,
+      );
+    }
+    assertEstimate(inputRate);
+  }
   const media: MediaEstimateBasis[] = [];
   const gaps = new Set<MediaBilledModality>();
+  const inputCharge = cacheWritePossible
+    ? roundedCacheTokenCharge(Math.ceil(inputTokensEstimate), inputRate)
+    : Math.round((inputTokensEstimate * inputRate) / TOKENS_PER_MTOK);
   let amount =
-    Math.round((inputTokensEstimate * selected.rates.input) / TOKENS_PER_MTOK) +
-    Math.round((outputTokensReservation * selected.rates.output) / TOKENS_PER_MTOK);
+    inputCharge + Math.round((outputTokensReservation * selected.rates.output) / TOKENS_PER_MTOK);
+  // Realized usage rounds the net, read and write classes separately. Their sum can be
+  // one microcent above rounding the same prompt once, even at the maximum input rate.
+  if (cacheWritePossible && inputTokensEstimate >= 2 && inputRate > 0) amount += 1;
   for (const entry of volumes) {
     const rate = pricing.mediaOutputRates?.[entry.modality];
     if (rate === undefined || !Number.isFinite(rate) || rate < 0) {
@@ -102,7 +125,7 @@ export function estimateResolvedRequestCost(
     inputTokensEstimate,
     outputTokensReservation,
     inputRateKind: 'non_cached',
-    inputPerMtokMicrocents: selected.rates.input,
+    inputPerMtokMicrocents: inputRate,
     outputPerMtokMicrocents: selected.rates.output,
     ...(selected.aboveContextTokens === undefined
       ? {}

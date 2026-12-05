@@ -135,7 +135,13 @@ function registerAction(
       const inherited: unknown = command.parent.opts();
       if (
         readOption(inherited, 'continue') !== undefined ||
-        readOption(inherited, 'agent') !== undefined
+        readOption(inherited, 'agent') !== undefined ||
+        readOption(inherited, 'model') !== undefined ||
+        readOption(inherited, 'provider') !== undefined ||
+        readOption(inherited, 'managed') !== undefined ||
+        readOption(inherited, 'print') !== undefined ||
+        readOption(inherited, 'mode') !== undefined ||
+        readOption(inherited, 'acceptAutoRisks') !== undefined
       )
         throw new CliError(
           'invalid_invocation',
@@ -167,8 +173,22 @@ function registerAction(
     }
     const raw: unknown = command.opts();
     const options: Record<string, CommandOptionValue> = {};
-    for (const option of compatibilityOptions(descriptor))
-      options[option.binding] = readOption(raw, option.binding);
+    for (const option of compatibilityOptions(descriptor)) {
+      const parent = command.parent;
+      // Commander may consume an option shared by a command and its subcommand in the parent.
+      const inherited =
+        command.getOptionValueSource(option.binding) !== 'cli' &&
+        parent !== null &&
+        parent.getOptionValueSource(option.binding) === 'cli' &&
+        parent.options.some((candidate) => candidate.long === option.spellings[0]);
+      // Commander supplies true by default for a --no-* flag. The descriptor boundary forwards
+      // that option only when it was written, so absent retains the command's normal policy.
+      options[option.binding] = inherited
+        ? readOption(parent.opts(), option.binding)
+        : option.negated && command.getOptionValueSource(option.binding) === 'default'
+          ? undefined
+          : readOption(raw, option.binding);
+    }
     context.result.exitCode = await execute(executorId, { positionals, options }, context);
   });
 }

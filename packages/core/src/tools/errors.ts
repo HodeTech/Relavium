@@ -11,7 +11,7 @@
 
 import { byCodeUnit, RelaviumError } from '@relavium/shared';
 
-import type { ErrorCode } from '@relavium/shared';
+import type { ErrorCode, ManagedCommandProgress } from '@relavium/shared';
 
 import type { ToolDenialClass, ToolId } from './types.js';
 import { markEffectAttentionError } from './effect-attention-marker.js';
@@ -88,6 +88,9 @@ export class ToolDeniedByUserError extends ToolDispatchError {
   readonly denialClass: ToolDenialClass;
   /** The explanation the host supplied (the user's typed words, or the mode's fixed label). Untrusted display text. */
   readonly explanation: string | undefined;
+  readonly steer: 'file_ops_use_typed_tools' | undefined;
+  /** `true` when no person could answer and the host named the action it refused: the model's text then carries {@link explanation} (ADR-0174 §3.5). */
+  readonly unattendedStop: boolean;
   /** `true` when the engine refused a repeat of an invocation the user already declined this turn (ADR-0117 §3). */
   readonly repeated: boolean;
 
@@ -98,6 +101,8 @@ export class ToolDeniedByUserError extends ToolDispatchError {
     detail?: {
       readonly denialClass?: ToolDenialClass;
       readonly explanation?: string;
+      readonly steer?: 'file_ops_use_typed_tools';
+      readonly unattendedStop?: boolean;
       readonly repeated?: boolean;
       /**
        * Keep this refusal fatal even though a decision made it: a consent AUTHORITY that was revoked mid-turn
@@ -113,6 +118,8 @@ export class ToolDeniedByUserError extends ToolDispatchError {
     this.reason = reason;
     this.denialClass = detail?.denialClass ?? 'user';
     this.explanation = detail?.explanation;
+    this.steer = detail?.steer;
+    this.unattendedStop = detail?.unattendedStop === true;
     this.repeated = detail?.repeated === true;
   }
 }
@@ -250,6 +257,93 @@ export class ToolExecutionError extends ToolDispatchError {
 }
 
 /**
+ * A model's command that ended without a result the host could report: it ran past the session's time limit and was
+ * stopped (`timed_out`), it could not be started after it was prepared (`start_failed`), or it ran under OS confinement and
+ * its outcome could not be proven (`unverified`) (ADR-0174 §3.6).
+ *
+ * It is the ONE failure after effect admission that the registry lets through as itself, only for the built-in
+ * `run_command`: a stopped command is a fact the model can act on (a server or a watch mode never exits here), not a
+ * delivery fault. It is **never retried**, and the journal row is settled `ambiguous` exactly as for any other throw after
+ * the command may have run. A workflow node never sets `recoverToolFailures`, and a one-shot `agent run` (which does) sets
+ * {@link AgentTurnLimits.stoppedCommandEndsTurn}, so for them it still ends the node or the run.
+ *
+ * `output` is the captured output the registry has already bounded for the model (empty for `start_failed`); the host
+ * puts the raw capture here and the registry replaces it. The message names a reason only, never an argument.
+ */
+export class ToolCommandStoppedError extends ToolDispatchError {
+  readonly code: 'timed_out' | 'start_failed' | 'unverified';
+  readonly runErrorCode: ErrorCode;
+  readonly retryable = false;
+  /** What the command wrote before it was stopped, bounded for the model. */
+  readonly output: string;
+  /** The limit that was applied, in whole seconds (`timed_out` only). */
+  readonly limitSeconds: number | undefined;
+  readonly managedProgress: ManagedCommandProgress | undefined;
+  readonly managed: boolean;
+
+  constructor(
+    toolId: ToolId | undefined,
+    kind: 'timed_out' | 'start_failed' | 'unverified',
+    detail: {
+      readonly output?: string;
+      readonly limitSeconds?: number;
+      readonly managedProgress?: ManagedCommandProgress;
+      readonly managed?: boolean;
+    } = {},
+    cause?: unknown,
+  ) {
+    super(
+      kind === 'timed_out'
+        ? `the command did not finish within ${String(detail.limitSeconds ?? 0)} s and was stopped`
+        : kind === 'unverified'
+          ? detail.managedProgress === undefined
+            ? 'the command ran under OS confinement and its outcome could not be verified'
+            : [
+                `The confined command exited with code ${String(detail.managedProgress.exitCode)}.`,
+                `Confirmed file writes ${String(detail.managedProgress.confirmedWrites)}.`,
+                ...(detail.managedProgress.publication === 'complete'
+                  ? []
+                  : ['Workspace publication needs verification.']),
+                ...(detail.managedProgress.cleanup === 'released'
+                  ? []
+                  : ['Workspace cleanup needs verification.']),
+                ...(detail.managedProgress.pendingWrite
+                  ? ['One later write needs verification.']
+                  : []),
+              ].join(' ')
+          : 'the command could not be started',
+      toolId,
+      cause,
+      detail.managed !== true && detail.managedProgress === undefined,
+    );
+    this.code = kind;
+    this.output = detail.output ?? '';
+    this.limitSeconds = detail.limitSeconds;
+    this.managedProgress = detail.managedProgress;
+    this.managed = detail.managed === true || detail.managedProgress !== undefined;
+    this.runErrorCode = this.needsManagedAttention ? 'effect_needs_attention' : 'tool_failed';
+    this.name = 'ToolCommandStoppedError';
+  }
+
+  get needsManagedAttention(): boolean {
+    return this.managed && this.code === 'unverified';
+  }
+
+  /**
+   * The same failure with the captured output the registry bounded and the id of the tool it belongs to. It does NOT chain
+   * this error as the cause: the host's error holds the raw capture, which only the bounded text may replace.
+   */
+  withOutput(toolId: ToolId, output: string): ToolCommandStoppedError {
+    return new ToolCommandStoppedError(toolId, this.code, {
+      output,
+      ...(this.limitSeconds === undefined ? {} : { limitSeconds: this.limitSeconds }),
+      ...(this.managedProgress === undefined ? {} : { managedProgress: this.managedProgress }),
+      ...(this.managed ? { managed: true } : {}),
+    });
+  }
+}
+
+/**
  * The run's `AbortSignal` fired during the tool — surfaced on the cooperative-cancel path (`cancelled`),
  * never `tool_failed`, so it composes with ADR-0036's cancel precedence.
  */
@@ -258,7 +352,11 @@ export class ToolCancelledError extends ToolDispatchError {
   readonly runErrorCode: ErrorCode = 'cancelled';
   readonly retryable = false;
 
-  constructor(toolId: ToolId | undefined, cause?: unknown) {
+  constructor(
+    toolId: ToolId | undefined,
+    cause?: unknown,
+    readonly managedCommandAttention?: { readonly progress?: ManagedCommandProgress },
+  ) {
     super(
       toolId === undefined ? 'tool dispatch cancelled' : `tool \`${toolId}\` cancelled`,
       toolId,
@@ -268,7 +366,7 @@ export class ToolCancelledError extends ToolDispatchError {
   }
 }
 
-/** Only the registry read-only preparation cut may make this refusal correctable. */
+/** Correctable only at a registry boundary that can prove the effect never started. */
 export type ToolPreparationReason =
   | 'read_required'
   | 'stale_file'
@@ -276,13 +374,38 @@ export type ToolPreparationReason =
   | 'match_not_unique'
   | 'unobserved_match'
   | 'unsupported_text'
-  | 'diff_limit';
+  | 'diff_limit'
+  | 'undo_capture_failed'
+  | 'structural_in_use'
+  | 'confinement_start_failed'
+  | 'confinement_start_cancelled'
+  | 'confinement_release_declined'
+  | 'confinement_release_preparation_failed'
+  | 'structural_unavailable';
 export class ToolPreparationError extends RelaviumError {
   override readonly name = 'ToolPreparationError';
   readonly code = 'tool_preparation_refused';
-  constructor(readonly reason: ToolPreparationReason) {
+  constructor(
+    readonly reason: ToolPreparationReason,
+    options?: ErrorOptions,
+  ) {
     super(
-      `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
+      reason === 'undo_capture_failed'
+        ? 'The operation was not applied: its undo copy could not be kept.'
+        : reason === 'confinement_start_failed'
+          ? 'The command was not run: OS confinement could not start.'
+          : reason === 'confinement_start_cancelled'
+            ? 'The command was cancelled before it ran.'
+            : reason === 'confinement_release_declined'
+              ? 'The command was denied by the user before it ran.'
+              : reason === 'confinement_release_preparation_failed'
+                ? 'The approved command could not be prepared to run outside OS confinement.'
+                : reason === 'structural_in_use'
+                  ? 'The filesystem refused the operation because the target is in use or access is restricted.'
+                  : reason === 'structural_unavailable'
+                    ? 'The filesystem does not support this checked operation.'
+                    : `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
+      options,
     );
   }
 }

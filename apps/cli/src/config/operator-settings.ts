@@ -1,0 +1,529 @@
+import {
+  CHAT_LIMITS,
+  COMMAND_TIMEOUT_SECONDS,
+  DEFAULT_COMPACT_THRESHOLD,
+  NOTE_DEFAULTS,
+  REVIEWER_BOUNDS,
+  REVIEWER_SESSION_MODEL,
+  SKILL_DEFAULTS,
+  UNDO_DEFAULTS,
+  UNDO_RETENTION_DAYS,
+  type ChatLimitKey,
+  type GlobalConfig,
+} from '@relavium/shared';
+
+import {
+  DEFAULT_ALT_SCREEN,
+  DEFAULT_COPY_ON_SELECT,
+  DEFAULT_MOUSE,
+} from '../render/render-mode.js';
+
+export const SETTINGS_SECTIONS = [
+  {
+    id: 'models',
+    label: 'Models & permissions',
+    effect: 'Choose the model, mode and reasoning effort. Open command permissions here.',
+  },
+  {
+    id: 'safeguards',
+    label: 'Auto & safeguards',
+    effect: 'Review Auto consent, command isolation and the optional second-model review.',
+  },
+  {
+    id: 'limits',
+    label: 'Turn limits',
+    effect: 'Set when a chat, task or command pauses or stops.',
+  },
+  {
+    id: 'context',
+    label: 'Context & memory',
+    effect: 'Manage context compaction, instructions, skills, Notes and recovery for file edits.',
+  },
+  {
+    id: 'terminal',
+    label: 'Terminal & display',
+    effect: 'Choose how the terminal looks and responds to input.',
+  },
+  {
+    id: 'requests',
+    label: 'Requests & data',
+    effect: 'Manage prompt caching and public model catalog refreshes.',
+  },
+  {
+    id: 'install',
+    label: 'This install',
+    effect:
+      'Inspect the running version, Node, configuration and local files. Open diagnostics here.',
+  },
+  {
+    id: 'maintenance',
+    label: 'Maintenance',
+    effect: 'Restore editable defaults or manage archived history for this project.',
+  },
+] as const;
+
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]['id'];
+export const homeOnlySettingsSection = (id: SettingsSection): boolean =>
+  id === 'install' || id === 'maintenance';
+export type SettingValue = boolean | number | string;
+export type SettingsTiming = 'chat' | 'restart' | 'model-list';
+
+type EditableFields = {
+  preferences:
+    | ChatLimitKey
+    | 'command_timeout_seconds'
+    | 'alt_screen'
+    | 'mouse'
+    | 'copy_on_select'
+    | 'show_banner'
+    | 'attention_bell'
+    | 'auto_compact'
+    | 'compact_threshold'
+    | 'node_test_confinement'
+    | 'prompt_cache';
+  instructions: 'enabled' | 'load_global';
+  notes: 'capture';
+  skills: 'enabled';
+  undo: 'enabled' | 'retention_days';
+  catalog: 'auto_refresh';
+  reviewer: 'mode' | 'model' | 'timeout_ms' | 'max_calls_per_session';
+};
+
+type SettingLocation = {
+  [T in keyof EditableFields]: { readonly table: T; readonly name: EditableFields[T] };
+}[keyof EditableFields];
+
+interface SettingBase {
+  readonly section: SettingsSection;
+  readonly label: string;
+  readonly detail: string;
+  readonly timing: SettingsTiming;
+}
+
+export type OperatorSetting = SettingLocation &
+  SettingBase &
+  (
+    | {
+        readonly kind: 'toggle';
+        readonly default: boolean;
+      }
+    | {
+        readonly kind: 'count';
+        readonly default: number | undefined;
+        readonly bounds: {
+          readonly min: number;
+          readonly max: number;
+          readonly suggested?: number;
+        };
+        readonly chatLimit?: ChatLimitKey;
+        readonly unit?: 'percent';
+      }
+    | {
+        readonly kind: 'choice';
+        readonly default: string;
+        readonly options: readonly { readonly value: string; readonly label: string }[];
+      }
+    | {
+        /** A catalog model id, chosen from a list the session builds when it opens (the options depend on the provider in play). */
+        readonly kind: 'model';
+        readonly default: string;
+      }
+  );
+
+function limit(key: ChatLimitKey, label: string, detail: string): OperatorSetting {
+  return {
+    section: 'limits',
+    table: 'preferences',
+    name: key,
+    label,
+    detail,
+    kind: 'count',
+    bounds: CHAT_LIMITS[key],
+    default: CHAT_LIMITS[key].default,
+    chatLimit: key,
+    timing: 'chat',
+  };
+}
+
+export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
+  limit(
+    'max_turns',
+    'Session turns',
+    'Stop a chat after this many user turns. Off removes your operator cap.',
+  ),
+  limit(
+    'max_tool_turns',
+    'Tool rounds per task',
+    'Stop a task after this many rounds of tool use. A round can contain several tool calls.',
+  ),
+  limit(
+    'checkpoint_tool_turns',
+    'Continue checkpoint',
+    'Pause after this many tool rounds to ask whether to continue. Off removes your operator checkpoint.',
+  ),
+  limit(
+    'max_tool_corrections',
+    'No-progress corrections',
+    'Allow this many consecutive no-progress tool rounds. Zero stops after the first round without progress.',
+  ),
+  {
+    section: 'limits',
+    table: 'preferences',
+    name: 'command_timeout_seconds',
+    label: 'Command time limit',
+    detail: 'Stop a command after this many seconds. Applies to chat and print commands.',
+    kind: 'count',
+    default: COMMAND_TIMEOUT_SECONDS.default,
+    bounds: {
+      min: COMMAND_TIMEOUT_SECONDS.min,
+      max: COMMAND_TIMEOUT_SECONDS.max,
+      suggested: COMMAND_TIMEOUT_SECONDS.default,
+    },
+    timing: 'chat',
+  },
+  {
+    section: 'terminal',
+    table: 'preferences',
+    name: 'alt_screen',
+    label: 'Alternate screen',
+    detail:
+      'Open a full-screen terminal view. Turn it off to keep the chat inline in your terminal.',
+    kind: 'toggle',
+    default: DEFAULT_ALT_SCREEN,
+    timing: 'restart',
+  },
+  {
+    section: 'terminal',
+    table: 'preferences',
+    name: 'mouse',
+    label: 'Mouse reporting',
+    detail: 'Use the mouse to select text and interact with the full-screen terminal view.',
+    kind: 'toggle',
+    default: DEFAULT_MOUSE,
+    timing: 'restart',
+  },
+  {
+    section: 'terminal',
+    table: 'preferences',
+    name: 'copy_on_select',
+    label: 'Copy on select',
+    detail: 'Copy selected text when you release the mouse. Requires mouse reporting.',
+    kind: 'toggle',
+    default: DEFAULT_COPY_ON_SELECT,
+    timing: 'restart',
+  },
+  {
+    section: 'terminal',
+    table: 'preferences',
+    name: 'show_banner',
+    label: 'Home banner',
+    detail: 'Show the full Relavium banner when the Home screen opens.',
+    kind: 'toggle',
+    default: true,
+    timing: 'restart',
+  },
+  {
+    section: 'terminal',
+    table: 'preferences',
+    name: 'attention_bell',
+    label: 'Attention bell',
+    detail: 'Ring the terminal bell once when an approval has waited about 30 seconds.',
+    kind: 'toggle',
+    default: true,
+    timing: 'chat',
+  },
+  {
+    section: 'context',
+    table: 'preferences',
+    name: 'auto_compact',
+    label: 'Automatic compaction',
+    detail:
+      'Summarize older chat context when a request gets near the model’s known context limit. Use /compact to summarize manually.',
+    kind: 'toggle',
+    default: true,
+    timing: 'chat',
+  },
+  {
+    section: 'context',
+    table: 'preferences',
+    name: 'compact_threshold',
+    label: 'Automatic compaction threshold',
+    detail:
+      'Set the share of the context window used by the projected next request. Compaction uses a model request and can happen sooner to fit the reply.',
+    kind: 'count',
+    default: DEFAULT_COMPACT_THRESHOLD,
+    bounds: { min: 1, max: 100 },
+    unit: 'percent',
+    timing: 'chat',
+  },
+  {
+    section: 'context',
+    table: 'instructions',
+    name: 'enabled',
+    label: 'Instructions and rules',
+    detail:
+      'Load instruction files, apply matching rules and make skills available. Turning this off also pauses skills. Project files follow your approval settings.',
+    kind: 'toggle',
+    default: true,
+    timing: 'chat',
+  },
+  {
+    section: 'context',
+    table: 'instructions',
+    name: 'load_global',
+    label: 'Global instructions',
+    detail: 'Load ~/.relavium/AGENTS.md across projects when Instructions and rules is on.',
+    kind: 'toggle',
+    default: true,
+    timing: 'chat',
+  },
+  {
+    section: 'context',
+    table: 'skills',
+    name: 'enabled',
+    label: 'Skills',
+    detail:
+      'Let you browse and open skills when Instructions and rules is on. The model can use skills subject to the project’s consent rules.',
+    kind: 'toggle',
+    default: SKILL_DEFAULTS.enabled,
+    timing: 'chat',
+  },
+  {
+    section: 'context',
+    table: 'notes',
+    name: 'capture',
+    label: 'Notes capture',
+    detail:
+      'Off pauses model proposals. Inbox holds them for review. By mode can save eligible project notes automatically in Auto.',
+    kind: 'choice',
+    default: NOTE_DEFAULTS.capture,
+    timing: 'chat',
+    options: [
+      { value: 'off', label: 'Off' },
+      { value: 'inbox', label: 'Inbox' },
+      { value: 'mode', label: 'By mode' },
+    ],
+  },
+  {
+    section: 'context',
+    table: 'undo',
+    name: 'enabled',
+    label: 'Undo coverage',
+    detail: 'Keep recovery copies for covered file edits. Open /undo to review and restore them.',
+    kind: 'toggle',
+    default: UNDO_DEFAULTS.enabled,
+    timing: 'chat',
+  },
+  {
+    section: 'context',
+    table: 'undo',
+    name: 'retention_days',
+    label: 'Undo retention',
+    detail: 'Days to keep file recovery data from ended chats before cleanup can remove it.',
+    kind: 'count',
+    bounds: UNDO_RETENTION_DAYS,
+    default: UNDO_DEFAULTS.retentionDays,
+    timing: 'chat',
+  },
+  {
+    section: 'requests',
+    table: 'preferences',
+    name: 'prompt_cache',
+    label: 'Prompt cache',
+    detail:
+      'Auto lets compatible providers reuse the beginning of a request. Off turns off Relavium’s cache hints.',
+    kind: 'choice',
+    default: 'auto',
+    timing: 'chat',
+    options: [
+      { value: 'auto', label: 'Auto' },
+      { value: 'off', label: 'Off' },
+    ],
+  },
+  {
+    section: 'safeguards',
+    table: 'preferences',
+    name: 'node_test_confinement',
+    label: 'Confinement for Node tests',
+    detail:
+      'Allow OS isolation for supported in-process Node tests in Auto. A normal checkout also needs its own project grant.',
+    kind: 'toggle',
+    default: false,
+    timing: 'chat',
+  },
+  // The reviewer model picker uses the catalog for this chat's provider (ADR-0158 §9).
+  {
+    section: 'safeguards',
+    table: 'reviewer',
+    name: 'mode',
+    label: 'Reviewer mode',
+    detail:
+      'Off skips the second model. Shadow records its recommendation. On lets it approve certain gated Auto commands.',
+    kind: 'choice',
+    default: 'off',
+    timing: 'chat',
+    options: [
+      { value: 'off', label: 'Off' },
+      { value: 'shadow', label: 'Shadow' },
+      { value: 'on', label: 'On' },
+    ],
+  },
+  {
+    section: 'safeguards',
+    table: 'reviewer',
+    name: 'model',
+    label: 'Reviewer model',
+    detail:
+      'Choose the model for the extra review request. Session model uses the current chat’s model.',
+    kind: 'model',
+    default: REVIEWER_SESSION_MODEL,
+    timing: 'chat',
+  },
+  {
+    section: 'safeguards',
+    table: 'reviewer',
+    name: 'timeout_ms',
+    label: 'Reviewer time limit',
+    detail:
+      'Time allowed for reviewer replies in milliseconds. In On mode, a timeout sends the command to your approval.',
+    kind: 'count',
+    default: REVIEWER_BOUNDS.timeoutMs.default,
+    bounds: {
+      min: REVIEWER_BOUNDS.timeoutMs.min,
+      max: REVIEWER_BOUNDS.timeoutMs.max,
+      suggested: REVIEWER_BOUNDS.timeoutMs.default,
+    },
+    timing: 'chat',
+  },
+  {
+    section: 'safeguards',
+    table: 'reviewer',
+    name: 'max_calls_per_session',
+    label: 'Reviewer calls per chat',
+    detail:
+      'Maximum extra review requests per chat. On mode returns to your approval after that limit.',
+    kind: 'count',
+    default: REVIEWER_BOUNDS.maxCalls.default,
+    bounds: {
+      min: REVIEWER_BOUNDS.maxCalls.min,
+      max: REVIEWER_BOUNDS.maxCalls.max,
+      suggested: REVIEWER_BOUNDS.maxCalls.default,
+    },
+    timing: 'chat',
+  },
+  {
+    section: 'requests',
+    table: 'catalog',
+    name: 'auto_refresh',
+    label: 'Catalog refresh on model listing',
+    detail: 'Refresh public model metadata from models.dev when you run the shell model listing.',
+    kind: 'toggle',
+    default: false,
+    timing: 'model-list',
+  },
+];
+
+export const OTHER_OPERATOR_SETTINGS = {
+  'preferences.default_model': 'Models popup',
+  'preferences.default_provider': 'Models popup',
+  'preferences.default_mode': 'Mode popup',
+  'preferences.reasoning_effort': 'Models or Effort popup',
+  'preferences.confinement': 'Permissions readout and file-only policy',
+  'preferences.prompt_cache_ttl': 'File-only until the longer lifetime is supported',
+  'preferences.verify_scripts': 'File-only list of command classes affected by kind grants',
+  'preferences.theme': 'File-only pending theme work',
+  'preferences.standard_env_key_consent': 'Dedicated key-consent flow',
+  'preferences.keychain_unavailable_acknowledged': 'Internal onboarding state',
+  'preferences.first_run_setup_skipped': 'Internal onboarding state',
+  'preferences.default_mode_hint_shown': 'Internal onboarding state',
+  'preferences.auto_risks_accepted': 'Mode popup acceptance and the Settings withdrawal',
+  'instructions.max_tokens': 'File-only context budget',
+  'instructions.max_file_tokens': 'File-only per-file context budget',
+  'instructions.extra_files': 'File-only source list',
+  'instructions.silent_drift_lines': 'File-only trust policy',
+  'instructions.reconfirm_days': 'File-only trust policy',
+  'skills.catalog_tokens': 'File-only context budget',
+  'notes.index_tokens': 'File-only context budget',
+  'notes.stale_days': 'File-only age policy',
+  'notes.max_notes_per_scope': 'File-only per-scope quota',
+  'undo.max_session_mb': 'File-only session quota',
+  'undo.max_store_mb': 'File-only store quota',
+  update_channel: 'File-only pending update-channel work',
+  mcp_servers: 'File-only structured registrations',
+};
+
+export function settingId(row: OperatorSetting): string {
+  return `${row.table}.${row.name}`;
+}
+
+export function configuredSetting(
+  config: GlobalConfig,
+  row: OperatorSetting,
+): SettingValue | undefined {
+  const table: Readonly<Record<string, unknown>> | undefined = config[row.table];
+  const value = table?.[row.name];
+  return typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string'
+    ? value
+    : undefined;
+}
+
+export function settingValueFits(row: OperatorSetting, value: SettingValue): boolean {
+  switch (row.kind) {
+    case 'toggle':
+      return typeof value === 'boolean';
+    case 'choice':
+      return row.options.some((option) => option.value === value);
+    case 'model':
+      return typeof value === 'string' && value.length >= 1 && value.length <= 200;
+    case 'count':
+      if (row.unit === 'percent') return typeof value === 'number' && value > 0 && value <= 1;
+      return (
+        typeof value === 'number' &&
+        Number.isInteger(value) &&
+        value >= row.bounds.min &&
+        value <= row.bounds.max
+      );
+  }
+}
+
+export function settingEffect(
+  id: string,
+  before: SettingValue | undefined,
+  after: SettingValue | undefined,
+): string | undefined {
+  if (before === after) return undefined;
+  switch (id) {
+    case 'notes.capture':
+      return after === 'mode'
+        ? 'In auto, Relavium can save eligible project notes without an Inbox review.'
+        : undefined;
+    case 'catalog.auto_refresh':
+      return after === true
+        ? 'The shell model listing contacts models.dev for public metadata. Prompts and keys are not sent.'
+        : undefined;
+    case 'preferences.prompt_cache':
+      return after === 'auto'
+        ? 'Supported model providers can retain a reusable prefix from your requests.'
+        : undefined;
+    case 'preferences.node_test_confinement':
+      return after === true
+        ? 'Supported test files share one Node process. The OS blocks subprocesses and network access. This setting applies to new eligible chats.'
+        : undefined;
+    case 'undo.enabled':
+      return after === true
+        ? 'Covered file changes can run without a card in accept-edits and auto.'
+        : 'New file changes will lose Relavium Undo coverage.';
+    case 'reviewer.mode':
+      return after === 'on'
+        ? 'In Auto, a second model can approve eligible remote changes, deletions outside the project or discarded local work without asking you. It can be wrong. A review sends your eligible recent typed messages and the command as shown to the session’s model provider.'
+        : after === 'shadow'
+          ? 'In Auto, the Reviewer records what it would decide and leaves approval to you. A review sends your eligible recent typed messages and the command as shown to the session’s model provider.'
+          : undefined;
+    case 'undo.retention_days':
+      return typeof before === 'number' && typeof after === 'number' && after < before
+        ? 'A later cleanup can remove older Undo history.'
+        : undefined;
+    default:
+      return undefined;
+  }
+}

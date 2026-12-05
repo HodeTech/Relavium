@@ -1,0 +1,396 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { SessionActiveContextItem } from '@relavium/db';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createInstructionSession } from '../chat/instruction-session.js';
+import { createChatRequestContext } from '../chat/request-context-port.js';
+import { resolveConfig } from '../config/resolve.js';
+import { checkInstructions } from '../instructions/doctor.js';
+import type { InstructionConsentDelegate } from '../instructions/loader.js';
+import { instructionsOptionFor } from '../instructions/options.js';
+import type { ClipboardWriter } from '../render/clipboard.js';
+import { ChatSkills } from '../skills/session.js';
+import { createContextPort } from './context-port.js';
+import { CONTEXT_STEP } from './context-popup.js';
+import { reportRig, settleWork } from './report.test-support.js';
+
+const ORIGINAL = 'Read fixture version A.\nKeep the example small.\nUse the regular test setup.\n';
+const UPDATED = ORIGINAL.replace('version A', 'version B');
+const now = () => Date.UTC(2026, 10, 30);
+
+describe('/context over the session’s real instruction and consent state', () => {
+  let temporary: string;
+  let cwd: string;
+  let home: string;
+  let file: string;
+
+  beforeEach(() => {
+    temporary = realpathSync.native(mkdtempSync(join(tmpdir(), 'relavium-context-report-')));
+    cwd = join(temporary, 'project');
+    home = join(temporary, 'users', 'operator');
+    file = join(cwd, 'AGENTS.md');
+    mkdirSync(cwd);
+    mkdirSync(home, { recursive: true });
+    writeFileSync(file, ORIGINAL);
+  });
+  afterEach(() => rmSync(temporary, { recursive: true, force: true }));
+
+  function start(
+    rig: ReturnType<typeof reportRig>,
+    confirm: InstructionConsentDelegate,
+    skills = false,
+  ) {
+    const context = createChatRequestContext(cwd, now, home, 'UTC');
+    const config = resolveConfig({});
+    const actor = skills
+      ? new ChatSkills('skills-fixture', config.instructions, 0, context.frameSkill)
+      : undefined;
+    if (actor !== undefined) {
+      let rows: readonly SessionActiveContextItem[] = [];
+      actor.bindStore({
+        load: () => rows,
+        commitIdle: ({ next }) => {
+          rows = next;
+        },
+      });
+      context.bindSkills(actor);
+    }
+    const session = createInstructionSession({
+      cwd,
+      home,
+      now,
+      option: instructionsOptionFor(
+        config.instructions,
+        {},
+        confirm,
+        skills ? config.skills : undefined,
+      ),
+      context,
+      signal: new AbortController().signal,
+      onFault: () => {
+        throw new Error('Test instruction session failed');
+      },
+    });
+    const publish = vi.fn();
+    const port = createContextPort(session, publish);
+    if (port === undefined) throw new Error('Missing context port');
+    const clipboard = vi.fn<ClipboardWriter>((text) => ({
+      kind: 'written',
+      characters: text.length,
+    }));
+    return {
+      session,
+      actor,
+      port,
+      publish,
+      clipboard,
+      open: async () => {
+        expect(rig.open({ context: port, clipboard }, { kind: 'context' }).opened).toBe(true);
+        await vi.waitFor(() => expect(rig.content().kind).not.toBe('loading'));
+        rig.show();
+        rig.clock.advance(600);
+      },
+    };
+  }
+
+  it('shows held state and a numbered diff, and copies only report data', async () => {
+    const rig = reportRig();
+    const app = start(rig, () => Promise.resolve('approve'));
+    await app.session.ready();
+    writeFileSync(file, UPDATED);
+    await app.open();
+    expect(rig.words()).toContain('approved · changed on disk');
+    rig.press('', { return: true });
+    expect(rig.words()).toContain('Disk text since approval');
+    expect(rig.words().split('Model-bound text')[1]).toContain('Read fixture version A.');
+    expect(rig.words().split('Model-bound text')[1]).not.toContain('Read fixture version B.');
+    rig.press('', { escape: true });
+    rig.show();
+    rig.clock.advance(600);
+    rig.press('r');
+    await vi.waitFor(() => expect(rig.words()).toContain('auto-accepted +1 −1'));
+    expect(app.publish).toHaveBeenCalledTimes(1);
+    rig.show();
+    rig.clock.advance(600);
+    rig.press('c');
+    await settleWork();
+    expect(app.clipboard).toHaveBeenCalledOnce();
+    const copied = String(app.clipboard.mock.lastCall?.[0] ?? '');
+    expect(copied).toContain('AGENTS.md');
+    expect(copied).not.toContain('fixture version');
+    rig.clock.advance(600);
+    rig.press('', { return: true });
+    expect(rig.step()).toBe(CONTEXT_STEP.detail);
+    expect(rig.words()).toContain('1  - Read fixture version A.');
+    expect(rig.words()).toContain('1  + Read fixture version B.');
+    expect(rig.words()).toContain('Model-bound text\nRead fixture version B.');
+    expect(rig.words().split('Model-bound text')[1]).toContain('Use the regular test setup.');
+  });
+
+  it('shows which environment fields the provider receives even with no instruction files', async () => {
+    unlinkSync(file);
+    const rig = reportRig();
+    const app = start(rig, () => Promise.resolve('approve'));
+    await app.open();
+    expect(rig.words()).toContain('Instructions · none found');
+    expect(rig.words()).toContain('Environment');
+    rig.press('', { return: true });
+    expect(rig.step()).toBe(CONTEXT_STEP.detail);
+    expect(rig.words()).toContain(
+      'These host facts travel with the request to your model provider.',
+    );
+    expect(rig.words()).toContain('workspace: project');
+    expect(rig.words()).toContain('directory: .');
+    expect(rig.words()).not.toContain(temporary);
+    rig.press('', { escape: true });
+    rig.show();
+    rig.clock.advance(600);
+    rig.press('c');
+    await settleWork();
+    expect(app.clipboard.mock.lastCall?.[0]).toContain('Environment');
+    expect(app.clipboard.mock.lastCall?.[0]).not.toContain('workspace: project');
+  });
+
+  it('refreshes the displayed work root when the user explicitly reloads', async () => {
+    unlinkSync(file);
+    const parent = cwd;
+    cwd = join(parent, 'nested');
+    mkdirSync(cwd);
+    const rig = reportRig();
+    const app = start(rig, () => Promise.resolve('approve'));
+    await app.open();
+    rig.press('', { return: true });
+    expect(rig.words()).toContain('workspace: nested\ndirectory: .');
+    rig.press('', { escape: true });
+    mkdirSync(join(parent, '.git'));
+    rig.show();
+    rig.clock.advance(600);
+    rig.press('r');
+    await vi.waitFor(() =>
+      expect(app.session.environmentBody).toContain('workspace: project\ndirectory: nested'),
+    );
+    await vi.waitFor(() => expect(rig.words()).toContain('Environment'));
+    rig.show();
+    rig.clock.advance(600);
+    rig.press('', { return: true });
+    expect(rig.words()).toContain('workspace: project\ndirectory: nested');
+  });
+
+  it('reports the bytes-derived estimate when a file is cut well below its reservation', async () => {
+    writeFileSync(file, 'Read this.\n' + 'x'.repeat(20_000));
+    const rig = reportRig();
+    const ask = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+    const app = start(rig, ask);
+    await app.open();
+    expect(ask.mock.lastCall?.[0].questions[0]?.tokensRead).toBe(3);
+    const facts = app.session.facts();
+    expect(facts.instructions).toMatchObject({ sources: 1, truncated: 1, skipped: 0 });
+    expect(facts.instructions.tokens).toBeLessThan(40);
+    expect(facts.instructions.tokens).toBeLessThan(facts.totalTokens);
+    expect(rig.words()).toContain(`${String(facts.instructions.tokens)} / 8,000`);
+    rig.press('', { return: true });
+    expect(rig.words()).toContain('Model-bound text\nRead this.');
+    expect(rig.words()).not.toContain('x'.repeat(120));
+  });
+
+  it('uses the bound model window in the consent sheet estimate', async () => {
+    writeFileSync(file, 'Read fixture text and use ordinary words.\n'.repeat(210));
+    const rig = reportRig();
+    const ask = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+    const app = start(rig, ask);
+    app.session.bindWindow(4_096);
+    await app.open();
+    expect(ask.mock.lastCall?.[0].questions[0]?.tokensRead).toBe(0);
+    expect(app.session.facts().instructions).toMatchObject({
+      sources: 0,
+      tokens: 0,
+      truncated: 1,
+      skipped: 0,
+    });
+  });
+
+  it('withdraws only after the measured second step has settled and drops the next projection', async () => {
+    const rig = reportRig();
+    const app = start(rig, () => Promise.resolve('approve'));
+    await app.open();
+    rig.press('', { return: true });
+    expect(rig.step()).toBe(CONTEXT_STEP.detail);
+    rig.show();
+    rig.clock.advance(2_100);
+    rig.press('t');
+    expect(rig.step()).toBe(CONTEXT_STEP.withdraw);
+    rig.press('', { return: true });
+    expect(app.session.facts().instructions.sources).toBe(1);
+    // An early Enter disarms the confirmation line, as in /permissions.
+    expect(rig.step()).toBe(CONTEXT_STEP.list);
+    rig.show();
+    rig.clock.advance(2_100);
+    rig.press('t');
+    expect(rig.step()).toBe(CONTEXT_STEP.withdraw);
+    rig.show();
+    rig.clock.advance(900);
+    rig.press('', { return: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('withdrawn · asks next time'));
+    expect(app.session.facts().instructions).toMatchObject({
+      sources: 0,
+      skipped: 1,
+      consent: 'declined',
+    });
+    expect(
+      checkInstructions({
+        cwd,
+        home,
+        config: resolveConfig({}).instructions,
+        session: app.session,
+      }).find(({ id }) => id === 'instructions-sources'),
+    ).toMatchObject({
+      status: 'warn',
+      detail: '1 found, 0 loaded, 1 skipped (AGENTS.md · approval withdrawn)',
+    });
+    expect(app.publish).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the user withdraw an active skill after its file is removed and copies only its status', async () => {
+    unlinkSync(file);
+    const folder = join(cwd, '.agents', 'skills', 'release');
+    mkdirSync(folder, { recursive: true });
+    const manifest = join(folder, 'SKILL.md');
+    const privateText = 'Use the prepared sign-off fixtures.';
+    writeFileSync(
+      manifest,
+      '---\nname: release\ndescription: Review the release.\n---\n' + privateText,
+    );
+    const rig = reportRig();
+    const app = start(rig, () => Promise.resolve('approve'), true);
+    await app.session.ready();
+    if (app.actor === undefined) throw new Error('Missing skill actor');
+    app.actor.prepareTurn();
+    expect(app.actor.stageSkill('release', true)).toBe('active');
+    app.actor.commitIdle(0);
+    unlinkSync(manifest);
+    await app.open();
+    expect(rig.words()).toContain('changed on disk');
+    const managing = (await app.port.read()).managed;
+    expect(managing).toMatchObject([{ status: 'active', changed: true, mayWithdraw: true }]);
+    expect(managing?.[0]?.tokens).toBeGreaterThan(0);
+    rig.press('c');
+    await settleWork();
+    expect(app.clipboard.mock.lastCall?.[0]).toContain('.agents/skills/release/SKILL.md');
+    expect(app.clipboard.mock.lastCall?.[0]).not.toContain(privateText);
+    rig.clock.advance(900);
+    rig.press('t');
+    expect(rig.step()).toBe(CONTEXT_STEP.withdraw);
+    rig.show();
+    rig.clock.advance(900);
+    rig.press('', { return: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('not approved'));
+    expect(app.session.activeSources()).toEqual([]);
+    expect((await app.port.read()).managed).toMatchObject([
+      { status: 'not approved', mayWithdraw: false },
+    ]);
+  });
+
+  it('releases the report before requesting changed text consent and refreshes the held projection on skip', async () => {
+    const rig = reportRig();
+    const confirm = vi
+      .fn<InstructionConsentDelegate>()
+      .mockResolvedValueOnce('approve')
+      .mockImplementationOnce(() => {
+        expect(rig.host.getSnapshot().open).toBe(false);
+        return Promise.resolve('skip');
+      });
+    const app = start(rig, confirm);
+    await app.open();
+    writeFileSync(file, ORIGINAL + 'New notes at https://example.org/guide.\n');
+    rig.press('r');
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(app.session.facts().instructions.sources).toBe(0));
+    expect(
+      checkInstructions({
+        cwd,
+        home,
+        config: resolveConfig({}).instructions,
+        session: app.session,
+      }).find(({ id }) => id === 'instructions-sources'),
+    ).toMatchObject({
+      status: 'warn',
+      detail: '1 found, 0 loaded, 1 skipped (AGENTS.md · by choice)',
+    });
+    expect(rig.host.getSnapshot().open).toBe(false);
+  });
+
+  it('keeps the report open and saves approval only after the measured child flow', async () => {
+    const rig = reportRig();
+    const ask = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+    const app = start(rig, ask);
+    await app.session.ready();
+    writeFileSync(file, UPDATED);
+    await app.session.reload();
+    await app.open();
+    expect(rig.controls()).toContain('a');
+    rig.press('a');
+    await vi.waitFor(() => expect(rig.host.getSnapshot().frame?.spec.id).toBe('context-approve'));
+    expect(rig.host.getSnapshot().depth).toBe(2);
+    expect(rig.words()).toContain('File AGENTS.md');
+    rig.press('', { return: true });
+    expect(rig.step()).toBe(0);
+    rig.press('', { escape: true });
+    await settleWork();
+    expect(rig.host.getSnapshot().frame?.spec.id).toBe('context');
+    expect(app.publish).not.toHaveBeenCalled();
+
+    rig.show();
+    rig.clock.advance(2_100);
+    rig.press('a');
+    await vi.waitFor(() => expect(rig.host.getSnapshot().frame?.spec.id).toBe('context-approve'));
+    const steps = rig.host.getSnapshot().frame?.spec.steps.length ?? 0;
+    expect(steps).toBeGreaterThan(1);
+    for (let index = 0; index < steps - 1; index += 1) {
+      rig.show();
+      rig.clock.advance(900);
+      rig.press('', { return: true });
+      expect(rig.step()).toBe(index + 1);
+    }
+    expect(rig.words()).toContain('exact file and target');
+    rig.show();
+    rig.clock.advance(2_100);
+    rig.press('y', { ctrl: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('approved'));
+    expect(rig.host.getSnapshot().frame?.spec.id).toBe('context');
+    expect(ask).toHaveBeenCalledOnce();
+    expect(app.publish).toHaveBeenCalledOnce();
+  });
+
+  it('offers reload after a failed initial report read', async () => {
+    const rig = reportRig();
+    const app = start(rig, () => Promise.resolve('approve'));
+    const read = vi.fn(app.port.read).mockRejectedValueOnce(new Error('Fixture read failed'));
+    expect(rig.open({ context: { ...app.port, read } }, { kind: 'context' }).opened).toBe(true);
+    await vi.waitFor(() => expect(rig.words()).toContain('could not be read'));
+    rig.show();
+    rig.clock.advance(900);
+    expect(rig.controls()).toEqual(['r']);
+    rig.press('r');
+    await vi.waitFor(() => expect(rig.words()).toContain('approved'));
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])(
+    'names a no-project directory in the report (global=%s)',
+    async (global) => {
+      const rig = reportRig();
+      cwd = home;
+      if (global) {
+        const store = join(home, '.relavium');
+        mkdirSync(store, { mode: 0o700 });
+        writeFileSync(join(store, 'AGENTS.md'), 'Global fixture instructions.\n');
+      }
+      const app = start(rig, () => Promise.resolve('skip'));
+      await app.open();
+      expect(rig.words()).toContain('not a project folder');
+      expect(rig.words()).toContain(global ? '1 loaded' : 'none found');
+    },
+  );
+});

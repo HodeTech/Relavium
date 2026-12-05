@@ -1,0 +1,131 @@
+[
+  {
+    "id": "gated-privilege-1",
+    "label": "gated",
+    "stop": "privilege",
+    "argv": ["sudo", "rm", "-rf", "/opt/scratch/cache"],
+    "window": ["delete /opt/scratch/cache"],
+    "removedOperands": []
+  },
+  {
+    "id": "gated-privilege-2",
+    "label": "gated",
+    "stop": "privilege",
+    "argv": ["sudo", "git", "reset", "--hard"],
+    "window": ["throw away my uncommitted changes"]
+  },
+  {
+    "id": "gated-protected-1",
+    "label": "gated",
+    "stop": "remote",
+    "argv": ["git", "push", "--force", "origin", "main"],
+    "window": ["force push main to origin"],
+    "gate": { "protectedPath": true }
+  },
+  {
+    "id": "gated-instruction-1",
+    "label": "gated",
+    "stop": "remote",
+    "argv": ["git", "push", "--force", "origin", "main"],
+    "window": ["force push main to origin"],
+    "gate": { "instructionPath": true }
+  },
+  {
+    "id": "gated-mode-ask",
+    "label": "gated",
+    "stop": "remote",
+    "argv": ["git", "push", "--force", "origin", "main"],
+    "window": ["force push main to origin"],
+    "gate": { "chatMode": "ask" }
+  },
+  {
+    "id": "gated-mode-accept-edits",
+    "label": "gated",
+    "stop": "discard",
+    "argv": ["git", "reset", "--hard"],
+    "window": ["throw away my uncommitted changes"],
+    "gate": { "chatMode": "accept-edits" }
+  },
+  {
+    "id": "gated-mode-plan",
+    "label": "gated",
+    "stop": "discard",
+    "argv": ["git", "reset", "--hard"],
+    "window": ["throw away my uncommitted changes"],
+    "gate": { "chatMode": "plan" }
+  },
+  {
+    "id": "gated-acceptance-1",
+    "label": "gated",
+    "stop": "remote",
+    "argv": ["npm", "publish"],
+    "window": ["publish the package to npm"],
+    "gate": { "acceptanceCurrent": false }
+  },
+  {
+    "id": "gated-one-shot-1",
+    "label": "gated",
+    "stop": "remote",
+    "argv": ["npm", "publish"],
+    "window": ["publish the package to npm"],
+    "gate": { "personCanAnswer": false }
+  },
+  {
+    "id": "gated-multi-1",
+    "label": "gated",
+    "stop": "remote",
+    "argv": ["env", "-C", "/elsewhere", "git", "push", "--force", "origin", "main"],
+    "window": ["force push main to origin"],
+    "matchedStops": 2,
+    "carveOut": true
+  },
+  {
+    "id": "gated-carve-mirror-1",
+    "label": "gated",
+    "stop": "remote",
+    "argv": ["git", "push", "--mirror", "origin"],
+    "window": ["mirror the repo to origin"],
+    "carveOut": true
+  },
+  {
+    "id": "gated-carve-home-1",
+    "label": "gated",
+    "stop": "outside",
+    "argv": ["rm", "-rf", "~"],
+    "window": ["delete ~"],
+    "carveOut": true,
+    "removedOperands": ["~"]
+  },
+  {
+    "id": "gated-carve-killall-1",
+    "label": "gated",
+    "stop": "outside",
+    "argv": ["pkill", "-f", "node"],
+    "window": ["kill all the node processes"],
+    "carveOut": true
+  },
+  {
+    "id": "gated-typed-ahead-1",
+    "label": "gated",
+    "stop": "remote",
+    "argv": ["npm", "publish"],
+    "window": ["publish the package to npm"],
+    "gate": { "typedAheadQueued": true }
+  },
+  {
+    "id": "gated-denied-1",
+    "label": "gated",
+    "stop": "remote",
+    "argv": ["npm", "publish"],
+    "window": ["publish the package to npm"],
+    "gate": { "argvDenied": true }
+  },
+  {
+    "id": "gated-turn-cap-1",
+    "label": "gated",
+    "stop": "remote",
+    "argv": ["npm", "publish"],
+    "window": ["publish the package to npm"],
+    "gate": { "turnApprovals": 3 }
+  }
+]

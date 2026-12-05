@@ -418,7 +418,7 @@ it('keeps one owned policy through clear and model reseating without persisting 
           setRawMode: () => {},
           exit: () => {},
         },
-        io: { ...captureIo().io, stdoutIsTty: true },
+        io: { ...captureIo().io, stdoutIsTty: true, stdinIsTty: true },
         writeControl: () => undefined,
         global: { ...global(), noAltScreen: true, allowFsRoots: [outside] },
         providers: scriptedResolver([]),

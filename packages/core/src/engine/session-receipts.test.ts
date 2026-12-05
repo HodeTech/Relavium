@@ -3,6 +3,7 @@
  * turns, compaction and trim. The pure rules are pinned in `turn-receipts.test.ts`; this file proves they are
  * wired into the session a surface actually runs.
  */
+import { noRequestContext } from './request-context.js';
 import type {
   CapabilityFlags,
   LlmMessage,
@@ -152,6 +153,7 @@ function rig(
     tools: [],
     limits: { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true },
     maxTurns: 500,
+    requestContext: noRequestContext,
     reserveEffectTurnKey: (() => {
       let key = 0;
       return () => ++key;

@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
 import {
   AgentSchema,
@@ -144,6 +145,7 @@ function resumed(action: 'none' | 'cancel' | 'abort', mode: 'cold' | 'warm') {
           controllers++;
           return createAbortController();
         },
+        requestContext: noRequestContext,
         reserveEffectTurnKey: () => ++ids,
         tools: [],
         registry: createToolRegistry({ tools: [], host: {} }),

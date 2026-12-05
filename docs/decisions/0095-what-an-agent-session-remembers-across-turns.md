@@ -402,3 +402,4 @@ the text-only request still ships.
 > unchanged; invariant 4 (resume reproduces the transcript) is the reason the turn cannot be retained in memory
 > alone.
 
+> Amended 2026-11-30: [ADR-0149](0149-the-model-request-has-a-labelled-context-region.md) adds a projected context region and tail to §4 for policies other than `none`. The region does not consume a window turn.

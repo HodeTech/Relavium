@@ -7,6 +7,7 @@
  * The engine-level carry (`turn-receipts`, `session-ask-user`) and the transcript builder are pinned in their own files; this
  * one pins that the persister's rows are what the resume path reads, which none of those can see.
  */
+import { noInstructions } from '../instructions/options.js';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -166,6 +167,8 @@ describe('an ask_user question and its answer survive a resume (ADR-0133)', () =
     ask: AskUserDelegate,
   ) {
     const built = await buildChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: CHAT,
       agentRef: undefined,
       cwd,
@@ -186,6 +189,8 @@ describe('an ask_user question and its answer survive a resume (ADR-0133)', () =
     const full = store.loadFull('ask-resume-session');
     if (full === undefined) throw new Error('the session was not persisted');
     const built = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: CHAT,
       record: full.session,
       messages: full.messages,
@@ -267,6 +272,8 @@ describe('an ask_user question and its answer survive a resume (ADR-0133)', () =
     const firstExchange = persisted?.messages ?? [];
     const resumedRequests: LlmRequest[] = [];
     const built = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: CHAT,
       record:
         persisted?.session ??

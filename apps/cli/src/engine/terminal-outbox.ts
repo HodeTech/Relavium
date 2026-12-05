@@ -113,6 +113,11 @@ function readEntries(path: string): Map<string, RunEvent> {
   return held;
 }
 
+/** History maintenance excludes runs with a terminal still held for recovery. */
+export function readHeldTerminalRunIds(path: string): ReadonlySet<string> {
+  return new Set(readEntries(path).keys());
+}
+
 /**
  * The stamp of the outbox file at `path`: its size and modification time, or `absent` for a file that is not there. A poll compares two
  * stamps to know the file did not change and does not parse it again. Every write here APPENDS (a put adds a line, a removal adds a

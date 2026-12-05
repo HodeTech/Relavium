@@ -1,6 +1,11 @@
 import {
+  APPROVAL_DECISION_ANSWERS,
+  APPROVAL_DECISION_SCOPES,
+  APPROVAL_DENIAL_CLASSES,
+  APPROVAL_REVIEWER_OUTCOMES,
   CATALOG_METADATA_ORIGINS,
   CHAT_MODES,
+  COMMAND_CLASSES,
   ERROR_CODES,
   EXECUTION_MODES,
   FS_SCOPE_TIERS,
@@ -9,6 +14,7 @@ import {
   RunStatusSchema,
   SESSION_INTERRUPTION_REASONS,
   SESSION_RECORD_KINDS,
+  TOOL_ACTION_CLASSES,
   SessionStatusSchema,
   type CatalogMetadataOrigin,
   type ExecutionMode,
@@ -267,6 +273,25 @@ export const workflows = sqliteTable(
   ],
 );
 
+// --- Reversible history archives (ADR-0173) ---
+
+export const historyArchives = sqliteTable(
+  'history_archives',
+  {
+    id: uuidPk(),
+    projectRoot: text('project_root').notNull(),
+    archivedAt: epochMs('archived_at').notNull(),
+    restoredAt: epochMs('restored_at'),
+    sessionCount: integer('session_count').notNull(),
+    runCount: integer('run_count').notNull(),
+  },
+  (t) => [
+    index('idx_history_archives_project')
+      .on(t.projectRoot, desc(t.archivedAt), desc(t.id))
+      .where(sql`${t.restoredAt} is null`),
+  ],
+);
+
 // --- 5. runs (-> workflows) ---
 
 export const runs = sqliteTable(
@@ -295,6 +320,7 @@ export const runs = sqliteTable(
     totalOutputTokens: tokenCount('total_output_tokens'),
     totalCostMicrocents: microcents('total_cost_microcents'),
     deletedAt: epochMs('deleted_at'),
+    historyArchiveId: text('history_archive_id').references(() => historyArchives.id),
     createdAt: epochMs('created_at').notNull(),
     updatedAt: epochMs('updated_at').notNull(),
   },
@@ -325,6 +351,9 @@ export const runs = sqliteTable(
     index('idx_runs_project_created')
       .on(t.projectRoot, desc(t.createdAt), desc(t.id))
       .where(sql`${t.deletedAt} is null`),
+    index('idx_runs_history_archive')
+      .on(t.historyArchiveId)
+      .where(sql`${t.historyArchiveId} is not null`),
   ],
 );
 
@@ -493,6 +522,7 @@ export const agentSessions = sqliteTable(
     usageInvocationHighWater: integer('usage_invocation_high_water').notNull().default(0),
     exportedWorkflowPath: text('exported_workflow_path'),
     deletedAt: epochMs('deleted_at'),
+    historyArchiveId: text('history_archive_id').references(() => historyArchives.id),
     createdAt: epochMs('created_at').notNull(),
     updatedAt: epochMs('updated_at').notNull(),
   },
@@ -522,6 +552,9 @@ export const agentSessions = sqliteTable(
     index('idx_agent_sessions_working_dir_updated')
       .on(t.workingDir, desc(t.updatedAt), desc(t.id))
       .where(sql`${t.deletedAt} is null`),
+    index('idx_agent_sessions_history_archive')
+      .on(t.historyArchiveId)
+      .where(sql`${t.historyArchiveId} is not null`),
   ],
 );
 
@@ -647,6 +680,8 @@ export const sessionCosts = sqliteTable(
     modelCatalogId: text('model_catalog_id').references(() => modelCatalog.id),
     inputTokens: tokenCount('input_tokens'),
     outputTokens: tokenCount('output_tokens'),
+    cacheReadTokens: tokenCount('cache_read_tokens'),
+    cacheWriteTokens: tokenCount('cache_write_tokens'),
     costMicrocents: microcents('cost_microcents'),
     // ADR-0074 §4's per-model conservative attribution, keyed by the SAME `(session_id, model, is_legacy)` unique
     // index as the realized figure — so the two are joinable per model with no second key to keep in step. Kept
@@ -677,6 +712,106 @@ export const sessionCosts = sqliteTable(
     // The DB is the system of record: an empty-string model would be a silent, un-attributable money bucket. The
     // event type already forbids it (`cost:updated.model` is a Zod nonEmptyString) — this is the last line.
     check('session_costs_model_nonempty', sql`${t.model} <> ''`),
+  ],
+);
+
+/** Content-free, bounded local measurement of governed chat approvals (ADR-0154). */
+export const approvalDecisions = sqliteTable(
+  'approval_decisions',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    turnIndex: integer('turn_index').notNull(),
+    createdAt: epochMs('created_at').notNull(),
+    actionClass: text('action_class', { enum: TOOL_ACTION_CLASSES }).notNull(),
+    toolLabel: text('tool_label').notNull(),
+    mode: text('mode', { enum: CHAT_MODES }).notNull(),
+    commandClass: text('command_class', { enum: COMMAND_CLASSES }),
+    scope: text('scope', { enum: APPROVAL_DECISION_SCOPES }).notNull(),
+    answer: text('answer', { enum: APPROVAL_DECISION_ANSWERS }).notNull(),
+    denialClass: text('denial_class', { enum: APPROVAL_DENIAL_CLASSES }),
+    latencyMs: integer('latency_ms'),
+    reviewer: text('reviewer', { enum: APPROVAL_REVIEWER_OUTCOMES }),
+  },
+  (t) => [
+    index('idx_approval_decisions_session').on(t.sessionId, desc(t.id)),
+    check(
+      'approval_decisions_turn_index',
+      sql`typeof(${t.turnIndex}) = 'integer' and ${t.turnIndex} between 0 and 9007199254740991`,
+    ),
+    check(
+      'approval_decisions_action_class',
+      sql`${t.actionClass} in (${inList(TOOL_ACTION_CLASSES)})`,
+    ),
+    check('approval_decisions_mode', sql`${t.mode} in (${inList(CHAT_MODES)})`),
+    check(
+      'approval_decisions_command_class',
+      sql`${t.commandClass} is null or (${t.actionClass} = 'process' and ${t.commandClass} in (${inList(COMMAND_CLASSES)}))`,
+    ),
+    check('approval_decisions_scope', sql`${t.scope} in (${inList(APPROVAL_DECISION_SCOPES)})`),
+    check('approval_decisions_answer', sql`${t.answer} in (${inList(APPROVAL_DECISION_ANSWERS)})`),
+    check(
+      'approval_decisions_denial_class',
+      sql`(${t.answer} = 'approve' and ${t.denialClass} is null) or (${t.answer} = 'reject' and ${t.denialClass} is not null and ${t.denialClass} in (${inList(APPROVAL_DENIAL_CLASSES)}))`,
+    ),
+    check(
+      'approval_decisions_latency',
+      sql`${t.latencyMs} is null or (typeof(${t.latencyMs}) = 'integer' and ${t.latencyMs} between 0 and 9007199254740991)`,
+    ),
+    check(
+      'approval_decisions_reviewer',
+      sql`${t.reviewer} is null or ${t.reviewer} in (${inList(APPROVAL_REVIEWER_OUTCOMES)})`,
+    ),
+  ],
+);
+
+/** ADR-0152 stores checked routes and activation order. The bodies stay in the host's projection. */
+export const sessionActiveContext = sqliteTable(
+  'session_active_context',
+  {
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['skill', 'rule', 'nested_instruction'] }).notNull(),
+    relPath: text('rel_path').notNull(),
+    rootKey: text('root_key').notNull(),
+    sha256: text('sha256').notNull(),
+    realDigest: text('real_digest').notNull(),
+    state: text('state', { enum: ['active', 'suppressed'] }).notNull(),
+    activatedSeq: integer('activated_seq').notNull(),
+    activatedOrdinal: integer('activated_ordinal').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.kind, t.relPath] }),
+    index('idx_session_active_context_order').on(t.sessionId, t.activatedSeq, t.activatedOrdinal),
+    check('session_active_context_kind', sql`${t.kind} in ('skill', 'rule', 'nested_instruction')`),
+    check(
+      'session_active_context_state',
+      sql`${t.state} = 'active' or (${t.state} = 'suppressed' and ${t.kind} = 'rule')`,
+    ),
+    check('session_active_context_path', sql`length(${t.relPath}) between 1 and 1024`),
+    check(
+      'session_active_context_root',
+      sql`length(${t.rootKey}) = 64 and ${t.rootKey} not glob '*[^0-9a-f]*'`,
+    ),
+    check(
+      'session_active_context_hash',
+      sql`length(${t.sha256}) = 64 and ${t.sha256} not glob '*[^0-9a-f]*'`,
+    ),
+    check(
+      'session_active_context_route',
+      sql`length(${t.realDigest}) = 64 and ${t.realDigest} not glob '*[^0-9a-f]*'`,
+    ),
+    check(
+      'session_active_context_seq',
+      sql`typeof(${t.activatedSeq}) = 'integer' and ${t.activatedSeq} between 0 and 9007199254740991`,
+    ),
+    check(
+      'session_active_context_ordinal',
+      sql`typeof(${t.activatedOrdinal}) = 'integer' and ${t.activatedOrdinal} between 0 and 9007199254740991`,
+    ),
   ],
 );
 

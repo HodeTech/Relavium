@@ -44,6 +44,7 @@ try {
             '@relavium/core/tool-dispatch-error': 'packages/core/src/tools/dispatch-error.ts',
             '@relavium/shared': 'packages/shared/src/index.ts',
             '@relavium/shared/fs-root-limits': 'packages/shared/src/fs-root-limits.ts',
+            '@relavium/shared/fs-path-component': 'packages/shared/src/fs-path-component.ts',
             '@relavium/shared/relavium-error': 'packages/shared/src/relavium-error.ts',
             '@relavium/shared/terminal-safe': 'packages/shared/src/terminal-safe.ts',
             '@relavium/llm': 'packages/llm/src/index.ts',

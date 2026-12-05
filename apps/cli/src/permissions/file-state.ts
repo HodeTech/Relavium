@@ -2,9 +2,9 @@ import { timingSafeEqual } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 
 /**
- * The file primitives the operator's two permission files share (the grants file and the write-mark file, ADR-0118 §2,
- * ADR-0138): the same refusal of a symbolic link, a FIFO, a device and a directory, the same bounded read, the same
- * constant-time digest comparison. One copy, so the two files cannot drift apart in what they refuse.
+ * The file primitives the operator-owned permission and consent files share (the grants file, the instruction and MCP consent
+ * records): the same refusal of a symbolic link, a FIFO, a device and a directory, the same bounded read, the same
+ * constant-time digest comparison. One copy, so the files cannot drift apart in what they refuse.
  */
 
 export const HEX_DIGEST = /^[0-9a-f]{64}$/u;
@@ -31,15 +31,14 @@ export function sameDigest(a: string, b: string): boolean {
 }
 
 export type RegularFileRead =
-  | { readonly kind: 'text'; readonly text: string; readonly bytes: number }
-  | { readonly kind: 'absent' }
   | {
-      readonly kind: 'refused';
-      /** Why, in words a notice can finish ("it is a symbolic link"). */
-      readonly why: string;
-      /** The refusal is one `revoke --all` cannot clear (a directory in the way): the notice says to remove it by hand. */
-      readonly byHand: boolean;
-    };
+      readonly kind: 'text';
+      readonly text: string;
+      readonly bytes: number;
+      readonly privateFile: boolean;
+    }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'refused' };
 
 /**
  * Read the file as a regular file only. An `lstat` refuses a symlink on every platform; the open then does not follow one and
@@ -47,12 +46,16 @@ export type RegularFileRead =
  * path reads as "refused" instead of being followed or hanging the approval hook. Exactly the bytes `fstat` reported are read,
  * so the size bound is the size that was checked.
  */
-export function readRegularFile(path: string, bound: number): RegularFileRead {
+export function readRegularFile(
+  path: string,
+  bound: number,
+  checkFile?: (fd: number, path: string) => void,
+): RegularFileRead {
   const seen = statState(path);
   if (seen === undefined) return { kind: 'absent' };
-  if (seen === 'error') return { kind: 'refused', why: 'it cannot be inspected', byHand: false };
+  if (seen === 'error') return { kind: 'refused' };
   if (seen.isSymbolicLink()) {
-    return { kind: 'refused', why: 'it is a symbolic link', byHand: false };
+    return { kind: 'refused' };
   }
   let fd: number | undefined;
   try {
@@ -61,13 +64,14 @@ export function readRegularFile(path: string, bound: number): RegularFileRead {
       constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
     );
     const info = fstatSync(fd);
-    if (info.isDirectory()) return { kind: 'refused', why: 'it is a directory', byHand: true };
+    if (info.isDirectory()) return { kind: 'refused' };
     if (!info.isFile()) {
-      return { kind: 'refused', why: 'it is not a regular file', byHand: false };
+      return { kind: 'refused' };
     }
     if (info.size > bound) {
-      return { kind: 'refused', why: 'it is larger than the size bound', byHand: false };
+      return { kind: 'refused' };
     }
+    checkFile?.(fd, path);
     const buffer = Buffer.alloc(info.size);
     let filled = 0;
     while (filled < buffer.length) {
@@ -75,9 +79,17 @@ export function readRegularFile(path: string, bound: number): RegularFileRead {
       if (count === 0) break;
       filled += count;
     }
-    return { kind: 'text', text: buffer.toString('utf8', 0, filled), bytes: info.size };
+    const uid = process.geteuid?.();
+    return {
+      kind: 'text',
+      text: buffer.toString('utf8', 0, filled),
+      bytes: info.size,
+      privateFile:
+        info.nlink === 1 &&
+        (uid === undefined || (info.uid === uid && (info.mode & 0o777) === FILE_MODE)),
+    };
   } catch {
-    return { kind: 'refused', why: 'it cannot be read', byHand: false };
+    return { kind: 'refused' };
   } finally {
     if (fd !== undefined) closeSync(fd);
   }

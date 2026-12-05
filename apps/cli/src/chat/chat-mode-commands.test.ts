@@ -10,10 +10,11 @@ import {
 } from './chat-mode.js';
 import type { ChatMode } from '@relavium/shared';
 import type { CommandCardFacts } from './command-facts.js';
+import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
 
 /**
  * ADR-0118 §1's table for commands, row by row, through the real mode policy: what each mode does with a command that the allowlist
- * admitted, that a remembered grant covers, that was approved earlier this session, and with anything else.
+ * admitted, that was approved earlier this session, and with anything else. Nothing is remembered across sessions (ADR-0174).
  */
 function command(argv: readonly string[], commandAdmitted: boolean): ToolApprovalRequest {
   return {
@@ -38,10 +39,10 @@ interface Rig {
 function rig(
   mode: ChatMode,
   options: {
-    readonly remembered?: readonly (readonly string[])[];
     readonly answer?: ApprovalAnswer;
     readonly sessionGrants?: boolean;
     readonly canAsk?: boolean;
+    readonly notify?: (message: string) => void;
   } = {},
 ): Rig {
   const cache = new ApprovalCache();
@@ -50,15 +51,19 @@ function rig(
     cacheable = isCacheable;
     return Promise.resolve(options.answer ?? { outcome: 'approve', scope: 'once' });
   });
-  const remembered = new Set((options.remembered ?? []).map((argv) => JSON.stringify(argv)));
   const policy = buildTurnPolicy(mode, {
+    autoAccepted: () => true,
     commandPaths: undefined,
+    reviewer: undefined,
+    commandProject: TEST_COMMAND_PROJECT,
+    instructionFloor: undefined,
+    decisionLog: undefined,
     governed: new Set(['run_command']),
     prompt: options.canAsk === false ? nonInteractiveApprovalPrompt('here') : prompt,
     cache,
-    commandGrants: { matches: (argv) => remembered.has(JSON.stringify(argv)) },
     ...(options.sessionGrants === undefined ? {} : { commandSessionGrants: options.sessionGrants }),
     ...(options.canAsk === undefined ? {} : { canAsk: options.canAsk }),
+    ...(options.notify === undefined ? {} : { notify: options.notify }),
   });
   if (policy.confirm === undefined) throw new Error('a policy always has a confirm hook');
   return {
@@ -72,6 +77,11 @@ function rig(
 }
 
 const LS = ['ls', '-la'] as const;
+/** A verify command (class C1: a trusted program, operands admitted): what the live verify kind lets through. */
+const VERIFY: ToolApprovalRequest = {
+  ...command(['pnpm', 'test'], false),
+  preparedCommand: { cwd: '/workspace', executableTrusted: true, operands: 'admitted' },
+};
 
 describe('ask and accept-edits keep asking for a command, however pre-approved (ADR-0118 §1)', () => {
   it.each<ChatMode>(['ask', 'accept-edits'])(
@@ -84,15 +94,6 @@ describe('ask and accept-edits keep asking for a command, however pre-approved (
       expect(r.asked(), 'an allowlist removes the unknown, not the person’s per-call consent').toBe(
         1,
       );
-    },
-  );
-
-  it.each<ChatMode>(['ask', 'accept-edits'])(
-    '%s: a REMEMBERED command still shows a card',
-    async (mode) => {
-      const r = rig(mode, { remembered: [LS] });
-      await r.confirm(command(LS, false), undefined, undefined);
-      expect(r.asked()).toBe(1);
     },
   );
 
@@ -126,7 +127,7 @@ describe('ask and accept-edits keep asking for a command, however pre-approved (
 
 describe('plan refuses a command with the mode’s fixed text, which returns to the model (ADR-0117)', () => {
   it('whatever its standing', async () => {
-    const r = rig('plan', { remembered: [LS] });
+    const r = rig('plan');
     for (const admitted of [true, false]) {
       expect(await r.confirm(command(LS, admitted), undefined, undefined)).toEqual({
         outcome: 'reject',
@@ -138,69 +139,66 @@ describe('plan refuses a command with the mode’s fixed text, which returns to 
   });
 });
 
-describe('auto has a hard edge: only a command the OPERATOR pre-approved runs without a card (ADR-0118 §1, round 2 ruling)', () => {
-  it('an allowlisted command still shows a card: the list is the repository’s file, not the operator’s consent', async () => {
+describe('auto acts on its own: a command asks only at a hard stop, a protected path or an instruction file (ADR-0174)', () => {
+  it.each([true, false])(
+    'an ordinary command runs with no card, whether the repository lists it (%s) or not',
+    async (admitted) => {
+      const r = rig('auto');
+      expect(await r.confirm(command(LS, admitted), undefined, undefined)).toEqual({
+        outcome: 'approve',
+      });
+      expect(r.asked()).toBe(0);
+    },
+  );
+
+  it('runs a command of every class without a card: a verify, a file operation and a command that always asks elsewhere', async () => {
     const r = rig('auto');
-    expect(await r.confirm(command(LS, true), undefined, undefined)).toEqual({
-      outcome: 'approve',
+    for (const argv of [
+      ['pnpm', 'test'],
+      ['rm', 'src/a.ts'],
+      ['npm', 'install', 'x'],
+      ['curl', 'https://example.com'],
+    ])
+      expect(await r.confirm(command(argv, false), undefined, undefined)).toEqual({
+        outcome: 'approve',
+      });
+    expect(r.asked()).toBe(0);
+  });
+
+  it('consults no session answer: a hard stop asks even for a command the person approved for the session', async () => {
+    const r = rig('auto');
+    r.cache.rememberAlwaysCommand(['fly', 'deploy']);
+    await r.confirm(command(['fly', 'deploy'], false), undefined, undefined);
+    expect(r.asked()).toBe(1);
+  });
+
+  it('a hard-stop card offers Once only: a Session answer is floored to Once and the same command asks again', async () => {
+    const r = rig('auto', { answer: { outcome: 'approve', scope: 'always' }, sessionGrants: true });
+    const stop = command(['fly', 'deploy'], false);
+    const decision = await r.confirm(stop, undefined, undefined);
+    expect(r.asked()).toBe(1);
+    expect(r.facts()?.offers).toEqual({ session: false });
+    expect(r.lastCacheable()).toBe(false);
+    if (decision.outcome !== 'approve') throw new Error('expected an approval');
+    decision.onDispatchSucceeded?.();
+    await r.confirm(stop, undefined, undefined);
+    expect(r.asked(), 'nothing was remembered').toBe(2);
+  });
+
+  it('a rejection at a hard-stop card refuses the command', async () => {
+    const r = rig('auto', { answer: { outcome: 'reject' } });
+    expect(await r.confirm(command(['sudo', 'ls'], false), undefined, undefined)).toEqual({
+      outcome: 'reject',
     });
     expect(r.asked()).toBe(1);
-    expect(r.facts()?.standing).toBe('allowlisted');
   });
 
-  it('a command that is allowlisted AND remembered runs: the remembered grant is the operator’s', async () => {
-    const r = rig('auto', { remembered: [LS] });
-    await r.confirm(command(LS, true), undefined, undefined);
-    expect(r.asked()).toBe(0);
-  });
-
-  it('a remembered command runs', async () => {
-    const r = rig('auto', { remembered: [LS] });
-    expect(await r.confirm(command(LS, false), undefined, undefined)).toEqual({
-      outcome: 'approve',
-    });
-    expect(r.asked()).toBe(0);
-  });
-
-  it('a command approved earlier this session runs', async () => {
-    const r = rig('auto');
-    r.cache.rememberAlwaysCommand(LS);
-    await r.confirm(command(LS, false), undefined, undefined);
-    expect(r.asked()).toBe(0);
-  });
-
-  describe('after the session approved a file write (the security sitting’s ruling on ADR-0118 §2)', () => {
+  describe('after the session approved a file write', () => {
     const WRITE: ToolApprovalRequest = {
       toolId: 'write_file',
       action: 'fs_write',
       preview: { path: 'package.json' },
     };
-
-    it('a REMEMBERED command asks once, and the card says why', async () => {
-      const r = rig('auto', { remembered: [LS] });
-      await r.confirm(WRITE, undefined, undefined);
-      expect(r.cache.wrote).toBe(true);
-      await r.confirm(command(LS, false), undefined, undefined);
-      expect(r.asked()).toBe(1);
-      expect(r.facts()).toMatchObject({ standing: 'remembered', filesChanged: true });
-    });
-
-    it('before any write it runs unasked, and answering Session after the write ends the asking', async () => {
-      const r = rig('auto', {
-        remembered: [LS],
-        answer: { outcome: 'approve', scope: 'always' },
-        sessionGrants: true,
-      });
-      await r.confirm(command(LS, false), undefined, undefined);
-      expect(r.asked()).toBe(0);
-      await r.confirm(WRITE, undefined, undefined);
-      const decision = await r.confirm(command(LS, false), undefined, undefined);
-      expect(r.asked()).toBe(1);
-      if (decision.outcome !== 'approve') throw new Error('expected an approval');
-      decision.onDispatchSucceeded?.();
-      await r.confirm(command(LS, false), undefined, undefined);
-      expect(r.asked(), 'the session approval the person gave covers it from here on').toBe(1);
-    });
 
     it('a session approval is not affected by a write: the person gave it knowingly', async () => {
       const r = rig('auto');
@@ -210,55 +208,23 @@ describe('auto has a hard edge: only a command the OPERATOR pre-approved runs wi
       expect(r.asked()).toBe(0);
     });
 
-    it('a write that was refused does not count, and a plan-mode refusal does not either', async () => {
-      const refused = rig('ask', { answer: { outcome: 'reject' } });
+    it('a write that was approved pauses the verify kind, and a refused write or a plan-mode refusal does not', async () => {
+      const withLiveKind = (mode: ChatMode, options: Parameters<typeof rig>[1] = {}) => {
+        const r = rig(mode, options);
+        r.cache.allowVerify(r.cache.writeEpoch);
+        expect(r.cache.verifyKind(), `${mode}: the control, live before the write`).toBe('live');
+        return r;
+      };
+      const approved = withLiveKind('auto');
+      await approved.confirm(WRITE, undefined, undefined);
+      expect(approved.cache.verifyKind()).toBe('paused');
+      const refused = withLiveKind('ask', { answer: { outcome: 'reject' } });
       await refused.confirm(WRITE, undefined, undefined);
-      expect(refused.cache.wrote).toBe(false);
-      const plan = rig('plan');
+      expect(refused.cache.verifyKind()).toBe('live');
+      const plan = withLiveKind('plan');
       await plan.confirm(WRITE, undefined, undefined);
-      expect(plan.cache.wrote).toBe(false);
+      expect(plan.cache.verifyKind()).toBe('live');
     });
-
-    it('a write accepted in accept-edits counts for a later auto turn of the same session', async () => {
-      const cache = new ApprovalCache();
-      const edits = buildTurnPolicy('accept-edits', {
-        commandPaths: undefined,
-        governed: new Set(['run_command', 'write_file']),
-        prompt: vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'reject' })),
-        cache,
-      });
-      await edits.confirm?.(WRITE, undefined, undefined);
-      expect(cache.wrote).toBe(true);
-    });
-  });
-
-  it('anything else asks, and a rejection refuses it', async () => {
-    const r = rig('auto', { answer: { outcome: 'reject' } });
-    expect(await r.confirm(command(LS, false), undefined, undefined)).toEqual({
-      outcome: 'reject',
-    });
-    expect(r.asked()).toBe(1);
-  });
-
-  it('a remembered grant for ANOTHER argv does not cover this one (an exact match, never a prefix)', async () => {
-    const r = rig('auto', { remembered: [['npm', 'test']] });
-    await r.confirm(command(['npm', 'test', '--', '--exec=x'], false), undefined, undefined);
-    expect(r.asked()).toBe(1);
-  });
-
-  it('a command request whose admitted flag is ABSENT is not pre-approved: auto asks', async () => {
-    const r = rig('auto');
-    await r.confirm(
-      {
-        toolId: 'run_command',
-        action: 'process',
-        preview: { command: 'ls -la' },
-        argv: ['ls', '-la'],
-      },
-      undefined,
-      undefined,
-    );
-    expect(r.asked()).toBe(1);
   });
 
   it.each([false, true])(
@@ -362,267 +328,202 @@ describe('with no one to ask, nothing runs without a card, in any mode (ADR-0118
   it.each<ChatMode>(['ask', 'accept-edits', 'auto'])(
     '%s degrades to a refusal that says it is unavailable',
     async (mode) => {
-      const r = rig(mode, { canAsk: false, remembered: [LS] });
+      const r = rig(mode, { canAsk: false });
       const decision = await r.confirm(command(LS, true), undefined, undefined);
       expect(decision).toMatchObject({ outcome: 'reject', denialClass: 'unavailable' });
     },
   );
+
+  it.each<ChatMode>(['ask', 'accept-edits', 'auto'])(
+    '%s: an exact argv approved earlier and a live verify kind are not an answer when no one can be asked',
+    async (mode) => {
+      const approveEarlier = (r: Rig): void => {
+        r.cache.rememberAlwaysCommand(LS);
+        r.cache.allowVerify(r.cache.writeEpoch);
+        expect(r.cache.verifyKind(), `${mode}: the verify kind is live`).toBe('live');
+      };
+      // The control: the same approvals, with someone to ask, run both commands without a card.
+      const attended = rig(mode);
+      approveEarlier(attended);
+      expect(await attended.confirm(command(LS, false), undefined, undefined)).toEqual({
+        outcome: 'approve',
+      });
+      expect(await attended.confirm(VERIFY, undefined, undefined)).toEqual({ outcome: 'approve' });
+      expect(attended.asked(), 'the approvals stand in for the card when it can be shown').toBe(0);
+
+      // With no one to ask, `buildTurnPolicy` hands the three modes the same `ask` policy (the headless rig's prompt refuses on its own,
+      // so the card is never the thing under test): the loop pins that no mode keeps an approval alive past that.
+      const headless = rig(mode, { canAsk: false });
+      approveEarlier(headless);
+      for (const request of [command(LS, false), VERIFY]) {
+        expect(await headless.confirm(request, undefined, undefined)).toMatchObject({
+          outcome: 'reject',
+          denialClass: 'unavailable',
+        });
+      }
+    },
+  );
 });
 
-describe('the command card: facts, offers and the Remember answer (ADR-0118 §1, §2)', () => {
+describe('the command card: facts and offers (ADR-0118 §1)', () => {
   const PROJECT = '/work/project';
 
   /** A rig whose prompt records the facts it was given and answers as told. */
   function cardRig(options: {
     readonly mode?: ChatMode;
     readonly answer: ApprovalAnswer;
-    readonly store?: {
-      readonly matches?: (argv: readonly string[]) => boolean;
-      readonly canRemember?: () => { readonly ok: boolean };
-      readonly remember?: (
-        argv: readonly string[],
-      ) => Promise<{ readonly ok: boolean; readonly reason?: string }>;
-    };
     readonly sessionGrants?: boolean;
   }) {
     const cache = new ApprovalCache();
-    const notes: string[] = [];
     const prompt = vi.fn<ApprovalPrompt>(() => Promise.resolve(options.answer));
     const policy = buildTurnPolicy(options.mode ?? 'ask', {
+      autoAccepted: () => true,
       commandPaths: undefined,
+      reviewer: undefined,
+      commandProject: TEST_COMMAND_PROJECT,
+      instructionFloor: undefined,
+      decisionLog: undefined,
       governed: new Set(['run_command']),
       prompt,
       cache,
       commandSessionGrants: options.sessionGrants ?? true,
       commandCwd: PROJECT,
-      notify: (message) => notes.push(message),
-      ...(options.store === undefined
-        ? {}
-        : {
-            commandGrants: {
-              matches: options.store.matches ?? (() => false),
-              ...(options.store.canRemember === undefined
-                ? {}
-                : { canRemember: options.store.canRemember }),
-              ...(options.store.remember === undefined ? {} : { remember: options.store.remember }),
-            },
-          }),
     });
     if (policy.confirm === undefined) throw new Error('a policy always has a confirm hook');
-    return { confirm: policy.confirm, prompt, cache, notes };
+    return { confirm: policy.confirm, prompt, cache };
   }
-  const writable = { canRemember: () => ({ ok: true }) };
   const asked = (r: ReturnType<typeof cardRig>) => r.prompt.mock.calls[0]?.[4];
+  const ONCE: ApprovalAnswer = { outcome: 'approve', scope: 'once' };
 
   it('gives the card its facts: standing, directory, and the answers it may offer', async () => {
-    const r = cardRig({
-      answer: { outcome: 'approve', scope: 'once' },
-      store: { ...writable, remember: () => Promise.resolve({ ok: true }) },
-    });
+    const r = cardRig({ answer: ONCE });
     await r.confirm(command(['npm', 'test'], false), undefined, undefined);
     expect(asked(r)).toEqual({
+      commandClass: 'C2',
       standing: 'not-pre-approved',
-      filesChanged: false,
-      grantOutdated: false,
       runsCode: false,
       protectedPath: false,
       cwd: PROJECT,
-      offers: { session: true, remember: true },
+      offers: { session: true },
     });
     expect(r.prompt.mock.calls[0]?.[1], 'the cacheable flag is the session offer').toBe(true);
   });
 
   it.each([
     [{ commandAdmitted: true }, 'allowlisted'],
-    [{ remembered: true }, 'remembered'],
+    [{ commandAdmitted: false }, 'not-pre-approved'],
   ] as const)('says %j as the standing %s', async (change, standing) => {
-    const r = cardRig({
-      answer: { outcome: 'approve', scope: 'once' },
-      store: { matches: () => 'remembered' in change },
-    });
-    await r.confirm(command(['npm', 'test'], 'commandAdmitted' in change), undefined, undefined);
+    const r = cardRig({ answer: ONCE });
+    await r.confirm(command(['npm', 'test'], change.commandAdmitted), undefined, undefined);
     expect(asked(r)?.standing).toBe(standing);
   });
 
-  it('Remember writes the grant for this exact argv, then behaves as Session: the same command does not ask again', async () => {
-    const remember = vi.fn(() => Promise.resolve({ ok: true }));
-    const r = cardRig({
-      answer: { outcome: 'approve', scope: 'remember' },
-      store: { ...writable, remember },
-    });
-    const decision = await r.confirm(command(['npm', 'test'], false), undefined, undefined);
-    expect(remember).toHaveBeenCalledExactlyOnceWith(['npm', 'test']);
-    if (decision.outcome !== 'approve') throw new Error('expected an approval');
-    decision.onDispatchSucceeded?.();
-    expect(r.cache.isAlwaysCommand(['npm', 'test'])).toBe(true);
-    expect(await r.confirm(command(['npm', 'test'], false), undefined, undefined)).toEqual({
-      outcome: 'approve',
-    });
-    expect(r.prompt).toHaveBeenCalledTimes(1);
-  });
+  it.each<ChatMode>(['ask', 'accept-edits'])(
+    '%s: the card offers Session for an ordinary command and the verify kind for a test command, and no other answer',
+    async (mode) => {
+      const ordinary = cardRig({ mode, answer: ONCE });
+      await ordinary.confirm(command(['npm', 'run', 'deploy'], false), undefined, undefined);
+      expect(Object.keys(asked(ordinary)?.offers ?? {})).toEqual(['session']);
+      expect(asked(ordinary)?.offers.session).toBe(true);
 
-  it.each([
-    ['no-key', 'the OS keychain is not available'],
-    ['unwritable', 'could not be written'],
-    ['full', 'is full'],
-    ['unreadable', 'could not be read'],
-    [undefined, 'it could not be written'],
-  ])(
-    'a Remember that cannot be written (%s) approves this call once and says why, without the command',
-    async (reason, phrase) => {
-      const r = cardRig({
-        answer: { outcome: 'approve', scope: 'remember' },
-        store: {
-          ...writable,
-          remember: () =>
-            Promise.resolve({ ok: false, ...(reason === undefined ? {} : { reason }) }),
+      const verify = cardRig({ mode, answer: ONCE });
+      await verify.confirm(
+        {
+          ...command(['pnpm', 'test'], false),
+          preparedCommand: { cwd: PROJECT, executableTrusted: true, operands: 'admitted' },
         },
-      });
-      const decision = await r.confirm(
-        command(['npm', 'test', 'SECRET-ARG'], false),
         undefined,
         undefined,
       );
-      expect(decision.outcome).toBe('approve');
-      if (decision.outcome === 'approve') decision.onDispatchSucceeded?.();
-      expect(
-        r.cache.isAlwaysCommand(['npm', 'test', 'SECRET-ARG']),
-        'a failed Remember is not a Session either',
-      ).toBe(false);
-      expect(r.notes).toHaveLength(1);
-      expect(r.notes[0]).toContain(phrase);
-      expect(r.notes[0]).not.toContain('SECRET-ARG');
+      expect(asked(verify)?.offers).toEqual({ session: false, kind: 'verify' });
     },
   );
-
-  it('Remember is not offered without a store that can write, for a code carrier, or for a protected path; an answer that was not offered is Once', async () => {
-    const remember = vi.fn(() => Promise.resolve({ ok: true }));
-    const cases: readonly {
-      argv: readonly string[];
-      store: NonNullable<Parameters<typeof cardRig>[0]['store']>;
-      offers: unknown;
-    }[] = [
-      {
-        argv: ['npm', 'test'],
-        store: { matches: () => false },
-        offers: { session: true, remember: false },
-      },
-      {
-        argv: ['npm', 'test'],
-        store: { canRemember: () => ({ ok: false }), remember },
-        offers: { session: true, remember: false },
-      },
-      {
-        argv: ['bash', '-c', 'make'],
-        store: { ...writable, remember },
-        offers: { session: true, remember: false },
-      },
-      {
-        argv: ['cat', '.env'],
-        store: { ...writable, remember },
-        offers: { session: false, remember: false },
-      },
-    ];
-    for (const item of cases) {
-      const r = cardRig({ answer: { outcome: 'approve', scope: 'remember' }, store: item.store });
-      const decision = await r.confirm(command(item.argv, false), undefined, undefined);
-      expect(asked(r)?.offers).toEqual(item.offers);
-      if (decision.outcome === 'approve') decision.onDispatchSucceeded?.();
-      expect(r.cache.isAlwaysCommand(item.argv)).toBe(false);
-    }
-    expect(remember, 'nothing was written for any of them').not.toHaveBeenCalled();
-  });
 
   it('a Session answer to a card that did not offer it is Once: a protected path is answered once only', async () => {
     const r = cardRig({ answer: { outcome: 'approve', scope: 'always' } });
     const decision = await r.confirm(command(['cat', '.env'], false), undefined, undefined);
     expect(asked(r)?.protectedPath).toBe(true);
+    expect(asked(r)?.offers).toEqual({ session: false });
     if (decision.outcome === 'approve') decision.onDispatchSucceeded?.();
     expect(r.cache.isAlwaysCommand(['cat', '.env'])).toBe(false);
   });
 
-  it('a code carrier is answered Once or Session, and says so', async () => {
-    const r = cardRig({
-      answer: { outcome: 'approve', scope: 'always' },
-      store: { ...writable, remember: () => Promise.resolve({ ok: true }) },
-    });
+  it('a code carrier is answered Once only, and says so', async () => {
+    const r = cardRig({ answer: { outcome: 'approve', scope: 'always' } });
     const decision = await r.confirm(
       command(['env', 'FOO=1', 'make'], false),
       undefined,
       undefined,
     );
     expect(asked(r)?.runsCode).toBe(true);
+    expect(asked(r)?.offers).toEqual({ session: false });
     if (decision.outcome === 'approve') decision.onDispatchSucceeded?.();
-    expect(r.cache.isAlwaysCommand(['env', 'FOO=1', 'make'])).toBe(true);
+    expect(r.cache.isAlwaysCommand(['env', 'FOO=1', 'make'])).toBe(false);
   });
 
-  it('a denial is a denial: nothing is written and nothing is remembered', async () => {
-    const remember = vi.fn(() => Promise.resolve({ ok: true }));
-    const r = cardRig({
-      answer: { outcome: 'reject', reason: 'no' },
-      store: { ...writable, remember },
-    });
+  it('a denial is a denial: nothing is approved for the session', async () => {
+    const r = cardRig({ answer: { outcome: 'reject', reason: 'no' } });
     expect(await r.confirm(command(['npm', 'test'], false), undefined, undefined)).toEqual({
       outcome: 'reject',
       reason: 'no',
     });
-    expect(remember).not.toHaveBeenCalled();
+    expect(r.cache.isAlwaysCommand(['npm', 'test'])).toBe(false);
   });
 
-  it('with the session offer off the card offers neither Session nor Remember', async () => {
-    const r = cardRig({
-      answer: { outcome: 'approve', scope: 'once' },
-      sessionGrants: false,
-      store: { ...writable, remember: () => Promise.resolve({ ok: true }) },
-    });
+  it('with the session offer off the card offers neither Session nor anything else', async () => {
+    const r = cardRig({ answer: ONCE, sessionGrants: false });
     await r.confirm(command(['npm', 'test'], false), undefined, undefined);
-    expect(asked(r)?.offers).toEqual({ session: false, remember: false });
+    expect(asked(r)?.offers).toEqual({ session: false });
   });
 
-  it('auto asks for an unknown command with the same facts, and Remember there also writes the grant', async () => {
-    const remember = vi.fn(() => Promise.resolve({ ok: true }));
-    const r = cardRig({
-      mode: 'auto',
-      answer: { outcome: 'approve', scope: 'remember' },
-      store: { ...writable, remember },
-    });
+  it('auto asks only at a hard stop, and that card offers Once only whatever the host offers', async () => {
+    const r = cardRig({ mode: 'auto', answer: ONCE });
     await r.confirm(command(['npm', 'test'], false), undefined, undefined);
-    expect(asked(r)?.offers.remember).toBe(true);
-    expect(remember).toHaveBeenCalledOnce();
+    expect(r.prompt, 'an ordinary command runs').not.toHaveBeenCalled();
+    await r.confirm(command(['git', 'push', '--force'], false), undefined, undefined);
+    expect(r.prompt).toHaveBeenCalledOnce();
+    expect(asked(r)).toMatchObject({ standing: 'not-pre-approved', offers: { session: false } });
+    expect(r.prompt.mock.calls[0]?.[5]?.why).toBe('stop_remote');
+  });
+
+  it.each([
+    [['sudo', 'ls'], 'stop_privilege'],
+    [['git', 'push', '--force'], 'stop_remote'],
+    [['rm', '-rf', '/etc/x'], 'stop_outside'],
+    [['git', 'reset', '--hard'], 'stop_discard'],
+    [['sudo', 'cat', '.env'], 'protected_path'],
+  ] as const)('%j is asked because %s, in every mode', async (argv, why) => {
+    for (const mode of ['ask', 'accept-edits', 'auto'] as const) {
+      const r = cardRig({ mode, answer: ONCE });
+      await r.confirm(command(argv, false), undefined, undefined);
+      expect(r.prompt.mock.calls[0]?.[5]?.why, mode).toBe(why);
+    }
   });
 });
 
-describe('the command card hook, round 1 test review: what reaches the prompt and what a Remember is linked to', () => {
-  const store = (
-    overrides: {
-      remember?: () => Promise<{ ok: boolean; reason?: string; id?: string }>;
-      canRemember?: () => { ok: boolean };
-    } = {},
-  ) => ({
-    matches: () => false,
-    canRemember: overrides.canRemember ?? (() => ({ ok: true })),
-    remember: overrides.remember ?? (() => Promise.resolve({ ok: true, id: 'grant-7' })),
-  });
-  function make(
-    answer: ApprovalAnswer,
-    grants: ReturnType<typeof store> | { matches: () => boolean },
-  ) {
+describe('the command card hook: what reaches the prompt', () => {
+  function make(answer: ApprovalAnswer) {
     const cache = new ApprovalCache();
     const prompt = vi.fn<ApprovalPrompt>(() => Promise.resolve(answer));
     const policy = buildTurnPolicy('ask', {
+      autoAccepted: () => true,
       commandPaths: undefined,
+      reviewer: undefined,
+      commandProject: TEST_COMMAND_PROJECT,
+      instructionFloor: undefined,
+      decisionLog: undefined,
       governed: new Set(['run_command']),
       prompt,
       cache,
       commandSessionGrants: true,
       commandCwd: '/work/project',
-      commandGrants: grants,
     });
-    return { confirm: policy.confirm!, prompt, cache };
+    if (policy.confirm === undefined) throw new Error('a policy always has a confirm hook');
+    return { confirm: policy.confirm, prompt, cache };
   }
 
   it('hands the prompt the abort signal and the live preview it was given', async () => {
-    const r = make({ outcome: 'approve', scope: 'once' }, store());
+    const r = make({ outcome: 'approve', scope: 'once' });
     const controller = new AbortController();
     const live = {
       callId: 'c',
@@ -633,8 +534,8 @@ describe('the command card hook, round 1 test review: what reaches the prompt an
     expect(r.prompt.mock.calls[0]?.[3]).toBe(live);
   });
 
-  it('Remember is not offered over a preview that shows nothing, or a delivered saved result', async () => {
-    const blank = make({ outcome: 'approve', scope: 'remember' }, store());
+  it('no session answer is offered over a preview that shows nothing, or a delivered saved result', async () => {
+    const blank = make({ outcome: 'approve', scope: 'always' });
     await blank.confirm(
       {
         toolId: 'run_command',
@@ -646,96 +547,17 @@ describe('the command card hook, round 1 test review: what reaches the prompt an
       undefined,
       undefined,
     );
-    expect(blank.prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false, remember: false });
-    const saved = make({ outcome: 'approve', scope: 'remember' }, store());
+    expect(blank.prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false });
+    const saved = make({ outcome: 'approve', scope: 'always' });
     await saved.confirm(command(['npm', 'test'], false), undefined, {
       callId: 'c',
       preview: { kind: 'saved-result', fields: [] },
     });
-    expect(saved.prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false, remember: false });
-  });
-
-  it('a store that cannot say it can write, or has no remember, never offers Remember', async () => {
-    const noCheck = make(
-      { outcome: 'approve', scope: 'once' },
-      { matches: () => false, remember: () => Promise.resolve({ ok: true }) },
-    );
-    await noCheck.confirm(command(['npm', 'test'], false), undefined, undefined);
-    expect(noCheck.prompt.mock.calls[0]?.[4]?.offers.remember).toBe(false);
-    const noRemember = make(
-      { outcome: 'approve', scope: 'once' },
-      { matches: () => false, canRemember: () => ({ ok: true }) },
-    );
-    await noRemember.confirm(command(['npm', 'test'], false), undefined, undefined);
-    expect(noRemember.prompt.mock.calls[0]?.[4]?.offers.remember).toBe(false);
-  });
-
-  it('a Remember is linked to its grant, so withdrawing the grant withdraws this chat’s session approval of it', async () => {
-    const r = make({ outcome: 'approve', scope: 'remember' }, store());
-    const decision = await r.confirm(command(['npm', 'test'], false), undefined, undefined);
-    if (decision.outcome === 'approve') decision.onDispatchSucceeded?.();
-    expect(r.cache.isAlwaysCommand(['npm', 'test'])).toBe(true);
-    expect(r.cache.forgetCommandsByGrant('another-grant')).toBe(0);
-    expect(r.cache.isAlwaysCommand(['npm', 'test'])).toBe(true);
-    expect(r.cache.forgetCommandsByGrant('grant-7')).toBe(1);
-    expect(r.cache.isAlwaysCommand(['npm', 'test']), 'it asks again now').toBe(false);
-  });
-
-  it('a plain Session answer is not linked to any grant: withdrawing a grant leaves it', async () => {
-    const r = make({ outcome: 'approve', scope: 'always' }, store());
-    const decision = await r.confirm(command(['npm', 'test'], false), undefined, undefined);
-    if (decision.outcome === 'approve') decision.onDispatchSucceeded?.();
-    expect(r.cache.forgetCommandsByGrant('grant-7')).toBe(0);
-    expect(r.cache.isAlwaysCommand(['npm', 'test'])).toBe(true);
-  });
-
-  it('a remember answer on a card that is not a command’s caches nothing: it is only ever Once there', async () => {
-    const cache = new ApprovalCache();
-    const prompt = vi.fn<ApprovalPrompt>(() =>
-      Promise.resolve<ApprovalAnswer>({ outcome: 'approve', scope: 'remember' }),
-    );
-    const policy = buildTurnPolicy('ask', {
-      governed: new Set(['fs_write']),
-      prompt,
-      cache,
-      commandPaths: undefined,
-    });
-    const decision = await policy.confirm!(
-      {
-        toolId: 'write_file',
-        action: 'fs_write',
-        preview: { path: 'a.txt' },
-        unredactedPreview: { path: 'a.txt' },
-      },
-      undefined,
-      undefined,
-    );
-    if (decision.outcome === 'approve') decision.onDispatchSucceeded?.();
-    expect(cache.isAlways('write_file')).toBe(false);
-  });
-
-  it('a success tells the person where it went and that auto will run it unasked', async () => {
-    const notes: string[] = [];
-    const cache = new ApprovalCache();
-    const policy = buildTurnPolicy('ask', {
-      commandPaths: undefined,
-      governed: new Set(['run_command']),
-      prompt: () => Promise.resolve<ApprovalAnswer>({ outcome: 'approve', scope: 'remember' }),
-      cache,
-      commandSessionGrants: true,
-      commandGrants: store(),
-      notify: (message) => notes.push(message),
-    });
-    await policy.confirm!(command(['npm', 'test'], false), undefined, undefined);
-    expect(notes).toEqual([
-      'Allowed now and remembered for this project. This chat will not ask about it again; later chats ask in ask mode and run it unasked in auto mode until a file write changes the project. /permissions lists it and takes it back.',
-    ]);
+    expect(saved.prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false });
   });
 });
 
-describe('a remembered grant that a recorded file write outdated, a listed command, and a protected path from the cwd (ADR-0138, PR #101 review)', () => {
-  type Standing = 'none' | 'fresh' | 'stale';
-  const TEST = ['npm', 'test'] as const;
+describe('a session approval and the protected path of the directory this chat runs in (PR #101 review)', () => {
   const WRITE: ToolApprovalRequest = {
     toolId: 'write_file',
     action: 'fs_write',
@@ -743,255 +565,99 @@ describe('a remembered grant that a recorded file write outdated, a listed comma
     unredactedPreview: { path: 'a.txt' },
   };
 
-  function build(
-    mode: ChatMode,
-    options: {
-      readonly standing?: (argv: readonly string[]) => Standing;
-      readonly answer?: ApprovalAnswer;
-      readonly cwd?: string;
-    } = {},
-  ) {
-    const standing = options.standing ?? ((): Standing => 'none');
+  function build(mode: ChatMode, cwd: string) {
     const cache = new ApprovalCache();
-    const remember = vi.fn((argv: readonly string[]) => {
-      void argv;
-      return Promise.resolve({ ok: true, id: 'grant-9' });
-    });
-    const noteFileWrite = vi.fn(() => true);
     const prompt = vi.fn<ApprovalPrompt>(() =>
-      Promise.resolve(options.answer ?? { outcome: 'approve', scope: 'once' }),
+      Promise.resolve({ outcome: 'approve', scope: 'once' }),
     );
     const policy = buildTurnPolicy(mode, {
+      autoAccepted: () => true,
       commandPaths: undefined,
+      reviewer: undefined,
+      commandProject: TEST_COMMAND_PROJECT,
+      instructionFloor: undefined,
+      decisionLog: undefined,
       governed: new Set(['run_command', 'fs_write']),
       prompt,
       cache,
       commandSessionGrants: true,
-      commandCwd: options.cwd ?? '/work/project',
-      commandGrants: {
-        matches: (argv) => standing(argv) !== 'none',
-        standing,
-        noteFileWrite,
-        canRemember: () => ({ ok: true }),
-        remember,
-      },
+      commandCwd: cwd,
     });
     if (policy.confirm === undefined) throw new Error('a policy always has a confirm hook');
-    return {
-      confirm: policy.confirm,
-      prompt,
-      remember,
-      noteFileWrite,
-      cache,
-      facts: () => prompt.mock.calls.at(-1)?.[4],
-    };
+    return { confirm: policy.confirm, prompt, cache };
   }
 
-  it('auto: a grant that stands runs unasked; one a write outdated asks, and its card says why and offers to renew it', async () => {
-    const fresh = build('auto', { standing: () => 'fresh' });
-    expect(await fresh.confirm(command(TEST, false), undefined, undefined)).toEqual({
-      outcome: 'approve',
-    });
-    expect(fresh.prompt).not.toHaveBeenCalled();
-
-    const stale = build('auto', { standing: () => 'stale' });
-    await stale.confirm(command(TEST, false), undefined, undefined);
-    expect(stale.prompt).toHaveBeenCalledTimes(1);
-    expect(stale.facts()).toMatchObject({
-      standing: 'remembered',
-      grantOutdated: true,
-      offers: { session: true, remember: true },
-    });
-  });
-
-  it('ask and accept-edits ask about a command whatever the standing, so an outdated grant changes nothing there', async () => {
-    for (const mode of ['ask', 'accept-edits'] as const) {
-      for (const standing of ['none', 'fresh', 'stale'] as const) {
-        const r = build(mode, { standing: () => standing });
-        await r.confirm(command(TEST, false), undefined, undefined);
-        expect(r.prompt, `${mode} ${standing}`).toHaveBeenCalledTimes(1);
-        // Only `auto` consults a grant, so only there does an outdated one say why the card asks; Remember still renews it anywhere.
-        expect(r.facts(), `${mode} ${standing}`).toMatchObject({
-          grantOutdated: false,
-          offers: { remember: standing !== 'fresh' },
-        });
-      }
-    }
-  });
-
-  it('Remember on an outdated grant renews it (the store is asked to remember again) and the chat stops asking, like any Remember', async () => {
-    const r = build('auto', {
-      standing: () => 'stale',
-      answer: { outcome: 'approve', scope: 'remember' },
-    });
-    const decision = await r.confirm(command(TEST, false), undefined, undefined);
-    expect(decision).toMatchObject({ outcome: 'approve' });
-    expect(r.remember).toHaveBeenCalledTimes(1);
-    expect(r.remember).toHaveBeenCalledWith(TEST);
-    // The session approval a Remember leaves is committed once the call has really run.
-    if (decision.outcome === 'approve') decision.onDispatchSucceeded?.();
-    expect(r.cache.isAlwaysCommand(TEST)).toBe(true);
-    await r.confirm(command(TEST, false), undefined, undefined);
-    expect(r.prompt).toHaveBeenCalledTimes(1); // the second call needed no card
-  });
-
-  it('a listed command is offered Remember, and the grant it writes is the person’s own: auto does not run a listed command unasked', async () => {
-    const r = build('auto', { answer: { outcome: 'approve', scope: 'remember' } });
-    await r.confirm(command(LS, true), undefined, undefined);
-    expect(r.facts()).toMatchObject({ standing: 'allowlisted', offers: { remember: true } });
-    expect(r.remember).toHaveBeenCalledWith(LS);
-    // Without a grant a listed command asks in auto, every time.
-    const plain = build('auto');
-    await plain.confirm(command(LS, true), undefined, undefined);
-    await plain.confirm(command(LS, true), undefined, undefined);
-    expect(plain.prompt).toHaveBeenCalledTimes(2);
-  });
-
-  it('a listed AND remembered command that a write has since changed says why it asks: the person’s grant is the standing on the card', async () => {
-    const r = build('auto', { standing: () => 'stale' });
-    await r.confirm(command(TEST, true), undefined, undefined);
-    expect(r.facts()).toMatchObject({ standing: 'remembered', grantOutdated: true });
-    const afterWrite = build('auto', { standing: () => 'fresh' });
-    await afterWrite.confirm(WRITE, undefined, undefined); // auto approves the write
-    await afterWrite.confirm(command(TEST, true), undefined, undefined);
-    expect(afterWrite.facts()).toMatchObject({ standing: 'remembered', filesChanged: true });
-  });
-
-  it('a grant does not run an argument that reaches a protected path from the directory this chat runs in: `cat id_rsa` from ~/.ssh asks', async () => {
+  it('an approval does not run an argument that reaches a protected path from the directory this chat runs in: `cat id_rsa` from ~/.ssh asks', async () => {
     const argv = ['cat', 'id_rsa'];
-    const fromSsh = build('auto', { standing: () => 'fresh', cwd: '/home/u/.ssh' });
+    const fromSsh = build('auto', '/home/u/.ssh');
+    fromSsh.cache.rememberAlwaysCommand(argv);
     await fromSsh.confirm(command(argv, false), undefined, undefined);
     expect(fromSsh.prompt).toHaveBeenCalledTimes(1);
-    const fromProject = build('auto', { standing: () => 'fresh', cwd: '/home/u/project' });
+    const fromProject = build('auto', '/home/u/project');
+    fromProject.cache.rememberAlwaysCommand(argv);
     expect(await fromProject.confirm(command(argv, false), undefined, undefined)).toEqual({
       outcome: 'approve',
     });
     expect(fromProject.prompt).not.toHaveBeenCalled();
   });
 
-  it('every approved file write is recorded for the project (once per write), and a refused write is not', async () => {
-    const approving = build('accept-edits');
-    await approving.confirm(WRITE, undefined, undefined);
-    await approving.confirm(WRITE, undefined, undefined);
-    expect(approving.noteFileWrite).toHaveBeenCalledTimes(2);
-    // A card-approved write in `ask` counts too; a command approved on a card is not a write.
-    const asked = build('ask');
-    await asked.confirm(WRITE, undefined, undefined);
-    await asked.confirm(command(TEST, false), undefined, undefined);
-    expect(asked.noteFileWrite).toHaveBeenCalledTimes(1);
-    const refusing = build('ask', { answer: { outcome: 'reject', reason: 'no' } });
-    await refusing.confirm(WRITE, undefined, undefined);
-    expect(refusing.noteFileWrite).not.toHaveBeenCalled();
-    const plan = build('plan');
-    await plan.confirm(WRITE, undefined, undefined);
-    expect(plan.noteFileWrite).not.toHaveBeenCalled();
+  it('a command approved on a card is not a file write: it pauses nothing, and an approved write does', async () => {
+    const inAsk = build('ask', '/work/project');
+    inAsk.cache.allowVerify(inAsk.cache.writeEpoch);
+    await inAsk.confirm(command(['npm', 'test'], false), undefined, undefined);
+    expect(inAsk.cache.verifyKind(), 'a command is not a write').toBe('live');
+    await inAsk.confirm(WRITE, undefined, undefined);
+    expect(inAsk.cache.verifyKind(), 'a card-approved write in ask counts').toBe('paused');
+    expect(inAsk.prompt).toHaveBeenCalledTimes(2);
+
+    const edits = build('accept-edits', '/work/project');
+    edits.cache.allowVerify(edits.cache.writeEpoch);
+    await edits.confirm(WRITE, undefined, undefined);
+    expect(edits.cache.verifyKind(), 'an accept-edits write counts').toBe('paused');
+    expect(edits.prompt).not.toHaveBeenCalled();
   });
 });
 
-describe('a Remember answered while the call is being cancelled leaves no grant the person did not see (ADR-0118 §2)', () => {
-  const NOTE_SUCCESS =
-    'Allowed now and remembered for this project. This chat will not ask about it again; later chats ask in ask mode and run it unasked in auto mode until a file write changes the project. /permissions lists it and takes it back.';
-  const NOTE_CANCELLED =
-    'Remembered for this project, but the call was cancelled. /permissions lists it and takes it back.';
-  const ARGV = ['npm', 'test'] as const;
-
-  /** A real policy with a fake grants store; the prompt answers Remember, optionally after running `beforeAnswer`. */
-  function abortRig(options: {
-    readonly remember: (argv: readonly string[]) => Promise<{ ok: boolean; id?: string }>;
-    readonly beforeAnswer?: () => void;
-  }) {
-    const cache = new ApprovalCache();
-    const notes: string[] = [];
-    const prompt = vi.fn<ApprovalPrompt>(() => {
-      options.beforeAnswer?.();
-      return Promise.resolve({ outcome: 'approve', scope: 'remember' });
-    });
-    const remember = vi.fn(options.remember);
-    const policy = buildTurnPolicy('ask', {
-      commandPaths: undefined,
-      governed: new Set(['run_command']),
-      prompt,
-      cache,
-      commandSessionGrants: true,
-      commandCwd: '/work/project',
-      notify: (message) => notes.push(message),
-      commandGrants: { matches: () => false, canRemember: () => ({ ok: true }), remember },
-    });
-    if (policy.confirm === undefined) throw new Error('a policy always has a confirm hook');
-    return { confirm: policy.confirm, cache, notes, remember, prompt };
-  }
-
-  /** What the hook rejects with, or `undefined` when it resolved. */
-  async function rejection(promise: Promise<unknown>): Promise<unknown> {
-    try {
-      await promise;
-    } catch (error) {
-      return error;
-    }
-    return undefined;
-  }
-
-  function expectAbortError(error: unknown): void {
-    expect(error, 'the hook rejected').toBeInstanceOf(Error);
-    expect(error instanceof Error ? error.name : undefined).toBe('AbortError');
-  }
-
-  it('an answer given after the call was cancelled writes NO grant and ends as the cancellation it is', async () => {
-    const controller = new AbortController();
-    const r = abortRig({
-      remember: () => Promise.resolve({ ok: true, id: 'grant-1' }),
-      beforeAnswer: () => controller.abort(),
-    });
-    const error = await rejection(r.confirm(command(ARGV, false), controller.signal, undefined));
-    expect(r.prompt, 'the card was shown').toHaveBeenCalledOnce();
-    expect(r.remember, 'no standing grant behind a cancelled call').not.toHaveBeenCalled();
-    expectAbortError(error);
-    expect(r.notes, 'nothing is claimed as allowed or remembered').toEqual([]);
-    expect(r.cache.isAlwaysCommand(ARGV), 'and no session approval either').toBe(false);
+describe('a file moved, created or deleted pauses the verify kind once it happened (ADR-0154)', () => {
+  const structural = (toolId: string): ToolApprovalRequest => ({
+    toolId,
+    action: 'fs_write',
+    preview: { path: 'a.txt' },
+    coverage: { state: 'covered' },
   });
+  const MODES: readonly ChatMode[] = ['ask', 'accept-edits', 'auto'];
+  const CHANGES = ['move_file', 'make_directory', 'delete_file'] as const;
 
-  it('a write that finishes as the call is cancelled keeps the grant, says so ONCE, and then cancels', async () => {
-    const controller = new AbortController();
-    const r = abortRig({
-      remember: () => {
-        controller.abort();
-        return Promise.resolve({ ok: true, id: 'grant-2' });
-      },
-    });
-    const error = await rejection(r.confirm(command(ARGV, false), controller.signal, undefined));
-    expect(r.remember).toHaveBeenCalledExactlyOnceWith(ARGV);
-    expectAbortError(error);
-    expect(
-      r.notes,
-      'the grant stands, so the person is told it does; never the success notice',
-    ).toEqual([NOTE_CANCELLED]);
-    expect(r.cache.isAlwaysCommand(ARGV), 'a cancelled call is not a session approval').toBe(false);
-  });
+  it.each(MODES.flatMap((mode) => CHANGES.map((toolId) => ({ mode, toolId }))))(
+    '$mode, $toolId: the approval carries the hook that pauses it, and the hook says so once',
+    async ({ mode, toolId }) => {
+      const notices: string[] = [];
+      const r = rig(mode, { notify: (message) => notices.push(message) });
+      r.cache.allowVerify(r.cache.writeEpoch);
+      expect(r.cache.verifyKind(), 'the control: live before the change').toBe('live');
 
-  it('a cancelled write that FAILED is not announced as a remembered grant', async () => {
-    const controller = new AbortController();
-    const r = abortRig({
-      remember: () => {
-        controller.abort();
-        return Promise.resolve({ ok: false });
-      },
-    });
-    await r.confirm(command(ARGV, false), controller.signal, undefined);
-    // Nothing stands, so there is no "remembered" claim; the failure is reported as it always is.
-    expect(r.notes).toEqual(['Allowed once, but not remembered: it could not be written.']);
-  });
+      const decision = await r.confirm(structural(toolId), undefined, undefined);
+      if (decision.outcome !== 'approve') throw new Error('the structural change was not approved');
+      const onMutation = decision.onMutation;
+      if (onMutation === undefined) throw new Error('the approval carries no hook for the change');
+      expect(r.cache.verifyKind(), 'approving is not the change: nothing is paused yet').toBe(
+        'live',
+      );
+      expect(notices).toEqual([]);
 
-  it('without a cancellation the same answer approves with the session scope and says it was remembered', async () => {
-    const controller = new AbortController();
-    const r = abortRig({ remember: () => Promise.resolve({ ok: true, id: 'grant-3' }) });
-    const decision = await r.confirm(command(ARGV, false), controller.signal, undefined);
-    expect(r.remember).toHaveBeenCalledExactlyOnceWith(ARGV);
-    expect(r.notes).toEqual([NOTE_SUCCESS]);
-    expect(decision.outcome).toBe('approve');
-    if (decision.outcome === 'approve') decision.onDispatchSucceeded?.();
-    expect(r.cache.isAlwaysCommand(ARGV), 'the grant is also this chat’s session approval').toBe(
-      true,
-    );
-    expect(r.cache.forgetCommandsByGrant('grant-3'), 'and it is linked to its grant').toBe(1);
-  });
+      onMutation();
+      expect(r.cache.verifyKind(), 'the change happened: the kind is paused').toBe('paused');
+      onMutation();
+      expect(
+        notices,
+        'said once, however often the engine reports it, and not where nothing asks',
+      ).toEqual(
+        mode === 'auto' ? [] : ['A file was written: verify commands ask again in this chat.'],
+      );
+      // The next verify command asks, as it does after any file write.
+      const askedBefore = r.asked();
+      await r.confirm(VERIFY, undefined, undefined);
+      expect(r.asked() - askedBefore, 'in auto nothing asks').toBe(mode === 'auto' ? 0 : 1);
+    },
+  );
 });

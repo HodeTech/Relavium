@@ -532,3 +532,5 @@ See [ADR-0104](0104-unknown-provider-usage-is-durable-cost-uncertainty.md) and t
 > product names/comparison references are removed from the explanatory prose.
 > The technical decision, status and guarantees are unchanged. See the
 > [documentation direction](../analysis/README.md#maintainer-documentation-direction--2026-11-15).
+
+> Amended 2026-11-30: [ADR-0150](0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) extends §11 with published context-tier cache-write rates and the cache eligibility check.

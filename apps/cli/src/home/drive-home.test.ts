@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
@@ -31,7 +31,12 @@ import {
   runMigrations,
   type DbClient,
 } from '@relavium/db';
-import { RunEventSchema, type ReasoningEffort, type RunEvent } from '@relavium/shared';
+import {
+  NOTE_DEFAULTS,
+  RunEventSchema,
+  type ReasoningEffort,
+  type RunEvent,
+} from '@relavium/shared';
 import type { AskUserDelegate, AskUserRequest, ToolRoundLimitHook } from '@relavium/core';
 import type { LlmProvider, LlmRequest, StreamChunk } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -46,18 +51,18 @@ import {
   type BuildChatSessionOptions,
 } from '../chat/session-host.js';
 import { applyChatMode, makeChatModeEnv } from '../chat/chat-mode-host.js';
-import { scriptedProvider, scriptedResolver, stop, textTurn } from '../chat/test-support.js';
+import {
+  captureAnthropicTextTurns,
+  scriptedProvider,
+  scriptedResolver,
+  stop,
+  textTurn,
+} from '../chat/test-support.js';
 import { createConsentGate, type ConsentSubject } from '../engine/mcp-consent-gate.js';
 import type { ProviderResolver } from '../engine/providers.js';
-import { findProjectConfigDir } from '../config/paths.js';
-import type { KeychainStore } from '../secrets/keychain.js';
-import {
-  commandGrantRoot,
-  createCommandGrantStore,
-  type CommandGrantStore,
-} from '../permissions/command-grants.js';
+import { findProjectConfigDir, projectStateRoot } from '../config/paths.js';
 import type { ChatStoreController } from '../render/tui/chat-store.js';
-import { APPROVAL_CONFIRM_MIN_MS, APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
+import { APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
 import { reconcileInterruptedRuns } from '../history/reconcile.js';
 import { terminalOutboxPath } from '../history/open.js';
 import { createFileTerminalOutbox } from '../engine/terminal-outbox.js';
@@ -73,7 +78,11 @@ import type { JobControlLifecycle, SuspendPort } from '../render/suspend.js';
 import { DISABLE_BRACKETED_PASTE } from '../render/tui/home-input.js';
 import { IMPORT_PATH_MESSAGE } from '../render/tui/import-card.js';
 import { POPUP_SELECT_SETTLE_MS } from '../popups/opening-guard.js';
+import { NOTES_EXPORT_ATTENTION } from '../notes/notices.js';
+import { ChatNotes } from '../notes/port.js';
+import * as notesPort from '../popups/notes-port.js';
 import type { PopupHost } from '../popups/popup-host.js';
+import type { KeychainStore } from '../secrets/keychain.js';
 import { PRICING_ACTION_SET, PRICING_NOT_RECORDED } from '../render/tui/pricing-card.js';
 import {
   defaultSubscribeProcessExit,
@@ -95,8 +104,6 @@ vi.setConfig({ testTimeout: 30_000 });
 
 /** The one named bound of every `vi.waitFor` in this file: a wait that needs it is a defect, not a slow machine. */
 const WAIT_MS = 30_000;
-/** The slack a real-clock dwell is waited past its constant, so a key pressed at the edge lands inside the window it needs. */
-const SETTLE_MARGIN_MS = 200;
 
 /**
  * The lines of the report popup the Home has open once it has opened (`/agent`, `/cost`, `/workflows`, `/help`; ADR-0148 §10): the popup is
@@ -244,6 +251,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
   afterEach(() => {
     if (client.sqlite.open) client.sqlite.close();
     rmSync(testHomeDir, { recursive: true, force: true });
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -476,17 +484,28 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       let props: RootAppProps | undefined;
       const store = createSessionStore(client.db);
       const build = vi.fn(buildResumedChatSession);
+      const wire = captureAnthropicTextTurns(['first answer', 'safe answer', 'restored answer']);
+      vi.stubGlobal('fetch', wire.fetch);
+      const { requests, bodies } = wire;
       let available = true;
+      const configPath = join(testHomeDir, 'config.toml');
+      const setCacheMode = (mode: 'auto' | 'off') =>
+        writeFileSync(
+          configPath,
+          `[preferences]\nprompt_cache = "${mode}"\nnode_test_confinement = ${String(mode === 'auto')}\n`,
+          { mode: 0o600 },
+        );
+      setCacheMode(inline ? 'auto' : 'off');
       const { deps } = makeDeps(
         (value) => {
           props = value;
         },
         {
-          global: { ...global, noAltScreen: inline },
+          global: { ...global, configPath, noAltScreen: inline },
           openSessionStore: () => ({ store, db: client.db, close: closeSpy }),
           buildResumedSession: build,
           providers: {
-            ...scriptedResolver([textTurn('first answer'), textTurn('safe answer')]),
+            ...wire.resolver(),
             hasKey: () => available,
           },
         },
@@ -519,6 +538,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
         timeout: WAIT_MS,
       });
       available = false;
+      setCacheMode(inline ? 'off' : 'auto');
       home.controller.handleKey('', { downArrow: true });
       expect(home.controller.getSnapshot().stripFocus).toMatchObject({
         kind: 'session',
@@ -565,6 +585,13 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
         'PRIVATE_CANONICAL',
       );
       expect(build.mock.calls[0]?.[0].record.context.workingDir).toBe(realpathSync.native(cwd));
+      expect(build.mock.calls[0]?.[0].chat.nodeTestConfinement).toBe(!inline);
+      expect(build.mock.calls[0]?.[0].requestContext).toBe('chat');
+      expect(requests).toHaveLength(2);
+      expect(requests[0]?.cache).toEqual(inline ? { enabled: true } : undefined);
+      expect(bodies[0]?.includes('cache_control')).toBe(inline);
+      expect(JSON.stringify(requests[0]?.messages)).toContain('origin=\\"host environment\\"');
+      expect(JSON.stringify(requests[0]?.messages)).toContain('Mode: ask.');
       expect(build.mock.calls[0]?.[0].deferMissingKey).toBe(true);
       expect(
         resumed?.store.getSnapshot().state.transcript.some(
@@ -577,6 +604,15 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
         ),
       ).toBe(true);
       await resumed?.processLine('must not reach the provider');
+      expect(requests).toHaveLength(2);
+      available = true;
+      await resumed?.processLine('continue with the restored context '.repeat(500));
+      expect(requests).toHaveLength(3);
+      expect(requests[2]?.cache).toEqual(inline ? undefined : { enabled: true });
+      expect(bodies[2]?.includes('cache_control')).toBe(!inline);
+      expect(JSON.stringify(requests[2]?.messages)).toContain('origin=\\"host environment\\"');
+      expect(JSON.stringify(requests[2]?.messages)).toContain('Mode: ask.');
+      expect(requests[2]?.messages[0]).not.toEqual(requests[0]?.messages[0]);
       expect(
         store
           .loadFull(first.sessionId)
@@ -1680,16 +1716,18 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     const configFile = join(cwd, 'coupling-config.toml');
     writeFileSync(
       configFile,
-      '[preferences]\ndefault_model = "gpt-4o"\ndefault_provider = "openai"\n',
+      '[preferences]\ndefault_model = "gpt-4o"\ndefault_provider = "openai"\nnode_test_confinement = false\n',
     );
     let captured: RootAppProps | undefined;
     const builtModels: Array<string | undefined> = [];
     const builtProviders: Array<string | undefined> = [];
+    const builtConfinement: Array<boolean | undefined> = [];
     const { deps } = makeDeps((p) => (captured = p), {
       global: { ...global, configPath: configFile },
       buildSession: (args) => {
         builtModels.push(args.chat.defaultModel);
         builtProviders.push(args.chat.defaultProvider);
+        builtConfinement.push(args.chat.nodeTestConfinement);
         return buildChatSession(args);
       },
     });
@@ -1698,7 +1736,10 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     if (props === undefined) throw new Error('the injected render was never invoked');
 
     // The user edits the global config mid-session: a new model of another family, no provider line.
-    writeFileSync(configFile, '[preferences]\ndefault_model = "claude-sonnet-4-6"\n');
+    writeFileSync(
+      configFile,
+      '[preferences]\ndefault_model = "claude-sonnet-4-6"\nnode_test_confinement = true\n',
+    );
 
     type(props, 'hello');
     props.controller.handleKey('', ENTER); // submit ⇒ startChat ⇒ buildSession
@@ -1708,6 +1749,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     // THE FIX: the provider is NOT the stale startup 'openai' — it is undefined (⇒ inferred to anthropic), coupled
     // to the same read that supplied the model. Before M5 this was 'openai' and the turn 404'd.
     expect(builtProviders.at(-1)).toBeUndefined();
+    expect(builtConfinement.at(-1)).toBe(true);
 
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
@@ -1767,8 +1809,6 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     });
     const permissions = props.controller.getSnapshot().session?.settings?.permissions?.port;
     expect(permissions?.surface, 'the session carries the port').toBe('chat');
-    // The port reads the real store through the mocked keychain: no key was ever written, so the project's list is empty and readable.
-    expect(permissions?.load().project).toEqual({ ok: true, rows: [] });
     expect(permissions?.load().session).toEqual([]);
 
     type(props, '/permissions');
@@ -1777,7 +1817,11 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       timeout: WAIT_MS,
     });
     // Nothing remembered and nothing approved: the popup says so, and writes nothing into the Home's notice or the transcript.
-    expect(props.popups?.getSnapshot().frame?.steps[0]?.content.kind).toBe('empty');
+    const permissionContent = props.popups?.getSnapshot().frame?.steps[0]?.content;
+    expect(permissionContent).toMatchObject({ kind: 'report' });
+    if (permissionContent?.kind !== 'report') throw new Error('Expected the permissions report.');
+    expect(permissionContent.lines).toContain('Confinement · unavailable');
+    expect(permissionContent.lines).toContain('Nothing is approved for this session.');
     expect(props.controller.getSnapshot().notice).toBeUndefined();
     closeReport(props);
 
@@ -1992,7 +2036,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     expect(await drivePromise).toBe(EXIT_CODES.success);
   });
 
-  it('ADR-0137 §3 as a popup (MVP-11 unit 8): a bare `relavium permissions` opens the project popup over the real store with no chat behind it, and ends the run when it is closed', async () => {
+  it('ADR-0137 §3 as a popup (MVP-11 unit 8): a bare `relavium permissions` opens the read-only permissions report with no chat behind it, and ends the run when it is closed', async () => {
     // The wired-but-dead field again: a Home built without the port would answer "not available" and every controller test would
     // still pass. This drives the REAL `driveHome` with `openPermissions` and reads what it built.
     let captured: RootAppProps | undefined;
@@ -2005,19 +2049,16 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
       timeout: WAIT_MS,
     });
-    // The popup is the Home's own (from the Home, no session behind it): the project's list is empty and readable, so it is a report of the
-    // same lines, with no "This session" section (there is no session) and the note that says how a command becomes remembered.
+    // The popup is the Home's own (from the Home, no session behind it): a read-only report that reads no store, with no "This session"
+    // section (there is no session) and the note that nothing is approved outside a chat.
     expect(props.controller.getSnapshot().mode).toBe('home');
     expect(props.controller.getSnapshot().session, 'no chat behind it').toBeUndefined();
     expect(popups.getSnapshot().frame?.spec.origin).toBe('home');
     const content = popups.getSnapshot().frame?.steps[0]?.content;
-    const lines =
-      content?.kind === 'report'
-        ? content.lines
-        : content?.kind === 'list'
-          ? content.rows.map((row) => row.label)
-          : [];
-    expect(lines.join('\n')).not.toContain('This session');
+    expect(content?.kind, 'a report, not a list of anything approved').toBe('report');
+    const text = content?.kind === 'report' ? content.lines.join('\n') : '';
+    expect(text).toContain('Nothing is approved here. Commands are approved in a chat.');
+    expect(text).not.toContain('This session');
     // Esc closes it, and the run ends with it: the popup was the whole job.
     popups.input('', { escape: true });
     expect(await drivePromise).toBe(EXIT_CODES.success);
@@ -2100,7 +2141,7 @@ workflow:
       writeFileSync(join(cwd, '.relavium', 'workflows', 'beta.relavium.yaml'), WORKFLOW('beta'));
       createRunPinStore(client.db).pinItem({
         kind: 'workflow',
-        projectRoot: commandGrantRoot(cwd, findProjectConfigDir(cwd, testHomeDir)),
+        projectRoot: projectStateRoot(cwd, findProjectConfigDir(cwd, testHomeDir)),
         ref: 'beta',
         at: 1,
       });
@@ -2739,6 +2780,44 @@ workflow:
       expect(await running).toBe(EXIT_CODES.success);
     };
 
+    it('loads pending Notes when opening an idle chat with instruction files disabled', async () => {
+      writeProjectAgent();
+      const configPath = join(testHomeDir, 'operator.toml');
+      writeFileSync(configPath, '[instructions]\nenabled = false\n');
+      const notes = new ChatNotes(testHomeDir, cwd, NOTE_DEFAULTS, false, false);
+      notes.ready();
+      notes.recordSubmitted({ text: 'Use short decisions in this project.' });
+      const proposal = notes.beginTurn().noteProposal;
+      expect(proposal?.admit()).toBe(true);
+      expect(
+        proposal?.propose({
+          scope: 'project',
+          summary: 'The user prefers short decisions.',
+          quote: 'Use short decisions in this project.',
+        }),
+      ).toBe('inbox');
+      const { providers, requests } = capturingResolver([]);
+      const { props, running, popups } = await onDetail({
+        global: { ...global, configPath },
+        providers,
+      });
+      try {
+        popups.input('c', {});
+        await settledChat(props);
+        await vi.waitFor(() =>
+          expect(props.controller.getSnapshot().session?.store.getSnapshot().state.notesInbox).toBe(
+            1,
+          ),
+        );
+        expect(requests).toEqual([]);
+      } finally {
+        props.controller.handlePaste('/exit');
+        props.controller.handleKey('', ENTER);
+        await vi.waitFor(() => expect(props.controller.getSnapshot().mode).toBe('home'));
+        await leaveHome(props, running);
+      }
+    });
+
     it('binds that agent and no other: the tools the model is offered are the definition’s own, the file is the one the detail showed, and a `/clear` keeps the agent', async () => {
       const file = writeProjectAgent();
       // The agents list and the build share the Home's working directory (`deps.global.cwd`), which is not the process's: the list's
@@ -3241,186 +3320,124 @@ workflow:
     });
   });
 
-  describe('ADR-0137 §3 as a popup (MVP-11 unit 8): the bare Home’s `/permissions` reads the project’s own store, afresh every time', () => {
-    const memoryKeychain = (): KeychainStore => {
-      const entries = new Map<string, string>();
-      return {
-        get: (account) => entries.get(account) ?? null,
-        set: (account, secret) => void entries.set(account, secret),
-        delete: (account) => entries.delete(account),
-      };
-    };
-    /** The store a chat and `relavium permissions` would open for this working directory: the same root, home and key. */
-    const projectStore = (keychain: KeychainStore): CommandGrantStore =>
-      createCommandGrantStore({
-        homeDir: testHomeDir,
-        projectRoot: commandGrantRoot(global.cwd, findProjectConfigDir(global.cwd, testHomeDir)),
-        keychain,
-        findProgram: (name) => Promise.resolve(`/usr/bin/${name}`),
-      });
+  describe('ADR-0137 §3 as a popup (MVP-11 unit 8): the bare Home’s `/permissions` is a read-only report', () => {
     const hostOf = (props: RootAppProps): PopupHost => {
       if (props.popups === undefined) throw new Error('the Home was rendered without a popup host');
       return props.popups;
     };
-    const contentOf = (popups: PopupHost) => {
-      const frame = popups.getSnapshot().frame;
-      return frame?.steps[frame.stepIndex]?.content;
-    };
-    /** The remembered commands the popup lists, as its rows say them. */
-    const rowLabelsOf = (popups: PopupHost): readonly string[] => {
-      const content = contentOf(popups);
-      return content?.kind === 'list'
-        ? content.rows.filter((row) => row.id.startsWith('entry:')).map((row) => row.label.trim())
-        : [];
-    };
-    /**
-     * The popup is on the Home's host. No Home root is mounted, so the test is the popup slot: the frame is on screen, and the opening guard's
-     * settle (real time) is waited out, as the other popups of this file do.
-     */
-    async function settledPopup(popups: PopupHost): Promise<void> {
+
+    it('opens without any selectable row: nothing is approved outside a chat', async () => {
+      let captured: RootAppProps | undefined;
+      const { deps } = makeDeps((p) => (captured = p));
+      const drivePromise = driveHome({ ...deps, openPermissions: true });
+      const props = captured;
+      if (props === undefined) throw new Error('the injected render was never invoked');
+      const popups = hostOf(props);
       await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
         timeout: WAIT_MS,
       });
-      popups.bindVisibility(() => true);
-      popups.bindPageRows(() => 17);
-      popups.bindInnerWidth(() => 66);
-      popups.shown(popups.getSnapshot());
-      await new Promise<void>((resolve) => setTimeout(resolve, POPUP_SELECT_SETTLE_MS + 100));
-    }
-    const openFromPalette = (props: RootAppProps): void => {
-      props.controller.handleKey('/', {});
-      for (const ch of 'permissions') props.controller.handleKey(ch, {});
-      props.controller.handleKey('', ENTER);
-    };
-
-    it('lists the grants remembered for THIS project under THIS home: a wrong root or home would list nothing, silently', async () => {
-      const keychain = memoryKeychain();
-      await projectStore(keychain).remember(['npm', 'test']);
-      let captured: RootAppProps | undefined;
-      const { deps } = makeDeps((p) => (captured = p), { keychain });
-      const drivePromise = driveHome({ ...deps, openPermissions: true });
-      const props = captured;
-      if (props === undefined) throw new Error('the injected render was never invoked');
-      const popups = hostOf(props);
-      await settledPopup(popups);
-      expect(rowLabelsOf(popups)).toEqual(['npm, 1 argument']);
+      const frame = popups.getSnapshot().frame;
+      const content = frame?.steps[frame.stepIndex]?.content;
+      expect(content?.kind).toBe('report');
+      expect(
+        content?.kind === 'report' ? content.lines.join('\n') : '',
+        'the note says where approvals live',
+      ).toContain('Nothing is approved here. Commands are approved in a chat.');
+      popups.input('d', {});
+      expect(popups.getSnapshot().frame?.stepIndex, 'a read-only report arms no withdrawal').toBe(
+        0,
+      );
       popups.input('', { escape: true });
       expect(await drivePromise).toBe(EXIT_CODES.success);
     });
 
-    it('reads a new store on every open: a key another terminal replaced does not leave the long-lived Home listing nothing', async () => {
-      const keychain = memoryKeychain();
-      await projectStore(keychain).remember(['npm', 'test']);
+    it('lists the project’s own allowlist, read again from disk every time the popup opens', async () => {
+      // The wired-but-dead field once more: a port that listed nothing (or the list it read at startup) would still pass every
+      // test that only reads the fixed sentence. The project's `[chat]` allowlist is the one thing this popup exists to show.
+      const configFile = join(cwd, '.relavium', 'project.toml');
+      mkdirSync(dirname(configFile), { recursive: true });
+      writeFileSync(
+        configFile,
+        '[chat]\nallowed_commands = ["npm test", "npm run lint", "node --version"]\nallowed_command_globs = ["git log *", "make *"]\n',
+      );
       let captured: RootAppProps | undefined;
-      const { deps } = makeDeps((p) => (captured = p), { keychain });
+      const { deps } = makeDeps((p) => (captured = p));
       const drivePromise = driveHome(deps);
       const props = captured;
       if (props === undefined) throw new Error('the injected render was never invoked');
       const popups = hostOf(props);
-      openFromPalette(props);
-      await settledPopup(popups);
-      expect(rowLabelsOf(popups)).toEqual(['npm, 1 argument']);
+      const shown = (): string => {
+        const frame = popups.getSnapshot().frame;
+        const content = frame?.steps[frame.stepIndex]?.content;
+        return content?.kind === 'report' ? content.lines.join('\n') : '';
+      };
+      type(props, '/permissions');
+      props.controller.handleKey('', ENTER);
+      await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
+        timeout: WAIT_MS,
+      });
+      expect(shown()).toContain('npm test');
+      // The two lists are told apart by their counts (3 and 2 here, so a swap shows); the rows show the commands first.
+      expect(shown()).toContain('(3 commands, 2 patterns)');
       popups.input('', { escape: true });
       expect(popups.getSnapshot().open).toBe(false);
-      // Another terminal: `relavium permissions revoke --all` (the file and the digest key go), then a chat remembers something new.
-      projectStore(keychain).revokeAll();
-      await projectStore(keychain).remember(['node', '--version']);
-      openFromPalette(props);
-      await settledPopup(popups);
-      expect(rowLabelsOf(popups)).toEqual(['node, 1 argument']);
-      popups.input('', { escape: true });
-      props.controller.handleKey('c', CTRL_C);
-      props.controller.handleKey('c', CTRL_C);
-      expect(await drivePromise).toBe(EXIT_CODES.success);
-    });
 
-    it('withdraws through the Home’s own wrapper, end to end: `d`, then `Enter`, removes the grant from the store a chat reads', async () => {
-      const keychain = memoryKeychain();
-      await projectStore(keychain).remember(['npm', 'test']);
-      expect(projectStore(keychain).list()).toMatchObject({
-        ok: true,
-        grants: [{ program: 'npm' }],
-      });
-      let captured: RootAppProps | undefined;
-      const { deps } = makeDeps((p) => (captured = p), { keychain });
-      const drivePromise = driveHome({ ...deps, openPermissions: true });
-      const props = captured;
-      if (props === undefined) throw new Error('the injected render was never invoked');
-      const popups = hostOf(props);
-      await settledPopup(popups);
-      expect(rowLabelsOf(popups)).toEqual(['npm, 1 argument']);
-      // The controller runs on the real clock here. `[d]` arms the line of its own step; the line counts an `Enter` only on its exact frame
-      // seen on screen, after the confirmation's dwell (800 ms), so the test is the slot that says the frame is on screen and waits it out.
-      popups.input('d', {});
-      expect(popups.getSnapshot().frame?.stepIndex, '[d] arms the withdrawal line').toBe(1);
-      popups.shown(popups.getSnapshot());
-      await new Promise((resolve) =>
-        setTimeout(resolve, APPROVAL_CONFIRM_MIN_MS + SETTLE_MARGIN_MS),
+      // Another terminal edits the repository's config while this Home stays open: the next open lists the new entries, not the old.
+      writeFileSync(
+        configFile,
+        '[chat]\nallowed_commands = ["cargo test", "cargo build"]\nallowed_command_globs = ["ls *", "cat *", "pwd *"]\n',
       );
-      popups.input('', ENTER);
-      expect(projectStore(keychain).list()).toEqual({ ok: true, grants: [] });
-      expect(popups.getSnapshot().frame?.stepIndex, 'back on the list').toBe(0);
-      expect(rowLabelsOf(popups)).toEqual([]);
-      expect(props.notifications?.getSnapshot().current?.text).toBe('Withdrawn: npm, 1 argument');
-      popups.input('', { escape: true });
-      expect(await drivePromise).toBe(EXIT_CODES.success);
-    });
-
-    it('finds the project directory again on every read, as a chat does: a `.relavium/` that appeared since the Home started changes the root', async () => {
-      const keychain = memoryKeychain();
-      const sub = join(cwd, 'sub');
-      mkdirSync(sub);
-      let captured: RootAppProps | undefined;
-      const { deps } = makeDeps((p) => (captured = p), {
-        keychain,
-        global: { ...global, cwd: sub },
+      type(props, '/permissions');
+      props.controller.handleKey('', ENTER);
+      await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
+        timeout: WAIT_MS,
       });
-      const drivePromise = driveHome(deps);
-      const props = captured;
-      if (props === undefined) throw new Error('the injected render was never invoked');
-      // While the Home runs a project directory appears above its working directory (a checkout, a pull, another terminal's `init`); a
-      // chat built from this Home would key its grants by that root, so a grant remembered there is what the Home must list.
-      mkdirSync(join(cwd, '.relavium'));
-      await createCommandGrantStore({
-        homeDir: testHomeDir,
-        projectRoot: commandGrantRoot(sub, findProjectConfigDir(sub, testHomeDir)),
-        keychain,
-        findProgram: (name) => Promise.resolve(`/usr/bin/${name}`),
-      }).remember(['npm', 'test']);
-      const popups = hostOf(props);
-      openFromPalette(props);
-      await settledPopup(popups);
-      expect(rowLabelsOf(popups)).toEqual(['npm, 1 argument']);
+      expect(shown()).toContain('cargo test');
+      expect(shown()).toContain('(2 commands, 3 patterns)');
+      expect(shown()).not.toContain('npm test');
       popups.input('', { escape: true });
       props.controller.handleKey('c', CTRL_C);
       props.controller.handleKey('c', CTRL_C);
       expect(await drivePromise).toBe(EXIT_CODES.success);
     });
 
-    it('is not a first run: a bare `relavium permissions` on a Home with no provider key opens no setup card over the popup', async () => {
+    it('is not a first run: a bare `relavium permissions` on a Home with no provider key opens no setup over the popup', async () => {
       const keylessResolver: ProviderResolver = {
         resolveProvider: () => undefined,
         keyFor: () => {
           throw new Error('no key');
         },
       };
+      const entries = new Map<string, string>();
+      const keychain: KeychainStore = {
+        get: (account) => entries.get(account) ?? null,
+        set: (account, secret) => void entries.set(account, secret),
+        delete: (account) => entries.delete(account),
+      };
       const capture: { props?: RootAppProps } = {};
       const { deps } = makeDeps(
         (p) => {
           capture.props = p;
         },
-        { providers: keylessResolver, keychain: memoryKeychain() },
+        { providers: keylessResolver, keychain },
       );
-      // The production setup is the in-Home popup, started when the renderer is ready, unless the embedding turns it off: take that out.
+      // The production setup is the in-Home popup, started when the renderer is ready, unless the embedding turns it off: take that out,
+      // so the only thing that can keep it from opening is the Home's own rule that a bare `relavium permissions` is not a first run.
       const { firstRunSetup, ...production } = deps;
-      void firstRunSetup;
+      expect(firstRunSetup, 'the harness turns the first run off by default').toBe('off');
       const drivePromise = driveHome({ ...production, openPermissions: true });
       const props = capture.props;
       if (props === undefined) throw new Error('the injected render was never invoked');
       const popups = hostOf(props);
-      await settledPopup(popups);
-      expect(props.nativePrompt?.getSnapshot().active, 'no card over the popup').toBe(false);
-      expect(popups.getSnapshot().frame?.spec.id).toBe('permissions');
+      await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
+        timeout: WAIT_MS,
+      });
+      // The opening guard's settle (real time) is waited out, as the other popups of this file do: a setup that was going to open over
+      // the popup has had its time to.
+      await new Promise<void>((resolve) => setTimeout(resolve, POPUP_SELECT_SETTLE_MS + 100));
+      expect(props.nativePrompt?.getSnapshot().active, 'no setup card over the popup').toBe(false);
+      expect(popups.getSnapshot().frame?.spec.id, 'the popup is what is shown').toBe('permissions');
+      expect(entries.size, 'nothing was stored').toBe(0);
       popups.input('', { escape: true });
       expect(await drivePromise).toBe(EXIT_CODES.success);
     });
@@ -3603,7 +3620,11 @@ workflow:
     // from the screen. The durable row was always intact; this asserts the VIEW. The switch notice lands LAST, so the
     // user reads the prior conversation with an inline "model changed" marker beneath it.
     const carried = reseated?.store.getSnapshot().state.transcript ?? [];
-    expect(carried.map((e) => e.role)).toEqual(['user', 'assistant', 'notice']);
+    const contextNotice = 'Workspace context sent · /cost';
+    expect(carried.filter((entry) => entry.text === contextNotice)).toHaveLength(1);
+    expect(
+      carried.filter((entry) => entry.text !== contextNotice).map((entry) => entry.role),
+    ).toEqual(['user', 'assistant', 'notice']);
     expect(carried.some((e) => e.text.includes('sonnet reply'))).toBe(true); // the OLD model's answer survived
 
     // The MARKER, through the real Home builder — the only place the Home's argument order is pinned. `toContain` on
@@ -3765,8 +3786,17 @@ workflow:
         if (props === undefined) throw new Error('render was not invoked');
         type(props, 'first');
         props.controller.handleKey('', ENTER);
-        await flush();
-        if (resizeRows !== undefined)
+        // The first provider call waits for the instruction snapshot. Seed the effect journal
+        // only after the first turn completes, including when the host has no real renderer.
+        await vi.waitFor(
+          () => {
+            const chat = props.controller.getSnapshot();
+            expect(chat.session?.store.getSnapshot().state.turnCount).toBe(1);
+            expect(chat.submitBusy).toBe(false);
+          },
+          { timeout: WAIT_MS },
+        );
+        if (actualInk)
           await vi.waitFor(
             () => expect(stdout.frames.some((frame) => frame.includes('first reply'))).toBe(true),
             { timeout: WAIT_MS },
@@ -4334,6 +4364,8 @@ workflow:
     applyChatMode(
       makeChatModeEnv({
         commandPaths: undefined,
+        reviewer: undefined,
+        instructionFloor: undefined,
         session: built.session,
         tools: built.tools,
         workspaceDir: built.context.workingDir,
@@ -4366,6 +4398,115 @@ workflow:
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
     await driving;
+  });
+
+  it('keeps Home open when live Notes settings fail and uses the corrected settings on retry', async () => {
+    let captured: RootAppProps | undefined;
+    const configPath = join(testHomeDir, 'operator.toml');
+    writeFileSync(configPath, '[notes]\nindex_tokens = 2000\n');
+    const made = makeDeps(
+      (props) => {
+        captured = props;
+      },
+      {
+        global: { ...global, configPath },
+      },
+    );
+    const completion = driveHome(made.deps);
+    try {
+      const props = captured;
+      if (props === undefined) throw new Error('Expected Home render.');
+      type(props, '/notes');
+      props.controller.handleKey('', ENTER);
+      await vi.waitFor(() =>
+        expect(props.popups?.getSnapshot().frame?.steps[0]?.content.kind).toBe('list'),
+      );
+      props.popups?.input('', { escape: true });
+      expect(props.popups?.getSnapshot().open).toBe(false);
+      writeFileSync(configPath, '[notes\n');
+      type(props, '/notes');
+      props.controller.handleKey('', ENTER);
+      expect(props.notifications?.getSnapshot().current?.text).toBe(
+        'Notes could not open. Check the CLI configuration.',
+      );
+      expect(props.popups?.getSnapshot().open).toBe(false);
+      expect(props.controller.getSnapshot().mode).toBe('home');
+      expect(made.unmount).not.toHaveBeenCalled();
+
+      writeFileSync(configPath, '[notes]\nindex_tokens = 0\n');
+      type(props, '/notes');
+      props.controller.handleKey('', ENTER);
+      await vi.waitFor(() => {
+        const first = props.popups?.getSnapshot().frame?.steps[0]?.content;
+        expect(first).toMatchObject({
+          kind: 'list',
+          lead: 'Notes are kept on this computer in ~/.relavium/notes-v1. They are not sent to the model and not part of session exports.',
+        });
+      });
+    } finally {
+      made.unmount();
+      await completion;
+    }
+  });
+
+  it('joins the landing Notes handoff before acknowledging its interrupted export on exit', async () => {
+    const f = invocationFixture();
+    let captured: RootAppProps | undefined;
+    let release = () => {};
+    const settlement = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const open = vi.spyOn(notesPort, 'openNotes').mockImplementationOnce(async (request) => {
+      if (request.workOwner === undefined) throw new Error('The Notes handoff has no owner.');
+      await request.workOwner.enter(async () => {
+        await settlement;
+        request.notes.onInterruptedExport?.(NOTES_EXPORT_ATTENTION.uncertain);
+      });
+    });
+    const output: string[] = [];
+    const order: string[] = [];
+    const made = makeDeps(
+      (props) => {
+        captured = props;
+      },
+      {
+        invocation: f.invocation,
+        io: {
+          ...io,
+          writeOutAcknowledged: (text) => {
+            if (text === DISABLE_BRACKETED_PASTE + DISABLE_MOUSE + SHOW_CURSOR)
+              order.push('restored');
+            return Promise.resolve();
+          },
+          writeErrAcknowledged: (text) => {
+            output.push(text);
+            order.push('stderr-ack');
+            return Promise.resolve();
+          },
+        },
+      },
+    );
+    const completion = driveHome(made.deps);
+    try {
+      const props = captured;
+      if (props === undefined) throw new Error('Expected Home render.');
+      type(props, '/notes');
+      props.controller.handleKey('', ENTER);
+      await vi.waitFor(() => expect(open).toHaveBeenCalledOnce(), { timeout: WAIT_MS });
+      made.signalHandlers[0]?.(15);
+      await vi.waitFor(() => expect(made.unmount).toHaveBeenCalledOnce(), { timeout: WAIT_MS });
+      expect(output).toEqual([]);
+      expect(closeSpy).not.toHaveBeenCalled();
+      release();
+      await completion;
+      expect(output).toEqual([NOTES_EXPORT_ATTENTION.uncertain + '\n']);
+      expect(order).toEqual(['restored', 'stderr-ack']);
+    } finally {
+      release();
+      made.signalHandlers[0]?.(15);
+      await completion;
+      await f.registry.terminate({ kind: 'normal' });
+    }
   });
 
   it.each([
@@ -4535,6 +4676,8 @@ workflow:
         applyChatMode(
           makeChatModeEnv({
             commandPaths: undefined,
+            reviewer: undefined,
+            instructionFloor: undefined,
             session: built.session,
             tools: built.tools,
             workspaceDir: built.context.workingDir,

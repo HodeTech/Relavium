@@ -17,6 +17,7 @@
 
 import type { SessionCostRow } from '@relavium/db';
 import type { UsageCoverage } from '@relavium/shared';
+import type { CostPresentation } from '../chat/repl-info.js';
 
 import type { BoundAgentView } from '../chat/bound-agent-view.js';
 import type { Surface } from '../render/surface.js';
@@ -24,12 +25,17 @@ import type { CatalogEntry } from '../workflows/catalog.js';
 import type { PopupOrigin } from './frame-model.js';
 import type { PopupHost } from './popup-host.js';
 import type { PopupPortBase } from './popup-work.js';
+import type { SkillInvocation } from './skills-port.js';
 
 /** Where a report is read: the chat the Home hosts, or a stand-alone `relavium chat` (the words of a remedy differ). */
 export type ReportSurface = Extract<Surface, 'home-chat' | 'standalone-chat'>;
 
 /** The session's spend as one read of the database and the live governor gave it. */
 export interface CostReading {
+  readonly presentation?: Pick<
+    CostPresentation,
+    'composition' | 'memoryNone' | 'longCacheTtlRequested' | 'notesTokens'
+  >;
   /** The authoritative realized total and its per-model rows, from ONE snapshot of `history.db`. */
   readonly totalCostMicrocents: number;
   readonly rows: readonly SessionCostRow[];
@@ -123,6 +129,10 @@ export interface ReportsPort extends PopupPortBase {
   readonly cost?: CostPort | undefined;
   readonly workflows?: WorkflowsPort | undefined;
   readonly help?: HelpPort | undefined;
+  readonly notes?: import('./notes-port.js').NotesPort | undefined;
+  readonly skills?: import('./skills-port.js').SkillsPort | undefined;
+  readonly context?: import('./context-port.js').ContextPort | undefined;
+  readonly undo?: import('./undo-port.js').UndoPort | undefined;
   /** `/export`'s confirmation popup (ADR-0148 §10). Absent ⇒ `/export` is dispatched and writes as it did (a plain, `--json` or one-shot chat). */
   readonly export?: SessionExportPort | undefined;
 }
@@ -145,6 +155,10 @@ export const REPORTS = [
   { kind: 'cost', command: '/cost', takesRelease: true },
   { kind: 'workflows', command: '/workflows', takesRelease: false },
   { kind: 'help', command: '/help', takesRelease: false },
+  { kind: 'context', command: '/context', takesRelease: false },
+  { kind: 'notes', command: '/notes', takesRelease: false },
+  { kind: 'skills', command: '/skills', takesRelease: false },
+  { kind: 'undo', command: '/undo', takesRelease: false },
   // Not a report but a one-step write that asks first (ADR-0148 §10, OD-10): routed, gated and opened exactly as the reports are, so it rides the
   // same one routing function and the same open adapter of every host, BEFORE the line is counted as a submit.
   { kind: 'export', command: '/export', takesRelease: false },
@@ -160,6 +174,7 @@ export interface ParsedReportLine {
   readonly kind: ReportKind;
   /** `/cost --release`: the popup opens ON its confirmation step (ADR-0148 §6) and still needs the chord. Only a `/cost` line has it. */
   readonly release?: boolean;
+  readonly skill?: SkillInvocation;
 }
 
 /**
@@ -194,6 +209,7 @@ export interface ReportOpenRequest {
    * can start behind it, but an answer is never taken on a state read earlier. Called synchronously and never throws.
    */
   readonly turnInFlight: () => boolean;
+  readonly submitApprovedSkill?: (line: string) => void | Promise<void>;
   /** How the work gives the event loop back before it reads (production: a macrotask); a test injects its own. */
   readonly yieldToLoop?: (() => Promise<void>) | undefined;
 }

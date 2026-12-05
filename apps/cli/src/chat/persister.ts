@@ -7,12 +7,15 @@ import {
 } from '@relavium/core';
 import {
   createModelCatalogStore,
+  llmProviders,
+  modelCatalog,
   type Db,
   type SessionRecordSlot,
   type SessionStore,
   type SessionUsageStore,
   type SessionUsageReceipt,
 } from '@relavium/db';
+import { and, eq, isNull } from 'drizzle-orm';
 import {
   completedSessionTurns,
   interruptionMatchesTurnCompleted,
@@ -26,6 +29,9 @@ import {
   type UsageInvocation,
   type UsageCoverageSnapshot,
 } from '@relavium/shared';
+
+import type { ChatSkills } from '../skills/session.js';
+import { providerForBoundModel } from '../engine/pricing-overlay.js';
 
 import type { GovernorWiring, SessionUsageWriter } from './session-host.js';
 import type { SessionHostOwner } from './session-host-owner.js';
@@ -44,9 +50,29 @@ export type ModelCatalogIdResolver = (modelId: string) => string | undefined;
 export function makeCatalogIdResolver(
   db: Db,
   deps: { readonly uuid: () => string; readonly now: () => number },
+  binding?: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain'>,
 ): ModelCatalogIdResolver {
   const catalog = createModelCatalogStore(db, deps);
-  return (modelId) => catalog.catalogIdByModelId(modelId);
+  const provider = binding === undefined ? undefined : providerForBoundModel(binding);
+  return (modelId) => {
+    if (provider === undefined || binding?.model !== modelId)
+      return catalog.catalogIdByModelId(modelId);
+    return db
+      .select({ id: modelCatalog.id })
+      .from(modelCatalog)
+      .innerJoin(llmProviders, eq(llmProviders.id, modelCatalog.providerId))
+      .where(
+        and(
+          eq(modelCatalog.modelId, modelId),
+          eq(modelCatalog.isActive, true),
+          isNull(modelCatalog.deletedAt),
+          eq(llmProviders.name, provider),
+          eq(llmProviders.isActive, true),
+          isNull(llmProviders.deletedAt),
+        ),
+      )
+      .get()?.id;
+  };
 }
 
 /**
@@ -167,6 +193,9 @@ export interface SessionPersister {
   withRecordSlot<T>(write: (slot: SessionRecordSlot) => T, landed: (result: T) => boolean): T;
   /** Unsubscribe from the stream (REPL teardown). The persisted session remains resumable. */
   close(): void;
+  /** Flush the best-effort approval measurements before releasing the session's database. */
+  attachApprovalDecisionFlush?(flush: () => void): void;
+  attachActiveContext?(skills: ChatSkills): void;
 }
 
 export function createSessionPersister(
@@ -191,6 +220,8 @@ export function createSessionPersister(
   let pendingUserText: string | undefined;
   let pendingUserDisplayText: string | undefined;
   let hasSavedTurns = false;
+  let flushApprovalDecisions: (() => void) | undefined;
+  let skills: ChatSkills | undefined;
   let assistantText = '';
   // ADR-0059: the CATALOG ID of the model that ACTUALLY produced the in-flight assistant turn — resolved from the
   // LAST `cost:updated.model` of the turn (failover-aware: the final billed egress is the model that produced the
@@ -389,13 +420,16 @@ export function createSessionPersister(
     }
     const nextInput = totalInputTokens + tokensUsed.input;
     const nextOutput = totalOutputTokens + tokensUsed.output;
+    const activeContext = interruption === undefined ? skills?.pending(sequenceNumber) : undefined;
     deps.store.writeTurn({
       messages: staged.map((message) => ({
         message,
         ...(message === user && userDisplayText !== undefined ? { meta: { userDisplayText } } : {}),
       })),
       session: record('active', { title: nextTitle, input: nextInput, output: nextOutput }),
+      ...(activeContext === undefined ? {} : { activeContext }),
     });
+    if (activeContext !== undefined) skills?.acknowledge(activeContext);
     // Committed. EVERY in-memory mutation for this turn happens here, AFTER the durable write returned —
     // never before it. The token totals in particular: the columns are deliberately not accumulated for
     // a turn whose messages did not persist (the same rule the comment above states for an errored or
@@ -527,6 +561,7 @@ export function createSessionPersister(
             deps.store.updateSession(record('active'));
           });
         }
+        skills?.discardTurn();
         pendingUserText = undefined;
         pendingUserDisplayText = undefined;
         assistantText = '';
@@ -595,8 +630,10 @@ export function createSessionPersister(
       // Lifecycle/display-only events have no transcript or money write here. Coverage has its
       // acknowledged writer; reasoning remains live-only, never persisted as assistant text.
       case 'session:started':
+      case 'session:context_loaded':
       case 'session:turn_started':
       case 'session:exported':
+      case 'session:undo_applied':
       case 'session:compacting':
       case 'session:compaction_failed':
       case 'session:compaction_budget_refused':
@@ -767,8 +804,22 @@ export function createSessionPersister(
       if (landed(result)) adoptRecordSlot(slot);
       return result;
     },
+    attachApprovalDecisionFlush(flush): void {
+      if (closed) {
+        flush();
+        return;
+      }
+      flushApprovalDecisions?.();
+      flushApprovalDecisions = flush;
+    },
+    attachActiveContext(value): void {
+      if (!closed) skills = value;
+    },
     close(): void {
       closed = true;
+      skills?.discardTurn();
+      flushApprovalDecisions?.();
+      flushApprovalDecisions = undefined;
       for (const receipt of usageReceipts.values()) deps.usageStore.retire(receipt);
       usageReceipts.clear();
       unsubscribe?.();
@@ -836,6 +887,12 @@ export function createSessionPersister(
           ...(catalogId === undefined ? {} : { modelCatalogId: catalogId }),
           inputTokens: draft.inputTokens,
           outputTokens: draft.outputTokens,
+          ...(draft.cacheReadTokens === undefined
+            ? {}
+            : { cacheReadTokens: draft.cacheReadTokens }),
+          ...(draft.cacheWriteTokens === undefined
+            ? {}
+            : { cacheWriteTokens: draft.cacheWriteTokens }),
           costMicrocents: draft.costMicrocents,
           priced: draft.priced,
           ts: deps.now(),

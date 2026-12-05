@@ -784,6 +784,8 @@ adapter refuses the requested prepared write. SQLite, keyring and this adapter
 are three native components: exact-artifact consumers must exercise coexistence,
 without claiming that keyring availability proves SQLite or adapter availability.
 
+[ADR-0160](../../decisions/0160-native-file-publication-suspends-remembered-commands.md) also uses the fixed macOS adapter for custody checks at command-permission admission and owned-state recovery. Home startup and permission listing do not load it. An unavailable adapter leaves permission admission without the checked evidence needed to use a remembered grant.
+
 Build precompiled assets and bind each asset to reviewed source, lockfile,
 toolchain, target and fixed loader inventory. Preserve the public **Node
 22.0.0** runtime floor; this adapter must add no installed-user compiler or
@@ -1515,3 +1517,199 @@ Primary mechanism sources: [file security and creation/inheritance](https://lear
 [BackupSeek](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-backupseek),
 and [libuv's Windows stat assignment](https://github.com/libuv/libuv/blob/v1.52.1/src/win/fs.c).
 They justify the mechanism candidates and closed bounds, not profile acceptance.
+
+
+## Linux overlay output inspection
+
+[ADR-0163](../../decisions/0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md)
+adds a Linux-only, host-private eligibility check on a readable file or
+directory descriptor. The caller owns the live descriptor and checks its
+identity and mount route. The adapter uses descriptor metadata and an
+extended-attribute presence check. Attributed entries, ambiguous objects and
+inspection errors refuse eligibility. Under [ADR-0164](../../decisions/0164-linux-publication-requires-a-verified-merged-view.md),
+the upper-root, copied directory and replacement checks also accept a closed
+set of observed kernel bookkeeping names for each role. The query bounds the
+name list to 128 bytes and reads no attribute values. The result cannot authorize
+publication or prove merged-view equivalence. The source-bound native inventory
+and independent review remain required.
+
+## macOS managed volume admission
+
+[ADR-0178](../../decisions/0178-managed-macos-admission-retains-native-descriptors.md)
+adds an optional, host-private Darwin capability, currently at managed version 20.
+The host supplies canonical absolute backing-image and mount paths after it
+checks the owned image's association with the attached APFS volume. The host
+verification requires the fresh receipt from the owner that attached the
+enrolled image under exclusive custody. Its expected image, exact BSD device,
+mount identity, volume UUID and image helper instance must match the OS
+observations before and after native acquisition. The read-only native backing
+check compares the held image descriptor with vnode metadata from Apple's
+registered helper process. It bounds the descriptor list and checks the
+helper's executable, owner and start timestamp before and after the lookup.
+Each filesystem identity string
+contains the decimal device, inode and birth timestamp in nanoseconds,
+separated by colons. The checkout and view are relative to the mount and
+must designate disjoint directories. The host supplies the complete
+protected route list for the selected workspace and operator.
+
+The host obtains the image registry and volume facts through fixed
+read-only `hdiutil` and `diskutil` calls, and decodes the resulting plists
+through `plutil`. The subprocess owner joins the utility on cancellation,
+pipe failure or an over-limit response. Each output is capped at 128 KiB.
+The fresh handoff costs a separate observation from the later per-command
+route and input rechecks.
+
+The adapter opens directory components relative to held descriptors. It
+verifies named entries and the filesystem identity of each held directory.
+It verifies ownership enforcement on the project and image filesystems and
+checks owner, mode and the absence of extended ACLs on the image and
+directories that hold the private paths.
+The private profile accepts no extended attributes beyond up to 128 bytes
+of OS provenance, which are bound to the observed object.
+The protected route walk reads names and metadata only. An absent protected
+entry binds its last verified parent and the absent name. The adapter
+retains at most 128 descriptors and 512 observed names for one admission.
+
+The host bounds the request before the native bridge decodes it. Open and
+recheck use native workers with a three-second cooperative deadline. The
+adapter checks it at each path component and recheck step. An in-progress
+filesystem call can still run past the deadline.
+
+The managed-admission capability has a separate revision check. It requires
+expected-identity support for enrolled directory claims and an asynchronous
+backing observer. An older or incomplete addon leaves it unavailable.
+Invalid facts, ambiguous paths or inspection failures produce a closed host
+error. A refused recheck invalidates the host lease. Release joins outstanding
+route, launch and output checks before closing the descriptors. The owner awaits release
+before detaching the attachment, after all consumers have finished.
+An unconfirmed native release retains the admission handle for retry. Full
+production platform qualification remains pending.
+
+[ADR-0182](../../decisions/0182-managed-macos-commands-bind-launch-and-publication-receipts.md)
+binds each candidate launch to its working directory below the retained view,
+its empty scratch directory and its selected Apple system executable. The
+checks currently cover `true`, `awk`, `bash` and an operator-selected official
+Node for `node --test`. The launch helper checks
+the actual working directory, scratch and executable before returning a ready
+receipt. The host checks group absence and retires these launch descriptors
+before output observation. Descriptor-relative cleanup joins removal and
+restores access to verified owned directories when needed.
+
+The Node path requires a matching publisher signature and the supported
+system library bindings. The signed Node startup reports over a private
+pipe and waits for the host to verify the kernel's process identity before
+starting the tests. The startup also reports the observed test process exit
+code. The qualification of processes started by the test runner remains open.
+System library access and the read-only OS identity queried by Node's
+`uname` call are explicitly listed in its Seatbelt profile. Metadata reads
+allow the runtime to traverse only ancestors of the admitted paths. Node uses
+the managed scratch directory and a fixed empty OpenSSL configuration.
+
+Output observation starts at the retained view directory. The native receipt
+provides bounded UTF-8 file contents, the source parent identity, the expected
+existing target version or absence, and the version of each changed view file.
+The existing checked writer compares these facts against its own retained
+parent and target. A new output must have the writer's normal creation mode.
+Every destination parent must admit write and search access before the first
+write, and the host rechecks the complete output plan against the view after
+write preparation. Native output scanning uses the remaining command budget
+with a three-second upper bound. The existing session effect journal records
+confirmed writes and the possible next write before the command is settled.
+The local audit record keeps the exit code, counts, publication state and
+cleanup state. File contents and process output stay out of the effect data.
+The [ADR-0179](../../decisions/0179-managed-macos-cleanup-targets-a-retained-disk-object.md)
+candidate owns its teardown separately from a command's admission. On a host
+with descriptor-based unmount, it keeps the APFS root open for events and
+invokes ordinary unmount through that descriptor. It verifies the whole
+image's I/O Kit provider, verifies that the mounted APFS volume leads to the
+same disk-image driver, opens the device exclusively after unmount, and
+attempts eject once. The host verifies that the original kernel media,
+disk-image services and helper instance have disappeared, that the original
+mount directory was restored, and that the utility inventory confirms the
+result before settling the receipt. Signal shutdown confirms the original
+media, device routes and backing owner's absence through the native adapter
+and verifies the restored mount directory. A settled busy result allows up to two
+additional attempts at the same teardown stage. An incomplete attach intent
+can be replaced after a confirmed boot change, restoration of its recorded
+mount directory, and a fresh inventory with no matching attachment. A candidate
+without the native teardown capability does not begin a new managed attachment.
+
+[ADR-0180](../../decisions/0180-managed-macos-checkouts-have-a-separate-mount-root.md)
+stores the canonical mount path, the private parent identity and the original
+empty directory identity in the enrollment. The native adapter retains the
+private parent route and locks the original directory descriptor before
+attachment. The kernel mountpoint attribute on that descriptor confirms that
+the mounted filesystem covers the original directory. The adapter rechecks
+the route and metadata during admission, input validation and teardown. It
+retains the route through publication of the detached receipt. The backing
+image and receipts stay in the private operator store.
+A record without the mount route
+can be inspected but cannot begin an attachment. The separate mount lets the
+ordinary filesystem tools use the project without an exception for `.relavium`.
+
+First attachment starts from a provisional receipt for the backing identity,
+canonical mount route and pinned local Git revision. The host learns the APFS
+volume UUID after binding the new mount to its retained disk image. It writes
+the enrollment after the first attachment has a matching detached receipt
+with the verified checkout directory identity.
+The fixed Git checkout runs with only local transport and a private configuration,
+and verifies the detached revision. Later opens require the saved volume UUID
+and checkout identity. The first-enrollment fixture covers this sequence.
+Before the first checkout write the fixture durably records that work may
+have started. An interrupted checkout with that mark requires verified
+recovery. Enrollment requires the completion identity and a detached receipt
+from the orderly teardown path.
+
+[ADR-0181](../../decisions/0181-managed-macos-provisioning-retains-the-checkout-destination.md)
+uses the enrolled native attachment for two checkout operations. Preparation
+starts the fixed signed Git image suspended. The adapter confirms its kernel
+working directory and signed executable before resuming it. A bounded local
+object snapshot stays in private operator storage. It is copied through retained
+source directories, and Git reads it with a separate clean configuration.
+The managed image receives only the pack for the approved commit. Preparation
+verifies the detached revision and flushes the staged tree. The source config,
+index and worktree stay outside the transfer. The
+host records the stage name's operation, the checkout identity and a digest
+of the checked tree. Publication rechecks the tree and uses Darwin's
+exclusive descriptor-relative rename. Recovery on the verified original
+volume requires the same identity and digest. It can promote an intact
+stage or confirm a matching final directory. If both names exist, the proof
+is missing or the tree differs, the adapter preserves the observed state.
+The OS confirms the published directory and the adapter flushes its parent.
+The adapter verifies the tree again after promotion before it can report
+completion. Unconfirmed Git retirement keeps the project and mount handles
+owned. A later open of that project can join the child before the pending
+attachment is reconsidered.
+
+The managed command candidate checks the source and private view through
+the retained admission. It checks output owner, type, flags, link count and
+security metadata through the observed descriptor before preparing publication.
+The checked writer applies file content from the verified output plan. The
+[platform acceptance criteria](../../roadmap/phases/mvp-5/unit-8-os-confinement.md#8-acceptance-criteria)
+govern availability.
+
+The project keeps up to four previous attachment identities to check entries
+that outlive their devices in the utility inventory. A matching entry still
+requires fresh evidence of device and helper absence before a new attachment.
+If macOS reuses a reported device name while the new attachment is live, native
+observation must bind that device to the newly retained disk-image object.
+The mounted owner stops admission and joins the admitted command and publication
+lifetimes before it starts teardown.
+The managed content receipt compares the checkout and private view through
+the retained roots. The comparison covers names, file bytes, ownership,
+ordinary mode and the admitted attribute profile. The checkout's root
+`.git` directory is excluded after verifying its type, identity and filesystem. The view
+may contain ordinary files and directories. Links, unexpected entries,
+unsupported metadata and observed changes refuse the receipt.
+
+The native walk bounds each side to 8,192 entries, a maximum of 24
+directory levels, 8 MiB per file and 64 MiB of file content. The retained
+route descriptors and temporary walk descriptors share the 128-descriptor
+limit. A stale or refused content receipt must be prepared again. Before
+launch the host can recheck both trees. After launch the source recheck
+allows the view to contain command effects for a separate publication
+check. The walks observe entries in sequence. A concurrent in-place edit
+to a previously visited file can leave its parent version unchanged.
+Production reuse requires independent evidence that the admitted source
+version and private view stay stable through admission. The child's actual
+launch namespace and checked publication require separate verification.

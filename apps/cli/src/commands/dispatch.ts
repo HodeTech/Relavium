@@ -1,6 +1,7 @@
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { randomUUID } from 'node:crypto';
-import { initCommand } from './init.js';
+import { homedir } from 'node:os';
+import { executeInit } from './init.js';
 
 import {
   createModelCatalogStore,
@@ -26,7 +27,12 @@ import { openSessionStore } from '../history/session-open.js';
 import { refreshCatalog, type CatalogRefreshResult } from '../engine/catalog-refresh.js';
 import { persistCatalogToDb, syncCatalogFromDb } from '../engine/catalog-metadata.js';
 import { CliError, toCliError } from '../process/errors.js';
-import { type ExitCode } from '../process/exit-codes.js';
+import { assertInstructionFlags, type InstructionFlags } from '../instructions/options.js';
+import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
+import { autoRisksCanonicalText } from '../chat/auto-risks-text.js';
+import { entryProvider } from './chat-entry-model.js';
+import { EMPTY_PRINT_PROMPT } from './chat-print.js';
 import type { CliIo } from '../process/io.js';
 import { selectChatDriver } from '../render/tui/chat-ink.js';
 import type { KeychainStore } from '../secrets/keychain.js';
@@ -35,7 +41,23 @@ import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import { readSecretFromStdin } from '../secrets/read-secret.js';
 import { Readable } from 'node:stream';
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
+import { InvocationWorkOwner } from '../process/invocation-work-owner.js';
 import { withSynchronousResource } from '../process/synchronous-resource.js';
+import {
+  createNativeProcessController,
+  nativeProcessesForInvocation,
+} from '../process/native-process-owner.js';
+import {
+  MacosManagedCheckoutError,
+  withMacosManagedCheckout,
+} from '../engine/tool-host/confinement/macos-managed-enrollment.js';
+import {
+  MacosManagedAttachmentBusy,
+  MacosManagedAttachmentUnconfirmed,
+  type OwnedMacosAttachment,
+} from '../engine/tool-host/confinement/macos-managed-attachment.js';
+import { MacosAttachmentReceiptUnconfirmed } from '../engine/tool-host/confinement/macos-managed-project-record.js';
+import { HostDeniedError } from '../engine/tool-host/errors.js';
 import { agentRunCommand, type AgentRunCommandArgs } from './agent-run.js';
 import {
   chatCommand,
@@ -154,9 +176,78 @@ export function buildRunArgs(input: CommandInput): RunCommandArgs {
 }
 
 export function buildChatArgs(input: CommandInput): ChatCommandArgs {
-  if (boolFlag(input.options['continue']) && optString(input.options['agent']) !== undefined)
+  const agent = optString(input.options['agent']);
+  const model = optString(input.options['model'])?.trim();
+  const provider = optString(input.options['provider']);
+  const print = optString(input.options['print']);
+  const resume = boolFlag(input.options['continue']);
+  if (resume && agent !== undefined)
     throw new CliError('invalid_invocation', '--continue cannot be combined with --agent.');
-  return { agent: optString(input.options['agent']) };
+  if ((resume || agent !== undefined) && (model !== undefined || provider !== undefined))
+    throw new CliError(
+      'invalid_invocation',
+      'chat: --model and --provider cannot be combined with --agent or --continue.',
+    );
+  if (resume && print !== undefined)
+    throw new CliError('invalid_invocation', 'chat: --print cannot be combined with --continue.');
+  if (model === '') throw new CliError('invalid_invocation', 'chat: --model needs a model id.');
+  if (print?.trim() === '') throw new CliError('invalid_invocation', EMPTY_PRINT_PROMPT);
+  const oneShotMode = oneShotModeArgs(input, print !== undefined);
+  return {
+    agent,
+    ...(model === undefined ? {} : { model }),
+    ...(provider === undefined ? {} : { provider: entryProvider(provider) }),
+    ...(print === undefined ? {} : { print }),
+    ...oneShotMode,
+    ...instructionFlags(input),
+  };
+}
+
+/**
+ * `--mode` and `--accept-auto-risks` of a one-shot run (ADR-0174 §3.5): shape only. Whether the acceptance is on record is decided by the
+ * command, before any session starts, because it reads the operator's file.
+ */
+function oneShotModeArgs(
+  input: CommandInput,
+  printing: boolean,
+): Pick<ChatCommandArgs, 'mode' | 'acceptAutoRisks'> {
+  const mode = optString(input.options['mode']);
+  const accept = optString(input.options['acceptAutoRisks']);
+  if (mode === undefined && accept === undefined) return {};
+  // The acceptance flag's own shape is checked first: a flag that names a risk acknowledgement must never be answered with a
+  // message about another flag.
+  if (accept !== undefined && (!printing || mode !== 'auto'))
+    throw new CliError(
+      'invalid_invocation',
+      'chat: --accept-auto-risks is only for a one-shot run with --mode auto.',
+    );
+  if (mode !== undefined && !printing)
+    throw new CliError('invalid_invocation', 'chat: --mode is only for one-shot runs (-p).');
+  if (mode !== undefined && mode !== 'ask' && mode !== 'auto')
+    throw new CliError('invalid_invocation', 'chat: --mode takes ask or auto.');
+  const version = accept === undefined ? undefined : acceptedVersionOf(accept);
+  return {
+    ...(mode === undefined ? {} : { mode }),
+    ...(version === undefined ? {} : { acceptAutoRisks: version }),
+  };
+}
+
+/** The number of `--accept-auto-risks <n>`: it must be this build's version, else the usage error that names it and prints the text. */
+function acceptedVersionOf(raw: string): number {
+  if (/^[1-9][0-9]*$/u.test(raw) && Number(raw) === AUTO_RISKS_VERSION) return AUTO_RISKS_VERSION;
+  throw new CliError(
+    'invalid_invocation',
+    `chat: auto's risks are version ${String(AUTO_RISKS_VERSION)}; read them below and pass --accept-auto-risks ${String(AUTO_RISKS_VERSION)} to accept them for this run.\n${autoRisksCanonicalText()}`,
+  );
+}
+
+function instructionFlags(input: CommandInput): InstructionFlags {
+  const flags = {
+    ...(input.options['instructions'] === false ? { noInstructions: true } : {}),
+    ...(boolFlag(input.options['trustInstructions']) ? { trustInstructions: true } : {}),
+  };
+  assertInstructionFlags(flags);
+  return flags;
 }
 
 export function buildChatExportArgs(input: CommandInput): ChatExportCommandArgs {
@@ -386,9 +477,14 @@ const executeRun: CommandExecutor = (input, ctx) =>
   });
 
 /** One named-source policy for standalone TTY setup, chat, replacement hosts and live diagnostics. */
-function chatKeyResolvers(ctx: DispatchContext, db?: Db, loaded?: LoadedConfig): ChatResolvedKeys {
+function chatKeyResolvers(
+  ctx: DispatchContext,
+  db?: Db,
+  loaded?: LoadedConfig,
+  interactive = chatIsInteractive(ctx.io, ctx.global),
+): ChatResolvedKeys {
   if (loaded === undefined) throw new CliError('cli_internal', '');
-  if (!chatIsInteractive(ctx.io, ctx.global)) return keyResolvers(ctx, db, loaded.homeDir);
+  if (!interactive) return keyResolvers(ctx, db, loaded.homeDir);
   const keychain = createOsKeychainStore();
   const policy = createStandardEnvKeyPolicy(loaded.globalConfig?.preferences);
   const providers = storeAwareResolver(
@@ -404,7 +500,7 @@ function chatKeyResolvers(ctx: DispatchContext, db?: Db, loaded?: LoadedConfig):
   return {
     providers,
     mcpSecretResolver: createMcpSecretResolver(ctx.io.env, keychain),
-    prepareInteractiveSetup: (lifetime, liveDb, configReadObserver) => {
+    prepareInteractiveSetup: (lifetime, liveDb, configReadObserver, cwd) => {
       if (lifetime === undefined || liveDb === undefined) throw new CliError('cli_internal', '');
       const store = createProviderStore(liveDb, {
         uuid: () => randomUUID(),
@@ -414,7 +510,7 @@ function chatKeyResolvers(ctx: DispatchContext, db?: Db, loaded?: LoadedConfig):
         ...(configReadObserver === undefined ? {} : { configReadObserver }),
         lifetime,
         loaded,
-        global: ctx.global,
+        global: cwd === undefined ? ctx.global : { ...ctx.global, cwd },
         io: ctx.io,
         resolver: providers,
         policy,
@@ -425,24 +521,105 @@ function chatKeyResolvers(ctx: DispatchContext, db?: Db, loaded?: LoadedConfig):
   };
 }
 
-const executeChat: CommandExecutor = (input, ctx) => {
+const dispatchChat = (
+  input: CommandInput,
+  ctx: DispatchContext,
+  managedMacos?: OwnedMacosAttachment,
+) => {
   const args = buildChatArgs(input);
   const runtime: ChatCommandDeps = {
     io: ctx.io,
     global: ctx.global,
     ...(ctx.invocation === undefined ? {} : { invocation: ctx.invocation }),
-    resolveKeys: (db, loaded) => chatKeyResolvers(ctx, db, loaded),
+    ...(managedMacos === undefined ? {} : { managedMacos }),
+    resolveKeys: (db, loaded, interactive) => chatKeyResolvers(ctx, db, loaded, interactive),
     openSessionStore,
     drive: selectChatDriver,
   };
   return boolFlag(input.options['continue'])
-    ? chatResumeCommand({ sessionId: undefined, continueLatest: true }, runtime)
+    ? chatResumeCommand(
+        { sessionId: undefined, continueLatest: true, ...instructionFlags(input) },
+        runtime,
+      )
     : chatCommand(args, runtime);
+};
+
+const executeChat: CommandExecutor = async (input, ctx) => {
+  const managed = input.options['managed'];
+  if (managed === undefined) return dispatchChat(input, ctx);
+  if (
+    typeof managed !== 'string' ||
+    !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(managed) ||
+    managed.length > 48
+  )
+    throw new CliError('invalid_invocation', 'Choose the enrolled managed checkout by name.');
+  if (
+    !chatIsInteractive(ctx.io, ctx.global) ||
+    input.options['print'] !== undefined ||
+    (ctx.global.allowFsRoots?.length ?? 0) > 0
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'Managed chat needs an interactive terminal and its enrolled workspace.',
+    );
+  // The chat surface takes the invocation's exclusive signal custody. The
+  // bootstrap covers attachment and teardown while that surface is absent.
+  const owner =
+    ctx.invocation === undefined
+      ? undefined
+      : new InvocationWorkOwner(
+          ctx.invocation,
+          { kind: 'command' },
+          { cancel: () => undefined, cleanup: () => Promise.resolve() },
+        );
+  const run = async () => {
+    const signal = owner?.signal ?? new AbortController().signal;
+    const state = await withMacosManagedCheckout(
+      {
+        home: homedir(),
+        name: managed,
+        signal,
+        native: nativeProcessesForInvocation(ctx.invocation) ?? createNativeProcessController(),
+      },
+      (cwd, attachment) =>
+        dispatchChat(input, { ...ctx, global: { ...ctx.global, cwd } }, attachment),
+    ).catch((cause: unknown) => {
+      if (cause instanceof MacosManagedCheckoutError) throw new CliError('internal', cause.message);
+      if (cause instanceof MacosManagedAttachmentBusy)
+        throw new CliError('internal', 'The managed checkout is still in use.');
+      if (
+        cause instanceof MacosManagedAttachmentUnconfirmed ||
+        cause instanceof MacosAttachmentReceiptUnconfirmed
+      )
+        throw new CliError(
+          'internal',
+          'Managed checkout attachment is unconfirmed. Its local receipt was kept.',
+        );
+      if (cause instanceof HostDeniedError)
+        throw new CliError('internal', 'The managed checkout could not be verified.');
+      throw cause;
+    });
+    if (!state.released)
+      await ctx.io.writeErrAcknowledged(
+        'Managed checkout shutdown is unconfirmed. Its attachment record was kept.\n',
+      );
+    signal.throwIfAborted();
+    if ('error' in state) throw state.error;
+    return state.value;
+  };
+  try {
+    return await (owner?.enter(run) ?? run());
+  } catch (cause) {
+    if (owner?.isStoppedFailure(cause) === true) return EXIT_CODES.chatEnded;
+    throw cause;
+  } finally {
+    await owner?.close();
+  }
 };
 
 const executeChatResume: CommandExecutor = (input, ctx) =>
   chatResumeCommand(
-    { sessionId: input.positionals[0] },
+    { sessionId: input.positionals[0], ...instructionFlags(input) },
     {
       io: ctx.io,
       global: ctx.global,
@@ -806,7 +983,7 @@ export { buildMediaPruneArgs } from './media-input.js';
 // ── the dispatch table ───────────────────────────────────────────────────────
 
 const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, CommandExecutor>([
-  ['init', (_input, ctx) => Promise.resolve(initCommand(ctx))],
+  ['init', executeInit],
   [
     'media.prune-temporaries',
     (input, ctx) => pruneTemporariesCommand(buildMediaPruneArgs(input), ctx),

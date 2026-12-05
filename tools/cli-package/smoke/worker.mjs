@@ -96,7 +96,7 @@ async function exerciseInstalledSmoke({ packageRoot, supportRoot, artifactSha256
     loaderOutcome: 'not-attempted',
     assets: nativeAssetLinks(packageRoot),
   };
-  let workflowStage = 'start';
+  let workflowDiagnostic = { stage: 'start' };
   async function runCase(name, operation) {
     const started = Date.now();
     try {
@@ -113,7 +113,7 @@ async function exerciseInstalledSmoke({ packageRoot, supportRoot, artifactSha256
         if (name === 'native-addon-load-only')
           failureEvidence = { evidence: { diagnostic: nativeLoadDiagnostic } };
         else if (name === 'workflow-gate-budget-effects')
-          failureEvidence = { evidence: { diagnostic: { stage: workflowStage } } };
+          failureEvidence = { evidence: { diagnostic: workflowDiagnostic } };
       }
       report.cases.push({
         id: name,
@@ -178,8 +178,8 @@ async function exerciseInstalledSmoke({ packageRoot, supportRoot, artifactSha256
       cli,
       environment,
       calls,
-      workflowCheckpoint: (stage) => {
-        workflowStage = stage;
+      workflowCheckpoint: (stage, exitCode, childPhase, deniedEffect) => {
+        workflowDiagnostic = { stage, exitCode, childPhase, deniedEffect };
       },
     };
     await runCase('native-addon-load-only', async () => {

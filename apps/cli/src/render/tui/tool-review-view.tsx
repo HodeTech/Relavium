@@ -1,4 +1,7 @@
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
+import { approvalReasonWords } from '../../chat/approval-why.js';
+import { armApprovalBell } from './approval-bell.js';
+import { wrapWords } from './tool-review-card.js';
 import { Text } from './text.js';
 import { denialReasonDisclosure } from './chat-projection.js';
 import {
@@ -11,7 +14,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import type { ChatStoreController, ChatStoreSnapshot } from './chat-store.js';
+import type { ChatStoreController, ChatStoreSnapshot, PendingApproval } from './chat-store.js';
 import {
   createMeasuredFrameAcknowledgement,
   reviewTerminalFits,
@@ -146,6 +149,7 @@ export function ToolReviewHost(
      * default: a host that does not say starts no timer).
      */
     waitClock?: WaitClockForm | undefined;
+    writeControl?: ((sequence: string) => void | Promise<void>) | undefined;
   }>,
 ): ReactElement | null {
   const snapshot = useSyncExternalStore(props.store.subscribe, props.store.getSnapshot);
@@ -160,9 +164,36 @@ export function ToolReviewHost(
   );
   const app = useApp();
   const { stdout } = useStdout();
-  const ref = useRef<DOMElement | null>(null);
   const latest = useRef(props);
   latest.current = props;
+  const pending = snapshot.approval;
+  const rang = useRef<PendingApproval | undefined>(undefined);
+  useEffect(() => {
+    if (pending === undefined) rang.current = undefined;
+    if (
+      pending === undefined ||
+      rang.current === pending ||
+      props.waitClock !== 'ticking' ||
+      stdout.isTTY !== true ||
+      !props.store.attentionBellEnabled() ||
+      props.writeControl === undefined
+    )
+      return undefined;
+    const write = props.writeControl;
+    return armApprovalBell(
+      () =>
+        props.store.getSnapshot().approval === pending &&
+        stdout.writable &&
+        !stdout.destroyed &&
+        latest.current.hasCustody(),
+      props.store.approvalConfirmationUntil,
+      (sequence) => {
+        rang.current = pending;
+        return write(sequence);
+      },
+    );
+  }, [pending, props.store, props.waitClock, props.writeControl, stdout]);
+  const ref = useRef<DOMElement | null>(null);
   const pageRef = useRef<ReviewPage | undefined>(undefined);
   const [blocked, setBlocked] = useState<typeof review>(undefined);
   const [acknowledgement] = useState(() =>
@@ -385,7 +416,16 @@ export function reviewScreen(
   const review = snapshot.review;
   if (review === undefined) return { page: undefined, chrome: undefined };
   if (review.screen !== 'full')
-    return { page: toolReviewPage(review, size.cols, size.rows), chrome: undefined };
+    return {
+      page: toolReviewPage(
+        review,
+        size.cols,
+        size.rows,
+        undefined,
+        approvalNoteRows(snapshot, size.cols).reserved,
+      ),
+      chrome: undefined,
+    };
   // The chrome's ROW COUNT does not depend on the page (the key rows are always two, the status rule one), only its words
   // do, so it is sized before the page exists and drawn after.
   const requiredTarget = reviewRequiredTarget(review, size.cols, size.rows);
@@ -398,19 +438,14 @@ export function reviewScreen(
   };
 }
 
-/**
- * What a command card adds to its answer rows (ADR-0118 §1): the grants are worded for THIS exact command, `Ctrl+O` is offered
- * when the store can write one (and the page shows everything it would remember), and its question has its own sentence.
- */
-function commandKeys(
-  snapshot: ChatStoreSnapshot,
-  review: ToolReviewState,
-  page: ReviewPage | undefined,
-): { command?: true; remember?: boolean; confirmRemember?: boolean } {
+/** What a command card adds to its answer rows (ADR-0118 §1): the grants are worded for THIS exact command, and its question has its own sentence. */
+function commandKeys(review: ToolReviewState): { command?: true; kind?: 'verify' } {
   const facts = review.facts;
   if (facts === undefined) return {};
-  const remember = reviewOffersAlways(review, page, facts.offers.remember);
-  return { command: true, remember, confirmRemember: snapshot.rememberConfirm && remember };
+  return {
+    command: true,
+    ...(facts.offers.kind === undefined ? {} : { kind: facts.offers.kind }),
+  };
 }
 
 /** The full view's chrome for one frame: what `fullChrome` needs from the store, the review and the page being drawn. */
@@ -451,13 +486,14 @@ function buildFullChrome(
           cacheable,
           scope: escaped(cardScopePhrase(snapshot.approval?.request.toolId ?? '')),
           confirmAlways: snapshot.alwaysConfirm && cacheable,
-          ...commandKeys(snapshot, review, page),
+          ...commandKeys(review),
           locked,
           columns: Math.max(1, columns - 2),
         }
       : undefined,
     searching: review.searching,
     commandFacts: approval ? review.facts : undefined,
+    approvalNotes: approval ? approvalNoteRows(snapshot, columns).shown : undefined,
   });
 }
 
@@ -488,6 +524,24 @@ function reviewExitHint(review: ToolReviewState, explanation: string, columns: n
 
 /** What the approval sheet's rule says it is (ADR-0147 §1): fixed host text. */
 const RULE_LABEL = 'Approval needed';
+
+function approvalNoteRows(snapshot: ChatStoreSnapshot, columns: number) {
+  const approval = snapshot.approval;
+  if (approval?.why === undefined || snapshot.review?.denial !== undefined)
+    return { shown: [], reserved: 0 };
+  const width = Math.max(1, columns - 2);
+  const reason = wrapWords(
+    'Asked because: ' + approvalReasonWords(approval.why, approval.facts?.stop),
+    width,
+  );
+  const kind = approval.facts?.offers.kind === 'verify';
+  const disclosure = kind
+    ? wrapWords('A file edit pauses the grant. /clear, a model change or resume ends it.', width)
+    : [];
+  let shown: readonly string[] = reason;
+  if (snapshot.alwaysConfirm) shown = kind ? disclosure : [];
+  return { shown, reserved: Math.max(reason.length, disclosure.length) };
+}
 
 /** What the card says in place of itself when it cannot be drawn: the identity, a command too large to show, or the screen. */
 export function reviewUnavailableText(why: {
@@ -588,8 +642,14 @@ export function titleStatsGap(
  * The heavy rule that opens the approval sheet (ADR-0147 §1): it says the turn is waiting on the person and for how long (`clock`, the host's
  * display value), and is amber where colour is on. As wide as the thin rule it replaced, so the card's rows do not move.
  */
-function approvalRule(columns: number, clock: string): string {
-  return sheetRule(RULE_LABEL, clock, Math.max(1, columns - 1)).text;
+function approvalRule(
+  columns: number,
+  clock: string,
+  mode?: ChatStoreSnapshot['mode'],
+  command = false,
+): string {
+  const label = mode === undefined ? RULE_LABEL : RULE_LABEL + ' · ' + mode + ' mode';
+  return sheetRule(command ? `${label} · no undo` : label, clock, Math.max(1, columns - 1)).text;
 }
 
 /** The colour of a key stretch by the role its builder gave it: allow green, deny red, a stop yellow, other keys cyan, the words dim; nothing with colour off. */
@@ -775,12 +835,12 @@ function ReviewCardBody({
     confirmAlways:
       snapshot.alwaysConfirm &&
       reviewOffersAlways(review, page, snapshot.approval?.cacheable === true),
-    ...commandKeys(snapshot, review, page),
+    ...commandKeys(review),
     locked,
     columns: Math.max(1, columns - 2),
   };
   const keys = cardKeyLegend(keyInput);
-  const questionOpen = keyInput.confirmAlways || keyInput.confirmRemember === true;
+  const questionOpen = keyInput.confirmAlways;
   const cut = (page?.hiddenLines ?? 0) > 0;
   // The title line (ADR-0147 §1): what it is on the left, the numbers on the right, when the first title row has room for them beside it; else
   // they stay on the summary row. The row count is the same either way (the summary row carries the tool's identity regardless).
@@ -788,7 +848,12 @@ function ReviewCardBody({
   return (
     <>
       <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
-        {approvalRule(columns, clock)}
+        {approvalRule(
+          columns,
+          clock,
+          snapshot.approval?.why === undefined ? undefined : snapshot.mode,
+          toolId === 'run_command',
+        )}
       </Text>
       <CardTitleRows rows={titleRows} stats={stats} gap={statsGap} color={color} />
       {keyed(page?.rows ?? [], (row) => row).map(({ key, item: row, index }) => {
@@ -825,6 +890,11 @@ function ReviewCardBody({
             : colorProps(color, 'yellow'))}
         >
           {warning}
+        </Text>
+      ))}
+      {approvalNoteRows(snapshot, columns).shown.map((line, index) => (
+        <Text key={index} {...dimProps(color)} wrap="truncate-end">
+          {line}
         </Text>
       ))}
       {review.denial !== undefined ? (

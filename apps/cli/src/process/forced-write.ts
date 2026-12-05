@@ -7,6 +7,7 @@ import {
   fchownSync,
   fstatSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   openSync,
   renameSync,
@@ -16,7 +17,7 @@ import {
 import { dirname, join } from 'node:path';
 
 import { canonicalProjectPath } from '../config/paths.js';
-import { CliError } from './errors.js';
+import { CliError } from './cli-error.js';
 
 /**
  * The write of a file the person asked to REPLACE (`--force`), shared by every command that writes an authored or exported YAML file:
@@ -61,6 +62,12 @@ export interface PlainFile {
 export type DirectoryGuard = () => void;
 
 const noGuard: DirectoryGuard = () => undefined;
+const TEMPORARY_PREFIX = '.relavium-write-';
+
+/** Reviewed text stages are reserved for the host, including after an interrupted write. */
+export function isReviewedTextStageName(name: string): boolean {
+  return name.startsWith(TEMPORARY_PREFIX) && name.endsWith('.tmp');
+}
 
 /** The refusal for a pinned directory that no longer resolves to itself, before anything was written: fixed words, no path. */
 export const DIRECTORY_CHANGED =
@@ -161,6 +168,38 @@ export function createExclusive(path: string, content: string): void {
   writeFileSync(path, content, { encoding: 'utf8', flag: 'wx' });
 }
 
+/** Stage and flush the reviewed bytes, then publish the new name exclusively. */
+export function createReviewedExclusive(
+  path: string,
+  content: string,
+  guard: DirectoryGuard,
+): FileIdentity {
+  const temp = join(dirname(path), `${TEMPORARY_PREFIX}${randomUUID()}.tmp`);
+  guard();
+  const fd = openSync(temp, 'wx');
+  let identity: FileIdentity | undefined;
+  try {
+    identity = identityOfDescriptor(fd);
+    verifyPlaced(temp, identity, guard);
+    writeFileSync(fd, content, 'utf8');
+    fsyncSync(fd);
+    verifyPlaced(temp, identity, guard);
+    linkSync(temp, path);
+    verifyPlaced(path, identity, guard);
+    return identity;
+  } finally {
+    closeSync(fd);
+    if (identity !== undefined) {
+      try {
+        assertHolds(temp, identity);
+        unlinkSync(temp);
+      } catch {
+        // Only a name still holding the staged inode may be removed.
+      }
+    }
+  }
+}
+
 /**
  * Give a replacement file the old file's permission bits and, as far as it can, its group (the umask narrows what `open` creates, and the
  * new file starts in the process's or the directory's group). Best effort and never a throw: when the group cannot be carried over (the
@@ -199,7 +238,7 @@ export function replacePlainFile(
   existing: PlainFile,
   guard: DirectoryGuard = noGuard,
 ): void {
-  const temp = join(dirname(path), `.relavium-write-${randomUUID()}.tmp`);
+  const temp = join(dirname(path), `${TEMPORARY_PREFIX}${randomUUID()}.tmp`);
   let fd: number | undefined;
   try {
     guard();

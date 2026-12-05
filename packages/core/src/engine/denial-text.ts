@@ -6,8 +6,10 @@ import type { ToolDenialClass } from '../tools/types.js';
  *
  * **One fixed text per class, identical for every target state.** A class that cannot meet that — an SSRF
  * refusal, a confidentiality refusal — never reaches this module: it stays fatal, because its wording could
- * otherwise map which targets exist. The only variable parts are (a) the user's own typed words and (b) the
- * mode's fixed label, both supplied by the host and bounded here; neither depends on the target.
+ * otherwise map which targets exist. The only variable parts are (a) the user's own typed words, (b) the
+ * mode's fixed label, and (c) in an unattended `auto` run, the fixed words that name the kind of stop
+ * ([ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) §3.5),
+ * all supplied by the host and bounded here; none depends on the target.
  *
  * The texts are also listed beside the tool contracts in `docs/reference/shared-core/built-in-tools.md`, which
  * is their canonical home; keep the two in step.
@@ -45,6 +47,9 @@ export function boundedExplanation(text: string | undefined): string | undefined
 export function denialResultText(
   denialClass: ToolDenialClass,
   explanation: string | undefined,
+  steer?: 'file_ops_use_typed_tools',
+  /** A run with no person that refused an action it names (ADR-0174 §3.5): the `unavailable` text then carries the host's fixed reason. */
+  unattendedStop?: boolean,
 ): string {
   const detail = boundedExplanation(explanation);
   switch (denialClass) {
@@ -52,7 +57,10 @@ export function denialResultText(
       return (
         'The user declined this tool call. Nothing was run or changed, and the call must not be repeated. ' +
         'Suggest a different approach, or ask the user what they prefer.' +
-        (detail === undefined ? '' : ` The user's reason: "${detail}"`)
+        (detail === undefined ? '' : ` The user's reason: "${detail}"`) +
+        (steer === 'file_ops_use_typed_tools'
+          ? ' For file operations use make_directory, move_file or delete_file.'
+          : '')
       );
     case 'mode':
       return (
@@ -61,7 +69,9 @@ export function denialResultText(
       );
     case 'unavailable':
       return (
-        'No one is available to approve this action in this session, so it was not run. ' +
+        `No one is available to approve this action in this session${
+          unattendedStop === true && detail !== undefined ? ` (${detail})` : ''
+        }, so it was not run. ` +
         'Nothing was changed. Continue without it, or describe what you would have done.'
       );
   }

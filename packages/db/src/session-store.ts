@@ -28,6 +28,11 @@ import {
 import { readSessionCoverage, type SessionUsageSnapshot } from './session-usage-read.js';
 import { withBusyRetry } from './retry.js';
 import { withSessionUsageWrite } from './session-usage-write.js';
+import {
+  applyActiveContext,
+  SessionActiveContextError,
+  type SessionActiveContextCommit,
+} from './active-context.js';
 import { hasOwnedClient, withOwnedSqlite } from './storage-failure-facts.js';
 import {
   agentSessions,
@@ -390,6 +395,8 @@ export interface SessionCostEntry {
   readonly modelCatalogId?: string | undefined;
   readonly inputTokens: number;
   readonly outputTokens: number;
+  readonly cacheReadTokens?: number;
+  readonly cacheWriteTokens?: number;
   /** The PER-ATTEMPT increment — never a running cumulative. The store adds it to both sides of the invariant. */
   readonly costMicrocents: number;
   /** `false` when the model could not be priced: the egress still spent real tokens, but `costMicrocents` is 0. A
@@ -424,6 +431,9 @@ export interface SessionCostRow {
   readonly modelCatalogId: string | undefined;
   readonly inputTokens: number;
   readonly outputTokens: number;
+  /** Cache totals above the safe integer range are reported as overflow in the CLI. */
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
   readonly costMicrocents: number;
   /**
    * ADR-0074 §4's per-model CONSERVATIVE attribution — an estimate the provider may already have billed, kept
@@ -467,6 +477,7 @@ export interface SessionTurnWrite {
   }[];
   /** The session row to flush in the SAME transaction — `undefined` to append without touching it. */
   readonly session?: AgentSessionRecord;
+  readonly activeContext?: SessionActiveContextCommit;
 }
 
 export interface SessionStore {
@@ -625,6 +636,8 @@ type DbTx = Parameters<Parameters<Db['transaction']>[0]>[0];
 /** What a query runs against: the connection, or an open transaction on it. */
 type Executor = Db | DbTx;
 
+const CACHE_COUNT_OVERFLOW = Number.MAX_SAFE_INTEGER + 1;
+
 export function createSessionStore(db: Db): SessionStore {
   const loadSession = (sessionId: string, on: Executor = db): AgentSessionRecord | undefined => {
     // Exclude soft-deleted rows (matching `listSessions`): a tombstoned session must not reload or resume —
@@ -756,6 +769,8 @@ export function createSessionStore(db: Db): SessionStore {
         modelCatalogId: r.modelCatalogId ?? undefined,
         inputTokens: r.inputTokens,
         outputTokens: r.outputTokens,
+        cacheReadTokens: r.cacheReadTokens,
+        cacheWriteTokens: r.cacheWriteTokens,
         costMicrocents: r.costMicrocents,
         conservativeMicrocents: r.conservativeMicrocents,
         callCount: r.callCount,
@@ -774,7 +789,18 @@ export function createSessionStore(db: Db): SessionStore {
         tx.insert(agentSessions).values(toAgentSessionRow(record)).run();
       });
     },
-    writeTurn: ({ messages, session }) => {
+    writeTurn: ({ messages, session, activeContext }) => {
+      if (
+        activeContext !== undefined &&
+        (messages[0]?.message.role !== 'user' ||
+          messages.at(-1)?.message.role !== 'assistant' ||
+          messages.some(
+            ({ message }) =>
+              message.sessionId !== activeContext.sessionId || message.interruption !== undefined,
+          ) ||
+          (session !== undefined && session.id !== activeContext.sessionId))
+      )
+        throw new SessionActiveContextError('invalid_turn');
       // ONE IMMEDIATE transaction for the whole turn. `BEGIN IMMEDIATE` takes the write lock up front (never
       // a DEFERRED read→write upgrade race) and `withBusyRetry` waits out residual cross-process contention —
       // the ADR-0064 §2.5.I convention, now covering the transcript the way it already covered the cost row.
@@ -794,6 +820,7 @@ export function createSessionStore(db: Db): SessionStore {
               .where(eq(agentSessions.id, session.id))
               .run();
           }
+          if (activeContext !== undefined) applyActiveContext(tx, activeContext);
         },
       );
     },
@@ -842,6 +869,8 @@ export function createSessionStore(db: Db): SessionStore {
             modelCatalogId: entry.modelCatalogId ?? null,
             inputTokens: entry.inputTokens,
             outputTokens: entry.outputTokens,
+            cacheReadTokens: entry.cacheReadTokens ?? 0,
+            cacheWriteTokens: entry.cacheWriteTokens ?? 0,
             costMicrocents: entry.costMicrocents,
             // Every egress counts once, priced or not; `unpricedCalls` is the SUBSET that could not be priced,
             // which is what lets `/cost` say "price unknown for N of M calls".
@@ -860,6 +889,16 @@ export function createSessionStore(db: Db): SessionStore {
             set: {
               inputTokens: sql`${sessionCosts.inputTokens} + ${entry.inputTokens}`,
               outputTokens: sql`${sessionCosts.outputTokens} + ${entry.outputTokens}`,
+              // SQLite can add both safe counts exactly. Keep the first out-of-range value as a
+              // sentinel so the JS reader cannot round a larger count into an apparently exact one.
+              cacheReadTokens: sql`min(
+                cast(${CACHE_COUNT_OVERFLOW} as integer),
+                cast(${sessionCosts.cacheReadTokens} as integer) + cast(excluded.cache_read_tokens as integer)
+              )`,
+              cacheWriteTokens: sql`min(
+                cast(${CACHE_COUNT_OVERFLOW} as integer),
+                cast(${sessionCosts.cacheWriteTokens} as integer) + cast(excluded.cache_write_tokens as integer)
+              )`,
               costMicrocents: sql`${sessionCosts.costMicrocents} + ${entry.costMicrocents}`,
               callCount: sql`${sessionCosts.callCount} + 1`,
               unpricedCalls: sql`${sessionCosts.unpricedCalls} + ${entry.priced ? 0 : 1}`,

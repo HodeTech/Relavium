@@ -1,3 +1,4 @@
+import { isSlashCommandLine } from '../../commands/slash-line.js';
 import type { HomeSnapshot } from '../../home/home-store.js';
 import type { EditorState } from './chat-input.js';
 import type { ParkedRunKind } from './home-attention.js';
@@ -411,7 +412,7 @@ function draftItems(
   newline: number | 'required',
   kept: number | 'required' = 'required',
 ): readonly HintPart[] {
-  if (state.draft.trimStart().startsWith('/'))
+  if (isSlashCommandLine(state.draft))
     return [
       { item: { keys: 'Enter', verb: 'run' }, priority: 'required' },
       { item: NEWLINE, priority: newline },

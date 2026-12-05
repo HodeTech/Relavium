@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
 import { type LlmProvider, type StreamChunk } from '@relavium/llm';
 import { AgentSchema, SessionContextSchema } from '@relavium/shared';
@@ -122,6 +123,7 @@ function sessionFixture(
       tools: [countedTool],
       registry: createToolRegistry({ tools: [countedTool], host: {} }),
       maxTurns: 1,
+      requestContext: noRequestContext,
       reserveEffectTurnKey: () => ++key,
       effects: (correlation) => journal.for(correlation),
       keyFor: () => 'fake-offline',

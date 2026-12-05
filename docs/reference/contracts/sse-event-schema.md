@@ -181,7 +181,7 @@ export type RunEvent =
 | `agent:token` | A streaming LLM token from an agent node. | `nodeId`, `token`, `model` |
 | `agent:reasoning` | A streaming reasoning ("thinking") delta from an agent node (EA6, 2.5.H — a pure host-emit: the `@relavium/llm` seam already carries the reasoning chunks; the turn core emits one per `reasoning_delta`). A **dual-envelope** event like `agent:token` (carried on the session stream too), so a surface renders a live, collapsible "thinking" panel. Never carries the ephemeral same-provider `signature` (ADR-0030). Amends [ADR-0036](../../decisions/0036-run-loop-substrate-event-bus-and-execution-host.md). | `nodeId`, `text`, `model` |
 | `agent:tool_call` | An agent invoked a tool. | `nodeId`, `model` (the invoking model — so a tool call is attributable across a failover), `toolId` (a **registered** tool's id; for a call whose name is not a registered tool — a hallucinated or hostile name, whether the failure is an unknown tool or a grant or policy refusal — the fixed `unknown_tool`, never the model's own text: [A node's tool trace](#a-nodes-tool-trace-toolactivity)), `toolInput` (registry-sanitized event copy; see [credential/content limits](#security-credential-boundaries-and-sensitive-content)), `attemptNumber?` (1-based, matches `cost:updated`) |
-| `agent:tool_result` | A tool returned. | `nodeId`, `toolId` (the same id rule as `agent:tool_call`), `success`, `durationMs?` (the whole milliseconds the registry's dispatch of this call took, measured by the turn on the engine's clock, including any wait inside it for a per-tool approval; **present** on a result whose dispatch ran — whether it succeeded or the tool threw and the turn handed the failure back to the model — and **absent** for a refusal decided before the tool ran (an unknown tool, invalid arguments, a grant, policy or user denial, a repeated denial) and when the host supplied no clock or a reading failed; a streamed field, never persisted on its own, the source of the node's `toolActivity` durations), `outputSummary` (truncated for UI; for `ask_user` a **fixed content-free phrase** — `answered N question(s)`, `skipped`, `not asked` — because the result carries the person's own words, [ADR-0132](../../decisions/0132-the-model-can-ask-the-user-a-structured-question.md) §6), `attemptNumber?` |
+| `agent:tool_result` | A tool returned. | `nodeId`, `toolId` (the same id rule as `agent:tool_call`), `success`, `durationMs?` (the whole milliseconds the registry's dispatch of this call took, measured by the turn on the engine's clock, including any wait inside it for a per-tool approval; **present** on a result whose dispatch ran — whether it succeeded or the tool threw and the turn handed the failure back to the model — and **absent** for a refusal decided before the tool ran (an unknown tool, invalid arguments, a grant, policy or user denial, a repeated denial) and when the host supplied no clock or a reading failed; a streamed field, never persisted on its own, the source of the node's `toolActivity` durations), `outputSummary` (truncated for UI; for `ask_user` a **fixed content-free phrase** — `answered N question(s)`, `skipped`, `not asked` — because the result carries the person's own words, [ADR-0132](../../decisions/0132-the-model-can-ask-the-user-a-structured-question.md) §6), `attemptNumber?`, `managedCommandAttention?` |
 | `agent:approval_requested` | A side-effecting tool dispatch is awaiting an **interactive per-tool approval** decision (ADR-0057 EA3/EA5). The engine's `confirmDispatch` emits it — for **every** governed dispatch reaching the gate, whether the host then prompts a human or auto-decides — just before invoking the host's `ConfirmActionHook`; the registry then awaits the verdict (approve ⇒ dispatch, reject ⇒ a fatal `tool_denied`). A **dual-envelope** event (`runId`/`sessionId`), like `agent:tool_call` — in Phase 2.5 emitted only on the chat session path (the approval regime), and **carried on the session stream** (not run-only — it is **not** dropped like `agent:file_patch_proposed`). | `nodeId`, `toolId`, `action: 'fs_write' \| 'process' \| 'egress' \| 'os'` (the governed side-effect class — [tool-registry.md](../shared-core/tool-registry.md)), `preview` (**secret-free, display-only**: `{ path? }` for a write, `{ command? }` for a process, `{ host? }` for egress, `{}` for an `os` action like `read_clipboard`/`notify` — never a full URL/query, never a secret. Secret-freedom is **enforced** by the registry's redaction, not asserted, so a field **may contain the literal `[redacted]` marker and is not guaranteed to be a resolvable path/command/host — a machine consumer must never parse it**; see [tool-registry.md](../shared-core/tool-registry.md) §Preview redaction), `attemptNumber?` |
 | `agent:file_patch_proposed` | An agent proposed a file change (**gated — no write until the user accepts**; e.g. the VS Code inline-diff review). | `nodeId`, `patches: [{ uri, unifiedDiff }]` (≥1 — an empty proposal is meaningless), `attemptNumber?` |
 | `cost:coverage_started` | Run-only coverage basis; see [coverage semantics](#the-runevent-union). | `basis` |
@@ -201,6 +201,9 @@ export type RunEvent =
 | `run:failed` | The run failed. | `error: {code, message, retryable, nodeId?, correlationId?}` (`code` is an [`ErrorCode`](#error-code-taxonomy); `nodeId` is the root-cause node; `correlationId` joins to the internal log — ADR-0036), `partialOutputs`, `cumulativeCostMicrocents?` (the run-wide running total at failure — the durable fail-cost for a **paid media job** a sibling node's failure abandoned, whose lone estimate addend is folded just before this terminal _after_ the root-cause `node:failed` snapshot, 2.S/D-GC [ADR-0045](../../decisions/0045-async-media-job-loop-poll-checkpoint-resume-cancel.md) §5; mirrors `run:cancelled` and the `run:completed` counterpart `totalCostMicrocents`) |
 | `run:cancelled` | The run was cancelled. | `cumulativeCostMicrocents?` (the run-wide running total at cancellation — the durable fail-cost for a **paid media job** pending at the cancel, whose lone estimate addend is folded just before this terminal, 2.S/D-GC [ADR-0045](../../decisions/0045-async-media-job-loop-poll-checkpoint-resume-cancel.md) §5; the `run:completed` counterpart is `totalCostMicrocents`) |
 | `cost:attempt_settled` | **One settled provider attempt's REALIZED charge, made durable** ([ADR-0076](../../decisions/0076-durable-per-attempt-realized-cost-ledger.md)) — the realized twin of `budget:estimate_committed`, emitted from the same callback and joined at the same barriers ([ADR-0077](../../decisions/0077-realized-cost-ledger-uses-the-conservative-commitment-barrier.md)). It exists because `cost:updated` is streamed and never persisted, so before this event a crash mid-agent-loop discarded every charge since the last node boundary — and the resumed run spent it AGAIN, against a cap understated by exactly that amount. **RUN-ONLY** (`runId` always, never `sessionId`), unlike `cost:updated` and unlike its estimate twin: the session path already records the same per-attempt increment into `session_costs` synchronously (ADR-0070 + `#W15-4`), so it needs no arm here. **Scope:** it covers the provider attempts of an AGENT TURN. A media job's realized cost (ADR-0045 §5) does **not** emit one and does not need to — it is already durable through the `node:completed` / `node:failed` / `run:*` cumulative snapshots. And no cost event of any kind makes a TOOL EFFECT idempotent; that is a separate decision about a separate failure. | `nodeId`, `model`, `attemptNumber` (**required**, 1-based within-chain — optional on `cost:updated` only because that event predates this one and has historical rows; a per-attempt ledger row that cannot say which attempt it is, is not a ledger), `inputTokens`, `outputTokens`, `costMicrocents` (**this attempt's delta**, not a cumulative — `0` is reachable for an unpriced or genuinely free model; a delta a restoring reader must **never sum** — see the fold rule below), `cumulativeCostMicrocents` (the run-wide total **after** this attempt — a durable ABSOLUTE total, and one of the inputs a restoring reader takes `Math.max` over; the fold rule below is the canonical statement), `priced` (**required**, same reason as `attemptNumber`: without it `costMicrocents: 0` with real tokens cannot distinguish *could not price* from *genuinely free*, which is the ambiguity a ledger exists to remove) |
+
+A failed managed command can carry `managedCommandAttention` on its tool result even when the turn is cancelled.
+Its optional `progress` has the observed exit code, number of confirmed writes, whether a later write needs verification, and the publication and cleanup states. It carries no paths or command output. The operator can see what needs inspection before repeating the command.
 
 > **Which cost event is authoritative for what — the three-way split, stated once.** `cost:updated` is the **live observation**: streamed, never persisted, and carries an absolute run-wide snapshot. Live readers retain the highest known nonterminal sum so a delayed parallel sibling snapshot cannot erase money; an authoritative run terminal retains its closing semantics. `cost:attempt_settled` is the **durable record of what was charged**: one row per settled attempt, and the only cost event a reader can trust after a restart. **Restoring** a run's realized total is `Math.max` over every durable ABSOLUTE total in the log — the node-boundary snapshots (`node:completed` / `node:failed` / `run:*` `cumulativeCostMicrocents`), `budget:paused.spentMicrocents`, `budget:authorization.authorization.spentMicrocents` on a pause, and `cost:attempt_settled.cumulativeCostMicrocents`. Each is read immediately after its own increment, so each is a true run-wide total at that instant and the largest is the engine's real total whatever order the rows landed in. **Do not sum the attempt deltas**, by either obvious route: adding `costMicrocents` into the same total double-counts against a node snapshot that already includes those attempts, and summing them into a *separate* accumulator to max against the snapshots **under-counts** — the two sources cover different money, since a media node writes a snapshot and emits no attempt row at all, so every attempt made after the last node boundary vanishes whenever earlier media spend is the larger figure. (`Math.max` is right here and wrong for the conservative twin below for one reason only: realized spend is monotonic, while a conservative commitment can be deliberately released.) The derived `run_costs` / `runs` rows this folds into are specified in [database-schema.md](../shared-core/database-schema.md), not here.
 
@@ -587,6 +590,7 @@ interface BaseSessionEvent {
 
 export type SessionEvent =
   | SessionStartedEvent       // 'session:started'   — { agentRef, model, context }
+  | SessionContextLoadedEvent // 'session:context_loaded' — context counts
   | SessionTurnStartedEvent   // 'session:turn_started'   — a user message began an assistant turn
   | SessionTurnCompletedEvent // 'session:turn_completed' — { stopReason, tokensUsed, toolHistory?, interruption?, error? }; `interruption?: { reason, code? }` (ADR-0119, implemented as MVP-3c) is set exactly when the engine retained an aborted/failed/denied/`turn_limit` turn — the persister writes the interruption row iff it is present; stopReason is the SESSION superset (the 5 LLM StopReasons + 'aborted' — the EA7 mid-turn abort, ADR-0057)
   | SessionCancelledEvent     // 'session:cancelled' — cancel() was called; the session ends (terminal). NOT a mid-turn abort (EA7), which keeps the session alive — see session:turn_completed{stopReason:'aborted'}.
@@ -615,7 +619,7 @@ terminal. Budget refusal and cancellation never trigger it.
 
 A turn that **fails** (a provider error, a rate limit, an exhausted budget cap) still emits `session:turn_completed` with an `error?: { code, message, retryable, correlationId? }` — the same closed [`ErrorCode`](#error-code-taxonomy) taxonomy and secret-free correlation id as run events (ADR-0036) — so a surface can render the failure rather than a silent stall. On such a failure `tokensUsed` carries the turn's **real accumulated usage** — non-zero when a provider had already engaged before the failure (e.g. a tool round or a later turn that then failed), and zero when the failure was pre-egress (a no-plan-entries / budget-pause / hard-cap block engaged no provider); EA2, [ADR-0055](../../decisions/0055-cli-host-capability-seam-tool-environment-factory.md). When the engine **retains** the turn — one the provider had accepted (it returned content) that ended by the abort or a classified error ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) — the event also carries `interruption`, the user's message stays in the transcript and the persister writes one interruption row; every other failed turn is rolled back as before. A **cancellation** is distinct: it emits `session:cancelled` (not `turn_completed`) and the in-flight user message is rolled back from the transcript, so a cancelled turn leaves no partial assistant turn behind (see [agent-session-spec.md](agent-session-spec.md)). A **mid-turn abort** (ADR-0057 EA7, the `Esc` interrupt) is distinct from BOTH: it settles **one** `session:turn_completed` with `stopReason: 'aborted'` and **no** `error` (it is user-initiated, not a failure), and **keeps the session alive** (→ idle); a turn the provider had already accepted (returned content) is **retained** as an interrupted turn (`interruption: { reason: 'aborted' }`, [ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)), while an abort before the provider returned anything rolls its pending user message back (the rules are in the session spec's *Not retained* list) — it is **not** `session:cancelled` (the session continues). `'aborted'` is a session-only stop-reason (the `@relavium/llm` `StopReason` stays its five values).
 
-Within a turn, the conversational work reuses the **same** `agent:token` / `agent:reasoning` / `agent:tool_call` / `agent:tool_result` / `cost:updated` event shapes the `AgentRunner` already emits — carried on the session envelope (`sessionId`). The per-turn append is persisted as `session_messages` (see [database-schema.md](../shared-core/database-schema.md)); the contract is owned by [agent-session-spec.md](agent-session-spec.md). **A successful completed turn appends its user, ordered structural call/result pairs, and an explicit terminal assistant text row (empty text counts).** `session:turn_completed.toolHistory` is an optional, additive array of strict `{call, result}` pairs. The ids must match within each pair and be unique across the array; exact part fields and byte units live in [the database contract](../shared-core/database-schema.md#session-content-parts). The producer always sends this array on success, including `[]` for a text-only turn. It is content-free except for one optional field: the `ask` record of an `ask_user` call that showed a card ([ADR-0133](../../decisions/0133-an-ask-user-question-and-its-answer-are-kept-with-the-session.md)), which is conversation content and rides **only** here (never `agent:tool_result.outputSummary`); a consumer that logs events wholesale must treat `toolHistory` like the person's own messages. An errored or aborted turn persists no exchange **unless it was retained as an interrupted turn** (its event then carries `interruption` and its history, and it is stored as the user message, the structural pairs and one interruption row). Streaming tool payloads do not feed it. `session:compacted` and `session:trimmed` carry `keptTurnCount` from the producer so split structural rows and empty finals map to a whole-turn durable boundary. The field remains optional for older events; `keptMessageCount` retains its in-memory message meaning. On every surface session events are produced and consumed **in-process** exactly like run events — only `llm_stream` crosses IPC on the desktop ([ipc-contract.md](ipc-contract.md#run-events-are-webview-side)). So the **complete typed event stream for a session** is the ten `session:*` lifecycle/side events (the `SessionEvent` union above — started / turn_started / turn_completed / cancelled / exported / compacting / compaction_failed / compaction_budget_refused / compacted / trimmed) **plus** `agent:token` / `agent:reasoning` / `agent:tool_call` / `agent:tool_result` / `cost:updated` / `cost:usage_pending` / `cost:usage_disposition` (and, on the chat approval path, `agent:approval_requested` — ADR-0057) carrying `sessionId` — plus `budget:estimate_committed` when [ADR-0074](../../decisions/0074-durable-conservative-budget-commitments.md) §4 commits an admitted uncertain session attempt — this full set is exactly what `relavium chat --json` emits (`agent:reasoning` included: a `--json` consumer that does not want it filters on `type`).
+Within a turn, the conversational work reuses the **same** `agent:token` / `agent:reasoning` / `agent:tool_call` / `agent:tool_result` / `cost:updated` event shapes the `AgentRunner` already emits — carried on the session envelope (`sessionId`). The per-turn append is persisted as `session_messages` (see [database-schema.md](../shared-core/database-schema.md)); the contract is owned by [agent-session-spec.md](agent-session-spec.md). **A successful completed turn appends its user, ordered structural call/result pairs, and an explicit terminal assistant text row (empty text counts).** `session:turn_completed.toolHistory` is an optional, additive array of strict `{call, result}` pairs. The ids must match within each pair and be unique across the array; exact part fields and byte units live in [the database contract](../shared-core/database-schema.md#session-content-parts). The producer always sends this array on success, including `[]` for a text-only turn. It is content-free except for one optional field: the `ask` record of an `ask_user` call that showed a card ([ADR-0133](../../decisions/0133-an-ask-user-question-and-its-answer-are-kept-with-the-session.md)), which is conversation content and rides **only** here (never `agent:tool_result.outputSummary`); a consumer that logs events wholesale must treat `toolHistory` like the person's own messages. An errored or aborted turn persists no exchange **unless it was retained as an interrupted turn** (its event then carries `interruption` and its history, and it is stored as the user message, the structural pairs and one interruption row). Streaming tool payloads do not feed it. `session:compacted` and `session:trimmed` carry `keptTurnCount` from the producer so split structural rows and empty finals map to a whole-turn durable boundary. The field remains optional for older events; `keptMessageCount` retains its in-memory message meaning. On every surface session events are produced and consumed **in-process** exactly like run events — only `llm_stream` crosses IPC on the desktop ([ipc-contract.md](ipc-contract.md#run-events-are-webview-side)). So the **complete typed event stream for a session** is the `session:*` lifecycle and side events (the `SessionEvent` union above — started / turn_started / turn_completed / cancelled / exported / compacting / compaction_failed / compaction_budget_refused / compacted / trimmed) **plus** `agent:token` / `agent:reasoning` / `agent:tool_call` / `agent:tool_result` / `cost:updated` / `cost:usage_pending` / `cost:usage_disposition` (and, on the chat approval path, `agent:approval_requested` — ADR-0057) carrying `sessionId` — plus `budget:estimate_committed` when [ADR-0074](../../decisions/0074-durable-conservative-budget-commitments.md) §4 commits an admitted uncertain session attempt — this full set is exactly what `relavium chat --json` emits (`agent:reasoning` included: a `--json` consumer that does not want it filters on `type`).
 
 **The session stream (`SessionHandle`, 1.W).** A session is **long-lived across turns**, so — unlike a run's exactly-one-terminal `RunHandle` — the `SessionHandle.events` async-iterable stays **open across turns**: `session:turn_completed` is a per-turn boundary, **not** a stream terminal. The stream closes **only** on `session:cancelled` (the session's sole terminal); `session:exported` is a side event (1.Z), never a terminal. The bus assigns the **per-session** `sequenceNumber` — a monotonic counter keyed on `sessionId`, independent of any run's `runId` counter on the same shared bus (ADR-0036 "one bus, two namespaces") — with the **same** gap-detection / resync rule as a run. `AgentSession` (1.V) emits *envelope-free* drafts through its injected `SessionEventSink`; 1.W's `createSessionEventSink` attaches the `sessionId` and the bus stamps the `sequenceNumber` + `timestamp` at the one authoritative translation point. The bus's validation gate accepts both families via the combined `RunOrSessionEventSchema` (`@relavium/shared`). `agent:file_patch_proposed` is **run-only** (it carries `runId`, emitted by the `AgentRunner` workflow adapter — not the shared turn core), so it is **not** part of a session stream; `createSessionEventSink` drops it defensively at the seam. By contrast, `agent:token` / `agent:reasoning` (EA6), `agent:approval_requested` (ADR-0057 EA3/EA5) are dual-envelope events the chat session path emits, so the sink **carries** them (they are not run-only). `budget:estimate_committed` (ADR-0074 §2) is dual-envelope and the sink carries it too, and the session governor emits it when a conservative commitment is retained. `cost:usage_pending` and `cost:usage_disposition` ([ADR-0104](../../decisions/0104-unknown-provider-usage-is-durable-cost-uncertainty.md)) are dual-envelope and belong to the exported `SessionStreamHandleEvent` union for both iteration and subscription. Their session host publishes only after the SQLite usage writer acknowledges the corresponding mutation. `cost:coverage_started` remains a run-only production event: a session establishes its coverage basis in SQLite rows. `cost:attempt_settled` ([ADR-0076](../../decisions/0076-durable-per-attempt-realized-cost-ledger.md)) is **run-only like `agent:file_patch_proposed`**. The session supplies the same turn-core money port, but its host acknowledges the direct `session_costs` writer and publishes `cost:updated` rather than a run-only ledger event ([ADR-0070](../../decisions/0070-durable-per-model-session-cost-attribution.md), [ADR-0077](../../decisions/0077-realized-cost-ledger-uses-the-conservative-commitment-barrier.md)). The [session publication contract](#event-envelope) above governs the amount/coverage tuple and ACK before the next egress (`#W15-4`).
 
@@ -671,6 +675,140 @@ older binary. Its strict read rejects that row as corruption for display as well
 unknown-type skipping does not apply. Upgrade the reader before opening such history. This
 is the accepted ADR-0096 compatibility rule, also applicable to `effect_needs_attention`.
 
+## Context-loaded, undo and cache-accounting events — MVP-5
+
+**MVP-5 events.** Two new `session:*` events and two additive optional fields on `cost:updated`. Owned by
+[ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) (`session:context_loaded`),
+[ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) (`session:undo_applied`) and
+[ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) (the cache fields). These events are
+built by [unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md) (the cache fields and the region),
+[unit 3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md) (the instruction counts) and
+[unit 6](../../roadmap/phases/mvp-5/unit-6-undo.md) (undo) of the [MVP-5 plan](../../roadmap/phases/mvp-5.md). The undo event is emitted after a completed interactive revert changes the workspace.
+Consumers route by `type` and ignore event variants they do not recognise.
+
+Both events are **lenient**: each is a plain object, an unknown field is stripped rather than refused, and a consumer with a `default` arm
+ignores an unknown `type` ([Forward-compatibility](#forward-compatibility)). Both are **content-free**: no path, file name, digest or text, only
+counts, so a consumer that logs events wholesale learns nothing a file or a note holds. Neither is a durable row and no session resume reads an
+event log, so the replay carve-out under [Forward-compatibility](#forward-compatibility) does not apply. Both ride the session envelope
+(`sessionId`, `timestamp`, `sequenceNumber`). The host that owns the work produces them through the session event sink; when each is emitted is
+owned by the [agent-session spec](agent-session-spec.md#proposed-context-region-tail-observation-and-session-events--mvp-5). The CLI host emits `session:context_loaded` after `session:started` for a fresh chat. For a resumed chat,
+the host waits for the surface's start callback so subscribe-only consumers, including `--json`, can read it.
+A model reseat sends the counts from the held bundle. If the first applicable model changes how the
+bundle fits, the host publishes the revised counts before invoking that request. These emissions
+require the builder's `requestContext: 'chat'` choice. The `relavium agent run` builder uses `'none'`.
+Consumers treat the event as optional.
+
+| `type` | Meaning | Key payload fields |
+| --- | --- | --- |
+| `session:context_loaded` | The model-facing [context region](agent-session-spec.md#proposed-context-region-tail-observation-and-session-events--mvp-5) was rebuilt for this session: how much of each kind was loaded, cut, skipped or accepted, and how large it is. Emitted after a build, reload or change in the fitted region. | `instructions`, `rules`, `skills`, `notes`, `environment`, `totalTokens` |
+| `session:undo_applied` | An `/undo` finished: how many files it considered and what it did to them. Once per completed undo that changed the filesystem. | `turn`, `files`, `restored`, `deleted`, `skipped` |
+
+```ts
+interface SessionContextLoadedEvent extends BaseSessionEvent {
+  type: 'session:context_loaded';
+  instructions: ContextSourceCounts;   // instruction files, the global file included
+  rules: ContextSourceCounts;          // host-delivered rule files (same shape; proposed — OD-SSE1)
+  skills: { catalog: number; tokens: number; omitted: number };
+  notes: { global: number; project: number; tokens: number; inbox: number };
+  environment: { tokens: number };
+  totalTokens: number;
+}
+
+interface ContextSourceCounts {
+  sources: number;       // sources whose text is in the region after the budget
+  tokens: number;        // estimated tokens of those sources
+  truncated: number;     // sources cut or left out by the budget
+  skipped: number;       // discovered but not loaded (see below)
+  autoAccepted: number;  // loaded under a low-risk silent acceptance, not an approval by the person
+  consent: 'none' | 'ledger' | 'trust_flag' | 'declined';   // proposed — OD-SSE1
+}
+
+interface SessionUndoAppliedEvent extends BaseSessionEvent {
+  type: 'session:undo_applied';
+  turn: number;       // >= 1: the earliest turn reverted (the turn the person chose); later turns revert with it
+  files: number;      // distinct files considered
+  restored: number;   // a pre-image was written back (including a file the agent deleted)
+  deleted: number;    // a file the agent created, removed because it still held what the agent wrote
+  skipped: number;    // left alone: changed since, missing or unreadable
+}
+```
+
+- **Types.** Every figure is a non-negative safe integer (`turn` at least 1). Token figures are **estimates** from the shared text estimator,
+  counted once per source per session, not provider-billed counts.
+- **`session:undo_applied`** carries `files` (the entries considered), `restored`, `deleted` and `skipped`; a removed folder adds to `deleted` and not to `files`, so the three outcome counts need not sum to `files` (ADR-0155), and a producer emits no event whose `restored`, `skipped` and file-`deleted` figures exceed `files`. `turn` uses the `/undo`
+  turn numbering of [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md).
+- **`skipped` (context)** counts a source discovered but not loaded: consent declined or absent, unreadable, not a regular file, over the read
+  cap, or an active item whose bytes no longer match the recorded digest. (The closed reasons are [instruction files](../cli/instruction-files.md)'s. A second path to
+  one file is not a source of its own: it is dropped and noted as `also at <path>`, so it is not counted.)
+- **`consent` (a closed set; `proposed — OD-SSE1`).** `none`: nothing was discovered, or instructions are off. `ledger`: every loaded source
+  matched an entry of the consent ledger (an approval by the person, or a low-risk silent acceptance). `trust_flag`: loaded because the invocation
+  carried `--trust-instructions`, with no ledger approval and no ledger write. `declined`: at least one discovered source was refused (the person
+  declined, or a non-interactive run found no approved digest) and is counted in `skipped`. A value never names a path.
+- **`notes.inbox`** is the number of proposals waiting, not notes in the region; `notes.global` and `notes.project` count the notes whose text
+  or index line is in the region.
+- **`totalTokens`** is the estimated size of the whole region as sent, wrappers and the active skills and rules included, so it can exceed the
+  sum of the group figures (`proposed — OD-SSE2`).
+- **Why counts and no names.** The person inspects names, sizes and diffs in `/context`; the event feeds a status line and a log without a
+  content channel.
+
+### `cost:updated`: cache tokens
+
+Two additive optional fields on [`CostUpdatedEvent`](#selected-definitions) (the existing fields and their meaning do not change):
+
+```ts
+interface CostUpdatedEvent {
+  // ...every existing field, unchanged...
+  cacheReadTokens?: number;    // tokens this attempt read from the provider's prompt cache
+  cacheWriteTokens?: number;   // tokens this attempt wrote to the cache
+}
+```
+
+- **Optional and additive.** An older reader ignores them and an older producer omits them, like `priced`. A non-negative safe integer when
+  present.
+- **Present only on evidence.** A class is present only when the attempt's complete usage evidence carried it explicitly, an explicit `0`
+  included. **Absent means "not reported", never zero**: no omitted field is evidence that its class equals zero
+  ([the seam's usage rules](../shared-core/llm-provider-seam.md)).
+- **Disjoint from `inputTokens`.** `inputTokens` stays **net** of cache, and net input, cache reads and cache writes are disjoint billing
+  classes, so one attempt's prompt total is `inputTokens + cacheReadTokens + cacheWriteTokens` and its cache hit share is
+  `cacheReadTokens / (that total)`. Real-provider hit rates are measured from these fields and never claimed from a design.
+- **No second money path.** `costMicrocents` is priced by the seam's cost tracker from the catalog's per-class rates; these fields add
+  observation only. The catalog's per-tier cache-write rates are fixed before any cache request is sent
+  ([ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md)).
+- **Both envelopes, one durable home.** The event is dual-envelope and the fields are populated wherever the producer holds complete usage
+  evidence, on a run and on a session. The durable counterpart is two additive columns on `session_costs` (`cache_read_tokens`,
+  `cache_write_tokens`; DDL in the [database schema](../shared-core/database-schema.md)), accumulated per model like the net token columns.
+  `cost:attempt_settled` and the run cost tables are not changed by this design (`proposed — OD-SSE3`). The migration that adds the two
+  columns takes the **next free number at landing** (0024 for whichever of units 1, 2 and 5 lands first) and is never shared with another unit's
+  migration.
+- **No purpose field, no new column.** A side request made through a narrow engine entry (the reviewer call of
+  [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)) emits an ordinary `cost:updated`
+  (the session's agent ref as `nodeId`, the model it ran on as `model`), so the stream's running total and the durable total stay equal. The
+  event carries no purpose and no field is added: the host tags the call `purpose = 'reviewer'` in its own in-memory tally for `/cost`'s Reviewer
+  line (which reads "this run" after a resume), and the spend stays inside the per-model rows
+  ([ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) §7).
+
+### Open decisions of this section
+
+Each is a proposal of the drafting pass, not a maintainer ruling.
+
+| Id | Question | Proposal |
+|---|---|---|
+| OD-SSE1 | The `rules` group (the same shape as `instructions`) and the closed `consent` set (`none`, `ledger`, `trust_flag`, `declined`) | adopt; the set is the smallest that tells a consumer why a source did not load |
+| OD-SSE2 | What `totalTokens` counts | the estimated size of the whole region as sent, wrappers and the active skills and rules included, so it can exceed the sum of the group figures |
+| OD-SSE3 | Whether `cost:attempt_settled` and the run cost tables gain the cache fields | no: only `cost:updated` and `session_costs` do; recording the fields for workflow runs is a later decision |
+
+### Pins the units must carry
+
+1. Both new events parse with an unknown field stripped, reject a negative or non-integer figure and a `consent` outside the closed set, and
+   are accepted by the combined run-or-session schema; both names are in `SESSION_EVENT_TYPES`; the persister's exhaustive switch names both.
+2. **Content-free:** a canary string in an instruction file, a note, a skill name and a file path appears in neither serialised event.
+3. `restored + skipped ≤ files` holds for every `session:undo_applied` a test can provoke (including an undo with an already-restored entry, a conflict, a created file,
+   with a deleted file).
+4. `cost:updated`: an event from before this change still parses; a scripted two-request session shows `cacheReadTokens` on the second request
+   and none on a provider that reports none; an explicit `0` stays `0`, an unreported class stays absent.
+5. A `relavium chat --json` run lists both new events and every existing one, and a consumer written against the old union (a `default` arm)
+   keeps working.
+
 ## Transport notes
 
 ### Primary stream consumption (in-process)
@@ -711,3 +849,25 @@ that residual, and subscribe-only iteration never pretends to be clean EOF.
 The cloud API exposes the same stream as Server-Sent Events. Reconnection uses `sequenceNumber` (and SSE `Last-Event-ID`) for gap detection and resync against durable run state. A singleton `SseManager` owns the `EventSource` lifecycle with exponential-backoff reconnect (500ms → 1s → 2s → 4s, cap 30s) and a `GET /runs/:id/state` resync on reconnect.
 
 > **Legacy event-name note.** Earlier design drafts used dotted event names (`node.started`, `node.token`, `node.completed`, `node.error`, `run.complete`, `human_gate.pending`, `cost.update`) with a `{ type, nodeId, payload, seqNo }` envelope. The canonical contract going forward is the colon-namespaced `RunEvent` union above with `sequenceNumber`. New code targets the union; the dotted names are recorded here only to disambiguate older references.
+
+## MVP-9 catalog and route provenance (proposed)
+
+[ADR-0188](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md)
+extends provenance for future events. Existing event types, names,
+sequence-number semantics and USD counters remain readable. A legacy event's
+missing provenance is presented as unknown.
+
+| Event or saved state | Additive projection |
+|---|---|
+| `run:started` and durable session launch | Optional `catalogRef` plus selected qualified reference if present. `catalogRef` is `{ channel, epoch, sequence, manifestSha256, origin }`, with `origin` one of `seed`, `cache`, `pin`, `import`. Catalog-free local runs omit it. |
+| `cost:updated` and settled usage view | Optional `modelRef` with `provider` and opaque `model`, `routeKey` and `priceBasisSha256`. The legacy `model` and USD count fields retain their meanings. An optional separate `nativeCharge` reports `{ unit, scale, realizedMinorUnits, uncertainMinorUnits, status }` for the credited route. Absent amounts carry missing coverage rather than a currency conversion. |
+| Durable quote/authorization and checkpoint | Optional qualified model reference, route key, catalog ref and hash of the immutable effective rate basis. Bind to the existing invocation owner, authorization identity and bounds. Existing pending approval semantics remain governed by ADR-0097. |
+| Session repricing boundary | One typed `session:catalog_changed` event for an adopted effective view. Carry previous and new catalog refs when available, basis hashes, and reason `higher_price` or `operator_reprice`. Commit at the safe turn boundary and persist the new basis atomically with session state. |
+
+Hashes are lowercase SHA-256. Serialize only validated ids, stable basis
+references and bounded enum reasons. No raw endpoint, billing document,
+keychain reference or secret payload appears in public events. Keep the
+effective basis in the [ledger owner](../shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed).
+Pin parser fixtures for mixed old/new logs, duplicates, terminal closure,
+budget pause/resume and explicit session setting changes. A remote catalog
+or provider response cannot produce a privileged provenance event.

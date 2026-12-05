@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { expect, it } from 'vitest';
 import type { LlmProvider } from '@relavium/llm';
 import { AgentSchema, SessionContextSchema } from '@relavium/shared';
@@ -89,6 +90,7 @@ for (const kind of ['raw', 'typed', 'pause', 'ledger', 'opaque'] as const) {
         registry,
         sleep: () => Promise.resolve(),
         now: () => 0,
+        requestContext: noRequestContext,
         reserveEffectTurnKey: () => ++counts.reserve,
         keyFor: () => {
           counts.key++;

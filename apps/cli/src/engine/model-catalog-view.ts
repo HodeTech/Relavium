@@ -165,6 +165,7 @@ function scaledTiers(
             cachedInput * (tier.cachedInputPerMtokMicrocents / baseCached),
           ),
         }),
+    ...spreadIfSet('cacheWritePerMtokMicrocents', tier.cacheWritePerMtokMicrocents),
   }));
 }
 

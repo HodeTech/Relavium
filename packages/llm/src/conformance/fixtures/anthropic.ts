@@ -7,7 +7,7 @@ import type { ConformanceFixtures } from '../spec.js';
  * don't hand-edit, once a live key records fresh ones** (testing.md); these seed PR mode until then.
  */
 
-const textMessage = JSON.stringify({
+const textWireReply = {
   id: 'msg_text',
   type: 'message',
   role: 'assistant',
@@ -16,7 +16,8 @@ const textMessage = JSON.stringify({
   stop_reason: 'end_turn',
   stop_sequence: null,
   usage: { input_tokens: 12, output_tokens: 7 },
-});
+};
+const textMessage = JSON.stringify(textWireReply);
 
 const toolMessage = JSON.stringify({
   id: 'msg_tool',
@@ -310,6 +311,18 @@ const modelsListDrift = JSON.stringify({
 });
 
 export const ANTHROPIC_FIXTURES: ConformanceFixtures = {
+  cacheUsage: {
+    status: 200,
+    body: JSON.stringify({
+      ...textWireReply,
+      usage: {
+        input_tokens: 12,
+        output_tokens: 7,
+        cache_read_input_tokens: 30,
+        cache_creation_input_tokens: 20,
+      },
+    }),
+  },
   textGenerate: { status: 200, body: textMessage },
   toolGenerate: { status: 200, body: toolMessage },
   textStream: { status: 200, contentType: 'text/event-stream', body: textStream },
@@ -327,6 +340,10 @@ export const ANTHROPIC_FIXTURES: ConformanceFixtures = {
     expected: { toolName: 'get_weather', finalText: 'Hello, world!' },
   },
   expected: {
+    cacheUsage: {
+      kind: 'complete',
+      usage: { inputTokens: 12, outputTokens: 7, cacheReadTokens: 30, cacheWriteTokens: 20 },
+    },
     textGenerate: {
       stopReason: 'stop',
       text: 'Hello, world!',

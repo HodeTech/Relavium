@@ -182,30 +182,22 @@ const recordHelp: Recorder = async (): Promise<StateRows> => {
   return { [label({ popup: 'help' })]: legendOf(help) };
 };
 
-/** The bare Home's `/permissions`: the remembered commands and the repository's allowlist, with `[d]` while a command is there to withdraw. */
+/** The bare Home's `/permissions`: a read-only report of the repository's allowlist, so its legend is the way back only. */
 const recordPermissions: Recorder = (): StateRows => {
-  const remembered = { id: 'a', label: 'npm, 1 argument', remembered: '2026-11-20 09:12Z' };
-  const frameOf = (rows: readonly (typeof remembered)[]): PopupFrame => {
-    const snapshot = { project: { ok: true as const, rows }, session: undefined };
-    return withContent(
-      openFrame(permissionsSpec('home', { kind: 'loading', what: 'Reading' }, []), 1),
-      0,
-      homePermissionsContent(snapshot),
-      permissionsControls(snapshot),
-    );
-  };
-  const out: Record<string, readonly string[]> = {};
-  for (const [name, frame] of [
-    ['remembered', frameOf([remembered])],
-    ['none', frameOf([])],
-  ] as const) {
-    const line = frameRows(frame, false).find((entry) => entry.kind === 'legend');
-    out[label({ popup: 'permissions', surface: 'home', content: name })] = [
+  const snapshot = { session: undefined };
+  const frame: PopupFrame = withContent(
+    openFrame(permissionsSpec('home', { kind: 'loading', what: 'Reading' }, []), 1),
+    0,
+    homePermissionsContent(snapshot),
+    permissionsControls(snapshot),
+  );
+  const line = frameRows(frame, false).find((entry) => entry.kind === 'legend');
+  return {
+    [label({ popup: 'permissions', surface: 'home', content: 'report' })]: [
       line?.text.trim() ?? '(no legend)',
       rolesOf(line),
-    ];
-  }
-  return out;
+    ],
+  };
 };
 
 export const HOME_POPUPS_PRODUCERS: readonly Producer[] = [

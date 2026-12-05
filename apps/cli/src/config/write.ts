@@ -2,31 +2,71 @@ import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   fchmodSync,
+  fstatSync,
   fsyncSync,
   lstatSync,
   openSync,
   renameSync,
   unlinkSync,
   writeFileSync,
+  type BigIntStats,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import {
+  CHAT_LIMITS,
   GlobalConfigSchema,
+  CHAT_LIMIT_KEYS,
+  isChatLimitInBounds,
   type ChatMode,
   type GlobalConfig,
   type LlmProviderId,
+  type ChatLimitKey,
   type ReasoningEffort,
 } from '@relavium/shared';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import type { ZodError } from 'zod';
 
 import { CliError } from '../process/errors.js';
+import { sameStateFileSnapshot } from '../instructions/owned-state.js';
 
 import { ConfigError } from './errors.js';
-import { formatZodError, loadConfigFile } from './load.js';
-import { ensureGlobalConfigDir, globalConfigDir } from './paths.js';
+import {
+  formatZodError,
+  loadRepositoryConfig,
+  MAX_CONFIG_BYTES,
+  parseConfigRevision,
+  readConfigRevision,
+  type ConfigRevision,
+} from './load.js';
+import {
+  OPERATOR_SETTINGS,
+  configuredSetting,
+  settingId,
+  settingValueFits,
+  type OperatorSetting,
+  type SettingValue,
+} from './operator-settings.js';
+import {
+  canonicalProjectPath,
+  ensureGlobalConfigDir,
+  findProjectConfigDir,
+  globalConfigDir,
+} from './paths.js';
+import {
+  describeChatLimit,
+  describeCompactionPreference,
+  resolveChatLimit,
+  resolveChatStartingMode,
+} from './resolve.js';
+import {
+  guardPreferenceRestore,
+  RetainedConfigRecoveryError,
+  saveConfigRecovery,
+  verifyPreferenceStage,
+  type ConfigRecovery,
+} from './recovery.js';
 
 /**
  * The **first on-disk config WRITER** ([ADR-0063](../../../../docs/decisions/0063-cli-config-write-contract.md)) —
@@ -62,9 +102,8 @@ import { ensureGlobalConfigDir, globalConfigDir } from './paths.js';
  *   value leaks today. A future verbose renderer MUST NOT dump `.cause` (e.g. `util.inspect(err, { depth: null })`)
  *   without re-establishing the value-free property here (mirrors the S5 `model-refresh.ts` "never read cause"
  *   stance, kept as a documented invariant here rather than dropping the debug-useful cause the loader also keeps).
- * - **Last-writer-wins under concurrent writes.** There is no lock/CAS: two racing invocations each read then
- *   rename, so the later rename silently supersedes the earlier edit (a lost update, never a torn or invalid
- *   file). Accepted for a single-user, rarely-written preference store; a future multi-writer path would need a lock.
+ * - **Conditional publication (ADR-0172).** An observed stale revision refuses before rename. The final
+ *   comparison and rename remain distinct operations, so this is not cross-process serialization.
  */
 
 /** The typed set of global `[preferences]` a write MAY touch (ADR-0063 · ADR-0066 §6). Only non-secret keys —
@@ -96,18 +135,23 @@ export interface GlobalPreferenceWrite {
 export interface PreparedConfigWrite {
   /** Whether the target existed when prepared and therefore needs a visible rewrite notice. */
   readonly rewriteNeeded: boolean;
+  /** The original file has noncanonical formatting that this write would remove. */
+  readonly reformats?: boolean;
   /**
    * The exact text {@link publish} writes, when it writes one (absent for a write that writes nothing). A caller that must later tell whether
    * the file still holds what IT wrote compares against this, never against a read-back after the rename, which another writer may already
    * have replaced (MVP-11 unit 6, SE-L2). Preferences only: a config never holds a key.
    */
   readonly text?: string;
+  /** Canonical write target used by the preference restore, when there is something to publish. */
+  readonly target?: string;
   /** Publish once admitted. The assertion may throw before mutation and immediately before rename. */
   publish(assertAdmitting?: () => void): ConfigWriteResult;
 }
 
 export interface ConfigWriteResult {
   readonly durability: 'confirmed' | 'unconfirmed';
+  readonly recoveryPath?: string;
 }
 
 /** Host-owned evidence from the actual source read, before any preference update or publication. */
@@ -128,6 +172,30 @@ export class ConfigWriteRefusedError extends CliError {
   }
 }
 
+export class ConfigRevisionChangedError extends ConfigError {
+  constructor(target: string) {
+    super(target, 'changed before writing; prepare the write again.');
+  }
+}
+
+export class ConfigWriteSizeError extends ConfigError {
+  constructor(target: string) {
+    super(target, `would exceed the ${MAX_CONFIG_BYTES}-byte config size limit.`);
+  }
+}
+
+export class RepositoryConfigTargetError extends ConfigError {
+  constructor(target: string) {
+    super(
+      target,
+      'Choose a separate operator config file. Discovered repository layers are read-only.',
+      {
+        pathFree: true,
+      },
+    );
+  }
+}
+
 export function writeGlobalPreferences(
   prefs: GlobalPreferenceWrite,
   home: string = homedir(),
@@ -141,6 +209,7 @@ export function prepareGlobalPreferences(
   home: string = homedir(),
   targetPath?: string,
   observer?: ConfigReadObserver,
+  cwd?: string | readonly string[],
 ): PreparedConfigWrite {
   // An empty model request performs no I/O; confirmed describes the absence of a pending publication.
   if (
@@ -156,7 +225,7 @@ export function prepareGlobalPreferences(
       },
     };
   }
-  return prepareWrite(
+  return preparePreferenceWrite(
     (existing) => ({
       ...existing.preferences,
       ...(prefs.defaultModel === undefined ? {} : { default_model: prefs.defaultModel }),
@@ -166,6 +235,7 @@ export function prepareGlobalPreferences(
     home,
     targetPath,
     observer,
+    cwd,
   );
 }
 
@@ -185,8 +255,9 @@ export function prepareStandardEnvKeyConsent(
   home: string = homedir(),
   targetPath?: string,
   observer?: ConfigReadObserver,
+  cwd?: string,
 ): PreparedConfigWrite {
-  return prepareWrite(
+  return preparePreferenceWrite(
     (existing) => ({
       ...existing.preferences,
       standard_env_key_consent: {
@@ -197,6 +268,7 @@ export function prepareStandardEnvKeyConsent(
     home,
     targetPath,
     observer,
+    cwd,
   );
 }
 
@@ -205,12 +277,14 @@ export function prepareKeychainUnavailableAcknowledged(
   home: string = homedir(),
   targetPath?: string,
   observer?: ConfigReadObserver,
+  cwd?: string,
 ): PreparedConfigWrite {
-  return prepareWrite(
+  return preparePreferenceWrite(
     (existing) => ({ ...existing.preferences, keychain_unavailable_acknowledged: value }),
     home,
     targetPath,
     observer,
+    cwd,
   );
 }
 
@@ -223,12 +297,14 @@ export function prepareFirstRunSetupSkipped(
   home: string = homedir(),
   targetPath?: string,
   observer?: ConfigReadObserver,
+  cwd?: string,
 ): PreparedConfigWrite {
-  return prepareWrite(
+  return preparePreferenceWrite(
     (existing) => ({ ...existing.preferences, first_run_setup_skipped: true }),
     home,
     targetPath,
     observer,
+    cwd,
   );
 }
 
@@ -238,12 +314,64 @@ export function prepareDefaultChatMode(
   home: string = homedir(),
   targetPath?: string,
   observer?: ConfigReadObserver,
+  cwd?: string | readonly string[],
 ): PreparedConfigWrite {
-  return prepareWrite(
+  return preparePreferenceWrite(
     (existing) => ({ ...existing.preferences, default_mode: mode }),
     home,
     targetPath,
     observer,
+    cwd,
+  );
+}
+
+/**
+ * The acceptance of `auto`'s risks (ADR-0174 §3): a closed operator-only setter that can write `auto_risks_accepted = <version>` and nothing
+ * else. `defaultMode`, when given, is written in the SAME publication (the startup-default path saves the acceptance and `default_mode = auto`
+ * together, one write at one confirmation), so this path never leaves half of the pair behind. A file written before the acceptance existed may
+ * still hold a startup `auto` without it: that start is held back and says so (ADR-0174 §3).
+ */
+export function prepareAutoRisksAccepted(
+  version: number,
+  home: string = homedir(),
+  targetPath?: string,
+  observer?: ConfigReadObserver,
+  cwd?: string | readonly string[],
+  defaultMode?: ChatMode,
+): PreparedConfigWrite {
+  if (!Number.isInteger(version) || version < 1)
+    throw new CliError('invalid_invocation', 'The acceptance version is not valid.');
+  return preparePreferenceWrite(
+    (existing) => ({
+      ...existing.preferences,
+      // Never lowered: a newer build's record (a higher version) stays, so two installed builds never overwrite each other's.
+      auto_risks_accepted: Math.max(version, existing.preferences?.auto_risks_accepted ?? 0),
+      ...(defaultMode === undefined ? {} : { default_mode: defaultMode }),
+    }),
+    home,
+    targetPath,
+    observer,
+    cwd,
+  );
+}
+
+/** The withdrawal of the acceptance: removes `auto_risks_accepted` and touches no other key. Idempotent. */
+export function prepareAutoRisksWithdrawn(
+  home: string = homedir(),
+  targetPath?: string,
+  observer?: ConfigReadObserver,
+  cwd?: string | readonly string[],
+): PreparedConfigWrite {
+  return preparePreferenceWrite(
+    (existing) => {
+      const rest = { ...existing.preferences };
+      delete rest.auto_risks_accepted;
+      return rest;
+    },
+    home,
+    targetPath,
+    observer,
+    cwd,
   );
 }
 
@@ -251,67 +379,354 @@ export function prepareChatModeHintShown(
   home: string = homedir(),
   targetPath?: string,
   observer?: ConfigReadObserver,
+  cwd?: string | readonly string[],
 ): PreparedConfigWrite {
-  return prepareWrite(
+  return preparePreferenceWrite(
     (existing) => ({ ...existing.preferences, default_mode_hint_shown: true }),
     home,
     targetPath,
     observer,
+    cwd,
   );
 }
 
-function checkTarget(target: string): boolean {
+/** An integer enables a limit, null removes the operator preference, and omission leaves it alone. */
+export type TurnLimitPreferencePatch = Readonly<Partial<Record<ChatLimitKey, number | null>>>;
+
+export interface OperatorSettingWriteOptions {
+  readonly cwd: string;
+  readonly targetDirectories?: readonly string[];
+  readonly home?: string;
+  readonly configPath?: string;
+  readonly observer?: ConfigReadObserver;
+}
+
+export interface PreparedOperatorSetting extends PreparedConfigWrite {
+  /** The effective operator value before this edit, read from the prepared revision. */
+  readonly previous: SettingValue | undefined;
+  readonly previousConfigured: SettingValue | undefined;
+}
+
+interface PreferenceRemoval {
+  readonly row: OperatorSetting;
+  readonly previous: SettingValue;
+  readonly effective: SettingValue | undefined;
+  readonly source: 'Default' | 'Project' | 'Workspace';
+}
+
+export interface PreparedPreferenceRestore extends PreparedConfigWrite {
+  readonly removals: readonly PreferenceRemoval[];
+}
+
+/** Remove only saved keys exposed by the typed Settings editors (ADR-0173). */
+export function preparePreferenceRestore(
+  options: OperatorSettingWriteOptions,
+): PreparedPreferenceRestore {
+  const fields: { row: OperatorSetting; previous: SettingValue }[] = [];
+  let removals: PreferenceRemoval[] | undefined;
+  const prepared = prepareWrite(
+    (existing) => {
+      const candidate = { ...existing };
+      for (const row of OPERATOR_SETTINGS) {
+        const previous = configuredSetting(existing, row);
+        if (previous === undefined) continue;
+        const table: Record<string, unknown> = { ...candidate[row.table] };
+        delete table[row.name];
+        Object.assign(candidate, { [row.table]: table });
+        fields.push({ row, previous });
+      }
+      return fields.length === 0 ? existing : candidate;
+    },
+    options.home ?? homedir(),
+    options.configPath,
+    options.observer,
+    (existing, candidate) => {
+      const { project, workspace } = validateSettingContext(options, existing, candidate, []);
+      const next = fields.map(({ row, previous }): PreferenceRemoval => {
+        let policy;
+        if (row.kind === 'count' && row.chatLimit !== undefined)
+          policy = describeChatLimit(row.chatLimit, project?.chat, workspace?.chat, candidate);
+        else if (row.name === 'auto_compact' || row.name === 'compact_threshold')
+          policy = describeCompactionPreference(
+            row.name,
+            project?.chat,
+            workspace?.chat,
+            candidate,
+          );
+        return {
+          row,
+          previous,
+          effective: policy?.value ?? row.default,
+          source:
+            policy?.source === 'Project' || policy?.source === 'Workspace'
+              ? policy.source
+              : 'Default',
+        };
+      });
+      if (removals === undefined) removals = next;
+      else if (
+        removals.some(
+          (row, index) =>
+            row.effective !== next[index]?.effective || row.source !== next[index]?.source,
+        )
+      )
+        throw new CliError(
+          'invalid_invocation',
+          'Repository settings changed. Review the reset again.',
+        );
+    },
+    true,
+  );
+  return { ...prepared, removals: removals ?? [] };
+}
+
+/** The CLI registry is the allowlist. Neither an arbitrary table nor an arbitrary key reaches staging. */
+export function prepareOperatorSetting(
+  id: string,
+  value: SettingValue | null,
+  options: OperatorSettingWriteOptions,
+): PreparedOperatorSetting {
+  const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === id);
+  if (row === undefined || (value !== null && !settingValueFits(row, value)))
+    throw new CliError('invalid_invocation', 'Invalid operator setting or value.');
+
+  let previous: SettingValue | undefined;
+  let previousConfigured: SettingValue | undefined;
+  const prepared = prepareWrite(
+    (existing) => {
+      const configured = configuredSetting(existing, row);
+      previousConfigured = configured;
+      previous = configured ?? row.default;
+      if (value === null ? configured === undefined : previous === value) return existing;
+      const table: Record<string, unknown> = { ...existing[row.table] };
+      if (value === null) delete table[row.name];
+      else table[row.name] = value;
+      return { ...existing, [row.table]: table };
+    },
+    options.home ?? homedir(),
+    options.configPath,
+    options.observer,
+    (existing, candidate) =>
+      validateSettingContext(
+        options,
+        existing,
+        candidate,
+        row.kind === 'count' && row.chatLimit !== undefined ? [row.chatLimit] : [],
+      ),
+  );
+  return { ...prepared, previous, previousConfigured };
+}
+
+/** Prepare one atomic save for the changed rows in the operator's turn-limit settings. */
+export function prepareTurnLimitPreferences(
+  patch: TurnLimitPreferencePatch,
+  options: OperatorSettingWriteOptions,
+): PreparedConfigWrite {
+  const keys = CHAT_LIMIT_KEYS.filter((key) => Object.hasOwn(patch, key));
+  if (keys.length !== Object.keys(patch).length)
+    throw new CliError('invalid_invocation', 'Unknown turn-limit preference.');
+  if (keys.length === 0) return prepareGlobalPreferences({});
+  const home = options.home ?? homedir();
+  return prepareWrite(
+    (existing) => {
+      const preferences = { ...existing.preferences };
+      for (const key of keys) {
+        const value = patch[key];
+        if (value === null) delete preferences[key];
+        else {
+          const { min, max } = CHAT_LIMITS[key];
+          if (typeof value !== 'number' || !isChatLimitInBounds(key, value))
+            throw new CliError(
+              'invalid_invocation',
+              `${key} must be an integer from ${min} to ${max}.`,
+            );
+          preferences[key] = value;
+        }
+      }
+      return { ...existing, preferences };
+    },
+    home,
+    options.configPath,
+    options.observer,
+    (existing, candidate) => validateSettingContext(options, existing, candidate, keys),
+  );
+}
+
+function validateSettingContext(
+  options: OperatorSettingWriteOptions,
+  existing: GlobalConfig,
+  candidate: GlobalConfig,
+  keys: readonly ChatLimitKey[],
+): ReturnType<typeof loadRepositoryConfig> {
+  let repository: ReturnType<typeof loadRepositoryConfig>;
   try {
-    const stats = lstatSync(target);
-    if (stats.isSymbolicLink()) throw new ConfigWriteRefusedError();
-    return true;
-  } catch (err) {
-    if (err instanceof ConfigWriteRefusedError) throw err;
-    if (typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOENT')
-      return false;
-    throw new ConfigError(target, 'could not be inspected for writing.', { cause: err });
+    repository = loadRepositoryConfig(options.cwd, options.home ?? homedir());
+  } catch (cause) {
+    options.observer?.failed();
+    throw cause;
+  }
+  const { project, workspace } = repository;
+  assertOperatorTargetForDirectories(
+    options.configPath,
+    options.targetDirectories === undefined
+      ? [options.cwd]
+      : [options.cwd, ...options.targetDirectories],
+    options.home ?? homedir(),
+  );
+  const mode = resolveChatStartingMode(project?.chat, workspace?.chat, existing);
+  if (mode !== (existing.preferences?.default_mode ?? 'ask')) options.observer?.observed(mode);
+  for (const key of keys) resolveChatLimit(key, project?.chat, workspace?.chat, candidate);
+  return repository;
+}
+
+function assertOperatorTargetForDirectories(
+  targetPath: string | undefined,
+  directories: readonly string[],
+  home: string,
+): void {
+  if (targetPath === undefined) return;
+  const lookup = new Set(directories);
+  for (const dir of directories) {
+    const canonical = canonicalProjectPath(dir);
+    if (canonical !== undefined) lookup.add(canonical);
+  }
+  for (const dir of lookup)
+    assertSeparateOperatorTarget(targetPath, findProjectConfigDir(dir, home));
+}
+
+function assertSeparateOperatorTarget(targetPath?: string, projectConfigDir?: string): void {
+  if (targetPath === undefined || projectConfigDir === undefined) return;
+  const target = canonicalProjectPath(targetPath);
+  const directory = canonicalProjectPath(projectConfigDir);
+  const layerNames = ['project.toml', 'workspace.toml'];
+  const layers = layerNames.map((name) => canonicalProjectPath(join(projectConfigDir, name)));
+  // A nonexistent basename retains its spelling when its parents are
+  // canonicalized. Reserve aliases accepted by case-insensitive and Win32 paths.
+  const reservedName =
+    target !== undefined &&
+    dirname(target) === directory &&
+    layerNames.includes(
+      basename(target)
+        .replace(/[. ]+$/u, '')
+        .toLowerCase(),
+    );
+  if (target === undefined || directory === undefined || layers.includes(target) || reservedName) {
+    throw new RepositoryConfigTargetError(targetPath);
   }
 }
 
-function prepareWrite(
+function readWriteTarget(target: string): ConfigRevision | undefined {
+  try {
+    const stats = lstatSync(target);
+    if (stats.isSymbolicLink()) throw new ConfigWriteRefusedError();
+  } catch (err) {
+    if (err instanceof ConfigWriteRefusedError) throw err;
+    if (typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOENT')
+      return undefined;
+    throw new ConfigError(target, 'could not be inspected for writing.', { cause: err });
+  }
+  return readConfigRevision(target, false, true);
+}
+
+function sameRevision(a: ConfigRevision | undefined, b: ConfigRevision | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return (
+    a.stat.dev === b.stat.dev &&
+    a.stat.ino === b.stat.ino &&
+    a.stat.mode === b.stat.mode &&
+    a.stat.uid === b.stat.uid &&
+    a.stat.gid === b.stat.gid &&
+    a.bytes.equals(b.bytes)
+  );
+}
+
+function preparePreferenceWrite(
   update: (existing: GlobalConfig) => NonNullable<GlobalConfig['preferences']>,
   home: string,
   targetPath?: string,
   observer?: ConfigReadObserver,
+  cwd?: string | readonly string[],
 ): PreparedConfigWrite {
-  const target = targetPath ?? globalConfigPath(home);
+  const directories = typeof cwd === 'string' ? [cwd] : cwd;
+  return prepareWrite(
+    (existing) => ({ ...existing, preferences: update(existing) }),
+    home,
+    targetPath,
+    observer,
+    targetPath === undefined || directories === undefined
+      ? undefined
+      : () => assertOperatorTargetForDirectories(targetPath, directories, home),
+  );
+}
+
+function prepareWrite(
+  update: (existing: GlobalConfig) => unknown,
+  home: string,
+  targetPath?: string,
+  observer?: ConfigReadObserver,
+  validateAtPublication?: (existing: GlobalConfig, candidate: GlobalConfig) => void,
+  recoverOriginal = false,
+): PreparedConfigWrite {
+  const target = resolve(targetPath ?? globalConfigPath(home));
   const dir = dirname(target);
   // This precedes the loader and any creation or chmod, including for dangling links.
-  let rewriteNeeded: boolean;
+  let revision: ConfigRevision | undefined;
+  let existing: GlobalConfig;
   try {
-    rewriteNeeded = checkTarget(target);
+    revision = readWriteTarget(target);
+    existing =
+      revision === undefined ? {} : parseConfigRevision(target, GlobalConfigSchema, revision);
   } catch (cause) {
     if (!(cause instanceof ConfigWriteRefusedError)) observer?.failed();
     throw cause;
   }
-  let existing: GlobalConfig;
-  try {
-    existing = loadConfigFile<GlobalConfig>(target, GlobalConfigSchema) ?? {};
-  } catch (cause) {
-    observer?.failed();
-    throw cause;
-  }
   observer?.observed(existing.preferences?.default_mode ?? 'ask');
-  const validated = validateForWrite({ ...existing, preferences: update(existing) }, target);
+  const next = update(existing);
+  if (next === existing) return prepareGlobalPreferences({});
+  const validated = validateForWrite(next, target);
+  validateAtPublication?.(existing, validated);
   const text = stringifyToml(validated);
   verifyRoundTrips(text, target);
+  const assertRevision = () => {
+    let current: ConfigRevision | undefined;
+    try {
+      current = readWriteTarget(target);
+    } catch (cause) {
+      if (!(cause instanceof ConfigWriteRefusedError)) observer?.failed();
+      throw cause;
+    }
+    if (sameRevision(revision, current)) return;
+    if (observer !== undefined) {
+      try {
+        const mode =
+          current === undefined
+            ? 'ask'
+            : (parseConfigRevision(target, GlobalConfigSchema, current).preferences?.default_mode ??
+              'ask');
+        observer.observed(mode);
+      } catch {
+        observer.failed();
+      }
+    }
+    throw new ConfigRevisionChangedError(target);
+  };
   let published = false;
+  let recovery: ConfigRecovery | undefined;
+  const original = recoverOriginal ? revision : undefined;
+  const restoreTarget =
+    original === undefined ? undefined : guardPreferenceRestore(target, original.stat);
   return {
-    rewriteNeeded,
+    rewriteNeeded: revision !== undefined,
+    reformats:
+      revision !== undefined && !revision.bytes.equals(Buffer.from(stringifyToml(existing))),
     text,
+    ...(restoreTarget === undefined ? {} : { target: restoreTarget.target }),
     publish(assertAdmitting = () => {}) {
       if (published) throw new Error('Config write was already published.');
       assertAdmitting();
-      // If a target appeared after preparing, a rewrite notice was not presented.
-      if (checkTarget(target) !== rewriteNeeded) {
-        throw new ConfigError(target, 'changed before writing; prepare the write again.');
-      }
-      if (targetPath === undefined) {
+      assertRevision();
+      if (restoreTarget !== undefined) restoreTarget.verify();
+      else if (targetPath === undefined) {
         try {
           ensureGlobalConfigDir(home);
         } catch (err) {
@@ -322,14 +737,37 @@ function prepareWrite(
           );
         }
       }
-      const result = writeFileAtomic(dir, target, text, () => {
+      const admit = () => {
         assertAdmitting();
-        if (checkTarget(target) !== rewriteNeeded) {
-          throw new ConfigError(target, 'changed before writing; prepare the write again.');
+        validateAtPublication?.(existing, validated);
+        assertRevision();
+      };
+      let result: ConfigWriteResult;
+      if (original === undefined || restoreTarget === undefined) {
+        result = writeFileAtomic(dir, target, text, admit);
+      } else {
+        try {
+          result = writeFileAtomic(
+            dirname(restoreTarget.target),
+            restoreTarget.target,
+            text,
+            () => {
+              admit();
+              recovery ??= saveConfigRecovery(home, original.bytes);
+              admit();
+              restoreTarget.verify();
+              recovery.verify();
+            },
+            verifyPreferenceStage,
+          );
+        } catch (cause) {
+          if (recovery === undefined) throw cause;
+          recovery.verify();
+          throw new RetainedConfigRecoveryError(recovery.path, cause);
         }
-      });
+      }
       published = true;
-      return result;
+      return recovery === undefined ? result : { ...result, recoveryPath: recovery.path };
     },
   };
 }
@@ -345,7 +783,7 @@ export function writeGlobalDefaultModel(
 }
 
 /** Schema-validate the object to write, mapping a failure to the value-free {@link ConfigError} path. */
-function validateForWrite(value: GlobalConfig, target: string): GlobalConfig {
+function validateForWrite(value: unknown, target: string): GlobalConfig {
   const result = GlobalConfigSchema.safeParse(value);
   if (!result.success) {
     throw configWriteError(target, result.error);
@@ -355,6 +793,7 @@ function validateForWrite(value: GlobalConfig, target: string): GlobalConfig {
 
 /** Prove the serialized TOML re-parses through the schema (ADR-0063 §3) — else refuse to write. */
 function verifyRoundTrips(text: string, target: string): void {
+  if (Buffer.byteLength(text, 'utf8') > MAX_CONFIG_BYTES) throw new ConfigWriteSizeError(target);
   let reparsed: unknown;
   try {
     reparsed = parseToml(text);
@@ -395,15 +834,20 @@ export function writeFileAtomic(
   target: string,
   text: string,
   beforeRename?: () => void,
+  checkStage?: (fd: number, path: string) => void,
 ): ConfigWriteResult {
   const tmp = join(dir, `config.toml.${randomUUID()}.tmp`);
   let fd: number | undefined;
+  let temporary: BigIntStats | undefined;
   let admissionFailed = false;
   try {
     fd = openSync(tmp, 'wx', 0o600); // `wx`: fail if it exists (the uuid makes a collision impossible); O_EXCL refuses a symlink
+    temporary = fstatSync(fd, { bigint: true });
+    checkStage?.(fd, tmp);
     writeFileSync(fd, text, 'utf8');
     fchmodSync(fd, 0o600); // owner-only, independent of umask
     fsyncSync(fd); // the temp is durably on disk before the rename
+    const finished = fstatSync(fd, { bigint: true });
     closeSync(fd);
     fd = undefined;
     try {
@@ -412,6 +856,9 @@ export function writeFileAtomic(
       admissionFailed = true;
       throw err;
     }
+    const staged = lstatSync(tmp, { bigint: true });
+    if (!staged.isFile() || staged.nlink !== 1n || !sameStateFileSnapshot(finished, staged))
+      throw new ConfigRevisionChangedError(target);
     renameSync(tmp, target); // replaces the directory entry — never writes THROUGH a symlink at `target`
     return { durability: fsyncDir(dir) ? 'confirmed' : 'unconfirmed' };
   } catch (err) {
@@ -423,7 +870,9 @@ export function writeFileAtomic(
       }
     }
     try {
-      unlinkSync(tmp);
+      const staged = lstatSync(tmp, { bigint: true, throwIfNoEntry: false });
+      if (temporary !== undefined && staged?.dev === temporary.dev && staged.ino === temporary.ino)
+        unlinkSync(tmp);
     } catch {
       /* best-effort temp cleanup (it may never have been created) */
     }

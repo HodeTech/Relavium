@@ -129,6 +129,7 @@ export async function withDefaultModelCard<T>(
 /** What a stand-alone chat's writer needs: the invocation's starting-mode runtime (its config file) and this chat's native prompt. */
 export interface ChatDefaultModelWriterOptions {
   readonly runtime: StartingModeRuntime;
+  readonly cwd?: string;
   readonly flow: NativePromptFlow;
   readonly ui: NativePromptUi;
   /**
@@ -161,6 +162,7 @@ export function createChatDefaultModelWriter(
       // The same file the chat's config was read from (`--config` honoured), as the startup-default writer targets it.
       runtime.configPath === globalConfigPath(runtime.homeDir) ? undefined : runtime.configPath,
       startingModeConfigObserver(runtime.authority),
+      options.cwd === undefined ? undefined : runtime.configWriteDirectories(options.cwd),
     );
     // A config that does not exist yet loses nothing: it is written with no card, as the Home writes it.
     if (!prepared.rewriteNeeded) return prepared.publish(options.assertAdmitting);

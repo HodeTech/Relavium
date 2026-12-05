@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import type { LlmProvider, StreamChunk } from '@relavium/llm';
 import { AgentSchema, SessionContextSchema } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
@@ -66,6 +67,7 @@ function fixture(site: FaultSite, marker: Error, aborting = false, zero = false,
     tools: [],
     registry: createToolRegistry({ tools: [], host: {} }),
     maxTurns: site === 'flush' ? 2 : 1,
+    requestContext: noRequestContext,
     reserveEffectTurnKey: () => ++turnKey,
     keyFor: () => {
       counts.keys += 1;

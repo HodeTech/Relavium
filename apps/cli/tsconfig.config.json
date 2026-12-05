@@ -3,6 +3,7 @@
   // decides whether a build carries source maps (a candidate build) or is map-free. Typecheck it too.
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
+    "allowJs": true,
     "noEmit": true,
     "types": ["node"]
   },

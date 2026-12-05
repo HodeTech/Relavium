@@ -19,7 +19,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { assertNativeFixtureReady, createNativeSpawnWitness } from './native-spawn-witness.mjs';
+import {
+  assertNativeFixtureReady,
+  createNativeSpawnWitness,
+  FIXTURE_GIT_STATUS,
+} from './native-spawn-witness.mjs';
 import { formatInstalledWorkerFailure } from './failure-diagnostic.mjs';
 import {
   assertNativeSignalDiagnosticComplete,
@@ -198,6 +202,7 @@ function harness(mode = 'injected-error', gate = 'none') {
     exitCode: null,
     signalCode: null,
     stdout: new EventEmitter(),
+    stderr: new EventEmitter(),
   });
   const helper = Object.assign(new EventEmitter(), { pid: 80, exitCode: null, signalCode: null });
   const spawn = (...args) => {
@@ -252,13 +257,13 @@ test('native witness refuses omitted/duplicate creation exit callbacks before na
   const duplicate = () => undefined;
   try {
     assert.throws(
-      () => h.witness.trySpawn(h.config.executable, ['status'], h.options),
+      () => h.witness.trySpawn(h.config.executable, FIXTURE_GIT_STATUS, h.options),
       /exit callback/,
     );
     process.on('exit', h.exit);
     process.on('exit', duplicate);
     assert.throws(
-      () => h.witness.trySpawn(h.config.executable, ['status'], h.options),
+      () => h.witness.trySpawn(h.config.executable, FIXTURE_GIT_STATUS, h.options),
       /exit callback/,
     );
     assert.equal(h.calls.length, 0);
@@ -272,17 +277,23 @@ test('native witness admits one exact target and refuses executable/argv/cwd/she
   const h = harness();
   try {
     process.on('exit', h.exit);
-    assert.equal(h.witness.trySpawn(join(h.config.cwd, 'other'), ['status'], h.options), undefined);
+    assert.equal(
+      h.witness.trySpawn(join(h.config.cwd, 'other'), FIXTURE_GIT_STATUS, h.options),
+      undefined,
+    );
     for (const [args, options] of [
       [['status', '--extra'], h.options],
-      [['status'], { ...h.options, shell: true }],
-      [['status'], { ...h.options, cwd: tmpdir() }],
-      [['status'], { ...h.options, detached: !h.options.detached }],
+      [FIXTURE_GIT_STATUS, { ...h.options, shell: true }],
+      [FIXTURE_GIT_STATUS, { ...h.options, cwd: tmpdir() }],
+      [FIXTURE_GIT_STATUS, { ...h.options, detached: !h.options.detached }],
     ])
       assert.throws(() => h.witness.trySpawn(h.config.executable, args, options));
     assert.equal(h.calls.length, 0);
-    assert.equal(h.witness.trySpawn(h.config.executable, ['status'], h.options), h.target);
-    assert.throws(() => h.witness.trySpawn(h.config.executable, ['status'], h.options), /Only one/);
+    assert.equal(h.witness.trySpawn(h.config.executable, FIXTURE_GIT_STATUS, h.options), h.target);
+    assert.throws(
+      () => h.witness.trySpawn(h.config.executable, FIXTURE_GIT_STATUS, h.options),
+      /Only one/,
+    );
     assert.equal(h.calls.length, 1);
   } finally {
     await h.close();
@@ -293,9 +304,9 @@ test('callback capture uses the exact pre-entry function and releases only after
   const h = harness('exit-fallback');
   try {
     process.on('exit', h.exit);
-    h.witness.trySpawn(h.config.executable, ['status'], h.options);
+    h.witness.trySpawn(h.config.executable, FIXTURE_GIT_STATUS, h.options);
     h.acknowledgeReady();
-    h.target.stdout.emit('data', Buffer.from('RELAVIUM_NATIVE_FIXTURE_READY\n'));
+    h.target.stderr.emit('data', Buffer.from('RELAVIUM_NATIVE_FIXTURE_READY\n'));
     await new Promise(setImmediate);
     assert.equal(h.reaped(), 1);
     assert.equal(
@@ -321,7 +332,7 @@ test('synthetic native error is explicit and delayed real-close delivery cannot 
   const h = harness('injected-error', 'target');
   try {
     process.on('exit', h.exit);
-    h.witness.trySpawn(h.config.executable, ['status'], h.options);
+    h.witness.trySpawn(h.config.executable, FIXTURE_GIT_STATUS, h.options);
     let errors = 0,
       deliveries = 0;
     h.target.on('error', (error) => {
@@ -333,7 +344,7 @@ test('synthetic native error is explicit and delayed real-close delivery cannot 
       process.off('exit', h.exit);
     });
     h.acknowledgeReady();
-    h.target.stdout.emit('data', Buffer.from('RELAVIUM_NATIVE_FIXTURE_READY\n'));
+    h.target.stderr.emit('data', Buffer.from('RELAVIUM_NATIVE_FIXTURE_READY\n'));
     await new Promise(setImmediate);
     assert.equal(errors, 1);
     h.target.emit('close', null, 'SIGKILL');
@@ -375,7 +386,7 @@ test('invalid Windows facility mode refuses target entry rather than manufacturi
   try {
     process.on('exit', h.exit);
     assert.throws(
-      () => h.witness.trySpawn(h.config.executable, ['status'], h.options),
+      () => h.witness.trySpawn(h.config.executable, FIXTURE_GIT_STATUS, h.options),
       /Invalid facility/,
     );
     assert.equal(h.calls.length, 0);
@@ -430,7 +441,7 @@ test('synthetic facility refusal reaches real fs promises ESM access and preserv
     await original(h.config.taskkill, constants.X_OK);
     await assert.rejects(nativeAccess(join(h.config.cwd, 'absent-file')), { code: 'ENOENT' });
     assert.throws(
-      () => h.witness.trySpawn(h.config.executable, ['status'], h.options),
+      () => h.witness.trySpawn(h.config.executable, FIXTURE_GIT_STATUS, h.options),
       /Invalid facility/,
     );
     assert.equal(h.calls.length, 0);
@@ -482,7 +493,7 @@ test('simulated Windows guard requires verified absolute helper, current root an
     assert.throws(() =>
       h.witness.trySpawn(h.config.taskkill, ['/PID', '40', '/T', '/F'], helperOptions),
     );
-    h.witness.trySpawn(h.config.executable, ['status'], h.options);
+    h.witness.trySpawn(h.config.executable, FIXTURE_GIT_STATUS, h.options);
     for (const [args, options] of [
       [['/PID', '41', '/T', '/F'], helperOptions],
       [['/PID', '40', '/IM', '*'], helperOptions],

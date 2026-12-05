@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrateWithOwnedStorageFacts } from './migration-storage-origin.js';
+import { databaseLocation, rememberDatabaseLocation } from './database-file-identity.js';
 import {
   hasOwnedClient,
   rememberOwnedClient,
@@ -132,10 +133,12 @@ export function createClient(
     if (path !== ':memory:') {
       withOwnedFilesystem(() => mkdirSync(dirname(path), { recursive: true }));
     }
+    const startingLocation = databaseLocation(path);
     const opened = withOwnedSqlite(() => new Database(path));
     close = () => {
       if (opened.open) opened.close();
     };
+    const openedLocation = databaseLocation(path);
     // The original invocation owns this exact native capability before PRAGMAs or Drizzle can fail.
     // Returning a DbClient is too late to transfer a partially constructed connection.
     captureClose?.(close);
@@ -162,6 +165,7 @@ export function createClient(
     withOwnedSqlite(() => opened.pragma('secure_delete = ON'));
     const db = drizzle(opened, { schema });
     rememberOwnedClient(db, opened);
+    rememberDatabaseLocation(db, startingLocation, openedLocation);
     return { db, sqlite: opened, path };
   } catch (err) {
     // Close what we opened before propagating, or the connection leaks on every failed setup.

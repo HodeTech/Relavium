@@ -571,3 +571,13 @@ Dated blockquotes were added beneath the sentences of this ADR that the code and
 ### Amendment note — 2026-11-22 (ADR-0139 and ADR-0140, MVP-8)
 
 A workflow run hosted in the Home is unattended, as in the shell: its `run_command` is allowlist-only, with no card and no remembered grant, although a person is present in the Home. The 'a workflow runs unattended' premise holds for hosted runs ([ADR-0139](0139-a-workflow-run-is-hosted-inside-the-home.md) §7).
+
+> **Amended 2026-11-30 by [ADR-0154](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md).** ADR-0154 adds the approved command-class policy and makes carriers and recognized file operations Once-only. Classify and apply protected-operand checks before any approval lookup. The authored allowlist grammar in §3 continues to apply.
+
+> **Amended 2026-11-30 by [ADR-0151](0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md).** The command path check includes instruction targets. A command that names one reaches a one-call approval before standing command grants are considered. The instruction-file reference owns the checked path views.
+
+> **Amended 2026-12-03 by [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (D103, OD-U9-38).** §1's "`auto` has a hard edge" is replaced by the hard stops of ADR-0174 §2, and §2's remembered grant retires in every mode: the `Ctrl+O` answer is no longer offered, the grants file is neither read nor written, and `relavium permissions list` and `revoke` stay for one release as housekeeping. The allowlist grammar of §3 is unchanged. This takes effect when unit 9 ships.
+
+### MVP-5 Unit 9 implementation update
+
+**2026-12-04.** The command card uses session approvals and Allow once. The Remember grant, project write marks, and their automatic suspension are retired. Legacy permission commands remain for cleanup. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)

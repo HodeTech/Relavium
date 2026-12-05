@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
 import { CostTracker, FallbackChain, LlmProviderError, makeLlmError } from '@relavium/llm';
 import type {
@@ -280,6 +281,7 @@ it('nested typed provider diagnostic still consumes the actual session slot', as
       tools: [],
       registry: createToolRegistry({ tools: [], host: {} }),
       maxTurns: 1,
+      requestContext: noRequestContext,
       reserveEffectTurnKey: () => ++key,
       keyFor: () => 'offline-key',
       sleep: async () => {},
@@ -567,6 +569,7 @@ for (const site of ['provider', 'prehook'] as const) {
         tools: [],
         registry: createToolRegistry({ tools: [], host: {} }),
         maxTurns: 1,
+        requestContext: noRequestContext,
         reserveEffectTurnKey: () => ++key,
         keyFor: () => 'offline',
         sleep: async () => {},

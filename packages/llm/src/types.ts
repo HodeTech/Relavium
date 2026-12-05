@@ -20,6 +20,7 @@ import {
 } from '@relavium/shared';
 import type { AbortSignalLike, LlmProviderId } from '@relavium/shared';
 import { isPreparedOutputCapPlan, type PreparedOutputCapPlan } from './output-cap.js';
+import { PromptCacheHintSchema } from './request-cache.js';
 
 /**
  * The **`LLMProvider` seam** — the provider-agnostic boundary every multi-LLM call in Relavium
@@ -324,9 +325,12 @@ export const LlmRequestSchema = z.object({
   // thinking on/off). Absent ⇒ provider default. On a COLLISION with a providerOptions key the adapter's mapping
   // wins (canonical last in `{...providerOptions, ...body}`). A non-reasoning model never receives it (host-gated).
   reasoningEffort: z.enum(REASONING_EFFORTS).optional(),
+  /** Auxiliary calls require one native request with their authored controls and an explicit normal completion. */
+  exactOneShot: z.literal(true).optional(),
   stopSequences: z.array(z.string()).optional(),
   signal: abortSignalLikeSchema.optional(),
   providerOptions: z.record(z.string(), z.unknown()).optional(), // typed escape hatch
+  cache: PromptCacheHintSchema.optional(),
   // Ephemeral, Relavium-owned measured candidate plans, never forwarded as vendor options.
   preparedOutputCaps: z.array(z.custom<PreparedOutputCapPlan>(isPreparedOutputCapPlan)).optional(),
 });

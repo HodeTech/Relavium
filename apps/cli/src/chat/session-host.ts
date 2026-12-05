@@ -1,6 +1,9 @@
+import { homedir } from 'node:os';
+
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import { combineMcpConnectSignals } from './mcp-connect-signal.js';
 import {
+  noRequestContext,
   type AgentDefinition,
   AgentSession,
   MoneyDurability,
@@ -21,6 +24,7 @@ import {
   RunEventBus,
   type AskUserDelegate,
   type SessionDeps,
+  type AgentTurnLimits,
   type SessionEventSink,
   type SessionHandle,
   type SessionResumeState,
@@ -42,12 +46,14 @@ import {
 import type { ManagerSkippedTool, McpClient } from '@relavium/mcp';
 import {
   CHAT_LIMITS,
+  COMMAND_TIMEOUT_SECONDS,
   UsageCoverageFold,
   type AbortSignalLike,
   type AgentSessionRecord,
   type Budget,
   type McpServerRegistration,
   type ReasoningEffort,
+  type ReviewerSettings,
   type SessionContext,
   type SessionMessage,
   type ToolPolicy,
@@ -57,6 +63,7 @@ import {
 } from '@relavium/shared';
 
 import type { ResolvedChatConfig } from '../config/resolve.js';
+import { sessionAgentPricing } from '../engine/pricing-overlay.js';
 import { governedToolIds } from './chat-mode.js';
 import { assertStartingModeDispatch, type ChatModeSelection } from './starting-mode.js';
 import {
@@ -73,12 +80,24 @@ import {
 } from '../engine/providers.js';
 import { assembleToolEnv, clampChatTier, wiredToolIds } from '../engine/tool-host/assemble.js';
 import {
+  createSessionConfinement,
+  type SessionConfinement,
+} from '../engine/tool-host/confinement/provider.js';
+import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
+import type { OwnedMacosAttachment } from '../engine/tool-host/confinement/macos-managed-attachment.js';
+import {
   createSessionOutputStore,
   SessionOutputStoreError,
   type SessionOutputStore,
 } from '../engine/tool-host/session-output-store.js';
 import { assertChatWorkspaceAdmission } from '../engine/tool-host/fs-admission.js';
+import type { InstructionsOption } from '../instructions/options.js';
 import {
+  createInstructionWriteFloor,
+  type InstructionWriteFloor,
+} from '../instructions/write-floor.js';
+import {
+  fsPolicyHasExternalRoots,
   fsPolicyScopeRoots,
   fsPolicyWorkspace,
   type FsPathPolicy,
@@ -93,12 +112,39 @@ import {
   unpricedModelNote,
 } from './effort-notice.js';
 import { resolveChatAgentSource, type ResolvedChatAgent } from './agent-source.js';
+import { modelOriginOf, type ModelBuild, type ModelOrigin } from './reviewer-model.js';
+import { isBuiltInChatAgent } from './default-agent.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
+import { instructionDisplayPath } from '../render/tui/instruction-consent-card.js';
 import { hostDeadlineTimer, hostSleep } from '../process/sleep.js';
 import { sourceLabel } from '../process/source-label.js';
 import type { SessionWorkOwner } from './session-work-owner.js';
 import type { SessionHostOwner } from './session-host-owner.js';
 import { ownSessionNotification } from './session-presentation.js';
+import type { ResolvedNotesConfig, ResolvedUndoConfig } from '../config/resolve.js';
+import { ChatUndo, UNDO_SCOPE, UNDO_TEACHING_NOTICE } from '../undo/session.js';
+import { ChatNotes } from '../notes/port.js';
+import { ChatSkills } from '../skills/session.js';
+import { nativeFileTouches, toolUndoOutcome } from '../engine/tool-host/fs-touch.js';
+import {
+  createNodeFsCapability,
+  undoCoverageText,
+  type NodeFsCapability,
+} from '../engine/tool-host/fs.js';
+
+import {
+  createChatRequestContext,
+  REQUEST_CONTEXT_FAULT_NOTICE,
+  REQUEST_CONTEXT_TAIL_FAULT_NOTICE,
+  type ChatRequestContext,
+} from './request-context-port.js';
+import { SHORT_PROMPT_CACHE_LIFETIME_NOTICE } from './repl-info.js';
+import {
+  createInstructionSession,
+  instructionNotices,
+  nestedDeferredNotice,
+  type InstructionSession,
+} from './instruction-session.js';
 
 const SESSION_DURABILITY_FAILURE =
   'this session could not be saved, so it will not send anything further — the transcript and cost on disk are behind what you see';
@@ -115,6 +161,14 @@ const SESSION_DURABILITY_FAILURE =
  */
 
 export interface BuildChatSessionOptions {
+  readonly notesConfig?: ResolvedNotesConfig;
+  readonly undoConfig?: ResolvedUndoConfig | undefined;
+  readonly requestContext: 'chat' | 'none';
+  readonly instructions: InstructionsOption;
+  /** A new standalone view schedules disk work after its first frame. */
+  readonly deferInstructionsUntilPaint?: boolean;
+  readonly onRequestContextFault?: (notice: string) => undefined;
+  readonly onRequestContextSent?: (notice: string) => undefined;
   /** CLI-private resolved start; its invocation authority is never persisted in session state. */
   readonly startingMode?: ChatModeSelection;
   /**
@@ -125,18 +179,21 @@ export interface BuildChatSessionOptions {
   readonly askUser?: AskUserDelegate;
   /**
    * The continue checkpoint ([ADR-0136](../../../../docs/decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md)):
-   * present only on a surface with a person who can answer, from the same boolean as {@link askUser}. With it a turn pauses every
-   * `checkpoint_tool_turns` rounds and asks; without it `max_tool_turns` is a hard stop.
+   * present only on a surface with a person who can answer. The configured continue interval
+   * enables the hook. A configured hard cap applies independently (ADR-0171).
    */
   readonly checkpoint?: ToolRoundLimitHook;
   /** Resolved operator home, explicitly supplied by production surfaces. */
   readonly operatorHomeDir?: string;
+  /** Resolved path when the operator selects a configuration file with --config. */
+  readonly operatorConfigPath?: string | undefined;
   /** Explicit resource factory for hermetic embeddings and tests. */
   readonly outputStoreFactory?: (homeDir: string) => Promise<SessionOutputStore | undefined>;
   /** Creation owner reserved by the surface before preparation; never persisted or reconstructed by ID. */
   readonly workOwner?: SessionWorkOwner;
   /** Host-only native authority for both tool processes and MCP startup. */
   readonly nativeProcesses?: NativeProcessController;
+  readonly managedMacos?: OwnedMacosAttachment;
   /** The resolved `[chat]` block (default model, fs scope, turn cap, cost cap). */
   readonly chat: ResolvedChatConfig;
   readonly maxTokensEstimate?: number;
@@ -158,6 +215,8 @@ export interface BuildChatSessionOptions {
    * on-disk ref) can seed a fresh `/clear` session. When set, `agentRef` is ignored. Absent ⇒ resolve `agentRef`.
    */
   readonly agent?: AgentDefinition;
+  /** Host-observed origin for the bound agent carried through `/clear`. */
+  readonly boundModelOrigin?: ModelOrigin;
   /** The session working directory (the launch cwd) — the `SessionContext.workingDir` + agent-discovery root. */
   readonly cwd: string;
   /** The resolved `.relavium/` project config dir (for bare-id `--agent` discovery), or `undefined`. */
@@ -209,6 +268,8 @@ export interface BuildChatSessionOptions {
    * sets this so a recorded run never touches a real server; the cassette already carries any tool results.
    */
   readonly disableMcp?: boolean;
+  readonly refuseAgentStdio?: boolean;
+  readonly quietInstructionNotices?: boolean;
   /**
    * Session-scoped `{{ctx.*}}` variables (plaintext, NO secrets — agent-session-spec.md §Tools). `relavium
    * agent run --input k=v` (2.Q) populates these; a bare `chat` leaves them unset.
@@ -291,6 +352,26 @@ export interface SessionUsageWriter {
 }
 
 export interface BuiltChatSession {
+  readonly confinement?: SessionConfinement;
+  readonly projectConfinementObservation?: ProjectConfinementObservation;
+  readonly verifyScripts?: readonly string[];
+  readonly attentionBell?: boolean;
+  /** The operator's `[reviewer]` settings (ADR-0158), absent in a test that builds none (the reviewer is then off). */
+  readonly reviewer?: ReviewerSettings;
+  /** Who chose this session's model: the reviewer is unavailable for a repository's choice (ADR-0158 section 9). */
+  readonly modelOrigin?: ModelOrigin;
+  /** Whether a provider has a usable key, as a boolean and never the key: the reviewer's model check reads it (ADR-0158 section 9). */
+  readonly providerHasKey?: (provider: ProviderId) => boolean;
+  readonly providerEndpointKind?: ProviderResolver['endpointKind'];
+  readonly longCacheTtlRequested?: boolean;
+  readonly requestContextState?: ChatRequestContext;
+  readonly notes?: ChatNotes;
+  readonly undo?: ChatUndo;
+  readonly skills?: ChatSkills;
+  readonly instructions?: InstructionSession;
+  readonly instructionFloor?: InstructionWriteFloor;
+  readonly announceContextLoaded?: () => void | Promise<void>;
+  readonly publishContextLoaded?: () => void;
   readonly startingMode?: ChatModeSelection;
   /** Private trusted host input for model filesystem guards; never part of SessionContext/history. */
   readonly operatorHomeDir?: string;
@@ -401,6 +482,14 @@ const DEFAULT_FS_SCOPE = 'sandboxed' as const;
 type SessionRuntimeOptions = Pick<
   BuildChatSessionOptions,
   | 'startingMode'
+  | 'requestContext'
+  | 'instructions'
+  | 'notesConfig'
+  | 'quietInstructionNotices'
+  | 'undoConfig'
+  | 'deferInstructionsUntilPaint'
+  | 'onRequestContextFault'
+  | 'onRequestContextSent'
   | 'askUser'
   | 'checkpoint'
   | 'chat'
@@ -411,8 +500,10 @@ type SessionRuntimeOptions = Pick<
   | 'providers'
   | 'toolHost'
   | 'operatorHomeDir'
+  | 'operatorConfigPath'
   | 'fsPolicy'
   | 'nativeProcesses'
+  | 'managedMacos'
   | 'workOwner'
   | 'afterTurnCompaction'
   | 'onCompactionStart'
@@ -438,19 +529,36 @@ type SessionRuntimeOptions = Pick<
  * — host-side static assembly with zero engine change ([ADR-0052](../../../docs/decisions/0052-inbound-mcp-client-package-lifecycle-registration.md) §3).
  */
 function buildSessionRuntime(
-  opts: SessionRuntimeOptions,
+  opts: SessionRuntimeOptions & {
+    readonly binding: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain'>;
+    readonly requestContextState?: ChatRequestContext;
+    readonly retainedUndo?: ChatUndo;
+    readonly retainedProjectConfinement?: ProjectConfinementObservation;
+    readonly openingFromDisk?: boolean;
+  },
   sessionId: string,
   mcp: McpClient | undefined,
   context: SessionContext,
+  memoryless: boolean,
   outputStore?: SessionOutputStore,
 ): {
   attachUsageWriter: (writer: SessionUsageWriter) => void;
   whenHostSafeToClose: () => Promise<void>;
+  confinement: SessionConfinement | undefined;
+  projectConfinementObservation: ProjectConfinementObservation | undefined;
   bus: RunEventBus;
   deps: SessionDeps;
   emit: SessionEventSink;
   host: ToolHost;
   governor: GovernorWiring | undefined;
+  requestContextState: ChatRequestContext | undefined;
+  notes: ChatNotes | undefined;
+  undo: ChatUndo | undefined;
+  skills: ChatSkills | undefined;
+  instructions: InstructionSession | undefined;
+  instructionFloor: InstructionWriteFloor | undefined;
+  announceContextLoaded: () => void | Promise<void>;
+  publishContextLoaded: () => void;
   /**
    * Attach the durable effect journal (ADR-0080), late-bound because the journal is owned by the persister,
    * which is built AFTER the session — the same constraint `attachConservativeWriter` has for money.
@@ -535,14 +643,117 @@ function buildSessionRuntime(
   // capability absence — the REPL activates the fail-closed `confirmAction` regime via `applyChatMode` (default
   // `ask` shows a card for every governed action; `plan` refuses them). Building it pins native filesystem identities, so we always assemble it for the policy
   // even when a test injects its own `toolHost` (e.g. a fail-closed `{}` for a capability-gap assertion).
+  const retainedUndo = opts.retainedUndo;
+  const undo =
+    opts.oneShot === true ||
+    opts.operatorHomeDir === undefined ||
+    opts.toolHost !== undefined ||
+    opts.undoConfig === undefined
+      ? undefined
+      : retainedUndo?.matchesSession(
+            sessionId,
+            context.workingDir,
+            opts.operatorHomeDir,
+            opts.undoConfig,
+          ) === true
+        ? retainedUndo
+        : new ChatUndo({
+            home: opts.operatorHomeDir,
+            workspace: context.workingDir,
+            sessionId,
+            config: opts.undoConfig,
+          });
+  let sentUndoIds: readonly number[] | undefined;
+  let capturedStableContext = false;
+  const extraInstructionPaths =
+    opts.instructions.mode === 'off'
+      ? (opts.instructions.extraFiles ?? [])
+      : opts.instructions.config.extraFiles;
+  let confinedOutput: NodeFsCapability | undefined;
+  const confinedFs = () =>
+    (confinedOutput ??= createNodeFsCapability({
+      workspaceDir: context.workingDir,
+      ...(opts.operatorHomeDir === undefined ? {} : { operatorHomeDir: opts.operatorHomeDir }),
+      ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
+      tier: 'sandboxed',
+      readOnly: false,
+    }));
+  const previousObservation = opts.retainedProjectConfinement;
+  const projectObservation =
+    previousObservation?.sessionId === sessionId && previousObservation.root === context.workingDir
+      ? previousObservation
+      : { root: context.workingDir, sessionId, granted: false };
+  const confinement =
+    opts.oneShot === true ||
+    opts.requestContext !== 'chat' ||
+    opts.askUser === undefined ||
+    opts.toolHost !== undefined
+      ? undefined
+      : createSessionConfinement({
+          workspace: context.workingDir,
+          home: opts.operatorHomeDir,
+          operatorConfigPath: opts.operatorConfigPath,
+          preference: opts.chat.confinement,
+          nodeTestOptIn: opts.chat.nodeTestConfinement,
+          currentProject: true,
+          currentProjectObservation: projectObservation,
+          managedFs: confinedFs,
+          nativeProcesses: opts.nativeProcesses,
+          ...(opts.managedMacos === undefined ? {} : { managedMacos: opts.managedMacos }),
+          hasExtraFilesystemRoots: () => fsPolicyHasExternalRoots(opts.fsPolicy),
+          linuxFs: confinedFs,
+          extraInstructionPaths,
+          discoveredInstructionPaths: () => {
+            const discovery = instructions?.loader.writeFloorDiscovery();
+            if (discovery !== undefined && 'pathsLimited' in discovery && discovery.pathsLimited)
+              throw new Error('The instruction path inventory is incomplete.');
+            return [
+              ...(discovery?.skillFolders ?? []),
+              ...(discovery?.paths.flatMap(({ absolutePath, realPath }) =>
+                realPath === undefined ? [absolutePath] : [absolutePath, realPath],
+              ) ?? []),
+            ];
+          },
+          onStopped: (reason) => {
+            opts.onRequestContextFault?.(
+              reason === 'start-failed'
+                ? 'OS confinement stopped working this session. Current command approvals still apply.'
+                : reason === 'linux-workspace-output'
+                  ? 'OS confinement could not verify the command’s workspace changes. Current command approvals still apply.'
+                  : 'OS confinement could not verify workspace protection. Current command approvals still apply.',
+            );
+          },
+        });
   const factoryEnv = assembleToolEnv({
     profile: 'chat-read-write',
     fsScopeTier: context.fsScopeTier,
     workspaceDir: context.workingDir,
+    ...(confinement === undefined ? {} : { confinement }),
+    // The chat session's command time limit (ADR-0174 §3.6): the operator's value, or the 120 s default. A one-shot
+    // `agent run` keeps the capability's own 30 s / 120 s: a stopped command ends its run there.
+    ...(opts.oneShot === true
+      ? {}
+      : {
+          commandTimeoutMs:
+            (opts.chat.commandTimeoutSeconds ?? COMMAND_TIMEOUT_SECONDS.default) * 1000,
+        }),
+    ...(undo === undefined
+      ? {}
+      : {
+          undo: undo.journal,
+          onUndoCapture: async (coverage) => {
+            if (coverage.state === 'covered' && (await undo.firstTeachingNotice()))
+              opts.onRequestContextFault?.(`${UNDO_TEACHING_NOTICE} ${UNDO_SCOPE}`);
+          },
+        }),
     ...(opts.operatorHomeDir === undefined ? {} : { operatorHomeDir: opts.operatorHomeDir }),
     ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
     ...(opts.fsPolicy === undefined ? {} : { fsPolicy: opts.fsPolicy }),
   });
+  let releaseUndo: (() => Promise<void>) | undefined;
+  const activateUndo = () => {
+    releaseUndo ??= undo?.bind(factoryEnv.undoWorkspace);
+  };
   const originalHost: ToolHost = opts.toolHost ?? factoryEnv.host;
   const fs = originalHost.fs;
   const baseHost: ToolHost =
@@ -582,12 +793,24 @@ function buildSessionRuntime(
   const governed = governedToolIds(tools);
   const registry: ToolRegistry = {
     ...innerRegistry,
-    dispatch: (call, ctx) =>
-      innerRegistry.dispatch(call, {
+    dispatch: async (call, ctx) => {
+      let completed:
+        | Extract<Parameters<NonNullable<typeof ctx.onToolLiveEvent>>[0], { phase: 'completed' }>
+        | undefined;
+      const outcome = await innerRegistry.dispatch(call, {
         ...ctx,
+        ...(undo === undefined || ctx.onToolLiveEvent === undefined
+          ? {}
+          : {
+              onToolLiveEvent: (event) => {
+                if (event.phase === 'completed' && event.outcome === 'success') completed = event;
+                else ctx.onToolLiveEvent?.(event);
+              },
+            }),
         beforeDispatch: (toolId) => {
           ctx.beforeDispatch?.(toolId);
           assertDurableDispatch(toolId);
+          activateUndo();
           if (opts.startingMode !== undefined)
             assertStartingModeDispatch(
               opts.startingMode.authority,
@@ -596,7 +819,72 @@ function buildSessionRuntime(
               governed,
             );
         },
-      }),
+      });
+      const coverage = toolUndoOutcome(outcome.output);
+      const summary =
+        coverage?.state === 'uncovered'
+          ? `Undo: ${undoCoverageText(coverage)} · ${outcome.events.result.outputSummary ?? ''}`
+          : undefined;
+      if (completed !== undefined) {
+        try {
+          ctx.onToolLiveEvent?.(
+            coverage?.state !== 'uncovered'
+              ? completed
+              : {
+                  ...completed,
+                  undoUncovered: coverage.reason,
+                  ...(summary === undefined ? {} : { summary }),
+                },
+          );
+        } catch {
+          // The renderer is advisory, including the undo status it draws.
+        }
+      }
+      for (const notice of skills?.claimToolNotices() ?? []) ownedContextFault?.(notice);
+      for (const path of nativeFileTouches(outcome.output)) {
+        if (ctx.signal?.aborted === true) break;
+        try {
+          const result = await instructions?.touchFile(
+            path,
+            false,
+            ctx.signal instanceof AbortSignal ? ctx.signal : undefined,
+          );
+          if (result !== undefined && result.limited > 0) {
+            ownedContextFault?.(
+              `${result.limited} workspace context sources did not fit the activation limits.`,
+            );
+          }
+          for (const { kind, path: name } of result?.activated ?? []) {
+            ownedContextFault?.(
+              `${kind} active: ${instructionDisplayPath(name)} · from the next turn · /context`,
+            );
+          }
+          // `auto` does not wait for a nested source that needs approval: it names it, and the chat offers it after the turn.
+          for (const { path: name, queued } of result?.deferred ?? [])
+            ownedContextFault?.(nestedDeferredNotice(name, queued));
+          if (
+            result !== undefined &&
+            result.skipped > 0 &&
+            instructions?.option.mode === 'headless'
+          ) {
+            ownedContextFault?.(
+              `Workspace sources skipped without approval: ${result.skipped} · /context`,
+            );
+          }
+        } catch {
+          if (!ctx.signal?.aborted) contextFault?.('capture');
+        }
+      }
+      return summary === undefined
+        ? outcome
+        : {
+            ...outcome,
+            events: {
+              ...outcome.events,
+              result: { ...outcome.events.result, outputSummary: summary },
+            },
+          };
+    },
   };
   // The chat `ToolPolicy` (ADR-0055's single source) extended with the `[chat].allowed_commands` /
   // `allowed_command_globs` `!`-shell allowlist (2.5.D, ADR-0061). Absent/empty ⇒ the factory default (`{}`) ⇒ nothing is
@@ -613,10 +901,11 @@ function buildSessionRuntime(
       ? {}
       : { allowedCommandGlobs: opts.chat.allowedCommandGlobs }),
   };
+  const resolvePrice = sessionAgentPricing(opts.binding, opts.resolvePrice);
   const governor = buildGovernorWiring(
     opts.chat,
     onBudgetWarning,
-    opts.resolvePrice,
+    resolvePrice,
     providers.endpointKind,
     onUnpriced,
     opts.maxTokensEstimate,
@@ -625,6 +914,187 @@ function buildSessionRuntime(
   // The session event sink (1.W): a draft → bus → stamped sequenceNumber/timestamp. Hoisted so a SURFACE
   // event (the in-REPL `/export`'s `session:exported`, 2.Q) can ride the same monotonic per-session counter.
   const emit = createSessionEventSink(bus, sessionId);
+  let contextBuildFault = false;
+  let requestContextState: ChatRequestContext | undefined;
+  if (opts.requestContext === 'chat' && !memoryless) {
+    try {
+      requestContextState =
+        opts.requestContextState?.fork() ??
+        createChatRequestContext(context.workingDir, opts.now, opts.operatorHomeDir);
+    } catch {
+      contextBuildFault = true;
+    }
+  }
+  const notes =
+    opts.oneShot === true || opts.requestContext !== 'chat' || opts.notesConfig === undefined
+      ? undefined
+      : (opts.requestContextState?.notes ??
+        new ChatNotes(
+          opts.operatorHomeDir ?? homedir(),
+          context.workingDir,
+          opts.notesConfig,
+          memoryless || opts.askUser === undefined,
+          opts.openingFromDisk === true,
+          opts.now,
+        ));
+  if (notes !== undefined && opts.askUser !== undefined) requestContextState?.bindNotes(notes);
+  const skillOption = opts.instructions;
+  const skills =
+    requestContextState !== undefined &&
+    skillOption.mode !== 'off' &&
+    skillOption.skills?.enabled === true
+      ? ((requestContextState.skills?.sessionId === sessionId
+          ? requestContextState.skills
+          : undefined) ??
+        new ChatSkills(
+          sessionId,
+          skillOption.config,
+          skillOption.skills.catalogTokens,
+          requestContextState.frameSkill,
+        ))
+      : undefined;
+  if (skills !== requestContextState?.skills) requestContextState?.bindSkills(skills);
+  const ownedContextFault =
+    opts.onRequestContextFault === undefined
+      ? undefined
+      : ownSessionNotification(opts.workOwner, opts.onRequestContextFault);
+  const contextFault: SessionDeps['onRequestContextFault'] =
+    ownedContextFault === undefined
+      ? undefined
+      : (kind) => {
+          ownedContextFault(
+            kind === 'tail' ? REQUEST_CONTEXT_TAIL_FAULT_NOTICE : REQUEST_CONTEXT_FAULT_NOTICE,
+          );
+        };
+  const contextSent =
+    opts.onRequestContextSent === undefined
+      ? undefined
+      : ownSessionNotification(opts.workOwner, opts.onRequestContextSent);
+  const instructionCancel = new AbortController();
+  const instructionSignal =
+    opts.workOwner === undefined
+      ? instructionCancel.signal
+      : AbortSignal.any([opts.workOwner.signal, instructionCancel.signal]);
+  const instructions =
+    requestContextState === undefined
+      ? undefined
+      : createInstructionSession({
+          cwd: context.workingDir,
+          home: opts.operatorHomeDir,
+          now: opts.now,
+          option: opts.instructions,
+          context: requestContextState,
+          retainedContext: opts.requestContextState,
+          signal: instructionSignal,
+          onFault: () => {
+            contextFault?.('capture');
+          },
+        });
+  const announceAfterPaint =
+    opts.deferInstructionsUntilPaint === true &&
+    noticeSurface === 'tui' &&
+    (notes !== undefined || (instructions !== undefined && instructions.option.mode !== 'off'));
+  const instructionFloor =
+    opts.requestContext === 'chat'
+      ? createInstructionWriteFloor({
+          cwd: context.workingDir,
+          home: opts.operatorHomeDir ?? homedir(),
+          extras: extraInstructionPaths,
+          discovery: () => instructions?.loader.writeFloorDiscovery(),
+        })
+      : undefined;
+  let contextAnnounced = false;
+  let contextLoad: Promise<void> | undefined;
+  let requestFitChanged = false;
+  const publishContextLoaded = (): void => {
+    if (opts.requestContext !== 'chat' || instructionSignal.aborted) return;
+    const facts = instructions?.facts();
+    const noteFacts = requestContextState?.noteFacts();
+    const skillFacts = requestContextState?.skillFacts();
+    const tokens = requestContextState?.environmentTokens ?? facts?.environmentTokens ?? 0;
+    refreshAccounting();
+    const empty = {
+      sources: 0,
+      tokens: 0,
+      truncated: 0,
+      skipped: 0,
+      autoAccepted: 0,
+      consent: 'none',
+    } as const;
+    emit({
+      type: 'session:context_loaded',
+      ...accountingFields(),
+      instructions: facts?.instructions ?? empty,
+      rules: facts?.rules ?? empty,
+      skills: {
+        catalog: skillFacts?.catalog ?? 0,
+        tokens: skillFacts?.tokens ?? 0,
+        omitted: skillFacts?.omitted ?? 0,
+      },
+      notes: {
+        global: noteFacts?.global ?? 0,
+        project: noteFacts?.project ?? 0,
+        tokens: noteFacts?.tokens ?? 0,
+        inbox: noteFacts?.inbox ?? notes?.projection().inbox ?? 0,
+      },
+      environment: { tokens },
+      totalTokens:
+        requestContextState?.source({ operation: 'idle', turnPolicy: undefined }).tokens ??
+        facts?.totalTokens ??
+        tokens,
+    });
+    for (const fact of instructions?.claimNotices() ?? []) {
+      if (
+        opts.quietInstructionNotices === true &&
+        (fact.kind === 'no_project' ||
+          fact.kind === 'global_changed' ||
+          fact.kind === 'global_skills_changed' ||
+          fact.kind === 'auto_accepted')
+      )
+        continue;
+      for (const line of instructionNotices(fact, noticeSurface === 'tui'))
+        ownedContextFault?.(line);
+    }
+    for (const label of skills?.claimChanged() ?? []) {
+      const visible = [...instructionDisplayPath(label)].slice(0, 120).join('');
+      ownedContextFault?.(`${visible} changed since it was activated · use it again to reload`);
+    }
+    if (contextBuildFault) {
+      try {
+        contextFault?.('capture');
+      } catch {
+        // Context is advisory, including its unavailability notice.
+      }
+    }
+  };
+  const announceContextLoaded = (): void | Promise<void> => {
+    if (contextAnnounced || opts.requestContext !== 'chat' || instructionSignal.aborted)
+      return contextLoad;
+    contextAnnounced = true;
+    activateUndo();
+    undo?.startSweep();
+    if (opts.askUser !== undefined) notes?.ready();
+    const noteNotice = opts.askUser === undefined ? undefined : notes?.unfinishedOnReload();
+    if (noteNotice !== undefined) ownedContextFault?.(noteNotice);
+    if ((instructions === undefined || instructions.option.mode === 'off') && undo === undefined)
+      publishContextLoaded();
+    else {
+      const load = async (): Promise<void> => {
+        await undo?.journal.openExisting();
+        if (
+          instructions === undefined ||
+          instructions.option.mode === 'off' ||
+          (await instructions.ready())
+        )
+          publishContextLoaded();
+      };
+      const work = opts.workOwner === undefined ? load() : opts.workOwner.enter(load);
+      contextLoad = work.catch(() => {
+        if (!instructionSignal.aborted) onListenerError?.(REQUEST_CONTEXT_FAULT_NOTICE);
+      });
+      return contextLoad;
+    }
+  };
 
   // Late-bound by `attachEffectJournal`: the journal is owned by the persister, which is built AFTER the
   // session — the same constraint the commitment writer has.
@@ -777,6 +1247,10 @@ function buildSessionRuntime(
   };
   const beginUsage = moneyPort.beginUsageInvocation;
   const deps: SessionDeps = {
+    ...(notes === undefined ? {} : { notes }),
+    ...(skills === undefined
+      ? {}
+      : { skills, requiresRequestContext: () => skills.required() !== undefined }),
     money: {
       ...moneyPort,
       join: joinMoney,
@@ -796,6 +1270,64 @@ function buildSessionRuntime(
         ? hostWork.invoke(() => work())
         : opts.workOwner.work.retainWork(() => hostWork.invoke(() => work())),
     ...(opts.maxTokensEstimate === undefined ? {} : { maxTokensEstimate: opts.maxTokensEstimate }),
+    requestContext:
+      requestContextState === undefined
+        ? noRequestContext
+        : (input) => {
+            if (
+              instructions !== undefined &&
+              instructions.option.mode !== 'off' &&
+              !instructions.canCapture()
+            )
+              throw new Error('The instruction snapshot is not ready.');
+            if (
+              input.firstAttempt !== undefined &&
+              instructions?.bindWindow(input.firstAttempt.windowTokens) === true
+            )
+              requestFitChanged = true;
+            const request = requestContextState.source(input);
+            if (input.operation !== 'turn') return request;
+            capturedStableContext = request.tokens > 0;
+            const pending = undo?.pendingNote();
+            sentUndoIds = pending?.ids;
+            if (pending === undefined) return request;
+            return { ...request, notices: [...(request.notices ?? []), pending.notice] };
+          },
+    ...(opts.requestContext === 'chat' && !memoryless && opts.chat.promptCache?.mode !== 'off'
+      ? { promptCache: { enabled: true } }
+      : {}),
+    ...(contextFault === undefined ? {} : { onRequestContextFault: contextFault }),
+    ...(requestContextState === undefined
+      ? {}
+      : {
+          onRequestContextSent: (cacheEnabled: boolean) => {
+            if (undo !== undefined && sentUndoIds !== undefined) {
+              const ids = sentUndoIds;
+              sentUndoIds = undefined;
+              void hostWork
+                .invoke(() => undo.noteDelivered(ids))
+                .catch(() => {
+                  onListenerError?.('The undo notice could not be acknowledged.');
+                });
+            }
+            if (!capturedStableContext) return undefined;
+            requestContextState?.noteContextSent();
+            if (requestFitChanged) {
+              requestFitChanged = false;
+              publishContextLoaded();
+            }
+            if (contextSent === undefined) return undefined;
+            const notice = requestContextState?.claimFirstSend();
+            if (notice !== undefined) contextSent(notice);
+            if (
+              cacheEnabled &&
+              opts.chat.promptCache?.ttl === '1h' &&
+              requestContextState?.claimShortCacheLifetime() === true
+            )
+              contextSent(SHORT_PROMPT_CACHE_LIFETIME_NOTICE);
+            return undefined;
+          },
+        }),
     reserveEffectTurnKey: (id) => {
       if (effectTurnAllocator === undefined)
         throw new Error('session effect allocator is not attached');
@@ -840,6 +1372,9 @@ function buildSessionRuntime(
           await (port ?? unwiredEffectJournal()).settle(slot, toolId, state, result);
           if (state === 'committed') claims.delete(claimKey(slot, toolId));
         },
+        ...(port?.recordManagedCommandProgress === undefined
+          ? {}
+          : { recordManagedCommandProgress: port.recordManagedCommandProgress.bind(port) }),
         discard: async (slot, toolId) => {
           await (port ?? unwiredEffectJournal()).discard(slot, toolId);
           claims.delete(claimKey(slot, toolId));
@@ -874,7 +1409,10 @@ function buildSessionRuntime(
     // Node's AbortController satisfies the engine's structural AbortControllerLike (abort() + signal).
     newAbortController: () => new AbortController(),
     emit: (event) => {
+      if (event.type === 'session:cancelled') instructionCancel.abort();
       if (event.type === 'session:turn_started') {
+        undo?.journal.nextTurn();
+        void announceContextLoaded();
         turnClaims = new Set();
         turnDisclosed = false;
         turnActive = true;
@@ -895,6 +1433,7 @@ function buildSessionRuntime(
       }
       if (event.type.startsWith('session:')) refreshAccounting();
       emit({ ...event, ...accountingFields() });
+      if (event.type === 'session:started' && !announceAfterPaint) void announceContextLoaded();
     },
     // The chat-default `ToolPolicy` comes from the factory (ADR-0055's single source), not an implicit engine
     // default: today it is `{}` (gated tools deny-all; nothing pre-approved via an empty allowedCommands — a
@@ -907,30 +1446,12 @@ function buildSessionRuntime(
     // transient egress error) by feeding it back to the model so it can adapt / explain, instead of ending the
     // turn with a bare `tool_failed` (ADR-0057 UX). A WORKFLOW node keeps the default (fail-fast) — this opt-in
     // rides ONLY the AgentSession chat/Home/one-shot surfaces, never the run-engine's AgentRunner.
-    // The chat limits are configurable within published bounds (ADR-0136): `[chat]` and the operator's `[preferences]`,
-    // resolved with a repository able only to lower them. `max_tool_turns` is the HARD STOP where nobody can answer; where a
-    // person can (`opts.checkpoint`, wired by the interactive surfaces only) the turn pauses every `checkpoint_tool_turns`
-    // rounds and asks to continue, under the engine's absolute backstop.
-    // A one-shot `agent run` is unattended and not a chat session: it keeps the engine's own bounds (16 and 3) and reads
-    // none of these keys, so an operator's raised `[preferences]` limit never reaches a CI job.
-    limits:
-      opts.oneShot === true
-        ? { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true }
-        : {
-            ...DEFAULT_AGENT_TURN_LIMITS,
-            maxToolTurns: opts.chat.maxToolTurns ?? CHAT_LIMITS.max_tool_turns.default,
-            maxToolCorrections:
-              opts.chat.maxToolCorrections ?? CHAT_LIMITS.max_tool_corrections.default,
-            recoverToolFailures: true,
-            ...(opts.checkpoint === undefined
-              ? {}
-              : {
-                  onToolRoundLimit: opts.checkpoint,
-                  checkpointToolTurns:
-                    opts.chat.checkpointToolTurns ?? CHAT_LIMITS.checkpoint_tool_turns.default,
-                }),
-          },
-    ...(opts.chat.maxTurns === undefined ? {} : { maxTurns: opts.chat.maxTurns }),
+    // ADR-0171 resolves the independent chat limits in config and lets the session tighten
+    // them with its authored agent. One-shot `agent run` uses the agent's own task limit.
+    limits: sessionTurnLimits(opts),
+    ...(opts.oneShot === true || opts.chat.maxTurns === undefined
+      ? {}
+      : { maxTurns: opts.chat.maxTurns }),
     // Context compaction (ADR-0062): auto_compact / compact_threshold govern measured automatic compaction, and
     // max_messages is both the `/trim` bound and the auto-compaction failure-degrade target. Absent ⇒ the
     // engine defaults (enabled / 0.8 / no fallback trim). Threaded, not hardcoded, so the config is not re-dead.
@@ -975,7 +1496,7 @@ function buildSessionRuntime(
     // The realized-cost overlay (2.5.G S10, ADR-0065 §2) — so the CostTracker prices a user-priced (otherwise
     // unknown) model instead of throwing UnknownModelError. Same map the governor uses; both fill an UNKNOWN id
     // only (static MODEL_PRICING wins). Absent ⇒ unchanged (an unknown model's realized cost degrades loudly).
-    ...(opts.resolvePrice === undefined ? {} : { resolvePrice: opts.resolvePrice }),
+    ...(resolvePrice === undefined ? {} : { resolvePrice }),
   };
   // `governor` rides out so the CALLER can attach the durable conservative-commitment writer once the persister
   // exists (ADR-0074 §4) and expose §1's release. Undefined when the chat declares no cap.
@@ -985,7 +1506,17 @@ function buildSessionRuntime(
     },
     whenHostSafeToClose: async () => {
       await hostWork.join();
+      await confinement?.close().catch(() => {
+        try {
+          opts.onListenerError?.('Confinement scratch could not be removed.');
+        } catch {
+          // A report failure cannot interrupt the durable session joins.
+        }
+      });
       await effectNotices.join();
+      await undo?.join();
+      if (releaseUndo === undefined) await undo?.abandonReseat();
+      else await releaseUndo();
       if (effectNoticeFailure !== undefined) throw effectNoticeFailure;
       await money.waitForWrites();
       await joinMoney();
@@ -993,11 +1524,22 @@ function buildSessionRuntime(
       const failure = durabilityProbe();
       if (failure !== undefined) throw failure;
     },
+    confinement,
+    projectConfinementObservation:
+      confinement?.currentProject === undefined ? undefined : projectObservation,
     bus,
     deps,
     emit,
     host,
     governor,
+    requestContextState,
+    notes,
+    undo,
+    skills,
+    instructions,
+    instructionFloor,
+    announceContextLoaded,
+    publishContextLoaded,
     attachEffectTurnAllocator: (allocator) => {
       effectTurnAllocator = allocator;
     },
@@ -1023,6 +1565,31 @@ function buildSessionRuntime(
  * word the user typed instead of the path it resolved to answers a different question than the one asked. A
  * rebind has no file — the agent is already in memory — so it reports none rather than a stale one.
  */
+/**
+ * The turn limits of a chat session: the configured ones, a failed tool returned to the model, and a stopped command returned to it too
+ * (ADR-0174 §3.6). One-shot `agent run` takes the engine's defaults and the agent's own task limit, and a stopped command ends its run:
+ * no person reads what the model would be told.
+ */
+export function sessionTurnLimits(
+  opts: Pick<BuildChatSessionOptions, 'oneShot' | 'chat' | 'checkpoint'>,
+): AgentTurnLimits {
+  if (opts.oneShot === true)
+    return {
+      ...DEFAULT_AGENT_TURN_LIMITS,
+      recoverToolFailures: true,
+      stoppedCommandEndsTurn: true,
+    };
+  return {
+    ...DEFAULT_AGENT_TURN_LIMITS,
+    maxToolTurns: opts.chat.maxToolTurns,
+    maxToolCorrections: opts.chat.maxToolCorrections ?? CHAT_LIMITS.max_tool_corrections.default,
+    recoverToolFailures: true,
+    ...(opts.checkpoint === undefined
+      ? {}
+      : { onToolRoundLimit: opts.checkpoint, checkpointToolTurns: opts.chat.checkpointToolTurns }),
+  };
+}
+
 function bindChatAgent(
   opts: BuildChatSessionOptions,
   hasKey: (id: ProviderId) => boolean,
@@ -1186,6 +1753,21 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
   // provider per build keeps them agreeing by construction and keeps the build at one keychain read per provider.
   const hasKey = memoizedHasKey(providers);
   const { agent, artifact } = bindChatAgent(opts, hasKey);
+  if (
+    opts.refuseAgentStdio === true &&
+    agent.mcp_servers?.some((server) =>
+      server.ref === undefined
+        ? server.transport === 'stdio'
+        : opts.mcpRegistrations?.some(
+            (registration) =>
+              registration.name === server.ref && registration.transport === 'stdio',
+          ),
+    ) === true
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'chat: print mode does not allow agent-declared stdio MCP servers.',
+    );
   assertProviderKey(agent, hasKey, providers.credentialSurface);
   const mcpArtifact = opts.mcpArtifact ?? artifact;
   const context: SessionContext = {
@@ -1218,6 +1800,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
     const {
       attachUsageWriter,
       whenHostSafeToClose,
+      confinement,
       bus,
       deps,
       emit,
@@ -1226,7 +1809,23 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       attachDurabilityProbe,
       attachEffectJournal,
       attachEffectTurnAllocator,
-    } = buildSessionRuntime({ ...opts, providers }, sessionId, mcp, context, outputStore);
+      projectConfinementObservation,
+      requestContextState,
+      notes,
+      undo,
+      skills,
+      instructions,
+      instructionFloor,
+      announceContextLoaded,
+      publishContextLoaded,
+    } = buildSessionRuntime(
+      { ...opts, providers, binding: agent },
+      sessionId,
+      mcp,
+      context,
+      agent.memory?.type === 'none',
+      outputStore,
+    );
     // The session runs against the EFFECTIVE agent: its grant unioned with the discovered MCP tool ids (2.R)
     // and then narrowed by the 2.5.A advertise-filter to the tools whose ToolHost arm is actually wired (an
     // unwired tool is never offered). The ORIGINAL `agent` is what we return + persist (see {@link BuiltChatSession.agent}).
@@ -1239,15 +1838,19 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
     const whenReady = (): Promise<void> =>
       attached.handle?.whenConsumersReady() ?? Promise.resolve();
     const wired = narrowToWired(
-      withMcpGrant(agent, mcp),
+      withMcpGrant(opts.oneShot === true ? agent : withBuiltInChatGrants(agent), mcp),
       host,
       deps.tools,
       opts.askUser !== undefined,
+      notes,
+      skills,
     );
     const sessionAgent =
       opts.oneShot === true
         ? wired
         : withChatOutputDefault(wired, chatOutputSettings(opts.chat), officialEndpointOf(deps));
+    const contextWindowTokens = sessionContextWindow(agent, deps);
+    instructions?.bindWindow(contextWindowTokens);
     const session = new AgentSession({
       sessionId,
       agentRef: agent.id,
@@ -1272,13 +1875,29 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       handle,
       sessionId,
       agent,
-      wiredTools: sessionAgent.tools ?? [],
+      ...(requestContextState === undefined ? {} : { requestContextState }),
+      ...(projectConfinementObservation === undefined ? {} : { projectConfinementObservation }),
+      ...(notes === undefined ? {} : { notes }),
+      ...(undo === undefined ? {} : { undo }),
+      ...(skills === undefined ? {} : { skills }),
+      ...(instructions === undefined ? {} : { instructions }),
+      ...(instructionFloor === undefined ? {} : { instructionFloor }),
+      ...(confinement === undefined ? {} : { confinement }),
+      ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
+      announceContextLoaded,
+      publishContextLoaded,
+      get wiredTools() {
+        return visibleToolGrants(sessionAgent.tools ?? [], skills);
+      },
       ...(mcpArtifact === undefined
         ? {}
         : { agentSourceLabel: sourceLabel(opts.cwd, mcpArtifact) }),
       context,
-      ...sessionBuildMetadata(opts),
-      contextWindowTokens: sessionContextWindow(agent, deps),
+      ...sessionBuildMetadata(opts, agent, hasKey, 'fresh', providers.endpointKind),
+      ...(opts.agent === undefined && artifact === undefined
+        ? {}
+        : { modelOrigin: opts.boundModelOrigin ?? 'repository' }),
+      contextWindowTokens,
       tools: deps.tools,
       emitSessionEvent: emit,
       mcpSkipped: mcp?.skipped ?? [],
@@ -1360,6 +1979,36 @@ function withMcpGrant(agent: AgentDefinition, mcp: McpClient | undefined): Agent
   return { ...agent, tools };
 }
 
+/** Saved built-in grants retain their snapshot and gain the typed tool at runtime. */
+function withBuiltInChatGrants(agent: AgentDefinition): AgentDefinition {
+  if (!isBuiltInChatAgent(agent)) return agent;
+  return {
+    ...agent,
+    tools: [
+      ...new Set([
+        ...(agent.tools ?? []),
+        'git_inspect',
+        'propose_note',
+        'recall_note',
+        'use_skill',
+        'read_skill_file',
+        'make_directory',
+        'move_file',
+        'delete_file',
+      ]),
+    ],
+  };
+}
+
+function visibleToolGrants(
+  tools: readonly string[],
+  skills: ChatSkills | undefined,
+): readonly string[] {
+  return skills?.hasModelTools() === true
+    ? tools
+    : tools.filter((tool) => tool !== 'use_skill' && tool !== 'read_skill_file');
+}
+
 /**
  * Narrow a runtime agent's `tools` grant to those whose required {@link ToolHost} arm is wired (the 2.5.A
  * advertise-filter, ADR-0055): an unwired tool is never offered to the model, so the agent's "say so plainly"
@@ -1372,13 +2021,19 @@ function narrowToWired(
   host: ToolHost,
   defs: readonly ToolDef[],
   canAsk: boolean,
+  notes: ChatNotes | undefined,
+  skills: ChatSkills | undefined,
 ): AgentDefinition {
   // The SECOND advertise gate (the first is the engine's `delegateAvailable`, per turn): without `askUser` in this list the
   // tool is dropped from the effective grant even on a driver that wired the delegate (ADR-0132 §1).
   return {
     ...agent,
     tools: wiredToolIds(agent.tools ?? [], host, defs, {
-      delegates: canAsk ? ['askUser'] : [],
+      delegates: [
+        ...(canAsk ? (['askUser'] as const) : []),
+        ...(notes?.modelDelegates() ?? []),
+        ...(skills?.modelDelegates() ?? []),
+      ],
     }),
   };
 }
@@ -1430,17 +2085,29 @@ export interface BuiltResumedChatSession extends BuiltChatSession {
 export interface BuildResumedChatSessionOptions extends Pick<
   BuildChatSessionOptions,
   | 'startingMode'
+  | 'requestContext'
+  | 'instructions'
+  | 'notesConfig'
+  | 'undoConfig'
+  | 'deferInstructionsUntilPaint'
+  | 'onRequestContextFault'
+  | 'onRequestContextSent'
   | 'askUser'
   | 'checkpoint'
   | 'afterTurnCompaction'
   | 'onCompactionStart'
   | 'operatorHomeDir'
+  | 'operatorConfigPath'
   | 'outputStoreFactory'
   | 'fsPolicy'
   | 'nativeProcesses'
+  | 'managedMacos'
   | 'workOwner'
   | 'deadlineTimer'
 > {
+  readonly requestContextState?: ChatRequestContext;
+  readonly retainedUndo?: ChatUndo;
+  readonly retainedProjectConfinement?: ProjectConfinementObservation;
   /** The resolved `[chat]` block (turn cap, cost cap) — applied to the resumed session's deps. */
   readonly chat: ResolvedChatConfig;
   readonly maxTokensEstimate?: number;
@@ -1451,6 +2118,11 @@ export interface BuildResumedChatSessionOptions extends Pick<
    * before the REPL would make impossible. Absent/`false` (a model reseat or non-interactive resume) ⇒ refuse.
    */
   readonly deferMissingKey?: boolean;
+  /**
+   * The session is the chat just ended, rebuilt under a model the person picked in `/models` (ADR-0059 reseat), not a saved session coming back: the
+   * model is the person's own choice, which the reviewer's model origin reads as the operator's (ADR-0158 section 9). Absent ⇒ a resume.
+   */
+  readonly reseated?: boolean;
   /**
    * Sink for a WITHHELD reasoning tier (ADR-0071 §6) — see {@link BuildChatSessionOptions.onEffortWithheld}. A
    * RESUMED session is where a stale tier is likeliest: the snapshot carries the tier the agent was authored
@@ -1583,6 +2255,7 @@ export async function buildResumedChatSession(
     const {
       attachUsageWriter,
       whenHostSafeToClose,
+      confinement,
       bus,
       deps,
       emit,
@@ -1591,16 +2264,41 @@ export async function buildResumedChatSession(
       attachDurabilityProbe,
       attachEffectJournal,
       attachEffectTurnAllocator,
-    } = buildSessionRuntime({ ...opts, providers }, record.id, mcp, context, outputStore);
+      projectConfinementObservation,
+      requestContextState,
+      notes,
+      undo,
+      skills,
+      instructions,
+      instructionFloor,
+      announceContextLoaded,
+      publishContextLoaded,
+    } = buildSessionRuntime(
+      { ...opts, providers, binding: agent, openingFromDisk: true },
+      record.id,
+      mcp,
+      context,
+      agent.memory?.type === 'none',
+      outputStore,
+    );
     // The same late-bound producer-await slot as the fresh-session path (`CR-30`), declared again because
     // this is a separate function. A resumed session streams exactly like a new one, so leaving it out
     // would have shipped the bound on one of the two ways a chat starts.
     const attached: { handle?: SessionHandle } = {};
     const sessionAgent = withChatOutputDefault(
-      narrowToWired(withMcpGrant(agent, mcp), host, deps.tools, opts.askUser !== undefined),
+      narrowToWired(
+        withMcpGrant(withBuiltInChatGrants(agent), mcp),
+        host,
+        deps.tools,
+        opts.askUser !== undefined,
+        notes,
+        skills,
+      ),
       chatOutputSettings(opts.chat),
       officialEndpointOf(deps),
     );
+    const contextWindowTokens = sessionContextWindow(agent, deps);
+    instructions?.bindWindow(contextWindowTokens);
     const session = AgentSession.resume(
       {
         sessionId: record.id,
@@ -1634,10 +2332,29 @@ export async function buildResumedChatSession(
       handle,
       sessionId: record.id,
       agent,
-      wiredTools: sessionAgent.tools ?? [],
+      ...(requestContextState === undefined ? {} : { requestContextState }),
+      ...(projectConfinementObservation === undefined ? {} : { projectConfinementObservation }),
+      ...(notes === undefined ? {} : { notes }),
+      ...(undo === undefined ? {} : { undo }),
+      ...(skills === undefined ? {} : { skills }),
+      ...(instructions === undefined ? {} : { instructions }),
+      ...(instructionFloor === undefined ? {} : { instructionFloor }),
+      ...(confinement === undefined ? {} : { confinement }),
+      ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
+      announceContextLoaded,
+      publishContextLoaded,
+      get wiredTools() {
+        return visibleToolGrants(sessionAgent.tools ?? [], skills);
+      },
       context,
-      ...sessionBuildMetadata(opts),
-      contextWindowTokens: sessionContextWindow(agent, deps),
+      ...sessionBuildMetadata(
+        opts,
+        agent,
+        memoizedHasKey(providers),
+        opts.reseated === true ? 'reseat' : 'resumed',
+        providers.endpointKind,
+      ),
+      contextWindowTokens,
       tools: deps.tools,
       emitSessionEvent: emit,
       resumeState,
@@ -1941,13 +2658,38 @@ async function cleanupFailedSessionBuild(
 function sessionBuildMetadata(
   opts: Pick<
     BuildChatSessionOptions,
-    'startingMode' | 'workOwner' | 'fsPolicy' | 'operatorHomeDir'
+    'startingMode' | 'workOwner' | 'fsPolicy' | 'operatorHomeDir' | 'chat'
   >,
-): Pick<BuiltChatSession, 'startingMode' | 'workOwner' | 'fsPolicy' | 'operatorHomeDir'> {
+  agent: AgentDefinition,
+  hasKey: (provider: ProviderId) => boolean,
+  // Stated by each builder, never defaulted: a resumed chat's model origin is read by a stricter rule, a reseated one by a looser (ADR-0158 section 9).
+  build: ModelBuild,
+  providerEndpointKind: ProviderResolver['endpointKind'],
+): Pick<
+  BuiltChatSession,
+  | 'startingMode'
+  | 'workOwner'
+  | 'fsPolicy'
+  | 'operatorHomeDir'
+  | 'verifyScripts'
+  | 'attentionBell'
+  | 'reviewer'
+  | 'modelOrigin'
+  | 'providerHasKey'
+  | 'providerEndpointKind'
+> {
   return {
+    modelOrigin: isBuiltInChatAgent(agent) ? modelOriginOf(agent, opts.chat, build) : 'repository',
+    providerHasKey: hasKey,
+    ...(providerEndpointKind === undefined ? {} : { providerEndpointKind }),
+    ...(opts.chat.reviewer === undefined ? {} : { reviewer: opts.chat.reviewer }),
     ...(opts.startingMode === undefined ? {} : { startingMode: opts.startingMode }),
     ...(opts.workOwner === undefined ? {} : { workOwner: opts.workOwner }),
     ...(opts.fsPolicy === undefined ? {} : { fsPolicy: opts.fsPolicy }),
     ...(opts.operatorHomeDir === undefined ? {} : { operatorHomeDir: opts.operatorHomeDir }),
+    ...(opts.chat.verifyScripts === undefined
+      ? {}
+      : { verifyScripts: [...opts.chat.verifyScripts] }),
+    ...(opts.chat.attentionBell === undefined ? {} : { attentionBell: opts.chat.attentionBell }),
   };
 }

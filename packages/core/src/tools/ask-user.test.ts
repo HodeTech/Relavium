@@ -704,7 +704,10 @@ describe('the host draws column 0 — model text cannot forge its rows, ticks or
     ['the reason chord token', 'use [Ctrl+R] to explain'],
     ['a lower-case chord token', 'press [ctrl+y] now'],
     ['a mixed-case chord token', 'press [CTRL+g] now'],
-    ['the command card’s remember chord token', 'press [Ctrl+O] to remember'],
+    [
+      'a chord a card used before and no longer does (the retired Remember key)',
+      'press [Ctrl+O] to remember',
+    ],
     ['the interrupt chord token', '[Ctrl+C] stops it'],
     ['the question card’s skip chord token', 'use [Ctrl+S] to skip'],
     ['an escape key token', 'press [Esc] to leave'],

@@ -11,7 +11,7 @@
  * included), never "no rows yet". Every step is a step of ONE popup, and every result carries the popup's run: a result for a popup that is
  * closed or replaced lands nowhere (`PopupContext.setContent`).
  *
- * **The quick tier reads off the render.** Each probe (the keychain's reachability, the configuration, the global artifacts) and each provider's
+ * **The quick tier reads off the render.** Each probe (including confinement when the host supplies it) and each provider's
  * key PRESENCE (`availability` or `hasKey`, never a key value) runs in the work the popup starts (`startPopupWork`), one at a time with the event loop given back
  * between two, and the presence reads stop at {@link DOCTOR_PRESENCE_BOUND_MS}: a keychain that is locked or asks for access blocks the loop for
  * that read only, never a frame. Nothing here runs while the popup is drawn.
@@ -43,6 +43,7 @@ import {
   checkConfig,
   checkKeychain,
   checkTools,
+  checkGitRead,
   warnCheck,
   type DoctorCheck,
 } from '../chat/doctor.js';
@@ -251,6 +252,14 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       if (!live()) return;
       checks.push(checkConfig(port.probes.config));
       checks.push(checkTools(port.probes.toolHost));
+      if (port.probes.confinement !== undefined) {
+        const confinement = await port.probes.confinement(false);
+        if (!live()) return;
+        checks.push(confinement);
+      }
+      const git = await checkGitRead(port.probes.toolHost, context.signal);
+      if (!live()) return;
+      if (git !== undefined) checks.push(git);
       await pause();
       if (!live()) return;
       const artifacts = port.probes.globalArtifacts?.();

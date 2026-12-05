@@ -84,6 +84,22 @@ test('observed owned-group refusal requires sticky infrastructure 9 and no ordin
   assert.deepEqual(assertObservedGroupRefusal(observedGroupRefusal()), []);
 });
 
+test('preparation group signals remain separate from the exact target sequence', () => {
+  const evidence = observedGroupRefusal();
+  evidence.observed.unshift(
+    { operation: 'native-preparation-spawn', pid: 38, phase: 'version' },
+    { ...evidence.observed[1], target: -38 },
+    { operation: 'native-preparation-spawn', pid: 39, phase: 'checkout' },
+    { ...evidence.observed[1], target: -39 },
+    { operation: 'native-preparation-spawn', pid: 41, phase: 'config' },
+    { ...evidence.observed[1], target: -41 },
+  );
+  evidence.observed.at(-1).observations = 6;
+  assert.deepEqual(assertObservedGroupRefusal(evidence), []);
+  evidence.observed[1].target = -40;
+  assert.throws(() => assertObservedGroupRefusal(evidence));
+});
+
 for (const [name, mutate] of [
   ['a different platform', (v) => (v.platform = 'linux')],
   ['a different native mode', (v) => (v.mode = 'leader-exit')],
@@ -220,13 +236,10 @@ test(
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    let stdout = '',
-      stderr = '',
+    let stderr = '',
       closed = false,
       descendant;
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk.toString();
-    });
+    child.stdout.resume();
     child.stderr.on('data', (chunk) => {
       stderr += chunk.toString();
     });
@@ -273,7 +286,7 @@ test(
       await poll(
         () => {
           assert.equal(closed, false, stderr);
-          return stdout.includes('RELAVIUM_NATIVE_FIXTURE_READY\n');
+          return stderr.includes('RELAVIUM_NATIVE_FIXTURE_READY\n');
         },
         4000,
         'Fixture descendant readiness missing',
@@ -362,19 +375,19 @@ function ownedFixture(t, mode) {
   const target = spawn(process.execPath, [join(root, 'status')], {
     cwd: root,
     detached: process.platform !== 'win32',
-    stdio: ['ignore', 'pipe', 'ignore'],
+    stdio: ['ignore', 'ignore', 'pipe'],
   });
   target.unref();
-  const fixture = { root, log, owner, target, stdout: '', descendant: undefined };
-  target.stdout.on('data', (chunk) => {
-    fixture.stdout += chunk.toString();
+  const fixture = { root, log, owner, target, stderr: '', descendant: undefined };
+  target.stderr.on('data', (chunk) => {
+    fixture.stderr += chunk.toString();
   });
   t.after(() => {
     if (process.platform !== 'win32' && target.pid !== undefined) stop(-target.pid);
     else if (target.exitCode === null && target.signalCode === null) target.kill('SIGKILL');
     if (fixture.descendant !== undefined) stop(fixture.descendant);
     if (owner.pid !== undefined) stop(owner.pid);
-    target.stdout.destroy();
+    target.stderr.destroy();
     rmSync(root, { recursive: true, force: true });
   });
   return fixture;
@@ -396,7 +409,7 @@ test(
   async (t) => {
     const fixture = ownedFixture(t, 'injected-error');
     await poll(
-      () => fixture.stdout.includes('RELAVIUM_NATIVE_FIXTURE_READY\n'),
+      () => fixture.stderr.includes('RELAVIUM_NATIVE_FIXTURE_READY\n'),
       5000,
       'Fixture descendant readiness missing',
     );

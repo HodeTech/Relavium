@@ -474,11 +474,9 @@ export const HOME_MANAGE_SURFACES: readonly HomeSurface[] = [
   }),
   manageSurface({
     id: 'home.permissions-popup',
-    title:
-      'The /permissions popup on the Home: the remembered commands and the repository’s allowlist',
+    title: 'The /permissions popup on the Home: a read-only report with the repository’s allowlist',
     command: '/permissions',
     landmark: 'This repository',
-    legendRow: '↑/↓ select · [d] / Del withdraw (then Enter) · Esc back to Home',
-    selectedRow: 'npm, 1 argument',
+    legendRow: 'Esc back to Home',
   }),
 ];

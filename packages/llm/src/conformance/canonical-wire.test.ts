@@ -239,6 +239,56 @@ describe('canonical wire matrix through installed SDK HTTP (W8 Step 3)', () => {
         }
       });
 
+      it(`${provider} ${method}: explicit cache keeps the input unchanged on exact HTTP`, async () => {
+        const replay = createExchangeReplay([
+          canonicalWireExchange(provider, method, 'cache'),
+          canonicalWireExchange(provider, method, 'cache', false),
+        ]);
+        try {
+          const bodies: Uint8Array[] = [];
+          const instance = adapter(provider, {
+            ...replay,
+            async fetch(input, init) {
+              const request = new Request(input, init);
+              bodies.push(new Uint8Array(await request.clone().arrayBuffer()));
+              return replay.fetch(request);
+            },
+          });
+          for (const enabled of [true, false]) {
+            const result = await call(
+              instance,
+              {
+                ...structuredRequest(provider),
+                ...(provider === 'anthropic' ? { model: 'claude-haiku-5-5' } : {}),
+                messages: [
+                  {
+                    role: 'user',
+                    content: [
+                      {
+                        type: 'text',
+                        text: 'Prefix. ',
+                        ...(enabled || provider === 'anthropic'
+                          ? { cacheBreakpoint: true as const }
+                          : {}),
+                      },
+                      { type: 'text', text: 'Return JSON.' },
+                    ],
+                  },
+                ],
+                ...(enabled || provider === 'anthropic' ? { cache: { enabled } } : {}),
+              },
+              method,
+            );
+            expect(result.content).toEqual([{ type: 'text', text: '{"ok":true}' }]);
+            assertUsage(provider, result);
+          }
+          expect(bodies).toHaveLength(2);
+          if (provider !== 'anthropic') expect(bodies[0]).toEqual(bodies[1]);
+        } finally {
+          assertConsumed(replay);
+        }
+      });
+
       it(`${provider} ${method}: advertised tool schema and named choice match exact HTTP`, async () => {
         const replay = createExchangeReplay([canonicalWireExchange(provider, method, 'named')]);
         try {

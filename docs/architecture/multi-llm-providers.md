@@ -58,6 +58,9 @@ flowchart TB
 > ([../reference/shared-core/database-schema.md](../reference/shared-core/database-schema.md)).
 > Both are cited, not restated, here.
 
+The proposed MVP-9 registry, signed catalog and spending path are described in
+[provider and model management architecture](provider-and-model-management.md).
+
 ## Context
 
 The multi-LLM strategy is settled by

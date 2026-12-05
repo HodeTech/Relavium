@@ -1,5 +1,6 @@
 import './force-color.js';
 
+import { noInstructions } from '../../instructions/options.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -92,11 +93,11 @@ describe.each(HOSTS)('a notification raised while a turn runs, in the %s host', 
       const m = await mountIn(host, renderer);
       try {
         m.store.apply(turnStarted);
-        await m.until(() => hintRow(m).includes('[Ctrl+C]'));
+        await m.until(() => hintRow(m).startsWith('Enter queues the draft'));
         expect(hintRow(m), 'the running hint is the hint row before the notification').toMatch(
-          /^\[Ctrl\+C\] /u,
+          /^Enter queues the draft · Esc stops the turn$/u,
         );
-        expect(lastRow(m), 'the hint row starts at the content column').toMatch(/^ {8}\[Ctrl/u);
+        expect(lastRow(m), 'the hint row starts at the content column').toMatch(/^ {8}Enter/u);
         m.notifications.notify(MODE_CHANGE_RUNNING_NOTICE, undefined, 'mode');
         const shown = await m.until(() => hintRow(m).includes('Mode changes apply between turns'));
         expect(shown, m.text()).toBe(true);
@@ -145,6 +146,8 @@ describe.each(HOSTS)(
       const workspace = mkdtempSync(join(tmpdir(), 'relavium-notification-running-'));
       dirs.push(workspace);
       const built = await buildChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
         chat: resolveConfig({}).chat,
         operatorHomeDir: workspace,
         outputStoreFactory: () => Promise.resolve(undefined),
@@ -209,6 +212,25 @@ describe.each(HOSTS)(
           const gone = await m.until(() => !m.text().includes('Mode changes apply between turns'));
           expect(gone, `the refusal outlived the turn it spoke about:\n${m.text()}`).toBe(true);
           expect(hintRow(m)).toMatch(/^\[\/\] commands/u);
+        } finally {
+          m.unmount();
+        }
+      },
+    );
+
+    it.each(['alt', 'inline'] as const)(
+      'at the idle, empty prompt `Shift+Tab`, which the idle hint lists, changes the mode the status line names (%s renderer)',
+      async (renderer) => {
+        const m = await mountWithControl(renderer);
+        try {
+          expect(hintRow(m), 'the idle hint lists the key it is about to be pressed for').toContain(
+            ' · Shift+Tab mode · ',
+          );
+          expect(m.text()).toContain(' · ask mode · ');
+          m.key(SHIFT_TAB);
+          const changed = await m.until(() => m.text().includes(' · plan mode · '));
+          expect(changed, m.text()).toBe(true);
+          expect(m.store.getSnapshot().mode).toBe('plan');
         } finally {
           m.unmount();
         }

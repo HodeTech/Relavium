@@ -13,6 +13,7 @@ import { popupBoxOf, recordBaseline } from './popup-fixture.js';
 import type { PopupBox } from './properties.js';
 import type { HomeSurface } from './surface-types.js';
 import type { Variant } from './variants.js';
+import { autoRisksFake } from '../../../popups/auto-risks.test-support.js';
 
 /**
  * The bare Home's `/mode` popup (ADR-0148 §1, §3, §6; MVP-11 Appendix A; unit 8, OD-25), in its three screens: the LIST of the startup default
@@ -169,7 +170,11 @@ const MODE_LIST_SURFACE: HomeSurface = {
   popup: modeListBox,
   setup: {
     deps: {
-      startupMode: { read: () => 'ask', save: () => Promise.resolve({ kind: 'closed' }) },
+      startupMode: {
+        read: () => 'ask',
+        save: () => Promise.resolve({ kind: 'closed' }),
+        autoRisks: autoRisksFake(),
+      },
     },
   },
   notes:

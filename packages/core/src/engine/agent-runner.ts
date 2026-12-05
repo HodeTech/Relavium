@@ -71,6 +71,7 @@ import { delegateAvailable, type ToolDelegates } from '../tools/delegates.js';
 import {
   AgentTurnError,
   DEFAULT_AGENT_TURN_LIMITS,
+  withAgentTurnLimits,
   codeForLlmError,
   contextOverflowMessage,
   captureAgentTurnOutcome,
@@ -485,6 +486,7 @@ async function prepareAgentDispatch(
   if (!grant.ok) return failed('validation', grant.message, false);
   const grantedToolIds = new Set(grant.ids);
 
+  // ADR-0151: instruction files are off for workflow nodes. Only the node's own prompt follows.
   // Empty public text still crosses the required provenance boundary for low-level embeddings.
   const prompt = await resolvePrompt(node.prompt_template ?? '', ctx, deps);
   if (ctx.signal.aborted) return failed('cancelled', 'run cancelled', false);
@@ -544,7 +546,7 @@ async function prepareAgentDispatch(
   const llmTools = buildLlmTools(deps.tools, grantedToolIds, previewDispatch);
   const generation = prepareGenKnobs(agent, node, deps);
   const maxTokensEstimate = ctx.maxTokensEstimate ?? deps.maxTokensEstimate;
-  const limits = deps.limits ?? DEFAULT_AGENT_TURN_LIMITS;
+  const limits = withAgentTurnLimits(deps.limits ?? DEFAULT_AGENT_TURN_LIMITS, agent.limits);
   const mediaUnitsEstimate =
     node.output_modalities === undefined
       ? undefined

@@ -929,7 +929,7 @@ function readStateEventsForRuns(
 }
 
 /** The shared row parser for ordinary log reads and ordered interruption discovery. */
-function readStoredEventRow(
+export function readStoredEventRow(
   runId: string,
   row: { readonly seq: number; readonly eventType: string; readonly payloadJson: string },
 ): RunEvent | undefined {

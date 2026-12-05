@@ -1,3 +1,11 @@
+import type { ProjectConfinementObservation } from '../../engine/tool-host/confinement/macos-current-project.js';
+import {
+  NoteDraftMarkers,
+  hasLossyNoteInput,
+  isUnmarkedBulkInput,
+  oversizedNotePaste,
+  type SubmittedNoteSource,
+} from '../../notes/quote-sources.js';
 import { isDeepStrictEqual } from 'node:util';
 
 import type { UserCommandOutcome } from '@relavium/core';
@@ -9,11 +17,13 @@ import {
   HOME_CHAT_PALETTE_COMMANDS,
   HOME_PALETTE_COMMANDS,
   homeOnlyPointer,
+  isBuiltInSlashName,
   REPL_COMMANDS_BY_NAME,
   unavailableNotice,
   type ReplCommand,
   type ReplCommandContext,
 } from '../../commands/repl-commands.js';
+import { isSlashCommandLine } from '../../commands/slash-line.js';
 import type { RefreshReport } from '../../engine/model-refresh.js';
 import { providerDisplayName } from '../../engine/providers.js';
 import { saveDefaultModel } from '../../chat/default-model-save.js';
@@ -43,13 +53,22 @@ import type { HistoryPort } from './tab-host-history.js';
 import type { PinPort } from './tab-host-pin.js';
 import type { DefinedPort } from '../../history/defined-model.js';
 import type { ReseatTarget } from '../../commands/chat.js';
+import type { ChatRequestContext } from '../../chat/request-context-port.js';
+import type { ChatUndo } from '../../undo/session.js';
 import { nextMode, type ChatMode } from '../../chat/chat-mode.js';
 import { clearedNotice, modelSwitchNotice } from '../../chat/repl-info.js';
 import type { DoctorPort } from '../../popups/doctor-port.js';
+import type { OperatorSettingsPort, SettingsSection } from '../../popups/operator-settings-port.js';
 import { refusedOpenText, type PopupRefusal } from '../../popups/popup-host.js';
 import { popupRefusal } from '../../popups/popup-refusal.js';
 import { turnInFlight, type TurnFacts } from '../../popups/turn-in-flight.js';
 import type { ParsedReportLine, ReportsPort } from '../../popups/report-port.js';
+import {
+  parseSkillInvocation,
+  skillInvocationFromLine,
+  visibleSkill,
+} from '../../popups/skills-port.js';
+import type { SkillsInventory } from '../../skills/inventory.js';
 import {
   MODEL_SWITCH_FAILED,
   type DefaultModelSaveResult,
@@ -116,6 +135,23 @@ import {
   type ReverseSearchState,
 } from './input-history.js';
 import type { ChatStoreController } from './chat-store.js';
+import {
+  carryPausedQueue,
+  discardQueuedDrafts,
+  discardedQueueNotice,
+  QUEUE_FILE_REFUSED,
+  queueDraft,
+  releaseQueuedDrafts,
+  restoreQueuedDraft,
+  type QueuedTurnAdmission,
+} from './queue-host.js';
+import {
+  isQueueReleasing,
+  pauseQueue,
+  settleQueueHostWork,
+  startQueueWork,
+} from './type-ahead-queue.js';
+import { plainQueueKey, QUEUE_REMOVED_NOTICE } from './queue-controls.js';
 import type { TranscriptEntry } from './session-view-model.js';
 import {
   DISARMED,
@@ -141,6 +177,7 @@ import {
 } from './mention.js';
 import {
   appendAttachment,
+  attachmentsAfterEdit,
   attachmentsOfDraft,
   buildOutbound,
   commandResultPreview,
@@ -148,6 +185,9 @@ import {
   fileAttachmentWarning,
   mentionMarker,
   MAX_PENDING_ATTACHMENTS,
+  refreshAttachments,
+  restoreQueuedAttachments,
+  withSubmittedFileTouches,
   type PendingAttachment,
 } from './attachments.js';
 import {
@@ -163,6 +203,8 @@ import { buildPaletteEntries } from './palette-entries.js';
 import {
   foldPaletteKey,
   openPalette,
+  pathPastedInPalette,
+  refreshPaletteEntries,
   shouldOpenPalette,
   type OpenPalette,
   type PaletteKey,
@@ -226,6 +268,7 @@ import {
   createChordHistory,
   createLockDisplay,
   type ChordHistory,
+  type ChordKey,
   type LockDisplay,
 } from './chord-guard.js';
 import { keyHint, keyToken } from './legend.js';
@@ -249,6 +292,9 @@ import { sanitizeInline } from '../sanitize.js';
 
 /** The chat session the Home builds + drives on a submit — the imperative pieces `driveHome` wires + tears down. */
 export interface HomeChatSession {
+  readonly requestContextState?: ChatRequestContext;
+  readonly projectConfinementObservation?: ProjectConfinementObservation;
+  readonly undo?: ChatUndo;
   /** Fresh instance over this exact bound agent/context; never infer a built-in from its id. */
   readonly clear?: () => Promise<HomeChatSession>;
   readonly resumeAfterFailedClear?: () => void;
@@ -257,7 +303,12 @@ export interface HomeChatSession {
   /** The chat view store the chat region projects (already subscribed to the live stream by `driveHome`). */
   readonly store: ChatStoreController;
   /** Handle one line (a slash command or a message) — the shared `createChatLineHandler` semantics. */
-  readonly processLine: (line: string, display?: string) => Promise<void>;
+  readonly processLine: (
+    line: string,
+    display?: string,
+    source?: SubmittedNoteSource,
+    admit?: QueuedTurnAdmission,
+  ) => Promise<void>;
   /** `true` once `/exit`, `/cancel`, or `/clear` has run — the chat ends (or swaps). */
   readonly shouldStop: () => boolean;
   /** The session's durable id (ADR-0062 §7) — named in the `/clear` notice as the prior (still-resumable)
@@ -303,7 +354,7 @@ export interface HomeChatSession {
   /** Mid-turn abort (EA7) — abort the in-flight turn, keeping the session alive (Esc). Present once wired. */
   readonly onAbort?: () => void;
   /** Switch the chat mode (Shift+Tab / `/mode`) — re-applies the turn policy on the same session (ADR-0057). */
-  readonly onModeChange?: (mode: ChatMode) => void;
+  readonly onModeChange?: (mode: ChatMode, via?: 'cycle') => void;
   /** The `@`-mention completion reader (2.5.D, ADR-0061) — a READ-ONLY fs jail at the session's fs-scope tier +
    *  workspace, so in-Home `@`-completion browses + injects files through the identical confidentiality floor +
    *  listing-gate as the session's tools. Present once wired; absent ⇒ `@` is a literal char. */
@@ -464,7 +515,12 @@ export function homeNativeActionRefusal(
   const cards = cardFlagsFrom(next.session?.store.getSnapshot());
   return popupRefusal({
     starting: next.mode === 'loading',
-    cards: cards.approval || cards.review || cards.question || cards.checkpoint,
+    cards:
+      cards.approval ||
+      cards.review ||
+      cards.question ||
+      cards.checkpoint ||
+      cards.instructionConsent,
     sheet: next.exitGuard !== undefined || next.screen?.kind === 'gate-card',
     turn: homeTurnFacts(next),
     armed: next.interruptArmed,
@@ -619,6 +675,7 @@ export interface HomeModelsPort {
   /** The current resolved default reasoning-effort tier (ADR-0066 §6) — the `✓`/opening highlight of the bare-Home
    *  effort sub-step; `undefined` ⇒ none set (the sub-list opens on a neutral middle tier). */
   currentEffort: () => ReasoningEffort | undefined;
+  notesForNewChats?: (() => boolean) | undefined;
   /** Persist the chosen model as the next session's default — WITH its `provider` (ADR-0059: authoritative at pick
    *  time, so the next chat skips id inference) and (ADR-0066 §6) — when the effort sub-step ran for a reasoning
    *  model — its effort tier too, in ONE atomic write (writeGlobalPreferences). An absent `reasoningEffort` leaves
@@ -627,6 +684,7 @@ export interface HomeModelsPort {
     modelId: string,
     provider: ReseatTarget['provider'],
     reasoningEffort?: ReasoningEffort,
+    chatDirectory?: string,
   ) =>
     | void
     | { readonly durability: 'confirmed' | 'unconfirmed' }
@@ -634,6 +692,7 @@ export interface HomeModelsPort {
 }
 
 export interface HomeControllerDeps {
+  readonly operatorSettings?: OperatorSettingsPort | undefined;
   /**
    * Build + wire + START a fresh chat session (no first message — the controller sends it on transition). May reject.
    *
@@ -656,6 +715,9 @@ export interface HomeControllerDeps {
     sessionId: string,
     target: ReseatTarget,
     carriedTranscript: readonly TranscriptEntry[],
+    contextState?: ChatRequestContext,
+    undo?: ChatUndo,
+    projectConfinementObservation?: ProjectConfinementObservation,
   ) => Promise<HomeChatSession>;
   readonly homeStore: HomeStore;
   /** The monotonic clock the interrupt keymap's arming window runs on (ADR-0115 §1). Default `performance.now`; a test injects its own. */
@@ -683,8 +745,8 @@ export interface HomeControllerDeps {
   /** The `/models` catalog port (2.5.G S7, ADR-0064) — absent ⇒ `/models` degrades to an honest "unavailable"
    *  notice (a test may omit it). Production (`driveHome`) always wires the real db-backed port. */
   readonly models?: HomeModelsPort;
-  /** The bare Home's permissions port (ADR-0137 §3, ADR-0140 §3): the project's remembered commands only, there being no chat, and the
-   *  repository's allowlist, read again every time the `/permissions` popup opens. Absent ⇒ the Home has no popup to open (a test may omit
+  /** The bare Home's permissions port (ADR-0137 §3, ADR-0140 §3): the repository's allowlist only, there being no chat and nothing
+   *  remembered, read again every time the `/permissions` popup opens. Absent ⇒ the Home has no popup to open (a test may omit
    *  it); a live chat's `/permissions` is a popup over its own port (`HomeChatSession.settings`). */
   readonly permissions?: PermissionsPort;
   /**
@@ -705,8 +767,11 @@ export interface HomeControllerDeps {
     | {
         readonly read: StartupDefaultMember['startup'];
         readonly save: StartupDefaultMember['saveStartupDefault'];
+        /** The acceptance of `auto`'s risks (ADR-0174 §3), over the invocation's one runtime. */
+        readonly autoRisks: StartupDefaultMember['autoRisks'];
       }
     | undefined;
+  readonly confinement?: NonNullable<SettingsPort['permissions']>['confinement'];
   /**
    * `/init` at the landing (ADR-0148 §1, §6): the popup that shows what it would create, asks with `Ctrl+Y` and ends in its Done step. It
    * resolves with the ONE notification the Home shows (a cancel, a folder that is already a project), or `undefined` when the popup said what
@@ -841,6 +906,7 @@ export interface HomeControllerDeps {
    * pauses, the interrupt context) derive from the one record with the popup in it. Absent ⇒ no popup is ever open.
    */
   readonly popupOpen?: (() => boolean) | undefined;
+  readonly queueInputOwned?: () => boolean;
   /**
    * Open the `/doctor` popup ([ADR-0148](../../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §8) on the
    * Home's popup host: the Home's own (no `chat`) or the chat's in front (its {@link HomeChatSession.doctor}), on its confirmation line for a
@@ -858,11 +924,15 @@ export interface HomeControllerDeps {
    * reaches the Home's notice or the transcript. `turnInFlight` is the controller's own reading of the facts its open gate reads, for the release step to ask again
    * at its answer. Absent ⇒ a chat's report lines are dispatched and print their text, as before.
    */
+  readonly openNotes?: (() => void) | undefined;
+  readonly openSkills?: (() => void) | undefined;
+  readonly readHomeSkills?: (() => SkillsInventory | undefined) | undefined;
   readonly openReport?:
     | ((request: {
         readonly line: ParsedReportLine;
         readonly chat: ReportsPort;
         readonly turnInFlight: () => boolean;
+        readonly submitApprovedSkill?: (line: string) => void | Promise<void>;
       }) => void)
     | undefined;
   /**
@@ -874,7 +944,10 @@ export interface HomeControllerDeps {
    */
   readonly openSettings?:
     | ((request: {
-        readonly command: SettingsKind;
+        readonly command: SettingsKind | 'operator';
+        readonly section?: SettingsSection | undefined;
+        /** A typed `/mode auto` without the acceptance: the popup opens with `Risks` over its list (ADR-0174 §3). */
+        readonly risksFirst?: true | undefined;
         readonly chat: SettingsPort;
         /** Told when the popup closes, however it closed (a bare `relavium permissions` ends with its popup: MVP-11 unit 8). */
         readonly closed?: (() => void) | undefined;
@@ -943,7 +1016,7 @@ export interface HomeControllerDeps {
 }
 
 /** A key as the Home's one input owner forwards it: the landing's, the chat's and the palette's flags together. */
-export type HomeKeyEvent = HomeKey & ChatKey & PaletteKey;
+export type HomeKeyEvent = HomeKey & ChordKey & PaletteKey;
 
 /** A key or a paste that arrived while the Home's pages slid (MVP-11 unit 7): applied, in order, once the arrival is on screen. */
 type QueuedInput =
@@ -964,10 +1037,12 @@ export interface HomeController {
   /** A `Ctrl+C` a card consumed as its own answer without aborting (a checkpoint's "stop"): the interrupt window starts, or the
    *  chat ends if it was already armed (ADR-0115 §1, ADR-0136 §2). */
   readonly interruptAnswered: () => void;
+  readonly stopFromCard: (interrupt: boolean) => void;
   /** Handle a bracketed paste as ONE native event (ink 7 `usePaste`, a channel separate from `useInput`):
    *  insert it into the prompt buffer, or drop it while a keyboard-owning overlay/submode, a pending approval,
    *  or a mid-turn/build/`!`-shell/submit state is active. Paste never reaches the key reducers. */
   readonly handlePaste: (text: string) => void;
+  readonly reconsiderQueue: () => void;
   /** The terminal's size, told by the host whenever it changes: the sheets and the popups need it to know whether they can show their
    *  question (ADR-0147 §1, ADR-0148 §2), and the strip's idle tick reads nothing below 80×24 (ADR-0140 §6). Until it is told, both
    *  assume a terminal that can. */
@@ -1355,6 +1430,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   let lastActiveRead: ActiveRead | undefined;
   let cancelFired = false;
   let exiting = false; // permanent stop seals deferred business results as well as database reads
+  let scheduleQueue = (): void => undefined;
+  let stopQueueObservation: (() => void) | undefined;
   const isCurrentChat = (active: HomeChatSession): boolean =>
     !exiting && state.session === active && state.mode === 'chat';
   let tearingDown: HomeChatSession | undefined;
@@ -1444,14 +1521,17 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    *  Home/chat prompt is the active editable target: no build/turn/`!`-shell/submit in flight, no keyboard-owning
    *  overlay/submode (palette, reverse-search, `@`-mention, `/models`, `/effort`), and
    *  NO pending approval (a paste must never reach the fail-closed approval floor — ADR-0057). */
-  const pasteEditable = (): boolean =>
-    state.mode !== 'loading' && // the build window is Home-only; every other gate is the SHARED paste predicate
-    pasteIsEditable({
+  const pasteEditable = (pathLeavesPalette = false): boolean => {
+    if (state.mode === 'loading') return false;
+    const flags = pasteFlagsFrom(overlayFlags());
+    return pasteIsEditable({
       running: chatRunning(),
       shellBusy: state.shellBusy,
       submitBusy: state.submitBusy,
-      ...pasteFlagsFrom(overlayFlags()),
+      ...flags,
+      paletteOpen: !pathLeavesPalette && flags.paletteOpen,
     });
+  };
   /** The landing is what the person is looking at: the bare Home, with no screen or card in front of it. */
   const landingInFront = (): boolean => state.mode === 'home' && state.screen === undefined;
   /**
@@ -1500,17 +1580,43 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         : origin.focus;
     if (stripFocus !== undefined) state = { ...state, stripFocus };
   };
+  let noteEvidenceIneligible = false;
+  let reviewerBulkInput = false;
+  const noteMarkers = new NoteDraftMarkers();
   const set = (patch: Partial<HomeControllerState>): void => {
     const noticeRevision = state.noticeRevision + ('notice' in patch ? 1 : 0);
     const before = state;
     state = { ...state, ...patch, noticeRevision };
+    if (!noteMarkers.edit(before.input, state.input)) noteEvidenceIneligible = true;
+    if (state.input.text === '') {
+      noteEvidenceIneligible = false;
+      reviewerBulkInput = false;
+    } else if (
+      patch.input !== undefined &&
+      (before.mode !== state.mode || patch.session !== undefined)
+    )
+      noteEvidenceIneligible = true;
     // The attachments pending on the draft are the ones it still names (ADR-0061; round 2 sitting #3): after every change to the draft or to
     // the list, a file whose `@path` marker left the draft is dropped for good (`attachmentsOfDraft`), on the landing, the work page's docked
     // prompt and the chat in front alike, so the chip bar and the next send read the same list and a marker typed later is plain text.
     if (('input' in patch || 'attachments' in patch) && state.attachments.length > 0) {
-      const kept = attachmentsOfDraft(state.input.text, state.attachments);
+      const kept =
+        patch.attachments === undefined
+          ? attachmentsAfterEdit(before.input, state.input, before.attachments)
+          : attachmentsOfDraft(state.input.text, state.attachments);
       if (kept !== state.attachments) state = { ...state, attachments: kept };
     }
+    if (
+      state.input.text !== '' &&
+      before.attachments.some(
+        (item) =>
+          item.kind === 'file' &&
+          !state.attachments.some(
+            (candidate) => candidate.kind === 'file' && candidate.path === item.path,
+          ),
+      )
+    )
+      noteEvidenceIneligible = true;
     if ('snapshot' in patch || 'parkedRuns' in patch) followRows(patch);
     if (before.screen !== undefined && state.screen === undefined) restoreRowFocus(patch);
     // A screen or a card that opens or closes ends the swallowed `Enter` (see `focusJustDropped`): the first key after the landing comes
@@ -1521,6 +1627,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // A chat comes in front (its build starts, a resumed one is adopted): the Home's own notifications are about the Home, and go (CO76).
     if (before.mode === 'home' && state.mode !== 'home') deps.withdrawAnnouncements?.();
     notify();
+    if (before.session !== state.session) {
+      stopQueueObservation?.();
+      stopQueueObservation = state.session?.store.subscribe(() => scheduleQueue());
+    }
+    scheduleQueue();
     // The landing is back from a screen: the strip is read again now rather than at the next tick (ADR-0140 §6).
     if (before.screen !== undefined && state.screen === undefined) stripPoll?.refresh();
   };
@@ -2334,6 +2445,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return;
     }
     set({ submitBusy: true }); // re-gate input for the whole swap (the old chat is still live underneath)
+    old.store.updateQueue(pauseQueue);
     const build = old.clear();
     buildInFlight = build;
     void build.then(
@@ -2353,6 +2465,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         }
         // Tear the OLD session down (bounded, like endChat) — its terminal marks the row 'ended' (still resumable).
         tearingDown = old;
+        const discarded = discardQueuedDrafts(old.store);
         const td = old.teardown();
         activeTeardown = td;
         void boundTeardown(td)
@@ -2363,6 +2476,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           .catch(() => undefined);
         cancelFired = false; // the fresh session starts with a clean cancel latch (parity with endChat)
         fresh.store.notice(clearedNotice()); // say in the fresh transcript that the prior (resumable) conversation is saved
+        if (discarded > 0) fresh.store.notice(discardedQueueNotice(discarded));
         set({
           session: fresh,
           mode: 'chat', // STAY in chat (no bare-Home flash) — the defining difference from endChat
@@ -2403,13 +2517,27 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const reseat = deps.reseatChat;
     if (reseat === undefined) return; // the chat's `/models` member is built only when a builder IS wired (defensive)
     if (tearingDown === old) return; // already ending this session (mirror clearChat)
+    old.store.updateQueue(pauseQueue);
     const oldId = old.sessionId;
     set({ submitBusy: true }); // re-gate input for the whole swap
     // Captured HERE, before the build resolves and the old session is torn down (the teardown below only closes the
     // persister/MCP — it never clears the view store — but capturing at the call makes the ordering explicit rather
     // than incidental). This is the conversation the reseated store will open with (2.6.C / F1).
     const carriedTranscript = old.store.getSnapshot().state.transcript;
-    const build = reseat(oldId, target, carriedTranscript);
+    const context = old.requestContextState;
+    const build =
+      old.undo !== undefined
+        ? reseat(
+            oldId,
+            target,
+            carriedTranscript,
+            context,
+            old.undo,
+            old.projectConfinementObservation,
+          )
+        : context === undefined
+          ? reseat(oldId, target, carriedTranscript)
+          : reseat(oldId, target, carriedTranscript, context);
     buildInFlight = build;
     void build.then(
       (next) => {
@@ -2427,6 +2555,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         // Tear the OLD session down (bounded, like clearChat) — its terminal marks the row 'ended'; the reseated
         // session continues the SAME sessionId (its persister adopted the row at build time).
         tearingDown = old;
+        const carried = carryPausedQueue(old.store, next.store);
+        // What the reviewer remembers of the conversation continues under the new model (ADR-0158 section 11).
+        next.store.adoptReviewer(old.store);
         const td = old.teardown();
         activeTeardown = td;
         void boundTeardown(td)
@@ -2442,6 +2573,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           ),
           'modelSwitch', // the sentence leads with the host's own `⇄`
         );
+        if (carried > 0)
+          next.store.notice(
+            `${carried} queued messages kept and paused · when sent: ${target.provider} / ${target.modelId}`,
+          );
         set({
           session: next,
           mode: 'chat', // STAY in chat — the model switched underneath, the conversation continues
@@ -2474,36 +2609,94 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
 
   // Drive one chat turn; on success end the chat if `/exit`/`/cancel` ran, on an escaping error tear the session
   // down BEFORE propagating so its MCP child / frame loop / row are never orphaned.
-  const sendChatLine = (active: HomeChatSession, line: string, display?: string): void => {
+  const sendChatLine = (
+    active: HomeChatSession,
+    line: string,
+    display?: string,
+    source?: SubmittedNoteSource,
+    admit?: QueuedTurnAdmission,
+  ): Promise<void> | undefined => {
     // Gate input for the WHOLE submit — streaming AND any after-turn auto-compaction (ADR-0062), which runs
     // inside processLine AFTER session:turn_completed flipped the view idle. Without this a message typed then
     // would reach sendMessage → SessionStateError → crash (the same hazard `shellBusy` fixes for `!`-shell).
     if (!isCurrentChat(active)) return;
     set({ submitBusy: true });
-    void active.processLine(line, display).then(
-      () => {
-        if (!exiting && state.session === active) set({ submitBusy: false });
-        if (!isCurrentChat(active)) return;
-        if (active.shouldStop()) {
-          // `/clear` (ADR-0062 §7) swaps in a FRESH session, staying in chat; `/exit`/`/cancel` end to the bare Home.
-          if (active.stopReason() === 'clear') clearChat(active);
-          else endChat(active);
-        }
-      },
-      (err: unknown) => {
-        if (!exiting && state.session === active) set({ submitBusy: false });
-        tearingDown = active; // align with endChat's single-shot guard (the session closure is idempotent)
-        const td = active.teardown();
-        activeTeardown = td; // a concurrent signal awaits this teardown too
-        void td
-          .finally(() => {
-            if (activeTeardown === td) activeTeardown = undefined;
-            tearingDown = undefined; // clear for symmetry with endChat (failHome is terminal, but stay consistent)
-            failHome(err);
-          })
-          .catch(() => undefined); // a rejecting teardown must not surface as an unhandled rejection
-      },
+    if (admit === undefined) active.store.updateQueue(startQueueWork);
+    const submitted =
+      admit !== undefined
+        ? active.processLine(line, display, source, admit)
+        : source === undefined || isSlashCommandLine(line)
+          ? active.processLine(line, display)
+          : active.processLine(line, display, source);
+    return submitted
+      .then(
+        () => {
+          active.store.updateQueue(settleQueueHostWork);
+          if (!exiting && state.session === active) set({ submitBusy: false });
+          if (!isCurrentChat(active)) return;
+          if (active.shouldStop()) {
+            // `/clear` (ADR-0062 §7) swaps in a FRESH session, staying in chat; `/exit`/`/cancel` end to the bare Home.
+            if (active.stopReason() === 'clear') clearChat(active);
+            else endChat(active);
+          }
+        },
+        (err: unknown) => {
+          active.store.updateQueue(pauseQueue);
+          if (!exiting && state.session === active) set({ submitBusy: false });
+          tearingDown = active; // align with endChat's single-shot guard (the session closure is idempotent)
+          const td = active.teardown();
+          activeTeardown = td; // a concurrent signal awaits this teardown too
+          void td
+            .finally(() => {
+              if (activeTeardown === td) activeTeardown = undefined;
+              tearingDown = undefined; // clear for symmetry with endChat (failHome is terminal, but stay consistent)
+              failHome(err);
+            })
+            .catch(() => undefined); // a rejecting teardown must not surface as an unhandled rejection
+        },
+      )
+      .catch(failHome);
+  };
+
+  const queueCanCommit = (active: HomeChatSession): boolean => {
+    const flags = overlayFlags();
+    return (
+      isCurrentChat(active) &&
+      tearingDown !== active &&
+      buildInFlight === undefined &&
+      !active.shouldStop() &&
+      !state.shellBusy &&
+      !flags.nativeActionBusy &&
+      deps.queueInputOwned?.() !== true &&
+      !Object.values(flags).some(Boolean) &&
+      active.store.getSnapshot().queueControls?.kind !== 'remove' &&
+      active.store.getSnapshot().state.status === 'idle'
     );
+  };
+  const pumpQueue = (active: HomeChatSession, manual: boolean): boolean =>
+    releaseQueuedDrafts({
+      store: active.store,
+      reader: active.mentionReader ?? deps.mentionReader,
+      manual,
+      canRelease: () => queueCanCommit(active) && !state.submitBusy,
+      canCommit: () => queueCanCommit(active),
+      recordHistory: (text) => {
+        history = recordHistory(history, text);
+        set({ historyEntries: history.entries });
+      },
+      submit: (message, display, source, admit) =>
+        sendChatLine(active, message, display, source, admit),
+      onError: failHome,
+    });
+  let queueCheckScheduled = false;
+  scheduleQueue = () => {
+    if (queueCheckScheduled || state.session?.store.getSnapshot().queue.eligible !== true) return;
+    queueCheckScheduled = true;
+    queueMicrotask(() => {
+      queueCheckScheduled = false;
+      const active = state.session;
+      if (active !== undefined) pumpQueue(active, false);
+    });
   };
 
   const driveNativeAction = async (
@@ -3077,6 +3270,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       await result.teardown();
       return;
     }
+    const discarded = old === undefined ? 0 : discardQueuedDrafts(old.store);
     if (old !== undefined) {
       const td = old.teardown();
       activeTeardown = td;
@@ -3106,6 +3300,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       shellCommand: undefined,
       submitBusy: true,
     });
+    if (discarded > 0) result.store.notice(discardedQueueNotice(discarded));
     activateSession(result, () => set({ submitBusy: false }));
   };
 
@@ -3150,6 +3345,24 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       },
     ],
     [
+      'skills',
+      {
+        argsNotice: '/skills takes no arguments at the Home. Use a skill in a chat.',
+        unavailable: () =>
+          deps.openSkills === undefined ? 'Skills are unavailable for this folder.' : undefined,
+        open: () => deps.openSkills?.(),
+      },
+    ],
+    [
+      'notes',
+      {
+        argsNotice: '/notes accepts no arguments.',
+        unavailable: () =>
+          deps.openNotes === undefined ? 'Notes are not available here.' : undefined,
+        open: () => deps.openNotes?.(),
+      },
+    ],
+    [
       'workflows',
       {
         argsNotice: '/workflows accepts no arguments.',
@@ -3168,7 +3381,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         argsNotice: '/permissions accepts no arguments.',
         unavailable: () =>
           deps.permissions === undefined || homeSettings() === undefined
-            ? 'Remembered commands are not available here.'
+            ? '/permissions is not available here.'
             : undefined,
         open: () => {
           openLandingSetting('/permissions');
@@ -3244,6 +3457,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       set({
         notice: `${word} works in a chat. Start one, then type it. /help lists the commands.`,
       });
+    } else if (name === 'settings' && withArguments) {
+      set({ notice: 'Choose a Settings section from /settings.' });
     } else if (withArguments) {
       set({ notice: `${word} accepts no arguments here. Start a chat to use them.` });
     } else if (!openLandingSetting(word)) {
@@ -3251,18 +3466,17 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
   };
   /**
-   * A line that starts with a slash, answered at the landing (ADR-0140 §3): such a line is a command line and is NEVER a message, because a
-   * chat reads every line that starts with `/` as a slash command (its unknown ones are answered `unknown command`, never sent to the model),
+   * A slash command line, answered at the landing (ADR-0140 §3): unknown command words get a notice,
    * so a chat started for it would only answer that. What the first word is decides the notice: a registry word is answered by
    * {@link answerLandingWord} whatever follows it (a Home word with text after it is told it takes none, a chat's word is told it works in a
    * chat); a near miss of a command gets its suggestion, which never invokes the command it names; any other lower-case word is said to be
-   * unknown, by itself; and any other line (a path such as `/Users/x/file.txt`, an upper-case word) is said to be unknown as the chat says
-   * it, shown by {@link shownLine}. A line that does not start with a slash is a message, and `false`. In a chat only the suggestion is
+   * unknown, by itself; other command-shaped tokens get the same notice as in chat. An absolute path prompt is a message.
+   * In a chat only the suggestion is
    * local: the chat's own dispatch answers the rest.
    */
   const answerTypedWord = (text: string): boolean => {
     const word = text.split(/\s/u, 1)[0] ?? '';
-    if (!word.startsWith('/')) return false;
+    if (!isSlashCommandLine(text)) return false;
     const token = word.slice(0, 65); // the word as it is shown: a longer one is cut, and still answered
     const landing = state.session === undefined;
     if (landing && looksLikeProviderKey(text)) {
@@ -3273,6 +3487,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     if (REPL_COMMANDS_BY_NAME.has(token.slice(1))) {
       if (!landing) return false; // a chat's own command: the dispatch takes it
+      if (token === '/settings' && openLandingSetting(text)) {
+        set({ input: emptyEditor() });
+        return true;
+      }
       answerLandingWord(token, text.length > token.length);
       return true;
     }
@@ -3346,7 +3564,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    */
   const managementCommand = (text: string): boolean => {
     const word = text.split(/\s/u, 1)[0] ?? '';
-    if (!word.startsWith('/')) return false;
+    if (!isSlashCommandLine(text)) return false;
+    const skills = state.session?.reports?.skills;
+    if (skills !== undefined && skillInvocationFromLine(text, skills.peek?.()) !== undefined)
+      return false;
     const name = word.slice(1);
     if (pointToHome(name)) return true;
     const homeWord = homeWordFor(name);
@@ -3447,8 +3668,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return;
     }
     // A command line is no message: the draft it replaced takes its pending attachments along.
-    if (trimmed.startsWith('/')) dropLandingAttachments();
-    if (managementCommand(trimmed)) return;
+    if (isSlashCommandLine(trimmed)) dropLandingAttachments();
+    const startSkill = homeSkillCanStartChat(trimmed);
+    if (!startSkill && managementCommand(trimmed)) return;
     if (state.keyless) {
       connectProviderKeepingDraft();
       return;
@@ -3463,7 +3685,21 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       set({ input: emptyEditor(), notice: KEY_SHAPED_SEND_NOTICE });
       return;
     }
-    startChatWith(trimmed, draft);
+    startChatWith(trimmed, draft, startSkill);
+  };
+
+  const homeSkillCanStartChat = (line: string): boolean => {
+    if (!isSlashCommandLine(line) || looksLikeProviderKey(line)) return false;
+    const explicit = /^\/skills\s/u.test(line);
+    const direct = parseSkillInvocation(line.slice(1));
+    if (!explicit && (direct === undefined || isBuiltInSlashName(direct.name))) return false;
+    const inventory = deps.readHomeSkills?.();
+    const invocation = skillInvocationFromLine(line, inventory);
+    return (
+      invocation !== undefined &&
+      inventory?.skills.some((entry) => entry.name === invocation.name && visibleSkill(entry)) ===
+        true
+    );
   };
 
   /**
@@ -3472,9 +3708,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * still in the line), and the pending message and the transcript show the compact form. The draft and its attachments are taken now; a build
    * that fails gives both back when the prompt is still empty.
    */
-  const startChatWith = (trimmed: string, draft: string): void => {
+  const startChatWith = (trimmed: string, draft: string, startSkill: boolean): void => {
     const taken = state.attachments;
-    const { message, display } = outboundOf(trimmed);
+    const { message, display, consumed } = outboundOf(trimmed, draft);
+    const source = withSubmittedFileTouches(notesSource(draft), consumed);
     submitEpoch += 1; // the draft is consumed: a `@` read still on its way must not splice its marker into the empty prompt
     // The message that starts the chat is recallable via Up in it (the input history is in memory only).
     history = recordHistory(history, trimmed);
@@ -3495,12 +3732,36 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       deps.startChat(),
       (built) => {
         set({ session: built, mode: 'chat', submitBusy: true, exitGuard: undefined });
-        activateSession(built, () => sendChatLine(built, message, display));
+        activateSession(built, () => {
+          const send = () => sendChatLine(built, message, display, source);
+          const catalog = startSkill ? built.reports?.skills : undefined;
+          if (catalog === undefined) {
+            void send();
+            return;
+          }
+          void Promise.resolve(catalog.read())
+            .then(async () => {
+              if (!isCurrentChat(built)) return;
+              const open = overlayCommandFor(built, message);
+              if (open === undefined) {
+                await send();
+                return;
+              }
+              set({ submitBusy: false, pendingMessage: '' });
+              open();
+            })
+            .catch((cause: unknown) => {
+              if (!isCurrentChat(built)) return;
+              set({ submitBusy: false, pendingMessage: '' });
+              deps.onError(cause);
+            });
+        });
       },
       (err) => {
         // The message comes back to the prompt and the failure is shown WHOLE, in the notice area that wraps and pages: the one-row line it
         // used to be cut the remedy off at 80 columns (observed). A draft that looks like a key never gets here: it was refused above.
         const restorable = state.input.text === '';
+        if (restorable) noteEvidenceIneligible = source === undefined;
         set({
           notice: `Couldn’t start the chat: ${failureLine(err)}`,
           ...(restorable ? { input: editorFromText(draft), attachments: taken } : {}),
@@ -3567,7 +3828,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * came to is the effective default read again (project → workspace → global), so a project override is said and never reported as applied.
    * The owned host observes a writer fault before it is told as a failed save (`saveDefaultModel`).
    */
-  const saveNextSessionDefault = async (choice: ModelChoice): Promise<DefaultModelSaveResult> => {
+  const saveNextSessionDefault = async (
+    choice: ModelChoice,
+    chatDirectory?: string,
+  ): Promise<DefaultModelSaveResult> => {
     const port = deps.models;
     if (port === undefined || exiting) return { kind: 'refused', reason: 'closing' };
     // A listener that throws while the Home draws the write's start or end is the Home's own fault: its fatal path, as every other
@@ -3584,7 +3848,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (!present({ submitBusy: true })) return { kind: 'refused', reason: 'closing' };
     const result = await saveDefaultModel(
       {
-        write: port.writeDefault,
+        write:
+          chatDirectory === undefined
+            ? port.writeDefault
+            : (model, provider, effort) =>
+                port.writeDefault(model, provider, effort, chatDirectory),
         readEffective: port.currentDefault,
         closing: () => exiting,
         failure: (cause) => deps.workOwner?.failure(cause),
@@ -3604,6 +3872,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    */
   const saveStartupMode: StartupDefaultMember['saveStartupDefault'] = async (
     mode,
+    acceptRisks,
   ): Promise<StartupDefaultOutcome> => {
     const port = deps.startupMode;
     if (port === undefined || exiting) return { kind: 'closed' };
@@ -3618,7 +3887,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     };
     if (!present({ submitBusy: true })) return { kind: 'closed' };
     try {
-      return await port.save(mode);
+      return await (acceptRisks === true ? port.save(mode, true) : port.save(mode));
     } finally {
       if (!exiting) present({ submitBusy: false, ...(state.mode === 'home' ? statusPatch() : {}) });
     }
@@ -3627,11 +3896,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   /** The catalog half of a `/models` member: the Home's one catalog port (the chats the Home hosts read the same catalog). */
   const catalogOf = (
     port: HomeModelsPort,
-  ): Pick<ModelsSettingsPort, 'load' | 'refreshIfStale' | 'refresh' | 'providerName'> => ({
+  ): Pick<
+    ModelsSettingsPort,
+    'load' | 'refreshIfStale' | 'refresh' | 'providerName' | 'notesForNewChats'
+  > => ({
     load: port.load,
     refreshIfStale: port.refreshIfStale,
     refresh: port.refresh,
     providerName: providerDisplayName,
+    notesForNewChats: port.notesForNewChats,
   });
 
   /**
@@ -3643,19 +3916,29 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const announce = deps.announce;
     if (announce === undefined) return undefined;
     const startupMode = deps.startupMode;
-    const members: Pick<SettingsPort, 'models' | 'mode' | 'permissions'> = {
-      // `/permissions` on the bare Home (MVP-11 unit 8, OD-24): the project's remembered commands and the repository's allowlist, over the
-      // project's port (no session, so no mode: the popup draws the Home's lists).
-      ...(deps.permissions === undefined ? {} : { permissions: { port: deps.permissions } }),
+    const members: Pick<SettingsPort, 'models' | 'mode' | 'permissions' | 'operator'> = {
+      operator: deps.operatorSettings,
+      // `/permissions` on the bare Home (MVP-11 unit 8, OD-24): the repository's allowlist, over the project's port (no session, so no
+      // mode: the popup draws the Home's read-only report).
+      ...(deps.permissions === undefined
+        ? {}
+        : {
+            permissions: {
+              port: deps.permissions,
+              ...(deps.confinement === undefined ? {} : { confinement: deps.confinement }),
+            },
+          }),
       ...(port === undefined
         ? {}
         : {
             models: {
               scope: 'home',
               ...catalogOf(port),
-              current: port.currentDefault,
-              // The provider of the effective default is its catalog row's (the popup reads it there).
-              currentProvider: () => undefined,
+              current: () => port.currentDefault() ?? state.status?.model,
+              currentProvider: () =>
+                port.currentDefault() === undefined
+                  ? state.status?.provider
+                  : port.currentDefaultProvider?.(),
               currentEffort: port.currentEffort,
               saveDefault: saveNextSessionDefault,
             },
@@ -3667,13 +3950,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               scope: 'home',
               startup: startupMode.read,
               saveStartupDefault: saveStartupMode,
+              autoRisks: startupMode.autoRisks,
             },
           }),
     };
     if (
       members.models === undefined &&
       members.mode === undefined &&
-      members.permissions === undefined
+      members.permissions === undefined &&
+      members.operator === undefined
     )
       return undefined;
     return {
@@ -3702,6 +3987,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         ...catalogOf(port),
         current: () => active.store.getSnapshot().state.model,
         currentProvider: () => active.provider,
+        notesForThisChat: () => active.reports?.notes?.notes.modelContextEnabled === true,
         defaultModel: port.currentDefault,
         defaultProvider: port.currentDefaultProvider,
         defaultEffort: port.currentEffort,
@@ -3710,7 +3996,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         switchModel: (choice) => {
           reseatChat(active, choice);
         },
-        saveDefault: saveNextSessionDefault,
+        saveDefault: (choice) => saveNextSessionDefault(choice, settings.operator?.cwd),
       },
     };
   };
@@ -3724,8 +4010,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const open = deps.openSettings;
     if (port === undefined || open === undefined) return false;
     const route = routePopupLine(word, { doctor: false, settings: port });
-    if (route?.kind !== 'settings') return false;
-    open({ command: route.command, chat: port, ...(closed === undefined ? {} : { closed }) });
+    if (route?.kind === 'operator-settings')
+      open({ command: 'operator', section: route.section, chat: port });
+    else if (route?.kind === 'settings')
+      open({ command: route.command, chat: port, ...(closed === undefined ? {} : { closed }) });
+    else return false;
     return true;
   };
 
@@ -3737,6 +4026,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // `/permissions`, `/import`, `/pricing`, `/resume`, `/mode`); the commands of that second kind have no `run` in the registry, or a
   // chat's, which this context does not call.
   const homeReplCtx: ReplCommandContext = {
+    settingsUnavailable: () => {
+      const message = 'Settings are not available here.';
+      if (deps.announce === undefined) set({ notice: message });
+      else deps.announce(message);
+    },
     exit: () => requestExit(),
     cancel: () => undefined,
     exportSession: () => undefined,
@@ -3805,32 +4099,61 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * is as fresh as the strip); in the chat, the chat itself and its turn (a saved conversation is unknown there, so `/resume` reads as
    * enabled: the snapshot may predate the chats of this Home).
    */
+  let homePaletteSkills: SkillsInventory | undefined;
+  let homePaletteEpoch = 0;
+  const homePaletteEntries = () =>
+    buildPaletteEntries(
+      'home',
+      {
+        hasSession: false,
+        hasKey: !state.keyless,
+        hasSavedSessions: state.snapshot.recentSessions.length > 0,
+        turnRunning: false,
+      },
+      homePaletteSkills,
+    );
   const openPaletteState = (
     active: HomeChatSession | undefined,
   ): Pick<HomeControllerState, 'palette'> => ({
     palette:
       active === undefined
         ? openPalette(
-            buildPaletteEntries('home', {
-              hasSession: false,
-              hasKey: !state.keyless,
-              hasSavedSessions: state.snapshot.recentSessions.length > 0,
-              turnRunning: false,
-            }),
+            homePaletteEntries(),
             // under the landing's prompt; above the work page's docked prompt, as a chat's runs (MVP-11 unit 7)
             state.homePage === 'work' ? 'up' : 'down',
           )
         : openPalette(
-            buildPaletteEntries('home-chat', {
-              hasSession: true,
-              hasKey: true,
-              // Filled for the context's contract (ADR-0145 §7): declared ahead of use, read by tests until the popup step. No availability
-              // function reads it yet, and the palette cannot open while a turn runs (`shouldOpenPalette`), so it is false in practice.
-              turnRunning: active.store.getSnapshot().state.status === 'running',
-            }),
+            buildPaletteEntries(
+              'home-chat',
+              {
+                hasSession: true,
+                hasKey: true,
+                // Filled for the context's contract (ADR-0145 §7): declared ahead of use, read by tests until the popup step. No availability
+                // function reads it yet, and the palette cannot open while a turn runs (`shouldOpenPalette`), so it is false in practice.
+                turnRunning: active.store.getSnapshot().state.status === 'running',
+              },
+              active.reports?.skills?.peek?.(),
+            ),
             'up',
           ),
   });
+
+  const refreshHomePalette = (): void => {
+    const read = deps.readHomeSkills;
+    if (read === undefined) return;
+    const epoch = ++homePaletteEpoch;
+    setImmediate(() => {
+      if (
+        exiting ||
+        state.mode !== 'home' ||
+        state.palette === undefined ||
+        epoch !== homePaletteEpoch
+      )
+        return;
+      homePaletteSkills = read();
+      set({ palette: refreshPaletteEntries(state.palette, homePaletteEntries()) });
+    });
+  };
 
   /**
    * A row chosen in the palette (`Enter` on a row that can act). The word is looked up where a typed line looks it up, so the two routes
@@ -3850,7 +4173,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return;
     }
     const open = overlayCommandFor(active, line);
-    if (open === undefined) sendChatLine(active, line);
+    if (open === undefined) void sendChatLine(active, line);
     else open();
   };
 
@@ -3868,6 +4191,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       case 'close':
         set({ palette: undefined });
         return;
+      case 'draft': {
+        const clean = draftText(step.text);
+        if (clean !== step.text) noteEvidenceIneligible = true;
+        if (step.unmarkedBulk === true) reviewerBulkInput = true;
+        set({ palette: undefined, input: editorFromText(clean), notice: undefined });
+        return;
+      }
       case 'unavailable': {
         // `Enter` on a dim row: its reason is said and the palette stays open. Never "unknown command", never run.
         const row = open.list.rows[open.state.index];
@@ -3888,11 +4218,17 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           // a chat. In a chat the Home does not answer is the chat's own: the line goes down to its dispatch, which validates the tokens and
           // answers an unknown word (round 2, U1), instead of the text being dropped when the palette closes.
           const line = `/${open.state.query.trim()}`;
-          if (!managementCommand(line) && active !== undefined) {
+          if (active === undefined) {
+            if (open.state.unmarkedBulk === true) reviewerBulkInput = true;
+            set({ input: editorFromText(line) });
+            submit();
+            return;
+          }
+          if (!managementCommand(line)) {
             // A line the chat opens a surface for (`/doctor --deep`, ADR-0148 §8) opens it here too, as the same line typed at the prompt does,
             // and never reaches the chat's dispatch (which would print its text into the transcript).
             const overlay = overlayCommandFor(active, line);
-            if (overlay === undefined) sendChatLine(active, line, line);
+            if (overlay === undefined) void sendChatLine(active, line, line);
             else overlay();
           }
         }
@@ -3934,19 +4270,26 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const epoch = submitEpoch; // capture: a submit since accept ⇒ the buffer moved on (drop the inject)
     const stale = (): boolean => !owner.current() || submitEpoch !== epoch;
     void owner.reader.read(path).then(
-      ({ content, sizeBytes }) => {
+      ({ content, sizeBytes, canonicalTouch }) => {
         if (stale()) return; // the owner left or the buffer was submitted mid-read — drop it
         history = resetHistoryNav(history); // a real edit ends history navigation
         // Insert the compact `@path` marker (the inline reference) + queue the file as a pending attachment (its
         // bytes are expanded into the UNTRUSTED frame at SUBMIT, only if the marker is still present). The shared
-        // `appendAttachment` dedups by path + caps the list; the marker is inserted regardless (a dup is a no-op add).
-        const { list, dropped } = appendAttachment(state.attachments, {
+        // A repeated selection authorizes both occurrences and still sends only one file block.
+        const offset = state.input.cursor;
+        const marker = mentionMarker(path);
+        const input = insertAtCursor(state.input, `${marker} `);
+        const pending = attachmentsAfterEdit(state.input, input, state.attachments);
+        const { list, dropped } = appendAttachment(pending, {
           kind: 'file',
           path,
           content,
           sizeBytes,
+          markerStarts: [offset],
+          ...(canonicalTouch === undefined ? {} : { canonicalTouch }),
         });
-        set({ input: insertAtCursor(state.input, `${mentionMarker(path)} `), attachments: list });
+        set({ input, attachments: list });
+        if (!noteMarkers.add(state.input.text, offset, marker)) noteEvidenceIneligible = true;
         if (dropped > 0) {
           owner.note(
             `pending attachment limit (${MAX_PENDING_ATTACHMENTS}) reached — oldest dropped`,
@@ -3991,9 +4334,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     parsed: ShellCommand,
     outcome: UserCommandOutcome,
     mode: ChatMode,
-    epoch: number,
   ): void => {
-    if (!isCurrentChat(active) || submitEpoch !== epoch) return;
+    if (!isCurrentChat(active) || active.shouldStop()) return;
     if (outcome.kind === 'ran') {
       // SHOW the output read-only (a transcript notice) + queue it as a pending COMMAND attachment that rides the
       // next message (the FULL output is expanded into the UNTRUSTED frame at submit; the preview is bounded).
@@ -4027,9 +4369,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (!isCurrentChat(active)) return;
     const runner = active.runShellCommand;
     if (runner === undefined) return;
-    const epoch = submitEpoch;
     const mode = active.store.getSnapshot().mode; // captured for a mode-aware deny hint
     // Gate input + show a LABELED busy indicator (the command line) until it settles (else a submit crashes the chat).
+    active.store.updateQueue(startQueueWork);
     set({ shellBusy: true, shellCommand: commandLine(parsed) });
     // Clear the busy flag only if THIS session is still current (a swap's endChat already reset it — never un-gate
     // a new session's own in-flight command).
@@ -4038,12 +4380,16 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     };
     void runner(parsed.command, parsed.args).then(
       (outcome) => {
+        active.store.updateQueue(
+          outcome.kind === 'ran' && outcome.exitCode === 0 ? settleQueueHostWork : pauseQueue,
+        );
         clearBusy();
-        handleShellOutcome(active, parsed, outcome, mode, epoch);
+        handleShellOutcome(active, parsed, outcome, mode);
       },
       () => {
+        active.store.updateQueue(pauseQueue);
         clearBusy();
-        if (isCurrentChat(active) && submitEpoch === epoch) {
+        if (isCurrentChat(active) && !active.shouldStop()) {
           active.store.note('! shell command failed unexpectedly');
         }
       },
@@ -4079,7 +4425,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     } else if (step.kind === 'accept') {
       set({ mention: undefined });
       // The `Enter` that chose: its auto-repeats must not send the draft the file lands in.
-      if (key.return === true) pickEnter.chosen(interruptNow());
+      if (key.return === true) {
+        pickEnter.chosen(interruptNow());
+        state.session?.store.noteClaimedEnter();
+      }
       acceptMention(owner, step.path);
     } else {
       set({ mention: step.state });
@@ -4097,7 +4446,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       set({ search: undefined });
     } else if (step.kind === 'accept') {
       history = resetHistoryNav(history); // the accepted entry is the live buffer, not a nav result (Down mustn't clobber it)
-      set({ search: undefined, input: editorFromText(step.text) }); // load the matched entry
+      noteEvidenceIneligible = true;
+      set({
+        search: undefined,
+        input: editorFromText(step.text),
+        attachments: state.attachments.filter((item) => item.kind === 'command'),
+      });
     } else {
       set({ search: step.state });
     }
@@ -4124,7 +4478,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     // A mid-word `@` (an email/handle) or an absent reader falls through as a literal (parity with ChatApp).
     const owner = chatMentions(active);
-    if (!running && owner !== undefined && mentionKeyOpens(input, key)) {
+    if (owner !== undefined && mentionKeyOpens(input, key)) {
       openMention(owner);
       return true;
     }
@@ -4150,7 +4504,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       action.motion === 'up' ? historyPrev(history, state.input.text) : historyNext(history);
     if (recall !== null) {
       history = recall.history;
-      set({ input: editorFromText(recall.text) });
+      noteEvidenceIneligible = true;
+      set({
+        input: editorFromText(recall.text),
+        attachments: state.attachments.filter((item) => item.kind === 'command'),
+      });
     }
   };
 
@@ -4190,9 +4548,17 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       if (active.doctor !== undefined) deps.openDoctor?.({ deep: route.deep, chat: active.doctor });
       return;
     }
-    if (route.kind === 'settings') {
+    if (route.kind === 'settings' || route.kind === 'operator-settings') {
       const settings = chatSettings(active);
-      if (settings !== undefined) deps.openSettings?.({ command: route.command, chat: settings });
+      if (settings !== undefined)
+        deps.openSettings?.({
+          command: route.kind === 'settings' ? route.command : 'operator',
+          ...(route.kind === 'operator-settings' ? { section: route.section } : {}),
+          ...(route.kind === 'settings' && route.risksFirst === true
+            ? { risksFirst: true as const }
+            : {}),
+          chat: settings,
+        });
       return;
     }
     if (active.reports !== undefined)
@@ -4201,6 +4567,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         chat: active.reports,
         // The facts `homePopupRefusal` reads, read again by the release at the moment of its answer.
         turnInFlight: () => turnInFlight(homeTurnFacts(state)),
+        submitApprovedSkill: (line) => sendChatLine(active, line),
       });
   };
 
@@ -4209,7 +4576,23 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // whose `@marker` is present + all carried commands) into the outbound frame, show the compact form in the
   // transcript, and clear exactly the consumed attachments. The line leaves the editor on every path, and a FILE goes
   // with it (`set` keeps only the attachments the draft still names).
+  const notesSource = (text: string): SubmittedNoteSource | undefined =>
+    noteEvidenceIneligible
+      ? undefined
+      : {
+          text,
+          ...(reviewerBulkInput ? { reviewerEligible: false } : {}),
+          fileMarkers: state.attachments.flatMap((item) =>
+            item.kind === 'file' ? [mentionMarker(item.path)] : [],
+          ),
+        };
+
   const applySubmitAction = (active: HomeChatSession, line: string): void => {
+    if (line === '' && state.attachments.length === 0 && pumpQueue(active, true)) {
+      pickEnter.chosen(interruptNow());
+      return;
+    }
+    const source = notesSource(line);
     const trimmed = line.trim();
     const shellLine =
       active.runShellCommand !== undefined && isShellLine(trimmed)
@@ -4221,9 +4604,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       active.store.note(SHELL_UNTERMINATED_QUOTE_NOTICE);
       return;
     }
+    const parsed = shellLine?.kind === 'command' ? shellLine.cmd : undefined;
+    if (
+      active.store.getSnapshot().state.sessionTurnCap !== undefined &&
+      parsed === undefined &&
+      !isSlashCommandLine(trimmed)
+    )
+      return;
     submitEpoch += 1; // the buffer is cleared → a pending mention read / shell run must not re-inject
     if (managementCommand(trimmed)) return;
-    const parsed = shellLine?.kind === 'command' ? shellLine.cmd : undefined;
     if (parsed !== undefined) {
       history = recordHistory(history, line);
       set({ input: emptyEditor(), historyEntries: history.entries });
@@ -4237,22 +4626,48 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       open();
       return;
     }
-    if (trimmed.startsWith('/') || state.attachments.length === 0) {
+    if (isSlashCommandLine(trimmed) || state.attachments.length === 0) {
       // a slash command, or a plain message with no attachments — the simple path
       history = recordHistory(history, line);
       set({ input: emptyEditor(), historyEntries: history.entries });
-      sendChatLine(active, line, line);
+      void sendChatLine(active, line, line, source);
+      return;
+    }
+    if (state.attachments.some((item) => item.kind === 'file' && item.needsRefresh === true)) {
+      const draft = state.input;
+      const pending = state.attachments;
+      const epoch = submitEpoch;
+      const current = (): boolean =>
+        queueCanCommit(active) &&
+        submitEpoch === epoch &&
+        state.input === draft &&
+        state.attachments === pending;
+      set({ submitBusy: true });
+      void refreshAttachments(pending, chatMentions(active)?.reader, current)
+        .then((prepared) => {
+          if (isCurrentChat(active)) set({ submitBusy: false });
+          if (!current()) return;
+          if (prepared === undefined) {
+            active.store.note(QUEUE_FILE_REFUSED);
+            return;
+          }
+          const { message, display, consumed } = buildOutbound(line, prepared);
+          history = recordHistory(history, line);
+          set({ input: emptyEditor(), historyEntries: history.entries, attachments: [] });
+          return sendChatLine(active, message, display, withSubmittedFileTouches(source, consumed));
+        })
+        .catch(failHome);
       return;
     }
     // a message WITH attachments → expand into the outbound frame; the transcript shows the compact display.
-    const { message, display, remaining } = outboundOf(line);
+    const { message, display, remaining, consumed } = outboundOf(line);
     if (message.trim().length === 0) {
       set({ input: emptyEditor() }); // nothing to send (empty prose + no consumable attachment)
       return;
     }
     history = recordHistory(history, line); // history recalls the PROSE the user typed, not the framed message
     set({ input: emptyEditor(), historyEntries: history.entries, attachments: remaining });
-    sendChatLine(active, message, display);
+    void sendChatLine(active, message, display, withSubmittedFileTouches(source, consumed));
   };
 
   /**
@@ -4263,13 +4678,20 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    */
   const outboundOf = (
     line: string,
+    draft = line,
   ): {
     readonly message: string;
     readonly display: string;
     readonly remaining: readonly PendingAttachment[];
+    readonly consumed: readonly PendingAttachment[];
   } => {
-    const { message, display, consumed } = buildOutbound(line, state.attachments);
-    return { message, display, remaining: state.attachments.filter((a) => !consumed.includes(a)) };
+    const { message, display, consumed } = buildOutbound(line, state.attachments, draft);
+    return {
+      message,
+      display,
+      consumed,
+      remaining: state.attachments.filter((a) => !consumed.includes(a)),
+    };
   };
 
   // --- The one interrupt keymap (ADR-0115 §1) -------------------------------------------------------------------------
@@ -4306,7 +4728,17 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   };
   // What `Esc` does mid-turn: abort the turn and keep the session. A session wired without `onAbort` still must not leave a pending
   // approval hanging, so it is rejected directly: the stop key is never dead at a decision.
-  const abortActive = (active: HomeChatSession): void => {
+  const abortActive = (active: HomeChatSession, composerKey?: ChordKey): void => {
+    if (composerKey !== undefined) {
+      if (
+        !active.store.beginComposerStop(
+          active.onAbort !== undefined && !state.shellBusy && plainQueueKey(composerKey),
+          composerKey.eventType === 'repeat',
+        )
+      )
+        return;
+    } else active.store.pauseQueueForStop();
+    submitEpoch += 1;
     if (active.onAbort !== undefined) {
       active.onAbort();
     } else if (active.store.getSnapshot().approval !== undefined) {
@@ -4317,7 +4749,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const cancelActive = (active: HomeChatSession): void => {
     if (cancelFired) return;
     cancelFired = true;
-    sendChatLine(active, '/cancel');
+    void sendChatLine(active, '/cancel');
   };
   // Where the person is. An open card is not a context of its own here: it implies a running turn, and the host settles it (an
   // approval as a rejection, before the abort) in the store before the key reaches the controller.
@@ -4325,9 +4757,19 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const overlay = interruptContextFrom(overlayFlags());
     if (overlay !== undefined) return overlay;
     if (active === undefined) return { kind: 'home', loading: state.mode === 'loading' };
+    const snap = active.store.getSnapshot();
     const busy =
-      active.store.getSnapshot().state.status === 'running' || state.shellBusy || state.submitBusy;
-    return busy ? { kind: 'work' } : { kind: 'prompt', hasText: state.input.text.length > 0 };
+      snap.state.status === 'running' ||
+      isQueueReleasing(snap.queue) ||
+      state.shellBusy ||
+      state.submitBusy;
+    return busy
+      ? { kind: 'work' }
+      : {
+          kind: 'prompt',
+          hasText: state.input.text.length > 0,
+          pausedQueue: snap.queue.paused && snap.queue.items.length > 0,
+        };
   };
   // The run view's ladder (ADR-0139 §5). It asks the host about THE VIEW'S run now, not the poll's last read: a press that arrives a
   // moment after the leg ended must not cancel anything. The first press only arms; nothing is cancelled until the second.
@@ -4368,14 +4810,18 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
   };
   // Returns whether the key was consumed; `false` leaves an open overlay to close itself on `Ctrl+C`, arming nothing.
-  const handleInterrupt = (): boolean => {
+  const handleInterrupt = (cardStopped = false): boolean => {
     if (state.screen !== undefined) {
       handleScreenInterrupt(state.screen);
       return true;
     }
     const active = state.mode === 'chat' ? state.session : undefined;
     if (active !== undefined && tearingDown === active) return true; // a key arriving mid-teardown drives nothing
-    const decision = pressInterrupt(interrupt, interruptContext(active), interruptNow());
+    const decision = pressInterrupt(
+      interrupt,
+      cardStopped ? { kind: 'card' } : interruptContext(active),
+      interruptNow(),
+    );
     interrupt = decision.state;
     switch (decision.action) {
       case 'end-session':
@@ -4396,6 +4842,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         history = resetHistoryNav(history);
         set({ input: emptyEditor() });
         return true;
+      case 'discard-queue':
+        if (active !== undefined)
+          active.store.note(discardedQueueNotice(discardQueuedDrafts(active.store)));
+        return true;
       case 'arm-hint':
         showInterruptHint(true);
         return true;
@@ -4410,12 +4860,21 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
 
   // Apply one reduced chat-key action: edits/motions fold the buffer, submit runs a `!`-command or sends a message,
   // and the surface actions (cycle-mode / abort / toggle-reasoning) drive the session.
-  const applyChatAction = (active: HomeChatSession, action: ChatKeyAction): void => {
+  const applyChatAction = (
+    active: HomeChatSession,
+    action: ChatKeyAction,
+    raw: string,
+    key: ChordKey,
+  ): void => {
     switch (action.kind) {
       case 'append':
       case 'backspace':
       case 'newline':
       case 'kill': {
+        if (action.kind === 'append') {
+          if (hasLossyNoteInput(raw, action.char)) noteEvidenceIneligible = true;
+          if (isUnmarkedBulkInput(raw)) reviewerBulkInput = true;
+        }
         const next = applyEditorAction(state.input, action);
         if (next === state.input) return; // a no-op edit must not reset the history draft or re-render
         history = resetHistoryNav(history); // a real text edit ends history navigation
@@ -4428,6 +4887,22 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       case 'submit':
         applySubmitAction(active, action.line);
         return;
+      case 'queue':
+        pickEnter.chosen(interruptNow());
+        if (
+          queueDraft(
+            active.store,
+            action.line,
+            state.attachments,
+            !noteEvidenceIneligible,
+            reviewerBulkInput ? false : undefined,
+          )
+        ) {
+          submitEpoch += 1;
+          history = resetHistoryNav(history);
+          set({ input: emptyEditor(), attachments: [] });
+        }
+        return;
       case 'cycle-mode':
         // A swap (a model reseat or `/clear`) is building the chat that will replace this one: a mode change now would write its record
         // into the session the swap already read to seed the new chat's sequence, and the new chat's first turn would collide with it
@@ -4435,7 +4910,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         // security round 1). `submitBusy` is not the gate: it also covers a running turn, whose refusal is the mode control's own notice.
         if (buildInFlight !== undefined) return;
         // Shift+Tab: advance the chat mode on the SAME session (ADR-0057; no reseat) — parity with `relavium chat`.
-        active.onModeChange?.(nextMode(active.store.getSnapshot().mode));
+        active.onModeChange?.(nextMode(active.store.getSnapshot().mode), 'cycle');
         return;
       case 'toggle-reasoning':
         // Ctrl+T: flip the "thinking" panel (2.5.H) — a pure store-view toggle, no session effect. Parity with `relavium chat`.
@@ -4443,21 +4918,27 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         return;
       case 'abort':
         // Esc — the mid-turn abort: it stops the turn and keeps the session, and never arms (ADR-0115 §2).
-        abortActive(active);
+        abortActive(active, key);
         return;
       case 'none':
         return;
     }
   };
 
-  const handleChatKey = (active: HomeChatSession, input: string, key: ChatKey): void => {
+  const handleChatKey = (active: HomeChatSession, input: string, key: ChordKey): void => {
     if (tearingDown === active) return; // a key arriving mid-teardown must not drive sendMessage on a cancelled session
     // Busy = a streaming turn OR a `!`-shell command in flight (`state.shellBusy` — the session has no store status
     // for it). A gated keystroke can't reach `sendMessage` → no `SessionStateError` crash.
+    const snap = active.store.getSnapshot();
     const running =
-      active.store.getSnapshot().state.status === 'running' || state.shellBusy || state.submitBusy;
-    if (routeMentionKey(chatMentions(active), input, key)) return;
-    if (routeSearchKey(input, key)) return;
+      snap.state.status === 'running' ||
+      isQueueReleasing(snap.queue) ||
+      state.shellBusy ||
+      state.submitBusy;
+    if (routeMentionKey(chatMentions(active), input, key) || routeSearchKey(input, key)) {
+      if (key.escape === true) active.store.noteQueueOverlayEscape();
+      return;
+    }
     const approvalPending = active.store.getSnapshot().approval !== undefined;
     if (tryOpenOverlay(active, input, key, running, approvalPending)) return;
     // Esc at an IDLE prompt with pending `@`/`!` attachments discards them (a clean cancel affordance — otherwise
@@ -4467,10 +4948,32 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       active.store.note('cleared pending attachments');
       return;
     }
+    if (
+      key.upArrow === true &&
+      key.ctrl !== true &&
+      key.shift !== true &&
+      key.super !== true &&
+      key.hyper !== true &&
+      state.input.text === '' &&
+      state.attachments.length === 0
+    ) {
+      const item = restoreQueuedDraft(active.store);
+      if (item !== undefined) {
+        submitEpoch += 1;
+        set({
+          input: editorFromText(item.text),
+          attachments: restoreQueuedAttachments(item.attachments),
+        });
+        noteEvidenceIneligible = !item.noteEligible;
+        reviewerBulkInput = item.reviewerEligible === false;
+        return;
+      }
+    }
     const action = reduceChatKey(input, key, state.input.text, running);
     // A repeat of the `Enter` that chose a file sends nothing.
-    if (action.kind === 'submit' && pickEnter.holds(interruptNow())) return;
-    applyChatAction(active, action);
+    if ((action.kind === 'submit' || action.kind === 'queue') && pickEnter.holds(interruptNow()))
+      return;
+    applyChatAction(active, action, input, key);
   };
 
   /**
@@ -4601,6 +5104,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       key.meta !== true &&
       exampleIsShown(state.homePage === 'start', state.input.text)
     ) {
+      noteEvidenceIneligible = true;
       set({ input: editorFromText(EXAMPLE_PROMPT), notice: undefined });
       return;
     }
@@ -4608,6 +5112,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // (2.5.C S3c). The Home palette shows the home-applicable commands; selecting runs over the Home context.
     if (shouldOpenPalette(input, key, false, state.input.text.length)) {
       set({ ...openPaletteState(undefined), notice: undefined }); // running another command clears a stale notice
+      refreshHomePalette();
       return;
     }
     if (handleLandingDraftKey(input, key)) return;
@@ -4624,6 +5129,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         // applyEditorAction — the Home prompt is a first-class line editor too (2.5.D step 2). A NO-OP motion (a
         // cursor key at a boundary — applyEditorAction returns the SAME reference) must not clear a visible notice
         // the person is reading; only a real change does (the first real edit means the user has moved on).
+        if (action.kind === 'append') {
+          if (hasLossyNoteInput(input, action.char)) noteEvidenceIneligible = true;
+          if (isUnmarkedBulkInput(input)) reviewerBulkInput = true;
+        }
         const next = applyEditorAction(state.input, action);
         if (next === state.input) return;
         set({ input: next, notice: undefined });
@@ -4644,6 +5153,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const routeOverlayKey = (input: string, key: HomeKeyEvent): boolean => {
     if (state.palette !== undefined) {
       handlePaletteKey(input, key);
+      if (key.escape === true && state.palette === undefined)
+        state.session?.store.noteQueueOverlayEscape();
       return true;
     }
     // The Home's own `@`-completion (its prompts have no session) owns every key while it is open; a chat's is routed by the chat's handler.
@@ -4664,6 +5175,18 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // The exit-guard card (ADR-0139 §6) owns every key while it is open, `Ctrl+C` included: there it is a cancel, not the keymap's.
     if (state.exitGuard !== undefined) {
       routeExitGuardKey(state.exitGuard, input, key);
+      return;
+    }
+    const chat = state.mode === 'chat' && tearingDown !== state.session ? state.session : undefined;
+    if (
+      chat?.store.handleQueueInput(
+        input,
+        key,
+        () => !Object.values(overlayFlags()).some(Boolean) && deps.queueInputOwned?.() !== true,
+        () => deps.announce?.(QUEUE_REMOVED_NOTICE),
+      ) === true
+    ) {
+      if (key.return === true) pickEnter.chosen(interruptNow());
       return;
     }
     // `Ctrl+C` is the interrupt keymap's before anything else (ADR-0115 §1); any other key ends the armed state.
@@ -4716,13 +5239,20 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // the old bracketed-paste gate and additionally refuses a pending approval (the fail-closed floor, ADR-0057)
     // and a card. Type-ahead behind a busy/overlay state is deferred (2.5.B).
     const pasted = draftText(text);
+    const ineligible = oversizedNotePaste(text) || hasLossyNoteInput(text, pasted);
     // An open `ask_user` card owns a paste (ADR-0132): it goes into the card's own-answer field or is dropped.
-    if (pasted.length > 0 && state.session?.store.pasteIntoQuestion(pasted) === true) return;
-    if (pasted.length === 0 || !pasteEditable()) return;
+    if (pasted.length > 0 && state.session?.store.pasteIntoQuestion(pasted, ineligible) === true)
+      return;
+    if (state.session?.store.getSnapshot().queueControls !== undefined) return;
+    const path = pathPastedInPalette(state.palette, pasted);
+    if (pasted.length === 0 || !pasteEditable(path !== undefined)) return;
+    if (ineligible) noteEvidenceIneligible = true;
+    if (path !== undefined && state.palette?.state.unmarkedBulk === true) reviewerBulkInput = true;
     // An append clears a stale notice, like a typed edit.
     history = resetHistoryNav(history); // a paste is a real edit ⇒ end history nav (parity with append/backspace/kill)
     set({
-      input: insertAtCursor(state.input, pasted),
+      input: path === undefined ? insertAtCursor(state.input, pasted) : editorFromText(path),
+      ...(path === undefined ? {} : { palette: undefined }),
       notice: undefined,
       stripFocus: undefined,
     });
@@ -4886,6 +5416,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       routeKey(input, key);
     },
     disarmInterrupt,
+    stopFromCard(interruptKey) {
+      const active = state.mode === 'chat' ? state.session : undefined;
+      if (exiting || active === undefined || tearingDown === active) return;
+      if (interruptKey) handleInterrupt(true);
+      else abortActive(active);
+    },
     interruptAnswered() {
       const active = state.mode === 'chat' ? state.session : undefined;
       if (exiting || state.nativeActionBusy || active === undefined || tearingDown === active)
@@ -4923,15 +5459,20 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       // The popup is the run's whole job: it ends with it, whichever way it closes. A popup that could not open leaves the Home as it is, with the
       // reason on its own channel (the host's gate says one sentence).
       if (!openLandingSetting('/permissions', () => requestExit()))
-        set({ notice: 'Remembered commands are not available here.' });
+        set({ notice: '/permissions is not available here.' });
+    },
+    reconsiderQueue() {
+      scheduleQueue();
     },
     handlePaste(text) {
+      if (state.mode === 'chat') state.session?.store.noteForeignInput();
       // While the pages slide the paste waits its turn behind the keys that came before it (MVP-11 unit 7).
       if (exiting || state.nativeActionBusy || queuedForSlide({ kind: 'paste', text })) return;
       pasteText(text);
     },
     async teardownActive() {
       exiting = true; // terminating: a deferred endChat/clearChat skips the (about-to-close) db; an in-flight build reclaims itself
+      stopQueueObservation?.();
       stopHostedTimers(); // a signal ends the Home on its own bound: the exit guard's wait must not fire after it
       // During a `/clear` swap (ADR-0062 §7) BOTH are live at once — the OLD session (`state.session`, still
       // rendered) AND the fresh build (`buildInFlight`) — so reap BOTH; a signal mid-swap must orphan neither MCP

@@ -281,7 +281,7 @@ export function fullNavLegend(input: NavLegendInput): readonly string[] {
 const STOP_KEY: LegendItem = { keys: 'Ctrl+C', verb: 'stops the turn', role: 'warn' };
 
 /**
- * The second row while a session-wide or remember question waits in the FULL view (ADR-0137 §4). Any other key cancels the question
+ * The second row while a session-wide question waits in the FULL view (ADR-0137 §4). Any other key cancels the question
  * and grants nothing; `Esc` is one of them and, here, also steps back to the card, so the card's `Esc stops the turn` would be false;
  * `Ctrl+C` stops the turn from anywhere and is named, because the stop key stays named wherever it works. The command variants
  * (an Enter confirms) and the tool variant (any key) differ only in their first words.
@@ -313,13 +313,8 @@ export const FULL_DENY_ROW = FULL_DENY_LEGEND.text;
 /** The grants row the card shows, then the refusals: the same words, minus the keys that only exist on the card, plus the way back. */
 export function fullAnswerLegend(input: CardKeyInput): readonly [LegendRender, LegendRender] {
   const rows = cardKeyLegend(input);
-  if (input.confirmAlways === true || input.confirmRemember === true)
-    return [
-      rows[0],
-      input.confirmRemember === true || input.command === true
-        ? FULL_CONFIRM_ENTER_LEGEND
-        : FULL_CONFIRM_ANY_LEGEND,
-    ];
+  if (input.confirmAlways === true)
+    return [rows[0], input.command === true ? FULL_CONFIRM_ENTER_LEGEND : FULL_CONFIRM_ANY_LEGEND];
   // The full view names what is owed in its warning row; the row here only says that Allow is off, not the card's generic cause.
   return [
     input.inspected ? rows[0] : sentenceRow('(Allow is locked — see the warning above)'),
@@ -382,6 +377,7 @@ export interface FullChromeInput {
   readonly searching: boolean;
   /** A command's facts (ADR-0118 §1); absent for any other call. */
   readonly commandFacts?: CommandCardFacts | undefined;
+  readonly approvalNotes?: readonly string[] | undefined;
   /** What a command's directory is shortened against; absent ⇒ the roots the facts carry, and with none, as the host gave it. */
   readonly paths?: DisplayPathRoots | undefined;
 }
@@ -424,14 +420,17 @@ export function fullChrome(input: FullChromeInput): FullChrome {
     identity: input.identity,
     columns: input.columns,
   });
-  const warnings = fullWarnings({
-    kind: input.kind,
-    document: input.document,
-    pending: input.pending,
-    columns: input.columns,
-    commandFacts: input.commandFacts,
-    paths: input.paths,
-  });
+  const warnings = [
+    ...fullWarnings({
+      kind: input.kind,
+      document: input.document,
+      pending: input.pending,
+      columns: input.columns,
+      commandFacts: input.commandFacts,
+      paths: input.paths,
+    }),
+    ...(input.approvalNotes ?? []),
+  ];
   const nav = fullNavRows({ ...input.nav, columns: input.columns });
   const answers = fullAnswers(input.keys, input.searching);
   const note = fullNote(input.kind, input.commandFacts);

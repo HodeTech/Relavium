@@ -7,6 +7,8 @@ import type { AbortSignalLike } from '@relavium/shared';
 import { HostDeniedError, throwIfAborted } from './errors.js';
 import { foldPathComponent } from './fs-path-component.js';
 
+export const SKILL_IMPORT_STAGE_PREFIX = '.relavium-skill-import-';
+
 const MAX_RECORDS = 128;
 /**
  * The nonce count a scan accepts: all that the entry bound (`MAX_RECORDS * 3 + 1` names, the lock file included)
@@ -102,6 +104,7 @@ export function normalizeNodeFsIdentity(
 export interface FsStageInventory {
   assertPath(path: string): void;
   assertIdentity(identity: Identity): void;
+  assertReadIdentity(path: string, identity: Identity): Promise<void>;
 }
 export class FsStageInventoryError extends HostDeniedError {
   constructor(message = 'filesystem staging inventory is unavailable or unsafe') {
@@ -277,6 +280,10 @@ export async function captureFsStageInventory(
     const normalized = normalizeNodeFsIdentity(identity);
     identities.add(`${normalized.dev}:${normalized.ino}`);
   };
+  const assertIdentity = (identity: Identity): void => {
+    const normalized = normalizeNodeFsIdentity(identity);
+    if (identities.has(`${normalized.dev}:${normalized.ino}`)) throw new FsStageInventoryError();
+  };
   const captured = (): FsStageInventory =>
     Object.freeze({
       assertPath(path: string): void {
@@ -284,10 +291,16 @@ export async function captureFsStageInventory(
         if (privateRoots.some((root) => root.every((part, index) => parts[index] === part)))
           throw new FsStageInventoryError();
       },
-      assertIdentity(identity: Identity): void {
-        const normalized = normalizeNodeFsIdentity(identity);
-        if (identities.has(`${normalized.dev}:${normalized.ino}`))
-          throw new FsStageInventoryError();
+      assertIdentity,
+      async assertReadIdentity(path: string, identity: Identity): Promise<void> {
+        assertIdentity(identity);
+        // A shared parent may permit renaming the directory, while its private mode or ACL
+        // still protects the leaf name. The record precedes all payload bytes. Check a fresh
+        // inventory for that leaf after opening and measuring the descriptor to catch new pins.
+        if (foldPathComponent(basename(path)) === 'payload') {
+          const current = await captureFsStageInventory(operatorHomeDir, signal);
+          current.assertIdentity(identity);
+        }
       },
     });
   try {

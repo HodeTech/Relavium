@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import {
   URL_HAS_CREDENTIALS,
+  chatLimit,
   findDuplicates,
   jsonSchemaMetadataSchema,
   kebabIdSchema,
@@ -310,6 +311,14 @@ export const AgentSnapshotSchema = z
     tools: z.array(nonEmptyString).optional(),
     mcp_servers: z.array(McpServerRefSchema).optional(),
     memory: MemorySchema.optional(),
+    limits: z
+      .object({
+        max_turns: chatLimit('max_turns').optional(),
+        max_tool_turns: chatLimit('max_tool_turns').optional(),
+        checkpoint_tool_turns: chatLimit('checkpoint_tool_turns').optional(),
+      })
+      .strict()
+      .optional(),
     retry: RetrySchema.optional(),
     fallback_chain: z.array(FallbackChainEntrySchema).optional(),
   })

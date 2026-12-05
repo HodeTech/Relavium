@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createCliInvocation } from '../process/invocation.js';
 import { witnessNativeToolProcess } from './native-forwarding.test-support.js';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,7 +14,12 @@ import { startMcpClient as realStartMcpClient, type McpConnection } from '@relav
 
 import { buildChatSession } from '../chat/session-host.js';
 import { openSessionStore } from '../history/session-open.js';
-import { scriptedResolver, textTurn, unresolvedResolver } from '../chat/test-support.js';
+import {
+  captureAnthropicTextTurns,
+  scriptedResolver,
+  textTurn,
+  unresolvedResolver,
+} from '../chat/test-support.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import { CliError, isCliError } from '../process/errors.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
@@ -926,6 +932,47 @@ describe('agentRunCommand (2.Q)', () => {
     for (const id of governed) expect(offered[0], id).not.toContain(id);
   });
 
+  it.each([undefined, 2])(
+    'uses the authored tool-round cap %s in a one-shot agent run',
+    async (cap) => {
+      const agent = join(cwd, 'reader.agent.yaml');
+      writeFileSync(
+        agent,
+        cap === undefined ? AGENT_YAML : `${AGENT_YAML}\nlimits:\n  max_tool_turns: ${cap}\n`,
+      );
+      writeFileSync(join(cwd, 'fixture.txt'), 'synthetic content');
+      const rounds = 17;
+      const replies = Array.from({ length: rounds }, (_, index): StreamChunk[] => {
+        const id = `read-${index}`;
+        return [
+          { type: 'tool_call_start', id, name: 'read_file' },
+          { type: 'tool_call_delta', id, argsJsonDelta: '{"path":"fixture.txt"}' },
+          { type: 'tool_call_end', id },
+          {
+            type: 'stop',
+            stopReason: 'tool_use',
+            usage: { kind: 'complete', usage: { inputTokens: 1, outputTokens: 1 } },
+          },
+        ];
+      });
+      const { d, out } = deps('read the fixture', {
+        json: true,
+        providers: scriptedResolver([...replies, textTurn('done')]),
+      });
+      await agentRunCommand({ agent, input: [], allowMcpStdio: [] }, d);
+      const events = parseNdjson<{ type: string; stopReason?: string; error?: { code?: string } }>(
+        out(),
+      );
+      expect(events.filter((event) => event.type === 'agent:tool_call')).toHaveLength(
+        cap ?? rounds,
+      );
+      const completed = events.find((event) => event.type === 'session:turn_completed');
+      expect(completed).toMatchObject(
+        cap === undefined ? { stopReason: 'stop' } : { error: { code: 'turn_limit' } },
+      );
+    },
+  );
+
   it('a PLAIN-mode failed turn shows the bare code, NOT a session-continuity hint (2.5.H — one-shot)', async () => {
     // The one-shot cancels its session in `finally`, so the chat recovery hints ("the session is still active",
     // `/compact`, resend) would be FALSE here — the plain printer must suppress them (recoveryHints=false).
@@ -1004,17 +1051,28 @@ describe('agentRunCommand (2.Q)', () => {
   });
 
   it('emits a pure NDJSON session stream under --json (no human chrome, no key leak)', async () => {
-    const { d, out, err } = deps('hi', {
-      json: true,
-      providers: scriptedResolver([textTurn('reply')]),
-    });
-    expect(await agentRunCommand({ agent: agentPath(), input: [], allowMcpStdio: [] }, d)).toBe(
-      EXIT_CODES.success,
-    );
+    const wire = captureAnthropicTextTurns(['reply']);
+    vi.stubGlobal('fetch', wire.fetch);
+    const { d, out, err } = deps('hi', { json: true, providers: wire.resolver() });
+    try {
+      expect(await agentRunCommand({ agent: agentPath(), input: [], allowMcpStdio: [] }, d)).toBe(
+        EXIT_CODES.success,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
     // Every stdout line is a valid SessionEvent object (parseNdjson throws on a leaked human line).
     const types = parseNdjson<{ type: string }>(out()).map((e) => e.type);
     expect(types[0]).toBe('session:started'); // the subscription is wired before start() — first line
     expect(types).toContain('session:turn_completed');
+    expect(types).not.toContain('session:context_loaded');
+    expect(wire.bodies).toHaveLength(1);
+    const [body] = wire.bodies;
+    if (body === undefined) throw new Error('Expected the SDK request body');
+    // Captured through the built one-shot command and installed SDK on pre-U1 commit 73408b49.
+    expect(createHash('sha256').update(body).digest('hex')).toBe(
+      '3fa432029b83b385387bbe5ef568be32d557a490887ddb0f789298e08291e37c',
+    );
     expect(types.at(-1)).toBe('session:cancelled'); // the finally's cancel() flushes the terminal BEFORE unsubscribe
     expect(err()).not.toContain('session:'); // no event leaks onto stderr
     expect(out()).not.toContain('test-key'); // the dummy provider key never reaches the stream

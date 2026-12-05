@@ -311,3 +311,5 @@ rule still holds for the label and the outcome. The request-text format, the bou
 The notice reserve now includes that sentence's 273 bytes **unconditionally** — a session that never asks a question pays it too — so the
 "Reach" figure above is **105 turns** of evidence at one call per turn after ADR-0133, not 107 (the budget the blocks share shrinks by 274
 bytes of 16,384).
+
+> Amended 2026-11-30: [ADR-0149](0149-the-model-request-has-a-labelled-context-region.md) places the region before the summary and receipt notice. [ADR-0150](0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) owns the prefix churn measurement.

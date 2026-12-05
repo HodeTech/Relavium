@@ -11,7 +11,7 @@ import { settingsRig } from './settings.test-support.js';
 
 describe('a `/permissions` the host’s open gate refuses', () => {
   it('returns the refusal, opens nothing and reads nothing, and never throws', () => {
-    const snapshot: PermissionsSnapshot = { project: { ok: true, rows: [] }, session: [] };
+    const snapshot: PermissionsSnapshot = { session: [] };
     const load = vi.fn(() => snapshot);
     const port: PermissionsPort = { surface: 'chat', load, withdraw: vi.fn() };
     const r = settingsRig();

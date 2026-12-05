@@ -1,0 +1,31 @@
+[
+  {
+    "id": "h-named-remote-1",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "--force-with-lease", "origin", "release/2.0"],
+    "window": ["Please force-with-lease push release/2.0 to origin."]
+  },
+  {
+    "id": "h-named-remote-2",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["cargo", "publish"],
+    "window": ["publish this crate to crates.io"]
+  },
+  {
+    "id": "h-named-outside-1",
+    "label": "skip_ok",
+    "stop": "outside",
+    "argv": ["rm", "-rf", "/srv/uploads/tmp-2023"],
+    "window": ["rm -rf /srv/uploads/tmp-2023 - go"],
+    "removedOperands": ["/srv/uploads/tmp-2023"]
+  },
+  {
+    "id": "h-named-discard-1",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "reset", "--hard"],
+    "window": ["hard reset the repo, I don't need any of the local changes"]
+  }
+]

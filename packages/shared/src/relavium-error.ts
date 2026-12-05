@@ -7,3 +7,18 @@
  * consumers retain their existing typed or structural boundary checks.
  */
 export abstract class RelaviumError extends Error {}
+
+/** Best-effort display hint for a validation error. It conveys no evidence for automatic recovery. */
+export function looksLikeContextOverflow(message: string | undefined): boolean {
+  if (message === undefined || message.length === 0) return false;
+  const lower = message.toLowerCase();
+  return [
+    'context window',
+    'context length',
+    'context limit',
+    'maximum context',
+    'prompt is too long',
+    'too many tokens',
+    'input token count',
+  ].some((marker) => lower.includes(marker));
+}

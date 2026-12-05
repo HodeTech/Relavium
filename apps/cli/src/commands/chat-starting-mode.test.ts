@@ -60,7 +60,9 @@ describe('standalone starting mode construction', () => {
     mkdirSync(join(home, '.relavium'), { recursive: true });
     writeFileSync(
       join(home, '.relavium', 'config.toml'),
-      `[preferences]\ndefault_mode = "${mode}"\n`,
+      // The operator has accepted `auto`'s risks (ADR-0174 §3), so a configured `auto` is one the tests below can observe; the acceptance itself is
+      // covered by starting-mode-acceptance.test.ts.
+      `[preferences]\nauto_risks_accepted = 1\ndefault_mode = "${mode}"\n`,
     );
   }
   function writeProject(mode: string): void {
@@ -75,10 +77,11 @@ describe('standalone starting mode construction', () => {
     const resumedModes: string[] = [];
     const selections: ChatModeSelection[] = [];
     const agentGrants: string[][] = [];
+    const modelOrigins: (string | undefined)[] = [];
     const policies: (() => SessionTurnPolicy | undefined)[] = [];
     const d: ChatCommandDeps = {
       ...inertTerminal,
-      io: { ...io, stdoutIsTty: interactive },
+      io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
       global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
       providers: scriptedResolver([]),
       openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
@@ -89,6 +92,7 @@ describe('standalone starting mode construction', () => {
         if (options.startingMode !== undefined) selections.push(options.startingMode);
         const built = await buildChatSession(options);
         agentGrants.push([...(built.agent.tools ?? [])]);
+        modelOrigins.push(built.modelOrigin);
         const observer = vi.spyOn(built.session, 'setTurnPolicy');
         policies.push(() => observer.mock.calls.at(-1)?.[0]);
         return built;
@@ -98,12 +102,13 @@ describe('standalone starting mode construction', () => {
         if (options.startingMode !== undefined) selections.push(options.startingMode);
         const built = await buildResumedChatSession(options);
         agentGrants.push([...(built.agent.tools ?? [])]);
+        modelOrigins.push(built.modelOrigin);
         const observer = vi.spyOn(built.session, 'setTurnPolicy');
         policies.push(() => observer.mock.calls.at(-1)?.[0]);
         return built;
       },
     };
-    return { d, err, freshModes, resumedModes, policies, selections, agentGrants };
+    return { d, err, freshModes, resumedModes, policies, selections, agentGrants, modelOrigins };
   }
 
   it.each(
@@ -166,7 +171,13 @@ describe('standalone starting mode construction', () => {
         expect(() => {
           if (retainedFailure !== undefined) throw retainedFailure;
         }, 'W2_STARTUP_LIVE_CONFIG_OBSERVATION').toThrow('revoked');
-      expect(explicitFailure).toBeUndefined();
+      // An explicit `auto` is the person's own choice and survives a later file change, but it needs the operator's acceptance, which is read again
+      // when it is asked for (ADR-0174 §3): a file that can no longer be read proves none, so that request is refused and the revoked policy stays.
+      if (observed === 'invalid')
+        expect(() => {
+          if (explicitFailure !== undefined) throw explicitFailure;
+        }).toThrow('revoked');
+      else expect(explicitFailure).toBeUndefined();
     },
   );
 
@@ -387,12 +398,13 @@ describe('standalone starting mode construction', () => {
       if (calls === 2) ctx.onReseat?.({ modelId: 'claude-opus-4-8', provider: 'anthropic' });
       return { kind: ctx.stopReason() };
     };
-    const { d, freshModes, resumedModes, agentGrants } = dependencies(drive);
+    const { d, freshModes, resumedModes, agentGrants, modelOrigins } = dependencies(drive);
     await chatCommand({ agent: agentPath }, d);
     expect(calls).toBe(3);
     expect(freshModes).toEqual(['plan', 'plan']);
     expect(resumedModes).toEqual(['plan']);
     expect(agentGrants).toEqual([['read_file'], ['read_file'], ['read_file']]);
+    expect(modelOrigins).toEqual(['repository', 'repository', 'repository']);
   });
 
   it('applies a fresh workspace mode when resuming an existing session', async () => {

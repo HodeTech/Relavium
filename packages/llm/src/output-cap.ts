@@ -2,6 +2,7 @@ import { catalogModel } from './catalog/lookup.js';
 import { requestSupportReason } from './capabilities.js';
 import { LlmConfigError, UnsupportedRequestDataError } from './errors.js';
 import { copyInertDataInto } from './inert-data.js';
+import { assertOwnedCacheFields } from './request-cache.js';
 import type { CapabilityFlags, LlmRequest, ProviderId } from './types.js';
 import type { EndpointKind } from '@relavium/shared';
 
@@ -672,6 +673,7 @@ export function ownLlmRequest(
     });
   }
   const payload = captureRequestData(request, inspected);
+  assertOwnedCacheFields(payload);
   // A public captured projection cannot reconstruct the controls discarded by another dialect.
   // Only our private association can carry the other already-captured candidate plans across it.
   const hasOriginalControls = plans.every((plan) => originalControlsMatch(plan, inspected));
@@ -871,15 +873,27 @@ export function withoutOwnedRequestTools(source: OwnedLlmRequest | LlmRequest): 
 
 /** The existing model-tier policy chooses when this trusted omission is applicable. */
 export function withoutOwnedRequestEffort(request: LlmRequest): LlmRequest {
+  return withoutOwnedRequestFeature(request, 'reasoningEffort');
+}
+
+/** Explicit cache eligibility is candidate-specific and preserves the prepared output cap. */
+export function withoutOwnedRequestCache(request: LlmRequest): LlmRequest {
+  return withoutOwnedRequestFeature(request, 'cache');
+}
+
+function withoutOwnedRequestFeature(
+  request: LlmRequest,
+  key: 'reasoningEffort' | 'cache',
+): LlmRequest {
   const owned = ownedRequests.get(request);
   if (owned?.outcome === undefined) throw new InvalidOutputCapPlanError();
   const payload: LlmRequest = { ...owned.state.payload };
-  delete payload.reasoningEffort;
+  delete payload[key];
   Object.setPrototypeOf(payload, null);
   Object.freeze(payload);
   const state = requestState(payload, owned.state.outcomes);
   const selected: LlmRequest = { ...request };
-  delete selected.reasoningEffort;
+  delete selected[key];
   Object.setPrototypeOf(selected, null);
   Object.freeze(selected);
   ownedRequests.set(selected, { state, outcome: owned.outcome });

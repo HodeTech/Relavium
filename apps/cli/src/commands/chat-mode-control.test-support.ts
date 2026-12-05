@@ -1,16 +1,19 @@
 import { randomUUID } from 'node:crypto';
+import { noInstructions } from '../instructions/options.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type {
   SessionStreamHandleEvent,
+  ToolApprovalDecision,
   ToolApprovalLiveContext,
   ToolApprovalRequest,
 } from '@relavium/core';
 import { vi } from 'vitest';
 
-import type { CommandGrantsPort } from '../chat/chat-mode.js';
+import type { AutoAcceptance } from '../chat/auto-acceptance.js';
+import { acceptanceStub } from '../chat/auto-acceptance.test-support.js';
 import { buildChatSession } from '../chat/session-host.js';
 import { scriptedResolver } from '../chat/test-support.js';
 import { resolveConfig } from '../config/resolve.js';
@@ -48,10 +51,11 @@ export interface RealModeControl {
           request: ToolApprovalRequest,
           signal?: undefined,
           live?: ToolApprovalLiveContext,
-        ) => Promise<unknown>;
+        ) => Promise<ToolApprovalDecision>;
       }
     | undefined;
   readonly workspace: string;
+  readonly built: Awaited<ReturnType<typeof buildChatSession>>;
   /** What the control announced on its host's notification channel (`announce`), in order: the texts, whatever their topic. */
   readonly announced: readonly string[];
   readonly dispose: () => Promise<void>;
@@ -62,7 +66,6 @@ export interface RealModeControl {
  * Shift+Tab and observe the footer mode, the turn policy the session received and the notice — not a stub of them.
  */
 export async function realModeControl(options?: {
-  readonly commandGrants?: CommandGrantsPort;
   /**
    * What the command card shortens the session workspace against (the project and the home), as the chat handler passes it; a function
    * when the roots depend on the workspace, which the helper creates.
@@ -70,10 +73,16 @@ export async function realModeControl(options?: {
   readonly commandPaths?: DisplayPathRoots | ((workspace: string) => DisplayPathRoots);
   /** `false` builds the control with NO notification channel (a host that has none); by default it has the chat handler's. */
   readonly announce?: false;
+  /** The operator's acceptance of `auto`'s risks (ADR-0174 §3); by default the current text is accepted, so a test of a mode change can reach `auto`. */
+  readonly autoAcceptance?: AutoAcceptance;
+  /** Chat settings laid over the defaults (the reviewer's `[reviewer]` section, for one). */
+  readonly chat?: Partial<ReturnType<typeof resolveConfig>['chat']>;
 }): Promise<RealModeControl> {
   const workspace = mkdtempSync(join(tmpdir(), 'relavium-mode-control-'));
   const built = await buildChatSession({
-    chat: resolveConfig({}).chat,
+    requestContext: 'none',
+    instructions: noInstructions,
+    chat: { ...resolveConfig({}).chat, ...options?.chat },
     operatorHomeDir: workspace,
     outputStoreFactory: () => Promise.resolve(undefined),
     agentRef: undefined,
@@ -95,7 +104,7 @@ export async function realModeControl(options?: {
             announced.push(text);
           },
         }),
-    ...(options?.commandGrants === undefined ? {} : { commandGrants: options.commandGrants }),
+    autoAcceptance: options?.autoAcceptance ?? acceptanceStub().acceptance,
     commandPaths:
       typeof options?.commandPaths === 'function'
         ? options.commandPaths(workspace)
@@ -107,6 +116,7 @@ export async function realModeControl(options?: {
     policyPushes: () => pushes.mock.calls.length,
     policy: () => pushes.mock.calls.at(-1)?.[0],
     workspace,
+    built,
     announced,
     dispose: async () => {
       built.session.cancel();

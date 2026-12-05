@@ -10,11 +10,14 @@
  * calls and its `processLine` a typed line takes), and `createChatLineHandler` over a real session, store and persister for what the host
  * binds with `setAnnouncer`.
  */
+import { acceptanceStub } from '../chat/auto-acceptance.test-support.js';
+import { noInstructions } from '../instructions/options.js';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  createActiveContextStore,
   createClient,
   createSessionStore,
   createSessionUsageStore,
@@ -23,19 +26,19 @@ import {
   type SessionStore,
 } from '@relavium/db';
 import type { ChatMode } from '@relavium/shared';
+import type { LlmRequest } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { nextMode } from '../chat/chat-mode.js';
 import { MODE_NOT_RECORDED_NOTICE, modeChangedNotice } from '../chat/mode-effects.js';
 import { createSessionPersister, type SessionPersister } from '../chat/persister.js';
 import { buildChatSession } from '../chat/session-host.js';
-import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { scriptedProvider, scriptedResolver, textTurn, toolUseTurn } from '../chat/test-support.js';
 import { resolveConfig } from '../config/resolve.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { MODE_CHANGE_RUNNING_NOTICE } from '../render/tui/chat-input.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
-import type { KeychainStore } from '../secrets/keychain.js';
 import { captureIo } from '../test-support.js';
 import { TURN_COMPLETED, TURN_STARTED } from './chat-mode-control.test-support.js';
 import {
@@ -62,7 +65,6 @@ const inertTerminal = {
     suspendSelf: (): void => undefined,
   },
 } as const;
-const keychain: KeychainStore = { get: () => null, set: () => undefined, delete: () => false };
 
 let cwd: string;
 let home: string;
@@ -115,7 +117,7 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
     mkdirSync(join(home, '.relavium'), { recursive: true });
     writeFileSync(
       join(home, '.relavium', 'config.toml'),
-      `[preferences]\ndefault_mode = "${mode}"\n`,
+      `[preferences]\nauto_risks_accepted = 1\ndefault_mode = "${mode}"\n`,
     );
   }
   function deps(drive: ChatDriver, interactive = true, turns = 0): ChatCommandDeps {
@@ -123,8 +125,7 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
     let id = 0;
     return {
       ...inertTerminal,
-      keychain,
-      io: { ...io, stdoutIsTty: interactive },
+      io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
       global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
       providers: scriptedResolver(Array.from({ length: turns }, () => textTurn('ok'))),
       openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
@@ -133,7 +134,162 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
     };
   }
 
+  it('keeps direct Notes tool payloads and manual note text out of the persisted chat', async () => {
+    const body = 'Use the field-notebook recognition sentence for this fixture.';
+    const privateQuery = 'field-notebook recognition';
+    const proposal = 'The proposal includes a distinct violet title.';
+    const quote = 'We prefer the same release checklist every time.';
+    const calls: LlmRequest[] = [];
+    const resultOf = (request: LlmRequest | undefined, id: string): unknown =>
+      request?.messages
+        .flatMap(({ content }) => content)
+        .flatMap((part) =>
+          part.type === 'tool_result' && part.toolCallId === id ? [part.result] : [],
+        )[0];
+    const use = (id: string, name: string, args: object) => {
+      const chunks = toolUseTurn(id, name);
+      chunks.splice(1, 0, {
+        type: 'tool_call_delta',
+        id,
+        argsJsonDelta: JSON.stringify(args),
+      });
+      return chunks;
+    };
+    const announced: string[] = [];
+    const run = deps(async (ctx) => {
+      ctx.startSession();
+      ctx.setAnnouncer?.((message) => announced.push(message));
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      await ctx.processLine(`/remember ${body}`);
+      await ctx.processLine(quote, undefined, { text: quote });
+      await ctx.processLine('Please continue with the check.');
+      const transcript = notices(ctx.store).join('\n');
+      expect(transcript).toContain('Notes are kept on this computer');
+      expect(transcript).not.toContain(body);
+      expect(transcript).not.toContain('Note saved · /notes');
+      return { kind: 'exit' };
+    });
+    await chatCommand(
+      { agent: undefined },
+      {
+        ...run,
+        providers: scriptedResolver(
+          [
+            use('recall', 'recall_note', { query: privateQuery }),
+            use('propose', 'propose_note', { scope: 'project', summary: proposal, quote }),
+            textTurn('Recorded for review.'),
+            textTurn('Continued.'),
+          ],
+          'anthropic',
+          (request) => calls.push(request),
+        ),
+      },
+    );
+    expect(announced).toContain('Note saved · /notes');
+    expect(resultOf(calls[1], 'recall')).toContain(body);
+    expect(resultOf(calls[2], 'propose')).toBe('Note queued for the user to review.');
+    expect(JSON.stringify(calls[3])).not.toContain(proposal);
+    const savedRows = store.loadMessages('mode-record-0');
+    const savedText = JSON.stringify(savedRows);
+    for (const sentinel of [body, privateQuery, proposal])
+      expect(savedText).not.toContain(sentinel);
+    expect(savedText).toContain('Recorded for review.');
+    expect(savedText).toContain(quote);
+  });
+
+  it('sends explicit skill arguments with a private context frame and commits only its version', async () => {
+    const folder = join(cwd, '.agents', 'skills', 'release');
+    mkdirSync(folder, { recursive: true });
+    const guidance = 'Private release guidance for the controlled fixture.';
+    const typed = '/skills release  Review the staging checklist.';
+    writeFileSync(
+      join(folder, 'SKILL.md'),
+      `---\nname: release\ndescription: Review before release.\n---\n${guidance}\n`,
+    );
+    const requests: LlmRequest[] = [];
+    const provider = {
+      ...scriptedProvider([textTurn('Reviewed.'), textTurn('Continued.')], 'anthropic', (request) =>
+        requests.push(request),
+      ),
+      contextLimit: () => 200_000,
+    };
+    const run = deps(async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      await ctx.processLine(typed);
+      await ctx.processLine('Continue with that task.');
+      return { kind: 'exit' };
+    });
+    await chatCommand(
+      { agent: undefined, trustInstructions: true },
+      {
+        ...run,
+        providers: {
+          resolveProvider: (id) => (id === provider.id ? provider : undefined),
+          keyFor: () => 'test-key',
+        },
+      },
+    );
+    expect(requests).toHaveLength(2);
+    const first = JSON.stringify(requests[0]);
+    expect(first).toContain(guidance);
+    expect(first).toContain('Review the staging checklist.');
+    expect(first).not.toContain('/skills release');
+    expect(JSON.stringify(requests[1])).toContain(guidance);
+    const rows = store.loadMessages('mode-record-0');
+    expect(JSON.stringify(rows)).not.toContain(guidance);
+    expect(rows[0]).toMatchObject({
+      role: 'user',
+      content: [{ type: 'text', text: 'Review the staging checklist.' }],
+    });
+    expect(store.loadUserDisplayTexts('mode-record-0', [0]).get(0)).toBe(typed);
+    expect(createActiveContextStore(client.db).load('mode-record-0')).toMatchObject([
+      {
+        kind: 'skill',
+        relPath: '.agents/skills/release/SKILL.md',
+        state: 'active',
+        activatedSeq: 0,
+      },
+    ]);
+  });
+
+  it.each([false, true])(
+    'allows explicit local notes in a headless chat without sending Notes (JSON = %s)',
+    async (json) => {
+      const content = 'Keep the local status marker visible.';
+      const requests: LlmRequest[] = [];
+      const captured = captureIo();
+      const run = deps(async (ctx) => {
+        ctx.startSession();
+        await ctx.onActivated?.(() => !ctx.shouldStop());
+        await ctx.processLine(`/remember --global ${content}`);
+        await ctx.processLine('What is in the request?');
+        return { kind: 'exit' };
+      }, false);
+      await chatCommand(
+        { agent: undefined },
+        {
+          ...run,
+          io: captured.io,
+          global: { ...run.global, json },
+          providers: scriptedResolver([textTurn('Completed.')], 'anthropic', (request) =>
+            requests.push(request),
+          ),
+        },
+      );
+      expect(captured.err()).toContain('Note saved · /notes');
+      expect(captured.err()).toContain('They are not sent to the model');
+      expect(captured.out()).not.toContain(content);
+      expect(requests).toHaveLength(1);
+      expect(
+        requests[0]?.tools?.some(({ name }) => name === 'propose_note' || name === 'recall_note'),
+      ).not.toBe(true);
+      expect(JSON.stringify(requests[0])).not.toContain(content);
+    },
+  );
+
   it('Shift+Tab and a typed /mode each record the change before it applies; the starting mode records nothing', async () => {
+    writeGlobal('ask'); // the operator has accepted auto's risks (ADR-0174 §3)
     const modes: ChatMode[] = [];
     let transcriptNotices: string[] = [];
     await chatCommand(
@@ -177,6 +333,7 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
   });
 
   it('a change whose record cannot be written is refused: the mode, the footer and the turn policy stay, and the session still sends', async () => {
+    writeGlobal('ask'); // the operator has accepted auto's risks (ADR-0174 §3)
     let afterRefusal: ChatMode | undefined;
     let sent = false;
     await chatCommand(
@@ -360,6 +517,8 @@ describe('createChatLineHandler over a real session, store and persister: what t
   }
   async function rig(interactive = true): Promise<Rig> {
     const built = await buildChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat: resolveConfig({}).chat,
       outputStoreFactory: () => Promise.resolve(undefined),
       agentRef: undefined,
@@ -394,10 +553,10 @@ describe('createChatLineHandler over a real session, store and persister: what t
         store: chat,
         persister,
         doctorProbes: { keychain: () => undefined, config: () => undefined, toolHost: {} },
+        autoAcceptance: acceptanceStub().acceptance,
       },
       {
-        keychain,
-        io: { ...io, stdoutIsTty: interactive },
+        io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
         global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
       },
     );

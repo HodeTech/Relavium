@@ -1720,7 +1720,7 @@ fn try_lock(file: &File) -> Result<Claim, NativeFailure> {
 }
 /// One attempt, no waiting. A held claim is a refusal: the per-record claim in `recover` and the
 /// producer's own marker claim mean "a live producer owns this", never "try again".
-fn lock(file: &File) -> Result<(), NativeFailure> {
+pub(crate) fn lock(file: &File) -> Result<(), NativeFailure> {
     match try_lock(file)? {
         Claim::Held => Ok(()),
         Claim::Contended => refused(),

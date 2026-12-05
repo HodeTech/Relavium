@@ -64,14 +64,13 @@ inspects live tool calls. Bare `/mode` opens one list: `Enter` uses a mode in th
 chat at once and `[s]` saves it as the startup default, behind a confirmation. Existing saved sessions keep their frozen tool grants; start a
 new built-in conversation to gain the new editing tools and `run_command`. Every
 command the agent (or a `!` line) wants to run is shown on an approval card, as one
-quoted line with its arguments, where it stands and where it runs. In `ask` and
-`accept-edits` only an answer you gave for this session (*Allow this session*, or a
-*Remember*, which also approves it for that chat) removes the card; `auto` also runs a
-command you remembered without asking, until a file write in the project outdates it, and
-the repository's own allowlist removes no card there. The card offers
-once, this session or, for a command that runs only itself, remembering it for the
-project (`/permissions` and `relavium permissions` list and withdraw what was
-remembered). The
+quoted line with its arguments, where it stands and where it runs. Only an answer
+you gave for this session (*Allow this session* for that exact command, or *Allow this
+kind* for tests, lint and builds, which a file edit pauses) removes the card; the
+repository's own allowlist removes none. The card offers once or this session, and
+`/permissions` lists and withdraws what this session approved. Commands an older
+version let you remember no longer have any effect: `relavium permissions list` shows
+them and `relavium permissions revoke --all` deletes them. The
 [chat contract](../../docs/reference/cli/chat-session.md) owns mode, review and
 resume behavior; [command permissions](../../docs/reference/cli/command-permissions.md)
 owns the card and the grants.

@@ -62,6 +62,9 @@ const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme
 /** Printable ASCII: one code unit, one cluster, one cell. `string-width`'s own fast-path predicate. */
 const ASCII_ONLY = /^[\u0020-\u007e]*$/;
 
+/** Code points that can occupy cells without displaying readable text. */
+export const BLANK_DISPLAY_CODE_POINTS = [0x2800, 0x16fe4, 0x1d159] as const;
+
 /** The Prepend letters and format characters (`Grapheme_Cluster_Break=Prepend`, as this runtime's segmenter joins them). */
 const PREPENDS = [
   0x0600, 0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x06dd, 0x070f, 0x0890, 0x0891, 0x08e2, 0x0d4e,

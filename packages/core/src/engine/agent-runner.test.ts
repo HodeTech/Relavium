@@ -323,6 +323,57 @@ function capsWithOutput(combinations: readonly (readonly OutputModality[])[]): C
 }
 
 describe('createAgentNodeExecutor — dispatch', () => {
+  it.each([undefined, 2])(
+    'applies an authored round limit of %s in a workflow node',
+    async (cap) => {
+      const rounds = 17;
+      let calls = 0;
+      const scripted: LlmProvider = {
+        ...provider([]),
+        stream: () => {
+          calls += 1;
+          const id = `read-${calls}`;
+          return streamOf(
+            calls > rounds
+              ? [{ type: 'text_delta', text: 'done' }, STOP]
+              : [
+                  { type: 'tool_call_start', id, name: 'read_file' },
+                  { type: 'tool_call_delta', id, argsJsonDelta: '{"path":"fixture.txt"}' },
+                  { type: 'tool_call_end', id },
+                  { ...STOP, stopReason: 'tool_use' },
+                ],
+          );
+        },
+      };
+      const registry = stubRegistry();
+      const dispatch = vi.fn((...args: Parameters<ToolRegistry['dispatch']>) =>
+        registry.dispatch(...args),
+      );
+      const exec = createAgentNodeExecutor(
+        deps(scripted, { registry: { ...registry, dispatch }, tools: BUILTIN_TOOLS }),
+      );
+      const { ctx } = ctxFor(
+        vertexFor({
+          kind: 'agent',
+          node: agentNode(),
+          resolvedAgent: {
+            ...AGENT,
+            tools: ['read_file'],
+            ...(cap === undefined ? {} : { limits: { max_tool_turns: cap } }),
+          },
+        }),
+      );
+      const outcome = await exec.execute(ctx);
+      expect(outcome).toMatchObject(
+        cap === undefined
+          ? { kind: 'completed' }
+          : { kind: 'failed', error: { code: 'turn_limit' } },
+      );
+      expect(dispatch).toHaveBeenCalledTimes(cap ?? rounds);
+      expect(calls).toBe((cap ?? rounds) + 1);
+    },
+  );
+
   it('keeps the actual workflow-agent git gate closed and gives a truthful manual remedy (#308)', async () => {
     const spawn = vi.fn<NonNullable<ToolHost['process']>['spawn']>(() =>
       Promise.resolve({ exitCode: 0, stdout: '', stderr: '', durationMs: 0 }),

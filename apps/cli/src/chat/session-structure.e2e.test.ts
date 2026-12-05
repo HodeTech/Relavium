@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { noInstructions } from '../instructions/options.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -147,6 +148,8 @@ describe('session structure through the real CLI host and SQLite', () => {
   }
   const fresh = (scripts: StreamChunk[][], overrides: Partial<BuildChatSessionOptions> = {}) =>
     buildChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat,
       agentRef: join(root, 'mcp.agent.yaml'),
       cwd: root,
@@ -199,6 +202,8 @@ describe('session structure through the real CLI host and SQLite', () => {
       if (snapshot === undefined) throw new Error('missing frozen agent snapshot');
       const requests: LlmRequest[] = [];
       const resumed = await buildResumedChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
         chat,
         record: reseat
           ? {
@@ -347,6 +352,8 @@ describe('session structure through the real CLI host and SQLite', () => {
       const full = store.loadFull('session');
       if (full === undefined) throw new Error('missing session');
       const resumed = await buildResumedChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
         record: full.session,
         messages: full.messages,
         chat,
@@ -424,6 +431,8 @@ describe('session structure through the real CLI host and SQLite', () => {
       const snapshot = saved.session.agentSnapshot;
       if (snapshot === undefined) throw new Error('missing frozen agent snapshot');
       const resumed = await buildResumedChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
         chat,
         // A reseat resumes the same persisted rows under another model (ADR-0059): the request text must not change.
         record: reseat
@@ -590,6 +599,8 @@ describe('session structure through the real CLI host and SQLite', () => {
       let full = store.loadFull('session');
       if (full === undefined) throw new Error('missing legacy session');
       const resumed = await buildResumedChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
         chat,
         record: full.session,
         messages: full.messages,
@@ -657,6 +668,8 @@ describe('session structure through the real CLI host and SQLite', () => {
     ]);
     persister.close();
     const resumed = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
       chat,
       record: full.session,
       messages: full.messages,

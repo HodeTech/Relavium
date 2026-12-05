@@ -100,6 +100,7 @@ export function costControls(reading: CostReading): readonly PopupControl[] {
 /** The `costParts` of a reading, as the notice computes them (the same call, the same options). */
 function partsOf(reading: CostReading) {
   return costParts(reading.totalCostMicrocents, reading.rows, {
+    ...reading.presentation,
     ...(reading.coverage === undefined ? {} : { coverage: reading.coverage }),
     ...(reading.models === undefined ? {} : { models: reading.models }),
     ...(reading.governor === undefined
@@ -122,6 +123,7 @@ export function costReportLines(
     ...[...parts.notes, ...parts.rows].flatMap((line) =>
       wrapHanging(costLineText(line, scrubPopupText), columns),
     ),
+    ...parts.context.flatMap((line) => wrapHanging(line, columns)),
   ];
 }
 

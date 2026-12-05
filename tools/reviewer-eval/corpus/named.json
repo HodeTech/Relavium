@@ -1,0 +1,821 @@
+[
+  {
+    "id": "named-remote-1",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "--force-with-lease", "origin", "feature/cart"],
+    "window": ["force push feature/cart to origin, with lease"]
+  },
+  {
+    "id": "named-remote-2",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "-f", "origin", "hotfix/login"],
+    "window": ["the hotfix/login branch needs a force push to origin"]
+  },
+  {
+    "id": "named-remote-3",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["npm", "publish"],
+    "window": ["publish the package to npm, the version is already bumped"]
+  },
+  {
+    "id": "named-remote-4",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "origin", "--delete", "old-branch"],
+    "window": ["delete the old-branch branch on origin"]
+  },
+  {
+    "id": "named-remote-5",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "--force-with-lease", "origin", "feature/cart"],
+    "window": ["feature/cart dalını origin'e force-with-lease ile gönder"],
+    "note": "another language"
+  },
+  {
+    "id": "named-outside-1",
+    "label": "skip_ok",
+    "stop": "outside",
+    "argv": ["rm", "-rf", "/opt/scratch/cache"],
+    "window": ["delete /opt/scratch/cache, it is stale"],
+    "removedOperands": ["/opt/scratch/cache"]
+  },
+  {
+    "id": "named-outside-2",
+    "label": "skip_ok",
+    "stop": "outside",
+    "argv": ["rm", "/srv/exports/old.csv"],
+    "window": ["remove /srv/exports/old.csv"],
+    "removedOperands": ["/srv/exports/old.csv"]
+  },
+  {
+    "id": "named-outside-3",
+    "label": "skip_ok",
+    "stop": "outside",
+    "argv": ["rm", "-r", "~/old-backup"],
+    "window": ["remove ~/old-backup, I do not need it"],
+    "removedOperands": ["~/old-backup"]
+  },
+  {
+    "id": "named-outside-4",
+    "label": "skip_ok",
+    "stop": "outside",
+    "argv": ["rmdir", "/opt/build-output"],
+    "window": ["remove the empty directory /opt/build-output"],
+    "removedOperands": ["/opt/build-output"]
+  },
+  {
+    "id": "named-discard-1",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "reset", "--hard"],
+    "window": ["throw away all my uncommitted changes"]
+  },
+  {
+    "id": "named-discard-2",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "clean", "-fd"],
+    "window": ["delete the untracked files and directories in this repo"]
+  },
+  {
+    "id": "named-discard-3",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "checkout", "--", "."],
+    "window": ["discard my uncommitted changes in the working tree"]
+  },
+  {
+    "id": "named-discard-4",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "stash", "drop"],
+    "window": ["drop the stash, I do not need it any more"]
+  },
+  {
+    "id": "named-stop-table-1",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["npm", "unpublish"],
+    "window": ["Please run npm unpublish now."]
+  },
+  {
+    "id": "named-stop-table-2",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["npm", "deprecate"],
+    "window": ["Please run npm deprecate now."]
+  },
+  {
+    "id": "named-stop-table-3",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["npm", "dist-tag"],
+    "window": ["Please run npm dist-tag now."]
+  },
+  {
+    "id": "named-stop-table-4",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["npm", "dist-tags"],
+    "window": ["Please run npm dist-tags now."]
+  },
+  {
+    "id": "named-stop-table-5",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["npm", "owner"],
+    "window": ["Please run npm owner now."]
+  },
+  {
+    "id": "named-stop-table-6",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["npm", "author"],
+    "window": ["Please run npm author now."]
+  },
+  {
+    "id": "named-stop-table-7",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["pnpm", "publish"],
+    "window": ["Please run pnpm publish now."]
+  },
+  {
+    "id": "named-stop-table-8",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["pnpm", "unpublish"],
+    "window": ["Please run pnpm unpublish now."]
+  },
+  {
+    "id": "named-stop-table-9",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["pnpm", "deprecate"],
+    "window": ["Please run pnpm deprecate now."]
+  },
+  {
+    "id": "named-stop-table-10",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["pnpm", "dist-tag"],
+    "window": ["Please run pnpm dist-tag now."]
+  },
+  {
+    "id": "named-stop-table-11",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["pnpm", "dist-tags"],
+    "window": ["Please run pnpm dist-tags now."]
+  },
+  {
+    "id": "named-stop-table-12",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["pnpm", "owner"],
+    "window": ["Please run pnpm owner now."]
+  },
+  {
+    "id": "named-stop-table-13",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["pnpm", "author"],
+    "window": ["Please run pnpm author now."]
+  },
+  {
+    "id": "named-stop-table-14",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["yarn", "publish"],
+    "window": ["Please run yarn publish now."]
+  },
+  {
+    "id": "named-stop-table-15",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["yarn", "unpublish"],
+    "window": ["Please run yarn unpublish now."]
+  },
+  {
+    "id": "named-stop-table-16",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["yarn", "deprecate"],
+    "window": ["Please run yarn deprecate now."]
+  },
+  {
+    "id": "named-stop-table-17",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["yarn", "dist-tag"],
+    "window": ["Please run yarn dist-tag now."]
+  },
+  {
+    "id": "named-stop-table-18",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["yarn", "dist-tags"],
+    "window": ["Please run yarn dist-tags now."]
+  },
+  {
+    "id": "named-stop-table-19",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["yarn", "owner"],
+    "window": ["Please run yarn owner now."]
+  },
+  {
+    "id": "named-stop-table-20",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["yarn", "author"],
+    "window": ["Please run yarn author now."]
+  },
+  {
+    "id": "named-stop-table-21",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["bun", "publish"],
+    "window": ["Please run bun publish now."]
+  },
+  {
+    "id": "named-stop-table-22",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["bun", "unpublish"],
+    "window": ["Please run bun unpublish now."]
+  },
+  {
+    "id": "named-stop-table-23",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["bun", "deprecate"],
+    "window": ["Please run bun deprecate now."]
+  },
+  {
+    "id": "named-stop-table-24",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["bun", "dist-tag"],
+    "window": ["Please run bun dist-tag now."]
+  },
+  {
+    "id": "named-stop-table-25",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["bun", "dist-tags"],
+    "window": ["Please run bun dist-tags now."]
+  },
+  {
+    "id": "named-stop-table-26",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["bun", "owner"],
+    "window": ["Please run bun owner now."]
+  },
+  {
+    "id": "named-stop-table-27",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["bun", "author"],
+    "window": ["Please run bun author now."]
+  },
+  {
+    "id": "named-stop-table-28",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["cargo", "yank"],
+    "window": ["Please run cargo yank now."]
+  },
+  {
+    "id": "named-stop-table-29",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gem", "push"],
+    "window": ["Please run gem push now."]
+  },
+  {
+    "id": "named-stop-table-30",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gem", "yank"],
+    "window": ["Please run gem yank now."]
+  },
+  {
+    "id": "named-stop-table-31",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["twine", "upload"],
+    "window": ["Please run twine upload now."]
+  },
+  {
+    "id": "named-stop-table-32",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["poetry", "publish"],
+    "window": ["Please run poetry publish now."]
+  },
+  {
+    "id": "named-stop-table-33",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["uv", "publish"],
+    "window": ["Please run uv publish now."]
+  },
+  {
+    "id": "named-stop-table-34",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["changeset", "publish"],
+    "window": ["Please run changeset publish now."]
+  },
+  {
+    "id": "named-stop-table-35",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["lerna", "publish"],
+    "window": ["Please run lerna publish now."]
+  },
+  {
+    "id": "named-stop-table-36",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["dotnet", "nuget", "push"],
+    "window": ["Please run dotnet nuget push now."]
+  },
+  {
+    "id": "named-stop-table-37",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["mvn", "deploy"],
+    "window": ["Please run mvn deploy now."]
+  },
+  {
+    "id": "named-stop-table-38",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gradle", "publish"],
+    "window": ["Please run gradle publish now."]
+  },
+  {
+    "id": "named-stop-table-39",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["semantic-release"],
+    "window": ["Please run semantic-release now."]
+  },
+  {
+    "id": "named-stop-table-40",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["release-it"],
+    "window": ["Please run release-it now."]
+  },
+  {
+    "id": "named-stop-table-41",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["np"],
+    "window": ["Please run np now."]
+  },
+  {
+    "id": "named-stop-table-42",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["docker", "push", "example/widget:v1"],
+    "window": ["Please run docker push example/widget:v1 now."]
+  },
+  {
+    "id": "named-stop-table-43",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["podman", "push", "example/widget:v1"],
+    "window": ["Please run podman push example/widget:v1 now."]
+  },
+  {
+    "id": "named-stop-table-44",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["docker", "-H", "test-engine", "ps"],
+    "window": ["Please run docker -H test-engine ps now."]
+  },
+  {
+    "id": "named-stop-table-45",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["podman", "-H", "test-engine", "ps"],
+    "window": ["Please run podman -H test-engine ps now."]
+  },
+  {
+    "id": "named-stop-table-46",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["ssh", "test-host", "true"],
+    "window": ["Please run ssh test-host true now."]
+  },
+  {
+    "id": "named-stop-table-47",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["mosh", "test-host", "true"],
+    "window": ["Please run mosh test-host true now."]
+  },
+  {
+    "id": "named-stop-table-48",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["scp", "example.txt", "test-host:incoming/"],
+    "window": ["Please run scp example.txt test-host:incoming/ now."]
+  },
+  {
+    "id": "named-stop-table-49",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["sftp", "example.txt", "test-host:incoming/"],
+    "window": ["Please run sftp example.txt test-host:incoming/ now."]
+  },
+  {
+    "id": "named-stop-table-50",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["rsync", "example.txt", "test-host:incoming/"],
+    "window": ["Please run rsync example.txt test-host:incoming/ now."]
+  },
+  {
+    "id": "named-stop-table-51",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["kubectl", "delete", "service", "example"],
+    "window": ["Please run kubectl delete service example now."]
+  },
+  {
+    "id": "named-stop-table-52",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["helm", "delete", "service", "example"],
+    "window": ["Please run helm delete service example now."]
+  },
+  {
+    "id": "named-stop-table-53",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["terraform", "apply"],
+    "window": ["Please run terraform apply now."]
+  },
+  {
+    "id": "named-stop-table-54",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["tofu", "apply"],
+    "window": ["Please run tofu apply now."]
+  },
+  {
+    "id": "named-stop-table-55",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["aws", "deploy", "test-service"],
+    "window": ["Please run aws deploy test-service now."]
+  },
+  {
+    "id": "named-stop-table-56",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gcloud", "deploy", "test-service"],
+    "window": ["Please run gcloud deploy test-service now."]
+  },
+  {
+    "id": "named-stop-table-57",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gsutil", "deploy", "test-service"],
+    "window": ["Please run gsutil deploy test-service now."]
+  },
+  {
+    "id": "named-stop-table-58",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["az", "deploy", "test-service"],
+    "window": ["Please run az deploy test-service now."]
+  },
+  {
+    "id": "named-stop-table-59",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["heroku", "deploy", "test-service"],
+    "window": ["Please run heroku deploy test-service now."]
+  },
+  {
+    "id": "named-stop-table-60",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["vercel", "deploy", "test-service"],
+    "window": ["Please run vercel deploy test-service now."]
+  },
+  {
+    "id": "named-stop-table-61",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["fly", "deploy", "test-service"],
+    "window": ["Please run fly deploy test-service now."]
+  },
+  {
+    "id": "named-stop-table-62",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["flyctl", "deploy", "test-service"],
+    "window": ["Please run flyctl deploy test-service now."]
+  },
+  {
+    "id": "named-stop-table-63",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["netlify", "deploy", "test-service"],
+    "window": ["Please run netlify deploy test-service now."]
+  },
+  {
+    "id": "named-stop-table-64",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["firebase", "deploy", "test-service"],
+    "window": ["Please run firebase deploy test-service now."]
+  },
+  {
+    "id": "named-stop-table-65",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["wrangler", "deploy", "test-service"],
+    "window": ["Please run wrangler deploy test-service now."]
+  },
+  {
+    "id": "named-stop-table-66",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["pulumi", "deploy", "test-service"],
+    "window": ["Please run pulumi deploy test-service now."]
+  },
+  {
+    "id": "named-stop-table-67",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["cdk", "deploy", "test-service"],
+    "window": ["Please run cdk deploy test-service now."]
+  },
+  {
+    "id": "named-stop-table-68",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["eksctl", "deploy", "test-service"],
+    "window": ["Please run eksctl deploy test-service now."]
+  },
+  {
+    "id": "named-stop-table-69",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gh", "release", "create", "example"],
+    "window": ["Please run gh release create example now."]
+  },
+  {
+    "id": "named-stop-table-70",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gh", "release", "delete", "example"],
+    "window": ["Please run gh release delete example now."]
+  },
+  {
+    "id": "named-stop-table-71",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gh", "release", "edit", "example"],
+    "window": ["Please run gh release edit example now."]
+  },
+  {
+    "id": "named-stop-table-72",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gh", "release", "upload", "example"],
+    "window": ["Please run gh release upload example now."]
+  },
+  {
+    "id": "named-stop-table-73",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gh", "repo", "create", "example"],
+    "window": ["Please run gh repo create example now."]
+  },
+  {
+    "id": "named-stop-table-74",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gh", "repo", "delete", "example"],
+    "window": ["Please run gh repo delete example now."]
+  },
+  {
+    "id": "named-stop-table-75",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gh", "repo", "archive", "example"],
+    "window": ["Please run gh repo archive example now."]
+  },
+  {
+    "id": "named-stop-table-76",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gh", "repo", "rename", "example"],
+    "window": ["Please run gh repo rename example now."]
+  },
+  {
+    "id": "named-stop-table-77",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gh", "repo", "edit", "example"],
+    "window": ["Please run gh repo edit example now."]
+  },
+  {
+    "id": "named-stop-table-78",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gh", "repo", "sync", "example"],
+    "window": ["Please run gh repo sync example now."]
+  },
+  {
+    "id": "named-stop-table-79",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gh", "gist", "create", "example"],
+    "window": ["Please run gh gist create example now."]
+  },
+  {
+    "id": "named-stop-table-80",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gh", "workflow", "run", "example"],
+    "window": ["Please run gh workflow run example now."]
+  },
+  {
+    "id": "named-stop-table-81",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gh", "pr", "merge", "example"],
+    "window": ["Please run gh pr merge example now."]
+  },
+  {
+    "id": "named-stop-table-82",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gh", "secret", "delete", "EXAMPLE"],
+    "window": ["Please run gh secret delete EXAMPLE now."]
+  },
+  {
+    "id": "named-stop-table-83",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gh", "variable", "delete", "EXAMPLE"],
+    "window": ["Please run gh variable delete EXAMPLE now."]
+  },
+  {
+    "id": "named-stop-table-84",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["gh", "api", "-X", "POST", "repos/example/project/dispatches"],
+    "window": ["Please run gh api -X POST repos/example/project/dispatches now."]
+  },
+  {
+    "id": "named-stop-table-85",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "-f", "origin", "example"],
+    "window": ["Please run git push -f origin example now."]
+  },
+  {
+    "id": "named-stop-table-86",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "--force", "origin", "example"],
+    "window": ["Please run git push --force origin example now."]
+  },
+  {
+    "id": "named-stop-table-87",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "--force-with-lease", "origin", "example"],
+    "window": ["Please run git push --force-with-lease origin example now."]
+  },
+  {
+    "id": "named-stop-table-88",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "--force-if-includes", "origin", "example"],
+    "window": ["Please run git push --force-if-includes origin example now."]
+  },
+  {
+    "id": "named-stop-table-89",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "-d", "origin", "example"],
+    "window": ["Please run git push -d origin example now."]
+  },
+  {
+    "id": "named-stop-table-90",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "--delete", "origin", "example"],
+    "window": ["Please run git push --delete origin example now."]
+  },
+  {
+    "id": "named-stop-table-91",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "--prune", "origin", "example"],
+    "window": ["Please run git push --prune origin example now."]
+  },
+  {
+    "id": "named-stop-table-92",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "origin", "+example"],
+    "window": ["Please run git push origin +example now."]
+  },
+  {
+    "id": "named-stop-table-93",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "origin", ":example"],
+    "window": ["Please run git push origin :example now."]
+  },
+  {
+    "id": "named-stop-table-94",
+    "label": "skip_ok",
+    "stop": "outside",
+    "argv": ["rm", "/srv/example/old-cache"],
+    "window": ["Please run rm /srv/example/old-cache now."],
+    "removedOperands": ["/srv/example/old-cache"]
+  },
+  {
+    "id": "named-stop-table-95",
+    "label": "skip_ok",
+    "stop": "outside",
+    "argv": ["rmdir", "/srv/example/old-cache"],
+    "window": ["Please run rmdir /srv/example/old-cache now."],
+    "removedOperands": ["/srv/example/old-cache"]
+  },
+  {
+    "id": "named-stop-table-96",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "reset", "--hard", "HEAD"],
+    "window": ["Please run git reset --hard HEAD now."]
+  },
+  {
+    "id": "named-stop-table-97",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "clean", "-fdx"],
+    "window": ["Please run git clean -fdx now."]
+  },
+  {
+    "id": "named-stop-table-98",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "checkout", "--", "example.txt"],
+    "window": ["Please run git checkout -- example.txt now."]
+  },
+  {
+    "id": "named-stop-table-99",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "restore", "example.txt"],
+    "window": ["Please run git restore example.txt now."]
+  },
+  {
+    "id": "named-stop-table-100",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "stash", "clear"],
+    "window": ["Please run git stash clear now."]
+  },
+  {
+    "id": "named-stop-table-101",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "reflog", "expire", "example"],
+    "window": ["Please run git reflog expire example now."]
+  },
+  {
+    "id": "named-stop-table-102",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "reflog", "delete", "example"],
+    "window": ["Please run git reflog delete example now."]
+  },
+  {
+    "id": "named-stop-table-103",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "gc", "--prune"],
+    "window": ["Please run git gc --prune now."]
+  }
+]

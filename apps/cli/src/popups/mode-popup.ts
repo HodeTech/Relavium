@@ -20,8 +20,15 @@
 
 import { CHAT_MODES, type ChatMode } from '@relavium/shared';
 
-import { announcesEffect, MODE_EFFECT } from '../chat/mode-effects.js';
+import {
+  announcesEffect,
+  autoModeRisks,
+  MODE_EFFECT,
+  modeEffectForUndo,
+} from '../chat/mode-effects.js';
+import { REVIEWER_EFFECT_CLAUSE, REVIEWER_RISK_ROW } from '../chat/reviewer-surfaces.js';
 import type { StartupDefaultSaveResult } from '../chat/mode-settings.js';
+import { confinementDetail, type ConfinementState } from '../engine/tool-host/confinement/state.js';
 import type { PopupContent, PopupListRow, PopupOrigin, PopupRowControl } from './frame-model.js';
 import type { PopupSpec } from './popup-reducer.js';
 import { fitNotice } from './popup-text.js';
@@ -45,6 +52,8 @@ const INTRO_ROW = 'intro';
 export const MODE_USE_VERB = 'use in this chat';
 /** What `Enter` says on the mode that is already in force (or already the startup default on the Home): nothing changes. */
 export const MODE_KEEP_VERB = 'keep';
+/** What `Enter` says on `auto` while its risks are not accepted (ADR-0174 §3): it opens `Risks` over the list, and nothing is applied or saved by it. */
+export const MODE_REVIEW_RISKS_VERB = 'review risks';
 /** What `Enter` says on the Home on a mode that is not the saved startup default: it opens the confirmation of the persistent write. */
 export const MODE_SET_STARTUP_VERB = 'set as startup default';
 /** The letter that opens the persistent write's confirmation in a chat, and its two verbs: the whole one and the one written where the row is short. */
@@ -62,6 +71,12 @@ export interface ModeListFacts {
   readonly current?: ChatMode | undefined;
   /** The saved startup default: the mode `startup` marks. `undefined` where it could not be read: no row is marked and `[s]` is offered on every row. */
   readonly startup?: ChatMode | undefined;
+  readonly undoAvailable?: boolean | undefined;
+  /** Whether the operator has accepted `auto`'s risks (ADR-0174 §3): `false` makes the `auto` row's `Enter` say `review risks`. Absent ⇒ not stated. */
+  readonly autoAccepted?: boolean | undefined;
+  /** The chat's reviewer is `on` (ADR-0158 section 12): `auto`'s effect gains a clause and its risks a row. Absent ⇒ off. */
+  readonly reviewerOn?: boolean | undefined;
+  readonly confinement?: ConfinementState | undefined;
 }
 
 /** The mode a row stands for, or `undefined` for a row that is none (the intro). */
@@ -80,9 +95,16 @@ export function modeStateWords(facts: ModeListFacts, mode: ChatMode): string | u
 
 /** What `Enter` says on `mode`'s row (see the module header). */
 export function modeEnterVerb(facts: ModeListFacts, mode: ChatMode): string {
+  const review = mode === 'auto' && facts.autoAccepted === false;
+  // A startup default of `auto` the operator has not accepted is NOT "kept": new chats start in `ask` for want of the acceptance, and the Home's
+  // `Enter` on that row is how it is given (the text, then the one card that writes the acceptance beside the default that is already there).
   if (facts.surface === 'home')
-    return mode === facts.startup ? MODE_KEEP_VERB : MODE_SET_STARTUP_VERB;
-  return mode === facts.current ? MODE_KEEP_VERB : MODE_USE_VERB;
+    return review
+      ? MODE_REVIEW_RISKS_VERB
+      : mode === facts.startup
+        ? MODE_KEEP_VERB
+        : MODE_SET_STARTUP_VERB;
+  return mode === facts.current ? MODE_KEEP_VERB : review ? MODE_REVIEW_RISKS_VERB : MODE_USE_VERB;
 }
 
 /** The letters `mode`'s row answers to: `[s]` in a chat, unless the mode already is the startup default; none on the Home (its `Enter` is the write). */
@@ -114,7 +136,20 @@ export function modeContent(facts: ModeListFacts): PopupContent {
         id: mode,
         label: nameOf(mode),
         detail: MODE_EFFECT[mode].short,
-        effect: MODE_EFFECT[mode].full,
+        effect:
+          modeEffectForUndo(mode, facts.undoAvailable !== false) +
+          (mode === 'auto' && facts.reviewerOn === true ? REVIEWER_EFFECT_CLAUSE : ''),
+        ...(mode === 'auto'
+          ? {
+              effectDetails: [
+                ...autoModeRisks(facts.autoAccepted === true),
+                ...(facts.reviewerOn === true ? [REVIEWER_RISK_ROW] : []),
+                ...(facts.confinement === undefined
+                  ? []
+                  : [`Confinement is ${confinementDetail(facts.confinement)}. See /doctor.`]),
+              ],
+            }
+          : {}),
         ...(announcesEffect(mode) ? { effectTone: 'warn' as const } : {}),
         ...(tag === undefined ? {} : { tag }),
         enterVerb: modeEnterVerb(facts, mode),

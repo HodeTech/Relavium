@@ -1,5 +1,17 @@
+import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
+import { createSessionConfinement } from '../engine/tool-host/confinement/provider.js';
+import type { NotesExportAttention } from '../notes/notices.js';
+import { ChatNotes } from '../notes/port.js';
+import { openNotes } from '../popups/notes-port.js';
+import { createSkillImportPort, openSkills } from '../popups/skills-port.js';
+import { scanSkills } from '../skills/scan.js';
+import { settleSkillsScan } from '../skills/inventory.js';
+import { resolveWorkRoot } from '../config/work-root.js';
+import type { PopupWorkOwner } from '../popups/popup-work.js';
+import { EgressWorkScope } from '../engine/egress-work.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { runHomeProjectInit } from './project-init.js';
+import { prepareInstructionInit } from '../instructions/init.js';
 import {
   RESUME_ANOTHER_DIRECTORY,
   RESUME_RESTORING,
@@ -11,7 +23,8 @@ import type { FramedFlow } from './framed-flow.js';
 import { isDefaultModelCancelled, withDefaultModelCard } from '../chat/default-model-save.js';
 import { prepareRestoredHistory, retryRestoredHistory } from '../chat/restore-history.js';
 import { resumeHint } from '../chat/resume-hint.js';
-import { fsPolicyWorkspace } from '../engine/tool-host/fs-policy.js';
+import { createNodeFsCapability } from '../engine/tool-host/fs.js';
+import { fsPolicyHasExternalRoots, fsPolicyWorkspace } from '../engine/tool-host/fs-policy.js';
 import { ownSessionSubscriber } from '../chat/session-presentation.js';
 import { SessionControlWrites } from '../chat/session-control-writes.js';
 import { SessionHomeLifetime } from './session-home-lifetime.js';
@@ -32,6 +45,7 @@ import { randomUUID } from 'node:crypto';
 import {
   createEffectJournalPort,
   createEffectJournalStore,
+  createHistoryArchiveStore,
   createSessionUsageStore,
   createProviderStore,
   createRunHistoryReader,
@@ -39,6 +53,7 @@ import {
   loadRunSnapshot,
 } from '@relavium/db';
 import {
+  deepStructuralEquals,
   RUN_LEASE_TTL_MS,
   type AgentSessionRecord,
   type ReasoningEffort,
@@ -64,6 +79,8 @@ import {
   type BuiltChatSession,
   type ChatBudgetWarning,
 } from '../chat/session-host.js';
+import { type ChatRequestContext } from '../chat/request-context-port.js';
+import type { ChatUndo } from '../undo/session.js';
 import { assembleDoctorProbes } from '../chat/doctor-host.js';
 import { onceEffortNotice } from '../chat/effort-notice.js';
 import { reconcileResumedSessionEffects, type NoticeFlush } from '../engine/effect-retention.js';
@@ -79,6 +96,8 @@ import {
   type SessionPersister,
 } from '../chat/persister.js';
 import { loadResolvedConfig } from '../config/load.js';
+import { chatDriverPreferenceFields } from '../config/resolve.js';
+import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
 import { createStartingModeRuntime, startingModeConfigObserver } from '../chat/starting-mode.js';
 import { readStartupDefault } from '../chat/startup-default.js';
 import { activateStartingModeHint } from '../chat/starting-mode-hint.js';
@@ -114,6 +133,7 @@ import { openDoctor, type DoctorKeySample, type DoctorPort } from '../popups/doc
 import { openHomePopup } from '../popups/home-port.js';
 import { openReport } from '../popups/report-port.js';
 import { openSettings } from '../popups/settings-port.js';
+import { createOperatorSettingsPort } from '../popups/operator-settings-port.js';
 import { openUnreadableRun } from '../popups/unreadable-run-port.js';
 import { createNotificationChannel, type NotificationSource } from '../popups/notifications.js';
 import { createPopupHost, type PopupHost } from '../popups/popup-host.js';
@@ -129,16 +149,12 @@ import { detectOutputMode, isCiEnv } from '../process/output-mode.js';
 import { resolveCopyOnSelect, resolveMouseMode, resolveRenderMode } from '../render/render-mode.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
-import { findProjectConfigDir } from '../config/paths.js';
+import { findProjectConfigDir, projectStateRoot } from '../config/paths.js';
 import { createPermissionsPort } from '../permissions/chat-permissions.js';
-import {
-  commandGrantRoot,
-  createCommandGrantStore,
-  type CommandGrantStore,
-} from '../permissions/command-grants.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import { askUserOption, createAskUserPort } from '../chat/ask-user-port.js';
+import { instructionsOptionFor } from '../instructions/options.js';
 import { assertRenderStoreAgree, type TranscriptEntry } from '../render/tui/session-view-model.js';
 import { lazyMentionReader, scopedMentionReader } from './mention-reader.js';
 import {
@@ -181,7 +197,11 @@ import {
   readSnapshotOf,
   type ChangeToken,
 } from '../history/change-probe.js';
-import { createFileTerminalOutbox, terminalOutboxStamp } from '../engine/terminal-outbox.js';
+import {
+  createFileTerminalOutbox,
+  readHeldTerminalRunIds,
+  terminalOutboxStamp,
+} from '../engine/terminal-outbox.js';
 import { terminalOutboxPath } from '../history/open.js';
 import { createRunViewFeed } from '../render/tui/run-view-feed.js';
 import { readParkedRuns } from '../render/tui/home-attention.js';
@@ -194,6 +214,7 @@ import { runMediaContinue } from './media-continue.js';
 import { readRunGates } from './run-gates.js';
 import { createNativeConsentPrompter } from './consent-card.js';
 import { resolveHomeChatAgent, type HomeAgentRequest, type HomeChatAgent } from './agent-start.js';
+import { reviewerFactsOf } from '../chat/reviewer-control.js';
 import { createAgentsPort } from './agents-port.js';
 import { createDefinedPort, createExportPort } from './defined-port.js';
 import { createPinPort } from './pin-port.js';
@@ -313,10 +334,11 @@ export const NO_USABLE_KEY_NOTICE = `This session’s provider has no usable key
 
 /** The agent a chat is built with: the session's own when it rebinds one, else the definition a `c` read (with its file for the consent prompt), else none. */
 function boundAgentOptions(
-  bound: Pick<BuiltChatSession, 'agent'> | undefined,
+  bound: Pick<BuiltChatSession, 'agent' | 'modelOrigin'> | undefined,
   resolvedAgent: HomeChatAgent | undefined,
-): Pick<BuildChatSessionOptions, 'agent' | 'mcpArtifact'> {
-  if (bound !== undefined) return { agent: bound.agent };
+): Pick<BuildChatSessionOptions, 'agent' | 'mcpArtifact' | 'boundModelOrigin'> {
+  if (bound !== undefined)
+    return { agent: bound.agent, boundModelOrigin: bound.modelOrigin ?? 'repository' };
   if (resolvedAgent === undefined) return {};
   return { agent: resolvedAgent.agent, mcpArtifact: resolvedAgent.artifact };
 }
@@ -351,6 +373,14 @@ export async function driveHome(deps: HomeDeps): Promise<ExitCode> {
 
 async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): Promise<ExitCode> {
   const nativeProcesses = nativeProcessesForInvocation(deps.invocation);
+  const notesPopupWork = new EgressWorkScope();
+  const notesPopupOwner: PopupWorkOwner = {
+    enter: (operation) => {
+      const run = () => notesPopupWork.retainWork(operation);
+      return ownership === undefined ? run() : ownership.surface.work.enter(run);
+    },
+    failure: (cause) => ownership?.surface.work.failure(cause),
+  };
   const grants = admitFsInvocation(deps.global);
   const now = deps.now ?? Date.now;
   const uuid = deps.uuid ?? randomUUID;
@@ -360,14 +390,35 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     ...(deps.homeDir === undefined ? {} : { home: deps.homeDir }),
   });
   const { config, projectConfigDir, homeDir, globalConfig, globalConfigPath } = initialConfig;
+  const fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
+  const here = fsPolicyWorkspace(fsPolicy);
+  let confinedOutput: ReturnType<typeof createNodeFsCapability> | undefined;
+  const homeConfinement = createSessionConfinement({
+    workspace: here,
+    home: homeDir,
+    operatorConfigPath: deps.global.configPath === undefined ? undefined : globalConfigPath,
+    preference: config.chat.confinement,
+    nodeTestOptIn: config.chat.nodeTestConfinement,
+    currentProject: true,
+    nativeProcesses,
+    hasExtraFilesystemRoots: () => fsPolicyHasExternalRoots(fsPolicy),
+    linuxFs: () =>
+      (confinedOutput ??= createNodeFsCapability({
+        workspaceDir: here,
+        operatorHomeDir: homeDir,
+        ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
+        tier: 'sandboxed',
+        readOnly: false,
+      })),
+  });
+  let confinementCheck: ReturnType<typeof setImmediate> | undefined;
+  let landingNotes: { config: typeof config.notes; notes: ChatNotes } | undefined;
   const startingModes = createStartingModeRuntime(initialConfig, true);
   const configReadObserver = startingModeConfigObserver(startingModes.authority);
-  const fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
   // "This directory", ONCE (MVP-11 unit 7, round 2): the canonical spelling of the directory the Home was opened in, the very root a run
   // records (`projectRootOf`) and the `working_dir` a chat records. Every reader that asks whether a run is this directory's (the lists,
   // the parked rows and their cards, the History and Active tabs, the popups' catalogue, `r`, the run host's resume) compares a run's root with this
   // text, never with `deps.global.cwd` as it was typed (`.`, `work/`, a symlink, a case variant).
-  const here = fsPolicyWorkspace(fsPolicy);
   // One chord history for every card the Home shows (ADR-0139 §4): the MCP consent card (this channel), the gate and budget cards and the
   // exit guard (the controller). What one answered, the next is locked against, so a key held through an answer cannot answer the next card.
   const chordHistory = createChordHistory();
@@ -384,6 +435,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   // whether the popup was opened on the landing or in a chat it hosts.
   const doctorScope = {};
   let lastSavedSessionId: string | undefined;
+  // An ended chat can return to the landing before its asynchronous cleanup finishes.
+  const retiringChats = new Map<string, number>();
   // The Home's one prompt flow. A flow's card note is not kept as a Home notice any more (ADR-0148 §6, MVP-11 unit 6): the provider popup ends
   // in its Done step or one notification, so nothing a step said outlives it.
   const promptFlow = { ...nativePrompt.flow };
@@ -436,22 +489,25 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   let runHost: RunHost | undefined = deps.run;
   // A store update alone is not visibility proof (it may be hidden, scrolled away or replaced).
   // Keep one content-free terminal fallback until its actual delivery is acknowledged.
-  let effectAttentionPending = false;
+  type AttentionNotice = typeof ABORTED_EFFECT_ATTENTION_NOTICE | NotesExportAttention;
+  const effectAttentionPending = new Set<AttentionNotice>();
   let effectAttentionDeliveryFailure: CliError | undefined;
-  const noteEffectAttention = (): void => {
-    effectAttentionPending = true;
+  const recordEffectAttention = (message: AttentionNotice): void => {
+    effectAttentionPending.add(message);
     if (!rendererActive || controller === undefined) return;
     const current = controller.getSnapshot();
     if (current.mode === 'chat' && current.session !== undefined)
-      current.session.store.notice(ABORTED_EFFECT_ATTENTION_NOTICE);
-    else controller.setProviderState(current.keyless, ABORTED_EFFECT_ATTENTION_NOTICE);
+      current.session.store.notice(message);
+    else controller.setProviderState(current.keyless, message);
   };
+  const noteEffectAttention = (): void => recordEffectAttention(ABORTED_EFFECT_ATTENTION_NOTICE);
   const flushEffectAttention = async (): Promise<void> => {
-    if (!effectAttentionPending) return;
+    if (effectAttentionPending.size === 0) return;
     try {
-      const deliver = () => deps.io.writeErrAcknowledged(`${ABORTED_EFFECT_ATTENTION_NOTICE}\n`);
+      const batch = [...effectAttentionPending];
+      const deliver = () => deps.io.writeErrAcknowledged(`${batch.join('\n')}\n`);
       await (ownership === undefined ? deliver() : ownership.surface.work.work.retainWork(deliver));
-      effectAttentionPending = false;
+      for (const message of batch) effectAttentionPending.delete(message);
     } catch (cause) {
       effectAttentionDeliveryFailure = new CliError('output_unavailable', '', { cause });
       ownership?.surface.work.failure(effectAttentionDeliveryFailure);
@@ -746,6 +802,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 homeDir,
                 deps.global.configPath === undefined ? undefined : globalConfigPath,
                 configReadObserver,
+                deps.global.cwd,
               ),
             ),
             assertAdmitting,
@@ -783,6 +840,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     };
     const providerSetup = createProviderSetupCoordinator({
       configReadObserver,
+      cwd: deps.global.cwd,
       flow: promptFlow,
       resolver: providers,
       policy: keyPolicy,
@@ -844,8 +902,15 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       deps.doctorProbes ??
       assembleDoctorProbes({
         noticeSurface: noticeSurfaceOf('home'), // the Home is a TTY surface: `/import`, never a shell command
+        confinement: homeConfinement,
         readConfig: () => {
           startingModes.read(deps.global.cwd);
+        },
+        instructions: {
+          cwd: deps.global.cwd,
+          home: homeDir,
+          config: () => startingModes.read(deps.global.cwd).config.instructions,
+          skillsEnabled: () => startingModes.read(deps.global.cwd).config.skills.enabled,
         },
         operatorHomeDir: homeDir,
         ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
@@ -899,12 +964,13 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
       }),
       currentDefault: readEffectiveDefault,
+      notesForNewChats: () => startingModes.read(deps.global.cwd).config.notes.indexTokens > 0,
       currentDefaultProvider: () => readEffectiveChat().defaultProvider,
       currentEffort: readEffectiveEffort,
       // Write to the SAME file the picker re-reads + the started session resolves (honors `--config`), so a `/models`
       // write is never a silent no-op to a different file (2.5.G S7). The effort rides the SAME atomic write; an
       // absent `reasoningEffort` (a non-reasoning model) leaves any prior effort default unchanged.
-      writeDefault: async (modelId, provider, reasoningEffort) => {
+      writeDefault: async (modelId, provider, reasoningEffort, chatDirectory) => {
         ownership?.surface.work.assertAdmitting();
         try {
           const prepared = prepareGlobalPreferences(
@@ -916,6 +982,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             homeDir,
             deps.global.configPath === undefined ? undefined : globalConfigPath,
             configReadObserver,
+            chatDirectory === undefined || chatDirectory === deps.global.cwd
+              ? deps.global.cwd
+              : [deps.global.cwd, chatDirectory],
           );
           // A plain Home picker write needs the same real disclosure evidence as setup, without adding another confirmation or terminal
           // owner: a rewrite is published behind the card the stand-alone chat's writer uses (`withDefaultModelCard`), a new file with none.
@@ -1012,6 +1081,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             readConfig: () => {
               startingModes.read(built.context.workingDir);
             },
+            instructions: {
+              cwd: built.context.workingDir,
+              home: homeDir,
+              config: () => config.instructions,
+              session: built.instructions,
+            },
             operatorHomeDir: homeDir,
             ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
             cwd: deps.global.cwd,
@@ -1019,6 +1094,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             resolver: providers,
             agentMcpServers: built.agent.mcp_servers ?? [],
             mcpSkipped: built.mcpSkipped,
+            confinement: built.confinement,
+            reviewer: () => reviewerFactsOf(built, store.reviewerState),
           });
         // Acquire-then-guard: once the subscription + frame interval exist, a throw in the remaining wiring must
         // reclaim them — and any spawned MCP child — rather than leak the timer/subscription (chatCommand's guard).
@@ -1048,7 +1125,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             uuid,
             // ADR-0059 per-message/session model attribution — resolve a model string → its `model_catalog.id` over
             // the SAME db (the Home's catalog is the one the picker refreshes), degrading to NULL when uncataloged.
-            resolveModelCatalogId: makeCatalogIdResolver(opened.db, { uuid, now }),
+            resolveModelCatalogId: makeCatalogIdResolver(opened.db, { uuid, now }, built.agent),
             // A RESUMED session continues the durable transcript past its last sequence number; a fresh one starts at 0.
             ...(opts.initialSequenceNumber === undefined
               ? {}
@@ -1096,7 +1173,18 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             // The `/mode` popup's `[s]` (ADR-0148 §3, §6; MVP-11 unit 8, OD-25): the startup-default writer's own flow on the Home's native
             // prompt, framed as the popup's confirmation (`Mode · Confirm · Done`), while this conversation is the one in front; what it came
             // to is returned for the popup to say or draw, and a fault after it is this chat's work owner's. Loaded when first asked for.
-            saveStartupDefault: async (mode, inChat) => {
+            autoRisks: autoRisksMemberOf(
+              startingModes,
+              () => built.context.workingDir,
+              () =>
+                flowText(
+                  displayPath(
+                    startingModes.configPath,
+                    displayRoots(built.context.workingDir, homeDir),
+                  ),
+                ),
+            ),
+            saveStartupDefault: async (mode, inChat, acceptRisks) => {
               const { saveChatStartupDefault } = await import('../popups/mode-confirm.js');
               return saveChatStartupDefault(
                 {
@@ -1104,6 +1192,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                   cwd: built.context.workingDir,
                   interactive: true,
                   flow: promptFlow,
+                  ...(acceptRisks === true ? { acceptRisks } : {}),
                   target: flowText(
                     displayPath(
                       startingModes.configPath,
@@ -1126,6 +1215,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 inChat,
               );
             },
+            notesFlow: nativePrompt.flow,
+            onInterruptedNotesExport: recordEffectAttention,
             readStartupDefault: () => readStartupDefault(startingModes, built.context.workingDir),
           },
         );
@@ -1155,9 +1246,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         persister.start();
         // Open a FRESH session; a RESUMED session already landed at idle inside AgentSession.resume — start() would
         // throw and re-emitting session:started would double a terminal-less lifecycle event.
-        if (opts.open) {
-          built.session.start();
-        }
+        if (opts.open) built.session.start();
+        else if (
+          built.notes === undefined &&
+          (built.instructions === undefined || built.instructions.option.mode === 'off')
+        )
+          void built.announceContextLoaded?.();
         // The `@`-mention completion reader (2.5.D, ADR-0061): a READ-ONLY fs jail at the session's fs-scope tier, from the one factory the
         // Home's own prompts use too (`mention-reader.ts`).
         const mentionReader = scopedMentionReader({
@@ -1170,10 +1264,16 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const runShellCommand = (
           command: string,
           args: readonly string[],
-        ): ReturnType<typeof built.session.runUserCommand> =>
-          built.workOwner === undefined
+        ): ReturnType<typeof built.session.runUserCommand> => {
+          if (built.undo?.busy === true)
+            return Promise.resolve({
+              kind: 'failed',
+              message: 'Undo is still applying file changes.',
+            });
+          return built.workOwner === undefined
             ? built.session.runUserCommand(command, args)
             : built.workOwner.enter(() => built.session.runUserCommand(command, args));
+        };
         const ownedTeardown =
           built.hostOwner === undefined
             ? undefined
@@ -1181,12 +1281,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 view?.release();
                 return built.hostOwner?.work.close() ?? Promise.resolve();
               };
-        let torn = false;
-        const teardown = async (): Promise<void> => {
+        const finishTeardown = async (): Promise<void> => {
           setAnnouncer(undefined);
           if (ownedTeardown !== undefined) return ownedTeardown();
-          if (torn) return; // idempotent — an error-path teardown racing an endChat must not double-close the MCP child
-          torn = true;
           cancelOnce(); // the session's sole terminal — persister marks the row 'ended'
           closeQuietly(deps.io, 'tool previews', store.sealToolPreviews);
           clearInterval(frame);
@@ -1202,13 +1299,27 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             }
           }
         };
+        let teardownWork: Promise<void> | undefined;
+        const teardown = (): Promise<void> => {
+          if (teardownWork !== undefined) return teardownWork;
+          const id = built.sessionId;
+          retiringChats.set(id, (retiringChats.get(id) ?? 0) + 1);
+          teardownWork = Promise.resolve()
+            .then(finishTeardown)
+            .then(() => {
+              const count = retiringChats.get(id) ?? 1;
+              if (count === 1) retiringChats.delete(id);
+              else retiringChats.set(id, count - 1);
+            });
+          return teardownWork;
+        };
         return {
           clear: () => startChat(built),
           resumeAfterFailedClear,
           store,
-          processLine: async (line, display) => {
+          processLine: async (line, display, source, admit) => {
             try {
-              await processLine(line, display);
+              await processLine(line, display, source, admit);
             } finally {
               if (persister?.hasSavedTurns === true) lastSavedSessionId = built.sessionId;
             }
@@ -1216,6 +1327,13 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           shouldStop,
           stopReason,
           sessionId: built.sessionId,
+          ...(built.requestContextState === undefined
+            ? {}
+            : { requestContextState: built.requestContextState }),
+          ...(built.undo === undefined ? {} : { undo: built.undo }),
+          ...(built.projectConfinementObservation === undefined
+            ? {}
+            : { projectConfinementObservation: built.projectConfinementObservation }),
           provider: built.agent.provider,
           teardown,
           onActivated: (isActive: () => boolean) => {
@@ -1250,6 +1368,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                     built.workOwner?.assertAdmitting();
                   },
                 });
+              if (
+                isActive() &&
+                (built.notes !== undefined ||
+                  (built.instructions !== undefined && built.instructions.option.mode !== 'off'))
+              ) {
+                await flushVisible?.();
+                if (isActive()) void built.announceContextLoaded?.();
+              }
             };
             return built.workOwner === undefined
               ? activate()
@@ -1276,7 +1402,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 },
               }),
           // ADR-0148 §3, §6: the settings popups (`/mode`, `/effort`, `/models`, `/permissions`: ADR-0137 §2 as a popup, over this session's
-          // own remembered commands and approvals) open over THIS session, applying through its own setters and announcing on the Home's
+          // own approvals) open over THIS session, applying through its own setters and announcing on the Home's
           // channel.
           ...(settings === undefined
             ? {}
@@ -1331,7 +1457,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     ): Promise<HomeChatSession> =>
       ownership === undefined ? factory() : ownership.hosts.construct(factory);
     const startChat = (
-      bound?: Pick<BuiltChatSession, 'agent' | 'context' | 'fsPolicy'>,
+      bound?: Pick<BuiltChatSession, 'agent' | 'context' | 'fsPolicy' | 'undo' | 'modelOrigin'>,
       agentRequest?: HomeAgentRequest,
     ): Promise<HomeChatSession> =>
       constructChat(async (host) => {
@@ -1376,7 +1502,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // The same rule the Home's status line reads (`nextChatSettings`), so the line says what this chat is built from.
         const effectiveChat = applyInvocationDefault(start.loaded, invocationDefault).config.chat;
         const nextChat = nextChatSettings(effectiveChat, config.chat);
-        const { defaultModel, defaultProvider } = nextChat;
+        const { defaultModel, defaultProvider, defaultModelSource } = nextChat;
         // The Home is always a terminal with a person at it: it can always ask (ADR-0132).
         const askPort = createAskUserPort();
         askPort.bind(store);
@@ -1385,9 +1511,27 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const boundAgent = boundAgentOptions(bound, resolvedAgent);
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildSession ?? buildChatSession)({
+            requestContext: 'chat',
+            notesConfig: start.loaded.config.notes,
+            undoConfig: start.loaded.config.undo,
+            deferInstructionsUntilPaint: true,
+            instructions: instructionsOptionFor(
+              start.loaded.config.instructions,
+              {},
+              askPort.instructions,
+              start.loaded.config.skills,
+            ),
+            onRequestContextFault: (notice) => {
+              store.notice(notice);
+            },
+            onRequestContextSent: (notice) => {
+              store.notice(notice);
+            },
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
             operatorHomeDir: homeDir,
+            operatorConfigPath:
+              deps.global.configPath === undefined ? undefined : start.loaded.globalConfigPath,
             ...(deps.outputStoreFactory === undefined
               ? {}
               : { outputStoreFactory: deps.outputStoreFactory }),
@@ -1409,11 +1553,15 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             fsPolicy: bound?.fsPolicy ?? fsPolicy,
             chat: {
               ...config.chat,
+              ...chatDriverPreferenceFields(start.loaded.config.chat),
               defaultMode: start.loaded.config.chat.defaultMode,
               defaultModeSource: start.loaded.config.chat.defaultModeSource,
+              promptCache: start.loaded.config.chat.promptCache,
               ...(bound === undefined ? {} : { fsScope: bound.context.fsScopeTier }),
               defaultModel,
               defaultProvider,
+              defaultModelSource,
+              reviewer: effectiveChat.reviewer,
               reasoningEffort: nextChat.reasoningEffort,
             },
             ...(config.maxTokensEstimate === undefined
@@ -1459,6 +1607,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const built = host === undefined ? await build() : await host.build(build);
         host?.work.assertAdmitting();
         ownership?.surface.work.assertAdmitting();
+        if ((bound?.undo?.describe().files ?? 0) > 0)
+          store.notice('Resume the previous chat and open /undo to see its covered changes.');
         return wireHomeChatSession(built, store, { open: true });
       });
 
@@ -1504,6 +1654,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       initialRestore = false,
       preloaded?: ReturnType<OpenedSessionStore['store']['loadFull']>,
       restoreSignal?: AbortSignal,
+      contextState?: ChatRequestContext,
+      retainedUndo?: ChatUndo,
+      retainedProjectConfinement?: ProjectConfinementObservation,
     ): Promise<HomeChatSession> =>
       constructRestoredChat(restoreSignal, async (host) => {
         let start = startingModes.resolve(deps.global.cwd);
@@ -1537,7 +1690,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const storeRef: { current?: ChatStoreController } = {};
         const askPort = createAskUserPort();
         const pendingNotes: string[] = [];
-        const noteToStore = (text: string): void => {
+        const noteToStore = (text: string): undefined => {
           if (storeRef.current !== undefined) storeRef.current.notice(text);
           else pendingNotes.push(text);
         };
@@ -1545,9 +1698,27 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           noteToStore(budgetWarningText(warning));
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildResumedSession ?? buildResumedChatSession)({
+            reseated: target !== undefined,
+            requestContext: 'chat',
+            notesConfig: start.loaded.config.notes,
+            undoConfig: start.loaded.config.undo,
+            deferInstructionsUntilPaint: true,
+            instructions: instructionsOptionFor(
+              start.loaded.config.instructions,
+              {},
+              askPort.instructions,
+              start.loaded.config.skills,
+            ),
+            ...(contextState === undefined ? {} : { requestContextState: contextState }),
+            ...(retainedUndo === undefined ? {} : { retainedUndo }),
+            ...(retainedProjectConfinement === undefined ? {} : { retainedProjectConfinement }),
+            onRequestContextFault: noteToStore,
+            onRequestContextSent: noteToStore,
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
             operatorHomeDir: homeDir,
+            operatorConfigPath:
+              deps.global.configPath === undefined ? undefined : start.loaded.globalConfigPath,
             ...(deps.outputStoreFactory === undefined
               ? {}
               : { outputStoreFactory: deps.outputStoreFactory }),
@@ -1555,8 +1726,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
             chat: {
               ...config.chat,
+              ...chatDriverPreferenceFields(start.loaded.config.chat),
+              defaultModel: start.loaded.config.chat.defaultModel,
+              defaultProvider: start.loaded.config.chat.defaultProvider,
+              defaultModelSource: start.loaded.config.chat.defaultModelSource,
+              reviewer: start.loaded.config.chat.reviewer,
               defaultMode: start.loaded.config.chat.defaultMode,
               defaultModeSource: start.loaded.config.chat.defaultModeSource,
+              promptCache: start.loaded.config.chat.promptCache,
             },
             fsPolicy,
             ...(config.maxTokensEstimate === undefined
@@ -1656,11 +1833,34 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         }
       });
 
-    const reseatChat = (
+    const reseatChat = async (
       sessionId: string,
       target: ReseatTarget,
       transcript: readonly TranscriptEntry[],
-    ) => restoreChat(sessionId, target, transcript);
+      contextState?: ChatRequestContext,
+      undo?: ChatUndo,
+      projectConfinementObservation?: ProjectConfinementObservation,
+    ) => {
+      undo?.holdForReseat();
+      try {
+        const replacement = await restoreChat(
+          sessionId,
+          target,
+          transcript,
+          false,
+          undefined,
+          undefined,
+          contextState,
+          undo,
+          projectConfinementObservation,
+        );
+        if (replacement.undo !== undo) await undo?.abandonReseat();
+        return replacement;
+      } catch (error) {
+        await undo?.abandonReseat();
+        throw error;
+      }
+    };
     /** The `/resume` popup while the controller holds it open ({@link resumeFrame}): the picker and the restore are its two stages. */
     let resumeFlow: FramedFlow | undefined;
     /**
@@ -1943,22 +2143,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             .catch((cause: unknown) => ownership?.surface.work.failure(cause));
         resolve(EXIT_CODES.success);
       };
-      const openHomeGrants = (): CommandGrantStore => {
-        // The project directory is found again every time, as a chat finds it when it is built (`openCommandGrants`): a `.relavium/` that
-        // appeared (a checkout, a pull, another terminal's `relavium init`) or went away since this Home started changes the root a chat
-        // keys its grants by, and a sheet that kept the old one would list nothing while the chat's grant runs unasked.
-        let currentConfigDir: string | undefined;
-        try {
-          currentConfigDir = findProjectConfigDir(deps.global.cwd, homeDir);
-        } catch {
-          // A home that cannot be resolved safely: grants then key by the working directory, as in a chat.
-        }
-        return createCommandGrantStore({
-          homeDir,
-          projectRoot: commandGrantRoot(deps.global.cwd, currentConfigDir),
-          keychain,
-        });
-      };
       // `/run`: the picker, the form and the confirmation on the native prompt flow, then the host's single-flight start
       // (ADR-0139 §2, §7). The catalog finds the project directory afresh, so a `/init` in this Home is seen at once.
       const launchCatalog = createProjectCatalog({
@@ -1985,7 +2169,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         } catch {
           configDir = undefined; // no project resolves safely: the pins of the working directory, which hold none
         }
-        return commandGrantRoot(deps.global.cwd, configDir);
+        return projectStateRoot(deps.global.cwd, configDir);
       };
       /** The latest run of each workflow in this directory, by slug, by the canonical root the runs recorded (`here`). */
       const latestRunPerWorkflow = () =>
@@ -2023,7 +2207,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       const history = {
         ...createHistorySource({
           reader: runReader,
-          listRunPins: () => definedPins.listPins({ kind: 'run' }),
+          listRunPins: () => definedPins.listPins({ kind: 'run', excludeArchivedRuns: true }),
           projectRoot: here,
           paths: displayRoots(deps.global.cwd, homeDir),
           now,
@@ -2065,6 +2249,29 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         now,
         models: () => models.load().entries,
       });
+      let homeSkillsCache:
+        | {
+            readonly readAt: number;
+            readonly result: ReturnType<typeof settleSkillsScan> | undefined;
+          }
+        | undefined;
+      const readHomeSkills = (refresh = false) => {
+        const readAt = performance.now();
+        if (!refresh && homeSkillsCache !== undefined && readAt - homeSkillsCache.readAt < 1_000)
+          return homeSkillsCache.result;
+        let result;
+        try {
+          const current = startingModes.read(deps.global.cwd).config;
+          if (current.instructions.enabled && current.skills.enabled) {
+            const work = resolveWorkRoot(deps.global.cwd, homeDir);
+            result = settleSkillsScan(scanSkills(work, homeDir), new Set());
+          }
+        } catch {
+          // A blocked catalog leaves the normal Home commands usable.
+        }
+        homeSkillsCache = { readAt, result };
+        return result;
+      };
       controller = createHomeController({
         plainGlyphs: !deps.global.color,
         // The alternate screen slides between the Home's two pages; inline swaps them (MVP-11 unit 7).
@@ -2072,6 +2279,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
         chordHistory,
         popupOpen: () => popups?.getSnapshot().open === true,
+        queueInputOwned: () => nativePrompt.ui.getSnapshot().active,
         // `/doctor` opens its popup on the Home's host (ADR-0148 §8): the Home's own doctor, or the chat's in front.
         openDoctor: ({ deep, chat }) => {
           openOnHome((host) =>
@@ -2085,20 +2293,117 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         },
         // `/agent`, `/cost`, `/workflows` and `/help` open their report popup on the Home's host (ADR-0148 §10) over the chat in front, with its
         // port.
-        openReport: ({ line, chat, turnInFlight }) => {
+        readHomeSkills,
+        openSkills: () => {
           openOnHome((host) =>
-            openReport({ host, port: chat, line, origin: 'chat', turnInFlight }),
+            openSkills({
+              host,
+              origin: 'home',
+              workOwner: notesPopupOwner,
+              turnInFlight: () => homeInputSealed || controller?.getSnapshot().mode !== 'home',
+              skills: {
+                read: () => readHomeSkills(true),
+                imports: createSkillImportPort(deps.global.cwd, homeDir),
+              },
+            }),
+          );
+        },
+        openNotes: () => {
+          openOnHome(async (host) => {
+            let fresh: typeof config.notes;
+            try {
+              fresh = startingModes.read(deps.global.cwd).config.notes;
+            } catch (error) {
+              if (!(error instanceof ConfigError)) throw error;
+              notifications.notify(
+                'Notes could not open. Check the CLI configuration.',
+                homeAnnouncements,
+              );
+              return;
+            }
+            if (landingNotes === undefined || !deepStructuralEquals(landingNotes.config, fresh)) {
+              landingNotes = {
+                config: fresh,
+                notes: new ChatNotes(homeDir, deps.global.cwd, fresh, true, false, now),
+              };
+            }
+            await openNotes({
+              host,
+              notes: {
+                notes: landingNotes.notes,
+                cwd: deps.global.cwd,
+                home: homeDir,
+                extraInstructions: () =>
+                  startingModes.read(deps.global.cwd).config.instructions.extraFiles,
+                nativeProcesses,
+                onInterruptedExport: recordEffectAttention,
+                modelContextEnabled: fresh.indexTokens > 0,
+                flow: nativePrompt.flow,
+              },
+              origin: 'home',
+              workOwner: notesPopupOwner,
+              turnInFlight: () => homeInputSealed || controller?.getSnapshot().mode !== 'home',
+            });
+          });
+        },
+        openReport: ({ line, chat, turnInFlight, submitApprovedSkill }) => {
+          openOnHome((host) =>
+            openReport({
+              host,
+              port: chat,
+              line,
+              origin: 'chat',
+              turnInFlight,
+              ...(submitApprovedSkill === undefined ? {} : { submitApprovedSkill }),
+            }),
           );
         },
         // The settings popups (ADR-0148 §3, §6) open on the Home's host: over the chat in front with its port, or (`/models`) over the bare
         // Home with the Home's own, the origin said by the port's surface.
-        openSettings: ({ command, chat, closed }) => {
+        operatorSettings: {
+          ...createOperatorSettingsPort(startingModes, deps.global.cwd, deps.global, () => {
+            ownership?.surface.work.assertAdmitting();
+            if (homeInputSealed) throw new CliError('invalid_invocation', 'Home is closing.');
+          }),
+          assertMaintenanceAdmitting: () => {
+            if (controller?.getSnapshot().mode !== 'home')
+              throw new CliError(
+                'invalid_invocation',
+                'Return to the idle Home before changing settings.',
+              );
+          },
+          history: {
+            ...createHistoryArchiveStore(opened.db, here, {
+              uuid,
+              now,
+              heldSessions: () => new Set(retiringChats.keys()),
+              heldRuns: () => {
+                const held = new Set(readHeldTerminalRunIds(terminalOutboxPath(homeDir)));
+                const active = hostedRuns.snapshot().active?.runId;
+                if (active !== undefined) held.add(active);
+                return held;
+              },
+            }),
+            projectRoot: here,
+            database: opened.db.$client.name,
+            changed: changeProbe.bump,
+          },
+        },
+        openSettings: ({ command, section, risksFirst, chat, closed }) => {
           openOnHome((host) =>
             openSettings({
               host,
               port: chat,
               command,
+              section,
+              ...(risksFirst === true ? { risksFirst } : {}),
               origin: chat.surface === 'home' ? 'home' : 'chat',
+              ...(chat.surface === 'home' && command === 'operator'
+                ? {
+                    openDoctor: () =>
+                      openDoctor({ host, port: homeDoctor, deep: false, origin: 'home' }),
+                  }
+                : {}),
               ...(closed === undefined ? {} : { closed }),
             }),
           );
@@ -2228,23 +2533,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             { host: hostedRuns, flow: promptFlow, assertAdmitting: assertHomeAdmitting },
             runId,
           ),
-        // The bare Home's `/permissions` (ADR-0137 §3, ADR-0140 §3): its popup. The project's remembered commands,
-        // over the very store a chat and `relavium permissions` read, and the repository's `[chat]` allowlist as a chat started now would
-        // resolve it (read again from disk, like the `/models` readers above), listed read-only. Nothing is read until the popup opens,
-        // and it is read again every time it does.
+        // The bare Home's `/permissions` (ADR-0137 §3, ADR-0140 §3): its popup. The repository's `[chat]` allowlist as a chat started now
+        // would resolve it (read again from disk, like the `/models` readers above), listed read-only; nothing is remembered, so there is
+        // no store to read. Nothing is read until the popup opens, and it is read again every time it does.
         permissions: createPermissionsPort(
           {
             allowlist: () => {
               const chat = readEffectiveChat();
               return { commands: chat.allowedCommands, globs: chat.allowedCommandGlobs };
-            },
-            // A store holds the digest key it first read for as long as it lives, and this Home lives as long as the person uses it:
-            // another terminal's `revoke --all`, then a new grant, would leave a long-lived store listing nothing while a chat that
-            // starts afterwards runs the new grant unasked. So every read and every withdrawal opens its own store.
-            grants: {
-              list: () => openHomeGrants().list(),
-              revokeById: (id) => openHomeGrants().revokeById(id),
-              matches: (argv) => openHomeGrants().matches(argv),
             },
             session: undefined,
           },
@@ -2291,9 +2587,18 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // `startup`, read through the invocation's own runtime); saving is the startup-default writer's own flow, framed as the confirmation
         // popup (`Mode · Confirm · Done`: the chord confirmation, the Done step that names the file). Loaded when first asked for, as the
         // popups are. What it resolves with is what the popup says: its Done step, ONE notification (a declined confirmation) or a step back.
+        confinement: homeConfinement,
         startupMode: {
           read: () => readStartupDefault(startingModes, deps.global.cwd),
-          save: async (mode) => {
+          autoRisks: autoRisksMemberOf(
+            startingModes,
+            () => deps.global.cwd,
+            () =>
+              flowText(
+                displayPath(startingModes.configPath, displayRoots(deps.global.cwd, homeDir)),
+              ),
+          ),
+          save: async (mode, acceptRisks) => {
             const { saveHomeStartupDefault } = await import('../popups/mode-home.js');
             return saveHomeStartupDefault(
               {
@@ -2301,6 +2606,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 cwd: deps.global.cwd,
                 interactive: true,
                 flow: promptFlow,
+                ...(acceptRisks === true ? { acceptRisks } : {}),
                 target: flowText(
                   displayPath(startingModes.configPath, displayRoots(deps.global.cwd, homeDir)),
                 ),
@@ -2325,6 +2631,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ui: nativePrompt.ui,
             flushVisible,
             assertAdmitting: assertHomeAdmitting,
+            prepareInstructions: () => prepareInstructionInit(deps.global.cwd, homeDir, now),
           });
         },
         providerSetup: {
@@ -2537,6 +2844,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // nothing and moves no cursor, so writing it mid-frame cannot corrupt ink's line accounting. ABSENT when
         // `[preferences].copy_on_select = false`: the selection still highlights, and `/copy` still copies.
         reviewClipboard: clipboard,
+        writeApprovalControl: writeControl,
         ...(copyOnSelect ? { clipboard } : {}),
       };
       const mount = () =>
@@ -2570,6 +2878,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               alternateScreen,
             })
           : deps.render(props, { alternateScreen, interactive });
+      confinementCheck ??= setImmediate(() => void homeConfinement.detect());
       instance = ownedMount === undefined ? mount() : ownedMount.acquire(mount);
       void (ownedMount?.exited ?? instance.waitUntilExit()).then(
         () => {
@@ -2602,16 +2911,21 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     ownership?.surface.work.failure(cause);
     throw cause;
   } finally {
+    if (confinementCheck !== undefined) clearImmediate(confinementCheck);
     stopWaitingForRoom?.();
     promptFlow.cancel();
+    notesPopupWork.seal();
     if (ownership !== undefined) {
       stopHomeInput();
       ownership.releaseViews();
       // Start every independent cleanup before awaiting any actual native acknowledgement.
       const closing = [
+        homeConfinement.close(),
         ownedMount?.close() ?? Promise.resolve(),
         ownedJob?.close() ?? Promise.resolve(),
         ownership.hosts.close(),
+        // Landing Notes work belongs to the surface and can settle after the mounted hosts.
+        notesPopupWork.done,
         // A hosted leg is cancelled and joined here, while the shared connection it writes to is still open: the
         // surface closes that connection only after every one of these has settled (ADR-0139 §6).
         runHost?.close() ?? Promise.resolve(),
@@ -2653,6 +2967,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       // A hosted leg (only an injected host can have one here: a Home with no invocation registers no owner) is
       // joined BEFORE the shared db closes, as in the owned path.
       await runHost?.close().catch(() => undefined);
+      await homeConfinement.close();
+      await notesPopupWork.done;
       if (unmounted && pasteDisabled && mouseDisabled) await flushEffectAttention();
       // Always close the shared db, except under a leg `close` gave up on: it may still be writing to it, so the handle is left to the
       // process's exit, which the leg's armed finite-exit bound brings (ADR-0139 §6).

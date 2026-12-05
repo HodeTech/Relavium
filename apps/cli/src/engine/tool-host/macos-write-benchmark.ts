@@ -28,7 +28,12 @@ const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: { fs: host } }
 const policy = buildTurnPolicy('auto', {
   governed: governedToolIds(BUILTIN_TOOLS),
   cache: new ApprovalCache(),
+  autoAccepted: () => true,
   commandPaths: undefined,
+  reviewer: undefined,
+  commandProject: { workRoot: root, authorisedRoots: [root], tempDir: undefined },
+  instructionFloor: undefined,
+  decisionLog: undefined,
   prompt: () => Promise.reject(new Error('benchmark unexpectedly requested interactive approval')),
 });
 assert.ok(policy.confirm);

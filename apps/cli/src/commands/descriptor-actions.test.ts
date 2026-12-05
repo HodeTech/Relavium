@@ -78,7 +78,55 @@ const cases: readonly Case[] = [
     options: { agent: 'helper' },
   },
   { id: 'chat', argv: ['chat', '--continue'], positionals: [], options: { continue: true } },
+  {
+    id: 'chat',
+    argv: ['chat', '--managed', 'example'],
+    positionals: [],
+    options: { managed: 'example' },
+  },
+  {
+    id: 'init',
+    argv: ['init', '--managed', 'example', '--mount', 'empty-volume', '--revision', 'abcd'],
+    positionals: [],
+    options: { managed: 'example', mount: 'empty-volume', revision: 'abcd' },
+  },
+  {
+    id: 'chat',
+    argv: ['chat', '--no-instructions'],
+    positionals: [],
+    options: { instructions: false },
+  },
+  {
+    id: 'chat',
+    argv: ['chat', '--continue', '--trust-instructions'],
+    positionals: [],
+    options: { continue: true, trustInstructions: true },
+  },
+  {
+    id: 'chat',
+    argv: ['chat', '--model', 'm', '--provider', 'anthropic', '--print', '-'],
+    positionals: [],
+    options: { model: 'm', provider: 'anthropic', print: '-' },
+  },
+  {
+    id: 'chat',
+    argv: ['chat', '-p', 'task', '--mode', 'auto', '--accept-auto-risks', '1'],
+    positionals: [],
+    options: { print: 'task', mode: 'auto', acceptAutoRisks: '1' },
+  },
   { id: 'chat-resume', argv: ['chat-resume', 's1'], positionals: ['s1'], options: {} },
+  {
+    id: 'chat-resume',
+    argv: ['chat', 'resume', 's1', '--no-instructions'],
+    positionals: ['s1'],
+    options: { instructions: false },
+  },
+  {
+    id: 'chat-resume',
+    argv: ['chat', 'resume', 's1', '--trust-instructions'],
+    positionals: ['s1'],
+    options: { trustInstructions: true },
+  },
   { id: 'chat-list', argv: ['chat-list'], positionals: [], options: {} },
   {
     id: 'chat-export',
@@ -337,7 +385,6 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
         'provider',
         'media',
         'permissions',
-        'init',
         ...COMMAND_DESCRIPTORS.filter(
           (entry) => entry.path[0] === 'chat' && entry.path.length > 1,
         ).map((entry) => entry.path.join('.')),
@@ -422,9 +469,14 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
       ['gate', 'allowMcpStdio'],
       ['budget.resume', 'allowMcpStdio'],
     ]);
+    expect(options.filter((option) => option.optional || option.hasDefault)).toEqual([]);
     expect(
-      options.filter((option) => option.optional || option.negate || option.hasDefault),
-    ).toEqual([]);
+      options.filter((option) => option.negate).map((option) => [option.path, option.binding]),
+    ).toEqual([
+      ['chat', 'instructions'],
+      ['chat.resume', 'instructions'],
+      ['chat-resume', 'instructions'],
+    ]);
     expect(
       nodes
         .find((node) => node.path === 'gate')
@@ -447,6 +499,13 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
       ['run', 'wf', 'extra'],
       ['media', 'prune-temporaries', 'extra'],
       ['permissions', 'list', 'extra'],
+      ['chat', '--model', 'm', 'resume', 's1'],
+      ['chat', 'resume', 's1', '--model', 'm'],
+      ['chat', 'list', '--provider', 'anthropic'],
+      ['chat', '-p', 'hello', 'export', 's1'],
+      ['chat-resume', 's1', '-p', 'hello'],
+      ['chat', '--agent', 'a', '--model', 'm'],
+      ['chat', '--continue', '-p', 'hello'],
       ['permissions', 'revoke', '1', '2'],
     ].map((argv) => ({ argv })),
   )(
@@ -497,6 +556,39 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
     expect(await parse(['list', '--agents'])).toBe(1);
     expect(await parse(['list', '--agents', '--runs'])).toBe(0);
   });
+
+  it.each([
+    ['list', '--mode', 'auto'],
+    ['list', '--accept-auto-risks', '1'],
+    ['export', 'x', '--mode', 'auto'],
+    ['resume', 'x', '--accept-auto-risks', '1'],
+    ['list', '--model', 'm'],
+  ])(
+    'refuses a chat start option beside the chat subcommand (chat %s %s) before the subcommand runs',
+    async (...argv) => {
+      const { io } = capture();
+      const execute = vi.fn(() => Promise.resolve(0 as const));
+      const context = {
+        io,
+        global: {
+          json: false,
+          color: false,
+          cwd: '/test',
+          configPath: undefined,
+          verbosity: 'normal' as const,
+        },
+        result: {},
+      };
+      const program = buildProgram(io, { context, execute });
+      program.exitOverride();
+      await expect(program.parseAsync(['node', 'relavium', 'chat', ...argv])).rejects.toMatchObject(
+        {
+          message: 'Chat start options cannot be combined with a chat subcommand.',
+        },
+      );
+      expect(execute).not.toHaveBeenCalled();
+    },
+  );
 
   it('dispatches explicit init through its implemented descriptor', async () => {
     const execute = vi.fn(() => Promise.resolve(0 as const));

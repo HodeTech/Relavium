@@ -46,6 +46,8 @@ export interface PopupControl {
   /** One lower-case letter or digit. */
   readonly key: string;
   readonly verb: string;
+  /** A labelled held-key repeat or release must not run this control. */
+  readonly firstPressOnly?: true | undefined;
   /**
    * The Delete key is this control too (a terminal reports it as `Delete` or as `Backspace`), on a step with no filter, where it edits nothing:
    * `/permissions`' `[d] / Del withdraw`. The legend names both keys.
@@ -75,8 +77,16 @@ export interface PopupStep {
   readonly controls?: readonly PopupControl[] | undefined;
   /** What `Enter` does on this step, as the legend says it (`apply`, `select`, `details`); absent ⇒ `Enter` does nothing here. */
   readonly enter?: string | undefined;
+  /** A disclosure advances only after every report row fits on the acknowledged frame. */
+  readonly wholeReport?: true | undefined;
   /** The step has a filter line that typed text goes into. */
   readonly filter?: boolean | undefined;
+  /** A bounded integer entry uses the text line and discards its draft on Esc. */
+  readonly integerEntry?: true | undefined;
+  /** A bounded text entry uses the text line and discards its draft on Esc. */
+  readonly textEntry?: true | undefined;
+  /** A deliberate selection may write. Ignore Enter repeated through step transitions. */
+  readonly deliberateEnter?: true | undefined;
   /** The row a list step opens on: the CURRENT value, so a bare `Enter` changes nothing (§3). Absent ⇒ the first row that can act. */
   readonly initialRow?: string | undefined;
   /**
@@ -101,6 +111,8 @@ export interface PopupStep {
    * still counts the steps that led to it (`back`), so it reads `✓ Release ╌╌ ◉ Done`.
    */
   readonly final?: true | undefined;
+  /** A final step whose already authorized work must settle before it can close. */
+  readonly waitForResult?: true | undefined;
   /**
    * The step is a confirmation line answered by its answer key and by nothing else (ADR-0148 §3 and §8): `Ctrl+Y` (the default), or `Enter`
    * (`key: 'enter'`, {@link LineAnswerKey}); it also says `holds: 'chord'`. The key answers it only through the host's chord guard
@@ -113,9 +125,13 @@ export interface PopupStep {
     | {
         readonly verb: string;
         readonly key?: LineAnswerKey | undefined;
+        /** For an Enter line, the specific control that arms it when the report has other controls. */
+        readonly armedBy?: string | readonly string[] | undefined;
         readonly deny?: string | undefined;
       }
     | undefined;
+  /** A report is reviewed on this step before its confirmation is armed. */
+  readonly chordOnDemand?: true | undefined;
   /**
    * The keys the legend keeps longest when the row does not fit, most important first (a control letter, `Enter`); every other key of the
    * step goes first. The way back is always kept.
@@ -150,11 +166,14 @@ export interface PopupSpec {
 /** The state of one step while the popup is open. */
 export interface PopupStepState {
   readonly content: PopupContent;
+  readonly chordArmed?: true | undefined;
   /** The highlighted row, an index into the rows the filter leaves. */
   readonly selected: number;
   /** The first line of a report that is shown. */
   readonly offset: number;
   readonly filter: string;
+  readonly replaceEntry?: true | undefined;
+  readonly entryBounds?: { readonly min: number; readonly max: number } | undefined;
   /**
    * The letters the step answers to NOW, when the command set them with its content ({@link withContent}): a control that exists only once
    * the data is read (`/cost`'s `[r]`, offered only when something is held). Absent ⇒ the step's own `controls`. `[]` ⇒ none.
@@ -340,6 +359,28 @@ export function enterStep(frame: PopupFrame, stepIndex: number): PopupFrame {
   return { ...frame, steps, stepIndex };
 }
 
+export interface PopupNumericEntry {
+  readonly value: string;
+  readonly min: number;
+  readonly max: number;
+}
+
+export function withEntry(frame: PopupFrame, index: number, entry: PopupNumericEntry): PopupFrame {
+  return {
+    ...frame,
+    steps: frame.steps.map((state, at) =>
+      at === index
+        ? {
+            ...state,
+            filter: entry.value.slice(0, 32),
+            replaceEntry: true,
+            entryBounds: { min: entry.min, max: entry.max },
+          }
+        : state,
+    ),
+  };
+}
+
 /** A popup frame as it opens: on its initial step (the first unless the spec names another), every step in its initial state. */
 export function openFrame(spec: PopupSpec, runId: number): PopupFrame {
   const initial = spec.initialStep ?? 0;
@@ -469,11 +510,20 @@ export function currentStep(frame: PopupFrame): {
   const rowControls = row?.controls;
   const enter = row?.enterVerb ?? state.enter;
   const controls = rowControls ?? state.controls;
-  if (controls === undefined && enter === undefined) return { spec, state };
+  const waitingForArm = spec.chordOnDemand === true && state.chordArmed !== true;
+  if (
+    controls === undefined &&
+    enter === undefined &&
+    !waitingForArm &&
+    row?.deliberateEnter !== true
+  )
+    return { spec, state };
   return {
     spec: {
       ...spec,
+      ...(waitingForArm ? { chord: undefined, holds: undefined } : {}),
       ...(controls === undefined ? {} : { controls }),
+      ...(row?.deliberateEnter === true ? { deliberateEnter: true } : {}),
       ...enterOverride(enter),
     },
     state,
@@ -586,7 +636,11 @@ export function reducePopupKey(input: string, key: PopupKey, step: PopupStep): P
   }
   if (key.ctrl === true || key.meta === true || input.length === 0) return { kind: 'none' };
   const control = step.controls?.find((entry) => entry.key === input);
-  if (control !== undefined) return { kind: 'control', key: control.key };
+  if (control !== undefined)
+    return control.firstPressOnly === true &&
+      (key.eventType === 'repeat' || key.eventType === 'release')
+      ? { kind: 'none' }
+      : { kind: 'control', key: control.key };
   // Typed text goes only into a text field (§3): a step with no filter takes no typing.
   return step.filter === true ? { kind: 'append', text: input } : { kind: 'none' };
 }
@@ -817,11 +871,35 @@ function moveIn(
 }
 
 function edited(frame: PopupFrame, state: PopupStepState, filter: string): PopupFold {
-  const next = { ...state, filter };
+  const next = {
+    ...state,
+    filter,
+    ...(state.replaceEntry === true ? { replaceEntry: undefined } : {}),
+  };
   return {
     kind: 'frame',
     frame: withStep(frame, { ...next, selected: firstEnabled(visibleRows(next)) }),
   };
+}
+
+function adjustEntry(
+  frame: PopupFrame,
+  state: PopupStepState,
+  action: NavigationAction,
+): PopupFold {
+  const bounds = state.entryBounds;
+  if (bounds === undefined) return { kind: 'unchanged' };
+  const current = /^[0-9]+$/u.test(state.filter) ? Number(state.filter) : bounds.min;
+  const value =
+    action.kind === 'jump'
+      ? action.to === 'first'
+        ? bounds.min
+        : bounds.max
+      : Math.max(
+          bounds.min,
+          Math.min(bounds.max, current - action.delta * (action.kind === 'page' ? 10 : 1)),
+        );
+  return edited(frame, state, String(value));
 }
 
 /**
@@ -829,9 +907,17 @@ function edited(frame: PopupFrame, state: PopupStepState, filter: string): Popup
  * step (§3). A disarmed line steps back the same way, answered by nothing.
  */
 function foldBack(frame: PopupFrame, state: PopupStepState, leaving: boolean): PopupFold {
-  if (leaving && state.filter.length > 0) return edited(frame, state, '');
+  if (
+    leaving &&
+    state.filter.length > 0 &&
+    currentStep(frame).spec.integerEntry !== true &&
+    currentStep(frame).spec.textEntry !== true
+  )
+    return edited(frame, state, '');
   const back = backOf(frame.spec, frame.stepIndex);
-  return back >= 0 ? { kind: 'frame', frame: { ...frame, stepIndex: back } } : { kind: 'close' };
+  const next =
+    currentStep(frame).spec.textEntry === true ? withStep(frame, { ...state, filter: '' }) : frame;
+  return back >= 0 ? { kind: 'frame', frame: { ...next, stepIndex: back } } : { kind: 'close' };
 }
 
 /** The ids of the options a form's state has chosen: what `Enter` applies (a field the form does not have, or one with no option, is absent). */
@@ -881,6 +967,7 @@ export function foldPopupAction(
   pageRows: number,
 ): PopupFold {
   const { spec, state } = currentStep(frame);
+  if (spec.waitForResult === true && state.content.kind === 'loading') return { kind: 'unchanged' };
   // A step that is still loading has nothing to answer: its `Enter`, its controls and its chord do nothing until its content lands.
   const loading = state.content.kind === 'loading';
   switch (action.kind) {
@@ -899,16 +986,36 @@ export function foldPopupAction(
       return foldEnter(spec, state);
     case 'control':
       return loading ? { kind: 'unchanged' } : { kind: 'control', key: action.key };
-    case 'append':
-      return edited(frame, state, state.filter + action.text);
+    case 'append': {
+      const input = spec.integerEntry === true ? action.text.trim() : action.text;
+      const text = (state.replaceEntry === true ? '' : state.filter) + input;
+      return edited(
+        frame,
+        state,
+        spec.integerEntry === true && (text.length > 32 || /[^0-9]/u.test(text))
+          ? 'Invalid input'
+          : spec.textEntry === true
+            ? text.slice(0, 4096)
+            : text,
+      );
+    }
     case 'backspace':
       return state.filter.length === 0
         ? { kind: 'unchanged' }
-        : edited(frame, state, Array.from(state.filter).slice(0, -1).join(''));
+        : edited(
+            frame,
+            state,
+            state.replaceEntry === true ||
+              (spec.integerEntry === true && /[^0-9]/u.test(state.filter))
+              ? ''
+              : Array.from(state.filter).slice(0, -1).join(''),
+          );
     case 'move':
     case 'page':
     case 'jump':
-      return moveIn(frame, state, action, pageRows);
+      return spec.integerEntry === true
+        ? adjustEntry(frame, state, action)
+        : moveIn(frame, state, action, pageRows);
     case 'adjust':
       return adjustIn(frame, state, action.delta);
     case 'none':
@@ -922,6 +1029,7 @@ export const POPUP_KEYS = {
   scroll: '↑/↓',
   /** `PgUp` and `PgDn`: a page of lines that overflows names them beside `↑/↓ scroll`. */
   page: 'PgUp/PgDn',
+  bounds: 'Home/End',
   /** The keys that change a form's tabs (`←/→ effort`). */
   adjust: '←/→',
   enter: 'Enter',
@@ -984,6 +1092,8 @@ export function popupLegend(
   locked = false,
 ): PopupLegend {
   const { spec, state } = currentStep(frame);
+  if (spec.waitForResult === true && state.content.kind === 'loading')
+    return { items: [], exit: exitKey.leave('Applying checked changes', []) };
   // The end of a flow is a result: `Enter` and `Esc` both close it, and it names nothing else (a result that is still being read says so).
   if (spec.final === true)
     return { items: [], exit: exitKey.close(POPUP_KEYS.finish, spec.exitVerb ?? 'close') };
@@ -992,7 +1102,9 @@ export function popupLegend(
   const width = (): number => innerWidth ?? floorInnerWidth(frame);
   if (spec.chord !== undefined) return chordLegend(spec, state, back, page, width, locked);
   const items = stepItems(spec, state, page, width, locked);
-  const keep = spec.legendKeep;
+  const keep =
+    spec.legendKeep ??
+    (spec.integerEntry === true ? [POPUP_KEYS.enter, POPUP_KEYS.select] : undefined);
   const finish = (exit: LegendExit): PopupLegend => {
     const fitted = shortenToFit(items, exit, spec.controls, width());
     return keep === undefined
@@ -1001,9 +1113,16 @@ export function popupLegend(
   };
   // Where `Esc` does not close, `Ctrl+C` is named as the key that does, and `Esc` is still the way back the legend ends with: a step (ADR-0145
   // §2). With a filter typed `Esc` clears it first; otherwise it goes back.
-  const filtered = state.filter.length > 0;
+  const filtered = state.filter.length > 0 && spec.integerEntry !== true && spec.textEntry !== true;
   if (filtered || back) {
-    const exit = exitKey.step(POPUP_KEYS.leave, filtered ? 'clear the filter' : 'back');
+    const exit = exitKey.step(
+      POPUP_KEYS.leave,
+      spec.integerEntry === true || spec.textEntry === true
+        ? 'discard'
+        : filtered
+          ? 'clear the filter'
+          : 'back',
+    );
     const close: LegendItem = { keys: POPUP_KEYS.closeAll, verb: 'close' };
     const holds = displayWidth(legend([...items, close], exit)) <= width();
     if (spec.closeGivesWay !== true || holds) items.push(close);
@@ -1049,9 +1168,17 @@ function closingVerb(spec: PopupStep, state: PopupStepState): string {
   return state.content.kind === 'loading' ? 'cancel' : (spec.exitVerb ?? 'close');
 }
 
-/** The mark of a step's `Enter` while the host's lock holds: only a guarded form's (`PopupForm.guarded`) waits, never another step's. */
-function enterWaits(locked: boolean, state: PopupStepState): { readonly wait?: true } {
-  return waitMark(locked && state.content.kind === 'form' && state.content.guarded === true);
+/** The mark on a writing Enter while the host's lock holds. */
+function enterWaits(
+  locked: boolean,
+  spec: PopupStep,
+  state: PopupStepState,
+): { readonly wait?: true } {
+  return waitMark(
+    locked &&
+      (spec.deliberateEnter === true ||
+        (state.content.kind === 'form' && state.content.guarded === true)),
+  );
 }
 
 /** The key each kind of line is answered by, as the legend names it. */
@@ -1135,19 +1262,29 @@ function stepItems(
   locked: boolean,
 ): LegendItem[] {
   const items: LegendItem[] = [];
-  if (state.content.kind === 'list') items.push(...listItems(state, page()));
-  if (state.content.kind === 'report' && state.content.lines.length > page())
+  if (state.content.kind === 'list') {
+    if (state.content.tabs !== undefined) items.push({ keys: POPUP_KEYS.adjust, verb: 'list' });
+    items.push(...listItems(state, page()));
+  }
+  if (spec.integerEntry === true) {
+    items.push(
+      { keys: POPUP_KEYS.select, verb: 'adjust' },
+      { keys: POPUP_KEYS.page, verb: 'by 10' },
+      { keys: POPUP_KEYS.bounds, verb: 'min/max' },
+    );
+  } else if (state.content.kind === 'report' && state.content.lines.length > page())
     items.push({ keys: POPUP_KEYS.scroll, verb: 'scroll' });
   if (state.content.kind === 'form') items.push(...formItems(state.content));
   if (state.content.kind === 'loading') return items;
   const answers =
     !nothingToChoose(state.content) &&
+    (spec.wholeReport !== true || lineFitsPage(state.content, page(), width())) &&
     (state.content.kind !== 'form' || formFits(state.content, page(), width()));
   if (spec.enter !== undefined && answers)
     items.push({
       keys: POPUP_KEYS.enter,
       verb: spec.enter,
-      ...enterWaits(locked, state),
+      ...enterWaits(locked, spec, state),
     });
   for (const control of spec.controls ?? [])
     items.push({
@@ -1187,6 +1324,7 @@ export function withContent(
       const next = {
         ...state,
         content,
+        ...(frame.spec.steps[index]?.chordOnDemand === true ? { chordArmed: undefined } : {}),
         ...(controls === undefined ? {} : { controls }),
         ...(enter === undefined ? {} : { enter }),
       };
@@ -1194,6 +1332,15 @@ export function withContent(
       if (content.kind === 'form') return { ...next, ...formChoices(content, state), offset: 0 };
       return { ...next, selected: selectionAfter(state, next, content), offset: 0 };
     }),
+  };
+}
+
+export function withArmedChord(frame: PopupFrame, armed: boolean): PopupFrame {
+  return {
+    ...frame,
+    steps: frame.steps.map((state, index) =>
+      index === frame.stepIndex ? { ...state, chordArmed: armed ? true : undefined } : state,
+    ),
   };
 }
 
@@ -1210,12 +1357,18 @@ function selectionAfter(
   content: PopupContent,
 ): number {
   const can = holdable(content);
+  const switchedTab =
+    content.kind === 'list' &&
+    content.tabs !== undefined &&
+    state.content.kind === 'list' &&
+    content.tabs.selected !== state.content.tabs?.selected;
   const heldId =
-    visibleRows(state)[state.selected]?.id ??
+    (switchedTab ? content.initialRow : visibleRows(state)[state.selected]?.id) ??
     (state.content.kind !== 'list' && content.kind === 'list' ? content.initialRow : undefined);
   const rows = visibleRows(next);
   const sameRow = heldId === undefined ? -1 : rows.findIndex((row) => row.id === heldId);
   if (sameRow >= 0 && can(rows[sameRow])) return sameRow;
+  if (switchedTab) return firstEnabled(rows, can);
   if (content.kind === 'list' && content.page === true && state.content.kind !== 'list') return 0;
   // The row it was on is gone (a withdrawn command): the nearest row that can act at or after its place, else the one before it, never the top.
   return nearestEnabled(rows, state.selected, can);

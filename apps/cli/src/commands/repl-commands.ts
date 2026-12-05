@@ -20,6 +20,7 @@
  */
 
 import { CHAT_MODES, REASONING_EFFORTS } from '@relavium/shared';
+import { SETTINGS_SECTIONS } from '../config/operator-settings.js';
 
 import type { Surface } from '../render/surface.js';
 import { keyToken } from '../render/tui/legend.js';
@@ -32,6 +33,7 @@ import type { CommandEffect } from './manifest.js';
  * always awaited (see {@link ReplCommand.run}), never silently fire-and-forget.
  */
 export interface ReplCommandContext {
+  readonly settingsUnavailable?: () => void;
   /** End the chat session cleanly (the REPL stops; exit code 4 in a standalone chat). */
   readonly exit: () => void | Promise<void>;
   /** Cancel the in-flight turn and end the (persisted, resumable) session. */
@@ -64,6 +66,12 @@ export interface ReplCommandContext {
   readonly toggleReasoning: () => void | Promise<void>;
   /** Open the interactive, read-only list of this instance's recent tool calls. */
   readonly openDetails: () => void | Promise<void>;
+  readonly undoUnavailable?: () => void;
+  /** The counts a plain chat prints when there is no /context popup host. */
+  readonly showContext?: () => void | Promise<void>;
+  readonly showNotes?: () => void;
+  readonly showSkills?: (input: string, display?: string) => void | Promise<void>;
+  readonly remember?: (text: string, global: boolean) => void;
   /**
    * `/permissions` where there is no popup to open ([ADR-0137](../../../../docs/decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md)
    * §2, ADR-0148 §10): a plain, `--json` or one-shot chat, which has no store and no one to ask. The interactive hosts route the command to
@@ -223,6 +231,8 @@ interface CommandBase {
   readonly rejectHint?: string;
   /** An optional single POSITIONAL value (e.g. `/mode plan`); `values` empty ⇒ any single token. */
   readonly positional?: { readonly name: string; readonly values: readonly string[] };
+  /** The first declared flag is optional. Everything after it is the original rest of the line. */
+  readonly rest?: true;
   readonly placements: Readonly<Partial<Record<PaletteSurface, Placement>>>;
 }
 
@@ -276,6 +286,8 @@ export interface ReplCommand {
    *  in `values` (in addition to any declared flags) and rejects anything else, so an invalid value is caught
    *  before `run`. The palette still submits the BARE `/<name>` (no positional), so `run` handles the empty arg. */
   readonly positional?: { readonly name: string; readonly values: readonly string[] };
+  /** The first declared flag is optional. Everything after it is the original rest of the line. */
+  readonly rest?: true;
   /** Run the command; receives the validated post-name arg tokens (empty for a zero-arg command). May be async
    *  (an awaited `Promise<void>`), so `/cost` / `/doctor` are safe. A {@link HomeOpenedCommand} has no handler to run: its `run` throws, so
    *  a route that reached it by mistake fails loudly instead of doing nothing. */
@@ -394,6 +406,27 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     }),
   },
   {
+    name: 'skills',
+    label: 'Skills',
+    effect: 'read',
+    rest: true,
+    run: (ctx, args) => ctx.showSkills?.(args[0] ?? ''),
+    placements: {
+      home: {
+        group: 'work',
+        rank: 45,
+        description: 'Browse project and global skills and rules.',
+        surface: 'popup',
+      },
+      ...inChats({
+        group: 'inspect',
+        rank: 35,
+        description: 'Browse skills and rules, or use a skill by name.',
+        surface: 'popup',
+      }),
+    },
+  },
+  {
     name: 'workflows',
     label: 'Workflows',
     // Two behaviours under one name: a chat lists what the project holds; the Home opens the catalogue popup, with a detail step (ADR-0148 §10 as amended 2026-11-27).
@@ -500,6 +533,31 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     }),
   },
   {
+    name: 'settings',
+    label: 'Settings',
+    effect: 'write',
+    positional: { name: 'section', values: SETTINGS_SECTIONS.map(({ id }) => id) },
+    run: (ctx) => ctx.settingsUnavailable?.(),
+    placements: {
+      home: {
+        group: 'setup',
+        rank: 55,
+        description: 'View and edit operator preferences.',
+        surface: 'popup',
+      },
+      ...inChats({
+        group: 'model',
+        rank: 60,
+        description: 'View operator preferences and the settings this chat uses.',
+        surface: 'popup',
+        available: ({ turnRunning }) =>
+          turnRunning === true
+            ? { enabled: false, reason: 'Available between turns.' }
+            : { enabled: true },
+      }),
+    },
+  },
+  {
     name: 'thinking',
     label: 'Thinking',
     // Zero-arg toggle: a pure UI-view flip of the reasoning panel (2.5.H), no session effect. Chat-only (reasoning
@@ -526,6 +584,64 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     }),
   },
   {
+    name: 'undo',
+    label: 'Undo',
+    effect: 'destructive',
+    run: (ctx) => ctx.undoUnavailable?.(),
+    placements: inChats({
+      group: 'inspect',
+      rank: 25,
+      description: 'Review and revert recorded file-tool changes.',
+      surface: 'popup',
+    }),
+  },
+  {
+    name: 'context',
+    label: 'Context',
+    effect: 'read',
+    run: (ctx) => ctx.showContext?.(),
+    placements: inChats({
+      group: 'context',
+      rank: 0,
+      description: 'Inspect the instructions loaded in this chat.',
+      surface: 'popup',
+    }),
+  },
+  {
+    name: 'remember',
+    label: 'Remember',
+    effect: 'write',
+    args: [{ flag: '--global', description: 'Save the note for every project.' }],
+    rest: true,
+    run: (ctx, args) => ctx.remember?.(args[0] ?? '', args[1] === '--global'),
+    placements: inChats({
+      group: 'context',
+      rank: 3,
+      description: 'Save a project note, or use --global to save it for every project.',
+      surface: 'instant',
+    }),
+  },
+  {
+    name: 'notes',
+    label: 'Notes',
+    effect: 'read',
+    run: (ctx) => ctx.showNotes?.(),
+    placements: {
+      home: {
+        group: 'work',
+        rank: 50,
+        description: 'Review pending, project and global notes.',
+        surface: 'popup',
+      },
+      ...inChats({
+        group: 'context',
+        rank: 6,
+        description: 'Review pending, project and global notes.',
+        surface: 'popup',
+      }),
+    },
+  },
+  {
     name: 'compact',
     label: 'Compact',
     effect: 'write',
@@ -540,22 +656,22 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
   {
     name: 'permissions',
     label: 'Permissions',
-    // `read`: opening it changes nothing; a withdrawal is a keypress inside it (the chat's popup, the Home's tab), never a typed argument.
+    // `read`: opening it changes nothing; a withdrawal is a keypress inside the chat's popup, never a typed argument.
     effect: 'read',
     rejectHint: `Open /permissions and press ${keyToken('d')} on a row to withdraw it.`,
     run: (ctx) => ctx.managePermissions(),
     placements: {
-      // The bare Home's `/permissions` (ADR-0137 §3, MVP-11 unit 8): a popup with the project's remembered commands and the repository's allowlist.
+      // The bare Home's `/permissions` (ADR-0137 §3, MVP-11 unit 8): a popup with the repository's allowlist (it approves nothing by itself).
       home: {
         group: 'setup',
         rank: 40,
-        description: `Remembered commands for this project; ${keyToken('d')} withdraws one.`,
+        description: 'The repository’s command allowlist; approvals live in a chat.',
         surface: 'popup',
       },
       ...inChats({
         group: 'model',
         rank: 50,
-        description: `See the commands remembered for this project and approved for this session; ${keyToken('d')} withdraws one.`,
+        description: `See what this session approved and the recent decisions; ${keyToken('d')} withdraws an approval.`,
         surface: 'popup',
       }),
     },
@@ -825,6 +941,10 @@ const COMMAND_DEFINITIONS_BY_NAME: ReadonlyMap<string, CommandDefinition> = new 
   COMMAND_DEFINITIONS.map((definition) => [definition.name, definition]),
 );
 
+export function isBuiltInSlashName(name: string): boolean {
+  return COMMAND_DEFINITIONS_BY_NAME.has(name);
+}
+
 /**
  * The definitions a surface offers, in the order it lists them: by the surface's group order, then by rank. **The one export of the table that
  * no production file reads**: `repl-registry.test.ts` and `home-registry-dispatch.test.ts` hold the table to its contract through it (its
@@ -870,6 +990,7 @@ function replCommandFor(definition: CommandDefinition, surface: PaletteSurface):
     ...(definition.args === undefined ? {} : { args: definition.args }),
     ...(definition.rejectHint === undefined ? {} : { rejectHint: definition.rejectHint }),
     ...(definition.positional === undefined ? {} : { positional: definition.positional }),
+    ...(definition.rest === true ? { rest: true } : {}),
     run: definition.run ?? refuseToRun(definition.name),
   });
   replCommandCache.set(key, command);

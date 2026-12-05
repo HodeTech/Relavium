@@ -103,6 +103,7 @@ const SHELL_ONLY_FILES: readonly ShellOnly[] = [
       'commands/import.ts',
       'commands/inputs.ts',
       'commands/repl-commands.ts',
+      'commands/slash-line.ts',
       'commands/drive.ts',
       'commands/workflow-terminal.ts',
     ],
@@ -125,6 +126,7 @@ const SHELL_ONLY_FILES: readonly ShellOnly[] = [
     file: 'engine/tool-host/os.ts',
     reason: 'a description of the `--output` flag of a host tool, not a remedy',
   },
+
   {
     file: 'render/run-command-text.ts',
     reason:
@@ -163,6 +165,20 @@ function covers(allowance: Allowance, literal: Literal): boolean {
 }
 
 const ALLOWANCES: readonly Allowance[] = [
+  // ── The argv grammar of the hard stops: flag names the engine matches against a command line the model asked to run, never drawn ──
+  {
+    file: 'chat/command-stops.ts',
+    includes: '--output',
+    whole: true,
+    reason:
+      'a flag name in the hard-stop engine’s argv grammar (curl, gh, stdbuf, …), matched against the command the model asked to run; it is a table cell, never a sentence the TUI draws',
+  },
+  {
+    file: 'chat/command-stops.ts',
+    includes: '--input',
+    whole: true,
+    reason: 'a flag name in the hard-stop engine’s argv grammar (see `--output` above)',
+  },
   // ── The shell wording of a sentence whose wording the caller chooses (the default is `shell`; the interactive chat passes `tui`) ──
   {
     file: 'chat/effort-notice.ts',
@@ -228,17 +244,6 @@ const ALLOWANCES: readonly Allowance[] = [
     includes: '`relavium provider add ',
     reason:
       "a stored custom base URL that the SSRF gate refused can only be changed by `provider add --base-url`; no TUI form edits an endpoint (the refusal is a chat turn's error)",
-  },
-  {
-    file: 'permissions/chat-permissions.ts',
-    includes: 'relavium permissions revoke --all',
-    reason:
-      'the /permissions sheet withdraws one remembered command at a time (`d`) and cannot act on a file it cannot read or write; only `revoke --all` removes the file and its key',
-  },
-  {
-    file: 'permissions/command-grants.ts',
-    includes: '`relavium permissions revoke --all`',
-    reason: 'the same file-level removal, in the store notices the sheet and the shell both show',
   },
   {
     file: 'render/tui/run-card-model.ts',
@@ -1096,6 +1101,13 @@ describe('every /command a TUI string names exists, and is offered where the str
     for (const [file, scan] of FILES) {
       if (isShellOnly(file)) continue;
       for (const literal of scan.literals) {
+        // Closing marker for the provider request protocol. It never appears in a CLI help surface.
+        if (
+          file === 'chat/request-context-port.ts' &&
+          (literal.text.startsWith('</relavium-context:') ||
+            literal.text.startsWith('&lt;/relavium-context:'))
+        )
+          continue;
         // A literal that is the command alone (`'/exit'`, a unit suffix `'/s'`) is a key or a table cell, not a sentence.
         if (/^\/[a-z-]*$/u.test(literal.text)) continue;
         for (const match of literal.text.matchAll(SLASH_COMMAND)) {

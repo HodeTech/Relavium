@@ -6,8 +6,8 @@ import { SessionSurfaceLifetime } from '../chat/session-surface-lifetime.js';
 import type { SessionWorkOwner } from '../chat/session-work-owner.js';
 import { nativeProcessesForInvocation } from '../process/native-process-owner.js';
 import { randomUUID } from 'node:crypto';
-import { StringDecoder } from 'node:string_decoder';
-import { CapturedNativeInput } from '../process/native-input.js';
+import { readAllStdin } from '../process/read-stdin.js';
+export { readAllStdin } from '../process/read-stdin.js';
 
 import type { SessionStreamHandleEvent } from '@relavium/core';
 
@@ -16,6 +16,7 @@ import { applyChatMode, makeChatModeEnv } from '../chat/chat-mode-host.js';
 import { cassetteResolver, loadCassette } from '../chat/fixture.js';
 import { onceEffortNotice } from '../chat/effort-notice.js';
 import { buildChatSession, type BuiltChatSession } from '../chat/session-host.js';
+import { noInstructions } from '../instructions/options.js';
 import { createConsentGate } from '../engine/mcp-consent-gate.js';
 
 import type { StdioConsentGate } from '../engine/mcp-servers.js';
@@ -166,11 +167,14 @@ async function agentRunOwned(
     // FULLY offline: no `[[mcp_servers]]` registrations and an env-only secret resolver (never the keychain).
     const built = await hostOwner.build((workOwner) =>
       (deps.buildSession ?? buildChatSession)({
+        requestContext: 'none',
+        instructions: noInstructions,
         workOwner,
         operatorHomeDir: homeDir,
         ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
         chat: config.chat,
-        oneShot: true, // MVP-A7's chat output default and its scaled deadline are for chat surfaces only.
+        oneShot: true,
+        undoConfig: undefined, // MVP-A7's chat output default and its scaled deadline are for chat surfaces only.
         fsPolicy,
         afterTurnCompaction: false, // One-shot output has no next turn; retain active summary permission.
         ...(config.maxTokensEstimate === undefined
@@ -342,6 +346,12 @@ async function agentRunOwned(
               model: draft.model,
               inputTokens: draft.inputTokens,
               outputTokens: draft.outputTokens,
+              ...(draft.cacheReadTokens === undefined
+                ? {}
+                : { cacheReadTokens: draft.cacheReadTokens }),
+              ...(draft.cacheWriteTokens === undefined
+                ? {}
+                : { cacheWriteTokens: draft.cacheWriteTokens }),
               costMicrocents: draft.costMicrocents,
               priced: draft.priced,
               ts: now(),
@@ -482,6 +492,9 @@ async function runOneShotTurn(
       workspaceDir: built.context.workingDir,
       // No card is drawn in a one-shot, so there is no path to shorten.
       commandPaths: undefined,
+      reviewer: undefined,
+      instructionFloor: undefined,
+      decisionLog: undefined,
       ...(built.fsPolicy === undefined ? {} : { fsPolicy: built.fsPolicy }),
       // The one canonical no-TTY fail-closed policy (Step 14) — a one-shot has no user to approve, so every
       // governed dispatch is denied (never a hang / auto-approve). Shared with the non-interactive chat driver.
@@ -506,36 +519,4 @@ async function runOneShotTurn(
     }
   }
   return turnErrorCode;
-}
-
-/** Read the whole input stream to EOF as UTF-8 text (the one-shot prompt). Exported for a focused unit test. */
-export async function readAllStdin(
-  stream: NodeJS.ReadableStream,
-  options?: { readonly signal: AbortSignal; readonly onFailure: (cause: unknown) => void },
-): Promise<string> {
-  // Decode binary chunks through a StringDecoder so a multi-byte UTF-8 character split ACROSS a chunk boundary
-  // is buffered (not mangled into replacement chars); `decoder.end()` flushes any trailing partial sequence. A
-  // test stream yields strings (a Buffer is itself a Uint8Array subclass), handled by the String fallback.
-  const decoder = new StringDecoder('utf8');
-  let data = '';
-  const signal = options?.signal;
-  signal?.throwIfAborted();
-  const input = new CapturedNativeInput(stream, options, 'One-shot input stopped.');
-  try {
-    input.open();
-    for await (const chunk of stream) {
-      data += chunk instanceof Uint8Array ? decoder.write(Buffer.from(chunk)) : String(chunk);
-    }
-    signal?.throwIfAborted();
-    data += decoder.end();
-    return data;
-  } catch (cause) {
-    // Only this owned native destroy identity can recover the invocation's cancellation reason.
-    // An unrelated read fault racing an aborted signal keeps its original infrastructure diagnosis.
-    if (cause === input.cancelled) signal?.throwIfAborted();
-    options?.onFailure(cause);
-    throw cause;
-  } finally {
-    await input.close();
-  }
 }

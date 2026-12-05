@@ -1,12 +1,11 @@
 import {
-  commandGrantRoot,
   commandGrantsPath,
   createCommandGrantStore,
   removeCommandGrantsFile,
   type CommandGrantStore,
   type CommandGrantUnavailable,
 } from '../permissions/command-grants.js';
-import { findProjectConfigDir } from '../config/paths.js';
+import { findProjectConfigDir, projectStateRoot } from '../config/paths.js';
 import { resolveHomeDir } from '../config/load.js';
 import { CliError } from '../process/cli-error.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -18,17 +17,19 @@ import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 
 /**
- * `relavium permissions list|revoke` (MVP-4, [ADR-0118](../../../../docs/decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md)
- * §2) — look at, and take back, the commands this project's operator chose to remember. Canonical home:
- * [command-permissions.md](../../../../docs/reference/cli/command-permissions.md).
+ * `relavium permissions list|revoke` — housekeeping over the commands an older version let the operator remember
+ * ([ADR-0118](../../../../docs/decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §2). Remember is retired
+ * ([ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) §1, OD-U9-38): nothing
+ * reads the file, so what is listed has **no effect**, and the command says so. It stays for one release so a person can still see
+ * and delete what is on disk. Canonical home: [command-permissions.md](../../../../docs/reference/cli/command-permissions.md).
  *
  * It never prints a command. The store keeps only keyed digests of the commands, so what a list can say is the program's name
  * (when it could be named without risking a credential), how many arguments follow, and when it was remembered. The listing is
- * for THIS project; `revoke --all` removes the whole file, which every project shares.
+ * for THIS project; `revoke --all` removes the whole file and its key, which every project shares.
  */
 
 export interface PermissionsRevokeArgs {
-  /** Forget every remembered command, for every project: the file is removed. */
+  /** Delete every remembered command, for every project: the file and its key are removed. */
   readonly all: boolean;
   /** The 1-based number of the grant in `permissions list`. Absent exactly when `all` is set. */
   readonly index?: number;
@@ -52,7 +53,7 @@ function openStore(deps: PermissionsDeps): { store: CommandGrantStore; homeDir: 
   const projectConfigDir = findProjectConfigDir(deps.global.cwd, homeDir);
   const store = createCommandGrantStore({
     homeDir,
-    projectRoot: commandGrantRoot(deps.global.cwd, projectConfigDir),
+    projectRoot: projectStateRoot(deps.global.cwd, projectConfigDir),
     keychain: deps.keychain ?? createOsKeychainStore(),
   });
   return { store, homeDir };
@@ -64,21 +65,29 @@ function unavailable(reason: CommandGrantUnavailable | 'full', homeDir: string):
     case 'full':
       return new CliError(
         'config_error',
-        'The remembered-command file is at its line or size bound, so another line cannot be added to it. `relavium permissions revoke --all` removes it.',
+        'The remembered-command file is at its line or size bound, so another line cannot be added to it. Its entries have no effect any more; `relavium permissions revoke --all` removes it.',
       );
     case 'no-key':
       return new CliError(
         'invalid_invocation',
-        'The OS keychain is not available (or holds an unusable entry), so the remembered commands cannot be read. Unlock it and retry, or run `relavium permissions revoke --all` to start over: it removes the file and clears the entry.',
+        'The OS keychain is not available (or holds an unusable entry), so the remembered commands cannot be read. They have no effect any more: unlock it and retry, or run `relavium permissions revoke --all` to start over, which removes the file and clears the entry.',
       );
     case 'unreadable':
       return new CliError(
         'config_error',
-        `The remembered-command file ${stripTerminalControls(commandGrantsPath(homeDir))} could not be read, so nothing in it is trusted. \`relavium permissions revoke --all\` removes it.`,
+        `The remembered-command file ${stripTerminalControls(commandGrantsPath(homeDir))} could not be read, so nothing in it is listed. Its entries have no effect any more; \`relavium permissions revoke --all\` removes it.`,
       );
     case 'unwritable':
+      // The code keeps its fixed text (the policy replaces any message), so the way out is said on stderr by `explainUnwritable`.
       return new CliError('storage_unavailable', '');
   }
+}
+
+/** What the fixed storage text cannot say: a directory, a link or a read-only file at the path is the person's to remove. */
+function explainUnwritable(deps: PermissionsDeps): void {
+  deps.io.writeErr(
+    'The remembered-command file cannot be changed here (it is a directory, a link, has several names or is not writable). Its entries have no effect any more; remove it by hand.\n',
+  );
 }
 
 /** Output that cannot be delivered is its own failure, never a report of success. */
@@ -95,7 +104,7 @@ const write = (deps: PermissionsDeps, text: string): void =>
 const writeRecords = (deps: PermissionsDeps, records: readonly unknown[]): void =>
   deliver(deps, (io) => writeRecordLines(io, records));
 
-/** `relavium permissions list` — the numbered grants of this project. Exit 0 for an empty list: nothing remembered is not a fault. */
+/** `relavium permissions list` — the numbered entries of this project, listed so they can be deleted. Exit 0 for an empty list: nothing remembered is not a fault. */
 export function permissionsListCommand(deps: PermissionsDeps): ExitCode {
   const { store, homeDir } = openStore(deps);
   const listed = store.list();
@@ -104,7 +113,7 @@ export function permissionsListCommand(deps: PermissionsDeps): ExitCode {
   // (a reset keychain, a file from another machine): say so on stderr, so a `--json` listing stays one stream.
   if ((listed.ignored ?? 0) > 0) {
     deps.io.writeErr(
-      `${String(listed.ignored)} record(s) in ${stripTerminalControls(commandGrantsPath(homeDir))} were not made with this installation's key and are ignored; \`relavium permissions revoke --all\` removes the file and the key.\n`,
+      `${String(listed.ignored)} record(s) in ${stripTerminalControls(commandGrantsPath(homeDir))} were not made with this installation's key and are ignored. The entries have no effect any more; \`relavium permissions revoke --all\` removes the file and the key.\n`,
     );
   }
   if (deps.global.json) {
@@ -131,12 +140,13 @@ export function permissionsListCommand(deps: PermissionsDeps): ExitCode {
   write(
     deps,
     `Remembered commands for this project (${listed.grants.length}):\n${lines.join('')}` +
-      'Revoke one with `relavium permissions revoke <number>`, or all of them with `relavium permissions revoke --all`.\n',
+      'They have no effect any more: no command runs unasked because of them. They are listed only so you can delete them.\n' +
+      'Revoke one with `relavium permissions revoke <number>`, or delete all of them with `relavium permissions revoke --all`.\n',
   );
   return EXIT_CODES.success;
 }
 
-/** `relavium permissions revoke <number>|--all`: every remembered command, or the one the list numbers (see {@link revokeOne} for a number that names nothing). */
+/** `relavium permissions revoke <number>|--all`: delete every remembered command, or the one the list numbers (see {@link revokeOne} for a number that names nothing). */
 export function permissionsRevokeCommand(
   args: PermissionsRevokeArgs,
   deps: PermissionsDeps,
@@ -144,22 +154,35 @@ export function permissionsRevokeCommand(
   return args.all ? revokeAll(deps) : revokeOne(args, deps);
 }
 
-/** `revoke --all`: take back every remembered command, for every project. */
+/** What `revoke --all` says, in the words of what it did: the key is named as removed only when the keychain held one and deleted it. */
+function revokeAllText(removed: boolean, key: 'removed' | 'absent' | 'kept'): string {
+  if (!removed) return 'There were no remembered commands to remove.\n';
+  const tail = 'They have no effect any more; this only deletes what is on disk.\n';
+  const head = 'Removed every remembered command, for every project';
+  switch (key) {
+    case 'removed':
+      return `${head}, and the key that verified them. ${tail}`;
+    case 'absent':
+      return `${head}. ${tail}`;
+    case 'kept':
+      return `${head}. The key that verified them could not be removed from the OS keychain, which is harmless without the file. ${tail}`;
+  }
+}
+
+/** `revoke --all`: delete every remembered command, for every project, and the key when the keychain takes the deletion. */
 function revokeAll(deps: PermissionsDeps): ExitCode {
   // The recovery needs no project root and no readable file. It also forgets the digest key (best effort: a locked keychain is
   // ignored), so an older copy of the file restored later stops validating.
   const homeDir = homeOf(deps);
   const removed = removeCommandGrantsFile(homeDir, deps.keychain ?? createOsKeychainStore());
-  if (!removed.ok) throw unavailable(removed.reason, homeDir);
+  if (!removed.ok) {
+    explainUnwritable(deps);
+    throw unavailable(removed.reason, homeDir);
+  }
   if (deps.global.json) {
     writeRecords(deps, [{ action: 'revoke-all', removed: removed.removed }]);
   } else {
-    write(
-      deps,
-      removed.removed
-        ? 'Removed every remembered command, for every project. A chat that is already open keeps the session approvals a Remember gave it until it withdraws those rows in its /permissions popup.\n'
-        : 'There were no remembered commands to remove.\n',
-    );
+    write(deps, revokeAllText(removed.removed, removed.key));
   }
   return EXIT_CODES.success;
 }
@@ -181,6 +204,7 @@ function revokeOne(args: PermissionsRevokeArgs, deps: PermissionsDeps): ExitCode
         'There is no remembered command with that number. `relavium permissions list` shows the numbers.',
       );
     }
+    if (revoked.reason === 'unwritable') explainUnwritable(deps);
     throw unavailable(revoked.reason, homeDir);
   }
   if (deps.global.json) {
@@ -196,7 +220,7 @@ function revokeOne(args: PermissionsRevokeArgs, deps: PermissionsDeps): ExitCode
   } else {
     write(
       deps,
-      `Revoked remembered command ${args.index}: ${sanitizeInline(revoked.program)}, ${revoked.args} ${revoked.args === 1 ? 'argument' : 'arguments'}. It asks again the next time it is needed; a chat that is already open keeps a session approval of it until you withdraw that row in its /permissions popup. The numbers have changed: \`relavium permissions list\` shows them.\n`,
+      `Revoked remembered command ${args.index}: ${sanitizeInline(revoked.program)}, ${revoked.args} ${revoked.args === 1 ? 'argument' : 'arguments'}. It has no effect any more; the entry is now marked deleted. The numbers have changed: \`relavium permissions list\` shows them.\n`,
     );
   }
   return EXIT_CODES.success;

@@ -29,6 +29,9 @@ const SHAPES: readonly Shape[] = [
     properties: ['path', 'content', 'append', 'createDirs'],
     required: ['path', 'content'],
   },
+  { id: 'make_directory', properties: ['path'], required: ['path'] },
+  { id: 'move_file', properties: ['from', 'to'], required: ['from', 'to'] },
+  { id: 'delete_file', properties: ['path'], required: ['path'] },
   { id: 'list_directory', properties: ['path', 'recursive', 'glob'], required: ['path'] },
   {
     id: 'run_command',
@@ -37,6 +40,11 @@ const SHAPES: readonly Shape[] = [
     configOnly: ['cwd', 'env', 'timeoutMs'],
   },
   { id: 'git_status', properties: ['command'], required: [], configOnly: ['args'] },
+  {
+    id: 'git_inspect',
+    properties: ['op', 'rev', 'paths', 'staged', 'stat', 'maxCount'],
+    required: ['op'],
+  },
   { id: 'git_commit', properties: ['message', 'files'], required: ['message'] },
   { id: 'http_request', properties: ['method', 'url', 'headers', 'body'], required: ['url'] },
   {
@@ -51,6 +59,14 @@ const SHAPES: readonly Shape[] = [
   { id: 'read_media', properties: ['handle'], required: ['handle'] },
   { id: 'invoke_agent', properties: ['nodeId', 'input'], required: ['nodeId'] },
   { id: 'ask_user', properties: ['questions'], required: ['questions'] },
+  {
+    id: 'propose_note',
+    properties: ['scope', 'summary', 'body', 'quote'],
+    required: ['scope', 'summary', 'quote'],
+  },
+  { id: 'recall_note', properties: ['id', 'query'], required: [] },
+  { id: 'use_skill', properties: ['name'], required: ['name'] },
+  { id: 'read_skill_file', properties: ['name', 'path'], required: ['name', 'path'] },
 ];
 
 function builtin(id: string): ToolDef {
@@ -127,6 +143,10 @@ const BOUNDED_FIELDS = [
   { id: 'search_files', field: 'pattern', cap: 1024, units: /(?:1\s*KiB|1,?024)/i },
   { id: 'search_files', field: 'glob', cap: 4096, units: /(?:4\s*KiB|4,?096)/i },
   { id: 'write_file', field: 'path', cap: 4096, units: /(?:4\s*KiB|4,?096)/i },
+  { id: 'make_directory', field: 'path', cap: 4096, units: /4,?096/i },
+  { id: 'move_file', field: 'from', cap: 4096, units: /4,?096/i },
+  { id: 'move_file', field: 'to', cap: 4096, units: /4,?096/i },
+  { id: 'delete_file', field: 'path', cap: 4096, units: /4,?096/i },
   { id: 'write_file', field: 'content', cap: 8 * 1024 * 1024, units: /(?:8\s*MiB|8,?388,?608)/i },
   { id: 'edit_file', field: 'path', cap: 4096, units: /(?:4\s*KiB|4,?096)/i },
   { id: 'edit_file', field: 'old_string', cap: 8 * 1024 * 1024, units: /(?:8\s*MiB|8,?388,?608)/i },

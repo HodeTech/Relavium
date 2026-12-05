@@ -333,3 +333,11 @@ The notes of 2026-11-22 ("the chat's `/permissions` stays the docked sheet") and
 - **A chat's `/permissions` is a popup, and the sheet is deleted.** `popups/permissions-popup.ts` is the one implementation; the docked sheet's model, port and view are gone and the chat has no sheet slot for it (`settings-overlays-retired.test.ts:12-14` fails if an overlay names one again; `settings-port.ts:223-226`). The popup keeps this ADR's §2 and §3 as written: `[d]` (or `Del`) arms a withdrawal, `Enter` alone withdraws it not before 800 ms after the line's frame was seen and not after 10 s, and `Esc` keeps the row (`permissions-popup.ts:5-7`, `:423`). [ADR-0148](0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §3 and §10 govern it.
 - **§4, the full view is the inspection popup.** The screen this ADR gave `Esc` out of is drawn as the sheet-owned inspection popup ([ADR-0148](0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §7 and its notes): `Esc` and `[b]` step back to the approval and never reject, and a mashed `Esc` inside 400 ms of the step back is ignored. The rule of this ADR is unchanged; where it lives is.
 - **§5, the legend grammar** is the language of every surface ([ADR-0145](0145-the-cli-has-one-surface-language.md) §3), and the withdrawal's second step shows `(wait)` on `Enter withdraw` while the dwell runs.
+
+> **Amended 2026-11-30 by [ADR-0154](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md).** ADR-0154 extends the permissions popup with verify kinds, tool-level session grants and content-free recent decisions. The existing guarded withdrawal flow also applies to withdrawable kind and tool rows.
+
+> **Amended 2026-12-03 by [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (D103, OD-U9-38).** The `/permissions` sheet's Remembered section retires with the remembered grants, and the sheet gains one line, `auto: risks accepted (version N)` or `auto: risks not accepted · /mode`. This takes effect when unit 9 ships.
+
+### MVP-5 Unit 9 implementation update
+
+**2026-12-04.** Auto uses the hard-stop and risk-acceptance rules documented in ADR-0174. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)

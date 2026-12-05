@@ -1,8 +1,11 @@
+import { ChatUndo } from '../undo/session.js';
 /**
  * The eager half of the report popups ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
  * §10): which typed lines it recognises (and that every other form is left to the command's own dispatch), what a port has to hold for a report
  * to be a popup, and that the popups' code is loaded by a dynamic import and never by a static one.
  */
+import { NOTE_DEFAULTS } from '@relavium/shared';
+import { ChatNotes } from '../notes/port.js';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
@@ -17,6 +20,7 @@ import {
   type ReportsPort,
 } from './report-port.js';
 import { reportRig } from './report.test-support.js';
+import { contextSurfacePort } from '../render/tui/surface-matrix/instruction-fixture.js';
 
 describe('parseReportLine', () => {
   it.each([
@@ -25,6 +29,8 @@ describe('parseReportLine', () => {
     ['/cost --release', { kind: 'cost', release: true }],
     ['/workflows', { kind: 'workflows' }],
     ['/help', { kind: 'help' }],
+    ['/context', { kind: 'context' }],
+    ['/notes', { kind: 'notes' }],
     ['  /agent  ', { kind: 'agent' }],
     ['\t/cost\t--release\t', { kind: 'cost', release: true }],
     ['/cost   --release', { kind: 'cost', release: true }],
@@ -45,6 +51,7 @@ describe('parseReportLine', () => {
     '/workflows list',
     '/help me',
     '/help --deep',
+    '/context --reload',
     '/doctor',
     '/AGENT',
     'agent',
@@ -58,7 +65,7 @@ describe('parseReportLine', () => {
   });
 
   it('only a /cost line carries release', () => {
-    for (const kind of ['agent', 'workflows', 'help'] as const)
+    for (const kind of ['agent', 'workflows', 'help', 'context'] as const)
       expect(parseReportLine(`/${kind}`)).not.toHaveProperty('release');
   });
 });
@@ -70,6 +77,10 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
       ['cost', '/cost', true],
       ['workflows', '/workflows', false],
       ['help', '/help', false],
+      ['context', '/context', false],
+      ['notes', '/notes', false],
+      ['skills', '/skills', false],
+      ['undo', '/undo', false],
       // `/export`'s confirmation popup (ADR-0148 §10, MVP-11 unit 6): routed and opened as the reports are
       ['export', '/export', false],
     ]);
@@ -88,6 +99,25 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
         cost: { read: () => new Promise(() => undefined), release: vi.fn() },
         workflows: { read: () => new Promise(() => undefined) },
         help: { keys: [] },
+        context: contextSurfacePort,
+        skills: { read: () => undefined },
+        undo: {
+          session: new ChatUndo({
+            home: '',
+            workspace: '',
+            sessionId: 'fixture',
+            config: { enabled: false, retentionDays: 14, maxSessionMb: 256, maxStoreMb: 1024 },
+          }),
+          markMutation: vi.fn(),
+          applied: vi.fn(),
+          needsInspection: vi.fn(),
+        },
+        notes: {
+          notes: new ChatNotes('', '', NOTE_DEFAULTS, true, false),
+          cwd: '',
+          home: '',
+          extraInstructions: () => [],
+        },
         export: {
           prepare: () => ({ target: '.relavium/workflows/hello.relavium.yaml', overwrites: false }),
           commit: () => ({ target: '.relavium/workflows/hello.relavium.yaml' }),
@@ -102,6 +132,32 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
   );
 });
 
+it('reports a full undo index when no covered turns remain', async () => {
+  const session = new ChatUndo({
+    home: '',
+    workspace: '',
+    sessionId: 'fixture',
+    config: { enabled: true, retentionDays: 14, maxSessionMb: 256, maxStoreMb: 1024 },
+  });
+  vi.spyOn(session.journal, 'indexFull', 'get').mockReturnValue(true);
+  vi.spyOn(session, 'list').mockResolvedValue([]);
+  const rig = reportRig();
+  rig.open(
+    {
+      undo: {
+        session,
+        markMutation: vi.fn(),
+        applied: vi.fn(),
+        needsInspection: vi.fn(),
+      },
+    },
+    { kind: 'undo' },
+  );
+  await vi.waitFor(() =>
+    expect(rig.words()).toContain('Undo history is full. No covered changes are available.'),
+  );
+});
+
 describe('reportAvailable', () => {
   const full: ReportsPort = {
     surface: 'standalone-chat',
@@ -111,14 +167,15 @@ describe('reportAvailable', () => {
     cost: { read: vi.fn(), release: vi.fn() },
     workflows: { read: vi.fn() },
     help: { keys: [] },
+    context: contextSurfacePort,
   };
 
-  it.each(['agent', 'cost', 'workflows', 'help'] as const)(
+  it.each(['agent', 'cost', 'workflows', 'help', 'context'] as const)(
     'a report is a popup only where its own member is wired: %s',
     (kind: ReportKind) => {
       expect(reportAvailable(full, kind)).toBe(true);
       expect(reportAvailable({ surface: 'standalone-chat' }, kind)).toBe(false);
-      for (const other of ['agent', 'cost', 'workflows', 'help'] as const) {
+      for (const other of ['agent', 'cost', 'workflows', 'help', 'context'] as const) {
         if (other === kind) continue;
         const only: ReportsPort = { surface: 'home-chat', [other]: full[other] };
         expect(reportAvailable(only, kind)).toBe(false);

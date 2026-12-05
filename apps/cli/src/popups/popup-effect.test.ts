@@ -29,7 +29,7 @@ import {
 
 const WIDTH = popupInnerWidth(80, 'standard');
 const AUTO_EFFECT =
-  'auto approves granted actions without asking; a command still asks unless you remembered or approved it; scope and protected-path rules still apply.';
+  'auto runs edits and commands without asking; only a hard stop still asks, and its card allows once only; scope and protected-path rules still apply.';
 
 const MODES: readonly PopupListRow[] = [
   { id: 'ask', label: 'ask', detail: 'asks before every effect' },
@@ -67,9 +67,9 @@ describe('the effect of the highlighted row', () => {
       '  accept-edits  applies file edits without a card',
       '› auto  runs governed actions without asking',
       '',
-      'auto approves granted actions without asking; a command still asks',
-      'unless you remembered or approved it; scope and protected-path',
-      'rules still apply.',
+      'auto runs edits and commands without asking; only a hard stop',
+      'still asks, and its card allows once only; scope and',
+      'protected-path rules still apply.',
     ]);
   });
 

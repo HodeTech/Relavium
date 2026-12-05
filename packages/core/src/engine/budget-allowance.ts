@@ -1,4 +1,5 @@
 import {
+  canUseExplicitPromptCache,
   estimateResolvedRequestCost,
   ownLlmRequest,
   selectOwnedRequest,
@@ -47,7 +48,7 @@ export type AllowanceQuoteContext = QuoteCommon &
         readonly request: LlmRequest;
         readonly inputTokensEstimate: number;
         readonly maxTokensEstimate: number | undefined;
-        readonly maxToolTurns: number;
+        readonly maxToolTurns?: number | undefined;
       }
     | { readonly route: 'generative' }
   );
@@ -86,9 +87,12 @@ export function quoteBudgetAllowance(input: AllowanceQuoteInput): AllowanceQuote
   const inline = shape?.outputModalities?.some((modality) => modality !== 'text') === true;
   let calls = 1;
   if (input.route === 'text') {
-    assertCount(input.maxToolTurns, false);
+    // ADR-0171 preserves the old 17-request quote sizing for uncapped work.
+    // The resulting allowance governs money for this dispatch.
+    const quoteToolRounds = input.maxToolTurns === undefined ? 16 : input.maxToolTurns;
+    assertCount(quoteToolRounds, false);
     if (!inline && (shape?.tools?.length ?? 0) > 0) {
-      calls = input.maxToolTurns + 1;
+      calls = quoteToolRounds + 1;
       assertCount(calls, true);
     }
   }
@@ -108,6 +112,7 @@ export function quoteBudgetAllowance(input: AllowanceQuoteInput): AllowanceQuote
       endpoint: entry.provider.customEndpoint === true ? 'custom' : 'official',
     };
     let output = 0;
+    let cacheWritePossible = false;
     if (input.route === 'text') {
       if (owned === undefined) throw new InvalidTokenEstimateError();
       if (
@@ -117,10 +122,11 @@ export function quoteBudgetAllowance(input: AllowanceQuoteInput): AllowanceQuote
         excluded.push(Object.freeze({ ...identity, reason: 'unsupported' }));
         continue;
       }
-      output = outputTokensReservation(
-        selectOwnedRequest(owned, identity).plan,
-        input.maxTokensEstimate,
-      );
+      const selected = selectOwnedRequest(owned, identity);
+      output = outputTokensReservation(selected.plan, input.maxTokensEstimate);
+      cacheWritePossible =
+        selected.request.cache?.enabled === true &&
+        canUseExplicitPromptCache(identity, input.overlay);
     } else if (entry.provider.generateMedia === undefined) {
       excluded.push(Object.freeze({ ...identity, reason: 'unsupported' }));
       continue;
@@ -133,6 +139,7 @@ export function quoteBudgetAllowance(input: AllowanceQuoteInput): AllowanceQuote
         output,
         input.mediaUnitsEstimate,
         input.overlay,
+        cacheWritePossible,
       );
     } catch (error) {
       if (!(error instanceof UnknownModelError)) throw error;

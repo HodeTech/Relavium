@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { expect, it } from 'vitest';
 import {
   AgentSchema,
@@ -363,6 +364,7 @@ for (const shape of shapes) {
           keyFor: () => 'offline',
           sleep: () => Promise.resolve(),
           newAbortController: () => new AbortController(),
+          requestContext: noRequestContext,
           reserveEffectTurnKey: () => 1,
           autoCompact: false,
           emit: (event) => events.push(event),
@@ -494,6 +496,7 @@ for (const shape of shapes) {
               sleep: () => Promise.resolve(),
               newAbortController: () => new AbortController(),
               emit: () => undefined,
+              requestContext: noRequestContext,
               reserveEffectTurnKey: () => 1,
               autoCompact: false,
             },
@@ -631,6 +634,7 @@ function cappedSession(
       keyFor: () => 'offline',
       sleep: () => Promise.resolve(),
       newAbortController: () => new AbortController(),
+      requestContext: noRequestContext,
       reserveEffectTurnKey: () => ++effectTurn,
       autoCompact: false,
       emit: (event) => events.push(event),

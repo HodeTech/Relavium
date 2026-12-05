@@ -1560,3 +1560,42 @@ describe('Gemini adapter — generateMedia/pollMediaJob (Veo video, async LRO, 1
     });
   });
 });
+
+it.each([
+  ['STOP', 'stop'],
+  [undefined, 'error'],
+  ['OTHER', 'error'],
+] as const)(
+  'uses explicit Gemini completion for exact one-shot responses (%s)',
+  async (end, expected) => {
+    const adapter = createGeminiAdapter({
+      transport: fakeTransport({
+        candidates: [
+          {
+            ...(end === undefined ? {} : { finishReason: end }),
+            content: { parts: [{ text: 'answer' }] },
+          },
+        ],
+      }),
+    });
+    await expect(
+      adapter.generate({ model: 'gemini-2.5-flash', messages: [], exactOneShot: true }, 'fixture'),
+    ).resolves.toMatchObject({ stopReason: expected });
+  },
+);
+
+it('rejects an exact one-shot result with an additional empty raw text part', async () => {
+  const adapter = createGeminiAdapter({
+    transport: fakeTransport({
+      candidates: [
+        { finishReason: 'STOP', content: { parts: [{ text: 'answer' }, { text: '' }] } },
+      ],
+    }),
+  });
+  await expect(
+    adapter.generate({ model: 'gemini-2.5-flash', messages: [], exactOneShot: true }, 'fixture'),
+  ).resolves.toMatchObject({
+    content: [{ type: 'text', text: 'answer' }],
+    stopReason: 'error',
+  });
+});

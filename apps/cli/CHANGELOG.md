@@ -8,8 +8,8 @@ publication guard are documented in
 ## [Unreleased]
 
 MVP-2 is implemented and independently reviewed, and MVP-11 (one surface language for
-the CLI) is built on `development` through unit 10 and is in review as PR #103 (open, not
-merged); the published version is still `0.1.1`. Publication remains guarded until the accepted D59
+the CLI) is on `main` through unit 10 (PR #103, merged 2026-11-28); the published
+version is still `0.1.1`. Publication remains guarded until the accepted D59
 release path replaces the interim guard. Checkpoint evidence is recorded in the
 [MVP-2 acceptance register](../../docs/roadmap/phases/phase-2.6-conversational-authoring.md#step-4-acceptance-2026-11-10)
 and, for MVP-11, in its [implementation log](../../docs/roadmap/phases/mvp-11/implementation-log.md).
@@ -36,6 +36,30 @@ and, for MVP-11, in its [implementation log](../../docs/roadmap/phases/mvp-11/im
 - Native picker input survives output backpressure, pasted drafts leave Continue
   focus, diagnostics remain readable, and cancelled restoration stops new work
   while retaining actual cleanup and the existing conversation.
+
+### MVP-5 (project context, verification and chat controls)
+
+- Chat requests carry a labelled context region. `/context` shows its sources
+  and budgets, and `/cost` reports prompt-cache tokens when the provider supplies
+  usage. Repository instruction files use content-hash approval. Headless chat
+  requires exact approval unless instructions are trusted for that invocation.
+- `/skills` opens the skill catalog and scoped rules. `/notes` manages project
+  and global notes and their inbox. `/undo` restores eligible file-tool changes
+  when the file still matches its recorded version.
+- While a turn runs, type and queue follow-ups with their attachments. An ordinary
+  completion or `Esc` from the composer sends the waiting group in one new turn.
+  Standalone chat accepts an invocation-only `--model` and one-shot `-p`.
+- `/settings` edits operator preferences, including opt-in session and tool-round
+  limits. Home shows the installed version, can restore editable preferences with
+  a recovery copy, and can archive and restore settled project history.
+
+- Once you accept Auto's risks, ordinary commands run without a card. A hard
+  stop asks for one invocation or refuses it in unattended Auto. Remembered
+  command approvals have been retired. Exact session approvals still apply in
+  the modes that use them.
+- The opt-in second-model reviewer evaluates eligible interactive Auto stops.
+  `/settings` changes its mode and model. `/permissions` and `/doctor` show its
+  status and report OS confinement availability.
 
 ### MVP-11 (one surface language)
 

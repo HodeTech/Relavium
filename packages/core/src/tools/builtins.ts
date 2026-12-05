@@ -9,6 +9,7 @@
 
 import {
   type EffectTier,
+  NoteScopeSchema,
   byCodeUnit,
   INLINE_MEDIA_CEILING,
   MEDIA_HANDLE_PATTERN,
@@ -19,8 +20,29 @@ import {
   utf8ByteLength,
   extractHttpsHost,
   quoteCommandLine,
+  SkillNameSchema,
 } from '@relavium/shared';
 import { z } from 'zod';
+
+import {
+  NOTE_PROPOSAL_RESULTS,
+  NOTE_RECALL_SHAPE,
+  noteProposalSummary,
+  noteRecallSummary,
+  NOTE_RECALL_UNAVAILABLE,
+  PROPOSE_NOTE,
+  RECALL_NOTE,
+  type NoteProposal,
+  type NoteRecall,
+} from '../notes/tools.js';
+import {
+  READ_SKILL_FILE,
+  SKILL_FILE_UNAVAILABLE,
+  SKILL_UNAVAILABLE,
+  USE_SKILL,
+  skillOpenSummary,
+  skillReadSummary,
+} from '../skills/tools.js';
 
 import {
   ASK_USER_DESCRIPTION,
@@ -49,6 +71,7 @@ import { attachMedia, type WithMediaAttachment } from './media-attachment.js';
 import {
   type EgressCapability,
   type FsCapability,
+  type GitInspectRequest,
   type JsonSchema,
   type McpCapability,
   type OsCapability,
@@ -61,8 +84,11 @@ import {
   type ToolId,
   type ToolPolicyClass,
   type ToolPreview,
+  type PreparedCommand,
   type ToolPreparedCall,
   type FsPrepareWriteRequest,
+  type FsStructuralRequest,
+  type FsStructuralResult,
 } from './types.js';
 
 /* ------------------------------------------------------------------------------------------------ *
@@ -86,11 +112,17 @@ interface BuiltinSpec<A> {
   /** The dispatch-context delegate this tool needs, so a filter can stop advertising it — see `ToolDef`. */
   readonly requiresDelegate?: ToolDelegateName;
   readonly requiresFsMethod?: ToolDef['requiresFsMethod'];
+  readonly requiresGit?: ToolDef['requiresGit'];
   /** A content-free summary in place of the derived one — see `ToolDef.displaySummary`. */
   readonly displaySummary?: (result: unknown) => string;
   /** The question record this call leaves in the session — see `ToolDef.askRecord`. */
   readonly askRecord?: (args: A, result: unknown) => SessionAskRecord | undefined;
   readonly preview?: (args: A) => ToolPreview;
+  readonly prepareCommand?: (
+    args: A,
+    host: ToolHost,
+    ctx: ToolDispatchContext,
+  ) => Promise<PreparedCommand | undefined>;
   readonly prepare?: (
     args: A,
     host: ToolHost,
@@ -115,10 +147,12 @@ function defineBuiltin<A>(spec: BuiltinSpec<A>): ToolDef<A> {
     ...(spec.duplicationBenign === undefined ? {} : { duplicationBenign: spec.duplicationBenign }),
     ...(spec.requiresDelegate === undefined ? {} : { requiresDelegate: spec.requiresDelegate }),
     ...(spec.requiresFsMethod === undefined ? {} : { requiresFsMethod: spec.requiresFsMethod }),
+    ...(spec.requiresGit === undefined ? {} : { requiresGit: spec.requiresGit }),
     ...(spec.displaySummary === undefined ? {} : { displaySummary: spec.displaySummary }),
     ...(spec.askRecord === undefined ? {} : { askRecord: spec.askRecord }),
     ...(spec.preview === undefined ? {} : { preview: spec.preview }),
     ...(spec.prepare === undefined ? {} : { prepare: spec.prepare }),
+    ...(spec.prepareCommand === undefined ? {} : { prepareCommand: spec.prepareCommand }),
     dispatch: spec.dispatch,
   };
   return def;
@@ -665,6 +699,128 @@ const editFileTool = defineBuiltin({
   dispatch: () => Promise.reject(new ToolUnavailableError('edit_file', 'fs.prepareWrite')),
 });
 
+async function prepareStructuralFile(
+  request: FsStructuralRequest,
+  host: ToolHost,
+  ctx: ToolDispatchContext,
+  toolId: ToolId,
+): Promise<ToolPreparedCall<FsStructuralResult>> {
+  // Unlike the established content tools, these operations require an interactive
+  // approval regime even when a non-chat host happens to implement the method.
+  if (ctx.approval?.confirm === undefined || host.fs?.prepareStructural === undefined) {
+    throw new ToolUnavailableError(toolId, 'fs.prepareStructural');
+  }
+  const prepared = await host.fs.prepareStructural(request, ctx.signal);
+  let preview = prepared.preview;
+  if (prepared.removedText !== undefined) {
+    try {
+      const diff = await diffLines(prepared.removedText, '', {
+        checkCancelled: () => {
+          if (ctx.signal?.aborted === true) throw new ToolCancelledError(toolId);
+        },
+        yield: () => {
+          if (host.yieldControl === undefined)
+            throw new ToolUnavailableError(toolId, 'yieldControl');
+          return host.yieldControl();
+        },
+      });
+      preview = { ...preview, diff };
+    } catch (error) {
+      if (!(error instanceof DiffLimitError)) {
+        await prepared.release();
+        throw error;
+      }
+      preview = {
+        ...preview,
+        fields: [
+          ...preview.fields,
+          { name: 'Preview', value: 'Too large to show; byte count only.' },
+        ],
+      };
+    }
+  }
+  const operands = request.kind === 'move' ? [request.from, request.to] : [request.path];
+  let mutated = false;
+  return {
+    preview,
+    coverage: prepared.coverage,
+    targets: [...new Set([...operands, ...prepared.targets])],
+    didMutate: () => prepared.didMutate?.() ?? mutated,
+    async dispatch(dispatchCtx) {
+      const result = await prepared.execute(dispatchCtx.signal, dispatchCtx.hostCallOptions);
+      mutated = !('created' in result) || result.created;
+      return result;
+    },
+    release: () => prepared.release(),
+  };
+}
+
+const StructuralPath = utf8String(4096, 1);
+const STRUCTURAL_PATH_PARAM = {
+  type: 'string',
+  minLength: 1,
+  maxLength: 4096,
+  description: 'Path within the host-authorized roots, at most 4,096 UTF-8 bytes.',
+};
+const StructuralPathArgs = z.object({ path: StructuralPath }).strict();
+const STRUCTURAL_PATH_SCHEMA = {
+  type: 'object',
+  properties: { path: STRUCTURAL_PATH_PARAM },
+  required: ['path'],
+  additionalProperties: false,
+};
+
+const makeDirectoryTool = defineBuiltin({
+  id: 'make_directory',
+  description:
+    'Create a directory and its missing parents within the authorized roots. An existing directory is unchanged. Prefer this to a shell command.',
+  args: StructuralPathArgs,
+  llmVisibleParams: STRUCTURAL_PATH_SCHEMA,
+  policy: FS_WRITE_POLICY,
+  policyTarget: (args) => ({ path: args.path }),
+  effect: () => 3,
+  requiresFsMethod: 'prepareStructural',
+  prepare: (args, host, ctx) =>
+    prepareStructuralFile({ kind: 'mkdir', path: args.path }, host, ctx, 'make_directory'),
+  dispatch: () =>
+    Promise.reject(new ToolUnavailableError('make_directory', 'fs.prepareStructural')),
+});
+
+const moveFileTool = defineBuiltin({
+  id: 'move_file',
+  description:
+    'Move one regular file on the same filesystem to a vacant destination with an existing parent. Prefer this to a shell command.',
+  args: z.object({ from: StructuralPath, to: StructuralPath }).strict(),
+  llmVisibleParams: {
+    type: 'object',
+    properties: { from: STRUCTURAL_PATH_PARAM, to: STRUCTURAL_PATH_PARAM },
+    required: ['from', 'to'],
+    additionalProperties: false,
+  },
+  policy: FS_WRITE_POLICY,
+  policyTarget: (args) => ({ path: args.from }),
+  effect: () => 3,
+  requiresFsMethod: 'prepareStructural',
+  prepare: (args, host, ctx) =>
+    prepareStructuralFile({ kind: 'move', from: args.from, to: args.to }, host, ctx, 'move_file'),
+  dispatch: () => Promise.reject(new ToolUnavailableError('move_file', 'fs.prepareStructural')),
+});
+
+const deleteFileTool = defineBuiltin({
+  id: 'delete_file',
+  description:
+    'Delete one regular file without following symbolic links or removing directories. Prefer this to a shell command.',
+  args: StructuralPathArgs,
+  llmVisibleParams: STRUCTURAL_PATH_SCHEMA,
+  policy: FS_WRITE_POLICY,
+  policyTarget: (args) => ({ path: args.path }),
+  effect: () => 3,
+  requiresFsMethod: 'prepareStructural',
+  prepare: (args, host, ctx) =>
+    prepareStructuralFile({ kind: 'delete', path: args.path }, host, ctx, 'delete_file'),
+  dispatch: () => Promise.reject(new ToolUnavailableError('delete_file', 'fs.prepareStructural')),
+});
+
 const listDirectoryTool = defineBuiltin({
   id: 'list_directory',
   preview: (args) => ({ kind: 'operation', target: args.path, fields: [] }),
@@ -774,6 +930,14 @@ const runCommandTool = defineBuiltin({
   // Tier 3 and unpromotable: `allowedCommands` is free-form, so the engine cannot know whether a given
   // command is idempotent — `terraform apply` and `ls` are the same shape to it (ADR-0080 §3).
   effect: () => 3,
+  prepareCommand: async (args, host, ctx) =>
+    host.process?.prepareCommand?.(
+      args.command,
+      args.args ?? [],
+      args.env ?? {},
+      { cwd: args.cwd, timeoutMs: args.timeoutMs },
+      ctx.signal,
+    ),
   dispatch: (args, host, ctx) =>
     requireProcess(host, 'run_command').spawn(
       args.command,
@@ -784,43 +948,162 @@ const runCommandTool = defineBuiltin({
     ),
 });
 
+const singleGitRevision = /^(?=.{1,100}$)[A-Za-z0-9_][A-Za-z0-9._/+-]*(?:[~^][0-9]{0,3}){0,4}$/u;
+
+function isSingleGitRevision(value: string): boolean {
+  return singleGitRevision.test(value) && !value.includes('..');
+}
+
+function isGitRevisionOrRange(value: string): boolean {
+  const endpoints = value.split(/\.{2,3}/u);
+  return endpoints.length <= 2 && endpoints.every(isSingleGitRevision);
+}
+
+const gitRevision = z.string().max(100).refine(isSingleGitRevision, 'must name one revision');
+const gitRevisionOrRange = z
+  .string()
+  .max(203)
+  .refine(isGitRevisionOrRange, 'must name a revision or range');
+const gitPaths = z
+  .array(
+    utf8String(4096, 1).refine(
+      (path) =>
+        !/[\\:\p{Cc}~*?[\]{}]/u.test(path) &&
+        path.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..'),
+      'must be a literal workspace-relative path',
+    ),
+  )
+  .min(1)
+  .max(32)
+  .optional();
+
+const gitInspectArgs = z
+  .discriminatedUnion('op', [
+    z.object({ op: z.literal('status'), paths: gitPaths }).strict(),
+    z
+      .object({
+        op: z.literal('log'),
+        paths: gitPaths,
+        rev: gitRevisionOrRange.optional(),
+        maxCount: z.number().int().min(1).max(100).optional(),
+      })
+      .strict(),
+    z
+      .object({
+        op: z.literal('diff'),
+        paths: gitPaths,
+        rev: gitRevisionOrRange.optional(),
+        staged: z.boolean().optional(),
+        stat: z.boolean().optional(),
+      })
+      .strict(),
+    z
+      .object({
+        op: z.literal('show'),
+        paths: gitPaths,
+        rev: gitRevision.optional(),
+        stat: z.boolean().optional(),
+      })
+      .strict(),
+  ])
+  .superRefine((args, ctx) => {
+    if (args.op === 'diff' && args.staged === true && args.rev !== undefined)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['rev'],
+        message: 'cannot be combined with staged',
+      });
+  });
+
+function requireGit(host: ToolHost, id: 'git_inspect' | 'git_status') {
+  if (host.git === undefined) throw new ToolUnavailableError(id, 'git');
+  return host.git;
+}
+
+const gitInspectTool = defineBuiltin({
+  id: 'git_inspect',
+  description: 'Read Git status, commit history, a diff, or a commit in the workspace.',
+  args: gitInspectArgs,
+  llmVisibleParams: {
+    type: 'object',
+    properties: {
+      op: {
+        type: 'string',
+        enum: ['status', 'log', 'diff', 'show'],
+        description: 'Choose status, commit history, changes, or a single commit.',
+      },
+      rev: { type: 'string', description: 'One revision, or a range for log and diff.' },
+      paths: {
+        type: 'array',
+        items: { type: 'string', description: 'One literal relative path, up to 4 KiB.' },
+        minItems: 1,
+        maxItems: 32,
+        description: 'Limit inspection to literal paths relative to the workspace.',
+      },
+      staged: { type: 'boolean', description: 'Diff only. Compare the index with HEAD.' },
+      stat: { type: 'boolean', description: 'Diff and show only. Return a change summary.' },
+      maxCount: { type: 'integer', minimum: 1, maximum: 100, description: 'Log only. Default 20.' },
+    },
+    required: ['op'],
+    additionalProperties: false,
+  },
+  requiresGit: true,
+  policy: { fsScoped: false, spawnsProcess: true, requiresGateApproval: false },
+  dispatch: (args, host, ctx) => requireGit(host, 'git_inspect').inspect(args, ctx.signal),
+});
+
 const gitStatusTool = defineBuiltin({
   id: 'git_status',
-  description:
-    'Run git status / log / diff in the workspace; extra flags are author-pinned via config, not model-supplied.',
-  // SECURITY: `args` is CONFIG-ONLY, not model-facing. A model-supplied `git diff` flag set
-  // (e.g. `--no-index -- /etc/passwd`, `log -p --all`) would otherwise read arbitrary files / dump
-  // history, since this pre-approved tool has no allowedCommands gate. The model picks only the
-  // (safe, read-only) subcommand; any extra flags must be pinned by the trusted workflow author.
+  description: 'Read Git status, commit history or a diff in the workspace.',
   args: z
     .object({
       command: z.enum(['status', 'log', 'diff']).optional(),
       args: z.array(z.string()).optional(),
     })
-    .strict(),
+    .strict()
+    .superRefine((args, ctx) => {
+      const flags = args.args ?? [];
+      const command = args.command ?? 'status';
+      const allowed =
+        command === 'status'
+          ? ['--short']
+          : command === 'log'
+            ? ['--oneline']
+            : ['--stat', '--name-only'];
+      if (flags.length > 1 || flags.some((flag) => !allowed.includes(flag)))
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['args'],
+          message: 'unsupported Git read flags',
+        });
+    }),
   llmVisibleParams: {
     type: 'object',
     properties: {
       command: {
         type: 'string',
         enum: ['status', 'log', 'diff'],
-        description:
-          'Read-only Git operation; defaults to status. Extra flags are configured by the author.',
+        description: 'Read-only Git operation; defaults to status.',
       },
     },
     additionalProperties: false,
   },
   configOnlyParams: ['args'],
-  // Pre-approved subcommands with no model-controlled args ⇒ no allowedCommands gate needed.
+  requiresGit: true,
   policy: { fsScoped: false, spawnsProcess: true, requiresGateApproval: false },
-  dispatch: (args, host, ctx) =>
-    requireProcess(host, 'git_status').spawn(
-      'git',
-      [args.command ?? 'status', ...(args.args ?? [])],
-      {},
-      {},
-      ctx.signal,
-    ),
+  dispatch: async (args, host, ctx) => {
+    const git = requireGit(host, 'git_status');
+    const op = args.command ?? 'status';
+    const flag = args.args?.[0];
+    const request: GitInspectRequest =
+      op === 'status'
+        ? { op, short: flag === '--short' }
+        : op === 'log'
+          ? { op, oneline: flag === '--oneline' }
+          : { op, stat: flag === '--stat', namesOnly: flag === '--name-only' };
+    const { exitCode, stdout, stderr, durationMs } = await git.inspect(request, ctx.signal);
+    return { exitCode, stdout, stderr, durationMs };
+  },
 });
 
 const gitCommitTool = defineBuiltin({
@@ -1259,10 +1542,157 @@ const askUserTool = defineBuiltin<AskUserRequest>({
       return skippedResult();
     }
     try {
-      return buildAnsweredResult(args, answer);
+      const result = buildAnsweredResult(args, answer);
+      for (const { other } of answer.answers) {
+        if (other !== undefined && answer.noteEvidenceIneligible !== true) ctx.noteAnswer?.(other);
+      }
+      return result;
     } catch (cause) {
       if (cause instanceof AskUserAnswerError) throw askUserFault(cause.message, cause);
       throw cause;
+    }
+  },
+});
+
+// Lengths use a generous transport backstop. The host checks the code-point and byte bounds.
+const proposalShape = z
+  .object({
+    scope: NoteScopeSchema,
+    summary: z.string().max(480),
+    body: z.string().max(2_400).optional(),
+    quote: z.string().max(1_200),
+  })
+  .strict();
+const recallShape = z
+  .object({ id: z.string().max(40).optional(), query: z.string().max(800).optional() })
+  .strict();
+
+function privateArgs<A>(schema: z.ZodType<A, z.ZodTypeDef, unknown>) {
+  return z.unknown().transform((raw) => {
+    const parsed = schema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
+  });
+}
+
+const proposeNoteTool = defineBuiltin<NoteProposal | null>({
+  id: PROPOSE_NOTE,
+  description:
+    'Propose a lasting preference or fact the user stated. State it plainly, quote the user’s own words exactly, and avoid tool failures or limitations.',
+  args: privateArgs(proposalShape),
+  llmVisibleParams: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['scope', 'summary', 'quote'],
+    properties: {
+      scope: {
+        type: 'string',
+        enum: ['project', 'global'],
+        description: 'Use project unless the user intended the note for every project.',
+      },
+      summary: { type: 'string', description: 'A plain, one-line statement (1–120 characters).' },
+      body: { type: 'string', description: 'Optional fuller statement, on one line.' },
+      quote: {
+        type: 'string',
+        description: 'The user’s own words, copied exactly (12–300 characters).',
+      },
+    },
+  },
+  policy: MEDIA_POLICY,
+  requiresDelegate: 'noteProposal',
+  displaySummary: noteProposalSummary,
+  dispatch: (args, _host, ctx) => {
+    if (ctx.noteProposal === undefined)
+      throw new ToolUnavailableError(PROPOSE_NOTE, 'noteProposal');
+    if (args === null) return Promise.resolve(NOTE_PROPOSAL_RESULTS.shape);
+    try {
+      return Promise.resolve(NOTE_PROPOSAL_RESULTS[ctx.noteProposal.propose(args)]);
+    } catch {
+      return Promise.resolve(NOTE_PROPOSAL_RESULTS.store);
+    }
+  },
+});
+
+const recallNoteTool = defineBuiltin<NoteRecall | null>({
+  id: RECALL_NOTE,
+  description: 'Find a current project or global note. Supply exactly one note ID or search query.',
+  args: privateArgs(recallShape),
+  llmVisibleParams: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      id: { type: 'string', description: 'The note ID, such as p-0123abcd.' },
+      query: { type: 'string', description: 'Three to 200 characters, with at most eight terms.' },
+    },
+  },
+  policy: MEDIA_POLICY,
+  requiresDelegate: 'noteRecall',
+  displaySummary: noteRecallSummary,
+  dispatch: (args, _host, ctx) => {
+    if (ctx.noteRecall === undefined) throw new ToolUnavailableError(RECALL_NOTE, 'noteRecall');
+    if (args === null) return Promise.resolve(NOTE_RECALL_SHAPE);
+    try {
+      return Promise.resolve(ctx.noteRecall(args));
+    } catch {
+      return Promise.resolve(NOTE_RECALL_UNAVAILABLE);
+    }
+  },
+});
+
+const skillShape = z.object({ name: SkillNameSchema }).strict();
+const skillFileShape = skillShape.extend({ path: z.string().min(1).max(512) });
+const skillNameParameter = {
+  type: 'string',
+  pattern: '^[a-z0-9-]{1,64}$',
+  description: 'The name shown in the skills catalog.',
+};
+
+const useSkillTool = defineBuiltin<z.infer<typeof skillShape> | null>({
+  id: USE_SKILL,
+  description: 'Open an available skill by name before applying its guidance.',
+  args: privateArgs(skillShape),
+  llmVisibleParams: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['name'],
+    properties: { name: skillNameParameter },
+  },
+  policy: MEDIA_POLICY,
+  requiresDelegate: 'useSkill',
+  displaySummary: skillOpenSummary,
+  dispatch: async (args, _host, ctx) => {
+    if (ctx.useSkill === undefined) throw new ToolUnavailableError(USE_SKILL, 'useSkill');
+    try {
+      return await ctx.useSkill(args?.name ?? null, ctx.signal);
+    } catch {
+      return SKILL_UNAVAILABLE;
+    }
+  },
+});
+
+const readSkillFileTool = defineBuiltin<z.infer<typeof skillFileShape> | null>({
+  id: READ_SKILL_FILE,
+  description: 'Read a plain-text file inside an available skill folder, using a relative path.',
+  args: privateArgs(skillFileShape),
+  llmVisibleParams: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['name', 'path'],
+    properties: {
+      name: skillNameParameter,
+      path: { type: 'string', description: 'A relative path of at most 256 characters.' },
+    },
+  },
+  policy: MEDIA_POLICY,
+  requiresDelegate: 'readSkillFile',
+  displaySummary: skillReadSummary,
+  dispatch: async (args, _host, ctx) => {
+    if (ctx.readSkillFile === undefined)
+      throw new ToolUnavailableError(READ_SKILL_FILE, 'readSkillFile');
+    if (args === null) return SKILL_FILE_UNAVAILABLE;
+    try {
+      return await ctx.readSkillFile(args.name, args.path, ctx.signal);
+    } catch {
+      return SKILL_FILE_UNAVAILABLE;
     }
   },
 });
@@ -1285,9 +1715,13 @@ export const BUILTIN_TOOLS: readonly ToolDef[] = [
   findFilesTool,
   writeFileTool,
   editFileTool,
+  makeDirectoryTool,
+  moveFileTool,
+  deleteFileTool,
   listDirectoryTool,
   runCommandTool,
   gitStatusTool,
+  gitInspectTool,
   gitCommitTool,
   httpRequestTool,
   webSearchTool,
@@ -1297,6 +1731,10 @@ export const BUILTIN_TOOLS: readonly ToolDef[] = [
   readMediaTool,
   invokeAgentTool,
   askUserTool,
+  proposeNoteTool,
+  recallNoteTool,
+  useSkillTool,
+  readSkillFileTool,
 ] as readonly ToolDef[];
 
 /** The built-in tool ids (sorted), for grant construction and tests. */

@@ -15,7 +15,17 @@ import {
   type StartingModePreference,
 } from './starting-mode.js';
 
-export const STARTING_MODE_HINT = `You started in ask mode. ${keyToken('Shift+Tab')} or /mode changes the current mode. Use /mode to configure the startup default.`;
+/**
+ * What the first chat in `ask` says, once per operator, in three lines ("How Relavium asks"): what `ask` is and how a card is answered, then how
+ * to change the mode and what the others do, then where the startup default is set. It is a transcript note, not a screen or a command, and it
+ * says only what the mode table of `docs/reference/cli/chat-session.md` says: `plan` only reads, `accept-edits` applies file edits unasked, and
+ * `auto` acts on its own once its risks are accepted and asks only at a hard stop (ADR-0174).
+ */
+export const STARTING_MODE_HINT = [
+  'You started in ask mode. How Relavium asks: every write, command and network call waits for you.',
+  `${keyToken('Ctrl+Y')} allows it once, ${keyToken('Ctrl+G')} then ${keyToken('Enter')} for this chat, ${keyToken('Ctrl+N')} denies it.`,
+  `${keyToken('Shift+Tab')} or /mode changes the mode. Plan only reads. In accept-edits, edits apply without asking, but moves, deletes and new folders need undo or approval. Auto acts on its own and asks only at hard stops. Use /mode to configure the startup default.`,
+].join('\n');
 const REWRITE =
   'Recording this hint rewrites the global config and removes its comments and ordering.';
 const FAILED = 'The startup mode hint could not be recorded. Chat remains available.';
@@ -111,6 +121,7 @@ async function deliver(
           home,
           configPath === globalConfigPath(home) ? undefined : configPath,
           startingModeConfigObserver(options.runtime.authority),
+          options.runtime.configWriteDirectories(options.cwd),
         ));
     const prepared = prepare(options.runtime.homeDir, options.runtime.configPath);
     if (prepared.rewriteNeeded) {

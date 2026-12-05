@@ -9,8 +9,13 @@ import {
   nonNegativeInt,
   positiveInt,
 } from './common.js';
+import { COMMAND_TIMEOUT_SECONDS } from './chat-limits.js';
+import { ReviewerConfigSchema } from './reviewer.js';
 import { validateDeclaredEnv } from './declared-env.js';
 import { FS_ROOT_LIMITS } from './fs-root-limits.js';
+import { foldPathComponent } from './fs-path-component.js';
+import { OperatorNotesSchema } from './notes.js';
+import { OperatorSkillsSchema } from './skills.js';
 export { FS_ROOT_LIMITS } from './fs-root-limits.js';
 import {
   CHAT_MODES,
@@ -160,12 +165,98 @@ export const McpServerRegistrationSchema = z
   });
 export type McpServerRegistration = z.infer<typeof McpServerRegistrationSchema>;
 
+export const INSTRUCTION_DEFAULTS = Object.freeze({
+  maxTokens: 8_000,
+  maxFileTokens: 4_000,
+  silentDriftLines: 40,
+  reconfirmDays: 90,
+});
+
+const InstructionBudgetSchema = z.number().int().min(256).max(32_000);
+const ExtraInstructionPathSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .refine(
+    (path) =>
+      !/[\\:\p{Cc}\p{Cf}]/u.test(path) &&
+      path.split('/').every((part) => foldPathComponent(part) !== ''),
+    'use a relative POSIX path with nonempty components',
+  )
+  .refine((path) => {
+    const folded = path.split('/').map(foldPathComponent).join('/');
+    return folded !== 'agents.md' && folded !== 'agents.local.md';
+  }, 'the standard instruction filenames are loaded separately');
+
+const OperatorInstructionsSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    load_global: z.boolean().optional(),
+    max_tokens: InstructionBudgetSchema.optional(),
+    max_file_tokens: z.number().int().min(200).max(32_000).optional(),
+    extra_files: z
+      .array(ExtraInstructionPathSchema)
+      .max(8)
+      .refine(
+        (paths) =>
+          new Set(paths.map((path) => path.split('/').map(foldPathComponent).join('/'))).size ===
+          paths.length,
+        'instruction filenames must be distinct',
+      )
+      .optional(),
+    silent_drift_lines: z.number().int().min(0).max(1_000).optional(),
+    reconfirm_days: z.number().int().min(0).max(365).optional(),
+  })
+  .strict()
+  .refine(
+    ({ max_tokens, max_file_tokens }) =>
+      max_file_tokens === undefined ||
+      max_file_tokens <= (max_tokens ?? INSTRUCTION_DEFAULTS.maxTokens),
+    { path: ['max_file_tokens'], message: 'max_file_tokens must not exceed max_tokens' },
+  );
+
+export const UNDO_DEFAULTS = Object.freeze({
+  enabled: true,
+  retentionDays: 14,
+  maxSessionMb: 256,
+  maxStoreMb: 1024,
+});
+
+export const UNDO_RETENTION_DAYS = Object.freeze({ min: 1, max: 90 });
+
+const OperatorUndoSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    retention_days: z
+      .number()
+      .int()
+      .min(UNDO_RETENTION_DAYS.min)
+      .max(UNDO_RETENTION_DAYS.max)
+      .optional(),
+    max_session_mb: z.number().int().min(16).max(2048).optional(),
+    max_store_mb: z.number().int().min(64).max(16384).optional(),
+  })
+  .strict()
+  .refine(
+    ({ max_session_mb, max_store_mb }) =>
+      (max_session_mb ?? UNDO_DEFAULTS.maxSessionMb) <= (max_store_mb ?? UNDO_DEFAULTS.maxStoreMb),
+    { path: ['max_session_mb'], message: 'max_session_mb must not exceed max_store_mb' },
+  );
+
 /** `~/.relavium/config.toml` — global preferences + MCP registrations.
  *  `.strict()`: a typo in a committed config key fails loudly rather than being silently dropped —
  *  config files are strict too per ADR-0033 (which amends ADR-0023's config carve-out). */
+/** Fraction of a known context window that triggers automatic compaction (ADR-0062, ADR-0191). */
+export const DEFAULT_COMPACT_THRESHOLD = 0.8;
+const CompactThresholdSchema = z.number().gt(0).lte(1);
+
 export const GlobalConfigSchema = z
   .object({
     update_channel: UpdateChannelSchema.optional(),
+    instructions: OperatorInstructionsSchema.optional(),
+    notes: OperatorNotesSchema.optional(),
+    skills: OperatorSkillsSchema.optional(),
+    undo: OperatorUndoSchema.optional(),
     /**
      * The model-metadata catalog ([ADR-0071](../../../docs/decisions/0071-models-dev-as-the-model-metadata-source.md) §4).
      *
@@ -192,8 +283,25 @@ export const GlobalConfigSchema = z
       .optional(),
     preferences: z
       .object({
+        prompt_cache: z.enum(['auto', 'off']).optional(),
+        confinement: z.enum(['auto', 'off']).optional(),
+        node_test_confinement: z.boolean().optional(),
+        prompt_cache_ttl: z.enum(['5m', '1h']).optional(),
+        auto_compact: z.boolean().optional(),
+        compact_threshold: CompactThresholdSchema.optional(),
         default_mode: ChatModeSchema.optional(),
         default_mode_hint_shown: z.boolean().optional(),
+        // The version of the text of `auto`'s risks the operator accepted (ADR-0174 §3). Operator-only like every `[preferences]` key; written
+        // only by the closed acceptance setter, never by a flag, an environment variable, a repository file, a tool or a model.
+        auto_risks_accepted: z.number().int().min(1).optional(),
+        // The longest a model's command runs in a chat session before it is stopped (ADR-0174 §3.6). Operator-only: a repository
+        // never sets how long its own commands may run.
+        command_timeout_seconds: z
+          .number()
+          .int()
+          .min(COMMAND_TIMEOUT_SECONDS.min)
+          .max(COMMAND_TIMEOUT_SECONDS.max)
+          .optional(),
         default_model: z.string().optional(),
         // The provider that serves `default_model`, PERSISTED at pick time (ADR-0059 — the provider is authoritative,
         // never re-inferred from the id). Written alongside `default_model` by the `/models` picker + the onboarding
@@ -224,6 +332,11 @@ export const GlobalConfigSchema = z
         // (native scrollback + the emulator's own a11y), the screen-reader fallback; `true` forces it on. The flag
         // overrides this key; a non-TTY / machine (`--json`/CI) path ignores both and always renders inline.
         alt_screen: z.boolean().optional(),
+        attention_bell: z.boolean().optional(),
+        verify_scripts: z
+          .array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_.-]{0,63}$/u))
+          .max(32)
+          .optional(),
         // Terminal MOUSE reporting (DECSET 1002+1006) in the full-screen renderer (2.6.F, ADR-0068 §e). It is what
         // makes the wheel scroll the transcript and what lets Relavium run its OWN click-drag selection, since the
         // emulator forwards clicks to us instead of selecting. DEFAULT ON. `false` (like `--no-mouse`) turns it off
@@ -243,7 +356,7 @@ export const GlobalConfigSchema = z
         // only while the Home was empty, and `false` meant never.) Cosmetic: it gates no feature.
         show_banner: z.boolean().optional(),
         // The operator's base for the four chat limits (ADR-0136 §1): what a repository's `[chat]` values may not exceed.
-        // The same four keys as `[chat]`, hand-edited (no typed writer), each bounded by `CHAT_LIMITS`.
+        // The three turn-count preferences are editable through the typed writer (ADR-0171).
         max_turns: chatLimit('max_turns').optional(),
         max_tool_turns: chatLimit('max_tool_turns').optional(),
         checkpoint_tool_turns: chatLimit('checkpoint_tool_turns').optional(),
@@ -251,6 +364,9 @@ export const GlobalConfigSchema = z
       })
       .strict()
       .optional(),
+    // The optional second-model reviewer (ADR-0158 section 9): operator-only. It is declared in no other schema, so a project or workspace file that
+    // names it fails the strict parse; no flag, environment variable, tool or model reads or changes it.
+    reviewer: ReviewerConfigSchema.optional(),
     mcp_servers: z.array(McpServerRegistrationSchema).optional(),
   })
   .strict();
@@ -292,18 +408,9 @@ export const ChatConfigSchema = z
     // config-spec.md `[chat]`). Enforced by the SAME `enforcePolicy(allowedCommands)` the workflow run_command uses.
     allowed_commands: z.array(commandLineEntry).optional(),
     allowed_command_globs: z.array(nonEmptyString).optional(),
-    // Hard session **turn cap** — the surface-mapped form of the engine knob `SessionDeps.maxTurns`
-    // (a finite DoS fail-safe; engine default 50, absent ⇒ that default). This config field is a
-    // integer in `CHAT_LIMITS.max_turns` (1 to 1,000, ADR-0136), so 0 and an unbounded value are rejected at parse and
-    // never reach the engine's own `<= 0 ⇒ default` arm.
-    // A `sendMessage` past the cap ends loudly (`session:turn_completed` `turn_limit`, no egress).
-    // DISTINCT from `max_messages` (a history-**trim** threshold that silently continues) and the
-    // within-turn `maxToolTurns` guard.
+    // Optional session cap. The engine refuses a send past this count before provider egress (ADR-0171).
     max_turns: chatLimit('max_turns').optional(),
-    // The other chat limits (ADR-0136 §1). In a repository layer a value may only LOWER what the operator's global
-    // `[preferences]` (or, with none, the built-in default) allows: a larger `checkpoint_tool_turns` is a prompt a
-    // clone removes. That cross-layer rule is applied where the layers meet (`resolveChat`); each layer's own value is
-    // bounded here, and a breach is a rejection, never a clamp.
+    // Individual bounds apply here. Resolution checks finite operator values before selecting a layer.
     max_tool_turns: chatLimit('max_tool_turns').optional(),
     checkpoint_tool_turns: chatLimit('checkpoint_tool_turns').optional(),
     max_tool_corrections: chatLimit('max_tool_corrections').optional(),
@@ -313,7 +420,7 @@ export const ChatConfigSchema = z
     // window that, once the last turn's real input tokens exceed it, triggers a compaction before the next
     // turn (absent ⇒ 0.8). A fraction in (0, 1].
     auto_compact: z.boolean().optional(),
-    compact_threshold: z.number().gt(0).lte(1).optional(),
+    compact_threshold: CompactThresholdSchema.optional(),
     max_cost_microcents: nonNegativeInt.optional(), // 0/absent = unbounded; >0 = per-session cap
     // The output cap for a chat whose bound agent authors no `max_tokens` (MVP-A7, ADR-0101 amendment of
     // 2026-11-05). Absent ⇒ an Anthropic chat on the official endpoint uses the model's catalog ceiling.
@@ -384,6 +491,7 @@ export const ProjectConfigSchema = z
       .optional(),
     variables: z.record(z.string(), z.string()).optional(),
     chat: ChatConfigSchema,
+    instructions: z.object({ max_tokens: InstructionBudgetSchema.optional() }).strict().optional(),
     // Project-scoped MCP registrations merge with the global ones (config-spec.md §resolution).
     mcp_servers: z.array(McpServerRegistrationSchema).optional(),
   })

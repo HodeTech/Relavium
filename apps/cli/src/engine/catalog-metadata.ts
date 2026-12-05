@@ -48,6 +48,7 @@ const PriceTiersSchema = z.array(
     inputPerMtokMicrocents: z.number().int().positive(),
     outputPerMtokMicrocents: z.number().int().positive(),
     cachedInputPerMtokMicrocents: z.number().int().nonnegative().optional(),
+    cacheWritePerMtokMicrocents: z.number().int().nonnegative().optional(),
   }),
 );
 const ReasoningSchema = z.object({

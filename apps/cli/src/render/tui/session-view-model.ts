@@ -6,6 +6,7 @@ import {
   type SessionStopReason,
   type UsageCoverage,
 } from '@relavium/shared';
+import { formatManagedCommandAttention } from './chat-projection.js';
 
 /**
  * The pure, framework-free view model for the `relavium chat` ink REPL (workstream **2.M**) — the session
@@ -37,6 +38,20 @@ export interface ToolCallView {
   readonly outcome?: 'success' | 'failure' | 'denied' | 'unknown';
 }
 
+/**
+ * A turn's recorded input classes, summed from its `cost:updated` events: the net input, the tokens read from the
+ * provider's cache and the tokens written to it. The footer shows the cache share of their sum (`formatCacheShare`), the
+ * rule `/cost` applies to a whole session ("% of recorded input from cache"). The turn summary's own `tokensUsed.input`
+ * is net of cache, so it cannot show this by itself.
+ */
+export interface TurnCacheUsage {
+  readonly input: number;
+  readonly read: number;
+  readonly written: number;
+}
+
+const NO_TURN_CACHE_USAGE: TurnCacheUsage = Object.freeze({ input: 0, read: 0, written: 0 });
+
 /** The per-turn summary shown after a completed assistant turn. */
 export interface TurnSummary {
   readonly memoryPolicy?: Readonly<Memory>;
@@ -46,6 +61,8 @@ export interface TurnSummary {
   // ADR-0057); a `session:turn_completed` can carry `'aborted'`, so this mirrors the event field exactly.
   readonly stopReason: SessionStopReason;
   readonly tokensUsed: { readonly input: number; readonly output: number };
+  /** Set only when the turn's calls recorded cache tokens (a read or a write); absent otherwise, and on a resumed transcript. */
+  readonly cache?: TurnCacheUsage;
   readonly durationMs?: number;
   /** Milliseconds of {@link durationMs} the turn spent waiting for the person (an open approval card). The footer
    *  shows the active time and this wait separately, so a turn that waited on a card is not read as a slow one. */
@@ -66,6 +83,8 @@ export interface TurnSummary {
    * (ADR-0136 §2). Live view only; a resumed transcript has no such field and says the general sentence.
    */
   readonly stoppedAtCheckpoint?: number;
+  /** The engine refused admission at the session-wide turn cap. */
+  readonly sessionTurnCap?: number;
   /** The closed error-taxonomy code (safe to display) — the projection renders this, not the message. */
   readonly errorCode?: string;
   /** Classified diagnostic text. The projection limits display to vetted families and treats tool_denied
@@ -147,12 +166,16 @@ export interface SessionViewState {
    *  bound `model` (a within-turn failover). Required-nullable (like `turnStartedAtMs`) so it resets to `undefined`
    *  between turns under exactOptionalPropertyTypes. */
   readonly activeTurnModel: string | undefined;
+  /** The IN-FLIGHT turn's recorded input classes, summed from its `cost:updated` events; zeroed at every turn boundary. */
+  readonly turnCacheUsage: TurnCacheUsage;
   /**
    * The chat-mode turn counter — incremented on **every** `session:turn_completed` (success, failure, OR
    * an EA7 `aborted` turn). This is a monotonic UI display count, distinct from the engine's hard-cap
    * `#turnCount` (which counts only provider-engaged turns); a footer counter wants every attempted turn.
    */
   readonly turnCount: number;
+  /** Set after the session-wide admission gate refuses a turn. */
+  readonly sessionTurnCap?: number;
   /** The wall-clock (ms) of the in-flight turn's `session:turn_started`, for the completed-turn duration
    *  (required-nullable, not optional, so it can be reset to `undefined` between turns under
    *  exactOptionalPropertyTypes — mirrors run-view-model's `activeModel`). */
@@ -182,6 +205,13 @@ export interface SessionViewState {
   readonly contextWindowTokens?: number;
   /** Bound by the shipping host; prevents a catalog lookup from replacing unknown service capacity. */
   readonly contextWindowResolved?: boolean;
+  readonly notesInbox?: number | undefined;
+  readonly instructionUsage?: {
+    readonly sources: number;
+    readonly tokens: number;
+    readonly partial: boolean;
+  };
+  readonly instructionsPending?: boolean;
   /** The last observed `sequenceNumber`, for gap detection. */
   readonly lastSequenceNumber?: number;
   /** Set once a `sequenceNumber` gap/anomaly is observed (the live stream is no-drop, so a gap is a defect). */
@@ -368,6 +398,7 @@ export function initialSessionViewState(
     ...(seed?.usageCoverage === undefined ? {} : { usageCoverage: seed.usageCoverage }),
     ...(seed?.unpricedCalls === undefined ? {} : { unpricedCalls: seed.unpricedCalls }),
     activeTurnModel: undefined,
+    turnCacheUsage: NO_TURN_CACHE_USAGE,
     turnCount: seed?.turnCount ?? 0,
     turnStartedAtMs: undefined,
     approvalWaitMs: 0,
@@ -553,6 +584,19 @@ export function reduceSessionEvent(
       };
     }
 
+    case 'session:context_loaded':
+      return {
+        ...base,
+        ...(event.notes.inbox === 0 && base.notesInbox === undefined
+          ? {}
+          : { notesInbox: event.notes.inbox }),
+        instructionUsage: {
+          sources: event.instructions.sources,
+          tokens: event.instructions.tokens,
+          partial: event.instructions.skipped > 0 || event.instructions.truncated > 0,
+        },
+      };
+
     case 'session:turn_started':
       return {
         ...base,
@@ -567,6 +611,7 @@ export function reduceSessionEvent(
         liveReasoningTruncated: false,
         liveToolCalls: [],
         activeTurnModel: undefined,
+        turnCacheUsage: NO_TURN_CACHE_USAGE,
         turnStartedAtMs: Date.parse(event.timestamp),
         approvalWaitMs: 0,
         approvalSinceMs: undefined,
@@ -618,12 +663,20 @@ export function reduceSessionEvent(
         ),
       };
 
-    case 'agent:tool_result':
-      if (base.liveObserver === true) return base;
-      return {
-        ...base,
-        liveToolCalls: markResolved(base.liveToolCalls, event.toolId, event.success),
-      };
+    case 'agent:tool_result': {
+      const next =
+        base.liveObserver === true
+          ? base
+          : {
+              ...base,
+              liveToolCalls: markResolved(base.liveToolCalls, event.toolId, event.success),
+            };
+      if (event.managedCommandAttention === undefined) return next;
+      return appendNotice(
+        next,
+        formatManagedCommandAttention(event.managedCommandAttention.progress),
+      );
+    }
 
     case 'cost:updated':
       // Capture the accurate per-attempt model (EA2). The completed-turn summary attributes to this ONLY when it
@@ -635,6 +688,13 @@ export function reduceSessionEvent(
         ...base,
         cumulativeCostMicrocents: event.cumulativeCostMicrocents,
         activeTurnModel: event.model,
+        // One event per provider call, so the sum is the turn's recorded input. A sum past the safe integers is
+        // shown as nothing (`formatCacheShare`), never as a rounded figure.
+        turnCacheUsage: {
+          input: base.turnCacheUsage.input + event.inputTokens,
+          read: base.turnCacheUsage.read + (event.cacheReadTokens ?? 0),
+          written: base.turnCacheUsage.written + (event.cacheWriteTokens ?? 0),
+        },
       };
 
     case 'session:turn_completed':
@@ -656,6 +716,7 @@ export function reduceSessionEvent(
         liveReasoningTruncated: false,
         liveToolCalls: [],
         activeTurnModel: undefined,
+        turnCacheUsage: NO_TURN_CACHE_USAGE,
         turnStartedAtMs: undefined,
         approvalWaitMs: 0,
         approvalSinceMs: undefined,
@@ -786,6 +847,13 @@ function failedToolCounts(
 }
 
 function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent): SessionViewState {
+  // The engine uses the same code for within-turn stops. Recognize its fixed admission
+  // diagnostic precisely and project only the bounded number, never the diagnostic text.
+  const capMatch =
+    event.error?.code === 'turn_limit' && base.checkpointStopRounds === undefined
+      ? /^session reached its hard cap of ([1-9]\d{0,2}|1000) turns$/u.exec(event.error.message)
+      : null;
+  const sessionTurnCap = capMatch === null ? undefined : Number(capMatch[1]);
   // A finite, non-negative duration only — guard against a NaN from an unparseable timestamp so a NaN can
   // never reach `durationMs` (and `formatDuration`), keeping the `durationMs?: number` contract strict.
   const rawDuration =
@@ -808,11 +876,15 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
     ...(base.approvalWaitMs >= 1000 ? { waitedMs: base.approvalWaitMs } : {}),
     stopReason: event.stopReason,
     tokensUsed: { input: event.tokensUsed.input, output: event.tokensUsed.output },
+    ...(base.turnCacheUsage.read > 0 || base.turnCacheUsage.written > 0
+      ? { cache: base.turnCacheUsage }
+      : {}),
     ...(durationMs === undefined ? {} : { durationMs }),
     ...(attributedModel === undefined ? {} : { model: attributedModel }),
     ...(event.error?.code === 'turn_limit' && base.checkpointStopRounds !== undefined
       ? { stoppedAtCheckpoint: base.checkpointStopRounds }
       : {}),
+    ...(sessionTurnCap === undefined ? {} : { sessionTurnCap }),
     ...(event.error === undefined
       ? {}
       : { errorCode: event.error.code, errorMessage: event.error.message }),
@@ -841,6 +913,7 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
     // via its own session:compacting); clear it so the flag never straddles a turn boundary.
     compacting: false,
     turnCount: base.turnCount + 1,
+    ...(sessionTurnCap === undefined ? {} : { sessionTurnCap }),
     // Record the just-completed turn's input tokens (ADR-0062 §7) — the footer fullness numerator. SKIP a
     // ZERO-input turn: a pre-egress budget/hard-cap block or an Esc-abort emits `{input:0}` (EA2 carries real
     // usage only when a provider engaged), so `...base` keeps the last FAITHFUL value instead of flashing
@@ -854,6 +927,7 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
     liveReasoningTruncated: false,
     liveToolCalls: [],
     activeTurnModel: undefined,
+    turnCacheUsage: NO_TURN_CACHE_USAGE,
     turnStartedAtMs: undefined,
     approvalWaitMs: 0,
     approvalSinceMs: undefined,

@@ -298,7 +298,8 @@ describe('the words of the confirmation: one set for both surfaces', () => {
       parts: { risk: MODE_EFFECT.auto.full },
     });
     expect(auto.message).toBe(MODE_EFFECT.auto.full);
-    expect(auto.details.slice(0, 3)).toEqual([
+    expect(auto.details.slice(0, 1)).toEqual(['Risks accepted · /settings']);
+    expect(auto.details.slice(1, 4)).toEqual([
       '',
       confirmQuestion('auto'),
       confirmWritesLine('auto'),
@@ -407,7 +408,7 @@ describe('Confirm: the chord card', () => {
     const step = r.snapshot();
     // the risk text is the card's message; the question is its OWN line after a blank row (W1 X-6/O-10), not wrapped into the risk's paragraph
     expect(step.message).toBe(MODE_EFFECT.auto.full);
-    expect(step.details.slice(0, 2)).toEqual(['', 'Save auto as your startup default?']);
+    expect(step.details.slice(1, 3)).toEqual(['', 'Save auto as your startup default?']);
     expect(step.details).toContain(CONFIRM_AUTO_LINE);
     expect(admit).not.toHaveBeenCalled();
     r.press('y', CTRL);
@@ -904,9 +905,14 @@ describe('what the card draws: the question is its own line (W1 X-6, O-10)', () 
             rows[question - 1]?.trim(),
             'a blank row between the risk text and the question',
           ).toBe('');
-          // the risk text is above it and ends its own paragraph (its last words are on the row before the blank one)
-          expect(rows[question - 2]).toMatch(/protected-path rules still apply\.$/u);
-          expect(rows.some((row) => row.includes('still apply. Save'))).toBe(false);
+          // The approval risk is the last line before the question's blank separator.
+          expect(
+            rows
+              .slice(0, question - 1)
+              .map((row) => row.trim())
+              .join(' '),
+          ).toMatch(/Risks accepted [·-] \/settings$/u);
+          expect(rows.some((row) => row.includes('refused. Save'))).toBe(false);
           expect(rows.some((row) => row.includes(CONFIRM_AUTO_LINE))).toBe(true);
         }
     },
@@ -922,7 +928,7 @@ describe('what the card draws: the question is its own line (W1 X-6, O-10)', () 
             (row) => row.trim() === 'Save accept-edits as your startup default?',
           );
           expect(question, `${renderer} ${String(color)}`).toBeGreaterThan(0);
-          expect(rows.some((row) => row.includes('still apply'))).toBe(false);
+          expect(rows.some((row) => row.includes('stay refused'))).toBe(false);
         }
     },
   );
