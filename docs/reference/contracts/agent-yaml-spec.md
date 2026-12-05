@@ -22,7 +22,7 @@ model: string               # required, e.g. 'claude-sonnet-4-6', 'gpt-4o', 'gem
 provider: string            # required, e.g. 'anthropic' | 'openai' | 'gemini' | 'deepseek'
 
 system_prompt: string       # required, literal authored text
-session_context:             # optional mapping, accepted design (MVP-6 Step 3)
+session_context:             # optional authored literal mapping (ADR-0060)
   key: string                # authored plaintext literal
 temperature: number         # optional, default per-provider
 max_tokens: number          # optional output cap
@@ -89,8 +89,7 @@ also govern CLI selectors and route ambiguity.
 
 ## Session context literals
 
-> Accepted design in ADR-0060. The field becomes available with MVP-6 Step 3; the
-> current strict parser still rejects it until that step lands.
+> Session interpolation is opt-in under ADR-0060.
 
 The presence of `session_context` opts the agent into direct session-system lookups.
 This mapping contains at most 64 distinct names matching `[A-Za-z_][A-Za-z0-9_-]{0,63}`.
@@ -105,7 +104,7 @@ template grammar's literal treatment. A literal value is substituted once and
 its contents are never reinterpreted as a second template. The expanded prompt
 must fit the existing prompt admission and context ceilings.
 
-For example, after Step 3 a standalone summarizer can declare:
+For example, a standalone summarizer can declare:
 
 ```yaml
 id: summarizer

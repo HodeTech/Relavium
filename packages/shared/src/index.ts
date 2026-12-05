@@ -41,6 +41,7 @@ export * from './content.js';
 export * from './deadline.js';
 export * from './media-deinline.js';
 export * from './agent.js';
+export * from './session-context-data.js';
 export * from './node.js';
 export * from './edge.js';
 export * from './workflow.js';

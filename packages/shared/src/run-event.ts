@@ -192,6 +192,7 @@ export const SessionContextSchema = z.object({
     .optional(),
   gitRef: nonEmptyString.optional(),
   fsScopeTier: z.enum(FS_SCOPE_TIERS),
+  // Legacy durable contexts remain readable; new invocation data is transient (ADR-0060).
   variables: z.record(z.string(), z.string()).optional(),
 });
 export type SessionContext = z.infer<typeof SessionContextSchema>;

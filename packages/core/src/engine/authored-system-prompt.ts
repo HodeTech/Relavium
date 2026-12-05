@@ -19,6 +19,7 @@
 import type { Agent } from '@relavium/shared';
 
 import type { AgentPlanConfig } from '../run-plan.js';
+import { materializeSessionPrompt } from './session-context.js';
 import { authoringSystemPrompt } from './authoring-guide.js';
 import { REVIEWER_SYSTEM_PROMPT } from '../reviewer/prompt.js';
 
@@ -43,6 +44,7 @@ export type EngineAuthoredPrompt = 'compaction' | 'reviewer' | 'authoring';
 /** Where an authored system prompt may come from — a closed set, deliberately. */
 export type AuthoredSystemPromptSource =
   | { readonly kind: 'agent'; readonly agent: Agent; readonly node?: AgentNode }
+  | { readonly kind: 'session-agent'; readonly agent: Agent }
   | { readonly kind: 'engine'; readonly prompt: EngineAuthoredPrompt };
 
 /**
@@ -83,6 +85,7 @@ export function authoredSystemPrompt(source: AuthoredSystemPromptSource): Author
       source.prompt === 'authoring' ? authoringSystemPrompt() : ENGINE_PROMPTS[source.prompt],
     );
   }
+  if (source.kind === 'session-agent') return brand(materializeSessionPrompt(source.agent));
   const append = source.node?.system_prompt_append;
   return brand(
     append === undefined || append.length === 0

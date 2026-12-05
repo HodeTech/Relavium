@@ -551,7 +551,8 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         repetition: 'variadic',
         negated: false,
         required: false,
-        description: 'a session {{ctx.*}} variable (repeatable)',
+        description:
+          'named plaintext sent with stdin to the model (repeatable; visible in process arguments, not for secrets)',
         conflicts: [],
         placeholder: 'key=value',
       },

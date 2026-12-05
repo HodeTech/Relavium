@@ -100,9 +100,8 @@ version alone cannot establish trustworthy usage.
 ## Usage
 
 The one-shot **prompt is read from stdin** (the `echo … | relavium agent run` idiom); `--fixture` makes the
-run deterministic and offline. _(`--input k=v` is **reserved** — currently rejected (exit `2`): a session
-does not yet interpolate `{{ctx.*}}` into the agent prompt, a tracked engine follow-up,
-[deferred-tasks.md](../../roadmap/deferred-tasks.md).)_
+run deterministic and offline. Repeatable `--input name=value` is supported by the
+[one-shot invocation contract](commands.md#relavium-agent-run), including offline runs.
 
 ```bash
 # deterministic, offline single-turn agent run (prompt on stdin)

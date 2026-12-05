@@ -8,6 +8,7 @@ import type {
   ProviderId,
   StreamChunk,
 } from '@relavium/llm';
+import { makeLlmError } from '@relavium/llm';
 import type { EffectCorrelation, ReasoningEffort } from '@relavium/shared';
 import {
   AgentSchema,
@@ -2941,5 +2942,220 @@ describe('frozen configured output fallback (ADR-0101)', () => {
     await s.sendMessage('second');
     expect(seen).toEqual([17, 17]);
     s.cancel();
+  });
+});
+
+describe('ADR-0060: authored session literals and transient invocation data', () => {
+  it.each([undefined, { type: 'none' as const }])(
+    'sends named data only on its first user turn (memory=%j)',
+    async (memory) => {
+      const requests: LlmRequest[] = [];
+      const provider = scriptedProvider([textTurn('one'), textTurn('two')]);
+      const { deps, events } = harness([], {
+        resolveProvider: () => ({
+          ...provider,
+          stream: (request, options) => {
+            requests.push(request);
+            return provider.stream(request, options);
+          },
+        }),
+      });
+      const agent = AgentSchema.parse({
+        ...AGENT,
+        ...(memory === undefined ? {} : { memory }),
+        system_prompt: 'Focus: {{ctx.focus}}; {{ctx.literal}}',
+        session_context: { focus: 'accessibility', literal: '{{ctx.focus}}' },
+      });
+      const invocationInputs = { topic: 'invocation-marker=plain' };
+      const context = { ...CONTEXT, variables: { legacy: 'legacy-marker' } };
+      const s = new AgentSession({
+        sessionId: 'sess-input',
+        agentRef: agent.id,
+        agent,
+        context,
+        invocationInputs,
+        deps,
+      });
+      // The session owns the admitted prompt and input, not later host mutations.
+      agent.system_prompt = 'changed after admission';
+      if (agent.session_context !== undefined) agent.session_context['focus'] = 'changed';
+      invocationInputs.topic = 'replacement';
+      context.variables.legacy = 'replacement';
+      s.start();
+      await s.sendMessage('task {{ctx.topic}}');
+      await s.sendMessage('next task');
+      expect(requests).toHaveLength(2);
+      expect(requests.map((r) => r.system)).toEqual([
+        'Focus: accessibility; {{ctx.focus}}',
+        'Focus: accessibility; {{ctx.focus}}',
+      ]);
+      expect(requests[0]?.messages[0]).toMatchObject({
+        role: 'user',
+        content: [{ type: 'text', text: 'task {{ctx.topic}}' }, { type: 'text' }],
+      });
+      expect(JSON.stringify(requests[0]?.messages)).toContain('invocation-marker=plain');
+      expect(JSON.stringify(requests[0]?.messages)).toContain('legacy-marker');
+      expect(JSON.stringify(requests[1])).not.toContain('invocation-marker');
+      expect(JSON.stringify(requests[1])).not.toContain('legacy-marker');
+      expect(JSON.stringify(events)).not.toContain('invocation-marker');
+      expect(JSON.stringify(events)).not.toContain('legacy-marker');
+      expect(events.find((e) => e.type === 'session:started')).toMatchObject({ context: CONTEXT });
+    },
+  );
+
+  it('refuses duplicate or colliding data at construction, without provider work', () => {
+    const agent = AgentSchema.parse({ ...AGENT, session_context: { focus: 'accessibility' } });
+    const resolveProvider = vi.fn();
+    const { deps } = harness([], { resolveProvider });
+    const params = { sessionId: 'sess-input', agentRef: agent.id, agent, context: CONTEXT, deps };
+    expect(
+      () => new AgentSession({ ...params, invocationInputs: { focus: 'private-marker' } }),
+    ).toThrow(/collides/);
+    expect(
+      () =>
+        new AgentSession({
+          ...params,
+          context: { ...CONTEXT, variables: { topic: 'first' } },
+          invocationInputs: { topic: 'second' },
+        }),
+    ).toThrow(/duplicate/);
+    expect(
+      () => new AgentSession({ ...params, agent: { ...agent, system_prompt: '{{ctx.missing}}' } }),
+    ).toThrow(/system_prompt/);
+    expect(resolveProvider).not.toHaveBeenCalled();
+  });
+
+  it('on resume uses the frozen authored prompt and ignores old persisted variables', async () => {
+    const requests: LlmRequest[] = [];
+    const provider = scriptedProvider([textTurn('done')]);
+    const { deps } = harness([], {
+      resolveProvider: () => ({
+        ...provider,
+        stream: (r, opts) => {
+          requests.push(r);
+          return provider.stream(r, opts);
+        },
+      }),
+    });
+    const agent = AgentSchema.parse({
+      ...AGENT,
+      system_prompt: '{{ctx.focus}}',
+      session_context: { focus: 'accessibility' },
+    });
+    const s = AgentSession.resume(
+      {
+        sessionId: 'old',
+        agentRef: agent.id,
+        agent,
+        context: { ...CONTEXT, variables: { old: 'historical-marker' } },
+        invocationInputs: { fresh: 'new-marker' },
+        deps,
+      },
+      {
+        messages: [],
+        completedTurnSpans: [],
+        turnCount: 0,
+        cumulativeCostMicrocents: 0,
+        conservativeCostMicrocents: 0,
+      },
+    );
+    await s.sendMessage('continue');
+    expect(requests[0]?.system).toBe('accessibility');
+    expect(JSON.stringify(requests[0])).toContain('new-marker');
+    expect(JSON.stringify(requests[0])).not.toContain('historical-marker');
+  });
+});
+
+it('ADR-0060 retains the same user-only frame over a provider fallback and tool round', async () => {
+  const requests: { id: ProviderId; request: LlmRequest }[] = [];
+  const unavailable: StreamChunk[] = [
+    {
+      type: 'error',
+      error: makeLlmError({
+        provider: 'anthropic',
+        kind: 'transport',
+        message: 'fixture unavailable',
+      }),
+    },
+  ];
+  const primary = scriptedProvider(
+    [unavailable, unavailable, unavailable, unavailable],
+    'anthropic',
+  );
+  const alternate = scriptedProvider([toolUseTurn('echo-1'), textTurn('done')], 'openai');
+  const { deps, events } = harness(
+    [],
+    {
+      resolveProvider: (id) => {
+        const provider = id === 'anthropic' ? primary : alternate;
+        return {
+          ...provider,
+          stream: (request, options) => {
+            requests.push({ id, request });
+            return provider.stream(request, options);
+          },
+        };
+      },
+    },
+    echoRegistry,
+  );
+  const agent = AgentSchema.parse({
+    ...TOOL_AGENT,
+    system_prompt: 'Focus: {{ctx.focus}}',
+    session_context: { focus: 'accessibility' },
+    fallback_chain: [{ provider: 'openai', model: 'gpt-5', max_attempts: 1 }],
+  });
+  const s = new AgentSession({
+    sessionId: 'sess-fallback-input',
+    agentRef: agent.id,
+    agent,
+    context: CONTEXT,
+    invocationInputs: { topic: 'plain-marker' },
+    deps,
+  });
+  s.start();
+  await s.sendMessage('summarize');
+  expect(requests.map(({ id }) => id)).toEqual([
+    'anthropic',
+    'anthropic',
+    'openai',
+    'anthropic',
+    'anthropic',
+    'openai',
+  ]);
+  for (const { request } of requests) {
+    expect(request.system).toBe('Focus: accessibility');
+    expect(request.messages[0]?.role).toBe('user');
+    expect(JSON.stringify(request.messages)).toContain('plain-marker');
+  }
+  expect(events.find((event) => event.type === 'session:turn_completed')).toMatchObject({
+    stopReason: 'stop',
+  });
+  expect(JSON.stringify(events)).not.toContain('plain-marker');
+});
+
+it('ADR-0060 provider errors in a named-data request keep raw diagnostic content private', async () => {
+  const provider = scriptedProvider([
+    [
+      {
+        type: 'error',
+        error: makeLlmError({ provider: 'anthropic', kind: 'auth', message: 'plain-marker' }),
+      },
+    ],
+  ]);
+  const { deps, events } = harness([], { resolveProvider: () => provider });
+  const s = new AgentSession({
+    sessionId: 'sess-private-input',
+    agentRef: AGENT.id,
+    agent: AGENT,
+    context: CONTEXT,
+    invocationInputs: { topic: 'plain-marker' },
+    deps,
+  });
+  s.start();
+  await s.sendMessage('summarize');
+  expect(JSON.stringify(events)).not.toContain('plain-marker');
+  expect(events.find((e) => e.type === 'session:turn_completed')).toMatchObject({
+    stopReason: 'error',
   });
 });

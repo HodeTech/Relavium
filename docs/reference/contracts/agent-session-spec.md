@@ -669,16 +669,15 @@ reference those canonical homes — they are not re-declared here.
 ### Named invocation data (MVP-6 Step 3)
 
 [ADR-0060](../../decisions/0060-session-ctx-prompt-interpolation.md) defines the
-accepted delivery design. Until Step 3 lands, named one-shot inputs remain unavailable
-and the legacy context shape is unchanged.
+separation between authored system literals and fresh invocation data.
 
 System interpolation uses the [agent snapshot's authored literals](agent-yaml-spec.md#session-context-literals).
 A host can provide fresh plaintext invocation data, including legacy flat variables,
-through a separate input. The same name and size limits apply. Duplicate keys and
+through `AgentSessionParams.invocationInputs`. A fresh legacy `context.variables` mapping is admitted with it, not merged by precedence. The same name and size limits apply. Duplicate keys and
 collisions with authored literals are refused. These values have untrusted provenance,
 are owned by the engine for the current invocation and are projected in a labelled
 user-role frame accompanying the current request. They remain available to that turn's
-provider retries and tool rounds, including agents with `memory: none`.
+provider retries and tool rounds, including agents with `memory: none`. The data is discarded when that turn settles and is not attached to later turns.
 The projection is counted in context admission and stays out of the transcript,
 `session:started`, persistence and export. Historical session contexts that contain
 `variables` remain readable and their stored values do not supply new invocation data
@@ -1174,9 +1173,8 @@ mandatory guardrails (`run_command` allowlist; `git_commit` behind approval). Pe
 
 - a session inherits the agent's tools and may only **narrow** them, never escalate;
 - a `secret`-typed value is **never interpolated** into a prompt or tool text;
-- Until MVP-6 Step 3, legacy `context.variables` is plaintext supplied by the surface and is
-  echoed in the `session:started` event and persisted in the session row. The
-  [accepted named-invocation design](#named-invocation-data-mvp-6-step-3) supersedes that behavior.
+- Legacy `context.variables` remains readable in stored records; fresh data follows
+  the [named-invocation contract](#named-invocation-data-mvp-6-step-3).
   Both channels must carry plaintext only and exclude secret values. Provider keys and MCP named credentials use their keychain-backed
   resolvers. Workflow `secret` inputs have a separate [caller-supplied admission contract](workflow-yaml-spec.md#inputs);
   this does not authorise putting resolved credentials in session `context.variables`;

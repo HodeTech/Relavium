@@ -28,6 +28,7 @@ import {
 } from '@relavium/shared';
 import { stringify as stringifyYaml } from 'yaml';
 
+import { materializeSessionPrompt } from '../engine/session-context.js';
 import { completedSessionTurns } from '../engine/session-resume.js';
 
 import type { AgentDefinition } from '../agent-parser.js';
@@ -245,10 +246,19 @@ export function sessionToWorkflow(
     },
   };
 
+  const snapshot = record.agentSnapshot;
+  const exportedAgent =
+    snapshot?.session_context === undefined
+      ? snapshot
+      : (() => {
+          const agent = { ...snapshot, system_prompt: materializeSessionPrompt(snapshot) };
+          delete agent.session_context;
+          return agent;
+        })();
   const spec: WorkflowSpec = {
     id: workflowIdFor(record),
     ...(record.title === undefined ? {} : { name: record.title }),
-    ...(record.agentSnapshot === undefined ? {} : { agents: [record.agentSnapshot] }),
+    ...(exportedAgent === undefined ? {} : { agents: [exportedAgent] }),
     nodes,
     edges,
     metadata,

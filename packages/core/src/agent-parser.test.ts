@@ -191,3 +191,39 @@ describe('parseAgent', () => {
     }
   });
 });
+
+describe('ADR-0060 session context admission', () => {
+  const prefix = 'id: summarizer\nprovider: anthropic\nmodel: claude-sonnet-4-6\n';
+  it('preserves a literal prompt without opt-in and admits declared context with opt-in', () => {
+    expect(parseAgent(prefix + 'system_prompt: "{{ctx.unbound}}"').system_prompt).toBe(
+      '{{ctx.unbound}}',
+    );
+    expect(
+      parseAgent(
+        prefix + 'system_prompt: "{{ctx.focus}}"\nsession_context:\n  focus: accessibility',
+      ).session_context,
+    ).toEqual({ focus: 'accessibility' });
+  });
+  it.each(['{{ctx.absent}}', '{{ctx.focus.more}}', '{{ctx.focus | upper}}', '{{inputs.focus}}'])(
+    'refuses an invalid reference: %s',
+    (reference) => {
+      expect(() =>
+        parseAgent(
+          prefix + `system_prompt: "${reference}"\nsession_context:\n  focus: accessibility`,
+        ),
+      ).toThrow(/system_prompt:/);
+    },
+  );
+  it('keeps rejected literal keys and values out of errors', () => {
+    expect(() =>
+      parseAgent(prefix + 'system_prompt: hello\nsession_context:\n  "private.invalid": 42'),
+    ).toThrow(/session_context/);
+    try {
+      parseAgent(prefix + 'system_prompt: "{{ctx.private-marker}}"\nsession_context: {}');
+      expect.unreachable('expected authored admission to refuse');
+    } catch (cause) {
+      expect(cause).toBeInstanceOf(AgentParseError);
+      expect(String(cause)).not.toContain('private-marker');
+    }
+  });
+});

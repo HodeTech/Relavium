@@ -17,6 +17,7 @@ import {
   RETRYABLE_ERROR_CODES,
 } from './constants.js';
 import { validateDeclaredEnv } from './declared-env.js';
+import { SessionContextLiteralsSchema } from './session-context-data.js';
 
 /**
  * Agent schema (agent-yaml-spec.md). An agent is a named, reusable LLM
@@ -298,6 +299,7 @@ export const AgentSnapshotSchema = z
     model: nonEmptyString,
     provider: ProviderSchema,
     system_prompt: nonEmptyString,
+    session_context: SessionContextLiteralsSchema.optional(),
     temperature: temperatureSchema.optional(), // provider-agnostic [0, 2] (common.ts)
     max_tokens: positiveInt.optional(),
     // Normalized reasoning-effort tier (ADR-0066) — off/low/medium/high/max. Threaded into each turn's

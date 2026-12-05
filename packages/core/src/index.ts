@@ -15,6 +15,11 @@ export { countYamlTokens, MAX_YAML_TOKENS } from './yaml-decode.js';
 
 // Agent parser — the `.agent.yaml` sibling of parseWorkflow (CLI catalog scan 2.I, authoring 2.J).
 export { parseAgent, AgentParseError } from './agent-parser.js';
+export {
+  admitInvocationInputs,
+  validateSessionAgentPrompt,
+  SessionContextError,
+} from './engine/session-context.js';
 export type { AgentDefinition, ParseAgentOptions } from './agent-parser.js';
 
 // Catalog-aware load-check (1.AF/D15) — validates each agent node's `output_modalities` against its
