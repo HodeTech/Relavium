@@ -249,6 +249,10 @@ result. Its in-progress files were left with that work.
   passed all seven tasks.
   Hosted CI at the prior head `d2e166c8` was not green; its run reported a Home
   provider-picker timeout and incomplete secrets causal-control checks.
+  The timeout was reproduced locally and traced to the fixture not
+  answering the unsaved-draft replacement confirmation. The corrected
+  isolated test passed in 17.8 seconds under the unchanged timeout. The
+  causal-control results require a successful hosted check.
   This checkpoint does not claim full hosted CI, Step 0a/0b, or general MVP-6
   completion.
 
