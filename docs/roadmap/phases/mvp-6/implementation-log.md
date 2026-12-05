@@ -297,3 +297,16 @@ composer focus on cancellation. The report is display-only, not an
 instruction or chat-context attachment. Private dispatch, one-shot agent
 execution, complete result provenance and library acceptance remain open
 under ADR-0194/0196; no private temporary execution route was enabled here.
+
+The implementation is in `a17197e1` and `559b5725`. Two independent review
+rounds tightened pre-generation selected-route validation, stale retry
+handling, literal first-message custody, conservative recognition and the
+accepted run identity (`f3bf361b`). Local workspace lint/typecheck/build
+passed 21 tasks; final CLI typecheck, latest build, 262 direct/host/run tests,
+256 additional CLI regression tests (some overlapping), the core hint
+tests and 57 DB coverage/admission tests passed. Previous hosted CI
+(`47522483651`) also exposed an incorrect assumption that the entire database
+contains exactly the twelve session-coverage triggers. `d59c99d3` retains
+the exact session table inventory and leaves the new independent admission
+triggers intact. The hosted secrets causal-control gate remains unconfirmed;
+do not claim final hosted or private-profile acceptance.
