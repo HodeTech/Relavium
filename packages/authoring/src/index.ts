@@ -24,3 +24,8 @@ export {
   validateReviewedDraft,
   assertReviewedRoute,
 } from './reviewed-draft.js';
+export {
+  assertMarkedTextProfile,
+  MarkedTextProfileError,
+  type MarkedTextProfileFacts,
+} from './marked-text-profile.js';
