@@ -136,9 +136,9 @@ describe('built-in catalog', () => {
     expect(compiled.schema.safeParse(valid).success).toBe(true);
     expect(compiled.schema.safeParse(empty).success).toBe(false);
   });
-  it('registers 26 unique built-ins, all sourced "builtin"', () => {
-    expect(BUILTIN_TOOLS).toHaveLength(26);
-    expect(new Set(BUILTIN_TOOL_IDS).size).toBe(26);
+  it('registers 31 unique built-ins, all sourced "builtin"', () => {
+    expect(BUILTIN_TOOLS).toHaveLength(31);
+    expect(new Set(BUILTIN_TOOL_IDS).size).toBe(31);
     expect(BUILTIN_TOOLS.every((candidate) => candidate.source === 'builtin')).toBe(true);
   });
 
@@ -218,6 +218,94 @@ describe('built-in dispatch', () => {
     );
     expect(out).toEqual({ ranNode: 'n2' });
     const err = await rejection(() => target.dispatch(target.parseArgs({ nodeId: 'n2' }), {}, ctx));
+    expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('list_agents delegates to ctx.listAgents and fails typed without it', async () => {
+    const target = tool('list_agents');
+    const out = await target.dispatch(
+      target.parseArgs({}),
+      {},
+      {
+        ...ctx,
+        listAgents: () =>
+          Promise.resolve([{ id: 'reviewer', name: 'Reviewer', tools: ['read_file'] }]),
+      },
+    );
+    expect(out).toEqual([{ id: 'reviewer', name: 'Reviewer', tools: ['read_file'] }]);
+    const err = await rejection(() => target.dispatch(target.parseArgs({}), {}, ctx));
+    expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('delegate_task forwards the bounded spec and fails typed without a delegate', async () => {
+    const target = tool('delegate_task');
+    const spec = { name: 'Reviewer', task: 'Review the diff' };
+    const out = await target.dispatch(
+      target.parseArgs(spec),
+      {},
+      {
+        ...ctx,
+        delegateTask: (input) => Promise.resolve({ status: 'refused', reason: input.name }),
+      },
+    );
+    expect(out).toEqual({ status: 'refused', reason: 'Reviewer' });
+    const err = await rejection(() => target.dispatch(target.parseArgs(spec), {}, ctx));
+    expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('delegation_status forwards ids and a bounded wait, and fails typed without a delegate', async () => {
+    const target = tool('delegation_status');
+    const out = await target.dispatch(
+      target.parseArgs({ ids: ['w1'], wait_ms: 10 }),
+      {},
+      {
+        ...ctx,
+        delegationStatus: (ids, waitMs) =>
+          Promise.resolve([{ status: 'refused', reason: `${ids?.join(',')}:${String(waitMs)}` }]),
+      },
+    );
+    expect(out).toEqual([{ status: 'refused', reason: 'w1:10' }]);
+    const err = await rejection(() => target.dispatch(target.parseArgs({}), {}, ctx));
+    expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('delegation_control forwards a follow-up or stop, and fails typed without a delegate', async () => {
+    const target = tool('delegation_control');
+    const out = await target.dispatch(
+      target.parseArgs({ action: 'stop', id: 'w1' }),
+      {},
+      {
+        ...ctx,
+        delegationControl: (control) =>
+          Promise.resolve({ status: 'refused', reason: control.action }),
+      },
+    );
+    expect(out).toEqual({ status: 'refused', reason: 'stop' });
+    const err = await rejection(() =>
+      target.dispatch(target.parseArgs({ action: 'stop', id: 'w1' }), {}, ctx),
+    );
+    expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('save_agent forwards an explicit destination and fails typed without a delegate', async () => {
+    const target = tool('save_agent');
+    const out = await target.dispatch(
+      target.parseArgs({ id: 'w1', destination: 'project' }),
+      {},
+      {
+        ...ctx,
+        saveAgent: (id, destination) =>
+          Promise.resolve({ status: 'saved', destination, path: `${id}.agent.yaml` }),
+      },
+    );
+    expect(out).toEqual({
+      status: 'saved',
+      destination: 'project',
+      path: 'w1.agent.yaml',
+    });
+    const err = await rejection(() =>
+      target.dispatch(target.parseArgs({ id: 'w1', destination: 'project' }), {}, ctx),
+    );
     expect(err).toBeInstanceOf(ToolUnavailableError);
   });
 

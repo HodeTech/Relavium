@@ -24,6 +24,13 @@ import type {
   SessionAskRecord,
   ToolActionClass,
   ApprovalDenialClass,
+  DelegatedAgentSummary,
+  DelegationControl,
+  DelegationLaunch,
+  DelegationResult,
+  DelegationSaveDestination,
+  DelegationSaveResult,
+  EphemeralAgentSpec,
 } from '@relavium/shared';
 
 import type { NotesToolTurn } from '../notes/tools.js';
@@ -780,6 +787,22 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   readonly secretArgKeys?: ReadonlySet<string>;
   /** Engine delegate for `invoke_agent` — pure orchestration, not a ToolHost I/O capability. */
   readonly invokeAgent?: (nodeId: string, input: unknown) => Promise<unknown>;
+  /** Engine delegate for `list_agents` — the catalog the main model may address. */
+  readonly listAgents?: () => Promise<readonly DelegatedAgentSummary[]>;
+  /** Engine delegate for `delegate_task` — start one ephemeral, clamped specialist. */
+  readonly delegateTask?: (spec: EphemeralAgentSpec) => Promise<DelegationLaunch>;
+  /** Engine delegate for `delegation_status` — inspect, and optionally wait for, delegated work. */
+  readonly delegationStatus?: (
+    ids: readonly string[] | undefined,
+    waitMs: number | undefined,
+  ) => Promise<readonly DelegationResult[]>;
+  /** Engine delegate for `delegation_control` — deliver a follow-up or stop one worker. */
+  readonly delegationControl?: (control: DelegationControl) => Promise<DelegationResult>;
+  /** Engine delegate for `save_agent` — a reviewed write of an ephemeral specialist. */
+  readonly saveAgent?: (
+    id: string,
+    destination: DelegationSaveDestination,
+  ) => Promise<DelegationSaveResult>;
   /** The dispatching session's authz scope — `read_media` checks scope-set membership against it (1.AF/D12). */
   readonly requestingScope?: Scope;
   /** Engine delegate for `read_media` byte delivery (1.AF/D12) — reuses `ExecutionHost.mediaStore` + the
@@ -861,6 +884,11 @@ export function modelVisibleDescription(def: {
  */
 export type ToolDelegateName =
   | 'invokeAgent'
+  | 'listAgents'
+  | 'delegateTask'
+  | 'delegationStatus'
+  | 'delegationControl'
+  | 'saveAgent'
   | 'mediaRead'
   | 'askUser'
   | 'textPerspectives'

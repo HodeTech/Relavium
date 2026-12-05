@@ -21,6 +21,10 @@ import {
   extractHttpsHost,
   quoteCommandLine,
   SkillNameSchema,
+  DelegationControlSchema,
+  DelegationSaveDestinationSchema,
+  DELEGATION_MAX_ACTIVE,
+  EphemeralAgentSpecSchema,
 } from '@relavium/shared';
 import { z } from 'zod';
 
@@ -1464,17 +1468,23 @@ const readMediaTool = defineBuiltin({
 
 const invokeAgentTool = defineBuiltin({
   id: 'invoke_agent',
-  description: 'Dispatch another agent node by id with explicit input (orchestrator delegation).',
-  args: z.object({ nodeId: z.string().min(1), input: z.unknown().optional() }).strict(),
+  description:
+    'Dispatch a catalog agent (chat delegation) or an agent node (orchestration) by id with explicit input. In chat, nodeId is a catalog agent id and input is a task string or a { task, context?, files? } object; the launch returns a receipt immediately and the result is delivered to you when it settles.',
+  args: z
+    .object({ nodeId: z.string().min(1).max(64), input: z.unknown().optional() })
+    .strict(),
   llmVisibleParams: {
     type: 'object',
     properties: {
       nodeId: {
         type: 'string',
         description:
-          'Identifier of the agent node to invoke through the available delegation capability.',
+          'Identifier of the catalog agent (chat) or agent node (orchestration) to invoke.',
       },
-      input: { description: 'Optional input value supplied to the invoked agent node.' },
+      input: {
+        description:
+          'Optional task string or { task, context?, files? } object supplied to the invoked agent.',
+      },
     },
     required: ['nodeId'],
     additionalProperties: false,
@@ -1492,6 +1502,214 @@ const invokeAgentTool = defineBuiltin({
       throw new ToolUnavailableError('invoke_agent', 'invokeAgent');
     }
     return ctx.invokeAgent(args.nodeId, args.input);
+  },
+});
+
+/**
+ * The read-only delegation tools (2.6.N). Each is delegate-backed: a surface with no delegation host never
+ * advertises it (`requiresDelegate`), and the dispatch guard stays authoritative. None of these tools can
+ * widen a grant, approve an action, or read a provider key; the host clamps every launch to the parent's
+ * effective grant and the read-only delegation floor.
+ */
+const listAgentsTool = defineBuiltin({
+  id: 'list_agents',
+  description:
+    'List the catalog agents this chat may delegate a task to. Read-only; it starts no work and changes nothing.',
+  args: z.object({}).strict(),
+  llmVisibleParams: {
+    type: 'object',
+    properties: {},
+    additionalProperties: false,
+  },
+  policy: MEDIA_POLICY,
+  requiresDelegate: 'listAgents',
+  dispatch: (_args, _host, ctx) => {
+    if (ctx.listAgents === undefined) throw new ToolUnavailableError('list_agents', 'listAgents');
+    return ctx.listAgents();
+  },
+});
+
+const delegateTaskTool = defineBuiltin({
+  id: 'delegate_task',
+  description:
+    'Start one bounded, read-only specialist for an independent task. The specialist has its own context, cannot ask the user, cannot approve actions and cannot start another worker. Launch returns a receipt immediately; continue other work, and use delegation_status to collect the result. For a reusable catalog agent, use invoke_agent instead.',
+  args: EphemeralAgentSpecSchema,
+  llmVisibleParams: {
+    type: 'object',
+    properties: {
+      name: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 64,
+        description: 'A short operator-facing name for this one-off specialist.',
+      },
+      role: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 4_000,
+        description:
+          'Optional focus or expertise. It is bounded, clamped data; it cannot widen the specialist’s tools or authority.',
+      },
+      task: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 16_000,
+        description: 'The literal job for the specialist.',
+      },
+      context: {
+        type: 'string',
+        maxLength: 8_000,
+        description: 'Optional provenance-labelled context the specialist may read.',
+      },
+      files: {
+        type: 'array',
+        maxItems: 32,
+        items: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 4_096,
+          description: 'One literal workspace-relative path.',
+        },
+        description: 'Optional literal workspace-relative paths the specialist may read.',
+      },
+      tools: {
+        type: 'array',
+        maxItems: 32,
+        items: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 64,
+          description: 'One built-in tool id.',
+        },
+        description:
+          'Optional requested read tools. The host clamps them to the parent’s grant and the read-only floor.',
+      },
+    },
+    required: ['name', 'task'],
+    additionalProperties: false,
+  },
+  policy: MEDIA_POLICY,
+  requiresDelegate: 'delegateTask',
+  dispatch: (args, _host, ctx) => {
+    if (ctx.delegateTask === undefined)
+      throw new ToolUnavailableError('delegate_task', 'delegateTask');
+    return ctx.delegateTask(args);
+  },
+});
+
+const delegationStatusTool = defineBuiltin({
+  id: 'delegation_status',
+  description:
+    'Inspect delegated workers, and optionally wait for one or more to settle. Progress and results are host-owned; this tool starts, steers and stops nothing.',
+  args: z
+    .object({
+      ids: z.array(z.string().min(1)).max(DELEGATION_MAX_ACTIVE).optional(),
+      wait_ms: z.number().int().nonnegative().max(30_000).optional(),
+    })
+    .strict(),
+  llmVisibleParams: {
+    type: 'object',
+    properties: {
+      ids: {
+        type: 'array',
+        maxItems: DELEGATION_MAX_ACTIVE,
+        items: {
+          type: 'string',
+          minLength: 1,
+          description: 'One worker id from its launch receipt.',
+        },
+        description: 'Optional worker ids; omitted lists every worker this chat started.',
+      },
+      wait_ms: {
+        type: 'integer',
+        minimum: 0,
+        maximum: 30_000,
+        description: 'Wait up to this many milliseconds for the listed workers to settle.',
+      },
+    },
+    additionalProperties: false,
+  },
+  policy: MEDIA_POLICY,
+  requiresDelegate: 'delegationStatus',
+  dispatch: (args, _host, ctx) => {
+    if (ctx.delegationStatus === undefined)
+      throw new ToolUnavailableError('delegation_status', 'delegationStatus');
+    return ctx.delegationStatus(args.ids, args.wait_ms);
+  },
+});
+
+const delegationControlTool = defineBuiltin({
+  id: 'delegation_control',
+  description:
+    'Send a labelled follow-up to one live delegated worker, or stop it. A follow-up is data and delivery is queued; it is never approval and cannot widen the worker’s tools. Stop keeps the worker’s recorded result and lineage.',
+  args: DelegationControlSchema,
+  llmVisibleParams: {
+    type: 'object',
+    properties: {
+      action: {
+        type: 'string',
+        enum: ['send', 'stop'],
+        description: 'Queue a follow-up (send) or stop the worker (stop).',
+      },
+      id: { type: 'string', minLength: 1, description: 'The worker id from its receipt.' },
+      message: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 8_000,
+        description: 'The follow-up text; required for send and rejected for stop.',
+      },
+    },
+    required: ['action', 'id'],
+    additionalProperties: false,
+  },
+  policy: MEDIA_POLICY,
+  requiresDelegate: 'delegationControl',
+  dispatch: (args, _host, ctx) => {
+    if (ctx.delegationControl === undefined)
+      throw new ToolUnavailableError('delegation_control', 'delegationControl');
+    return ctx.delegationControl(args);
+  },
+});
+
+const saveAgentTool = defineBuiltin({
+  id: 'save_agent',
+  description:
+    'Save one completed ephemeral specialist as a reusable agent definition. This is a reviewed file write: the operator sees and approves the destination. It never modifies the live definition or widens its grant.',
+  args: z
+    .object({
+      id: z.string().min(1),
+      destination: DelegationSaveDestinationSchema,
+    })
+    .strict(),
+  llmVisibleParams: {
+    type: 'object',
+    properties: {
+      id: { type: 'string', minLength: 1, description: 'The ephemeral worker id.' },
+      destination: {
+        type: 'string',
+        enum: ['project', 'library'],
+        description:
+          'project writes .relavium/agents/<slug>.agent.yaml; library keeps a personal copy when the definition is tool-free.',
+      },
+    },
+    required: ['id', 'destination'],
+    additionalProperties: false,
+  },
+  // A delegate-backed REVIEWED write: the engine's approval floor governs it exactly like write_file, but the
+  // bytes are produced and validated by the host, never by the model.
+  policy: { fsScoped: false, fsWrite: true, spawnsProcess: false, requiresGateApproval: false },
+  preview: (args) => ({
+    kind: 'operation',
+    target: args.destination === 'project' ? '.relavium/agents/' : 'personal library',
+    fields: [
+      { name: 'agent', value: args.id },
+      { name: 'destination', value: args.destination },
+    ],
+  }),
+  requiresDelegate: 'saveAgent',
+  dispatch: (args, _host, ctx) => {
+    if (ctx.saveAgent === undefined) throw new ToolUnavailableError('save_agent', 'saveAgent');
+    return ctx.saveAgent(args.id, args.destination);
   },
 });
 
@@ -1787,6 +2005,11 @@ export const BUILTIN_TOOLS: readonly ToolDef[] = [
   notifyTool,
   readMediaTool,
   invokeAgentTool,
+  listAgentsTool,
+  delegateTaskTool,
+  delegationStatusTool,
+  delegationControlTool,
+  saveAgentTool,
   textPerspectivesTool,
   askUserTool,
   proposeNoteTool,

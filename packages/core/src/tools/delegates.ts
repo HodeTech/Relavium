@@ -10,6 +10,11 @@ import type { ToolDef, ToolDispatchContext } from './types.js';
 export type ToolDelegates = Pick<
   ToolDispatchContext,
   | 'invokeAgent'
+  | 'listAgents'
+  | 'delegateTask'
+  | 'delegationStatus'
+  | 'delegationControl'
+  | 'saveAgent'
   | 'mediaRead'
   | 'askUser'
   | 'askUserTurn'
@@ -44,6 +49,16 @@ export function delegateAvailable(def: ToolDef, ctx: ToolDelegates): boolean {
     case 'invokeAgent':
       // ADR-0151: child instructions are off. This delegate receives only the explicit tool input.
       return ctx.invokeAgent !== undefined;
+    case 'listAgents':
+      return ctx.listAgents !== undefined;
+    case 'delegateTask':
+      return ctx.delegateTask !== undefined;
+    case 'delegationStatus':
+      return ctx.delegationStatus !== undefined;
+    case 'delegationControl':
+      return ctx.delegationControl !== undefined;
+    case 'saveAgent':
+      return ctx.saveAgent !== undefined;
     case 'mediaRead':
       return ctx.mediaRead !== undefined;
     case 'noteProposal':

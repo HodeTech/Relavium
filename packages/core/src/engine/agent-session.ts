@@ -459,6 +459,18 @@ export interface SessionDeps {
    * surface (there is deliberately no count of cards per turn: the engine's tool-round and per-response ceilings bound it).
    */
   readonly askUser?: AskUserDelegate;
+  /**
+   * The host's delegation delegates (Phase 2.6.N): catalog discovery, catalog launch, ephemeral launch,
+   * status/wait, control and reviewed save. Each is optional and independently advertised; a surface that
+   * wires none never offers the matching tool (`CR-R3`, the same contract as `askUser`). A delegated child
+   * session is built without these delegates, so depth is capped by construction.
+   */
+  readonly invokeAgent?: ToolDispatchContext['invokeAgent'];
+  readonly listAgents?: ToolDispatchContext['listAgents'];
+  readonly delegateTask?: ToolDispatchContext['delegateTask'];
+  readonly delegationStatus?: ToolDispatchContext['delegationStatus'];
+  readonly delegationControl?: ToolDispatchContext['delegationControl'];
+  readonly saveAgent?: ToolDispatchContext['saveAgent'];
   readonly notes?: NotesSessionPort;
   readonly skills?: SkillSessionPort;
   /** Whether this submission explicitly requires its selected host context at egress. */
@@ -1567,6 +1579,19 @@ export class AgentSession {
       ...(this.#deps.askUser === undefined
         ? {}
         : { askUser: this.#deps.askUser, askUserTurn: newAskUserTurnState() }),
+      // Delegation delegates (2.6.N): the host decides whether the surface can start, inspect, steer,
+      // stop or save work. A child session is built without any of them, so the engine enforces depth 1
+      // even if a host forgets its own filter.
+      ...(this.#deps.invokeAgent === undefined ? {} : { invokeAgent: this.#deps.invokeAgent }),
+      ...(this.#deps.listAgents === undefined ? {} : { listAgents: this.#deps.listAgents }),
+      ...(this.#deps.delegateTask === undefined ? {} : { delegateTask: this.#deps.delegateTask }),
+      ...(this.#deps.delegationStatus === undefined
+        ? {}
+        : { delegationStatus: this.#deps.delegationStatus }),
+      ...(this.#deps.delegationControl === undefined
+        ? {}
+        : { delegationControl: this.#deps.delegationControl }),
+      ...(this.#deps.saveAgent === undefined ? {} : { saveAgent: this.#deps.saveAgent }),
       // ADR-0057: a set mode policy ACTIVATES the interactive-approval regime — a governed (write/process/
       // egress) dispatch then requires the host's `confirm` decision, fail-closed when `confirm` is absent
       // (`approval: {}`). No policy ⇒ no `approval` key ⇒ the workflow author-trust floor, unchanged.
