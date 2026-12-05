@@ -263,3 +263,37 @@ budget continuation. The attended temporary run/result and multiline entry,
 source retirement and recovery inventory, explicit library and remaining
 profile/producers under 0c are still open. No current production reader may
 claim these as accepted or open a wider execution route.
+
+### Direct conversational authoring correction (2026-12-05)
+
+User feedback showed that the advertised authoring hint still sent an
+ordinary chat request to the model, which referred the person to `/author`
+and returned speculative, invalid YAML. The popups then asked for the same
+description again. That was a real product-entry gap, not a malformed user
+prompt. The correction implements the accepted ADR-0194 direct-offer
+contract in the shared attended chat line handler; see the canonical
+[chat authoring reference](../../../reference/cli/chat-session.md#create-and-describe-an-artifact).
+
+Product comparison: [Claude Code custom subagents](https://code.claude.com/docs/en/sub-agents),
+[OpenCode agents](https://opencode.ai/docs/agents/) and the
+[Codex skill creator](https://developers.openai.com/plugins/build/skills)
+make reusable definitions discoverable through product-owned flows rather
+than requiring a user to invent configuration syntax. Relavium keeps its
+separate validation, publication and execution review while removing the
+unnecessary slash-command lookup and repeated description.
+
+The direct offer is user-operated and does not introduce a model-facing
+execution tool. It covers recognized literal requests in Turkish and
+English, preserves unrelated ordinary chat and attachment/queue behavior,
+and uses selected-kind strict generation and review. The existing project
+workflow producer remains distinct from private custody. For a user-started
+saved project workflow, both chat surfaces show the bounded completed
+report from durable run history. The exact reported Turkish PR-description
+request is exercised end to end with an offline, selected-model fixture,
+three actual engine calls (two parallel analysis branches and report
+aggregation), independent save and run confirmation, and all three displayed
+report headings. Both compact chat hosts render the direct offer and restore
+composer focus on cancellation. The report is display-only, not an
+instruction or chat-context attachment. Private dispatch, one-shot agent
+execution, complete result provenance and library acceptance remain open
+under ADR-0194/0196; no private temporary execution route was enabled here.

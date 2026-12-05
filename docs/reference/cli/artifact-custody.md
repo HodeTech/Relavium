@@ -11,7 +11,9 @@ owns qualification evidence and minimum-build evidence.
 
 ## Private previews
 
-Open `/author` in an interactive chat. Generation sends only the person's
+In an interactive chat, explicitly request creation of a workflow or agent
+or open `/author` manually. Choose the no-project-files private preparation
+action. Generation sends only the person's
 selected description, artifact kind and current selected model route through
 the isolated auxiliary request. Local validation accepts the native field's
 single-line YAML flow form or JSON, not ordinary multiline paste yet.

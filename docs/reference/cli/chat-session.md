@@ -1036,6 +1036,21 @@ or tools. Invalid candidates receive at most one correction request with
 value-free guidance. The request uses the session's ordinary auxiliary-call
 budget and accounting.
 
+An explicit, individually submitted creation request such as “Create a workflow
+that summarizes a PR description” opens a direct authoring choice in
+interactive chat. The initial recognition is intentionally conservative
+(English and Turkish creation phrases); other requests stay ordinary chat.
+The offer displays the original description, with optional paging and edit.
+Choose **Create project workflow** to use the existing reviewed project
+publication and independent run path, or **Prepare private workflow/agent**
+to review a definition without creating project files. **Send original
+message as chat** is always the ordinary-chat alternative; Escape cancels
+without generation. No attachment expansion, queued batch, non-interactive
+driver, assistant response or tool result is used as an authoring
+description. Only the chosen text and kind are sent to the isolated
+generator. Both direct choices validate the selected current text route
+and empty tool grants before showing a candidate. Plan only permits review.
+
 The private-preview increment of [ADR-0194](../../decisions/0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md)
 adds selected-kind drafting for agents and workflows and local **Validate YAML
 for review**. The latter accepts a single-line YAML flow mapping or JSON in the
@@ -1054,13 +1069,15 @@ inputs and the read-only project tools named in the ADR. They refuse effectful
 grants, external references, credentials, indirect template filters and output
 files. The review summarizes the project destination, model routes, tools and advisory count.
 Choose **Inspect details** for the full path, model routes, tools and validation advisories.
-A destination that cannot fit faithfully in the summary requires completing the detail review
-before Save is offered. Inspect the paginated YAML. Lines changed by the safety renderer use reversible Unicode code-point notation; the saved content is the exact canonical YAML without display transformations. Saving always
+A destination that cannot fit faithfully in the summary offers **Review destination to save**;
+complete the full detail review before Save is offered. Inspect the paginated YAML. Lines changed by the safety renderer use reversible Unicode code-point notation; the saved content is the exact canonical YAML without display transformations. Saving always
 requires the native confirmation chord, never overwrites an artifact, provisions missing
 project catalog directories when needed, and is unavailable in Plan mode. Closing or declining keeps the draft in that live
 session. A generated draft requires sandboxed project scope. A saved workflow
-can be launched from the Home through the normal independent run confirmation;
-standalone chat uses the same launch machine in a modal until the leg settles; parked and completed runs are available from Home. See
+can be launched through the normal independent run confirmation;
+both chat surfaces use a modal for the accepted run leg and display its
+bounded durable completed output in pages, without adding the report to the
+model context. Parked and completed runs remain available from Home. See
 [Home authoring](home.md#creating-a-workflow-or-agent).
 
 The first successful new-chat exchange can offer a transient `/export` tip
