@@ -946,6 +946,9 @@ describe('createModelCatalogStore (2.5.G / ADR-0064 — live-discovery cache)', 
     expect(store.resolveMediaSurface('shared-media-id')).toBe('generative');
     expect(store.getByModelId('shared-media-id')?.mediaSurface).toBe('generative');
     expect(store.getByModelId('shared-media-id')?.providerId).toBe(providerId);
+    expect(store.resolveMediaSurface('shared-media-id', providerB)).toBe('chat');
+    expect(store.getByModelId('shared-media-id', providerB)?.providerId).toBe(providerB);
+    expect(store.resolveMediaSurface('shared-media-id', providerId)).toBe('generative');
   });
 
   it('toListing maps the three text-token cost columns to distinct fields (catches a copy/paste swap)', () => {

@@ -1,4 +1,12 @@
-import { linkSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  symlinkSync,
+  linkSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -41,6 +49,7 @@ workflow:
     source = join(project, 'workflows', 'summary.relavium.yaml');
     agent = join(project, 'agents', 'summary.agent.yaml');
     writeFileSync(agent, content);
+    writeFileSync(source, 'fixture');
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -107,6 +116,12 @@ workflow:
     } finally {
       client.sqlite.close();
     }
+  });
+
+  it('requires a reference-bearing workflow to name its declaring file', () => {
+    const alias = join(home, 'workflow.relavium.yaml');
+    symlinkSync(source, alias);
+    expect(() => prepareAuthoredWorkflow(workflow(), alias, home)).toThrow(/own file/);
   });
 
   it('refuses multiply linked referenced artifacts', () => {

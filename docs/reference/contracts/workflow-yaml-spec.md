@@ -202,6 +202,7 @@ An authored maximum above a known route ceiling is an advisory; runtime
 clamping remains per route. Unknown catalog data is deferred to runtime.
 The current local catalog is read without creating a database or resolving credentials.
 A legacy catalog missing capability fields defers those checks without migration.
+Capabilities and media routing use the same provider-qualified model row.
 Generative primaries use their own modality contract without fallbacks; chat nodes
 consider chat routes. Reusable standalone agents do not declare node-only fields.
 A resumed workflow retains the explicit-node modality admission of its durable
@@ -213,7 +214,8 @@ to the declaring workflow's directory within its admitted project root. Both
 using the project catalog's identity, confidentiality and cumulative byte/token
 checks and the 64-reference ceiling. The project's agent catalog is the
 narrow host-owned exception to the protected `.relavium` path. External
-absolute paths and remote references are refused. Duplicate resolved ids are
+absolute paths and remote references are refused. A reference-bearing workflow
+must name its own declaring file (not a final-component file alias). Duplicate resolved ids are
 invalid. The effective inline definitions undergo the same static and graph
 checks, including for referenced agent prompts and grants. Import and artifact
 export embed those definitions. A fresh run stores its effective definition;

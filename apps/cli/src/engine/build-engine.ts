@@ -50,7 +50,10 @@ interface BuildEngineBaseOptions {
    * `model_catalog` (`createModelCatalogStore(...).resolveMediaSurface`). Absent / `undefined` ⇒ every model
    * routes inline (`'chat'`), so no generative-surface model is reachable.
    */
-  readonly resolveMediaSurface?: (model: string) => MediaSurface | undefined;
+  readonly resolveMediaSurface?: (
+    model: string,
+    provider?: import('@relavium/llm').ProviderId,
+  ) => MediaSurface | undefined;
   /**
    * The `[defaults].media_cost_estimate` per-modality unit-count defaults (2.S/D17, ADR-0044 §3) the caller
    * resolves from config. Threads into the pre-egress media-cost governor; absent ⇒ the built-in default

@@ -49,13 +49,13 @@ describe('per-model TOOL capability at load time (CR-51, ADR-0071 §12)', () => 
     extra = '',
   ): WorkflowDefinition {
     return parseWorkflow(
-      `schema_version: '1.0'\nworkflow:\n  id: wf\n  agents:\n    - { id: writer, model: ${model}, provider: openai, system_prompt: hi, tools: ${agentTools}${extra} }\n  nodes:\n    - { id: n, type: agent, agent_ref: writer }\n  edges: []`,
+      `schema_version: '1.0'\nworkflow:\n  id: wf\n  agents:\n    - { id: writer, model: ${model}, provider: ${model.startsWith('gemini-') ? 'gemini' : 'anthropic'}, system_prompt: hi, tools: ${agentTools}${extra} }\n  nodes:\n    - { id: n, type: agent, agent_ref: writer }\n  edges: []`,
     );
   }
   const noCatalog: WorkflowModelCatalog = () => undefined;
   // The shipped snapshot's `requestCapabilities: { toolCall: false }` model. (`gpt-3.5-turbo` until the 2026-11-25
   // snapshot sync removed it, together with the second such model, `gemini-omni-flash-preview`.) The fixture's
-  // agent `provider:` stays arbitrary — the check keys on the model id alone, as `claude-opus-4-8` already shows.
+  // agent provider now names the route whose model capability is being checked.
   const TOOL_INCAPABLE = 'gemini-3.5-live-translate-preview';
 
   it('REFUSES at load when the model rejects tools and the node grants them', () => {
@@ -107,7 +107,7 @@ describe('per-model TOOL capability at load time (CR-51, ADR-0071 §12)', () => 
     // The override is the other half of `node.model ?? agent.model`: a tool-capable agent model must not
     // excuse a tool-incapable node override, and vice versa.
     const overridden = parseWorkflow(
-      `schema_version: '1.0'\nworkflow:\n  id: wf\n  agents:\n    - { id: writer, model: claude-opus-4-8, provider: openai, system_prompt: hi, tools: ['read_file'] }\n  nodes:\n    - { id: n, type: agent, agent_ref: writer, model: ${TOOL_INCAPABLE} }\n  edges: []`,
+      `schema_version: '1.0'\nworkflow:\n  id: wf\n  agents:\n    - { id: writer, model: claude-opus-4-8, provider: gemini, system_prompt: hi, tools: ['read_file'] }\n  nodes:\n    - { id: n, type: agent, agent_ref: writer, model: ${TOOL_INCAPABLE} }\n  edges: []`,
     );
     expect(() => validateWorkflowWithCatalog(overridden, noCatalog)).toThrow(
       /does not accept tool definitions/,
@@ -137,6 +137,21 @@ describe('per-model TOOL capability at load time (CR-51, ADR-0071 §12)', () => 
     expect(() => validateWorkflowWithCatalog(allIncapable, noCatalog)).toThrow(
       /no model in this node's plan/,
     );
+  });
+
+  it('defers tool metadata belonging to another provider', () => {
+    const foreign = toolGrantingWorkflow(TOOL_INCAPABLE);
+    const inline = foreign.workflow.agents?.[0];
+    if (inline === undefined || '$ref' in inline) throw new Error('Expected inline agent');
+    expect(() =>
+      validateWorkflowWithCatalog(
+        {
+          ...foreign,
+          workflow: { ...foreign.workflow, agents: [{ ...inline, provider: 'openai' }] },
+        },
+        noCatalog,
+      ),
+    ).not.toThrow();
   });
 
   it('DEFERS for a model the catalog cannot describe', () => {

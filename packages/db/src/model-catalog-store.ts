@@ -177,13 +177,13 @@ export interface ModelCatalogStoreDeps {
 export interface ModelCatalogStore {
   /** The `AgentRunnerDeps.resolveMediaSurface` projection: a model's media-output surface, or `undefined` when
    *  the model is not in the catalog (the host then defaults to `'chat'` — the safe inline path, never generative). */
-  resolveMediaSurface: (modelId: string) => MediaSurface | undefined;
+  resolveMediaSurface: (modelId: string, providerId?: string) => MediaSurface | undefined;
   /** The active catalog record for a model id (the host projects it → `CapabilityFlags` for the D15 load-check).
    *  THROWS a {@link ModelCatalogCapabilitiesError} on a corrupt `capabilities` row (non-object / non-JSON) —
    *  fail-closed; the host catches THAT type per-model (so one tampered row degrades that model, not the
    *  whole-catalog projection) while a genuine store/DB fault propagates. Unlike {@link resolveMediaSurface},
    *  which never parses `capabilities` and so stays usable for routing. */
-  getByModelId: (modelId: string) => ModelCatalogRecord | undefined;
+  getByModelId: (modelId: string, providerId?: string) => ModelCatalogRecord | undefined;
   /**
    * The active catalog ROW ID — the `model_catalog.id` UUID that is the FK target of `session_messages.model_id`
    * and `agent_sessions.model_id` — for a model STRING, or `undefined` when the model is not cataloged. Uses the
@@ -380,13 +380,14 @@ export function createModelCatalogStore(db: Db, deps: ModelCatalogStoreDeps): Mo
   // `asc(createdAt)` with a stable `asc(id)` tiebreaker (the `run-history-store.ts` convention) keeps the
   // resolved row — hence the routing surface + capability record — deterministic across reads even when two
   // rows share a createdAt (two static rows stay rank 0 = 0 and fall through to createdAt/id, unchanged).
-  const activeRow = (modelId: string): ModelCatalogRow | undefined =>
+  const activeRow = (modelId: string, providerId?: string): ModelCatalogRow | undefined =>
     db
       .select()
       .from(modelCatalog)
       .where(
         and(
           eq(modelCatalog.modelId, modelId),
+          providerId === undefined ? undefined : eq(modelCatalog.providerId, providerId),
           eq(modelCatalog.isActive, true),
           isNull(modelCatalog.deletedAt),
         ),
@@ -401,8 +402,8 @@ export function createModelCatalogStore(db: Db, deps: ModelCatalogStoreDeps): Mo
   const rowById = (id: string): ModelCatalogRow | undefined =>
     db.select().from(modelCatalog).where(eq(modelCatalog.id, id)).get();
 
-  const getByModelId = (modelId: string): ModelCatalogRecord | undefined => {
-    const row = activeRow(modelId);
+  const getByModelId = (modelId: string, providerId?: string): ModelCatalogRecord | undefined => {
+    const row = activeRow(modelId, providerId);
     return row === undefined ? undefined : fromRow(row);
   };
 
@@ -515,8 +516,8 @@ export function createModelCatalogStore(db: Db, deps: ModelCatalogStoreDeps): Mo
   };
 
   return {
-    resolveMediaSurface: (modelId) => {
-      const row = activeRow(modelId);
+    resolveMediaSurface: (modelId, providerId) => {
+      const row = activeRow(modelId, providerId);
       return row === undefined ? undefined : coerceMediaSurface(row.mediaSurface);
     },
 

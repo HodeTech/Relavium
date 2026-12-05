@@ -16,7 +16,7 @@
  * asserted raw.
  */
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -1953,6 +1953,65 @@ describe('run core characterization — relavium budget resume', () => {
       buildEngine: (options) => buildEngine({ ...options, resolvePrice: prices }),
     };
   }
+
+  it('resumes a frozen referenced agent after its source file was removed', async () => {
+    const project = join(root, 'project');
+    persistPrice(PRICE);
+    mkdirSync(join(project, '.relavium'), { recursive: true });
+    const ref = writeWorkflow(
+      'project/worker.agent.yaml',
+      `id: worker
+provider: openai
+model: ${MODEL}
+system_prompt: Summarize the provided text.
+`,
+    );
+    const path = writeWorkflow(
+      'project/referenced.relavium.yaml',
+      `schema_version: '1.0'
+workflow:
+  id: referenced
+  agents:
+    - $ref: worker.agent.yaml
+  nodes:
+    - {id: gate, type: human_gate, gate_type: approval}
+    - {id: writer, type: agent, agent_ref: worker, prompt_template: Hello, max_tokens: 64}
+    - {id: out, type: output}
+  edges:
+    - {from: gate, to: writer}
+    - {from: writer, to: out}
+`,
+    );
+    const h = createHarness();
+    const started = await h.observe((io, invocation) =>
+      runCommand(
+        { workflow: path, input: [], allowMcpStdio: [] },
+        {
+          io,
+          invocation,
+          ...durableRun(true),
+          global: { ...globalOptions(true), cwd: project },
+          providers: providers(),
+        },
+      ),
+    );
+    expect(started.result, JSON.stringify(started)).toBe(3);
+    const runId = lastRunId();
+    expect(generated).toBe(0);
+    rmSync(ref);
+    const resumed = await h.observe((io, invocation) =>
+      gateCommand(
+        { runId, approve: true },
+        {
+          ...gateDeps(io, invocation, true),
+          global: { ...globalOptions(true), cwd: project },
+          providers: providers(),
+        },
+      ),
+    );
+    expect(resumed.result).toBe(0);
+    expect(generated).toBe(1);
+  });
 
   describe.each([false, true])('json=%s', (json) => {
     const tag = json ? 'json' : 'plain';

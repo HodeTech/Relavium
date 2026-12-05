@@ -677,6 +677,8 @@ export function resolveWorkflowAgents(
     }
   };
   const sourceDirectory = canonicalPath(dirname(sourcePath));
+  if (canonicalPath(sourcePath) !== join(sourceDirectory, basename(sourcePath)))
+    refuse('a workflow with references must be read from its own file, not a file alias.');
   const work = resolveWorkRoot(sourceDirectory, homeDir);
   if (work.via === 'none') refuse('external agent references require a project root.');
   const root = canonicalPath(work.root);

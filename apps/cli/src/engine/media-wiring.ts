@@ -12,7 +12,7 @@ import {
 } from '@relavium/db';
 import { isNull } from 'drizzle-orm';
 import { CapabilityFlagsSchema } from '@relavium/llm';
-import type { MediaCostEstimate, MediaSurface } from '@relavium/shared';
+import type { Agent, MediaCostEstimate, MediaSurface } from '@relavium/shared';
 
 import { globalConfigDir } from '../config/paths.js';
 import type { ResolvedConfig } from '../config/resolve.js';
@@ -28,7 +28,10 @@ export interface MediaEngineWiring {
   /** The host media-port roots ({@link CliMediaOptions}) the command passes to `createCliHost`. */
   readonly media: CliMediaOptions;
   /** The `AgentRunnerDeps.resolveMediaSurface` projection over the `model_catalog` (ADR-0045 §1). */
-  readonly resolveMediaSurface: (model: string) => MediaSurface | undefined;
+  readonly resolveMediaSurface: (
+    model: string,
+    provider?: Agent['provider'],
+  ) => MediaSurface | undefined;
   /**
    * The `WorkflowModelCatalog` the D15 load-check reads — a model → `CapabilityFlags` lookup over the same
    * `model_catalog`. BOTH `run` (a fresh load) and `gate` (a resume — re-validated against the current catalog)
@@ -67,10 +70,16 @@ export function createWorkflowModelCatalog(
   providerNames?: ReadonlyMap<string, string>,
 ): WorkflowModelCatalog {
   const warnedModels = new Set<string>();
+  const ids =
+    providerNames === undefined
+      ? undefined
+      : new Map([...providerNames].map(([id, name]) => [name, id]));
   return (modelId, provider) => {
+    const providerId = provider === undefined ? undefined : ids?.get(provider);
+    if (provider !== undefined && ids !== undefined && providerId === undefined) return undefined;
     let record: ModelCatalogRecord | undefined;
     try {
-      record = catalog.getByModelId(modelId);
+      record = catalog.getByModelId(modelId, providerId);
     } catch (err) {
       if (err instanceof ModelCatalogCapabilitiesError) {
         return undefined; // a corrupt-capabilities row — defer this one model
@@ -95,7 +104,7 @@ export function createWorkflowModelCatalog(
       }
       return undefined;
     }
-    return parsed.data;
+    return { ...parsed.data, media: { ...parsed.data.media, surface: record.mediaSurface } };
   };
 }
 
@@ -128,7 +137,11 @@ export function buildMediaEngineWiring(
       saveToRoot: join(cwd, '.relavium', 'runs'),
       referenceDb: db,
     },
-    resolveMediaSurface: catalog.resolveMediaSurface,
+    resolveMediaSurface: (model, provider) => {
+      if (provider === undefined) return catalog.resolveMediaSurface(model);
+      const providerId = [...providerNames].find(([, name]) => name === provider)?.[0];
+      return providerId === undefined ? undefined : catalog.resolveMediaSurface(model, providerId);
+    },
     workflowModelCatalog: createWorkflowModelCatalog(catalog, warn, providerNames),
     mediaCostEstimate: config.mediaCostEstimate,
     ...(config.maxTokensEstimate === undefined

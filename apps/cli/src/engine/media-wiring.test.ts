@@ -81,6 +81,35 @@ describe('buildMediaEngineWiring (2.S — the shared run/gate media wiring)', ()
     ).toBeUndefined();
   });
 
+  it('uses the same provider-qualified row for validation and runtime routing', () => {
+    const otherId = createProviderStore(client.db, dbDeps).upsert({
+      name: 'anthropic',
+      displayName: 'Anthropic',
+      baseUrl: 'https://api.anthropic.com',
+    }).id;
+    const store = createModelCatalogStore(client.db, dbDeps);
+    store.upsert({
+      providerId,
+      modelId: 'fixture-shared',
+      displayName: 'Image',
+      mediaSurface: 'generative',
+      capabilities: GENERATIVE_IMAGE_CAPABILITY_FLAGS,
+    });
+    store.upsert({
+      providerId: otherId,
+      modelId: 'fixture-shared',
+      displayName: 'Text',
+      mediaSurface: 'chat',
+      capabilities: CHAT_TEXT_CAPABILITY_FLAGS,
+    });
+    const wire = buildMediaEngineWiring(client.db, '/home/u', '/proj', EMPTY_CONFIG);
+    expect(wire.resolveMediaSurface('fixture-shared', 'openai')).toBe('generative');
+    expect(wire.workflowModelCatalog('fixture-shared', 'openai')?.media.surface).toBe('generative');
+    expect(wire.resolveMediaSurface('fixture-shared', 'anthropic')).toBe('chat');
+    expect(wire.workflowModelCatalog('fixture-shared', 'anthropic')?.media.surface).toBe('chat');
+    expect(wire.workflowModelCatalog('fixture-shared', 'deepseek')).toBeUndefined();
+  });
+
   describe('workflowModelCatalog (the D15 load-check projection — capabilities → CapabilityFlags)', () => {
     it('projects a row with a well-formed chat capabilities blob into validated CapabilityFlags', () => {
       createModelCatalogStore(client.db, dbDeps).upsert({
