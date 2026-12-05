@@ -353,3 +353,6 @@ future feature, deferral or claim of merge-commit execution.
 > its historical design-checkpoint meaning. The
 > [additional PR #99 correction increment](../roadmap/phases/phase-2.6-conversational-authoring.md#pr-99-correction-plan-2026-11-13)
 > remains open and requires fresh acceptance; no merge or publication is claimed.
+
+
+> Amended 2026-12-05: [ADR-0194](0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md) introduces a host-private authoring custody root, not a model filesystem grant. [ADR-0195](0195-workflow-resume-retains-the-admitted-catalog-contract.md) binds workspace identity and the approved upper bound on private/generated resume authority; fresh invocation grants and all protected-path floors remain mandatory. Implementation remains pending in the follow-up plan.

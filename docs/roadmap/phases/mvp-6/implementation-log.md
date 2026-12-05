@@ -191,3 +191,8 @@ still separate. The preceding `bf7e08d3` hosted run passed SonarCloud but the
 Linux x86 native metadata profile reported a Rust custody-test failure; the
 dependent jobs refused the failed native asset prerequisite. No native test
 ceiling or platform gate was changed in this follow-up.
+
+
+## Follow-up design accepted (2026-12-05)
+
+The maintainer reviewed and accepted the corrected [ADR-0194](../../../decisions/0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md), [ADR-0195](../../../decisions/0195-workflow-resume-retains-the-admitted-catalog-contract.md) and [delivery plan](authoring-from-chat-follow-up.md). The ten additional PR findings were corrected in `f1728ea2`, `7d0065e7`, `c89da3e4` and `4660e191` (destination identity, reference/key/route admission, generative capability, adapter authority and nested schema policy). The independently exercised targeted suites passed; Windows case-only reference evidence remains platform-bound. The three approved delivery steps have not yet completed.

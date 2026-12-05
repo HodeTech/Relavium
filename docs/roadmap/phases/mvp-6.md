@@ -1,5 +1,6 @@
 # MVP-6 — Conversational authoring
 
+- **Follow-up**: [Approved authoring/private run and library plan](mvp-6/authoring-from-chat-follow-up.md) — ADR-0194 and ADR-0195, implementation pending.
 - **Status**: Implementation and independent review complete on `development`; [PR #105](https://github.com/HodeTech/Relavium/pull/105) hosted checks and maintainer review pending
 - **Date**: 2026-12-05
 - **Evidence**: [Implementation record](mvp-6/implementation-log.md)

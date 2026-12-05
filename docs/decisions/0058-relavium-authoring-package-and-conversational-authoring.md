@@ -123,3 +123,6 @@ file scope, including project or full scope where the existing launch policy
 permits it. Exact definition/identity binding and independent launch confirmation
 apply to every draft. This clarification records the delivered behavior; it does
 not widen generated-draft grants.
+
+
+> Amended 2026-12-05: [ADR-0194](0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md) adds user-opened authoring from the ordinary chat and independently confirmed private execution before optional project publication. [ADR-0195](0195-workflow-resume-retains-the-admitted-catalog-contract.md) binds the effective run admission contract and preserves the historical resume contract. The original parser, publication and tool floors remain. Implementation is tracked in the [follow-up plan](../roadmap/phases/mvp-6/authoring-from-chat-follow-up.md).

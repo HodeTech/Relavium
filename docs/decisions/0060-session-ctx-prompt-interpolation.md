@@ -80,3 +80,6 @@ stdin task and makes attached data explicit.
 - The model may quote submitted plaintext or use it in its answer. Public diagnostics and
   output are tested separately from model content. A separate security review covers each
   ingress and projection before acceptance.
+
+
+> Amended 2026-12-05: [ADR-0194](0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md) distinguishes display-only host results from explicitly attached untrusted user-role data. Attachment content is not operator instruction or review/Notes evidence; historical named invocation behavior remains unchanged.
