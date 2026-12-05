@@ -196,4 +196,3 @@ implementation/test passage.
 | Provenance lost on save/reopen; private-store concurrency, lifecycle, reference root, library ambiguity | ADR-0194 B–C/E: host-owned ledger, distinct sources, concrete custody/retention and quotas, no implicit references or global adoption. Step 1/2. |
 | Result display/attachment mixed with model or operator evidence; overrides/edit and no-project review unspecified | ADR-0194 B/D: typed display projection, untrusted attachment provenance, separate edit/input/override, explicit destination; Step 1. |
 | Planning and link/canonical consistency; stale baseline and vague example limits | ADR-0195 prerequisite, updated reviewed baseline, explicit report headings and limits; acceptance-stage roadmap/ADR linkage and implementation-stage canonical contract updates. |
-

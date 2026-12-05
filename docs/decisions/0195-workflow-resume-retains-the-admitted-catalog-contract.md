@@ -136,6 +136,18 @@ rather than guess.
 
 ### D. Downgrade boundary
 
+> Amended 2026-12-05 (initial publication ordering): the run/snapshot/row
+> marker remain atomic with `run:started`. The existing lease can only be
+> acquired after that row exists. Persist the contiguous version-only
+> `run:admission_contract` as the first owned durable event (sequence 1),
+> before scheduling, egress or any park. This replaces the same-transaction
+> event requirement in D: a starter-only prefix is running, non-resumable
+> even for the predecessor, and may be reconciled but never dispatches.
+> Current replay refuses a missing or mismatched barrier; the store refuses
+> nonterminal progression until it is durable. Test interrupted startup and
+> the actual predecessor at a resumable prefix. No synthetic rows, negative
+> sequence or weakened lease/replay rule.
+
 An additive row marker by itself cannot protect a predecessor reader.
 Apply ADR-0075's existing strict replay boundary to a new state-bearing
 admission event, `run:admission_contract`, containing the version only
