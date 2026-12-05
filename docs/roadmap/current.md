@@ -19,8 +19,9 @@ as `670c2386`. [MVP-6](phases/mvp-6.md) has completed its three implementation s
 review rounds on `development`. [PR #105](https://github.com/HodeTech/Relavium/pull/105) is open;
 the [follow-up plan](phases/mvp-6/authoring-from-chat-follow-up.md) now includes accepted
 [ADR-0196 staged qualification](../decisions/0196-qualify-marked-workflow-admission-by-run-profile.md).
-The initial tool-free text/data profile, private launch and separately owed remaining profiles/producers
-are not yet qualified. The [implementation record](phases/mvp-6/implementation-log.md)
+The internal v2 text/data classifier, protected holds, reviewed source custody and exact continuation
+now have local implementation evidence. The initial production private launch and separately owed
+remaining profiles/producers are not yet qualified. The [implementation record](phases/mvp-6/implementation-log.md)
 tracks their evidence, final checks and the maintainer PR review.
 
 <a id="what-is-active-now"></a>

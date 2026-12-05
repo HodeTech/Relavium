@@ -30,6 +30,25 @@ unverifiable definition remains discardable. Plan cannot durably keep or
 discard. No model tool can address this store through a generic protected
 path exception. This store is not a workspace or a permission grant.
 
+## Temporary source custody (internal)
+
+The private source preparation path now stores the canonical reviewed YAML
+and immutable owner, source, workspace and model-route receipts under
+`artifacts-v1/temporary-runs/` using opaque artifact IDs. The host associates
+the exact receipt with a single run ID before starting a marked workflow.
+Reviewing a source does not resolve credentials or start it. Reopening
+checks the original directory and file identity, definition digest and
+current verified routes; the association is not a new authorization.
+Incomplete publication stages retain their existing bytes and count against
+the shared quota. Association capacity is reserved from the first source
+publication. An explicitly discarded, never-associated complete source can
+be removed without deleting unrelated incomplete stages. Associated sources
+remain retained until durable settlement and dependency-aware retirement
+are qualified.
+
+This is an internal custody mechanism, not a model-accessible directory or
+a presently available chat or library launch action.
+
 ## Text/data profile and recovery
 
 The first profile is version 2 and strictly tool-free. Its static
@@ -58,7 +77,8 @@ source or workspace is not a reason to confer fresh execution authority.
 
 ## Outstanding custody
 
-Private execution receipts, temporary run-file lifecycle and provenance,
+User-facing private execution, interrupted-stage recovery, terminal source
+retirement and full result provenance,
 independent result attachment and explicit installed/personal library
 publication and launch remain acceptance gates. No implicit adoption of old
 global artifact files, model-initiated launches or widening of a reviewed

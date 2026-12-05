@@ -202,4 +202,60 @@ The maintainer reviewed and accepted the corrected [ADR-0194](../../../decisions
 - ADR-0195 foundation: `029764b4` persists the first fenced admission event before node work; `8a8f92f7` introduces additive migration 0028 and exact one-run arming; `edeaf759` disallows an impossible completion before the barrier. The CLI verifies immutable row/replay agreement and pins the selected checkpoint sequence under the engine lease (`57ba5448`). No production caller arms marked creation yet, and `7002cb03` refuses unqualified marked dispatch before secret/key/MCP setup. The actual ordinary run/gate fixture (`3a15ba30`) confirms the refusal retains the event history unchanged. An archived `04b5baf1` shared parser and SQLite strict reader rejected the actual persisted marker in a local in-memory fixture. Full predecessor execution/discovery and route/candidate scheduling acceptance are not established by that result.
 - ADR-0194 preview: `98cc66ba` adds selected-kind isolated drafting, local typed validation and session-owned private retention; `81f85f7e` advertises the explicit user-operated authoring action in attended chat. `2f7fed6c` fixes selected-route continuity, owner-scoped discard of obsolete drafts, stale receipt handling and review labels; `9610afec` distinguishes memory-only retention and carries existing advisories. The preview is not a launch or publication grant. It accepts single-line flow YAML/JSON through the current native field; complete multiline paste, private execution/result capture, provenance and library remain open.
 - Additional PR-finding regression check: `c75f48c6` restores provider-independent tool refusal before the key service, while keeping the actual endpoint projection for capability checks. The existing ordinary workflow characterization and 200 chat tests passed. Integrated final CLI group: 270 passed and one existing Windows-only skip. The DB history/migration group passed 235; shared 1,859 (one existing skip), core engine/checkpoint 241, isolated authoring/guide and focused provider/package suites passed. Workspace lint/typecheck completed 20 tasks successfully; migration sync passed. Two independent review passes of the implemented increments were performed and verified local corrections applied. This is not full phase or hosted CI acceptance.
-- The independent reviews identified two new qualification issues: the current media checkpoint lacks a sufficient stable account/credential continuity proof, and older interrupted-run discovery does not recognize a new blocked-only suspension. [Proposed ADR-0196](../../../decisions/0196-qualify-marked-workflow-admission-by-run-profile.md) records an explicit staged qualification option. Keep private launch unavailable and the MVP-6 follow-up open until its relevant qualification gates are met.
+- The independent reviews identified two new qualification issues: the current media checkpoint lacks a sufficient stable account/credential continuity proof, and older interrupted-run discovery does not recognize a new blocked-only suspension. [ADR-0196](../../../decisions/0196-qualify-marked-workflow-admission-by-run-profile.md) records an explicit staged qualification option. Keep private launch unavailable and the MVP-6 follow-up open until its relevant qualification gates are met.
+
+### ADR-0196 reviewed implementation checkpoint (2026-12-05)
+
+The maintainer accepted the design following three independent document
+reviews. The [review disposition](authoring-from-chat-follow-up.md#adr-0196-design-review-disposition-2026-12-05)
+records the corrections. The review observation about duplicate MCP
+documentation ownership belongs to the parallel MVP-9 decision: the
+shared-core reference owns protocol/credentials/discovery/grants, while the
+CLI reference owns the operator interaction and publication/cancellation
+result. Its in-progress files were left with that work.
+
+- `a95caee5` records acceptance. `c84728cd` implements positive tool-free
+  classification, rejecting unqualified routes, implicit context,
+  executable expressions, external references, secrets and media.
+- `dc1f344c`, `748f14fc` and `118e6179` add the strict v2 marker,
+  durable admission hold and release projection, retry witnesses, fenced
+  write protection and migration 0029. `c282eb5f` isolates contradictory
+  replay per run.
+- `cb4338f3`, `148315aa`, `cb32a9c5` and `3ca07bca` distinguish held work
+  in Active, status, logs and gate discovery, with independently confirmed
+  no-dispatch abandonment. A user cannot confuse a hold for an actionable
+  gate or media continuation.
+- `36fed22a` exercises the parallel Turkish PR-description workflow through
+  the marked engine and file-backed history with an offline provider.
+  `45737a1a` restores the exact selected hold under the lease with the frozen
+  graph, retained retry and deadline basis, and a reserved run identity.
+  `cb5757d6` provides internal private source receipt, custody and quota
+  isolation. `387ee016` adds the private prepare path, exercised with a genuine associated
+  receipt through SQLite and the actual engine; no project source discovery,
+  model tool grants, secret prompt or MCP connection is required.
+- Archived predecessor evidence: actual built shared/core/DB code from
+  `04b5baf1` and `d2e166c8` was used against the migrated SQLite history,
+  with the old connection opened before migration. Old engine reconciliation
+  after lease expiry refused terminal settlement of a v2 held run, made zero
+  executor calls and preserved its history and paused status; the lease was
+  released. This is executable engine/DB evidence, not full packed CLI
+  predecessor acceptance. No minimum qualifying production build is asserted.
+- Local verification includes marked classification, shared suspension and
+  checkpoint replay, 243 DB history tests, migration sync, 294 final focused
+  core tests and 245 focused CLI tests (including custody, source resolver,
+  private prepare and parallel offline fixtures). Independent reviews corrected strict retry/replay, floating
+  action selection, read-only discovery, clock basis, source custody and
+  association quota. The workspace lint/typecheck gate passed all 20 tasks and the build gate
+  passed all seven tasks.
+  Hosted CI at the prior head `d2e166c8` was not green; its run reported a Home
+  provider-picker timeout and incomplete secrets causal-control checks.
+  This checkpoint does not claim full hosted CI, Step 0a/0b, or general MVP-6
+  completion.
+
+The initial private producer stays disabled. Outstanding qualification
+includes already-released/unentered recovery, late-entered admission refusal
+without inventing a retry, final provider-send admission and marked gate and
+budget continuation. The attended temporary run/result and multiline entry,
+source retirement and recovery inventory, explicit library and remaining
+profile/producers under 0c are still open. No current production reader may
+claim these as accepted or open a wider execution route.
