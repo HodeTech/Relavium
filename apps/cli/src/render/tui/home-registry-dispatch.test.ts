@@ -120,7 +120,7 @@ async function intoChat(m: Mounted): Promise<void> {
 describe('every command the registry places on the Home is handled by the Home’s dispatch', () => {
   const HOME_COMMANDS = commandDefinitionsOf('home').map((definition) => definition.name);
 
-  it('has the eighteen of the Home’s order', () => {
+  it('has the twenty-one commands of the Home’s order', () => {
     expect(HOME_COMMANDS).toHaveLength(21);
   });
 

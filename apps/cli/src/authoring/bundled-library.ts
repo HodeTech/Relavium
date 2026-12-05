@@ -207,6 +207,17 @@ export function prepareBundledTemplate(id: string, options: DraftHostOptions): A
   );
 }
 
+/** Check the actual offline preparation, not just the presence of a route. */
+export function canPrepareBundledTemplate(id: string, options: DraftHostOptions): boolean {
+  try {
+    prepareBundledTemplate(id, options);
+    return true;
+  } catch (error) {
+    if (error instanceof TemplatePreparationRefusal) return false;
+    throw error;
+  }
+}
+
 /** A closed local preparation refusal, not a general host/storage failure. */
 class TemplatePreparationRefusal extends CliError {
   constructor(message: string) {

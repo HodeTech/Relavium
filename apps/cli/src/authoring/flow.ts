@@ -49,6 +49,7 @@ import { nativeWriteFailureFacts } from '../engine/tool-host/fs-native-write.js'
 import { canTestDraft, testDraftOnText } from './draft-sample.js';
 import {
   bundledTemplates,
+  canPrepareBundledTemplate,
   canPreparePersonalAgentOnSelectedModel,
   prepareBundledTemplate,
   preparePersonalAgentOnSelectedModel,
@@ -272,6 +273,20 @@ function accepted(value: string | symbol): value is AuthoringChoice {
     value === 'resume'
   );
 }
+function isLibraryChoice(value: AuthoringChoice | undefined): boolean {
+  return (
+    value === 'browse-library' ||
+    value === 'browse-bundled-library' ||
+    value === 'browse-personal-library' ||
+    value === 'browse-project-library'
+  );
+}
+
+function hasLiveDraftOwner(options: DraftHostOptions): boolean {
+  const owner = options.ownerSessionId;
+  return owner !== undefined && owner.length > 0 && owner.length <= 128;
+}
+
 const overview = (text: string, width = 50): string => clipLine(flowText(text), width);
 const closed: AuthoringResult = { kind: 'closed' };
 
@@ -630,6 +645,10 @@ async function browseLibrary(
     if (!isCliError(cause)) throw cause;
   }
   const selectedModel = currentModel === undefined ? undefined : { ...currentModel };
+  const canLoadBundled =
+    personal === undefined &&
+    selectedModel !== undefined &&
+    canPrepareBundledTemplate(selected.id, port.options);
   const canCopyModel =
     personal !== undefined &&
     selectedModel !== undefined &&
@@ -645,6 +664,9 @@ async function browseLibrary(
         ? [
             ...wrapLogicalLine(flowLine(selected.description), 44).slice(0, 2),
             ...wrapLogicalLine(flowLine(selectedModelLabel), 44).slice(0, 3),
+            ...(!canLoadBundled
+              ? ['Cannot load on this route. Choose a compatible verified text model in /models.']
+              : []),
           ]
         : [
             ...personalModelDetails(selected),
@@ -654,10 +676,15 @@ async function browseLibrary(
               : []),
           ],
     options: [
-      {
-        value: 'review',
-        label: personal === undefined ? 'Load with selected model' : 'Review exact stored model',
-      },
+      ...(personal !== undefined || canLoadBundled
+        ? [
+            {
+              value: 'review',
+              label:
+                personal === undefined ? 'Load with selected model' : 'Review exact stored model',
+            },
+          ]
+        : []),
       ...(canCopyModel ? [{ value: 'copy-model', label: 'Copy with current model' }] : []),
       ...(personal !== undefined && port.options.canSave?.() !== false
         ? [{ value: 'discard', label: 'Discard personal definition' }]
@@ -671,7 +698,8 @@ async function browseLibrary(
     return undefined;
   }
   const copyModel = action === 'copy-model';
-  if (action !== 'review' && !copyModel) return undefined;
+  if ((action !== 'review' && !copyModel) || (personal === undefined && !canLoadBundled))
+    return undefined;
   if (
     copyModel &&
     (!canCopyModel ||
@@ -799,12 +827,31 @@ async function loadSelectedLibraryDraft(
 ): Promise<ArtifactDraft | undefined> {
   const prior = port.current();
   const receipt = port.currentReceipt();
-  if (!(await confirmsReplacement(port, flow, signal))) return undefined;
   const stillCurrent = (): boolean => port.current() === prior && port.currentReceipt() === receipt;
   if (signal.aborted || !stillCurrent()) return undefined;
   port.options.assertAdmitting?.();
+  // Validate before asking to replace an existing preview. A failed preflight
+  // cannot ask the person for a decision that would do nothing.
+  const candidate = await prepareSelectedLibraryDraft(port, flow, selection);
+  if (signal.aborted || !stillCurrent() || candidate?.reviewOnly !== true) return undefined;
+  if (!(await confirmsReplacement(port, flow, signal))) return undefined;
+  if (signal.aborted || !stillCurrent()) return undefined;
+  port.options.assertAdmitting?.();
+  // The confirmation is an await boundary; check live route and record again.
   const draft = await prepareSelectedLibraryDraft(port, flow, selection);
   if (signal.aborted || !stillCurrent() || draft?.reviewOnly !== true) return undefined;
+  if (
+    draft.content !== candidate.content ||
+    draft.slug !== candidate.slug ||
+    draft.kind !== candidate.kind
+  ) {
+    await flow.fail(
+      1,
+      'Library definition changed.',
+      'Open the library again to review the current copy.',
+    );
+    return undefined;
+  }
   const { personal, selectedModel, copyModel } = selection;
   if (
     (personal === undefined || copyModel) &&
@@ -1001,7 +1048,7 @@ async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: R
     message: `${state.draft.kind} · ${overview(state.draft.slug, 23)} · validated YAML`,
     details: [
       ...reviewDetails(state, destination, plan, needsReview),
-      ...(state.draft.reviewOnly === true && port.privateStore === undefined
+      ...(state.draft.reviewOnly === true && !hasLiveDraftOwner(port.options)
         ? ['For personal Keep or text tests, reselect in chat.']
         : []),
     ],
@@ -1194,10 +1241,10 @@ function canKeepLibraryDefinition(
     receipt !== undefined &&
     port.currentReceipt() === receipt &&
     port.current() === draft &&
-    port.options.ownerSessionId !== undefined &&
-    port.privateStore !== undefined &&
+    hasLiveDraftOwner(port.options) &&
     draft.reviewOnly === true &&
     draft.generated &&
+    draft.tools.length === 0 &&
     port.options.canSave?.() !== false
   );
 }
@@ -1643,7 +1690,7 @@ export async function runAuthoringFlow(
   choice?: AuthoringChoice,
 ): Promise<AuthoringResult> {
   const flow = framedFlow(port.flow, {
-    title: choice?.startsWith('browse-') === true ? '/library' : authorOnly ? '/author' : '/create',
+    title: isLibraryChoice(choice) ? '/library' : authorOnly ? '/author' : '/create',
     origin,
     stepNames: ['Choose', 'Draft', 'Review', 'Done'],
     progress: 'manual',
@@ -1663,7 +1710,7 @@ export async function runAuthoringFlow(
     if (
       value !== 'resume' &&
       value !== 'reopen-private' &&
-      !value.startsWith('browse-') &&
+      !isLibraryChoice(value) &&
       !(await confirmsReplacement(port, flow, signal))
     )
       return closed;
@@ -1671,7 +1718,7 @@ export async function runAuthoringFlow(
     if (
       draft === undefined ||
       signal.aborted ||
-      (value.startsWith('browse-') && port.current() !== draft)
+      (isLibraryChoice(value) && port.current() !== draft)
     )
       return closed;
     port.setCurrent(draft);

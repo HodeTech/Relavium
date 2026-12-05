@@ -67,6 +67,17 @@ describe('private draft preview', () => {
     expect(existsSync(join(cwd, '.relavium'))).toBe(false);
   });
 
+  it('screens recognized credentials in the definition itself before local validation', () => {
+    const source = agent.replace(
+      'Summarize text only.',
+      'https://example.invalid/?client_secret=synthetic-example',
+    );
+    vi.mocked(preflight.withAuthoringFacts).mockClear();
+    expect(() => preparePrivateDraft('agent', source, options())).toThrow(/credential-shaped/);
+    expect(preflight.withAuthoringFacts).not.toHaveBeenCalled();
+    expect(existsSync(join(home, '.relavium'))).toBe(false);
+  });
+
   it('preserves existing deterministic value-free output-ceiling advisories for review', () => {
     const prepared = preparePrivateDraft('agent', agent + 'max_tokens: 2048\n', options());
     expect(prepared.draft.notices).toEqual([

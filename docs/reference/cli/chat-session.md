@@ -1149,7 +1149,10 @@ personal copy or testing a sample requires a live chat-owned draft. Open a
 chat and reselect the template to use those actions.
 
 Selection never implicitly replaces the current draft; consent is required
-when replacing an existing one. Plan can browse and inspect, not keep or
+when replacing an existing one. A bundled Load action is offered only when
+its selected route and definition pass local preparation. Validate the new
+definition before asking for replacement and recheck after consent. Failed
+preparation or stale selection leaves the existing draft intact. Plan can browse and inspect, not keep or
 discard personal definitions. A minimal agent copy can use the separate text
 sample test from a live chat. No bundled/personal template is implicitly
 published to a project, resolved by the ordinary project slug lookup or

@@ -23,11 +23,12 @@ import { workflowSourceDigest } from '../run-core/source-digest.js';
 const agentSource =
   'id: report\nprovider: anthropic\nmodel: claude-sonnet-4-6\nsystem_prompt: Summarize supplied text.\ntools: []\n';
 
-function receipt(
-  text = agentSource,
-  kind: 'agent' | 'workflow' = 'agent',
-): PrivateDraftReceipt {
-  const parsed = detectAndParse(text, 'fixture', kind === 'agent' ? '.agent.yaml' : '.relavium.yaml');
+function receipt(text = agentSource, kind: 'agent' | 'workflow' = 'agent'): PrivateDraftReceipt {
+  const parsed = detectAndParse(
+    text,
+    'fixture',
+    kind === 'agent' ? '.agent.yaml' : '.relavium.yaml',
+  );
   const content = serializeAuthored(parsed);
   return {
     id: randomUUID(),
@@ -94,7 +95,9 @@ describe('operator-owned personal template custody', () => {
     const same = library().keep('session-a', source);
     expect(same).toEqual(copied);
     expect(() => library().keep('session-b', source)).toThrow(/unavailable/);
-    const changed = receipt(agentSource.replace('Summarize supplied text.', 'Classify supplied text.'));
+    const changed = receipt(
+      agentSource.replace('Summarize supplied text.', 'Classify supplied text.'),
+    );
     expect(() => library().keep('session-a', { ...changed, id: source.id })).toThrow(/unavailable/);
     const again = library().keep('session-b', receipt());
     expect(again.id).not.toBe(copied.id);
@@ -191,6 +194,24 @@ describe('operator-owned personal template custody', () => {
     expect(() => library().list()).toThrow(/unavailable/);
     expect(() => library().keep('session-a', receipt())).toThrow(/unavailable/);
     expect(readFileSync(target, 'utf8')).toBe('outside fixture');
+  });
+
+  it('refuses new private and personal retention of recognized credential-shaped data consistently', () => {
+    const suspicious = receipt(
+      agentSource.replace(
+        'Summarize supplied text.',
+        'https://example.invalid/?client_secret=synthetic-example',
+      ),
+    );
+    const privateStore = new PrivateDraftStore({
+      home,
+      ownerSessionId: 'session-a',
+      assertAdmitting: () => undefined,
+      canKeep: () => true,
+    });
+    expect(() => privateStore.keep(suspicious)).toThrow(/safe content bounds/);
+    expect(() => library().keep('session-a', suspicious)).toThrow(/exact reviewed tool-free/);
+    expect(existsSync(join(home, '.relavium'))).toBe(false);
   });
 
   it('enforces logical record capacity and bounded snapshot bytes without eviction', () => {

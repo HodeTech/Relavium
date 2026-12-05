@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 import { detectAndParse, serializeAuthored } from '@relavium/authoring';
-import { buildRunPlan } from '@relavium/core';
+import { buildRunPlan, type AgentDefinition } from '@relavium/core';
 import {
   createClient,
   createModelCatalogStore,
@@ -110,7 +110,7 @@ describe('offline bundled text templates', () => {
           expect(parsed.definition.mcp_servers).toBeUndefined();
         } else {
           const definition = parsed.definition;
-          const agents = new Map();
+          const agents = new Map<string, AgentDefinition>();
           for (const agent of definition.workflow.agents ?? []) {
             if ('$ref' in agent) throw new Error('a bundled template may only use inline agents');
             expect(agent).toMatchObject({ ...selected, tools: [] });

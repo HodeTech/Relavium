@@ -10,6 +10,7 @@ import { withOwnedStateClaim } from '../instructions/owned-state-claim.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
 import type { PrivateDraftReceipt } from './private-drafts.js';
 import { CliError } from '../process/errors.js';
+import { redactSourceExcerpt } from '../render/sanitize.js';
 import {
   assertPrivateArtifactQuota,
   measureTemporaryArtifacts,
@@ -62,6 +63,8 @@ const { settle, stage } = checkedDefinitionSnapshots({
   unavailable,
   parse(raw) {
     const state = STATE.parse(raw);
+    // Retain legacy snapshot inspection/discard compatibility. Reopening
+    // and new Keep use the current, stricter source credential filter.
     const ids = new Set<string>();
     for (const draft of state.drafts) {
       if (
@@ -145,7 +148,7 @@ export class PrivateDraftStore {
     });
     if (
       workflowSourceDigest(draft.content) !== draft.digest ||
-      scrubSecrets(draft.content) !== draft.content ||
+      redactSourceExcerpt(draft.content) !== draft.content ||
       Buffer.byteLength(draft.content) > 192_000
     )
       throw new CliError(

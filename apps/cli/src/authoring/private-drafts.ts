@@ -9,7 +9,6 @@ import {
 } from '@relavium/authoring';
 import { AgentParseError, WorkflowParseError } from '@relavium/core';
 import { DbOpenError, isOwnedStorageFailure } from '@relavium/db';
-import { scrubSecrets } from '@relavium/llm';
 import Database from 'better-sqlite3';
 import { DrizzleError, DrizzleQueryError } from 'drizzle-orm';
 import { getSystemErrorName } from 'node:util';
@@ -179,14 +178,14 @@ export function preparePrivateDraft(
   expectedRoute?: DraftRoute,
 ): PrivateDraft {
   options.assertAdmitting();
-  if (Buffer.byteLength(content, 'utf8') > MAX_BYTES || scrubSecrets(content) !== content)
+  if (Buffer.byteLength(content, 'utf8') > MAX_BYTES || redactSourceExcerpt(content) !== content)
     throw new DraftCandidateError('content');
   const prepared = withPrivateFacts(options, (facts) =>
     validateReviewedDraft(kind, content, facts, options.parentGrants()),
   );
   if (
     Buffer.byteLength(prepared.content, 'utf8') > MAX_BYTES ||
-    scrubSecrets(prepared.content) !== prepared.content
+    redactSourceExcerpt(prepared.content) !== prepared.content
   )
     throw new DraftCandidateError('content');
   const parsed = prepared.parsed;

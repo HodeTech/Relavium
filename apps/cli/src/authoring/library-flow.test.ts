@@ -246,6 +246,7 @@ describe('native source-qualified library review', () => {
       const stale = runAuthoringFlow(f.port, 'chat', true, 'browse-personal-library');
       await f.choose(`item:${record.id}`);
       await f.choose('review');
+      await f.settle('Replace it?');
       f.port.personalLibrary.discard(record.id, record.digest);
       await f.choose('replace');
       await f.settle('Personal copy changed');
@@ -259,6 +260,66 @@ describe('native source-qualified library review', () => {
       f.channel.ui.dispose();
     }
   });
+  it('does not ask to replace a prior draft when a selected personal copy disappeared before preflight', async () => {
+    const f = fixture();
+    const prior = prepareBundledTemplate('technical-documentation-reviewer', f.port.options);
+    f.port.setCurrent(prior);
+    const id = f.port.currentReceipt();
+    if (id === undefined) throw new Error('missing receipt');
+    const record = f.port.personalLibrary.keep('library-session', {
+      id,
+      draft: prior,
+      digest: workflowSourceDigest(prior.content),
+    });
+    try {
+      const operation = runAuthoringFlow(f.port, 'chat', true, 'browse-personal-library');
+      await f.choose(`item:${record.id}`);
+      await f.settle('Personal ·');
+      f.port.personalLibrary.discard(record.id, record.digest);
+      await f.choose('review');
+      await f.settle('Personal copy changed');
+      expect(f.channel.ui.getSnapshot().options.map(({ value }) => value)).not.toContain('replace');
+      f.press('', { ...none, return: true });
+      await operation;
+      expect(f.port.current()).toBe(prior);
+      expect(f.port.currentReceipt()).toBe(id);
+    } finally {
+      f.channel.ui.dispose();
+    }
+  });
+
+  it('hides unusable bundled loads and checks the selected route again after replacement consent', async () => {
+    const f = fixture();
+    const prior = prepareBundledTemplate('technical-documentation-reviewer', f.port.options);
+    f.port.setCurrent(prior);
+    const receipt = f.port.currentReceipt();
+    try {
+      f.setRoute({ provider: 'anthropic', model: 'not-an-installed-model' });
+      const unavailable = runAuthoringFlow(f.port, 'chat', true, 'browse-bundled-library');
+      await f.choose('item:pr-description-reviewer');
+      await f.settle('PR description reviewer');
+      expect(f.channel.ui.getSnapshot().options.map(({ value }) => value)).not.toContain('review');
+      expect(f.channel.ui.getSnapshot().details.join(' ')).toContain('verified text model');
+      await f.choose('close');
+      await unavailable;
+      f.setRoute({ provider: 'anthropic', model: 'claude-haiku-5-5' });
+      const stale = runAuthoringFlow(f.port, 'chat', true, 'browse-bundled-library');
+      await f.choose('item:pr-description-reviewer');
+      await f.choose('review');
+      await f.settle('Replace it?');
+      f.setRoute({ provider: 'openai', model: 'gpt-5.4' });
+      await f.choose('replace');
+      await f.settle('Selected model changed');
+      f.press('', { ...none, return: true });
+      await stale;
+      expect(f.port.current()).toBe(prior);
+      expect(f.port.currentReceipt()).toBe(receipt);
+      expect(f.generate).not.toHaveBeenCalled();
+    } finally {
+      f.channel.ui.dispose();
+    }
+  });
+
   it('keeps the original personal model unless an explicit current-model variant is selected', async () => {
     const f = fixture();
     const original = prepareBundledTemplate('pr-description-reviewer', f.port.options);
@@ -324,8 +385,8 @@ describe('native source-qualified library review', () => {
       await f.settle('Prepare a new copy');
       f.setRoute({ provider: 'openai', model: 'gpt-5.4' });
       await f.choose('copy');
-      await f.choose('replace');
       await f.settle('Selected model changed');
+      expect(f.channel.ui.getSnapshot().options.map(({ value }) => value)).not.toContain('replace');
       f.press('', { ...none, return: true });
       await stale;
       expect(f.port.current()).toBe(prior);

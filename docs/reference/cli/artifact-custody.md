@@ -34,7 +34,11 @@ characters / 192,000 UTF-8 bytes per definition, 32 MiB publication bound,
 id, artifact kind and digest; replacement and discard need explicit user
 decisions. Reopen validates current owner and exact identity; an obsolete,
 unverifiable definition remains discardable. Plan cannot durably keep or
-discard. No model tool can address this store through a generic protected
+discard. New private preparation and retention use the same source credential
+screening as personal copies. Legacy private inventory parsing preserves the
+previous screening contract so a definition that fails current preparation can
+still be discarded; reopening always revalidates the current policy. No model
+tool can address this store through a generic protected
 path exception. This store is not a workspace or a permission grant.
 
 ## Template library
@@ -49,12 +53,15 @@ Personal copies are operator-owned, not session-owned. Their separate lazy
 store is `~/.relavium/library-v1/`, with `templates.json`,
 `.templates.pending` and the checked exclusive `.claim`. It reuses the
 private-definition checked snapshot, descriptor and atomic recovery protocol,
-without sharing its namespace or temporary-run quota. The state is capped
+without sharing its namespace or temporary-run quota (ADR-0194 C expressly
+sets independent per-store limits). The state is capped
 at 128 records; individual canonical definitions at 48,000 characters /
 192,000 bytes; each snapshot at 32 MiB, with the current plus pending
 publication/recovery capped at 64 MiB. Records carry independent opaque IDs,
 kind, validated slug metadata, canonical content digest, originating session
 and receipt ID/digest, and a non-authorizing `generated-tool-free-v1` ceiling.
+Origin metadata persists only with the personal copy, supports exact-origin
+idempotency, and is not transcript data or session authority.
 A repeated Keep of the exact same origin/digest is idempotent, not an
 overwrite. Discard requires exact personal record ID/digest and consent.
 
