@@ -1,3 +1,4 @@
+import { reviewWarnings } from '../authoring/preflight.js';
 import { lstatSync } from 'node:fs';
 
 import type { RunStatus } from '@relavium/shared';
@@ -192,7 +193,7 @@ export function createExportPort(deps: ExportPortDeps): ExportPort {
           slug: plan.slug,
           destination,
           bytes: plan.bytes,
-          ...(plan.warnings === undefined ? {} : { warnings: plan.warnings }),
+          ...(plan.warnings === undefined ? {} : { warnings: reviewWarnings(plan.warnings) }),
         },
         commit: commitOf(plan, deps),
       };

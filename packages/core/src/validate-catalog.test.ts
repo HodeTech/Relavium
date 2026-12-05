@@ -226,7 +226,7 @@ describe('validateWorkflowWithCatalog (1.AF/D15 — output_modalities load-check
       expect(error).toBeInstanceOf(WorkflowValidationError);
       if (error instanceof WorkflowValidationError) {
         expect(error.issues[0]?.field).toBe('node `gen`.output_modalities');
-        expect(error.issues[0]?.message).toContain('m1');
+        expect(error.issues[0]?.message).not.toContain('m1');
       }
     }
   });
@@ -344,5 +344,63 @@ describe('run-path tool pre-flight for unwired host arms (2.6.A, MVP-1)', () => 
         runPath.unwired,
       ),
     ).toEqual([]);
+  });
+});
+
+describe('effective route authoring checks', () => {
+  const generative: CapabilityFlags = {
+    ...caps([['image']]),
+    media: { ...caps([['image']]).media, surface: 'generative' },
+  };
+  const lookup: WorkflowModelCatalog = (model) =>
+    model === 'fixture-image' ? generative : caps([['text']]);
+  const workflow = (primary: string, fallback: string, fields = '') =>
+    parseWorkflow(
+      `schema_version: '1.0'
+workflow:
+  id: routes
+  agents:
+    - id: writer
+      provider: openai
+      model: ${primary}
+      system_prompt: Summarize this.
+      fallback_chain:
+        - { provider: openai, model: ${fallback}, max_attempts: 1 }
+  nodes:
+    - { id: main, type: agent, agent_ref: writer${fields} }
+  edges: []
+`,
+    );
+
+  it('does not allow a chat fallback to repair a generative primary', () => {
+    const definition = workflow('fixture-image', 'fixture-chat');
+    expect(() => validateWorkflowWithCatalog(definition, lookup)).toThrow(/none were authored/);
+    expect(() =>
+      validateWorkflowWithCatalog(definition, lookup, { legacyModalityAdmission: true }),
+    ).not.toThrow();
+  });
+
+  it('does not count a generative fallback as a chat route', () => {
+    const definition = workflow('fixture-chat', 'fixture-image', ", output_modalities: ['image']");
+    expect(() => validateWorkflowWithCatalog(definition, lookup)).toThrow(/does not support/);
+  });
+
+  it('consults each candidate with its provider and omits authored model text from diagnostics', () => {
+    const definition = workflow(
+      'private-inert-marker',
+      'fixture-chat',
+      ", output_modalities: ['image']",
+    );
+    const seen: unknown[] = [];
+    expect(() =>
+      validateWorkflowWithCatalog(definition, (model, provider) => {
+        seen.push([model, provider]);
+        return caps([['text']]);
+      }),
+    ).toThrow(/does not support/);
+    expect(seen).toEqual([
+      ['private-inert-marker', 'openai'],
+      ['fixture-chat', 'openai'],
+    ]);
   });
 });

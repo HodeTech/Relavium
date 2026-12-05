@@ -23,7 +23,10 @@ function isBilledModality(modality: OutputModality): modality is MediaBilledModa
  * **defers** (no error): the model is unresolvable at load time, so the binding gate is the runtime
  * per-modality `FallbackChain` pre-skip — never a silent runtime drop.
  */
-export type WorkflowModelCatalog = (modelId: string) => CapabilityFlags | undefined;
+export type WorkflowModelCatalog = (
+  modelId: string,
+  provider?: Agent['provider'],
+) => CapabilityFlags | undefined;
 
 /**
  * Host-supplied facts the load-check cannot derive from the workflow alone.
@@ -35,6 +38,10 @@ export type WorkflowModelCatalog = (modelId: string) => CapabilityFlags | undefi
 export interface CatalogValidateOptions {
   readonly customEndpoint?: (node: WorkflowDefinition['workflow']['nodes'][number]) => boolean;
   readonly customRoute?: ((provider: Agent['provider']) => boolean) | undefined;
+  /** Resume keeps the original explicit-node modality contract of persisted runs. */
+  readonly legacyModalityAdmission?: boolean;
+  /** A reusable agent has no node-level output modality declaration. */
+  readonly agentArtifact?: boolean;
 }
 
 type WorkflowNode = WorkflowDefinition['workflow']['nodes'][number];
@@ -158,8 +165,8 @@ function toolCapabilityIssue(
   // checked) and "no model in this node's plan…" is needlessly indirect when there is only one.
   const subject =
     candidates.length === 1
-      ? `model '${candidates[0]?.model}' does not accept tool definitions`
-      : `no model in this node's plan (${candidates.map(({ model }) => model).join(', ')}) accepts tool definitions`;
+      ? 'the model does not accept tool definitions'
+      : "no model in this node's plan accepts tool definitions";
   return {
     field: `node \`${node.id}\`.model`,
     message: `${subject}, but this node grants tools — pick a tool-capable model, add a tool-capable fallback_chain entry, or remove the grant`,
@@ -188,23 +195,45 @@ function nodeCatalogIssue(
   if (opts?.customEndpoint?.(node) === true) return undefined;
   const toolIssue = toolCapabilityIssue(node, workflow, opts);
   if (toolIssue !== undefined) return toolIssue;
+  if (opts?.agentArtifact === true) return undefined;
   const candidates = candidateModels(node, workflow);
+  const primary = candidates[0];
+  if (primary === undefined) return undefined;
+  const custom = (candidate: (typeof candidates)[number]): boolean =>
+    candidate.provider !== undefined && opts?.customRoute?.(candidate.provider) === true;
+  if (opts?.legacyModalityAdmission === true) {
+    if (node.model === undefined || custom(primary)) return undefined;
+    const caps = catalog(primary.model);
+    return caps === undefined ? undefined : modalityIssue(node, caps);
+  }
+  // The runner chooses the generative route solely from the primary. It never falls back.
+  if (custom(primary)) return undefined;
+  const primaryCaps = catalog(primary.model, primary.provider);
+  if (primaryCaps?.media.surface === 'generative')
+    return generativeModalityIssue(node.id, node.output_modalities);
   let firstIssue: WorkflowIssue | undefined;
-  for (const { model, provider } of candidates) {
-    if (provider !== undefined && opts?.customRoute?.(provider) === true) return undefined;
-    const caps = catalog(model);
-    if (grantedToolCount(node, workflow) > 0 && !modelAccepts(model, 'toolCall')) continue;
+  for (const [index, candidate] of candidates.entries()) {
+    if (custom(candidate)) return undefined;
+    if (grantedToolCount(node, workflow) > 0 && !modelAccepts(candidate.model, 'toolCall'))
+      continue;
+    const caps = index === 0 ? primaryCaps : catalog(candidate.model, candidate.provider);
     if (caps === undefined) return undefined;
-    const issue = modalityIssue(node, model, caps);
+    // A generative fallback cannot serve the inline chat route.
+    if (caps.media.surface === 'generative') continue;
+    const issue = modalityIssue(node, caps);
     if (issue === undefined) return undefined;
     firstIssue ??= issue;
   }
-  return firstIssue;
+  return (
+    firstIssue ?? {
+      field: `node \`${node.id}\`.model`,
+      message: 'No candidate can serve this node on the chat route.',
+    }
+  );
 }
 
 function modalityIssue(
   node: Extract<WorkflowNode, { type: 'agent' }>,
-  model: string,
   caps: CapabilityFlags,
 ): WorkflowIssue | undefined {
   if (caps.media.surface === 'generative') {
@@ -218,7 +247,7 @@ function modalityIssue(
   }
   return {
     field: `node \`${node.id}\`.output_modalities`,
-    message: `model '${model}' does not support the output-modality combination [${node.output_modalities.join(', ')}]`,
+    message: `the model does not support the output-modality combination [${node.output_modalities.join(', ')}]`,
   };
 }
 

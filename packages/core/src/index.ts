@@ -86,7 +86,12 @@ export type {
 // ordered plan; the run loop (1.N) and AgentRunner (1.O) consume it.
 // ADR-0086's ceilings, exported so a host can READ the number it will be judged against — a surface that
 // shows an author "the limit is 500" before they hit it beats one that only reports the rejection. §9.3.
-export { ABSOLUTE_TOOL_ROUNDS, ADMISSION_CEILINGS, DEFAULT_MAX_PARALLEL } from './limits.js';
+export {
+  ABSOLUTE_TOOL_ROUNDS,
+  ADMISSION_CEILINGS,
+  DEFAULT_MAX_PARALLEL,
+  collectAgentCeilingIssues,
+} from './limits.js';
 export { buildRunPlan } from './dag.js';
 export type { BuildRunPlanOptions } from './dag.js';
 export type {

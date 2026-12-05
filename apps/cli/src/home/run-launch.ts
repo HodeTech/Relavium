@@ -1,4 +1,4 @@
-import { advisoryLines, prepareAuthoredWorkflow } from '../authoring/preflight.js';
+import { advisorySummary, prepareAuthoredWorkflow } from '../authoring/preflight.js';
 import { realpathSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 
@@ -558,7 +558,7 @@ export function createProjectCatalog(options: {
             : { referenceDigest: prepared.referenceDigest }),
           ...(prepared.advisories.length === 0
             ? {}
-            : { advisory: advisoryLines(prepared.advisories)[0] }),
+            : { advisory: advisorySummary(prepared.advisories) }),
           fsScope: readFsScope(cwd, homeDir, options.configPath),
           place: workflowPlace(resolve(cwd, source.path), homeDir),
         };

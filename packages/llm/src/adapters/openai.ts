@@ -126,7 +126,10 @@ const OFFICIAL_HOSTS: Readonly<Record<OpenAiProviderId, string>> = {
  * An unparseable URL is treated as custom: the conservative side, and unreachable in practice (`assertHttpsBaseUrl`
  * has already parsed it by the time we get here). Belt only.
  */
-function endpointKindFor(providerId: OpenAiProviderId, baseURL: string | undefined): EndpointKind {
+export function endpointKindFor(
+  providerId: OpenAiProviderId,
+  baseURL: string | undefined,
+): EndpointKind {
   if (baseURL === undefined) return 'official'; // no override at all — our own default
   try {
     const host = new URL(baseURL).hostname.toLowerCase().replace(/\.$/, '');

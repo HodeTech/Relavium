@@ -201,6 +201,11 @@ It checks the effective DAG, known model capabilities and wired tool grants.
 An authored maximum above a known route ceiling is an advisory; runtime
 clamping remains per route. Unknown catalog data is deferred to runtime.
 The current local catalog is read without creating a database or resolving credentials.
+A legacy catalog missing capability fields defers those checks without migration.
+Generative primaries use their own modality contract without fallbacks; chat nodes
+consider chat routes. Reusable standalone agents do not declare node-only fields.
+A resumed workflow retains the explicit-node modality admission of its durable
+snapshot rather than imposing the fresh-run pre-flight retroactively.
 
 An explicit `agents: [{ $ref: ../agents/summary.agent.yaml }]` entry resolves relative
 to the declaring workflow's directory within its admitted project root. Both

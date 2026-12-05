@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { linkSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -76,7 +76,7 @@ workflow:
       const providerId = createProviderStore(client.db, deps).upsert({
         name: 'openai',
         displayName: 'OpenAI',
-        baseUrl: 'https://api.openai.com/v1',
+        baseUrl: 'https://api.openai.com./v1/',
       }).id;
       createModelCatalogStore(client.db, deps).upsert({
         providerId,
@@ -84,6 +84,10 @@ workflow:
         displayName: 'Fixture',
         capabilities: CHAT_TEXT_CAPABILITY_FLAGS,
       });
+      expect(withAuthoringFacts(home, (facts) => facts.customEndpoint?.('openai'))).toBe(false);
+      expect(
+        withAuthoringFacts(home, (facts) => facts.catalog('fixture-model', 'anthropic')),
+      ).toBeUndefined();
       expect(
         withAuthoringFacts(home, (facts) => facts.catalog('fixture-model'))?.media
           .outputCombinations,
@@ -91,6 +95,25 @@ workflow:
     } finally {
       client.sqlite.close();
     }
+  });
+
+  it('defers an empty legacy catalog without migrating it', () => {
+    const client = createClient(join(home, '.relavium', 'history.db'));
+    try {
+      expect(withAuthoringFacts(home, (facts) => facts.catalog('fixture-model'))).toBeUndefined();
+      expect(
+        client.sqlite.prepare("select name from sqlite_master where type = 'table'").all(),
+      ).toEqual([]);
+    } finally {
+      client.sqlite.close();
+    }
+  });
+
+  it('refuses multiply linked referenced artifacts', () => {
+    linkSync(agent, join(root, 'another.agent.yaml'));
+    expect(() => prepareAuthoredWorkflow(workflow(), source, home)).toThrow(
+      /could not be admitted/,
+    );
   });
 
   it('rejects an unavailable referenced file before preparation', () => {

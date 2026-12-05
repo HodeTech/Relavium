@@ -116,7 +116,7 @@ export function prepareImport(args: ImportCommandArgs, deps: ImportPrepareDeps):
     target: catalogTarget,
   });
   const content = serializeAuthored(parsed);
-  const warnings: string[] = advisoryLines(prepared.advisories);
+  const warnings: string[] = [];
   if (prepared.embeddedReferences === true)
     warnings.push('Referenced agent definitions are embedded in this copy.\n');
   warnSnapshotLiterals(parsed.definition, {
@@ -124,6 +124,7 @@ export function prepareImport(args: ImportCommandArgs, deps: ImportPrepareDeps):
       warnings.push(text);
     },
   });
+  warnings.push(...advisoryLines(prepared.advisories));
   return {
     kind: parsed.kind,
     slug: parsed.slug,

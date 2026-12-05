@@ -39,7 +39,7 @@ export interface ImportOffer {
   readonly target: string;
   /** The bytes the file will take. */
   readonly bytes: number;
-  /** The command's own notices about the file's literals, one sentence each, in its words. At most two exist. */
+  /** The command's own notices about the file's literals, one sentence each, in its words. Bounded on review. */
   readonly warnings: readonly string[];
 }
 
@@ -84,8 +84,8 @@ const SLUG_COLUMNS = 60;
 const REASON_COLUMNS = 240;
 /** A notice is a sentence the command wrote; the bound only keeps a card whose port was handed something else inside the screen. */
 const WARNING_COLUMNS = 320;
-/** The command writes at most two notices; the card draws no more. */
-const WARNING_LIMIT = 2;
+/** Two structural notices and the condensed ceiling advisory fit in the review. */
+const WARNING_LIMIT = 3;
 
 const label = (name: string): string => name.padEnd(12);
 

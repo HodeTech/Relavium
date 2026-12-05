@@ -4,11 +4,13 @@ import { join } from 'node:path';
 import type { WorkflowModelCatalog } from '@relavium/core';
 import {
   createModelCatalogStore,
+  llmProviders,
   ModelCatalogCapabilitiesError,
   type Db,
   type ModelCatalogRecord,
   type ModelCatalogStore,
 } from '@relavium/db';
+import { isNull } from 'drizzle-orm';
 import { CapabilityFlagsSchema } from '@relavium/llm';
 import type { MediaCostEstimate, MediaSurface } from '@relavium/shared';
 
@@ -62,9 +64,10 @@ export interface MediaEngineWiring {
 export function createWorkflowModelCatalog(
   catalog: ModelCatalogStore,
   warn?: (message: string) => void,
+  providerNames?: ReadonlyMap<string, string>,
 ): WorkflowModelCatalog {
   const warnedModels = new Set<string>();
-  return (modelId) => {
+  return (modelId, provider) => {
     let record: ModelCatalogRecord | undefined;
     try {
       record = catalog.getByModelId(modelId);
@@ -74,7 +77,12 @@ export function createWorkflowModelCatalog(
       }
       throw err; // a real store/DB fault is not a defer verdict — surface it
     }
-    if (record === undefined) {
+    if (
+      record === undefined ||
+      (provider !== undefined &&
+        providerNames !== undefined &&
+        providerNames.get(record.providerId) !== provider)
+    ) {
       return undefined;
     }
     const parsed = CapabilityFlagsSchema.safeParse(record.capabilities);
@@ -106,6 +114,14 @@ export function buildMediaEngineWiring(
   warn?: (message: string) => void,
 ): MediaEngineWiring {
   const catalog = createModelCatalogStore(db, { uuid: () => randomUUID(), now: () => Date.now() });
+  const providerNames = new Map(
+    db
+      .select({ id: llmProviders.id, name: llmProviders.name })
+      .from(llmProviders)
+      .where(isNull(llmProviders.deletedAt))
+      .all()
+      .map(({ id, name }) => [id, name]),
+  );
   return {
     media: {
       casRoot: join(globalConfigDir(homeDir), 'media'),
@@ -113,7 +129,7 @@ export function buildMediaEngineWiring(
       referenceDb: db,
     },
     resolveMediaSurface: catalog.resolveMediaSurface,
-    workflowModelCatalog: createWorkflowModelCatalog(catalog, warn),
+    workflowModelCatalog: createWorkflowModelCatalog(catalog, warn, providerNames),
     mediaCostEstimate: config.mediaCostEstimate,
     ...(config.maxTokensEstimate === undefined
       ? {}

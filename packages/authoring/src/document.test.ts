@@ -62,3 +62,38 @@ describe('shared authoring', () => {
     ).toThrow(/parent grant/);
   });
 });
+
+it('admits reusable generative agents and enforces intrinsic session ceilings', () => {
+  const result = buildAuthored({ ...spec, kind: 'agent', tools: [] });
+  if (result.kind !== 'agent') throw new Error('Expected agent');
+  const facts = {
+    catalog: () => ({
+      tools: false,
+      streaming: false,
+      parallelToolCalls: false,
+      vision: false,
+      promptCache: false,
+      reasoning: false,
+      media: {
+        input: { image: false, audio: false, video: false, document: false },
+        outputCombinations: [],
+        surface: 'generative' as const,
+      },
+    }),
+    unwired: [],
+  };
+  expect(() => validateAuthoredAgent(result.definition, facts)).not.toThrow();
+  expect(() =>
+    validateAuthoredAgent(
+      {
+        ...result.definition,
+        fallback_chain: Array.from({ length: 100 }, () => ({
+          provider: 'anthropic',
+          model: 'fixture-model',
+          max_attempts: 1,
+        })),
+      },
+      facts,
+    ),
+  ).toThrow(/fallback_chain/);
+});

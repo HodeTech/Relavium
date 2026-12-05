@@ -107,9 +107,10 @@ export function prepareExport(
   // every other write is the final-component rule in {@link writeAuthoredFile}: a link or a special file there is never written through.
   if (args.out === undefined) assertProjectArtifactPath(target, home);
   const content = serializeAuthored(parsed);
-  const warnings = advisoryLines(prepared.advisories);
+  const warnings: string[] = [];
   if (prepared.embeddedReferences === true)
     warnings.push('Referenced agent definitions are embedded in this copy.\n');
+  warnings.push(...advisoryLines(prepared.advisories));
   return {
     kind: parsed.kind,
     slug: parsed.slug,

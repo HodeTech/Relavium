@@ -2,6 +2,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  lstatSync,
   openSync,
   readSync,
   readdirSync,
@@ -324,6 +325,34 @@ function refused(path: string, rel: string, reason: string): CatalogText {
   return { ok: false, entry: invalidEntry(path, rel, reason) };
 }
 
+/** Capture directory identities within the admitted root, then repeat the check around
+ * a descriptor read. A changed directory or link is a refusal, never accepted content. */
+function referenceDirectoryGuard(root: string, target: string): () => boolean {
+  const directories: { path: string; dev: bigint; ino: bigint }[] = [];
+  let path = dirname(target);
+  for (;;) {
+    if (!isWithinFsRoot(root, path)) throw new Error('Reference directory is outside root.');
+    const info = lstatSync(path, { bigint: true });
+    if (!info.isDirectory() || realpathSync.native(path) !== path)
+      throw new Error('Reference directory changed.');
+    directories.push({ path, dev: info.dev, ino: info.ino });
+    if (path === root) break;
+    const parent = dirname(path);
+    if (parent === path) throw new Error('Reference root changed.');
+    path = parent;
+  }
+  return () =>
+    directories.every((entry) => {
+      const info = lstatSync(entry.path, { bigint: true });
+      return (
+        info.isDirectory() &&
+        info.dev === entry.dev &&
+        info.ino === entry.ino &&
+        realpathSync.native(entry.path) === entry.path
+      );
+    });
+}
+
 /**
  * The file half of a catalog read, shared by every kind and by {@link discoverAgentDefinitions}: admit the path (a project
  * artifact, inside the catalog root), require a regular file under the size ceiling, charge its size to the scan's byte budget, open its
@@ -355,6 +384,8 @@ function readCatalogText(
     if (!isWithinFsRoot(root, canonical)) return refused(path, rel, 'outside the project catalog');
     if (admit?.(canonical) === false)
       return refused(path, rel, 'outside the admitted project catalog');
+    const verifyDirectories =
+      admit === undefined ? undefined : referenceDirectoryGuard(root, canonical);
     const stats = statSync(canonical, { bigint: true });
     // statSync FOLLOWS a symlink, so a `.yaml` symlinked to a directory, FIFO, or character device (e.g.
     // /dev/zero) resolves here — and readFileSync on a FIFO/char-device BLOCKS INDEFINITELY (a local DoS via a
@@ -379,13 +410,30 @@ function readCatalogText(
     );
     let read: OpenedText;
     try {
-      read = readOpenedText(fd, stats, budget);
+      if (verifyDirectories !== undefined && !verifyDirectories())
+        return refused(path, rel, 'reference directory changed');
+      read = readOpenedText(fd, stats, budget, admit !== undefined);
+      if (verifyDirectories !== undefined && !verifyDirectories())
+        return refused(path, rel, 'reference directory changed');
     } finally {
       closeSync(fd);
     }
     if ('reason' in read) return refused(path, rel, read.reason);
-    if (admit !== undefined && realpathSync.native(path) !== canonical)
-      return refused(path, rel, 'file identity changed');
+    if (admit !== undefined) {
+      const final = lstatSync(canonical, { bigint: true });
+      if (
+        realpathSync.native(path) !== canonical ||
+        !final.isFile() ||
+        final.nlink !== 1n ||
+        final.dev !== stats.dev ||
+        final.ino !== stats.ino ||
+        final.mtimeNs !== stats.mtimeNs ||
+        final.ctimeNs !== stats.ctimeNs ||
+        final.size !== stats.size ||
+        verifyDirectories?.() !== true
+      )
+        return refused(path, rel, 'file identity changed');
+    }
     return { ok: true, yaml: read.yaml, rel, canonical, identity: `${stats.dev}:${stats.ino}` };
   } catch (err) {
     // Generic, path-free reason — never echo a raw fs `err.message` (it carries the absolute path) into the
@@ -430,15 +478,32 @@ function readOpenedText(
   fd: number,
   stats: { readonly dev: bigint; readonly ino: bigint; readonly size: bigint },
   budget: ScanBudget,
+  requireSingleLink = false,
 ): OpenedText {
   // Exact bigint identities: Windows has no O_NOFOLLOW, so this is its only swap guard, and its
   // 64-bit file IDs exceed a Number's precision.
   const opened = fstatSync(fd, { bigint: true });
-  if (!opened.isFile() || opened.dev !== stats.dev || opened.ino !== stats.ino) {
+  if (
+    !opened.isFile() ||
+    opened.dev !== stats.dev ||
+    opened.ino !== stats.ino ||
+    (requireSingleLink && opened.nlink !== 1n)
+  ) {
     return { reason: 'not the admitted regular file' };
   }
   const read = readBounded(fd, MAX_SOURCE_CHARS * 4);
   if (read === undefined) return { reason: 'exceeds the size limit' };
+  if (requireSingleLink) {
+    const after = fstatSync(fd, { bigint: true });
+    if (
+      after.nlink !== 1n ||
+      after.size !== opened.size ||
+      after.mtimeNs !== opened.mtimeNs ||
+      after.ctimeNs !== opened.ctimeNs ||
+      read.total !== Number(opened.size)
+    )
+      return { reason: 'file changed while reading' };
+  }
   // A file that grew after its `stat` was charged for its old size: the bytes read beyond it are charged now, so the budget follows
   // what was really read. (Past the budget the file is refused, as a file that did not fit is.)
   const grown = read.total - Number(stats.size);

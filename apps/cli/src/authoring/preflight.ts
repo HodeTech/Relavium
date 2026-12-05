@@ -17,16 +17,33 @@ import {
   type WorkflowDefinition,
   type WorkflowIssue,
 } from '@relavium/core';
-import { createModelCatalogStore, llmProviders, openReadOnlyClient } from '@relavium/db';
-import { catalogModel } from '@relavium/llm';
+import {
+  createModelMetadataStore,
+  createModelCatalogStore,
+  llmProviders,
+  openReadOnlyClient,
+} from '@relavium/db';
+import { catalogModel, configuredEndpointKind } from '@relavium/llm';
 import { isNull } from 'drizzle-orm';
 
 import { globalConfigDir } from '../config/paths.js';
+import { installCatalogFromDb } from '../engine/catalog-metadata.js';
 import { createWorkflowModelCatalog } from '../engine/media-wiring.js';
-import { KNOWN_PROVIDERS, KNOWN_PROVIDER_IDS } from '../engine/providers.js';
+import { KNOWN_PROVIDER_IDS } from '../engine/providers.js';
 import { unwiredToolArms } from '../engine/tool-host/assemble.js';
 import { CliError } from '../process/errors.js';
 import { resolveWorkflowAgents, type ResolvedWorkflowAgents } from '../workflows/catalog.js';
+
+function isLegacyCatalogSchemaError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const cause: unknown = error.cause ?? error;
+  return (
+    cause instanceof Error &&
+    'code' in cause &&
+    cause.code === 'SQLITE_ERROR' &&
+    /^(?:no such table|no such column):/u.test(cause.message)
+  );
+}
 
 /** The CLI workflow host wires neither the OS nor egress built-in arm. */
 const CLI_WORKFLOW_ARMS = unwiredToolArms('workflow-read-write');
@@ -46,9 +63,16 @@ export function withAuthoringFacts<T>(homeDir: string, action: (facts: Authoring
   if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return action(offlineFacts);
   const client = openReadOnlyClient(path);
   try {
+    // An older DB is still a valid source for subsequent normal migration, not a failed
+    // authoring request. Never migrate on preflight. Only defer a missing table/column.
     const storeDeps = { uuid: randomUUID, now: Date.now };
+    try {
+      installCatalogFromDb(createModelMetadataStore(client.db, { now: Date.now }));
+    } catch (error) {
+      if (!isLegacyCatalogSchemaError(error)) throw error;
+    }
     const routes = client.db
-      .select({ name: llmProviders.name, baseUrl: llmProviders.baseUrl })
+      .select({ id: llmProviders.id, name: llmProviders.name, baseUrl: llmProviders.baseUrl })
       .from(llmProviders)
       .where(isNull(llmProviders.deletedAt))
       .all();
@@ -56,17 +80,26 @@ export function withAuthoringFacts<T>(homeDir: string, action: (facts: Authoring
       routes
         .filter((provider) =>
           KNOWN_PROVIDER_IDS.some(
-            (id) => id === provider.name && provider.baseUrl !== KNOWN_PROVIDERS[id].baseUrl,
+            (id) =>
+              id === provider.name && configuredEndpointKind(id, provider.baseUrl) === 'custom',
           ),
         )
         .map(({ name }) => name),
     );
-    const catalog = createWorkflowModelCatalog(createModelCatalogStore(client.db, storeDeps));
+    const providerNames = new Map(routes.map(({ id, name }) => [id, name]));
+    const catalog = createWorkflowModelCatalog(
+      createModelCatalogStore(client.db, storeDeps),
+      undefined,
+      providerNames,
+    );
     return action({
       ...offlineFacts,
       catalog,
       customEndpoint: (provider) => custom.has(provider),
     });
+  } catch (error) {
+    if (isLegacyCatalogSchemaError(error)) return action(offlineFacts);
+    throw error;
   } finally {
     client.sqlite.close();
   }
@@ -152,4 +185,27 @@ export function prepareAuthoredDocument(
 
 export function advisoryLines(issues: readonly WorkflowIssue[]): string[] {
   return issues.map(({ field, message }) => `warning: ${field}: ${message}\n`);
+}
+
+export function advisorySummary(issues: readonly WorkflowIssue[]): string | undefined {
+  const first = advisoryLines(issues.slice(0, 1))[0];
+  if (first === undefined) return undefined;
+  return issues.length === 1
+    ? first
+    : `${first.trimEnd()} (+${issues.length - 1} more output ceiling advisories)\n`;
+}
+
+/** Compact popup notices without hiding the structural disclosures that precede them. */
+export function reviewWarnings(lines: readonly string[]): string[] {
+  const structural = lines.filter((line) => !line.startsWith('warning: '));
+  const advisory = lines.filter((line) => line.startsWith('warning: '));
+  const first = advisory[0];
+  return first === undefined
+    ? structural
+    : [
+        ...structural,
+        advisory.length === 1
+          ? first
+          : `${first.trimEnd()} (+${advisory.length - 1} more advisories)`,
+      ];
 }

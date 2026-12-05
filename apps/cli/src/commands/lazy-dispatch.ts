@@ -74,6 +74,9 @@ if (advertised.length !== routes.size || advertised.some((id) => !routes.has(id)
 
 const PRICED_IDS = new Set([
   'run',
+  'create',
+  'import',
+  'export',
   'chat',
   'chat-resume',
   'agent.run',

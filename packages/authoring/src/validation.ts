@@ -2,9 +2,11 @@ import {
   BUILTIN_TOOL_IDS,
   WorkflowValidationError,
   buildRunPlan,
+  collectAgentCeilingIssues,
   validateWorkflowToolArms,
   validateWorkflowWithCatalog,
   type AgentDefinition,
+  type GraphIssue,
   type ToolHostArm,
   type WorkflowDefinition,
   type WorkflowIssue,
@@ -108,6 +110,9 @@ export function validateAuthoredAgent(
       },
     ]);
   }
+  const ceilingIssues: GraphIssue[] = [];
+  collectAgentCeilingIssues(agent, ceilingIssues);
+  if (ceilingIssues.length > 0) throw new WorkflowValidationError(ceilingIssues);
   const known = options.knownTools ?? new Set<string>(BUILTIN_TOOL_IDS);
   const tools = agent.tools ?? [];
   for (const [index, tool] of tools.entries()) {
@@ -133,7 +138,7 @@ export function validateAuthoredAgent(
       },
     },
     facts.catalog,
-    { customRoute: facts.customEndpoint },
+    { customRoute: facts.customEndpoint, agentArtifact: true },
   );
   return validateCeiling(agent, undefined, facts);
 }

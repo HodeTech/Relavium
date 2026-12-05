@@ -391,7 +391,7 @@ export async function resumeRun(
   // Rejecting a budget dispatches no model; a catalog change must not obstruct that choice.
   if (!rejectsBudget)
     assertWorkflowCatalogValid(workflow, wiring.workflowModelCatalog, {
-      customRoute: (provider) => providers.endpointKind?.(provider) === 'custom',
+      legacyModalityAdmission: true,
     });
   // A budget rejection is fatal and dispatches no agent. Do not spawn tools merely to reject it.
   const mcpRuntime =
