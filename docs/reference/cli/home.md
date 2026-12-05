@@ -145,6 +145,18 @@ already initialized project produces a notice without a write confirmation or
 repair. Global workflows/agents remain untouched; `/doctor` names the move/import
 remedy. No unsolicited initialization prompt is shown.
 
+## Creating a workflow or agent
+
+At the landing, choose `/create` for the shared wizard, a deterministic
+starter, a configured-model starter or conversational authoring. `/author`
+opens a new default-model chat and its workflow-drafting popup without sending
+an ordinary first chat message. The same choices are available inside a chat.
+See the [review and save contract](chat-session.md#create-and-describe-an-artifact).
+A saved workflow's **Run workflow** action starts the existing launch flow
+only after Save; the picked and confirmed source must match the reviewed bytes
+and a generated draft must retain sandboxed scope. Closing the launch leaves
+the saved artifact in `/workflows`.
+
 ## Running a workflow: `/run` (MVP-8 step 3, increment 5a, 2026-11-23)
 
 **Built on `development`** (the run row and the exit guard are [below](#leaving-the-home-while-a-run-executes-mvp-8-step-3-increment-5b-2026-11-23), the run view [after them](#the-run-view-mvp-8-step-3-increment-6-2026-11-23), and the gate and budget cards [after that](#deciding-a-parked-run-from-the-home-mvp-8-step-3-increments-7a-and-7b-2026-11-23)) ([ADR-0139](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) §2, §4, §7). `/run` is a Home command: it is in the landing palette, a typed or pasted `/run` at the landing opens it, and with a chat in front the line is the chat's (an unknown slash there) and starts nothing. It takes no argument (`/run extra` says `/run accepts no arguments. Use its picker to choose a workflow.`). The launch is the same re-hosted core as `relavium run`, never a child process.

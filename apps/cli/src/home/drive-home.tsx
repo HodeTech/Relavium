@@ -1,3 +1,6 @@
+import { createAuthoringPort, runAuthoringFlow } from '../authoring/flow.js';
+import type { SavedDraft } from '../authoring/draft.js';
+import { resolveChatAgent } from '../chat/agent-source.js';
 import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { createSessionConfinement } from '../engine/tool-host/confinement/provider.js';
 import type { NotesExportAttention } from '../notes/notices.js';
@@ -422,6 +425,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   // One chord history for every card the Home shows (ADR-0139 §4): the MCP consent card (this channel), the gate and budget cards and the
   // exit guard (the controller). What one answered, the next is locked against, so a key held through an answer cannot answer the next card.
   const chordHistory = createChordHistory();
+  let launchAuthored: ((draft: SavedDraft) => Promise<string>) | undefined;
   const nativePrompt = createNativePromptChannel({ history: chordHistory });
   // The Home's one notification channel and its popup host (ADR-0148 §2): the popup host is built once the renderer is known (a popup is an
   // overlay in the alternate screen and a block in the flow inline), on the SAME chord history, which the chat stores share too, so a key
@@ -1216,6 +1220,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               );
             },
             notesFlow: nativePrompt.flow,
+            launchAuthored,
             onInterruptedNotesExport: recordEffectAttention,
             readStartupDefault: () => readStartupDefault(startingModes, built.context.workingDir),
           },
@@ -2158,6 +2163,43 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         catalog: launchCatalog,
         assertAdmitting: assertHomeAdmitting,
       });
+      launchAuthored = async (draft) => {
+        const message = await runLaunch.open(draft.slug, draft.display, {
+          expectedSourceDigest: draft.digest,
+          requireSandboxed: draft.generated,
+          leaveOnBack: true,
+        });
+        if (message !== '') notifications.notify(message, homeAnnouncements);
+        return message;
+      };
+      const homeAuthoring = createAuthoringPort(
+        {
+          cwd: deps.global.cwd,
+          home: homeDir,
+          configPath: deps.global.configPath,
+          route: () => {
+            const chat = startingModes.read(deps.global.cwd).config.chat;
+            const agent = resolveChatAgent(undefined, {
+              cwd: deps.global.cwd,
+              homeDir,
+              projectConfigDir: currentProjectConfigDir(),
+              defaultModel: chat.defaultModel,
+              ...(chat.defaultProvider === undefined
+                ? {}
+                : { defaultProvider: chat.defaultProvider }),
+              ...(chat.reasoningEffort === undefined
+                ? {}
+                : { reasoningEffort: chat.reasoningEffort }),
+              hasKey: (id) => providerHasKey(providers, id),
+            });
+            return { model: agent.model, provider: agent.provider };
+          },
+          assertAdmitting: assertHomeAdmitting,
+          processes: nativeProcesses,
+          launch: launchAuthored,
+        },
+        nativePrompt.flow,
+      );
       // The `/workflows` popup's catalogue (ADR-0140 §2, MVP-11 unit 8): the very catalog `/run` offers, and the project's workflow pins, read every time the
       // tab is entered. The pins are keyed by the project's real path; the project is found afresh, as the catalog's is.
       const definedPins = createRunPinStore(opened.db);
@@ -2502,6 +2544,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             }),
           );
         },
+        createArtifact: () => runAuthoringFlow(homeAuthoring, 'home'),
         importDefined: () =>
           runImportCard({
             flow: promptFlow,

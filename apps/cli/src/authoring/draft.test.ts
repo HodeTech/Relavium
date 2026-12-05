@@ -1,0 +1,84 @@
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AUTHORING_EXAMPLE, parseWorkflow } from '@relavium/core';
+import {
+  draftDestination,
+  generateDraft,
+  makeStarterDraft,
+  saveDraft,
+  type DraftHostOptions,
+} from './draft.js';
+
+describe('reviewed authoring drafts', () => {
+  let root: string;
+  let options: DraftHostOptions;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'relavium-draft-'));
+    const cwd = join(root, 'project');
+    const home = join(root, 'operator');
+    mkdirSync(cwd);
+    mkdirSync(home);
+    options = { cwd, home };
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it('builds a deterministic starter without creating any project files', () => {
+    const draft = makeStarterDraft(options);
+    expect(parseWorkflow(draft.content).workflow.nodes.map((node) => node.type)).toEqual([
+      'input',
+      'transform',
+      'output',
+    ]);
+    expect(existsSync(join(options.cwd, '.relavium'))).toBe(false);
+    expect(draftDestination(draft, options).display).toContain('first-workflow.relavium.yaml');
+  });
+  it('uses only an auxiliary request, corrects once and retains exact canonical YAML', async () => {
+    const generate = vi
+      .fn<NonNullable<DraftHostOptions['generate']>>()
+      .mockResolvedValueOnce({
+        kind: 'completed',
+        stopReason: 'stop',
+        text: 'not a workflow',
+        content: [],
+        usage: { input: 1, output: 1 },
+      })
+      .mockResolvedValueOnce({
+        kind: 'completed',
+        stopReason: 'stop',
+        text: AUTHORING_EXAMPLE,
+        content: [],
+        usage: { input: 1, output: 1 },
+      });
+    const result = await generateDraft(
+      'Summarize text',
+      {
+        ...options,
+        route: () => ({ provider: 'anthropic', model: 'claude-sonnet-4-6' }),
+        generate,
+      },
+      new AbortController().signal,
+    );
+    expect(result.generated).toBe(true);
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(generate.mock.calls[0]?.[0]).toMatchObject({
+      prompt: 'authoring',
+      model: 'claude-sonnet-4-6',
+      maxOutputTokens: 4096,
+    });
+    expect(generate.mock.calls[1]?.[0].user).not.toContain('not a workflow');
+    expect(existsSync(join(options.cwd, '.relavium'))).toBe(false);
+  });
+  it('requires save authority and writes only the reviewed file without overwriting', async () => {
+    const draft = makeStarterDraft(options);
+    const dest = draftDestination(draft, options);
+    await expect(
+      saveDraft(draft, dest, { ...options, canSave: () => false }, new AbortController().signal),
+    ).rejects.toThrow(/Plan mode/);
+    expect(existsSync(dest.path)).toBe(false);
+    const saved = await saveDraft(draft, dest, options, new AbortController().signal);
+    expect(readFileSync(saved.path, 'utf8')).toBe(draft.content);
+    await expect(saveDraft(draft, dest, options, new AbortController().signal)).rejects.toThrow();
+  });
+});

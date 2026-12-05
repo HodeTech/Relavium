@@ -322,6 +322,8 @@ deliberate selections.
 
 ### `relavium create`
 
+The interactive Home and chat also offer [`/create` and `/author`](chat-session.md#create-and-describe-an-artifact), including reviewed starters and model-generated drafts. The shell wizard uses the same field normalization and typed artifact builder.
+
 Interactive scaffolder (`@clack/prompts`) that asks **kind** (an **agent** → `.agent.yaml`, or a **minimal single-agent workflow** → `.relavium.yaml`, i.e. an `input → agent → output` scaffold wrapping one inline agent), then **name → provider → model → system prompt → tools** (comma-separated, optional). The id is the slugified name; the file lands at `.relavium/agents/<id>.agent.yaml` or `.relavium/workflows/<id>.relavium.yaml`.
 
 The answers are assembled into a typed definition and **validated against the appropriate `@relavium/shared` schema before any write** — the [agent schema](../contracts/agent-yaml-spec.md) for an `.agent.yaml`, the [workflow schema](../contracts/workflow-yaml-spec.md) for a `.relavium.yaml` — so a bad model/provider/name is the same clean exit-`2` fault a `run` would raise (a name with no usable id characters is rejected up front). The id must be unique **across both catalogs** (see [`import`/`export`](#relavium-import--relavium-export) below): a same-kind clash needs `--force`, a cross-kind clash is always rejected. The wizard needs an interactive terminal on **both** ends (a TTY stdout to draw the prompt and a TTY stdin to read keys), so it **fails loud** (exit `2`) under `--json` or a non-TTY pipe; a cancel (Ctrl-C / ESC) writes nothing and exits `0`. The result is a plain YAML file ready to commit — pure file I/O, no keychain, no run state.

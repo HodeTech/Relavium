@@ -121,7 +121,7 @@ describe('every command the registry places on the Home is handled by the Homeâ€
   const HOME_COMMANDS = commandDefinitionsOf('home').map((definition) => definition.name);
 
   it('has the eighteen of the Homeâ€™s order', () => {
-    expect(HOME_COMMANDS).toHaveLength(18);
+    expect(HOME_COMMANDS).toHaveLength(20);
   });
 
   /**
@@ -149,6 +149,8 @@ describe('every command the registry places on the Home is handled by the Homeâ€
     pricing: { notice: 'Model pricing is not available here.' },
     init: { notice: 'Project initialization is unavailable in this session.' },
     import: { notice: 'Import is unavailable in this session.' },
+    create: { notice: 'Create is unavailable in this session.' },
+    author: { notice: 'Authoring is unavailable in this session.' },
     // A popup that `driveHome` always wires: a Home without one says so in one line, as the other words with no port do.
     doctor: { notice: 'Doctor is not available here.' },
     // A popup `driveHome` always wires: a Home without its host's adapter says so in one line (MVP-11 unit 8).
@@ -259,6 +261,8 @@ describe('a word of the Home, with an argument, is refused with its own sentence
     pricing: '/pricing accepts no arguments.',
     init: '/init accepts no arguments.',
     import: '/import accepts no arguments. It asks for the path.',
+    create: '/create accepts no arguments. Choose a wizard or starter.',
+    author: '/author accepts no arguments. Describe your workflow in the popup.',
     doctor: '/doctor accepts no arguments here. Start a chat to use them.',
     help: '/help accepts no arguments.',
     clear: '/clear accepts no arguments here. Start a chat to use them.',

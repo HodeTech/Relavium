@@ -1049,6 +1049,8 @@ export interface LaunchOpener {
 
 /** What a caller may say about how a launch is opened. */
 export interface LaunchOptions {
+  readonly expectedSourceDigest?: string | undefined;
+  readonly requireSandboxed?: boolean | undefined;
   readonly opener?: LaunchOpener | undefined;
   /**
    * The caller named the workflow for its own reason (run again from the Runs screen) and the picker is skipped: `Esc` at the first thing asked
@@ -1248,6 +1250,8 @@ export function createRunLaunch(deps: RunLaunchDeps): RunLaunch {
       preselect: slug,
       skipped: pickerNote,
       leaveOnBack,
+      expectedSourceDigest: options.expectedSourceDigest,
+      requireSandboxed: options.requireSandboxed,
       ...(options.onLeave === undefined ? {} : { onLeave: options.onLeave }),
       ...(options.onStarted === undefined ? {} : { onStarted: options.onStarted }),
     });
@@ -1335,6 +1339,8 @@ interface SessionRun {
 
 /** The machine and the loop that runs its effects. */
 function runSession(options: {
+  readonly expectedSourceDigest?: string | undefined;
+  readonly requireSandboxed?: boolean | undefined;
   /** The `/run` popup ({@link RUN_FRAME}) over the Home's channel. */
   readonly flow: FramedChordFlow;
   readonly deps: RunLaunchDeps;
@@ -1478,6 +1484,19 @@ function runSession(options: {
     }
     chosenSlug = choice.slug;
     const fresh = catalog.load(choice.path);
+    if (
+      options.expectedSourceDigest !== undefined &&
+      fresh.sourceDigest !== options.expectedSourceDigest
+    )
+      throw new CliError(
+        'invalid_invocation',
+        'The saved draft changed. Open /workflows to review it again.',
+      );
+    if (options.requireSandboxed === true && fresh.fsScope?.tier !== 'sandboxed')
+      throw new CliError(
+        'invalid_invocation',
+        'Generated workflows require sandboxed project scope.',
+      );
     // The file is read again here, after the list: what it declares now must be what the list showed, or the form and the confirmation
     // would name one workflow and run another.
     if (fresh.definition.workflow.id !== choice.slug)

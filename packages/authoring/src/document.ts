@@ -128,14 +128,21 @@ export function toSlug(name: string): string {
  * scaffold (the inline agent, a single agent node, the two edges). Returns the validated {@link ParsedAuthored}.
  */
 export function buildAuthored(spec: CreateSpec): ParsedAuthored {
-  const id = toSlug(spec.name);
+  const name = spec.name.trim();
+  const model = spec.model.trim();
+  const systemPrompt = spec.systemPrompt.trim();
+  if (model === '' || /\s/u.test(model))
+    throw new AuthoringError('Model id must be one non-empty token.');
+  if (systemPrompt === '') throw new AuthoringError('System prompt is required.');
+  const tools = [...new Set(spec.tools.map((tool) => tool.trim()).filter(Boolean))];
+  const id = toSlug(name);
   const agent: AgentDefinition = {
     id,
-    ...(spec.name === id ? {} : { name: spec.name }),
+    ...(name === id ? {} : { name }),
     provider: spec.provider,
-    model: spec.model,
-    system_prompt: spec.systemPrompt,
-    ...(spec.tools.length === 0 ? {} : { tools: [...spec.tools] }),
+    model,
+    system_prompt: systemPrompt,
+    ...(tools.length === 0 ? {} : { tools }),
   };
   if (spec.kind === 'agent') {
     return detectAndParse(serializeAgent(agent), `<new agent>`, '.agent.yaml');

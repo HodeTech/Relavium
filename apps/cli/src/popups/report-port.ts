@@ -135,6 +135,8 @@ export interface ReportsPort extends PopupPortBase {
   readonly undo?: import('./undo-port.js').UndoPort | undefined;
   /** `/export`'s confirmation popup (ADR-0148 §10). Absent ⇒ `/export` is dispatched and writes as it did (a plain, `--json` or one-shot chat). */
   readonly export?: SessionExportPort | undefined;
+  readonly create?: import('../authoring/flow.js').AuthoringPort | undefined;
+  readonly author?: import('../authoring/flow.js').AuthoringPort | undefined;
 }
 
 /** One report: the port member it needs, the command that names it, and whether the command takes `--release`. */
@@ -162,6 +164,8 @@ export const REPORTS = [
   // Not a report but a one-step write that asks first (ADR-0148 §10, OD-10): routed, gated and opened exactly as the reports are, so it rides the
   // same one routing function and the same open adapter of every host, BEFORE the line is counted as a submit.
   { kind: 'export', command: '/export', takesRelease: false },
+  { kind: 'create', command: '/create', takesRelease: false },
+  { kind: 'author', command: '/author', takesRelease: false },
 ] as const satisfies readonly ReportDefinition[];
 
 /** The report a typed line names: `/agent`, `/cost` (with `--release`), `/workflows`, `/help` or `/export`: the name of the member of the port that makes it a popup. */

@@ -1,3 +1,5 @@
+import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
+import { createAuthoringPort } from '../authoring/flow.js';
 import { ChatUndo } from '../undo/session.js';
 /**
  * The eager half of the report popups ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
@@ -83,6 +85,8 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
       ['undo', '/undo', false],
       // `/export`'s confirmation popup (ADR-0148 §10, MVP-11 unit 6): routed and opened as the reports are
       ['export', '/export', false],
+      ['create', '/create', false],
+      ['author', '/author', false],
     ]);
   });
 
@@ -118,6 +122,8 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
           home: '',
           extraInstructions: () => [],
         },
+        create: createAuthoringPort({ cwd: '', home: '' }, createNativePromptChannel().flow),
+        author: createAuthoringPort({ cwd: '', home: '' }, createNativePromptChannel().flow),
         export: {
           prepare: () => ({ target: '.relavium/workflows/hello.relavium.yaml', overwrites: false }),
           commit: () => ({ target: '.relavium/workflows/hello.relavium.yaml' }),

@@ -1,3 +1,5 @@
+import { createAuthoringPort } from '../authoring/flow.js';
+import type { SavedDraft } from '../authoring/draft.js';
 import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { homedir } from 'node:os';
 import type { NotesExportAttention } from '../notes/notices.js';
@@ -747,6 +749,7 @@ interface ChatReplDeps {
    * could not be read. Wired with {@link saveStartupDefault}, by the same hosts.
    */
   readonly notesFlow?: import('../popups/notes-port.js').NotesPort['flow'];
+  readonly launchAuthored?: ((draft: SavedDraft) => Promise<string>) | undefined;
   readonly onInterruptedNotesExport?: ((message: NotesExportAttention) => void) | undefined;
   readonly readStartupDefault?: () => ChatMode | undefined;
   readonly afterTerminalRelease?: () => Promise<void>;
@@ -2587,6 +2590,7 @@ export function createChatLineHandler(
   // full-capability host is never live without the approval regime (unconfigured/headless `ask` denies governed).
   // The host's own notification channel (ADR-0148 §2), bound by the host through `setAnnouncer`; nothing is announced until it is, and
   // nothing after this invocation stopped publishing output.
+  let exportHintShown = built.session.completedTurnCount > 0;
   let announcer: Announce | undefined;
   const announce: Announce = (text, topic) => {
     if (noticesStopped()) return;
@@ -3191,6 +3195,10 @@ export function createChatLineHandler(
       emitOutput(rejection);
       return;
     }
+    if (command.name === 'create' || command.name === 'author') {
+      emitOutput('Authoring requires an idle interactive chat. Open /create or /author there.');
+      return;
+    }
     await command.run(replCtx, tokens); // may be async (/cost, /doctor); never fire-and-forget
   };
 
@@ -3309,6 +3317,28 @@ export function createChatLineHandler(
         built.undo?.preparePromptLabel(undefined);
       }
       if (!cancelled()) await offerDeferredInstructions(admit?.signal);
+      if (
+        interactive &&
+        !exportHintShown &&
+        !cancelled() &&
+        sent() &&
+        store.getSnapshot().queue.items.length === 0
+      ) {
+        const latest = store
+          .getSnapshot()
+          .state.transcript.findLast((entry) => entry.role === 'assistant');
+        if (
+          latest?.role === 'assistant' &&
+          latest.text.length > 0 &&
+          latest.summary?.stopReason === 'stop' &&
+          readLiveConfig().globalConfig?.preferences?.export_hint !== false
+        ) {
+          exportHintShown = true;
+          announce(
+            'Tip: /export turns this conversation into a workflow scaffold. Change tips in /settings.',
+          );
+        }
+      }
       if (skillName !== undefined) {
         if (built.session.lastRequestComposition() !== priorRequest)
           emitOutput(`skill ${skillName} started · /skills`);
@@ -3451,6 +3481,24 @@ export function createChatLineHandler(
     };
   }
 
+  const authoring =
+    interactive && deps.notesFlow !== undefined
+      ? createAuthoringPort(
+          {
+            cwd: built.context.workingDir,
+            home: built.operatorHomeDir ?? homedir(),
+            configPath: deps.global.configPath,
+            route: () => ({ provider: built.agent.provider, model: built.agent.model }),
+            generate: (input) => built.session.runAuxiliaryRequest(input),
+            canSave: () => store.getSnapshot().mode !== 'plan',
+            assertAdmitting: () => built.workOwner?.assertAdmitting(),
+            processes: nativeProcessesForInvocation(deps.invocation),
+            launch: deps.launchAuthored,
+          },
+          deps.notesFlow,
+        )
+      : undefined;
+
   return {
     resumeAfterFailedClear: () => {
       if (clearRequested && !cancelled && reseatRequested === undefined) {
@@ -3495,6 +3543,7 @@ export function createChatLineHandler(
     // The report popups' members (ADR-0148 §10): interactive only, where there is a popup host to open them on.
     reports: interactive
       ? {
+          ...(authoring === undefined ? {} : { create: authoring, author: authoring }),
           agent: boundAgent,
           cost: {
             // One snapshot of the rows and the total they are printed under (a concurrent process's cost write cannot land between them), and

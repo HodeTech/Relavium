@@ -76,6 +76,7 @@ type EditableFields = {
     | 'mouse'
     | 'copy_on_select'
     | 'show_banner'
+    | 'export_hint'
     | 'attention_bell'
     | 'auto_compact'
     | 'compact_threshold'
@@ -221,6 +222,16 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     kind: 'toggle',
     default: true,
     timing: 'restart',
+  },
+  {
+    section: 'terminal',
+    table: 'preferences',
+    name: 'export_hint',
+    label: 'Workflow export hint',
+    detail: 'Show a brief /export tip after the first successful exchange in a new chat.',
+    kind: 'toggle',
+    default: true,
+    timing: 'chat',
   },
   {
     section: 'terminal',

@@ -851,6 +851,9 @@ export interface HomeControllerDeps {
    * unavailable in this session.
    */
   readonly importDefined?: (() => Promise<string | undefined>) | undefined;
+  readonly createArtifact?:
+    | (() => Promise<import('../../authoring/flow.js').AuthoringResult>)
+    | undefined;
   /**
    * `/pricing` at the landing (ADR-0140 §9): the popup that sets or clears the operator's own price for a model, records it only on a Yes and
    * ends in its Done step (ADR-0148 §6). It resolves with the ONE notification the Home shows (nothing was written), or `undefined` when the
@@ -3083,6 +3086,25 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * `/import` at the landing: the import popup. Typed and chosen from the palette it is this one function, so the two cannot drift. What the
    * popup writes, it writes only on a Yes; its Done step says what happened, and a No is one notification (ADR-0148 §6).
    */
+  const openCreateCard = (): void => {
+    const create = deps.createArtifact;
+    if (create === undefined) {
+      set({ notice: 'Create is unavailable in this session.' });
+      return;
+    }
+    let author = false;
+    openNativeAction(
+      async () => {
+        const result = await create();
+        author = result.kind === 'open-author';
+      },
+      'Create',
+      {},
+      () => {
+        if (author) startAgentChat(undefined, true);
+      },
+    );
+  };
   const openImportCard = (): void => {
     const importDefined = deps.importDefined;
     if (importDefined === undefined) {
@@ -3319,6 +3341,24 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       { argsNotice: '/providers accepts no arguments.', open: () => openProviderSetup() },
     ],
     ['init', { argsNotice: '/init accepts no arguments.', open: openProjectInit }],
+    [
+      'create',
+      {
+        argsNotice: '/create accepts no arguments. Choose a wizard or starter.',
+        open: openCreateCard,
+      },
+    ],
+    [
+      'author',
+      {
+        argsNotice: '/author accepts no arguments. Describe your workflow in the popup.',
+        open: () => {
+          if (deps.createArtifact === undefined)
+            set({ notice: 'Authoring is unavailable in this session.' });
+          else startAgentChat(undefined, true);
+        },
+      },
+    ],
     [
       'import',
       { argsNotice: '/import accepts no arguments. It asks for the path.', open: openImportCard },
@@ -3782,7 +3822,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * is out of date), its provider has no key, or a server it declares was not approved. A Home that is leaving, or a chat already in front,
    * starts nothing.
    */
-  const startAgentChat = (agent: HomeAgentRequest): void => {
+  const startAgentChat = (agent?: HomeAgentRequest, author = false): void => {
     // No guard on `nativeActionBusy` here: a key reaches a screen only through `handleKey`, which drops every key while one is set. A chat
     // in front or one already building has no agent detail to come from, and is not disturbed all the same.
     if (exiting || state.session !== undefined || state.mode !== 'home') return;
@@ -3804,7 +3844,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       deps.startChat(agent),
       (built) => {
         set({ session: built, mode: 'chat', submitBusy: true, exitGuard: undefined });
-        activateSession(built, () => set({ submitBusy: false }));
+        activateSession(built, () => {
+          set({ submitBusy: false });
+          if (author) overlayCommandFor(built, '/author')?.();
+        });
       },
       (err) => {
         set({

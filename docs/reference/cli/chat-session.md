@@ -1025,6 +1025,34 @@ A `relavium chat` REPL ends with code **`4`** — the canonical **chat-session-e
 
 Provider keys are read from the **OS keychain** exactly as for `relavium run` — via `@napi-rs/keyring`, never plaintext, never in a session row, a message, or an event payload ([ADR-0019](../../decisions/0019-cli-node-keychain-library.md), [add-a-provider-key.md](../../runbooks/add-a-provider-key.md)). The user's own conversational content typed into a session is the user's data and is persisted in the CLI `history.db` (**unencrypted at rest**, guarded by `0600`/`0700` OS permissions per [ADR-0050](../../decisions/0050-cli-history-db-at-rest-posture.md); the desktop surface uses SQLCipher); it is not a managed secret (see [agent-session-spec.md](../contracts/agent-session-spec.md#tools-secrets-and-security-scope)). No key ever crosses the `@relavium/llm` seam into message history. _`read_media` input access (the in-chat media read tool, D12) is a separate, security-reviewed follow-up — it is not yet wired in 2.M._
 
+## Create and describe an artifact
+
+[ADR-0058](../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md)
+adds `/create` and `/author` to both interactive chat surfaces. Choose a manual
+agent/workflow wizard, a no-provider starter, a configured-model text summary
+starter or a described workflow. The authoring request uses a product-owned
+guide and the selected chat model, without its transcript, repository context
+or tools. Invalid candidates receive at most one correction request with
+value-free guidance. The request uses the session's ordinary auxiliary-call
+budget and accounting.
+
+Generated drafts allow inline, manually launched text workflows, ordinary data
+inputs and the read-only project tools named in the ADR. They refuse effectful
+grants, external references, credentials, indirect template filters and output
+files. The review names the project destination, models, tools and validation
+advisories. Inspect the paginated safely rendered YAML; the saved content is
+the canonical reviewed YAML, without display transformations. Saving always
+requires the native confirmation chord, never overwrites an artifact, and is
+unavailable in Plan mode. Closing or declining keeps the draft in that live
+session. A generated draft requires sandboxed project scope. A saved workflow
+can be launched from the Home through the normal independent run confirmation;
+standalone chat directs the person to the Home to run it. See
+[Home authoring](home.md#creating-a-workflow-or-agent).
+
+The first successful new-chat exchange can offer a transient `/export` tip
+only when the queue is empty. Turn it off in `/settings terminal` (Workflow
+export hint). It is a notification, not a transcript message.
+
 ## Export to workflow
 
 `/export` (interactive) and `relavium chat-export <sessionId>` drive the **one** export contract: the session's assistant turns become a linear chain of `agent` nodes and the persisted text and content-free structural tool history are preserved as YAML metadata, for review before commit ([ADR-0026](../../decisions/0026-session-export-to-workflow.md)). The two differ in where they write — `/export` into the project's `workflows/` under the title slug (MVP-A3), `chat-export` into `<sessionId>.relavium.yaml` in cwd unless `--out` says otherwise — and in their provenance side-effect: `relavium chat-export` additionally marks the session row `status: exported` and records the written path (a durable provenance mark surfaced by `chat-list`); the in-REPL `/export` writes the scaffold but does **not** mark the row, since a later turn's persist would clobber the marker. The mapping is owned by [agent-session-spec.md](../contracts/agent-session-spec.md#export-to-workflow); it **produces** the format owned by [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md). Parallel / conditional / loop structure is not auto-inferred — the export is a **scaffold**.

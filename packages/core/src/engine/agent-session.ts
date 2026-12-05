@@ -198,7 +198,7 @@ export interface MemoryPolicyRefusal {
  * The prompt is named by identity, never passed as text (ADR-0081); `user` is the only dynamic input and rides a user message.
  */
 export interface AuxiliaryRequestInput {
-  readonly prompt: 'reviewer';
+  readonly prompt: 'reviewer' | 'authoring';
   /** The user message: framed data, never instruction. */
   readonly user: string;
   /** A model of the session's own provider. */
@@ -1856,7 +1856,7 @@ export class AgentSession {
   }
 
   /**
-   * Make one auxiliary request ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
+   * Make one isolated auxiliary request for the reviewer or authoring ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
    * section 10). Unlike {@link compact} it is callable WHILE a tool dispatch awaits its hook: it does not assert an idle session and does not arm
    * the turn controller (the caller's signal is the only abort), and it never starts beside another auxiliary request of this session.
    *
