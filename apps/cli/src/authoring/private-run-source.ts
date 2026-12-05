@@ -189,9 +189,11 @@ function yamlWithinBounds(content: string): boolean {
 
 /** ADR-0194/0196 custody foundation only; it creates no run, resolves no key and calls no provider. */
 export class PrivateRunSourceStore {
+  readonly options: PrivateRunSourceOptions;
   readonly #owner: string;
   #activeReview: PrivateRunReview | undefined;
-  constructor(readonly options: PrivateRunSourceOptions) {
+  constructor(options: PrivateRunSourceOptions) {
+    this.options = options;
     this.#owner = OWNER.parse(options.ownerSessionId);
   }
 

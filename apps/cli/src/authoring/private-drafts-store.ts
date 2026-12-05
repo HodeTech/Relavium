@@ -154,8 +154,10 @@ export interface PrivateDraftStoreOptions {
 
 /** Private kept-definition custody only. No run associations or launch authority are implemented here. */
 export class PrivateDraftStore {
+  readonly options: PrivateDraftStoreOptions;
   readonly #owner: string;
-  constructor(readonly options: PrivateDraftStoreOptions) {
+  constructor(options: PrivateDraftStoreOptions) {
+    this.options = options;
     this.#owner = OWNER.parse(options.ownerSessionId);
   }
 
