@@ -1,11 +1,21 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { AgentDefinition, SessionStreamHandleEvent, SessionTurnPolicy } from '@relavium/core';
-import { afterEach, describe, expect, it } from 'vitest';
+import type {
+  AgentDefinition,
+  AskUserRequest,
+  SessionStreamHandleEvent,
+  SessionTurnPolicy,
+} from '@relavium/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { DelegationHost, type DelegatedChildSession, type DelegatedOutcome } from './host.js';
+import {
+  DelegationHost,
+  type DelegatedChildSession,
+  type DelegatedOutcome,
+  type DelegationSessionFactory,
+} from './host.js';
 
 const PARENT: AgentDefinition = {
   id: 'relavium-chat',
@@ -35,6 +45,16 @@ function base<T extends string>(
 
 class FakeChild implements DelegatedChildSession {
   readonly sent: string[] = [];
+  readonly wiredTools = [
+    'read_file',
+    'list_directory',
+    'git_status',
+    'delegate_task',
+    'list_agents',
+    'delegation_status',
+    'delegation_control',
+    'ask_user',
+  ];
   policy: SessionTurnPolicy | undefined;
   cancelled = false;
   #listener: ((event: SessionStreamHandleEvent) => void) | undefined;
@@ -50,31 +70,37 @@ class FakeChild implements DelegatedChildSession {
     start: (): void => undefined,
     sendMessage: (text: string): Promise<void> => {
       this.sent.push(text);
+      const complete = (): void => {
+        this.emit({
+          ...base('agent:token', this.sessionId),
+          nodeId: 'worker',
+          token: this.reply,
+          model: 'claude-test',
+        });
+        this.emit({
+          ...base('cost:updated', this.sessionId),
+          nodeId: 'worker',
+          model: 'claude-test',
+          inputTokens: 12,
+          outputTokens: 5,
+          costMicrocents: 34,
+          cumulativeCostMicrocents: 34,
+        });
+        this.emit({
+          ...base('session:turn_completed', this.sessionId),
+          stopReason: 'stop',
+          tokensUsed: { input: 12, output: 5 },
+        });
+      };
       if (this.hang) {
         return new Promise<void>((resolve) => {
-          this.#release = resolve;
+          this.#release = () => {
+            complete();
+            resolve();
+          };
         });
       }
-      this.emit({
-        ...base('agent:token', this.sessionId),
-        nodeId: 'worker',
-        token: this.reply,
-        model: 'claude-test',
-      });
-      this.emit({
-        ...base('cost:updated', this.sessionId),
-        nodeId: 'worker',
-        model: 'claude-test',
-        inputTokens: 12,
-        outputTokens: 5,
-        costMicrocents: 34,
-        cumulativeCostMicrocents: 34,
-      });
-      this.emit({
-        ...base('session:turn_completed', this.sessionId),
-        stopReason: 'stop',
-        tokensUsed: { input: 12, output: 5 },
-      });
+      complete();
       return Promise.resolve();
     },
     setTurnPolicy: (policy: SessionTurnPolicy): void => {
@@ -101,6 +127,10 @@ class FakeChild implements DelegatedChildSession {
   emit(event: SessionStreamHandleEvent): void {
     this.#listener?.(event);
   }
+
+  release(): void {
+    this.#release?.();
+  }
 }
 
 function rig(options?: {
@@ -109,9 +139,15 @@ function rig(options?: {
   readonly cwd?: string;
   readonly maxCostMicrocents?: number;
   readonly parentCost?: number;
+  readonly maxActive?: number;
+  readonly maxDepth?: number;
+  readonly onQuestion?: (question: import('./host.js').DelegatedQuestion) => void;
+  readonly questionTimeoutMs?: number;
+  readonly hangFirstOnly?: boolean;
+  readonly workerTimeoutMs?: number;
 }) {
   const children: FakeChild[] = [];
-  const built: { agent: AgentDefinition; options: { maxCostMicrocents: number | undefined } }[] =
+  const built: { agent: AgentDefinition; options: Parameters<DelegationSessionFactory>[1] }[] =
     [];
   const outcomes: DelegatedOutcome[] = [];
   const notices: string[] = [];
@@ -125,6 +161,15 @@ function rig(options?: {
     parentAgent: PARENT,
     parentTools: ['read_file', 'list_directory', 'git_inspect', 'write_file'],
     parentMaxCostMicrocents: options?.maxCostMicrocents,
+    ...(options?.maxActive === undefined ? {} : { maxActive: options.maxActive }),
+    ...(options?.maxDepth === undefined ? {} : { maxDepth: options.maxDepth }),
+    ...(options?.onQuestion === undefined ? {} : { onQuestion: options.onQuestion }),
+    ...(options?.questionTimeoutMs === undefined
+      ? {}
+      : { questionTimeoutMs: options.questionTimeoutMs }),
+    ...(options?.workerTimeoutMs === undefined
+      ? {}
+      : { workerTimeoutMs: options.workerTimeoutMs }),
     parentCostMicrocents: () => options?.parentCost ?? 0,
     mode: () => 'ask',
     route: () => ({ provider: 'anthropic', model: 'claude-test' }),
@@ -142,7 +187,7 @@ function rig(options?: {
       const child = new FakeChild(
         'found 3 issues',
         `child-${String(built.length)}`,
-        options?.hang ?? false,
+        options?.hangFirstOnly === true ? built.length === 1 : (options?.hang ?? false),
       );
       children.push(child);
       return Promise.resolve(child);
@@ -171,8 +216,9 @@ describe('the delegation host (2.6.N)', () => {
     expect(launch.worker.status).toBe('starting');
     expect(children[0]?.policy).toEqual({ hostLabel: 'delegated', canAnswer: false });
     expect(built[0]?.agent.tools).toEqual(['read_file']);
-    expect(built[0]?.agent.system_prompt).toContain('Focus on data-loss risks');
+    expect(built[0]?.agent.system_prompt).not.toContain('Focus on data-loss risks');
     expect(children[0]?.sent[0]).toContain('[Delegated task]');
+    expect(children[0]?.sent[0]).toContain('Focus on data-loss risks');
     expect(children[0]?.sent[0]).toContain('Review the diff');
 
     const [read] = await host.status([launch.worker.id], 1_000);
@@ -189,8 +235,8 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
-  it('refuses a sixth live worker at the ceiling and a secret-shaped task', async () => {
-    const { host } = rig({ hang: true });
+  it('refuses a sixth live worker at a lowered ceiling and a secret-shaped task', async () => {
+    const { host } = rig({ hang: true, maxActive: 5 });
     const launches = await Promise.all(
       Array.from({ length: 5 }, (_, index) =>
         host.delegateTask({ name: `worker ${String(index)}`, task: 'hold' }),
@@ -263,9 +309,150 @@ describe('the delegation host (2.6.N)', () => {
     if (stopped.status !== 'ok') return;
     expect(stopped.worker.status).toBe('stopped');
     expect(children[0]?.cancelled).toBe(true);
-    expect(outcomes).toHaveLength(1);
-    expect(outcomes[0]?.worker.status).toBe('stopped');
+    // A stop does not spend a parent turn: the recorded disposition is in /activity and delegation_status.
+    expect(outcomes).toHaveLength(0);
     await host.close();
+  });
+
+  it('does not relabel a completed worker as stopped and does not deliver its result twice', async () => {
+    const { host, outcomes } = rig();
+    const launch = await host.delegateTask({ name: 'done', task: 'work' });
+    if (launch.status !== 'accepted') throw new Error('launch refused');
+    await host.status([launch.worker.id], 1_000);
+    expect(host.stop(launch.worker.id)).toBe(false);
+    const read = await host.status([launch.worker.id], 0);
+    expect(read[0]?.status === 'ok' ? read[0].worker.status : undefined).toBe('completed');
+    expect(outcomes).toHaveLength(1);
+    await host.close();
+  });
+
+  it('bounds the queued follow-ups and fails a worker that outlives its wall clock', async () => {
+    const capped = rig({ hang: true });
+    const launch = await capped.host.delegateTask({ name: 'busy', task: 'hold' });
+    if (launch.status !== 'accepted') throw new Error('launch refused');
+    await vi.waitFor(async () => {
+      const [read] = await capped.host.status([launch.worker.id], 0);
+      expect(read?.status === 'ok' ? read.worker.status : undefined).toBe('running');
+    });
+    for (let index = 0; index < 8; index += 1) {
+      const queued = await capped.host.control({
+        action: 'send',
+        id: launch.worker.id,
+        message: `follow-up ${String(index)}`,
+      });
+      expect(queued.status).toBe('ok');
+    }
+    const overflow = await capped.host.control({
+      action: 'send',
+      id: launch.worker.id,
+      message: 'one too many',
+    });
+    expect(overflow.status).toBe('refused');
+    await capped.host.close();
+
+    const timed = rig({ hang: true, workerTimeoutMs: 5 });
+    const slow = await timed.host.delegateTask({ name: 'slow', task: 'hold' });
+    if (slow.status !== 'accepted') throw new Error('launch refused');
+    await vi.waitFor(async () => {
+      const [read] = await timed.host.status([slow.worker.id], 0);
+      expect(read?.status === 'ok' ? read.worker.status : undefined).toBe('failed');
+    });
+    const [failed] = await timed.host.status([slow.worker.id], 0);
+    expect(failed?.status === 'ok' ? failed.worker.error : undefined).toContain('time limit');
+    await timed.host.close();
+  });
+
+  it('relays a worker question to the parent and resolves it with the person’s answer', async () => {
+    const questions: import('./host.js').DelegatedQuestion[] = [];
+    const { host, built } = rig({ hang: true, onQuestion: (question) => questions.push(question) });
+    const launch = await host.delegateTask({ name: 'asker', task: 'decide' });
+    if (launch.status !== 'accepted') throw new Error('launch refused');
+    await vi.waitFor(() => expect(built[0]?.options.askUser).toBeDefined());
+    const request: AskUserRequest = {
+      questions: [
+        {
+          header: 'Target',
+          question: 'Which environment should I inspect?',
+          multiSelect: false,
+          options: [
+            { label: 'Staging', description: 'The staging checkout.' },
+            { label: 'Production', description: 'The production checkout.' },
+          ],
+        },
+      ],
+    };
+    const asked = built[0]?.options.askUser?.(request);
+    expect(questions).toHaveLength(1);
+    expect(questions[0]?.worker.name).toBe('asker');
+    const waiting = await host.status([launch.worker.id], 10);
+    expect(waiting[0]?.status === 'ok' ? waiting[0].worker.question : undefined).toContain(
+      'Which environment',
+    );
+    const answered = await host.control({
+      action: 'answer',
+      id: launch.worker.id,
+      message: 'Staging, please.',
+    });
+    expect(answered.status).toBe('ok');
+    await expect(asked).resolves.toEqual({
+      kind: 'answered',
+      answers: [{ selected: [], other: 'Staging, please.' }],
+    });
+    await host.close();
+  });
+
+  it('delivers a descendant result to the worker that owns it before the root settles', async () => {
+    const { host, children, built, outcomes } = rig({
+      hangFirstOnly: true,
+      maxDepth: 2,
+    });
+    const launch = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+    if (launch.status !== 'accepted') throw new Error('launch refused');
+    await vi.waitFor(() => expect(built[0]?.options.delegation).toBeDefined());
+    const nested = built[0]?.options.delegation;
+    if (nested === undefined) throw new Error('child has no delegation');
+    const grandchild = await nested.delegateTask({ name: 'child', task: 'inspect' });
+    expect(grandchild.status).toBe('accepted');
+    await vi.waitFor(() => expect(children[1]?.sent).toHaveLength(1));
+    // The grandchild is at the configured floor: it may not delegate again.
+    expect(built[1]?.options.delegation).toBeUndefined();
+    // The lead's first turn finishes; the drain then hands it the descendant result as its own turn.
+    children[0]?.release();
+    await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
+    expect(children[0]?.sent[1]).toContain('Result from a worker you started');
+    children[0]?.release();
+    await host.status([launch.worker.id], 1_000);
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]?.worker.status).toBe('completed');
+    await host.close();
+  });
+
+  it('launches a catalog agent through the model-facing invoke_agent path with the same clamp', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-delegation-catalog-'));
+    try {
+      const projectConfigDir = join(root, '.relavium');
+      mkdirSync(join(projectConfigDir, 'agents'), { recursive: true });
+      writeFileSync(
+        join(projectConfigDir, 'agents', 'reviewer.agent.yaml'),
+        [
+          'id: reviewer',
+          'name: Reviewer',
+          'provider: anthropic',
+          'model: claude-test',
+          'system_prompt: Review the change.',
+          'tools: [read_file, write_file]',
+          '',
+        ].join('\n'),
+      );
+      const { host, built } = rig({ projectConfigDir, cwd: root });
+      const launch = await host.invokeCatalog('reviewer', { task: 'Review the diff' });
+      expect(launch.status).toBe('accepted');
+      expect(built[0]?.agent.tools).toEqual(['read_file']);
+      expect(built[0]?.agent.model).toBe('claude-test');
+      await host.close();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('saves a completed ephemeral specialist to the project catalog', async () => {
@@ -284,6 +471,28 @@ describe('the delegation host (2.6.N)', () => {
       const file = join(root, '.relavium', 'agents', 'pr-reviewer.agent.yaml');
       expect(existsSync(file)).toBe(true);
       expect(readFileSync(file, 'utf8')).toContain('system_prompt');
+      await host.close();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('answers a repeated save with its own destination and refuses a different one', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-delegation-save-'));
+    try {
+      const projectConfigDir = join(root, '.relavium');
+      mkdirSync(join(projectConfigDir, 'agents'), { recursive: true });
+      const { host } = rig({ projectConfigDir, cwd: root });
+      const launch = await host.delegateTask({ name: 'No tools', task: 'review', tools: [] });
+      if (launch.status !== 'accepted') throw new Error('launch refused');
+      await host.status([launch.worker.id], 1_000);
+      const first = await host.save(launch.worker.id, 'project');
+      expect(first).toMatchObject({ status: 'saved', destination: 'project' });
+      const again = await host.save(launch.worker.id, 'project');
+      expect(again).toEqual(first);
+      const other = await host.save(launch.worker.id, 'library');
+      expect(other.status).toBe('refused');
+      if (other.status === 'refused') expect(other.reason).toContain('already saved');
       await host.close();
     } finally {
       rmSync(root, { recursive: true, force: true });

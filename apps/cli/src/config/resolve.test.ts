@@ -19,15 +19,32 @@ describe('resolveConfig', () => {
       maxTokensEstimate: undefined,
       mediaCostEstimate: undefined,
       mediaGcGraceMs: undefined,
+      altScreen: undefined,
+      mouse: undefined,
+      copyOnSelect: undefined,
+      showBanner: undefined,
       chat: {
         defaultMode: 'ask',
         defaultModeSource: 'fallback',
         defaultModel: undefined,
+        defaultProvider: undefined,
         reasoningEffort: undefined,
         fsScope: undefined,
+        extraRoots: undefined,
         maxTurns: undefined,
+        maxToolTurns: undefined,
+        checkpointToolTurns: undefined,
+        maxToolCorrections: undefined,
         maxMessages: undefined,
+        autoCompact: undefined,
+        compactThreshold: undefined,
         maxCostMicrocents: undefined,
+        maxTotalTokens: undefined,
+        delegationMaxActive: 20,
+        delegationMaxDepth: 3,
+        delegationChildMaxCostMicrocents: undefined,
+        delegationChildMaxTotalTokens: undefined,
+        maxTokens: undefined,
         onExceed: undefined,
         strictCostCap: false, // ADR-0071 §K7: default off — the cost cap degrades to allow on an unpriced model
         allowedCommands: undefined,
@@ -51,6 +68,49 @@ describe('resolveConfig', () => {
       variables: {},
       mcpServers: [],
     });
+  });
+
+  it('caps chat and delegation budgets with the operator ceiling and defaults the worker limits', () => {
+    const global = GlobalConfigSchema.parse({
+      preferences: {
+        chat_max_cost_microcents: 500,
+        chat_max_total_tokens: 5_000,
+        delegation_max_active: 8,
+        delegation_max_depth: 2,
+        delegation_child_max_cost_microcents: 100,
+        delegation_child_max_total_tokens: 1_000,
+      },
+    });
+    const project = ProjectConfigSchema.parse({
+      chat: {
+        max_cost_microcents: 900,
+        max_total_tokens: 2_000,
+        delegation_max_active: 4,
+        delegation_max_depth: 3,
+        delegation_child_max_cost_microcents: 300,
+      },
+    });
+    const resolved = resolveConfig({ global, project });
+    expect(resolved.chat.maxCostMicrocents).toBe(500);
+    expect(resolved.chat.maxTotalTokens).toBe(2_000);
+    expect(resolved.chat.delegationMaxActive).toBe(4);
+    expect(resolved.chat.delegationMaxDepth).toBe(2);
+    expect(resolved.chat.delegationChildMaxCostMicrocents).toBe(100);
+    expect(resolved.chat.delegationChildMaxTotalTokens).toBe(1_000);
+  });
+
+  it('reads a repository zero as no cap without erasing the operator ceiling', () => {
+    const global = GlobalConfigSchema.parse({
+      preferences: { chat_max_cost_microcents: 500, delegation_max_active: 8 },
+    });
+    const project = ProjectConfigSchema.parse({
+      chat: { max_cost_microcents: 0, delegation_max_active: 0 },
+    });
+    const resolved = resolveConfig({ global, project });
+    expect(resolved.chat.maxCostMicrocents).toBe(500);
+    expect(resolved.chat.delegationMaxActive).toBe(8);
+    expect(resolveConfig({}).chat.delegationMaxActive).toBe(20);
+    expect(resolveConfig({}).chat.delegationMaxDepth).toBe(3);
   });
 
   it('lets only the operator configure undo and validates both resolved capacity limits', () => {

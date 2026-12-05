@@ -1050,7 +1050,11 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         if (live === undefined || stepIndex < 0 || stepIndex >= live.frame.steps.length)
           return false;
         live.frame = withContent(live.frame, stepIndex, content, controls, enter);
-        if (entry !== undefined && live.frame.spec.steps[stepIndex]?.integerEntry === true)
+        if (
+          entry !== undefined &&
+          (live.frame.spec.steps[stepIndex]?.integerEntry === true ||
+            live.frame.spec.steps[stepIndex]?.textEntry === true)
+        )
           live.frame = withEntry(live.frame, stepIndex, entry);
         if (stepIndex === live.frame.stepIndex)
           live.loadingSince = content.kind === 'loading' ? now() : undefined;

@@ -6,7 +6,8 @@ import type { ProviderResolver } from '../engine/providers.js';
 import type { SessionWorkOwner } from '../chat/session-work-owner.js';
 import { noInstructions } from '../instructions/options.js';
 import { buildChatSession, type BuiltChatSession } from '../chat/session-host.js';
-import type { AgentDefinition } from '@relavium/core';
+import type { AgentDefinition, AskUserDelegate } from '@relavium/core';
+import type { DelegationDelegates } from './port.js';
 
 export interface DelegationSessionFactoryOptions {
   readonly buildSession: typeof buildChatSession;
@@ -26,9 +27,10 @@ export interface DelegationSessionFactoryOptions {
  * Build a child `AgentSession` with the parent host's platform capabilities and none of its authority.
  *
  * A delegated child is deliberately a **one-shot-shaped** session: no instruction loading, no notes, no undo,
- * no MCP spawning, no output store and no delegation delegates. It receives its own tool registry and fs jail
- * from the same configuration, and the host has already clamped its grant to the read-only floor. Its `chat`
- * config carries only a per-child money cap; the agent's own model/provider are authoritative.
+ * no MCP spawning and no output store. It receives its own tool registry and fs jail from the same
+ * configuration, and the host has already clamped its grant to the read-only floor plus, when depth remains,
+ * its own delegation delegates, or a relayed `ask_user` when the host wired one. Its `chat` config carries only
+ * a per-child money cap; the agent's own model/provider are authoritative.
  */
 export function createDelegationSessionFactory(
   options: DelegationSessionFactoryOptions,
@@ -37,6 +39,8 @@ export function createDelegationSessionFactory(
   child: {
     readonly maxCostMicrocents: number | undefined;
     readonly onListenerError: (note: string) => void;
+    readonly askUser?: AskUserDelegate;
+    readonly delegation?: DelegationDelegates;
   },
 ) => Promise<BuiltChatSession> {
   return async (agent, child) => {
@@ -56,6 +60,8 @@ export function createDelegationSessionFactory(
       providers: options.providers,
       now: options.now,
       uuid: options.uuid,
+      ...(child.askUser === undefined ? {} : { askUser: child.askUser }),
+      ...(child.delegation === undefined ? {} : { delegation: child.delegation }),
       disableMcp: true,
       outputStoreFactory: () => Promise.resolve(undefined),
       onListenerError: child.onListenerError,

@@ -200,9 +200,11 @@ const STANDALONE_COMMANDS = [
   'agent',
   'skills',
   'workflows',
+  'activity',
   'doctor',
   'help',
   'copy',
+  'copy-last',
   'export',
   'create',
   'author',
@@ -214,12 +216,7 @@ const STANDALONE_COMMANDS = [
   'exit',
 ] as const;
 const HOME_CHAT_COMMANDS = [
-  ...STANDALONE_COMMANDS.slice(0, STANDALONE_COMMANDS.indexOf('doctor')),
-  'activity',
-  ...STANDALONE_COMMANDS.slice(
-    STANDALONE_COMMANDS.indexOf('doctor'),
-    STANDALONE_COMMANDS.indexOf('clear'),
-  ),
+  ...STANDALONE_COMMANDS.slice(0, STANDALONE_COMMANDS.indexOf('clear')),
   'resume',
   'clear',
   'cancel',
@@ -291,10 +288,11 @@ describe('the layout of the two columns', () => {
       expect(lines[keys - 1]).toBe('');
       expect(lines[keys - 2]).not.toBe('');
       // The longest key is `Ctrl+A/Ctrl+E` (13).
-      const KEY_COLUMN = 2 + 13 + 2;
+      const keyWidth = Math.max(...KEYS.map((key) => key.keys.length));
+      const KEY_COLUMN = 2 + keyWidth + 2;
       const rows = lines.slice(keys + 1);
       for (const key of KEYS) {
-        const row = rows.find((line) => line.startsWith(`  ${key.keys.padEnd(13)}  `));
+        const row = rows.find((line) => line.startsWith(`  ${key.keys.padEnd(keyWidth)}  `));
         expect(row, key.keys).toBeDefined();
         expect(row?.charAt(KEY_COLUMN), key.keys).not.toBe(' ');
       }

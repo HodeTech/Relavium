@@ -23,7 +23,7 @@ import {
   SkillNameSchema,
   DelegationControlSchema,
   DelegationSaveDestinationSchema,
-  DELEGATION_MAX_ACTIVE,
+  DELEGATION_STATUS_MAX_IDS,
   EphemeralAgentSpecSchema,
 } from '@relavium/shared';
 import { z } from 'zod';
@@ -1603,7 +1603,7 @@ const delegationStatusTool = defineBuiltin({
     'Inspect delegated workers, and optionally wait for one or more to settle. Progress and results are host-owned; this tool starts, steers and stops nothing.',
   args: z
     .object({
-      ids: z.array(z.string().min(1)).max(DELEGATION_MAX_ACTIVE).optional(),
+      ids: z.array(z.string().min(1)).max(DELEGATION_STATUS_MAX_IDS).optional(),
       wait_ms: z.number().int().nonnegative().max(30_000).optional(),
     })
     .strict(),
@@ -1612,7 +1612,7 @@ const delegationStatusTool = defineBuiltin({
     properties: {
       ids: {
         type: 'array',
-        maxItems: DELEGATION_MAX_ACTIVE,
+        maxItems: DELEGATION_STATUS_MAX_IDS,
         items: {
           type: 'string',
           minLength: 1,
@@ -1641,22 +1641,24 @@ const delegationStatusTool = defineBuiltin({
 const delegationControlTool = defineBuiltin({
   id: 'delegation_control',
   description:
-    'Send a labelled follow-up to one live delegated worker, or stop it. A follow-up is data and delivery is queued; it is never approval and cannot widen the worker’s tools. Stop keeps the worker’s recorded result and lineage.',
+    'Send a labelled follow-up to one live delegated worker, answer the question it is waiting on, or stop it. A follow-up and an answer are data, never approval, and cannot widen the worker’s tools. Stop keeps the worker’s recorded result and lineage.',
   args: DelegationControlSchema,
   llmVisibleParams: {
     type: 'object',
     properties: {
       action: {
         type: 'string',
-        enum: ['send', 'stop'],
-        description: 'Queue a follow-up (send) or stop the worker (stop).',
+        enum: ['send', 'stop', 'answer'],
+        description:
+          'Queue a follow-up (send), answer the question the worker is waiting on (answer), or stop it (stop).',
       },
       id: { type: 'string', minLength: 1, description: 'The worker id from its receipt.' },
       message: {
         type: 'string',
         minLength: 1,
         maxLength: 8_000,
-        description: 'The follow-up text; required for send and rejected for stop.',
+        description:
+          'The follow-up or the person’s answer; required for send and answer, rejected for stop.',
       },
     },
     required: ['action', 'id'],

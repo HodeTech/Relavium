@@ -1,4 +1,5 @@
 import { createDoubleSpacePeriod, plainTypedSpace } from './composer-typing.js';
+import { visibleAgents } from './agents-panel.js';
 import type { ProjectConfinementObservation } from '../../engine/tool-host/confinement/macos-current-project.js';
 import {
   NoteDraftMarkers,
@@ -332,6 +333,11 @@ export interface HomeChatSession {
    * Absent ⇒ the command is dispatched and prints its text into the transcript, as before.
    */
   readonly reports?: ReportsPort;
+  /**
+   * The delegated workers this chat's host owns (Phase 2.6.N): the agents dock above the composer reads its live
+   * snapshots, and `s` on a row stops the selected worker. Present only where the chat wired delegation.
+   */
+  readonly delegationHost?: import('../../delegation/port.js').DelegationHostHandle;
   /**
    * What this chat's settings popups read and apply ([ADR-0148](../../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
    * §3, §6; MVP-11 step 5): today `/effort` (the tiers of the bound model, the tier in force and the session's setter), and the announcement the
@@ -5058,6 +5064,57 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return;
     }
     const approvalPending = active.store.getSnapshot().approval !== undefined;
+    // The delegated-agents dock (Phase 2.6.N): `Down` on an empty composer opens it, the arrows move the selection,
+    // `s` stops the selected worker and `Enter` opens `/activity`. The keys never take `Esc` while a turn runs: that
+    // is the abort, exactly as in the stand-alone chat.
+    const dockWorkers =
+      active.delegationHost === undefined
+        ? []
+        : visibleAgents(active.delegationHost.list(), Date.now());
+    if (dockWorkers.length > 0 && state.input.text === '' && state.attachments.length === 0) {
+      const current = active.store.getSnapshot().agentsPanel;
+      const selected = Math.max(0, Math.min(current.selected, dockWorkers.length - 1));
+      const plain = key.ctrl !== true && key.meta !== true && key.shift !== true;
+      if (!approvalPending && !current.open && key.downArrow === true && plain) {
+        active.store.setAgentsPanel(true, selected, dockWorkers.length);
+        return;
+      }
+      if (current.open) {
+        if (key.upArrow === true && plain) {
+          active.store.setAgentsPanel(true, Math.max(0, selected - 1), dockWorkers.length);
+          return;
+        }
+        if (key.downArrow === true && plain) {
+          if (selected >= dockWorkers.length - 1)
+            active.store.setAgentsPanel(false, selected, dockWorkers.length);
+          else active.store.setAgentsPanel(true, selected + 1, dockWorkers.length);
+          return;
+        }
+        if (key.escape === true && !running) {
+          active.store.setAgentsPanel(false, selected, dockWorkers.length);
+          return;
+        }
+        if (input === 's' && plain) {
+          const worker = dockWorkers[selected];
+          if (worker !== undefined) {
+            const stopped = active.delegationHost?.stop(worker.id) === true;
+            active.store.note(
+              stopped
+                ? `Stop requested for ${worker.name} · its recorded result is retained.`
+                : `${worker.name} had already settled; nothing was stopped.`,
+            );
+          }
+          return;
+        }
+        if (key.return === true && plain) {
+          if (running) active.store.note('Worker details open when the current turn ends.');
+          else if (active.reports?.activity !== undefined)
+            openPopupOverChat(active, { kind: 'report', line: { kind: 'activity' } });
+          else active.store.note('Worker details are unavailable in this chat.');
+          return;
+        }
+      }
+    }
     if (tryOpenOverlay(active, input, key, running, approvalPending)) return;
     // Esc at an IDLE prompt with pending `@`/`!` attachments discards them (a clean cancel affordance — otherwise
     // Esc idle is a no-op; when a turn is running Esc is the mid-turn abort, handled below).

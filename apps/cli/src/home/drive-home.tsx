@@ -1201,6 +1201,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               homeDir,
               providers,
               parentMaxCostMicrocents: config.chat.maxCostMicrocents,
+              maxTotalTokens: config.chat.maxTotalTokens,
+              maxActive: config.chat.delegationMaxActive,
+              maxDepth: config.chat.delegationMaxDepth,
+              childMaxCostMicrocents: config.chat.delegationChildMaxCostMicrocents,
+              childMaxTotalTokens: config.chat.delegationChildMaxTotalTokens,
             },
           },
           {
@@ -1426,6 +1431,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           onModeChange,
           // ADR-0066 §5: the in-Home `/models` effort sub-step + `/effort` push the SESSION override (no reseat).
           onSetEffort,
+          // Phase 2.6.N: the agents dock and its stop action read this chat's own host. Absent when this surface
+          // did not wire delegation, and the dock then draws nothing.
+          ...(delegationHost === undefined ? {} : { delegationHost }),
           // ADR-0148 §10: `/agent`, `/cost`, `/workflows` and `/help` open report popups over THIS session (a reseat or a `/clear` wires a
           // new chat, so a new port): its bound agent, its cost, its project's catalog and the keys of a chat.
           ...(reports === undefined
@@ -1585,7 +1593,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             },
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
-            ...(delegationPort === undefined ? {} : { delegation: delegationPort.delegates }),
+            delegation: delegationPort.delegates,
             operatorHomeDir: homeDir,
             operatorConfigPath:
               deps.global.configPath === undefined ? undefined : start.loaded.globalConfigPath,
@@ -1774,7 +1782,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             onRequestContextSent: noteToStore,
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
-            ...(delegationPort === undefined ? {} : { delegation: delegationPort.delegates }),
+            delegation: delegationPort.delegates,
             operatorHomeDir: homeDir,
             operatorConfigPath:
               deps.global.configPath === undefined ? undefined : start.loaded.globalConfigPath,

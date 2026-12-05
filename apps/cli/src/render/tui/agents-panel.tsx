@@ -1,0 +1,166 @@
+import { Box } from 'ink';
+import type { ReactElement } from 'react';
+import type { DelegationSnapshot } from '@relavium/shared';
+
+import { SELECTED_ROW } from './emphasis.js';
+import { EmphText } from './emphasis-view.js';
+import { legendItems } from './legend.js';
+import { Text } from './text.js';
+
+import { formatElapsed, formatUsd } from '../notation.js';
+import { flowLine } from './flow-text.js';
+import { glyphOf, toneOf, wordOf, type StatusGlyphRole } from './glyphs.js';
+
+/** How long a settled worker stays in the dock after it ends; `/activity` keeps the full history. */
+export const AGENTS_PANEL_RECENT_MS = 60_000;
+
+/** The rows the dock draws at once. The full `/activity` popup lists every worker. */
+export const AGENTS_PANEL_MAX_ROWS = 6;
+
+export interface AgentsPanelState {
+  readonly open: boolean;
+  readonly selected: number;
+}
+
+function statusRole(worker: DelegationSnapshot): StatusGlyphRole {
+  switch (worker.status) {
+    case 'starting':
+      return 'starting';
+    case 'running':
+      return 'running';
+    case 'completed':
+      return 'completed';
+    case 'failed':
+      return 'failed';
+    case 'stopped':
+      return 'cancelled';
+    case 'idle':
+      return 'pending';
+  }
+}
+
+function isLive(worker: DelegationSnapshot): boolean {
+  return worker.status === 'starting' || worker.status === 'running';
+}
+
+/**
+ * The workers the dock keeps: live work first (oldest first, as started), then the most recently settled ones
+ * within {@link AGENTS_PANEL_RECENT_MS}. A worker older than the window remains reachable through `/activity`.
+ */
+export function visibleAgents(
+  workers: readonly DelegationSnapshot[],
+  nowMs: number,
+): readonly DelegationSnapshot[] {
+  const live = workers.filter(isLive);
+  const recent = workers
+    .filter(
+      (worker) =>
+        !isLive(worker) &&
+        worker.endedAt !== undefined &&
+        nowMs - worker.endedAt <= AGENTS_PANEL_RECENT_MS,
+    )
+    .sort((left, right) => (right.endedAt ?? 0) - (left.endedAt ?? 0));
+  return [...live, ...recent];
+}
+
+/** The number of rows the dock would occupy, for the prompt's own row budget. */
+export function agentsPanelHeight(state: AgentsPanelState, visibleCount: number): number {
+  if (visibleCount === 0) return 0;
+  return state.open ? 1 + Math.min(visibleCount, AGENTS_PANEL_MAX_ROWS) : 1;
+}
+
+function countWords(working: number, settled: number): string {
+  const parts: string[] = [];
+  if (working > 0) parts.push(`${String(working)} working`);
+  if (settled > 0) parts.push(`${String(settled)} settled`);
+  return parts.length === 0 ? 'no live workers' : parts.join(' · ');
+}
+
+function WorkerRow(
+  props: Readonly<{
+    worker: DelegationSnapshot;
+    selected: boolean;
+    color: boolean;
+  }>,
+): ReactElement {
+  const role = statusRole(props.worker);
+  const mark = glyphOf(role, !props.color);
+  const word = props.worker.question === undefined ? wordOf(role) : 'waiting';
+  const spend = props.worker.costMicrocents > 0 ? formatUsd(props.worker.costMicrocents) : '';
+  const tail = [formatElapsed(props.worker.elapsedMs), spend].filter((part) => part.length > 0);
+  const pending =
+    props.worker.pendingMessages > 0 ? ` · ${String(props.worker.pendingMessages)} queued` : '';
+  return (
+    <Box>
+      <Text {...(props.color ? { color: toneOf(role) } : {})}>{mark} </Text>
+      <Box flexShrink={1} minWidth={0}>
+        <EmphText emphasis={props.selected ? SELECTED_ROW : undefined} wrap="truncate-end">
+          {`${flowLine(props.worker.name)} · ${word}${pending}`}
+        </EmphText>
+        <Text dimColor wrap="truncate-end">
+          {`  ${flowLine(props.worker.question ?? props.worker.task)}`}
+        </Text>
+      </Box>
+      <Box flexGrow={1} />
+      <Text dimColor>{tail.join(' · ')}</Text>
+    </Box>
+  );
+}
+
+/**
+ * The delegated-agents dock (Phase 2.6.N): a one-line status above the composer, expanded by `Down` on an empty
+ * composer into a small selectable list. It reads live snapshots every frame; it never starts or steers work. The
+ * full result, the stop action and the untruncated task stay in `/activity`, which is why `Enter` opens that popup
+ * (and says so when a turn is still running and the popup gate is closed).
+ */
+export function AgentsPanel(
+  props: Readonly<{
+    workers: readonly DelegationSnapshot[];
+    state: AgentsPanelState;
+    nowMs: number;
+    color: boolean;
+  }>,
+): ReactElement | undefined {
+  const visible = visibleAgents(props.workers, props.nowMs);
+  if (visible.length === 0) return undefined;
+  const working = visible.filter(isLive).length;
+  const settled = visible.length - working;
+  const selected = Math.max(0, Math.min(props.state.selected, visible.length - 1));
+  const header = `Agents · ${countWords(working, settled)}`;
+  const hint = props.state.open
+    ? legendItems([
+        { keys: '↑/↓', verb: 'select' },
+        { keys: 's', verb: 'stop' },
+        { keys: 'Enter', verb: 'details' },
+        { keys: 'Esc', verb: 'close' },
+      ]).text
+    : legendItems([{ keys: '↓', verb: 'details' }]).text;
+  return (
+    <Box flexDirection="column" paddingLeft={1} paddingRight={1}>
+      <Box>
+        <EmphText emphasis="bold">{header}</EmphText>
+        <Box flexGrow={1} />
+        <Text dimColor wrap="truncate-end">
+          {hint}
+        </Text>
+      </Box>
+      {props.state.open && (
+        <Box flexDirection="column">
+          {visible.slice(0, AGENTS_PANEL_MAX_ROWS).map((worker, index) => (
+            <WorkerRow
+              key={worker.id}
+              worker={worker}
+              selected={index === selected}
+              color={props.color}
+            />
+          ))}
+          {visible.length > AGENTS_PANEL_MAX_ROWS && (
+            <Text dimColor>
+              {`${String(visible.length - AGENTS_PANEL_MAX_ROWS)} more · /activity`}
+            </Text>
+          )}
+        </Box>
+      )}
+    </Box>
+  );
+}

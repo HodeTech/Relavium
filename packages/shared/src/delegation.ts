@@ -28,8 +28,21 @@ export const DELEGATION_MAX_FILE_REFS = 32;
 /** A worker result is bounded before it is delivered to the parent model. */
 export const DELEGATION_RESULT_MAX_CHARS = 32_000;
 
+/**
+ * How much of a worker result the host pastes into the parent's delivery turn. Smaller than the recorded result so
+ * the frame, the task and the surrounding instructions still fit a request; the whole recorded text stays in
+ * `/activity`.
+ */
+export const DELEGATION_DELIVERY_MAX_CHARS = 24_000;
+
 /** A queued follow-up to a live worker is bounded like a chat message. */
 export const DELEGATION_FOLLOW_UP_MAX_CHARS = 8_000;
+
+/** How many follow-ups one worker may hold before the host refuses another. */
+export const DELEGATION_MAX_PENDING = 8;
+
+/** The default wall-clock bound on one worker. A child that ignores its abort is failed, never left "slow" forever. */
+export const DELEGATION_WORKER_TIMEOUT_MS = 15 * 60_000;
 
 /** An ephemeral specialist's operator-facing name. */
 export const DELEGATION_NAME_MAX_CHARS = 64;
@@ -37,8 +50,18 @@ export const DELEGATION_NAME_MAX_CHARS = 64;
 /** The role text becomes the specialist's system-prompt body, so it is bounded tightly. */
 export const DELEGATION_ROLE_MAX_CHARS = 4_000;
 
-/** How many workers may run at once beside one parent turn (the 2.6.N configurable ceiling, default 5). */
-export const DELEGATION_MAX_ACTIVE = 5;
+/**
+ * How many workers may run at once across one delegation tree. The maintained default is 20; `0` is
+ * unlimited, and a repository layer may only lower the operator's value. The status tool's own input
+ * bound stays at {@link DELEGATION_STATUS_MAX_IDS}, independent of the live ceiling.
+ */
+export const DELEGATION_DEFAULT_MAX_ACTIVE = 20;
+
+/** The largest number of worker ids one `delegation_status` call may name. */
+export const DELEGATION_STATUS_MAX_IDS = 256;
+
+/** The default delegation depth: a root chat, its worker, and that worker's own worker. */
+export const DELEGATION_DEFAULT_MAX_DEPTH = 3;
 
 /** The fixed maximum delegation depth of the engine contract (parent → child → grandchild). */
 export const DELEGATION_MAX_DEPTH = 3;
@@ -82,6 +105,7 @@ export const DelegationStatusSchema = z.enum([
   'failed',
   'stopped',
 ]);
+/** A worker waiting on a question is still `running`; the snapshot's `question` says what it waits for. */
 export type DelegationStatus = z.infer<typeof DelegationStatusSchema>;
 
 /** A launch receipt: enough identity to inspect, wait for, steer or cancel the work by id. */
@@ -169,6 +193,8 @@ export const DelegationSnapshotSchema = DelegationReceiptSchema.extend({
   tools: z.array(z.string().min(1)).max(64).optional(),
   /** A fixed, secret-free sentence for a failed or stopped worker. */
   error: z.string().max(1_000).optional(),
+  /** A question the worker asked and is waiting on, bounded for the activity row. The host relays the answer. */
+  question: z.string().max(500).optional(),
 }).strict();
 export type DelegationSnapshot = z.infer<typeof DelegationSnapshotSchema>;
 
@@ -207,9 +233,12 @@ export type DelegationSaveResult = z.infer<typeof DelegationSaveResultSchema>;
 /** The control actions the main model may take on a worker. */
 export const DelegationControlSchema = z
   .object({
-    action: z.enum(['send', 'stop']),
+    action: z.enum(['send', 'stop', 'answer']),
     id: z.string().min(1),
-    /** Required for `send`; rejected for `stop`. Delivered as a labelled follow-up, never as approval. */
+    /**
+     * Required for `send` and `answer`: `send` queues a labelled follow-up, `answer` resolves the worker's
+     * pending question with the person's words. Rejected for `stop`. Never approval for a governed action.
+     */
     message: z.string().min(1).max(DELEGATION_FOLLOW_UP_MAX_CHARS).optional(),
   })
   .strict()
@@ -219,6 +248,12 @@ export const DelegationControlSchema = z
         code: z.ZodIssueCode.custom,
         path: ['message'],
         message: 'message is required for send',
+      });
+    if (value.action === 'answer' && value.message === undefined)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['message'],
+        message: 'message is required for answer',
       });
     if (value.action === 'stop' && value.message !== undefined)
       ctx.addIssue({
@@ -259,7 +294,24 @@ export const DELEGABLE_READ_TOOLS = Object.freeze([
   'git_status',
 ] as const);
 
+/**
+ * The delegation tools a child may receive when depth remains. `save_agent` is deliberately absent: it is a
+ * reviewed filesystem write, and a child has no approval path of its own.
+ */
+export const DELEGATION_CHILD_TOOLS = Object.freeze([
+  'list_agents',
+  'invoke_agent',
+  'delegate_task',
+  'delegation_status',
+  'delegation_control',
+] as const);
+
 /** Whether `id` is in the read-only delegation floor. */
 export function isDelegableReadTool(id: string): boolean {
   return (DELEGABLE_READ_TOOLS as readonly string[]).includes(id);
+}
+
+/** Whether `id` is one of the delegation tools a child may be granted when it may still delegate. */
+export function isDelegationChildTool(id: string): boolean {
+  return (DELEGATION_CHILD_TOOLS as readonly string[]).includes(id);
 }

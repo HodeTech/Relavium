@@ -302,7 +302,13 @@ import {
   type ViewportGeometry,
   type ScrollState,
 } from './scroll.js';
-import type { ReasoningEffort } from '@relavium/shared';
+import type { DelegationSnapshot, ReasoningEffort } from '@relavium/shared';
+import {
+  AgentsPanel,
+  agentsPanelHeight,
+  visibleAgents,
+  type AgentsPanelState,
+} from './agents-panel.js';
 
 import { nextMode, type ChatMode } from '../../chat/chat-mode.js';
 import { attemptClipboardWrite, type ClipboardWriter } from '../clipboard.js';
@@ -407,6 +413,12 @@ interface ChatAppProps {
    * `ctx.reports`.
    */
   readonly reports?: ReportsPort | undefined;
+  /**
+   * The chat's delegation host (Phase 2.6.N): the live worker snapshots the agents dock draws, and the stop/result
+   * actions its keys use. Absent ⇒ no dock and no delegation keys; the tools themselves are already absent when the
+   * session did not wire the delegates.
+   */
+  readonly delegationHost?: ChatDriveContext['delegationHost'];
   /**
    * What this chat's settings popups read and apply ([ADR-0148](../../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
    * §3, §6; MVP-11 step 5): today `/effort`. A typed or palette-selected bare command whose member can open opens the popup instead of
@@ -528,6 +540,13 @@ interface ChatViewProps {
   /** Whether the collapsible "thinking" panel is EXPANDED (2.5.H — `/thinking` / Ctrl+T). Only affects the render
    *  when the turn streamed reasoning (`state.liveReasoning` non-empty). */
   readonly reasoningVisible: boolean;
+  /**
+   * The delegated workers this chat's host owns (Phase 2.6.N), read live on every frame: the agents dock above the
+   * composer is its one view. Absent or empty ⇒ no dock. The dock's own open/selected state is
+   * {@link ChatStoreSnapshot.agentsPanel}, so both chat hosts share one key model.
+   */
+  readonly workers?: readonly DelegationSnapshot[] | undefined;
+  readonly agentsPanel?: AgentsPanelState | undefined;
   /** When the `/` palette is open it owns the bottom of the view, so the idle prompt + footer are suppressed (2.5.C S3b). */
   readonly paletteOpen?: boolean;
   /** `true` for ~2s after a copy-on-select (2.6.F Step 6i) — renders a transient "Sent to terminal clipboard" toast above the footer,
@@ -1146,6 +1165,16 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     paletteOpen,
   } = props;
   const attachments = props.attachments ?? [];
+  const workers = props.workers ?? [];
+  const agentsPanel = props.agentsPanel ?? { open: false, selected: 0 };
+  const visibleWorkers = visibleAgents(workers, props.nowMs);
+  const agentPanelRows =
+    props.cardDocked === true ||
+    props.hidden === true ||
+    props.displaySuspended === true ||
+    props.paletteOpen === true
+      ? 0
+      : agentsPanelHeight(agentsPanel, visibleWorkers.length);
   // The chat's grid (unit 9, `chat-grid.ts`): a margin the host owns and a content column that holds every word a person or a model wrote. Computed
   // ONCE here and read by every part of the frame, so the transcript, the live region and the prompt block cannot disagree about where the content is.
   // `grid` is the width as the host reports it (a suspended terminal, whose width is not a number, has no grid and so no transcript rows); `chromeGrid`
@@ -1217,7 +1246,9 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     [queueShown, queue, chromeGrid.content, queueCanRunUnasked, queueControls],
   );
   const baseEditorRows = chatEditorRows(props.viewport?.rows, props.terminalRows);
-  const promptExtra = queueRows.length + (attachments.length === 0 ? 0 : 1);
+  // The agents dock and the queue strip are both part of the prompt block's budget: a long draft yields rows to
+  // them rather than pushing the rule, status line and hint out of the frame.
+  const promptExtra = queueRows.length + (attachments.length === 0 ? 0 : 1) + agentPanelRows;
   const editorRows =
     baseEditorRows === undefined ? undefined : Math.max(1, baseEditorRows - promptExtra);
   const frameRows = liveRegionRows(props.viewport?.rows);
@@ -1530,6 +1561,21 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
               props.toolDisplays,
             );
           }}
+        />
+      )}
+
+      {/* The delegated-agents dock (Phase 2.6.N): a one-line status at rest, expanded by `Down` on an empty composer.
+          It sits between the conversation and the prompt block so it reads as part of the composer, and it is drawn
+          even while a turn runs: watching delegated work is the reason it exists. */}
+      {props.cardDocked !== true &&
+        props.hidden !== true &&
+        props.displaySuspended !== true &&
+        props.paletteOpen !== true && (
+        <AgentsPanel
+          workers={workers}
+          state={agentsPanel}
+          nowMs={props.nowMs}
+          color={color}
         />
       )}
 
@@ -2034,6 +2080,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     mode,
     reasoningEffort,
     reasoningVisible,
+    agentsPanel,
     review,
     toolDisplays,
     markdown,
@@ -3179,6 +3226,64 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     }
     // A pending approval OWNS the keyboard (never opens the palette): the card has taken every key before this point.
     const approvalPending = props.store.getSnapshot().approval !== undefined;
+    // The delegated-agents dock (Phase 2.6.N). `Down` on an empty composer opens it — the key OpenCode and the
+    // comparable agent TUIs use for their bottom sheet — and the dock then owns the arrows while it is expanded.
+    // `Esc` is deliberately NOT its close key while a turn runs: mid-turn Esc is the abort, and a dock must not
+    // take that away. At an idle prompt `Esc` closes it; at the last row `Down` closes it in either state.
+    const dockWorkers =
+      props.delegationHost === undefined
+        ? []
+        : visibleAgents(props.delegationHost.list(), Date.now());
+    if (
+      !approvalPending &&
+      dockWorkers.length > 0 &&
+      editorRef.current.text === '' &&
+      attachmentsRef.current.length === 0
+    ) {
+      const current = props.store.getSnapshot().agentsPanel;
+      const selected = Math.max(0, Math.min(current.selected, dockWorkers.length - 1));
+      const plain = key.ctrl !== true && key.meta !== true && key.shift !== true;
+      if (!current.open && key.downArrow === true && plain) {
+        props.store.setAgentsPanel(true, selected, dockWorkers.length);
+        return;
+      }
+      if (current.open) {
+        if (key.upArrow === true && plain) {
+          props.store.setAgentsPanel(true, Math.max(0, selected - 1), dockWorkers.length);
+          return;
+        }
+        if (key.downArrow === true && plain) {
+          if (selected >= dockWorkers.length - 1)
+            props.store.setAgentsPanel(false, selected, dockWorkers.length);
+          else props.store.setAgentsPanel(true, selected + 1, dockWorkers.length);
+          return;
+        }
+        if (key.escape === true && !isRunning) {
+          props.store.setAgentsPanel(false, selected, dockWorkers.length);
+          return;
+        }
+        if (char === 's' && plain) {
+          const worker = dockWorkers[selected];
+          if (worker !== undefined) {
+            const stopped = props.delegationHost?.stop(worker.id) === true;
+            props.store.note(
+              stopped
+                ? `Stop requested for ${worker.name} · its recorded result is retained.`
+                : `${worker.name} had already settled; nothing was stopped.`,
+            );
+          }
+          return;
+        }
+        if (key.return === true && plain) {
+          if (isRunning)
+            props.store.note('Worker details open when the current turn ends.');
+          else if (popups !== undefined && props.reports?.activity !== undefined)
+            openPopupRoute(popups, { kind: 'report', line: { kind: 'activity' } });
+          else props.store.note('Worker details are unavailable in this chat.');
+          return;
+        }
+      }
+    }
     // Open the palette on a literal '/' at an idle, EMPTY prompt — the discovery entry point (never mid-approval).
     if (
       !approvalPending &&
@@ -3613,6 +3718,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             mode={mode}
             reasoningEffort={reasoningEffort}
             reasoningVisible={reasoningVisible}
+            workers={props.delegationHost?.list() ?? []}
+            agentsPanel={agentsPanel}
             attachments={attachments}
             queue={queue}
             queueControls={queueControls}
@@ -4078,6 +4185,7 @@ export function driveInk(ctx: ChatDriveContext): Promise<ChatDriveOutcome> {
           // wired without it has no `/models` popup (the session's member is withdrawn: `bindModelSwitch`).
           onReseat: ctx.onReseat,
           reports: ctx.reports,
+          delegationHost: ctx.delegationHost,
           // The bound agent's provider id, first on the status line (ADR-0146 §2): read once per mount, from the same view `/agent` reads.
           provider: ctx.boundAgent?.().detail.provider,
           // The inline intro written above the live region before this mount (the first entry then has the blank row between turns above it).

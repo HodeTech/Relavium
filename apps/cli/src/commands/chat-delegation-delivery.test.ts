@@ -142,6 +142,9 @@ describe('delegated result delivery into the parent chat', () => {
       if (launch.status !== 'accepted') return;
 
       await vi.waitFor(() => expect(requests).toHaveLength(2), { timeout: 2_000 });
+      // The host must deliver the one settled result exactly once: the 80 ms delivery timer has fired by now.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(requests).toHaveLength(2);
       const text = requests[1]?.messages
         .flatMap(({ content }) => content)
         .flatMap((part) => (part.type === 'text' ? [part.text] : []))
@@ -168,6 +171,14 @@ describe('delegated result delivery into the parent chat', () => {
             (entry) => entry.role === 'notice' && entry.text.includes('Worker result:'),
           ),
       ).toBe(true);
+      expect(
+        chat
+          .getSnapshot()
+          .state.transcript.some(
+            (entry) =>
+              entry.role === 'user' && entry.text.includes('[Delegated worker result'),
+          ),
+      ).toBe(false);
     } finally {
       unsubscribe();
       await handler.closeDelegations();

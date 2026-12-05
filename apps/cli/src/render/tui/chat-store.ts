@@ -182,6 +182,13 @@ export interface ChatStoreSnapshot {
    *  flipped by `/thinking` + `Ctrl+T`. Independent of whether the turn actually streamed reasoning (the panel is
    *  only rendered when `state.liveReasoning` is non-empty); this is purely the show/hide preference. */
   readonly reasoningVisible: boolean;
+  /**
+   * The delegated-agents panel's own display state (Phase 2.6.N): whether the dock is expanded and which row is
+   * selected. A UI-only toggle — the workers themselves are read live from the delegation host. The dock is shown
+   * whenever a worker exists; `open` only says how much of it is drawn, so a worker that starts while the panel is
+   * collapsed still makes the dock appear without a keypress.
+   */
+  readonly agentsPanel: { readonly open: boolean; readonly selected: number };
   /** The in-flight approval prompt, if a governed tool dispatch is awaiting the user's decision. */
   readonly approval: PendingApproval | undefined;
   readonly review: ToolReviewState | undefined;
@@ -325,6 +332,9 @@ export interface ChatStoreController extends ChatStore {
   /** Toggle the collapsible "thinking" panel's visibility (2.5.H — `/thinking` / `Ctrl+T`); flushes immediately (a
    *  toggle feels instant). A pure UI-view flip — no session/engine effect. */
   toggleReasoning: () => void;
+  /** Open, close or move the delegated-agents dock (Phase 2.6.N). `count` clamps the selected row and closes an empty
+   *  dock; the panel never starts, steers or stops work — the host does that from the selected snapshot. */
+  setAgentsPanel: (open: boolean, selected: number, count: number) => void;
   /** Idempotent command-finally fallback; every admitted compaction also has an engine terminal. */
   clearCompacting: () => void;
   /**
@@ -472,6 +482,12 @@ export function createChatStore(
   let mode: ChatMode = DEFAULT_CHAT_MODE;
   let reasoningEffort: ReasoningEffort | undefined;
   let reasoningVisible = false; // the "thinking" panel is collapsed by default (2.5.H); `/thinking` / Ctrl+T flips it
+  // The delegated-agents dock (Phase 2.6.N): a collapsed one-line status by default; `Down` on an empty composer
+  // expands it. `selected` is clamped to the live worker list on every key, because workers settle and leave.
+  let agentsPanel: { readonly open: boolean; readonly selected: number } = {
+    open: false,
+    selected: 0,
+  };
   let approval: PendingApproval | undefined;
   // The resolver for the in-flight approval promise (set while `approval` is published; cleared on settle).
   let settleApproval: ((answer: ApprovalAnswer) => void) | undefined;
@@ -608,6 +624,7 @@ export function createChatStore(
     mode,
     reasoningEffort,
     reasoningVisible,
+    agentsPanel,
     approval,
     review,
     alwaysConfirm: false,
@@ -653,6 +670,7 @@ export function createChatStore(
       mode,
       reasoningEffort,
       reasoningVisible,
+      agentsPanel,
       approval,
       review,
       alwaysConfirm: alwaysAsked(performance.now()),
@@ -1635,6 +1653,15 @@ export function createChatStore(
     },
     toggleReasoning: () => {
       reasoningVisible = !reasoningVisible;
+      flush();
+    },
+    setAgentsPanel: (open, selected, count) => {
+      const next =
+        count <= 0
+          ? { open: false, selected: 0 }
+          : { open, selected: Math.max(0, Math.min(Math.trunc(selected), count - 1)) };
+      if (next.open === agentsPanel.open && next.selected === agentsPanel.selected) return;
+      agentsPanel = next;
       flush();
     },
     clearCompacting: () => {

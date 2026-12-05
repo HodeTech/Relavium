@@ -361,8 +361,9 @@ export function enterStep(frame: PopupFrame, stepIndex: number): PopupFrame {
 
 export interface PopupNumericEntry {
   readonly value: string;
-  readonly min: number;
-  readonly max: number;
+  /** The integer adjustment bounds; absent for a text-entry amount that is validated when it is answered. */
+  readonly min?: number;
+  readonly max?: number;
 }
 
 export function withEntry(frame: PopupFrame, index: number, entry: PopupNumericEntry): PopupFrame {
@@ -374,7 +375,9 @@ export function withEntry(frame: PopupFrame, index: number, entry: PopupNumericE
             ...state,
             filter: entry.value.slice(0, 32),
             replaceEntry: true,
-            entryBounds: { min: entry.min, max: entry.max },
+            ...(entry.min === undefined || entry.max === undefined
+              ? {}
+              : { entryBounds: { min: entry.min, max: entry.max } }),
           }
         : state,
     ),

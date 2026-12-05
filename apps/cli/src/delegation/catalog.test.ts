@@ -11,6 +11,7 @@ import {
   clampCatalogAgent,
   listDelegableAgents,
   normalizeDelegatedTask,
+  renderDelegatedTask,
   resolveCatalogAgent,
   saveDelegatedDefinition,
 } from './catalog.js';
@@ -81,7 +82,7 @@ describe('the project catalog as a delegation source', () => {
 });
 
 describe('the ephemeral specialist definition', () => {
-  it('builds a validated read-only agent with the role in the system prompt', () => {
+  it('builds a validated read-only agent and keeps the role out of the system prompt', () => {
     const built = buildEphemeralAgent({
       spec: {
         name: 'Data-loss reviewer',
@@ -96,7 +97,10 @@ describe('the ephemeral specialist definition', () => {
     expect(built.agent.id).toBe('data-loss-reviewer');
     expect(built.agent.tools).toEqual(['read_file']);
     expect(built.omittedTools).toEqual(['run_command']);
-    expect(built.agent.system_prompt).toContain('Focus on migration safety');
+    expect(built.agent.system_prompt).not.toContain('Focus on migration safety');
+    expect(
+      renderDelegatedTask({ task: 'Review the change' }, 'Focus on migration safety'),
+    ).toContain('Focus on migration safety');
     expect(built.agent.limits?.max_turns).toBe(8);
   });
 

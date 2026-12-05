@@ -7,7 +7,6 @@ import type {
   DelegationSaveResult,
   EphemeralAgentSpec,
 } from '@relavium/shared';
-import type { DelegationHost } from './host.js';
 
 /**
  * The stable seam between a chat session and the delegation host that is built just after it.
@@ -32,17 +31,30 @@ export interface DelegationDelegates {
   ) => Promise<DelegationSaveResult>;
 }
 
+/**
+ * The host surface the port and its readers need. It is deliberately structural, so a test can bind a small
+ * fake instead of constructing the whole `DelegationHost` (the class satisfies it).
+ */
+export interface DelegationHostHandle {
+  readonly delegates: DelegationDelegates;
+  readonly list: () => readonly import('@relavium/shared').DelegationSnapshot[];
+  readonly result: (id: string) => DelegationResult;
+  readonly resultWasRead: (id: string) => boolean;
+  readonly stop: (id: string) => boolean;
+  readonly close: () => Promise<void>;
+}
+
 export interface DelegationPort {
   readonly delegates: DelegationDelegates;
   /** Attach the host for this session. Idempotent; the last bind wins. */
-  bind(host: DelegationHost | undefined): void;
+  bind(host: DelegationHostHandle | undefined): void;
   /** The live host, or `undefined` before bind / after the session closes. */
-  host(): DelegationHost | undefined;
+  host(): DelegationHostHandle | undefined;
 }
 
 export function createDelegationPort(): DelegationPort {
-  let host: DelegationHost | undefined;
-  const hostOrThrow = (): DelegationHost => {
+  let host: DelegationHostHandle | undefined;
+  const hostOrThrow = (): DelegationHostHandle => {
     if (host === undefined) throw new Error('delegation is not ready for this chat');
     return host;
   };

@@ -15,6 +15,8 @@ export const HINT_LITERAL_FILES: Readonly<Record<string, number>> = {
   // beside the legend (ADR-0145 §3: free text between the keys); the handler is the one `any other key` branch of the card it sits on.
   'render/tui/tool-review-card.ts': 2,
   'render/tui/tool-review-screen.ts': 2,
+  // The compact newline key label the legend builder receives, not a sentence of its own.
+  'render/tui/chat-ink.tsx': 1,
 };
 
 /**
@@ -56,6 +58,12 @@ export const NOT_A_LEGEND: readonly NotALegend[] = [
     contains: 'Ctrl+X then q',
     reason: 'the key sequence label in the /help table, with its description in the next column',
   },
+  {
+    file: 'render/tui/chat-keys.ts',
+    contains: 'Shift+Enter / Ctrl+J',
+    reason: 'the key sequence label in the /help table, with its description in the next column',
+  },
+
   {
     file: 'chat/auto-risks-text.ts',
     contains: 'Esc stops a turn at any time',

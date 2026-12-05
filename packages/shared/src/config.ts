@@ -10,6 +10,7 @@ import {
   positiveInt,
 } from './common.js';
 import { COMMAND_TIMEOUT_SECONDS } from './chat-limits.js';
+import { DELEGATION_MAX_DEPTH } from './delegation.js';
 import { ReviewerConfigSchema } from './reviewer.js';
 import { validateDeclaredEnv } from './declared-env.js';
 import { FS_ROOT_LIMITS } from './fs-root-limits.js';
@@ -362,6 +363,14 @@ export const GlobalConfigSchema = z
         max_tool_turns: chatLimit('max_tool_turns').optional(),
         checkpoint_tool_turns: chatLimit('checkpoint_tool_turns').optional(),
         max_tool_corrections: chatLimit('max_tool_corrections').optional(),
+        // Operator ceilings for the chat and its delegated workers (Phase 2.6.N). A repository may only lower
+        // them; `0` is the documented "no cap" value and never raises a positive operator ceiling.
+        chat_max_cost_microcents: nonNegativeInt.optional(),
+        chat_max_total_tokens: nonNegativeInt.optional(),
+        delegation_max_active: nonNegativeInt.optional(),
+        delegation_max_depth: z.number().int().min(1).max(DELEGATION_MAX_DEPTH).optional(),
+        delegation_child_max_cost_microcents: nonNegativeInt.optional(),
+        delegation_child_max_total_tokens: nonNegativeInt.optional(),
       })
       .strict()
       .optional(),
@@ -423,6 +432,16 @@ export const ChatConfigSchema = z
     auto_compact: z.boolean().optional(),
     compact_threshold: CompactThresholdSchema.optional(),
     max_cost_microcents: nonNegativeInt.optional(), // 0/absent = unbounded; >0 = per-session cap
+    // A whole-session token cap beside the cost cap. Enforced at each turn boundary (not pre-egress): the host
+    // refuses a new turn once the session's recorded input+output tokens cross it. 0/absent = unbounded.
+    max_total_tokens: nonNegativeInt.optional(),
+    // Delegation limits (Phase 2.6.N). `delegation_max_active` 0 = unlimited; absent ⇒ the operator default
+    // (20). `delegation_max_depth` is 1–3 (root chat → worker → its worker). The child caps are per worker and
+    // default to none; a positive parent budget no longer silently creates a one-tenth slice.
+    delegation_max_active: nonNegativeInt.optional(),
+    delegation_max_depth: z.number().int().min(1).max(DELEGATION_MAX_DEPTH).optional(),
+    delegation_child_max_cost_microcents: nonNegativeInt.optional(),
+    delegation_child_max_total_tokens: nonNegativeInt.optional(),
     // The output cap for a chat whose bound agent authors no `max_tokens` (MVP-A7, ADR-0101 amendment of
     // 2026-11-05). Absent ⇒ an Anthropic chat on the official endpoint uses the model's catalog ceiling.
     max_tokens: positiveInt.optional(),

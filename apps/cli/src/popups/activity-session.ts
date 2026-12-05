@@ -2,9 +2,13 @@ import type { DelegationSnapshot } from '@relavium/shared';
 import type { StatusGlyphRole } from '../render/tui/glyphs.js';
 import type { HostedActivityPort, HostedActivitySelection } from '../home/hosted-activity.js';
 import { flowText } from '../render/tui/flow-text.js';
+import { formatElapsed, formatUsd } from '../render/notation.js';
+import { wrapRows } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
+import { copyControlsFor, copyReport } from './popup-copy.js';
 import type { PopupSpec } from './popup-reducer.js';
 import { startPopupWork } from './popup-work.js';
+import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
 import type { ReportOpenRequest } from './report-port.js';
 
 function statusRole(worker: DelegationSnapshot): StatusGlyphRole {
@@ -42,18 +46,29 @@ function statusWord(worker: DelegationSnapshot): string {
 }
 
 function workerDetail(worker: DelegationSnapshot): string {
-  const elapsed = `${Math.max(0, Math.round(worker.elapsedMs / 1000))}s`;
-  return `${statusWord(worker)} · ${elapsed} · ${worker.costMicrocents} microcents${worker.pendingMessages === 0 ? '' : ` · ${worker.pendingMessages} queued`}`;
+  return [
+    statusWord(worker),
+    ...(worker.question === undefined ? [] : ['waiting for an answer']),
+    formatElapsed(worker.elapsedMs),
+    formatUsd(worker.costMicrocents),
+    ...(worker.pendingMessages === 0 ? [] : [`${String(worker.pendingMessages)} queued`]),
+  ].join(' · ');
 }
 
+/**
+ * The report lines, pre-wrapped at the report width. The popup paints each line whole and clips one that is too
+ * wide, so a result left unwrapped would be cut at the frame's edge — the only place a worker's full text can be
+ * read would show one ellipsised line. Wrapping here keeps every word and lets the report's page scroll.
+ */
 function workerReport(worker: DelegationSnapshot, result: string | undefined): readonly string[] {
-  return [
+  const lines = [
     `Worker: ${worker.name}`,
     `Id: ${worker.id}`,
     `Agent: ${worker.agentId} (${worker.source})`,
     `Status: ${statusWord(worker)}`,
-    `Elapsed: ${Math.max(0, Math.round(worker.elapsedMs / 1000))}s`,
-    `Spend: ${worker.costMicrocents} microcents · ${worker.tokens.input} input tokens · ${worker.tokens.output} output tokens`,
+    ...(worker.question === undefined ? [] : [`Question: ${worker.question}`]),
+    `Elapsed: ${formatElapsed(worker.elapsedMs)}`,
+    `Spend: ${formatUsd(worker.costMicrocents)} · ${worker.tokens.input} input tokens · ${worker.tokens.output} output tokens`,
     ...(worker.tools === undefined ? [] : [`Tools: ${worker.tools.join(', ')}`]),
     '',
     'Task:',
@@ -61,6 +76,7 @@ function workerReport(worker: DelegationSnapshot, result: string | undefined): r
     ...(worker.error === undefined ? [] : ['', 'Error:', worker.error]),
     ...(result === undefined ? [] : ['', 'Result:', result]),
   ];
+  return lines.flatMap((line) => wrapRows(line, SETTINGS_REPORT_WIDTH));
 }
 
 function openWorker(
@@ -71,14 +87,18 @@ function openWorker(
 ): PopupOpenResult {
   const read = port.delegations?.result(worker.id);
   const result = read?.status === 'ok' ? read.result : undefined;
+  const reportLines = workerReport(worker, result);
   const rows = [
-    ...(result === undefined
+    ...(result === undefined && worker.error === undefined && worker.question === undefined
       ? []
       : [
           {
             id: 'read',
-            label: 'Read result',
-            detail: 'The worker’s bounded, authorized output.',
+            label: result === undefined ? 'Read details' : 'Read result',
+            detail:
+              result === undefined
+                ? 'The worker’s recorded disposition, question or error.'
+                : 'The worker’s bounded, authorized output.',
           },
         ]),
     ...(worker.status === 'running' || worker.status === 'starting'
@@ -86,7 +106,7 @@ function openWorker(
           {
             id: 'stop',
             label: 'Stop worker',
-            detail: 'Keep its recorded result and lineage.',
+            detail: 'Keep its recorded result in this chat.',
           },
         ]
       : []),
@@ -115,8 +135,9 @@ function openWorker(
       },
       {
         name: 'Result',
-        content: { kind: 'report', lines: workerReport(worker, result) },
+        content: { kind: 'report', lines: reportLines, page: true },
         back: 0,
+        controls: copyControlsFor({ kind: 'report' }),
       },
     ],
   };
@@ -131,13 +152,27 @@ function openWorker(
         return;
       }
       if (row?.id === 'stop') {
-        if (port.delegations?.stop(worker.id) === true) {
-          child.notify(`Stop requested for ${worker.name}.`);
-          child.close('Worker stopped · its recorded result is retained.');
-        } else child.close('The worker was no longer running.');
+        // `stop` is a request on the live worker, never a claim that its cancellation has already settled. Read
+        // the LIVE row first: the popup's list was a snapshot taken when it opened, and a worker that finished
+        // behind it must not be relabelled stopped.
+        const live = port.delegations?.result(worker.id);
+        const current = live?.status === 'ok' ? live.worker : worker;
+        if (current.status !== 'running' && current.status !== 'starting') {
+          child.close(`${worker.name} had already settled; nothing was stopped.`);
+          return;
+        }
+        if (port.delegations?.stop(worker.id) === true)
+          child.close(
+            `Stop requested for ${worker.name} · its recorded result stays available in this chat.`,
+          );
+        else child.close('The worker was no longer running.');
         return;
       }
       child.close();
+    },
+    control: (child, key) => {
+      if (key !== 'c' || child.stepIndex() !== 1) return;
+      copyReport(child, request.port, 'Worker result', reportLines);
     },
   });
 }
@@ -147,21 +182,21 @@ export function openHostedActivityPopup(
   request: ReportOpenRequest,
   port: HostedActivityPort,
 ): PopupOpenResult {
-  const state = port.snapshot();
+  const state = port.snapshot?.();
   const workers = port.delegations?.list() ?? [];
-  const shown = state.active ?? (state.launching ? undefined : state.last);
+  const shown = state?.active ?? (state?.launching === true ? undefined : state?.last);
   const selection: HostedActivitySelection | undefined =
     shown?.runId === undefined ? undefined : { runId: shown.runId, leg: shown.leg };
-  const running = state.active !== undefined;
+  const running = state?.active !== undefined;
   const rows = [
     ...workers.map((worker) => ({
       id: `delegate:${worker.id}`,
-      label: `${worker.name} · ${statusWord(worker)}`,
-      detail: worker.task,
+      label: `${worker.name} · ${statusWord(worker)}${worker.question === undefined ? '' : ' · waiting'}`,
+      detail: worker.question ?? worker.task,
       tail: {
         status: statusRole(worker),
-        words: statusWord(worker),
-        after: `${Math.max(0, Math.round(worker.elapsedMs / 1000))}s`,
+        words: worker.question === undefined ? statusWord(worker) : 'waiting',
+        after: formatElapsed(worker.elapsedMs),
       },
     })),
     ...(selection === undefined
@@ -174,14 +209,14 @@ export function openHostedActivityPopup(
               ? 'Closing the view leaves the workflow running.'
               : 'Read the recorded outcome.',
           },
-          ...(running && state.active?.cancelling !== true
+          ...(running && state?.active?.cancelling !== true
             ? [{ id: 'workflow-stop', label: 'Stop workflow', detail: 'Review before cancelling.' }]
             : []),
         ]),
     { id: 'close', label: 'Close' },
   ];
-  let status: string = state.last?.terminal.disposition ?? 'Not started';
-  if (running) status = state.active?.cancelling === true ? 'Cancelling' : 'Running';
+  let status: string = state?.last?.terminal.disposition ?? 'Not started';
+  if (running) status = state?.active?.cancelling === true ? 'Cancelling' : 'Running';
   const pieces: string[] = [];
   if (workers.length > 0)
     pieces.push(`${workers.length} delegated worker${workers.length === 1 ? '' : 's'}`);
@@ -189,7 +224,7 @@ export function openHostedActivityPopup(
   const lead =
     pieces.length > 0
       ? pieces.join(' · ')
-      : state.launching
+      : state?.launching === true
         ? 'Workflow is starting. Reopen /activity when it starts.'
         : 'No background work in this chat.';
   const selectedWorkerId = (rowId: string): string | undefined =>

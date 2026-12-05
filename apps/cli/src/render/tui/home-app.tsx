@@ -257,6 +257,8 @@ function ChatRegion(
     provider?: string | undefined;
     /** Whether the composer draws its cursor cell: `false` while a popup is drawn over the chat, whose keys they are (ADR-0148 §2). Absent ⇒ drawn. */
     composerCursor?: boolean | undefined;
+    /** The delegated workers this chat owns (Phase 2.6.N): the agents dock reads its live snapshots. */
+    delegationHost?: import('../../delegation/port.js').DelegationHostHandle | undefined;
   }>,
 ): ReactElement {
   // A reseat replaces the view store while preserving sessionId and RootApp. Reset Static's
@@ -275,6 +277,7 @@ function ChatRegion(
     mode,
     reasoningEffort,
     reasoningVisible,
+    agentsPanel,
     review,
     toolDisplays,
     markdown,
@@ -335,6 +338,8 @@ function ChatRegion(
         mode={mode}
         reasoningEffort={reasoningEffort}
         reasoningVisible={reasoningVisible}
+        workers={props.delegationHost?.list() ?? []}
+        agentsPanel={agentsPanel}
         attachments={props.attachments}
         queue={queue}
         queueControls={queueControls}
@@ -1340,6 +1345,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             editor={state.input}
             composerCursor={drawing === undefined}
             provider={state.session.provider}
+            delegationHost={state.session.delegationHost}
             overlays={flags}
             palette={state.palette}
             search={state.search}

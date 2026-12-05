@@ -1,5 +1,7 @@
 import {
   CHAT_LIMITS,
+  DELEGATION_DEFAULT_MAX_ACTIVE,
+  DELEGATION_DEFAULT_MAX_DEPTH,
   INSTRUCTION_DEFAULTS,
   NOTE_DEFAULTS,
   SKILL_DEFAULTS,
@@ -98,6 +100,20 @@ export interface ResolvedChatConfig {
   readonly compactThreshold: ChatConfig['compact_threshold'];
   /** `[chat].max_cost_microcents` — per-session pre-egress cost cap (0/absent ⇒ unbounded; same ADR-0028 governor). */
   readonly maxCostMicrocents: ChatConfig['max_cost_microcents'];
+  /** `[chat].max_total_tokens` — a turn-boundary token cap for the whole session. 0/absent ⇒ unbounded. */
+  readonly maxTotalTokens?: ChatConfig['max_total_tokens'] | undefined;
+  /** The effective live-worker ceiling for this chat's delegation tree. 0 ⇒ unlimited; absent ⇒ the default 20. */
+  readonly delegationMaxActive?: number | undefined;
+  /** The effective delegation depth: 1 (no child workers) to 3 (root → worker → its worker). Absent ⇒ 3. */
+  readonly delegationMaxDepth?: number | undefined;
+  /** A per-worker cost cap, on top of the tree's main cap. 0/absent ⇒ no separate slice. */
+  readonly delegationChildMaxCostMicrocents?:
+    | ChatConfig['delegation_child_max_cost_microcents']
+    | undefined;
+  /** A per-worker token cap. 0/absent ⇒ no separate slice. */
+  readonly delegationChildMaxTotalTokens?:
+    | ChatConfig['delegation_child_max_total_tokens']
+    | undefined;
   /** `[chat].max_tokens` — the output cap for a chat agent that authors none (MVP-A7; ADR-0101 amendment). */
   readonly maxTokens: ChatConfig['max_tokens'];
   /** `[chat].on_exceed` — action when the cost cap trips (in an interactive REPL, `pause_for_approval`
@@ -316,6 +332,27 @@ export function resolveChatLimit(
   return describeChatLimit(key, project, workspace, global).value;
 }
 
+/**
+ * Resolve a budget or worker/depth ceiling: the repository's project → workspace value, capped by the
+ * operator's `[preferences]` value. `0` is "no cap" at both layers, so it never raises a positive ceiling:
+ * an operator cap survives a repository's `0`, and a repository cap applies when the operator set none. Any
+ * other pair takes the lower value. This is the budget counterpart of {@link describeChatLimit}'s lower-only
+ * rule, written as one function so the six keys cannot drift.
+ */
+function resolveCapped(
+  projectValue: number | undefined,
+  workspaceValue: number | undefined,
+  operatorValue: number | undefined,
+  absentDefault?: number,
+): number | undefined {
+  const repository = projectValue ?? workspaceValue;
+  if (operatorValue === undefined || operatorValue === 0) {
+    return repository ?? absentDefault;
+  }
+  if (repository === undefined || repository === 0) return operatorValue;
+  return Math.min(repository, operatorValue);
+}
+
 export function describeChatLimit(
   key: ChatLimitKey,
   project: ProjectConfig['chat'],
@@ -452,7 +489,40 @@ function resolveChat(
     maxMessages: p?.max_messages ?? w?.max_messages,
     autoCompact: describeCompactionPreference('auto_compact', p, w, global).value,
     compactThreshold: describeCompactionPreference('compact_threshold', p, w, global).value,
-    maxCostMicrocents: p?.max_cost_microcents ?? w?.max_cost_microcents,
+    maxCostMicrocents: resolveCapped(
+      p?.max_cost_microcents,
+      w?.max_cost_microcents,
+      global?.preferences?.chat_max_cost_microcents,
+    ),
+    maxTotalTokens: resolveCapped(
+      p?.max_total_tokens,
+      w?.max_total_tokens,
+      global?.preferences?.chat_max_total_tokens,
+    ),
+    delegationMaxActive:
+      resolveCapped(
+        p?.delegation_max_active,
+        w?.delegation_max_active,
+        global?.preferences?.delegation_max_active,
+        DELEGATION_DEFAULT_MAX_ACTIVE,
+      ) ?? DELEGATION_DEFAULT_MAX_ACTIVE,
+    delegationMaxDepth:
+      resolveCapped(
+        p?.delegation_max_depth,
+        w?.delegation_max_depth,
+        global?.preferences?.delegation_max_depth,
+        DELEGATION_DEFAULT_MAX_DEPTH,
+      ) ?? DELEGATION_DEFAULT_MAX_DEPTH,
+    delegationChildMaxCostMicrocents: resolveCapped(
+      p?.delegation_child_max_cost_microcents,
+      w?.delegation_child_max_cost_microcents,
+      global?.preferences?.delegation_child_max_cost_microcents,
+    ),
+    delegationChildMaxTotalTokens: resolveCapped(
+      p?.delegation_child_max_total_tokens,
+      w?.delegation_child_max_total_tokens,
+      global?.preferences?.delegation_child_max_total_tokens,
+    ),
     maxTokens: p?.max_tokens ?? w?.max_tokens,
     onExceed: p?.on_exceed ?? w?.on_exceed,
     strictCostCap: (p?.strict_cost_cap ?? w?.strict_cost_cap) === true,

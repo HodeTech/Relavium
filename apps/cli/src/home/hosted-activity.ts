@@ -18,11 +18,28 @@ export interface HostedActivityDelegations {
   readonly stop: (id: string) => boolean;
 }
 
+/**
+ * The one `/activity` view of a chat. The workflow half is present only on the Home, which owns a hosted run; a
+ * stand-alone chat wires only {@link delegations}, over the empty snapshot {@link createDelegationsActivityPort}
+ * builds, so the same popup serves both surfaces and never claims a run the chat does not have.
+ */
 export interface HostedActivityPort {
   readonly snapshot: () => RunHostSnapshot;
   readonly watch: (selection: HostedActivitySelection) => Promise<void>;
   readonly stop: (selection: HostedActivitySelection) => Promise<void>;
   readonly delegations?: HostedActivityDelegations;
+}
+
+/** The `/activity` port of a chat with no hosted run: delegated workers only, and no workflow action can appear. */
+export function createDelegationsActivityPort(
+  delegations: HostedActivityDelegations,
+): HostedActivityPort {
+  return {
+    snapshot: () => ({ launching: false, active: undefined, last: undefined }),
+    watch: () => Promise.resolve(),
+    stop: () => Promise.resolve(),
+    delegations,
+  };
 }
 
 function sameLeg(

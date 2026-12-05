@@ -913,7 +913,7 @@ describe('chatCommand', () => {
     {
       label: 'activity in standalone chat',
       command: '/activity',
-      expectedErr: '/activity is available in a Home chat:',
+      expectedErr: 'Activity is available in an interactive chat.',
     },
     {
       label: '/cost (read-only, $0 spend)',

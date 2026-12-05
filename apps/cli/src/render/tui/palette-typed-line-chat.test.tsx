@@ -90,7 +90,7 @@ describe('a line typed in the palette of a stand-alone chat', () => {
     },
   );
 
-  it.each(['/resume', '/res', '/sta', '/zzsav', '/su', '/zzend', '/ini', '/zzsa'])(
+  it.each(['/resume', '/res', '/zzsta', '/zzsav', '/su', '/zzend', '/ini', '/zzsa'])(
     '%s, which matches no row that may be run or has none highlighted, is sent as typed and runs no row in its place',
     async (line) => {
       const { h, submitted } = mountChat();

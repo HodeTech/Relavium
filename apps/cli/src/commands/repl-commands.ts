@@ -464,6 +464,12 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
         description: 'Watch, read or stop hosted work and delegated workers.',
         surface: 'popup',
       },
+      'standalone-chat': {
+        group: 'inspect',
+        rank: 45,
+        description: 'Read or stop this chat’s delegated workers.',
+        surface: 'popup',
+      },
     },
   },
   {
