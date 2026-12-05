@@ -16,8 +16,12 @@ links to those records instead of restating them ([History](#history)).
 
 **Current milestone (2026-12-05).** MVP-5 merged in [PR #104](https://github.com/HodeTech/Relavium/pull/104)
 as `670c2386`. [MVP-6](phases/mvp-6.md) has completed its three implementation steps and both independent
-review rounds on `development`. [PR #105](https://github.com/HodeTech/Relavium/pull/105) is open; [close-out evidence](phases/mvp-6/implementation-log.md) tracks final checks
-and the maintainer PR review.
+review rounds on `development`. [PR #105](https://github.com/HodeTech/Relavium/pull/105) is open;
+the [follow-up plan](phases/mvp-6/authoring-from-chat-follow-up.md) now includes accepted
+[ADR-0196 staged qualification](../decisions/0196-qualify-marked-workflow-admission-by-run-profile.md).
+The initial tool-free text/data profile, private launch and separately owed remaining profiles/producers
+are not yet qualified. The [implementation record](phases/mvp-6/implementation-log.md)
+tracks their evidence, final checks and the maintainer PR review.
 
 <a id="what-is-active-now"></a>
 
@@ -622,7 +626,12 @@ MVP-10. The milestones keep their numbers, which are cited across the documents.
 MVP-1, MVP-2, MVP-3 (with MVP-3b/3c/3d), MVP-4, MVP-8 and MVP-11 are complete on `main`
 (MVP-11 merged in PR #103 on 2026-11-28). MVP-5 merged in [PR #104](https://github.com/HodeTech/Relavium/pull/104)
 as `670c2386`. MVP-6 is built on `development` and goes through the final [PR #105](https://github.com/HodeTech/Relavium/pull/105) gate.
-Before completing the MVP-6 gate, the accepted [authoring and private-run follow-up](phases/mvp-6/authoring-from-chat-follow-up.md) adds ADR-0195 admission/recovery as a prerequisite to ADR-0194 normal-chat authoring and the explicit library.
+Before completing the MVP-6 gate, the accepted [authoring and private-run follow-up](phases/mvp-6/authoring-from-chat-follow-up.md)
+adds ADR-0195 admission/recovery as a prerequisite to ADR-0194 normal-chat authoring and the explicit library.
+[ADR-0196](../decisions/0196-qualify-marked-workflow-admission-by-run-profile.md) stages that prerequisite:
+0a/0b and producer-specific gates before the first reviewed private/generated tool-free text/data workflow;
+0c (remaining profiles and producers, including media) remains owed independently. No marked production
+launch or general follow-up close-out is qualified yet.
 The implementation queue after that gate is **MVP-7 → MVP-9 → MVP-10**.
 
 **Owed before v0.2.0 (recorded rulings):** the liveness-1 ruling (a 0.1.x run settled by a newer reconcile, MVP-1

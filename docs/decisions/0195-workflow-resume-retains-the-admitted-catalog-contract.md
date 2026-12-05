@@ -30,6 +30,13 @@ Distinguish new dispatch from recovering already accepted work.**
 
 ### A. Attest exact effective admission
 
+> Amended 2026-12-05 by [ADR-0196](0196-qualify-marked-workflow-admission-by-run-profile.md):
+> the all-fresh-producer rollout is temporarily staged by qualified admission
+> profile and producer. Version 1 is the staging contract and remains
+> dispatch-disabled; version 2 identifies the initial reviewed, tool-free
+> text/data profile exclusively. Later profiles require distinct versions
+> and qualification; the original final all-producer obligation remains.
+
 Add a nullable, persisted-only integer `catalog_admission_version` field to
 the durable RunRow by additive migration: NULL for historical unmarked runs,
 1 for the candidate-aware contract defined here. It is not authored YAML,
@@ -88,6 +95,13 @@ host provider resolver, cost governor and egress floor.
 
 ### C. Resume admission follows the checkpoint
 
+> Amended 2026-12-05 by [ADR-0196](0196-qualify-marked-workflow-admission-by-run-profile.md):
+> catalog-blocked new work requires a distinct durable protected suspension
+> with original attempt/deadline, explicit continue/reinspect and confirmed
+> abandonment without dispatch. Existing historical media recovery remains
+> conditional on sufficient original identity; marked paid-job qualification
+> is separate and remains owed.
+
 For a marked run, reconstruct authoritative checkpoint under the existing
 lease and verify the immutable graph/inputs/authority identity. Do not
 require current model capabilities for nodes already terminal in the
@@ -135,6 +149,14 @@ provenance; when existing identity cannot support safe continuation, refuse
 rather than guess.
 
 ### D. Downgrade boundary
+
+> Amended 2026-12-05 by [ADR-0196](0196-qualify-marked-workflow-admission-by-run-profile.md):
+> strict replay alone cannot protect a suspended run from tolerant older
+> reconciliation. Require database-enforced hold and explicit fenced
+> transitions plus actual predecessor mutation-refusal evidence (including
+> an already-open connection after lease expiry), and prove first-profile
+> readers reject later contract versions before dispatch/gate commitment.
+> Require D64's separate security sitting before each activation.
 
 > Amended 2026-12-05 (initial publication ordering): the run/snapshot/row
 > marker remain atomic with `run:started`. The existing lease can only be

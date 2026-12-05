@@ -39,6 +39,14 @@ recursive or nested orchestration, child lineage, automatic result delivery
 into model context and general workflow composition remain out of this slice.
 Private workflow execution depends on ADR-0195, including resume authority.
 
+> Amended 2026-12-05 by [ADR-0196](0196-qualify-marked-workflow-admission-by-run-profile.md):
+> initial private workflow execution is limited to the independently qualified,
+> user-operated, tool-free text/data contract and its producer-specific gates.
+> The generated-artifact policy remains a ceiling, not activation of read-only
+> tool grants. Other profiles and saved/library launch paths require separate
+> qualification; the one-shot agent contract stays separate. No launch
+> follows from design acceptance alone.
+
 ### A. Authoring and validation from a conversation
 
 - Keep the isolated auxiliary authoring request. A live interactive chat may

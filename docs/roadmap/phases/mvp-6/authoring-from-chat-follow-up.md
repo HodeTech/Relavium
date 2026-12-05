@@ -1,9 +1,9 @@
 # MVP-6 follow-up — author directly from chat, run privately, reuse a library
 
-- **Status**: Accepted design; implementation in progress. Durable admission foundation and isolated private preview implemented; private launch and library acceptance remain open.
+- **Status**: Accepted design; implementation in progress. Durable admission foundation and isolated private preview implemented. ADR-0196 stages initial tool-free text/data qualification; no marked production producer, private launch or library acceptance yet.
 - **Date**: 2026-12-05
 - **Baseline**: `development` at `04b5baf1` (PR #105). Observations include the earlier reporting baseline `bf7e08d3`; the concat guide correction has since landed.
-- **Decisions**: [ADR-0194](../../../decisions/0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md) and its prerequisite [ADR-0195](../../../decisions/0195-workflow-resume-retains-the-admitted-catalog-contract.md).
+- **Decisions**: [ADR-0194](../../../decisions/0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md) and its prerequisite [ADR-0195](../../../decisions/0195-workflow-resume-retains-the-admitted-catalog-contract.md), amended by [ADR-0196](../../../decisions/0196-qualify-marked-workflow-admission-by-run-profile.md).
 - **Scope**: Interactive CLI Home and standalone chat; shared deterministic validation and existing run/session engines. User-operated local benign text/data work only; no model-initiated delegation, command delegation, general background orchestration, new dependency or new surface.
 
 ## Observed journey and root causes
@@ -34,42 +34,122 @@ ADR acceptance.
 
 | Step | Work and acceptance |
 | --- | --- |
-| 0 · Resume admission prerequisite (ADR-0195) | Add marker migration, exact post-augmentation graph admission, ordered replay barrier, route consistency, checkpoint-aware continuation and new-dispatch checks. Establish private/generated authority binding contract and test downgrade protection before enabling Step 1. Correct stale pre-augmentation comment. |
-| 1 · Normal chat → reviewed private run → result (ADR-0194) | Isolated kind-aware authoring, paste validation, idle review, source identity, host-private custody, provenance and exact authority binding; wire private fresh workflow marker, pause/resume, one-shot result, explicit Keep/attach/publication, and shared /author and /create. Preserve Plan, queue and permission behavior. |
-| 2 · Installed library and customization (ADR-0194) | Lazy offline templates and bounded personal custody; explicit source-qualified browse/search and review of variants. No implicit global migration, shadowing or publication. Provenance, source/route and confirmation rules apply unchanged; collect install/package evidence. |
+| 0a · Shared resume admission foundation (ADR-0195/0196) | Marker migration and version/barrier agreement, exact effective graph admission, ordered replay, route consistency and checkpoint-aware new-dispatch checks; general compatibility, private non-authorizing binding and mandatory durable block/DB guard. Foundation exists in part; finish and qualify it. |
+| 0b · Initial text/data admission and recovery (ADR-0196) | Positively classify tool-free v2 and qualify its first private/generated producer under 0a and Step 1; actual predecessor mutation refusal, resume/retry/gate, explicit continue and abandon. No marked production before its gates pass. |
+| 1 · Normal chat → reviewed private run → result (ADR-0194) | Isolated kind-aware authoring, paste validation, idle review, source identity, host-private custody, provenance and exact authority binding; wire only the qualified private workflow profile, pause/resume, separate one-shot result, explicit Keep/attach/publication, and shared /author and /create. Preserve Plan, queue and permission behavior. |
+| 2 · Installed library and customization (ADR-0194) | Lazy offline templates and bounded personal custody; explicit source-qualified browse/search and review of variants. No implicit global migration, shadowing or publication. Provenance, source/route and confirmation rules apply unchanged; qualify each managed launch producer before enabling it and collect install/package evidence. |
+| 0c · Remaining admission profiles and producers (ADR-0195/0196) | Separate qualification of workflow read-only-tool, asynchronous media and remaining general supported profiles and all fresh producers. May follow initial text/data activation; general resume and follow-up close-out remain open until complete. No widening of v2. |
 
-## Step 0 acceptance — admission and recovery
+## Step 0a acceptance — shared admission and recovery foundation
 
 - Additive migration leaves existing snapshot bytes, inputs, events and
   historical rows intact; marker is persisted-only (no logical RunSchema or
-  CLI JSON row leakage). Test real current shell and Home creation, exact
-  effective augmented graph including tools, inherited/overridden route and
-  ordered fallbacks, and starter-atomic marker and pre-dispatch replay barrier. Failed preflight does
-  not attest a run. Test all dispositions in ADR-0195, including unknown
-  non-null, known prior contract and row/event mismatch.
-- Use actual immutable predecessor executable/reader in downgrade acceptance;
-  prove marked replay refuses before registration/scheduling/egress, releases
-  lease, and read-only history works. Test interrupted initial publication
-  leaves no resumable marked prefix without the barrier. Document minimum
-  qualifying build and supported separate-home/backup rollback remedy.
-- Legacy unmarked controls: explicit verified fallback satisfies modalities
-  and tools on one candidate, unsupported/split-candidate/missing metadata
-  refuses, no generative-primary fallback, inherited modality compatibility.
-  Marked fallback-bearing workflow pauses and resumes; inherited capability
-  loss refuses before gate/dispatch with parked state unchanged. Restored
-  capability resumes from exact snapshot; otherwise explain fresh reviewed
-  run remedy. Non-dispatching budget rejection needs no key/provider/MCP
-  and preserves strict replay and existing ownership boundaries.
-- Verify the same exact eligible custom/official route at preflight, fresh
-  dispatch and resume; unknown custom capabilities never borrow official
-  generative support. A verified pending paid job can be recovered when a
-  completed or future node's capability changes, at its original route and
-  frozen cost basis, without new submission. Mixed checkpoint recovery
-  retains result and parks refused future work; retry requires fresh
-  dispatch admission. Changed/unverifiable paid-job route refuses; no
-  fallback reattachment. Test media-only, mixed and expired/retry cases,
-  with no real provider expense. Local rejection precedes key/secret/MCP
-  resolution. Preserve in-process gate and non-dispatching paths.
+  CLI JSON row leakage). Verify starter-atomic marker/snapshot and the
+  first-owned-event barrier before dispatch, exact frozen graph and
+  authority binding agreement. Opening DB or failed preflight does not
+  attest a run. Test historical NULL, dispatch-disabled staging version 1,
+  v2, unknown non-null, unsupported recognized version and row/event or
+  binding mismatch; do not rewrite any old records.
+- Preserve legacy unmarked controls: explicit verified fallback satisfies
+  modalities and tools on one candidate, unsupported/split-candidate/missing
+  metadata refuses, no generative-primary fallback, inherited modality
+  compatibility. No silent change in existing shell/Home admission.
+- Prove strict replay and lease release on incompatible continuation before
+  registration/scheduling, key/secret/provider/MCP resolution, gate
+  commitment or egress. Test interrupted initial publication leaves no
+  resumable marked prefix without the barrier; read-only tolerant history
+  remains inspectable. Pin exact checkpoint/gate selection under the lease.
+  Preserve in-process gate paths and non-dispatching budget rejection with
+  strict identity/replay/ownership, with no new dispatch or key/MCP setup.
+- Implement ADR-0196 C's real admission-blocked suspension under paused
+  status, with typed event and derived durable hold enforced atomically
+  before releasing the lease. SQLite-enforced refusal of incompatible
+  mutation (not just an application check), atomic fenced continue/release
+  and confirmed abandonment; no fabricated gate/job and no release window.
+  Preserve original graph, authority, checkpoint, outputs, attempts,
+  deadline, cost and gate/budget state across interruption.
+- Actual immutable predecessor executable acceptance: a connection opened
+  before migration, a new connection and startup reconciliation after
+  lease expiry cannot terminally settle, delete or otherwise mutate the
+  held run, including replay of a stale outbox terminal. Prove
+  no mutation or dispatch on incompatible continuation and durable successful
+  current transitions; archived parser-only evidence is insufficient.
+  Record actual executable/build, minimum qualifying build and supported
+  separate-home/backup rollback remedy.
+
+## Step 0b acceptance — initial v2 tool-free text/data profile
+
+- Qualify only the profile and producer matrix defined by ADR-0196.
+  Positive classification of the exact frozen effective graph and invocation
+  follows generated policy and verifies all effective tool grants are empty,
+  inputs and outputs are text/data, only the allowed built-in node kinds
+  and merge strategies are present (no authored JavaScript transform or
+  condition), no external artifact references or implicit context/effect,
+  and only verified official chat route candidates are effective. Cover inherited model, node override, ordered fallback,
+  eligible primary with ineligible or unknown fallback, custom endpoints
+  borrowing official labels, changed endpoint, read-only-tool and other
+  profile exclusions. Check effective eligibility at preflight, fresh and
+  resumed dispatch and retry/fallback boundaries; earlier successful
+  validation is not sufficient.
+- Private/generated reviewed workflow only: exact source/receipt/digest,
+  route/effort, workspace scope, current parent/host ceilings, original
+  durable authority binding and separate user confirmation. Stale review
+  returns to review. Ordinary shell/Home stay historical until their own
+  qualifying evidence; known managed saved/library entries cannot be
+  launched through an unmarked shortcut. Standalone AgentSession is not a
+  marked workflow producer.
+- Marked fallback-bearing text workflow pauses, resumes and selects exact
+  checkpoint/gate under lease; capability/identity loss refuses before
+  new gate commitment and provider dispatch. Verify later runnable work
+  can park after completed work or a consumed retry; restart restores
+  original deadline, settled output/cost, exactly the next eligible
+  attempt and frozen snapshot/authority. Test restored route continuation,
+  retry expiry/exhaustion and changed route/scope refusal; no renewed budget.
+  Include non-dispatching budget rejection and independently confirmed
+  durable abandonment with an unavailable original route/workspace, no
+  key/model calls, preserved history and post-settlement-only scratch cleanup.
+- Test v2 reader rejects a later-profile version before key/secret
+  resolution or gate commitment. Retain the actual qualifying v2
+  executable for later activation's predecessor tests. Record the initial
+  profile and actual predecessor evidence, minimum qualifying build,
+  user-facing disclosure/recovery reference and remaining gates before
+  enabling this producer. Full D64 cumulative review and distinct security
+  sitting, plus the Step 1 producer/custody and generation-security gates,
+  remain mandatory.
+
+## Step 0c acceptance — remaining profiles and all fresh producers
+
+These are owed independently of initial 0b qualification and do not block
+the first separately qualified tool-free private launch. They are not
+implemented or accepted by ADR-0196 alone.
+
+- Qualify a separately versioned read-only-tool profile under the generated
+  ceiling and current parent grants, protected paths and verified scope;
+  qualify other eligible general workflow capability classes without
+  silently broadening v2. Verify exact post-augmentation graph including
+  authorized MCP tools where applicable, inherited/overridden model and
+  every eligible fallback under the relevant profile. No new effect
+  authority follows from qualification. Verify eligible custom/official
+  routes consistently at preflight, fresh dispatch and resume without
+  inferring support from unknown custom capabilities.
+- A verified pending paid job can be recovered when a completed or future
+  node's capability changes, at its original route and frozen cost basis,
+  without new submission. Prove stable original provider/account or
+  non-secret credential continuity, not keychain/env source labels. Mixed
+  checkpoint recovery retains result and parks refused future work; retry
+  after loss/expiry requires fresh dispatch admission. Changed/unverifiable
+  paid-job route refuses; no fallback reattachment. Test media-only, mixed
+  and expired/retry cases with no real provider expense. Existing unmarked
+  media recovery remains subject to safe original identity under ADR-0195 C.
+- Test real shell, ordinary Home, managed saved/library and any other
+  supported fresh producer with exact reviewed profile admission and
+  provenance, marker, authority and frozen graph as applicable, continuation,
+  gate and downgrade evidence. Prove earlier qualifying executables reject
+  each later contract version and cannot mutate its held run. Record
+  each version/producer's minimum actual build, applicable full D64
+  reviews, security sitting, disclosure and release/rollback evidence.
+  The temporary rollout ends only after the maintainer accepts these
+  outstanding full ADR-0195 gates.
 
 ## Step 1 acceptance — reviewed authoring, private custody and result
 
@@ -104,13 +184,15 @@ ADR acceptance.
   ceiling/current parent grants. Private artifacts are self-contained;
   external reference refusal and explicit embedding from a verified project
   are distinct. Test protected paths unchanged, no model grant to private
-  roots, no commands, external connections or secret slots. Test all
-  fresh workflow creation paths with private review, marker and admitted
-  authority metadata; pause/resume under original verified workspace,
+  roots, no tools in initial v2, no commands, external connections or secret
+  slots. Test fresh private/generated workflow path with private review,
+  v2 marker and admitted authority metadata; pause/resume under original
+  verified workspace,
   including resumer in a different cwd, missing/replaced original scope,
   changed scope/grant/route, refused escalation, explicit permitted
-  reinspection and restore-or-restart remedy. A persisted ceiling never
-  supplies a fresh grant. Test post-augmentation rejection even with
+  reinspection and restore-or-restart/abandon remedy. Other fresh producers
+  and profiles require their own evidence before enablement under 0c.
+  A persisted ceiling never supplies a fresh grant. Test post-augmentation rejection even with
   successful earlier validation.
 - **Lifecycle, recovery and limits:** 0700/0600, Windows ownership assumptions,
   bounded quotas, cross-process contention, atomic publish, identity and
@@ -135,8 +217,8 @@ ADR acceptance.
   separation cannot be proven.
 - **Dedicated generation-security gate:** schema validity is necessary and
   insufficient; explicit grant clamp to current parent and narrower policy,
-  no secret values/slots, generated prompt untrusted and ADR-0060 data
-  boundaries preserved. Independent review of source/receipt, authority,
+  no secret values/slots, explicitly tool-free initial v2 effective graph,
+  generated prompt untrusted and ADR-0060 data boundaries preserved. Independent review of source/receipt, authority,
   protected storage, provenance, publication, results and resume. Prove
   no malformed draft reaches execution, no hidden context transfer and no
   implicit durable save. No remote live fixture needed.
@@ -148,7 +230,9 @@ ADR acceptance.
   files untouched. Browse Project/Library/Temporary with distinct source
   and custody. All bundled templates are validated benign tool-free data
   tasks. Personal variants preserve generated origin/ceiling and the library
-  scope; never write back or overwrite an installed template. Test route/
+  scope; never write back or overwrite an installed template. Template
+  launch only after independent source/producer qualification under the
+  admission profile; no historical shortcut for managed definitions. Test route/
   effort override, ordinary task input, input/output inspection, definition
   Edit and reviewed copy, as well as limits and explicit discard/export.
 - User-facing disclosure of private versus project versus library definition
@@ -176,10 +260,16 @@ ADR acceptance.
   [events](../../../reference/contracts/sse-event-schema.md),
   [database schema and non-DB store inventory](../../../reference/shared-core/database-schema.md).
   Add a canonical CLI artifact/library custody reference for concrete
-  storage, caps, metadata, projection and recovery, linked from the inventory.
-  Track each implementation checkpoint, focused results, deferred gates and
-  reviewed revision in [implementation-log.md](implementation-log.md).
-  Do not mark general 2.6.N/O/P complete.
+  storage, caps, metadata, projection, profile/producer disclosure and
+  recovery (restore/new-run/abandon), linked from the inventory, CLI
+  commands and chat reference before enabling a producer.
+  Track each implementation checkpoint, focused results, deferred gates,
+  reviewed revision and actual qualifying/predecessor executable in
+  [implementation-log.md](implementation-log.md); record the exact minimum
+  qualifying build and supported rollback procedure in release evidence.
+  General ADR-0195 qualification and this follow-up remain open until
+  0c and all producer gates are accepted. Do not mark general 2.6.N/O/P
+  complete.
 
 ## Design review disposition (2026-12-05)
 
@@ -196,3 +286,20 @@ implementation/test passage.
 | Provenance lost on save/reopen; private-store concurrency, lifecycle, reference root, library ambiguity | ADR-0194 B–C/E: host-owned ledger, distinct sources, concrete custody/retention and quotas, no implicit references or global adoption. Step 1/2. |
 | Result display/attachment mixed with model or operator evidence; overrides/edit and no-project review unspecified | ADR-0194 B/D: typed display projection, untrusted attachment provenance, separate edit/input/override, explicit destination; Step 1. |
 | Planning and link/canonical consistency; stale baseline and vague example limits | ADR-0195 prerequisite, updated reviewed baseline, explicit report headings and limits; acceptance-stage roadmap/ADR linkage and implementation-stage canonical contract updates. |
+
+
+## ADR-0196 design review disposition (2026-12-05)
+
+The three supplied reviews converge on staging the initial profile but
+require a non-reusable version, a positive capability check, and a durable
+protected block. ADR-0196 is Accepted with these corrections; none is a
+claim of implementation or acceptance-test passage.
+
+| Finding | Decision / acceptance gate |
+| --- | --- |
+| Profile vs producer, initial ceiling, reviewed authority and positive route proof | ADR-0196 A–B: v2 explicitly tool-free subset of generated ceiling; all candidates verified official chat only; exact receipt and binding; matrix keeps other launches out until qualified. 0b/1 and later 0c. |
+| Contract/profile identity and earlier readers | ADR-0196 A/C: v1 staging refuses dispatch, v2 never reused, later versions refuse before key/gate commitment. Shared barrier and actual executable evidence, 0a/0b/0c. |
+| Tolerant predecessor reconciliation; durable retry, deadline and blocked run | ADR-0196 C: paused admission-blocked event, event-derived hold, mandatory database enforcement and fenced transitions; actual predecessor and pre-migration connection tests. 0a/0b. |
+| Original identity lost or scope unavailable | Explicit no-dispatch abandonment with terminal history preserved and cleanup after settlement. 0b. |
+| Delivery prerequisite, paid media continuity and outstanding qualification | 0a/0b before initial producer activation; 0c media, read-only-tool and remaining profiles/producers separately owed. ADR-0195 amended without weakening historical safe identity rule. |
+| ADR format, amendment linkage, evidence/disclosure and exit criteria | Dated ADR amendments, plan and live-status linkage; implementation-stage canonical references, reviewed revisions, minimum build and D64 evidence required before activation; no general close-out yet. |
