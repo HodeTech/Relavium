@@ -68,6 +68,7 @@ describe('buildDefaultChatAgent', () => {
       'make_directory',
       'move_file',
       'delete_file',
+      'text_perspectives',
     ]);
     expect(agent.system_prompt).toContain('same turn');
     // ADR-0132: the prompt prefers the question tool only where it exists, and never promises it.
@@ -209,10 +210,11 @@ describe('isBuiltInChatAgent: the whole definition is the built-in one, not a su
 });
 
 it('recognises all frozen prompts and grants alongside the current definition', () => {
-  const [latest, beforeAuto, skills, notes, git, foundation, legacy] =
+  const [latest, beforePerspectives, beforeAuto, skills, notes, git, foundation, legacy] =
     RECOGNISED_BUILT_IN_DEFINITIONS;
   if (
     latest === undefined ||
+    beforePerspectives === undefined ||
     beforeAuto === undefined ||
     skills === undefined ||
     notes === undefined ||
@@ -220,7 +222,7 @@ it('recognises all frozen prompts and grants alongside the current definition', 
     foundation === undefined ||
     legacy === undefined
   )
-    throw new Error('Expected seven built-in definitions');
+    throw new Error('Expected eight built-in definitions');
   expect(createHash('sha256').update(legacy.systemPrompt).digest('hex')).toBe(
     '96d40ca32d8aed31878cf7b62e4e0a3b5f7ca8d760678826746f361e2dbf3e2c',
   );
@@ -228,10 +230,24 @@ it('recognises all frozen prompts and grants alongside the current definition', 
   expect(current.system_prompt).toBe(latest.systemPrompt);
   expect(current.tools).toEqual(latest.tools);
   // the previous release's definition (before `auto` acted on its own) is still the built-in one for a session saved with it
-  expect(beforeAuto.tools).toEqual(latest.tools);
+  expect(latest.tools).toEqual([...beforePerspectives.tools, 'text_perspectives']);
+  expect(
+    isBuiltInChatAgent({
+      ...current,
+      system_prompt: beforePerspectives.systemPrompt,
+      tools: [...beforePerspectives.tools],
+    }),
+  ).toBe(true);
+  expect(beforeAuto.tools).toEqual(beforePerspectives.tools);
   expect(beforeAuto.systemPrompt).not.toBe(latest.systemPrompt);
   expect(beforeAuto.systemPrompt).toContain('In ask mode each write needs the user');
-  expect(isBuiltInChatAgent({ ...current, system_prompt: beforeAuto.systemPrompt })).toBe(true);
+  expect(
+    isBuiltInChatAgent({
+      ...current,
+      system_prompt: beforeAuto.systemPrompt,
+      tools: [...beforeAuto.tools],
+    }),
+  ).toBe(true);
   expect(skills.tools).toEqual([...notes.tools, 'use_skill', 'read_skill_file']);
   const before = { ...current, system_prompt: beforeAuto.systemPrompt };
   expect(isBuiltInChatAgent({ ...before, tools: [...skills.tools] })).toBe(true);

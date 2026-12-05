@@ -1,16 +1,16 @@
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { AUTHORING_EXAMPLE } from '@relavium/core';
 import { createClient, createSessionStore, runMigrations, type DbClient } from '@relavium/db';
-import type { LlmProvider, LlmRequest } from '@relavium/llm';
+import type { LlmProvider, LlmRequest, StreamChunk } from '@relavium/llm';
 import type { Key } from 'ink';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import * as preflight from '../authoring/preflight.js';
 import { DEFAULT_CHAT_MODEL } from '../chat/default-agent.js';
-import { scriptedProvider, textTurn } from '../chat/test-support.js';
+import { scriptedProvider, stop, textTurn } from '../chat/test-support.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { parseReportLine } from '../popups/report-port.js';
 import { reportRig } from '../popups/report.test-support.js';
@@ -104,15 +104,15 @@ async function chat(
   interactive = true,
   json = false,
   drafts: readonly (string | Promise<string>)[] = [],
+  scripts: StreamChunk[][] = [textTurn('ordinary reply')],
+  observeEvents = false,
 ): Promise<void> {
   const requests: LlmRequest[] = [];
   const { io } = captureIo();
   let id = 0;
   let generatedCount = 0;
   const provider: LlmProvider = {
-    ...scriptedProvider([textTurn('ordinary reply')], 'anthropic', (request) =>
-      requests.push(request),
-    ),
+    ...scriptedProvider(scripts, 'anthropic', (request) => requests.push(request)),
     generate: async (request) => {
       requests.push(request);
       const reply = drafts[generatedCount++];
@@ -143,10 +143,17 @@ async function chat(
       }),
       uuid: () => `direct-authoring-${String(id++)}`,
       drive: async (ctx) => {
-        ctx.startSession();
-        await ctx.onActivated?.(() => !ctx.shouldStop());
-        await body(ctx, requests);
-        return { kind: 'exit' };
+        const off = observeEvents
+          ? ctx.handle.subscribe((event) => ctx.store.apply(event))
+          : undefined;
+        try {
+          ctx.startSession();
+          await ctx.onActivated?.(() => !ctx.shouldStop());
+          await body(ctx, requests);
+          return { kind: 'exit' };
+        } finally {
+          off?.();
+        }
       },
     },
   );
@@ -505,3 +512,178 @@ it.each(['expanded', 'attachment-marker', 'queue', 'plain', 'json'] as const)(
     );
   },
 );
+
+it('performs independent fixed text evaluations in the real interactive Auto chat without an authoring popup', async () => {
+  mkdirSync(join(home, '.relavium'), { recursive: true });
+  writeFileSync(
+    join(home, '.relavium', 'config.toml'),
+    '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "auto"\n',
+  );
+  const text =
+    'Bahçe projemizin planını değerlendir. Gönüllüler haftada bir gelebilir, bütçe sınırlıdır.';
+  const calls: StreamChunk[] = [
+    { type: 'tool_call_start', id: 'perspectives', name: 'text_perspectives' },
+    {
+      type: 'tool_call_delta',
+      id: 'perspectives',
+      argsJsonDelta: JSON.stringify({ perspectives: ['summary', 'questions'] }),
+    },
+    { type: 'tool_call_end', id: 'perspectives' },
+    stop('tool_use'),
+  ];
+  await chat(
+    async (ctx, requests) => {
+      expect(ctx.store.getSnapshot().mode).toBe('auto');
+      await ctx.processLine(text, text, { text });
+      expect(requests).toHaveLength(4);
+      expect(requests[0]?.tools?.map((tool) => tool.name)).toContain('text_perspectives');
+      expect(requests[1]?.messages).toEqual([
+        {
+          role: 'user',
+          content: [{ type: 'text', text: JSON.stringify({ perspective: 'summary', text }) }],
+        },
+      ]);
+      expect(requests[2]?.messages).toEqual([
+        {
+          role: 'user',
+          content: [{ type: 'text', text: JSON.stringify({ perspective: 'questions', text }) }],
+        },
+      ]);
+      expect(requests[1]?.tools ?? []).toEqual([]);
+      expect(requests[2]?.tools ?? []).toEqual([]);
+      expect(JSON.stringify(requests[3]?.messages)).toContain('Özet sonucu');
+      expect(JSON.stringify(requests[3]?.messages)).toContain('Açık noktalar');
+      await vi.waitFor(() =>
+        expect(JSON.stringify(ctx.store.getSnapshot().state.transcript)).toContain(
+          'Birleşik rapor',
+        ),
+      );
+      const transcript = JSON.stringify(ctx.store.getSnapshot().state.transcript);
+      expect(transcript).toContain('Independent text perspectives');
+      expect(transcript).toContain('Perspective 2/2');
+      expect(transcript).toContain('Birleşik rapor');
+      expect(ctx.modePrompt?.ui.getSnapshot().active).toBe(false);
+      expect(existsSync(join(home, '.relavium', 'library-v1'))).toBe(false);
+      expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+    },
+    true,
+    false,
+    ['Özet sonucu', 'Açık noktalar'],
+    [calls, textTurn('Birleşik rapor')],
+    true,
+  );
+});
+
+it('does not offer text perspectives for expanded attachment or headless-like unowned text', async () => {
+  mkdirSync(join(home, '.relavium'), { recursive: true });
+  writeFileSync(
+    join(home, '.relavium', 'config.toml'),
+    '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "auto"\n',
+  );
+  await chat(
+    async (ctx, requests) => {
+      await ctx.processLine('Expanded document text', 'Please review the attachment', {
+        text: 'Please review the attachment',
+        fileMarkers: ['@document.txt'],
+        fileTouches: ['document.txt'],
+      });
+      await ctx.processLine('not captured');
+      expect(requests).toHaveLength(2);
+      expect(
+        requests.every(
+          (req) => !(req.tools ?? []).some((tool) => tool.name === 'text_perspectives'),
+        ),
+      ).toBe(true);
+    },
+    true,
+    false,
+    [],
+    [textTurn('first'), textTurn('second')],
+  );
+});
+
+it('reports a partial batch and only completed text to the actual chat parent', async () => {
+  mkdirSync(join(home, '.relavium'), { recursive: true });
+  writeFileSync(
+    join(home, '.relavium', 'config.toml'),
+    '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "auto"\n',
+  );
+  const text = 'Review my community garden plan; volunteers meet on weekends.';
+  const calls: StreamChunk[] = [
+    { type: 'tool_call_start', id: 'p', name: 'text_perspectives' },
+    {
+      type: 'tool_call_delta',
+      id: 'p',
+      argsJsonDelta: JSON.stringify({ perspectives: ['summary', 'questions'] }),
+    },
+    { type: 'tool_call_end', id: 'p' },
+    stop('tool_use'),
+  ];
+  await chat(
+    async (ctx, requests) => {
+      await ctx.processLine(text, text, { text });
+      expect(requests).toHaveLength(4);
+      const parent = JSON.stringify(requests[3]?.messages);
+      expect(parent).toContain('Completed assessment');
+      expect(parent).toContain('unavailable');
+      expect(parent).not.toContain('x'.repeat(80));
+      const transcript = JSON.stringify(ctx.store.getSnapshot().state.transcript);
+      expect(transcript).toContain('Text perspectives · partial · 1/2 complete');
+    },
+    true,
+    false,
+    ['Completed assessment', 'x'.repeat(3000)],
+    [calls, textTurn('Partial report.')],
+    true,
+  );
+});
+
+it('uses the actual chat Escape callback to stop a batch and disclose skipped work', async () => {
+  mkdirSync(join(home, '.relavium'), { recursive: true });
+  writeFileSync(
+    join(home, '.relavium', 'config.toml'),
+    '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "auto"\n',
+  );
+  const text = 'Review this supplied garden plan.';
+  const calls: StreamChunk[] = [
+    { type: 'tool_call_start', id: 'p', name: 'text_perspectives' },
+    {
+      type: 'tool_call_delta',
+      id: 'p',
+      argsJsonDelta: JSON.stringify({ perspectives: ['summary', 'questions', 'clarity'] }),
+    },
+    { type: 'tool_call_end', id: 'p' },
+    stop('tool_use'),
+  ];
+  await chat(
+    async (ctx, requests) => {
+      let stopped = false;
+      const off = ctx.store.subscribe(() => {
+        if (
+          !stopped &&
+          JSON.stringify(ctx.store.getSnapshot().state.transcript).includes(
+            'Perspective 2/3 · questions · working',
+          )
+        ) {
+          stopped = true;
+          ctx.onAbort?.();
+        }
+      });
+      try {
+        await ctx.processLine(text, text, { text });
+      } finally {
+        off();
+      }
+      expect(stopped).toBe(true);
+      expect(requests).toHaveLength(2);
+      const transcript = JSON.stringify(ctx.store.getSnapshot().state.transcript);
+      expect(transcript).toContain('Perspective 3/3 · clarity · not started');
+      expect(transcript).toContain('Text perspectives · cancelled · 1/3 complete · 1 not started');
+    },
+    true,
+    false,
+    ['Completed assessment'],
+    [calls],
+    true,
+  );
+});

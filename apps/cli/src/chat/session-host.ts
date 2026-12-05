@@ -115,6 +115,7 @@ import {
 } from './effort-notice.js';
 import { resolveChatAgentSource, type ResolvedChatAgent } from './agent-source.js';
 import { modelOriginOf, type ModelBuild, type ModelOrigin } from './reviewer-model.js';
+import { verifiedOfficialTextRoute } from '../engine/verified-text-route.js';
 import { isBuiltInChatAgent } from './default-agent.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import { instructionDisplayPath } from '../render/tui/instruction-consent-card.js';
@@ -1880,6 +1881,10 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       host,
       deps.tools,
       opts.askUser !== undefined,
+      opts.oneShot !== true &&
+        opts.askUser !== undefined &&
+        isBuiltInChatAgent(agent) &&
+        verifiedOfficialTextRoute(providers, agent.provider, agent.model) !== undefined,
       notes,
       skills,
     );
@@ -2012,7 +2017,11 @@ function withMcpGrant(agent: AgentDefinition, mcp: McpClient | undefined): Agent
 
 /** Saved built-in grants retain their snapshot and gain the typed tool at runtime. */
 function withBuiltInChatGrants(agent: AgentDefinition): AgentDefinition {
-  if (!isBuiltInChatAgent(agent)) return agent;
+  if (!isBuiltInChatAgent(agent)) {
+    return agent.tools?.includes('text_perspectives') === true
+      ? { ...agent, tools: agent.tools.filter((id) => id !== 'text_perspectives') }
+      : agent;
+  }
   return {
     ...agent,
     tools: [
@@ -2026,6 +2035,7 @@ function withBuiltInChatGrants(agent: AgentDefinition): AgentDefinition {
         'make_directory',
         'move_file',
         'delete_file',
+        'text_perspectives',
       ]),
     ],
   };
@@ -2052,6 +2062,7 @@ function narrowToWired(
   host: ToolHost,
   defs: readonly ToolDef[],
   canAsk: boolean,
+  canTextPerspectives: boolean,
   notes: ChatNotes | undefined,
   skills: ChatSkills | undefined,
 ): AgentDefinition {
@@ -2062,6 +2073,7 @@ function narrowToWired(
     tools: wiredToolIds(agent.tools ?? [], host, defs, {
       delegates: [
         ...(canAsk ? (['askUser'] as const) : []),
+        ...(canTextPerspectives ? (['textPerspectives'] as const) : []),
         ...(notes?.modelDelegates() ?? []),
         ...(skills?.modelDelegates() ?? []),
       ],
@@ -2324,6 +2336,9 @@ export async function buildResumedChatSession(
         host,
         deps.tools,
         opts.askUser !== undefined,
+        opts.askUser !== undefined &&
+          isBuiltInChatAgent(agent) &&
+          verifiedOfficialTextRoute(providers, agent.provider, agent.model) !== undefined,
         notes,
         skills,
       ),

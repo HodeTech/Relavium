@@ -1,3 +1,4 @@
+import { textPerspectiveTurnOptions } from '../chat/text-perspective-turn.js';
 import {
   createAuthoringPort,
   prepareForegroundDraft,
@@ -3350,7 +3351,20 @@ export function createChatLineHandler(
         persister.beginUserTurn(line, display);
         built.undo?.preparePromptLabel(display ?? line);
         modeControl.beforeTurn();
-        await built.session.sendMessage(line);
+        const perspectives = textPerspectiveTurnOptions({
+          interactive,
+          mode: store.getSnapshot().mode,
+          agent: built.agent,
+          line,
+          display,
+          source,
+          queued: admit !== undefined,
+          skill: skillName !== undefined,
+          providers: wiring.authoringServices?.providers,
+          notice: emitOutput,
+        });
+        if (perspectives === undefined) await built.session.sendMessage(line);
+        else await built.session.sendMessage(line, perspectives);
       } finally {
         stopWatchingDispatch?.();
         finishQuotes?.();
