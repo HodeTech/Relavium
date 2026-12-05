@@ -66,7 +66,8 @@ export interface HostedStartRequest {
    * The digest of the workflow text the person confirmed (`workflowSourceDigest`, `run-core/source-digest.ts`). Present, the start reads the
    * file and is refused, before the workflow is parsed and before the first workflow-related effect (secrets, keys, MCP, history, engine),
    * when its text is not the confirmed one; the leg's own owner is registered first and retires on the refusal. Absent, nothing is
-   * bound. It binds the workflow file only (see `PrepareRunRequest.expectedSourceDigest` for what it does not).
+   * bound by this field. The source digest binds the workflow file (see `PrepareRunRequest.expectedSourceDigest`
+   * for what it does not); the separately supplied reference digest binds reference content.
    */
   readonly expectedSourceDigest?: string | undefined;
   readonly expectedReferenceDigest?: string | undefined;

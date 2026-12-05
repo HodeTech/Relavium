@@ -193,13 +193,15 @@ async function refusalOf(call: () => Promise<unknown>): Promise<{ code: string; 
 }
 
 describe('a confirmed start runs the file that was confirmed (LAUNCH-5)', () => {
-  it('refuses a changed referenced agent before asking for any run inputs', async () => {
-    const project = join(root, 'project');
-    mkdirSync(project);
-    mkdirSync(join(project, '.git'));
-    const path = join(project, 'example.relavium.yaml');
-    const referenced = join(project, 'summary.agent.yaml');
-    const yaml = `schema_version: '1.0'
+  it.each([true, false])(
+    'refuses a changed referenced agent before asking for any run inputs (source bound: %s)',
+    async (bindSource) => {
+      const project = join(root, 'project');
+      mkdirSync(project);
+      mkdirSync(join(project, '.git'));
+      const path = join(project, 'example.relavium.yaml');
+      const referenced = join(project, 'summary.agent.yaml');
+      const yaml = `schema_version: '1.0'
 workflow:
   id: summary-flow
   agents:
@@ -208,33 +210,76 @@ workflow:
     - { id: summary, type: agent, agent_ref: summary }
   edges: []
 `;
-    const agent =
-      'id: summary\nmodel: fixture-model\nprovider: anthropic\nsystem_prompt: Summarize.\n';
-    writeFileSync(path, yaml);
-    writeFileSync(referenced, agent);
-    const picked = prepareAuthoredWorkflow(parseWorkflow(yaml), path, root);
-    writeFileSync(referenced, agent.replace('Summarize.', 'Describe.'));
-    const r = rig();
-    try {
-      const refusal = await refusalOf(() =>
-        r.prepare({
-          workflow: path,
-          rawInputs: {},
-          expectedSourceDigest: workflowSourceDigest(yaml),
-          expectedReferenceDigest: picked.referenceDigest,
-        }),
+      const agent =
+        'id: summary\nmodel: fixture-model\nprovider: anthropic\nsystem_prompt: Summarize.\n';
+      writeFileSync(path, yaml);
+      writeFileSync(referenced, agent);
+      const picked = prepareAuthoredWorkflow(parseWorkflow(yaml), path, root);
+      writeFileSync(referenced, agent.replace('Summarize.', 'Describe.'));
+      const r = rig();
+      try {
+        const refusal = await refusalOf(() =>
+          r.prepare({
+            workflow: path,
+            rawInputs: {},
+            ...(bindSource ? { expectedSourceDigest: workflowSourceDigest(yaml) } : {}),
+            expectedReferenceDigest: picked.referenceDigest,
+          }),
+        );
+        expect(refusal.message).toBe(
+          'A referenced agent changed after you confirmed. Open the list again.',
+        );
+        expect(r.ports.secretInputs).not.toHaveBeenCalled();
+        expect(r.services.resolveKeys).not.toHaveBeenCalled();
+        expect(r.services.openRunStore).not.toHaveBeenCalled();
+        expect(r.services.buildEngine).not.toHaveBeenCalled();
+      } finally {
+        await r.cleanup();
+      }
+    },
+  );
+
+  it.each(['both', 'reference', 'none', 'source'] as const)(
+    'admits the declared reference binding for a local workflow (%s)',
+    async (binding) => {
+      const project = join(root, 'project');
+      mkdirSync(project);
+      mkdirSync(join(project, '.git'));
+      const path = join(project, 'plain.relavium.yaml');
+      const yaml = PLAIN.replace('  nodes:', '  agents:\n    - $ref: summary.agent.yaml\n  nodes:');
+      writeFileSync(path, yaml);
+      writeFileSync(
+        join(project, 'summary.agent.yaml'),
+        'id: summary\nmodel: claude-opus-4-8\nprovider: anthropic\nsystem_prompt: Summarize.\n',
       );
-      expect(refusal.message).toBe(
-        'A referenced agent changed after you confirmed. Open the list again.',
-      );
-      expect(r.ports.secretInputs).not.toHaveBeenCalled();
-      expect(r.services.resolveKeys).not.toHaveBeenCalled();
-      expect(r.services.openRunStore).not.toHaveBeenCalled();
-      expect(r.services.buildEngine).not.toHaveBeenCalled();
-    } finally {
-      await r.cleanup();
-    }
-  });
+      const picked = prepareAuthoredWorkflow(parseWorkflow(yaml), path, root);
+      expect(picked.referenceDigest).toBeDefined();
+      const request = {
+        workflow: path,
+        rawInputs: {},
+        ...(binding === 'both' || binding === 'source'
+          ? { expectedSourceDigest: workflowSourceDigest(yaml) }
+          : {}),
+        ...(binding === 'both' || binding === 'reference'
+          ? { expectedReferenceDigest: picked.referenceDigest }
+          : {}),
+      };
+      const r = rig();
+      try {
+        if (binding === 'source') {
+          const refusal = await refusalOf(() => r.prepare(request));
+          expect(refusal.code).toBe('invalid_invocation');
+          expect(r.ports.secretInputs).not.toHaveBeenCalled();
+          return;
+        }
+        const prepared = await r.prepare(request);
+        expect(r.services.buildEngine).toHaveBeenCalledTimes(1);
+        await drain(prepared.start());
+      } finally {
+        await r.cleanup();
+      }
+    },
+  );
 
   it('refuses a file that changed after the confirmation, with every service untouched', async () => {
     const path = writeWorkflow(CONFIRMED);

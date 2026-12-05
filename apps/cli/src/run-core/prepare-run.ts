@@ -102,13 +102,15 @@ export interface PrepareRunRequest {
   /** The parsed `--input` arguments, before they are coerced against the declared inputs. */
   readonly rawInputs: Readonly<Record<string, string>>;
   /**
-   * The digest (`workflowSourceDigest`) of the workflow text a person confirmed before this start. Absent, nothing is bound: the
-   * shell commands pass none and behave as they always did. Present, the text this start reads must have exactly that digest, or the
+   * The digest (`workflowSourceDigest`) of the workflow text a person confirmed before this start. Absent, this digest binds no workflow text: the
+   * shell commands pass neither digest and behave as they always did. Present, the text this start reads must have exactly that digest, or the
    * start is refused (`WORKFLOW_SOURCE_CHANGED`) before the workflow is parsed and before the first workflow-related effect (the secret
    * port, keys, MCP consent and connect, the history and its lease, the engine). The configuration load and the host's own leg owner
    * come first.
    *
-   * The separately supplied reference digest binds external-agent files. The source digest does not bind
+   * The separately supplied reference digest binds external-agent files even without the source digest.
+   * A supplied source digest also binds the absence of references when no reference digest is supplied.
+   * The source digest does not bind
    * the project files `.relavium/project.toml` and `.relavium/workspace.toml` (read after the confirmation; they set `[defaults].fs_scope`
    * and add `mcp_servers` registrations), the global configuration, the consent grant log, the keychain, the pricing and catalog rows, or
    * the MCP tool lists discovered at connect time. A changed MCP command still meets the consent gate: consent is fingerprinted on the declaration.
@@ -398,7 +400,7 @@ export async function prepareRun(
     homeDir,
   );
   if (
-    request.expectedSourceDigest !== undefined &&
+    (request.expectedSourceDigest !== undefined || request.expectedReferenceDigest !== undefined) &&
     request.expectedReferenceDigest !== prepared.referenceDigest
   ) {
     throw new CliError(
