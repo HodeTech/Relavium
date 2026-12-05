@@ -384,6 +384,7 @@ export async function resumeRun(
     saveToRoot,
     host.config,
     lifetime.notification((m: string) => deps.io.writeErr(`${m}\n`)),
+    providers.endpointKind,
   );
   // D15 catalog load-check on the resume path too (the SAME helper `run` uses) — re-validate the snapshot's
   // authored `output_modalities` against the CURRENT catalog, so a model that lost a capability between the

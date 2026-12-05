@@ -10,6 +10,7 @@ import type {
 import { createClackPrompter } from './create-prompter.js';
 import {
   draftDestination,
+  sameDraftDestination,
   renameDraft,
   makeAgentStarterDraft,
   MAX_AUTHORING_REQUEST_CHARS,
@@ -229,7 +230,7 @@ interface ReviewState {
   rows: string[];
   pages: number;
   page: number;
-  reviewedDestination: string | undefined;
+  reviewedDestination: DraftDestination | undefined;
 }
 function reviewState(draft: ArtifactDraft): ReviewState {
   const rows = previewRows(draft.content);
@@ -275,7 +276,10 @@ async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: R
   const destination = reviewDestination(state.draft, port);
   const requiresDetails = destinationNeedsDetails(destination);
   const needsReview =
-    requiresDetails && destination.ok && state.reviewedDestination !== destination.value.path;
+    requiresDetails &&
+    destination.ok &&
+    (state.reviewedDestination === undefined ||
+      !sameDraftDestination(destination.value, state.reviewedDestination));
   const plan = port.options.canSave?.() === false;
   const writable = destination.ok && !needsReview && !plan;
   const selected = await flow.at(2).select({
@@ -361,7 +365,7 @@ async function inspectReview(
     const selected = await inspectPage(flow, viewing, state.page, viewPages, details);
     if (signal.aborted) return;
     if (details && destination.ok && state.page === viewPages - 1 && selected === 'review')
-      state.reviewedDestination = destination.value.path;
+      state.reviewedDestination = destination.value;
     if (selected === 'next') state.page++;
     else if (selected === 'previous') state.page--;
     else return;

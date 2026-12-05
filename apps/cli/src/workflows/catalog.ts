@@ -326,32 +326,53 @@ function refused(path: string, rel: string, reason: string): CatalogText {
   return { ok: false, entry: invalidEntry(path, rel, reason) };
 }
 
+interface ReferenceDirectoryIdentity {
+  readonly path: string;
+  readonly dev: bigint;
+  readonly ino: bigint;
+}
+
+function referenceDirectoryIdentity(path: string): ReferenceDirectoryIdentity {
+  const info = lstatSync(path, { bigint: true });
+  if (!info.isDirectory() || realpathSync.native(path) !== path)
+    throw new Error('Reference directory changed.');
+  return { path, dev: info.dev, ino: info.ino };
+}
+
+function sameReferenceDirectory(
+  a: ReferenceDirectoryIdentity,
+  b: ReferenceDirectoryIdentity,
+): boolean {
+  return a.path === b.path && a.dev === b.dev && a.ino === b.ino;
+}
+
+function referenceDirectoryMatches(expected: ReferenceDirectoryIdentity): boolean {
+  try {
+    return sameReferenceDirectory(referenceDirectoryIdentity(expected.path), expected);
+  } catch {
+    return false;
+  }
+}
+
 /** Capture directory identities within the admitted root, then repeat the check around
  * a descriptor read. A changed directory or link is a refusal, never accepted content. */
-function referenceDirectoryGuard(root: string, target: string): () => boolean {
-  const directories: { path: string; dev: bigint; ino: bigint }[] = [];
+function referenceDirectoryGuard(root: ReferenceDirectoryIdentity, target: string): () => boolean {
+  const directories: ReferenceDirectoryIdentity[] = [];
   let path = dirname(target);
   for (;;) {
-    if (!isWithinFsRoot(root, path)) throw new Error('Reference directory is outside root.');
-    const info = lstatSync(path, { bigint: true });
-    if (!info.isDirectory() || realpathSync.native(path) !== path)
-      throw new Error('Reference directory changed.');
-    directories.push({ path, dev: info.dev, ino: info.ino });
-    if (path === root) break;
+    if (!isWithinFsRoot(root.path, path)) throw new Error('Reference directory is outside root.');
+    const observed = referenceDirectoryIdentity(path);
+    if (path === root.path) {
+      if (!sameReferenceDirectory(observed, root)) throw new Error('Reference root changed.');
+      directories.push(root);
+      break;
+    }
+    directories.push(observed);
     const parent = dirname(path);
     if (parent === path) throw new Error('Reference root changed.');
     path = parent;
   }
-  return () =>
-    directories.every((entry) => {
-      const info = lstatSync(entry.path, { bigint: true });
-      return (
-        info.isDirectory() &&
-        info.dev === entry.dev &&
-        info.ino === entry.ino &&
-        realpathSync.native(entry.path) === entry.path
-      );
-    });
+  return () => directories.every(referenceDirectoryMatches);
 }
 
 /**
@@ -371,7 +392,7 @@ function readCatalogText(
   root: string,
   budget: ScanBudget,
   homeDir: string,
-  admit?: (canonical: string) => boolean,
+  referenceRoot?: ReferenceDirectoryIdentity,
 ): CatalogText {
   const rel = sourceLabel(cwd, path);
   if (budget.spent()) return refused(path, rel, budget.reason);
@@ -383,16 +404,16 @@ function readCatalogText(
       return refused(path, rel, 'not an admitted project artifact; check global catalog links');
     }
     if (!isWithinFsRoot(root, canonical)) return refused(path, rel, 'outside the project catalog');
-    if (admit?.(canonical) === false)
+    if (referenceRoot !== undefined && !allowedReferencePath(referenceRoot.path, canonical))
       return refused(path, rel, 'outside the admitted project catalog');
     const verifyDirectories =
-      admit === undefined ? undefined : referenceDirectoryGuard(root, canonical);
+      referenceRoot === undefined ? undefined : referenceDirectoryGuard(referenceRoot, canonical);
     const stats = statSync(canonical, { bigint: true });
     // statSync FOLLOWS a symlink, so a `.yaml` symlinked to a directory, FIFO, or character device (e.g.
     // /dev/zero) resolves here — and readFileSync on a FIFO/char-device BLOCKS INDEFINITELY (a local DoS via a
     // crafted symlink in the catalog dir). Reject anything that is not a regular file BEFORE reading; the size
     // check cannot guard it (a device reports stat.size 0, which passes).
-    if (!stats.isFile() || (admit !== undefined && stats.nlink !== 1n)) {
+    if (!stats.isFile() || (referenceRoot !== undefined && stats.nlink !== 1n)) {
       return refused(path, rel, 'not a regular file');
     }
     // The parser's authoritative cap is a CHARACTER count; `stat.size` is BYTES. UTF-8 encodes at most 4
@@ -409,10 +430,13 @@ function readCatalogText(
       stats,
       budget,
       verifyDirectories,
-      admit !== undefined,
+      referenceRoot !== undefined,
     );
     if ('reason' in read) return refused(path, rel, read.reason);
-    if (admit !== undefined && !referenceIdentityMatches(path, canonical, stats, verifyDirectories))
+    if (
+      referenceRoot !== undefined &&
+      !referenceIdentityMatches(path, canonical, stats, verifyDirectories)
+    )
       return refused(path, rel, 'file identity changed');
     return { ok: true, yaml: read.yaml, rel, canonical, identity: `${stats.dev}:${stats.ino}` };
   } catch (err) {
@@ -683,20 +707,48 @@ function canonicalReferencePath(path: string): string {
 function referenceRoot(
   sourcePath: string,
   homeDir: string,
-): { sourceDirectory: string; root: string } {
+): { sourceDirectory: string; root: ReferenceDirectoryIdentity } {
   const sourceDirectory = canonicalReferencePath(dirname(sourcePath));
-  if (canonicalReferencePath(sourcePath) !== join(sourceDirectory, basename(sourcePath)))
+  const canonical = canonicalReferencePath(sourcePath);
+  const expected = join(sourceDirectory, basename(sourcePath));
+  if (!isOwnWorkflowFile(expected, canonical))
     refuseReference('a workflow with references must be read from its own file, not a file alias.');
   const work = resolveWorkRoot(sourceDirectory, homeDir);
   if (work.via === 'none') refuseReference('external agent references require a project root.');
   const root = canonicalReferencePath(work.root);
   assertProjectArtifactPath(root, homeDir);
-  return { sourceDirectory, root };
+  try {
+    return { sourceDirectory, root: referenceDirectoryIdentity(root) };
+  } catch {
+    return refuseReference('the project root changed or is unavailable.');
+  }
+}
+
+/** Windows may return the on-disk spelling for a case-only path difference. Admit that
+ * spelling only for the same regular file, not a link or a different alias. */
+function isOwnWorkflowFile(expected: string, canonical: string): boolean {
+  if (
+    expected !== canonical &&
+    (process.platform !== 'win32' || expected.toLowerCase() !== canonical.toLowerCase())
+  )
+    return false;
+  try {
+    const lexical = lstatSync(expected, { bigint: true });
+    const physical = lstatSync(canonical, { bigint: true });
+    return (
+      lexical.isFile() &&
+      physical.isFile() &&
+      lexical.dev === physical.dev &&
+      lexical.ino === physical.ino
+    );
+  } catch {
+    return false;
+  }
 }
 
 interface ReferencePreparation {
   readonly sourceDirectory: string;
-  readonly root: string;
+  readonly root: ReferenceDirectoryIdentity;
   readonly budget: ScanBudget;
   readonly homeDir: string;
   readonly seenFiles: Set<string>;
@@ -704,7 +756,7 @@ interface ReferencePreparation {
 }
 function parseReferencedAgent(yaml: string, field: string): AgentDefinition {
   try {
-    return parseAgent(yaml, { source: field });
+    return parseAgent(yaml, { source: field, context: 'workflow' });
   } catch (error) {
     if (error instanceof AgentParseError)
       throw new CliError('invalid_invocation', error.message, { cause: error });
@@ -721,13 +773,11 @@ function resolveExternalAgent(
   if (reference.length > 4096 || win32.isAbsolute(reference) || /[\\:\p{Cc}]/u.test(reference))
     refuseReference(`${field} must be a relative agent YAML path.`);
   const path = resolve(sourceDirectory, reference);
-  if (!allowedReferencePath(root, path))
+  if (!allowedReferencePath(root.path, path))
     refuseReference(`${field} is outside the admitted agent paths.`);
   const canonical = canonicalReferencePath(path);
   if (seenFiles.has(canonical)) refuseReference(`${field} names an agent already referenced.`);
-  const text = readCatalogText(path, root, root, budget, homeDir, (target) =>
-    allowedReferencePath(root, target),
-  );
+  const text = readCatalogText(path, root.path, root.path, budget, homeDir, root);
   if (!text.ok)
     refuseReference(`${field} could not be admitted within the project and reference budgets.`);
   if (seenFiles.has(text.canonical)) refuseReference(`${field} names an agent already referenced.`);
@@ -773,6 +823,8 @@ export function resolveWorkflowAgents(
     ids.add(resolvedAgent.id);
     agents.push(resolvedAgent);
   }
+  if (!referenceDirectoryMatches(root))
+    refuseReference('the project root changed or is unavailable.');
   return {
     definition: { ...definition, workflow: { ...definition.workflow, agents } },
     referenceDigest: digest.digest('hex'),

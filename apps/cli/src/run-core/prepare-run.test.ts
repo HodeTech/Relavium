@@ -281,6 +281,34 @@ workflow:
     },
   );
 
+  it('defers a referenced agent key to dispatch instead of blocking preparation', async () => {
+    const project = join(root, 'project');
+    mkdirSync(project);
+    mkdirSync(join(project, '.git'));
+    const path = join(project, 'report.relavium.yaml');
+    const yaml = PLAIN.replace('  nodes:', '  agents:\n    - $ref: summary.agent.yaml\n  nodes:')
+      .replace(
+        '    - { id: out, type: output }',
+        '    - { id: a, type: agent, agent_ref: summary, prompt_template: summarize }\n    - { id: out, type: output }',
+      )
+      .replace(
+        '    - { from: start, to: out }',
+        '    - { from: start, to: a }\n    - { from: a, to: out }',
+      );
+    writeFileSync(path, yaml);
+    writeFileSync(
+      join(project, 'summary.agent.yaml'),
+      'id: summary\nmodel: fixture-model\nprovider: openai\nsystem_prompt: Summarize.\n',
+    );
+    const r = rig();
+    try {
+      await r.prepare({ workflow: path, rawInputs: {} });
+      expect(r.services.buildEngine).toHaveBeenCalledOnce();
+    } finally {
+      await r.cleanup();
+    }
+  });
+
   it('refuses a file that changed after the confirmation, with every service untouched', async () => {
     const path = writeWorkflow(CONFIRMED);
     const digest = workflowSourceDigest(CONFIRMED);

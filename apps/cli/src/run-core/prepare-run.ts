@@ -297,14 +297,12 @@ function durableEngineOptions(input: DurableWiringInput): {
     cwd,
     config,
     lifetime.notification((m: string) => io.writeErr(`${m}\n`)),
+    base.providers?.endpointKind,
   );
   // D15 load-check (ADR-0044 §2 / ADR-0045 §1): an incapable / malformed-generative authored `output_modalities`
   // fails fast at LOAD (exit 2), not only at the runtime FallbackChain pre-skip. `gate` runs the SAME check
   // (drive.ts), so a fresh run and a resume reject consistently.
-  // Validated against `def`, not `runWorkflow`, and that is still correct: MCP augmentation rewrites only
-  // each inline agent's `tools` grant, which this check does not read — so the verdict is identical
-  // either way. Said here because the sentence that used to carry it covered the store too, and the store
-  // moved to `runWorkflow` a few lines up.
+  // Check the exact effective graph, including discovered MCP tool grants, before execution.
   assertWorkflowCatalogValid(def, wiring.workflowModelCatalog, {
     customRoute: (provider) => base.providers?.endpointKind?.(provider) === 'custom',
   });
@@ -394,11 +392,8 @@ export async function prepareRun(
   if (request.expectedArtifactIdentity !== undefined)
     assertAuthoredLaunchIdentity(request.expectedArtifactIdentity, source.path, deps.global.cwd);
 
-  const prepared = resolveAuthoredWorkflow(
-    parseOrRefuse(source.yaml, sourceLabel(deps.global.cwd, source.path)),
-    source.path,
-    homeDir,
-  );
+  const authored = parseOrRefuse(source.yaml, sourceLabel(deps.global.cwd, source.path));
+  const prepared = resolveAuthoredWorkflow(authored, source.path, homeDir);
   if (
     (request.expectedSourceDigest !== undefined || request.expectedReferenceDigest !== undefined) &&
     request.expectedReferenceDigest !== prepared.referenceDigest
@@ -422,13 +417,21 @@ export async function prepareRun(
   }
   const inputs = admitted.inputs;
   warnSnapshotLiterals(def, deps.io);
-  // Preserve input admission before capability checks and before any key or MCP access.
-  for (const line of advisoryLines(checkAuthoredWorkflow(def, homeDir))) deps.io.writeErr(line);
+  // Resolve the actual adapter snapshot after complete input admission, before key probes or MCP.
   lifetime.checkpoint();
   const keys = deps.resolveKeys?.();
   lifetime.checkpoint();
   // Preserve injected precedence, sharing the admitted run's resolver with provider preflight.
   const providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
+  for (const line of advisoryLines(
+    checkAuthoredWorkflow(
+      def,
+      homeDir,
+      (provider) => providers.endpointKind?.(provider) === 'custom',
+    ),
+  ))
+    deps.io.writeErr(line);
+  lifetime.checkpoint();
 
   // Pre-flight provider keys: surface a missing key for an inline agent's PRIMARY provider as a clean
   // exit-2 invocation error (with the RELAVIUM_<PROVIDER>_API_KEY hint) BEFORE the engine starts, rather
@@ -436,7 +439,7 @@ export async function prepareRun(
   // that are guaranteed needed (see neededProviderIds): a fallback-chain or `$ref` agent's key is
   // conditional and still surfaces at runtime, so the pre-flight never false-fails a valid run. The key
   // is read only to confirm presence here — never logged, stored, or rendered.
-  for (const id of neededProviderIds(def)) {
+  for (const id of neededProviderIds(authored)) {
     lifetime.checkpoint();
     providers.keyFor(id);
   }
@@ -543,7 +546,7 @@ export async function prepareRun(
       : durableEngineOptions({
           base: baseOptions,
           history: opened,
-          def,
+          def: runWorkflow,
           config,
           homeDir,
           cwd: deps.global.cwd,

@@ -5,6 +5,7 @@ import type { Key } from 'ink';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
 import { createAuthoringPort, previewRows, runAuthoringFlow } from './flow.js';
+import * as draftModule from './draft.js';
 
 const none: Key = {
   upArrow: false,
@@ -59,6 +60,66 @@ describe('authoring native review', () => {
     const actual = previewRows(`Ａ ${fixture}`);
     expect(actual).toEqual(previewRows('Ａ [REDACTED]'));
     expect(actual.join(' ')).not.toContain(fixture);
+  });
+
+  it('requires Details again when a destination observation has a new identity', async () => {
+    let now = 0;
+    const channel = createNativePromptChannel({ now: () => now });
+    channel.ui.bindVisibility((snapshot) => snapshot === channel.ui.getSnapshot());
+    const port = createAuthoringPort({ cwd, home }, channel.flow);
+    const parentIdentity = { path: '/fixture/catalog', dev: '1', ino: '2' };
+    const reviewed: draftModule.DraftDestination = {
+      path: `/fixture/catalog/${'a'.repeat(40)}.yaml`,
+      display: `catalog/${'a'.repeat(40)}.yaml`,
+      projectDirectory: '/fixture',
+      rootIdentity: { path: '/fixture', dev: '1', ino: '3' },
+      workspaceIdentity: { path: '/fixture', dev: '1', ino: '3' },
+      parentIdentity,
+    };
+    const observe = vi.spyOn(draftModule, 'draftDestination').mockReturnValue(reviewed);
+    const acknowledge = () => {
+      now += 1000;
+      channel.ui.shown(channel.ui.getSnapshot());
+      now += 1500;
+    };
+    const select = async (label: string) => {
+      await vi.waitFor(() => {
+        const snapshot = channel.ui.getSnapshot();
+        expect(snapshot.kind).toBe('select');
+        expect(snapshot.options.map((option) => option.label)).toContain(label);
+      });
+      const snapshot = channel.ui.getSnapshot();
+      const index = snapshot.options.findIndex((option) => option.label === label);
+      for (let current = snapshot.selected; current < index; current++) {
+        acknowledge();
+        channel.ui.input('', down);
+      }
+      acknowledge();
+      channel.ui.input('', enter);
+    };
+    const operation = runAuthoringFlow(port, 'home', false, 'starter');
+    try {
+      await select('Inspect details');
+      observe.mockReturnValue({ ...reviewed, parentIdentity: { ...parentIdentity, ino: '4' } });
+      await select('Back to review');
+      await vi.waitFor(() => {
+        const labels = channel.ui.getSnapshot().options.map((option) => option.label);
+        expect(labels).toContain('Inspect details');
+        expect(labels).not.toContain('Save new file');
+      });
+      await select('Inspect details');
+      await select('Back to review');
+      await vi.waitFor(() => {
+        expect(channel.ui.getSnapshot().options.map((option) => option.label)).toContain(
+          'Save new file',
+        );
+      });
+      await select('Keep draft and close');
+      expect(await operation).toEqual({ kind: 'closed' });
+    } finally {
+      observe.mockRestore();
+      channel.ui.dispose();
+    }
   });
 
   it('returns to review with the draft intact when the chosen name becomes unavailable', async () => {

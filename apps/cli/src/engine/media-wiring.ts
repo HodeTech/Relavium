@@ -121,6 +121,7 @@ export function buildMediaEngineWiring(
   cwd: string,
   config: ResolvedConfig,
   warn?: (message: string) => void,
+  endpointKind?: import('./providers.js').ProviderResolver['endpointKind'],
 ): MediaEngineWiring {
   const catalog = createModelCatalogStore(db, { uuid: () => randomUUID(), now: () => Date.now() });
   const providerNames = new Map(
@@ -139,6 +140,8 @@ export function buildMediaEngineWiring(
     },
     resolveMediaSurface: (model, provider) => {
       if (provider === undefined) return catalog.resolveMediaSurface(model);
+      // Official metadata does not establish a separate media endpoint for custom chat routes.
+      if (endpointKind?.(provider) === 'custom') return undefined;
       const providerId = [...providerNames].find(([, name]) => name === provider)?.[0];
       return providerId === undefined ? undefined : catalog.resolveMediaSurface(model, providerId);
     },

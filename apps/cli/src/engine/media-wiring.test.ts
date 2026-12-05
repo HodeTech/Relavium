@@ -104,6 +104,16 @@ describe('buildMediaEngineWiring (2.S — the shared run/gate media wiring)', ()
     });
     const wire = buildMediaEngineWiring(client.db, '/home/u', '/proj', EMPTY_CONFIG);
     expect(wire.resolveMediaSurface('fixture-shared', 'openai')).toBe('generative');
+    const custom = buildMediaEngineWiring(
+      client.db,
+      '/home/u',
+      '/proj',
+      EMPTY_CONFIG,
+      undefined,
+      (provider) => (provider === 'openai' ? 'custom' : 'official'),
+    );
+    expect(custom.resolveMediaSurface('fixture-shared', 'openai')).toBeUndefined();
+    expect(custom.resolveMediaSurface('fixture-shared', 'anthropic')).toBe('chat');
     expect(wire.workflowModelCatalog('fixture-shared', 'openai')?.media.surface).toBe('generative');
     expect(wire.resolveMediaSurface('fixture-shared', 'anthropic')).toBe('chat');
     expect(wire.workflowModelCatalog('fixture-shared', 'anthropic')?.media.surface).toBe('chat');

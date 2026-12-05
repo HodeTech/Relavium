@@ -141,9 +141,14 @@ export function resolveAuthoredWorkflow(
 export function checkAuthoredWorkflow(
   definition: WorkflowDefinition,
   homeDir: string,
+  customEndpoint?: AuthoringFacts['customEndpoint'],
 ): readonly WorkflowIssue[] {
   return preflightInvocation(() => {
-    const validate = (facts: AuthoringFacts) => validateAuthoredWorkflow(definition, facts);
+    const validate = (facts: AuthoringFacts) =>
+      validateAuthoredWorkflow(
+        definition,
+        customEndpoint === undefined ? facts : { ...facts, customEndpoint },
+      );
     return definition.workflow.nodes.some((node) => node.type === 'agent')
       ? withAuthoringFacts(homeDir, validate)
       : validate(offlineFacts);

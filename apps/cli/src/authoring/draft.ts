@@ -246,7 +246,7 @@ function sameDestinationParent(
   return actual !== undefined && samePathIdentity(actual, reviewed);
 }
 
-function sameDestination(
+export function sameDraftDestination(
   a: DraftDestination,
   b: DraftDestination,
   created?: PathIdentity,
@@ -273,7 +273,7 @@ export async function saveDraft(
     options.assertAdmitting?.();
     if (options.canSave?.() === false)
       throw new CliError('invalid_invocation', 'Switch out of Plan mode to save.');
-    if (!sameDestination(draftDestination(draft, options), destination, initialized))
+    if (!sameDraftDestination(draftDestination(draft, options), destination, initialized))
       throw new CliError(
         'invalid_invocation',
         'The project destination changed. Review the draft again.',

@@ -6,6 +6,7 @@ import { AUTHORING_EXAMPLE, parseWorkflow } from '@relavium/core';
 import { detectAndParse, serializeAuthored } from '@relavium/authoring';
 import {
   draftDestination,
+  sameDraftDestination,
   renameDraft,
   makeAgentStarterDraft,
   makeModelStarterDraft,
@@ -13,6 +14,7 @@ import {
   makeStarterDraft,
   saveDraft,
   type DraftHostOptions,
+  type DraftDestination,
 } from './draft.js';
 
 describe('reviewed authoring drafts', () => {
@@ -37,6 +39,26 @@ describe('reviewed authoring drafts', () => {
     ]);
     expect(existsSync(join(options.cwd, '.relavium'))).toBe(false);
     expect(draftDestination(draft, options).display).toContain('first-workflow.relavium.yaml');
+  });
+
+  it('compares the reviewed destination identity, not just its display or path', () => {
+    const reviewed: DraftDestination = {
+      path: '/project/workflows/starter.yaml',
+      projectDirectory: '/project',
+      display: 'workflows/starter.yaml',
+      rootIdentity: { path: '/project', dev: '1', ino: '2' },
+      workspaceIdentity: { path: '/project/workspace', dev: '1', ino: '3' },
+      parentIdentity: { path: '/project/workflows', dev: '1', ino: '4' },
+    };
+    expect(sameDraftDestination({ ...reviewed }, reviewed)).toBe(true);
+    expect(sameDraftDestination({ ...reviewed, parentIdentity: undefined }, reviewed)).toBe(false);
+    for (const key of ['rootIdentity', 'workspaceIdentity', 'parentIdentity'] as const) {
+      const identity = reviewed[key];
+      if (identity === undefined) throw new Error('Missing fixture identity.');
+      expect(
+        sameDraftDestination({ ...reviewed, [key]: { ...identity, ino: '5' } }, reviewed),
+      ).toBe(false);
+    }
   });
   it('offers configured-model examples and recovers a name collision by renaming', () => {
     const configured = {
