@@ -232,7 +232,7 @@ export const RunDispatchBlockedEventSchema = z.object({
     .array(
       z
         .object({
-          nodeId: nonEmptyString.max(256),
+          nodeId: nonEmptyString,
           nextAttemptNumber: positiveInt.max(Number.MAX_SAFE_INTEGER),
           /** Original absolute deadline, when an attempt has already consumed its start basis. */
           deadlineAt: z.string().datetime({ offset: true }).optional(),

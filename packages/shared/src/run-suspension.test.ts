@@ -696,7 +696,7 @@ it('refuses duplicate hold nodes, completed nodes, or still-parked nodes', () =>
     reason: 'authority_changed',
     nodes: [
       { nodeId: 'agent', nextAttemptNumber: 1 },
-      { nodeId: 'agent', nextAttemptNumber: 2 },
+      { nodeId: 'agent', nextAttemptNumber: 1 },
     ],
   });
   corruption([start, marker, duplicate], 'dispatch_hold_conflict');

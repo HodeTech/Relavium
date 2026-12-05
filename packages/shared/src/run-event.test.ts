@@ -711,6 +711,17 @@ describe('RunEvent union — every variant', () => {
     expect(RunEventSchema.safeParse(reject[name]).success).toBe(false);
   });
 
+  it('accepts the same long node identifier on start and dispatch-hold events', () => {
+    const nodeId = 'a'.repeat(257);
+    expect(RunEventSchema.safeParse({ ...valid['node:started'], nodeId }).success).toBe(true);
+    expect(
+      RunEventSchema.safeParse({
+        ...valid['run:dispatch_blocked'],
+        nodes: [{ nodeId, nextAttemptNumber: 1 }],
+      }).success,
+    ).toBe(true);
+  });
+
   it('accepts a media-only run:paused park: empty gateIds + pendingGateCount 0 + media node ids (1.AG Section D)', () => {
     expect(
       RunEventSchema.safeParse({
