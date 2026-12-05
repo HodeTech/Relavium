@@ -452,28 +452,39 @@ function restoredDispatchClockBases(
       if (node.deadlineAt !== undefined || checkpoint.nodeLifeClocks.has(node.nodeId)) refuse();
       continue;
     }
-    const retry = vertex.config.node.retry ?? vertex.config.resolvedAgent?.retry;
-    const life = checkpoint.nodeLifeClocks.get(node.nodeId);
-    if (
-      retry === undefined ||
-      node.nextAttemptNumber > retry.max + 1 ||
-      life?.kind !== 'valid' ||
-      !Number.isFinite(life.startedAtMs) ||
-      life.startedAtMs < checkpoint.startedAtMs
-    )
-      return refuse();
-    const timeoutMs = vertex.config.node.timeout_ms;
-    if (timeoutMs === undefined) {
-      if (node.deadlineAt !== undefined) refuse();
-    } else if (
-      node.deadlineAt === undefined ||
-      Date.parse(node.deadlineAt) !== life.startedAtMs + timeoutMs ||
-      nowMs >= Date.parse(node.deadlineAt)
-    )
-      refuse();
-    clocks.set(node.nodeId, life.startedAtMs - checkpoint.startedAtMs);
+    clocks.set(node.nodeId, restoredRetryClock(vertex.config, node, checkpoint, nowMs, refuse));
   }
   return clocks;
+}
+
+/** Verify an entered retry's absolute clock without renewing its allowance. */
+function restoredRetryClock(
+  config: Extract<PlanVertex['config'], { kind: 'agent' }>,
+  node: RunDispatchBlockedEvent['nodes'][number],
+  checkpoint: CheckpointState,
+  nowMs: number,
+  refuse: () => never,
+): number {
+  const retry = config.node.retry ?? config.resolvedAgent?.retry;
+  const life = checkpoint.nodeLifeClocks.get(node.nodeId);
+  if (
+    retry === undefined ||
+    node.nextAttemptNumber > retry.max ||
+    life?.kind !== 'valid' ||
+    !Number.isFinite(life.startedAtMs) ||
+    life.startedAtMs < checkpoint.startedAtMs
+  )
+    return refuse();
+  const timeoutMs = config.node.timeout_ms;
+  if (timeoutMs === undefined) {
+    if (node.deadlineAt !== undefined) refuse();
+  } else if (
+    node.deadlineAt === undefined ||
+    Date.parse(node.deadlineAt) !== life.startedAtMs + timeoutMs ||
+    nowMs >= Date.parse(node.deadlineAt)
+  )
+    refuse();
+  return life.startedAtMs - checkpoint.startedAtMs;
 }
 
 /** Construction dependencies for the engine — the injected host and node-executor seams. */
@@ -712,6 +723,7 @@ class RunExecution {
   readonly #provenance: WorkflowProvenance;
   readonly #executionMode: ExecutionMode;
   readonly #catalogAdmissionVersion: CatalogAdmissionVersion | undefined;
+  readonly #markedBudgetRejectionOnly: boolean;
   readonly #checkDispatchAdmission: WorkflowEngineDeps['checkDispatchAdmission'];
   readonly #eventConsumption: EventConsumption;
   readonly #host: ExecutionHost;
@@ -940,6 +952,7 @@ class RunExecution {
   #startEpochMs = 0;
   /** Latest wall-clock observation at marked admission boundaries; backwards clocks refuse new work. */
   #v2AdmissionClockMs = 0;
+  #markedBarrierPersisted = false;
   /**
    * Node dispatches this run has made — ADR-0086 §4's runtime backstop, and the one W3 ceiling that cannot
    * be checked at admission because it is a property of what a run DOES, not of what it says.
@@ -1003,6 +1016,9 @@ class RunExecution {
     this.#inputs = params.inputs;
     this.#executionMode = params.executionMode;
     this.#catalogAdmissionVersion = params.catalogAdmissionVersion;
+    this.#markedBudgetRejectionOnly =
+      params.checkpoint?.catalogAdmissionVersion !== undefined &&
+      params.catalogAdmissionVersion === undefined;
     this.#checkDispatchAdmission = params.checkDispatchAdmission;
     this.#eventConsumption = params.eventConsumption;
     this.#host = params.host;
@@ -1151,6 +1167,7 @@ class RunExecution {
       }
     } else {
       this.#checkpoint = params.checkpoint;
+      this.#markedBarrierPersisted = params.checkpoint.catalogAdmissionVersion !== undefined;
       this.#seedFromCheckpoint(params.plan, params.checkpoint, params.bus, params.runId);
       for (const [nodeId, started] of params.restoredNodeDeadlineStarts ?? [])
         this.#nodeDeadlineStartMs.set(nodeId, started);
@@ -1165,7 +1182,12 @@ class RunExecution {
         try {
           this.requestCancel();
         } catch (error) {
-          if (!(error instanceof EngineStateError && error.code === 'run_already_terminal')) {
+          if (
+            !(
+              error instanceof EngineStateError &&
+              (error.code === 'run_already_terminal' || error.code === 'invalid_decision')
+            )
+          ) {
             throw error;
           }
         }
@@ -1266,14 +1288,19 @@ class RunExecution {
     return this.#hostWork.invoke(() => this.#begin());
   }
 
+  #startupStopped(): boolean {
+    return this.#settled || this.#abort.signal.aborted;
+  }
+
   async #begin(): Promise<void> {
     try {
       this.#startEpochMs = Date.parse(this.#host.clock.now());
-      if (this.#settled || this.#abort.signal.aborted) return;
-      this.#armRunTimeout();
-      if (this.#settled || this.#abort.signal.aborted) return;
+      if (this.#startupStopped()) return;
+      if (this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData)
+        this.#armRunTimeout();
+      if (this.#startupStopped()) return;
       this.#workflowId = await this.#host.store.resolveWorkflowId(this.#workflow.workflow.id);
-      if (this.#settled || this.#abort.signal.aborted) return;
+      if (this.#startupStopped()) return;
       await this.#emitDurable({
         type: 'run:started',
         runId: this.runId,
@@ -1281,9 +1308,7 @@ class RunExecution {
         inputs: this.#maskedInputs,
         executionMode: this.#executionMode,
       });
-      if (this.#settled || this.#abort.signal.aborted) return;
-      if (this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData)
-        this.#armRunTimeout(); // The ACKed durable start now owns the marked run's epoch.
+      if (this.#startupStopped()) return;
       // **Ownership is taken right AFTER `run:started`, not before it — a deviation from ADR-0079 §3 that
       // the FK forced, recorded rather than quietly absorbed.** §3 said the lease row is created inside the
       // same transaction as the fold; `run_leases.run_id` references `runs.id`, and that row only exists
@@ -1322,7 +1347,7 @@ class RunExecution {
       }
       // An acquisition already entered before cancellation still owes exact-fence cleanup. Keep
       // that returned claim for retirement, but do not enter context or dispatch after it resolves.
-      if (this.#settled || this.#abort.signal.aborted) return;
+      if (this.#startupStopped()) return;
       if (this.#catalogAdmissionVersion !== undefined) {
         const acknowledgement = await this.#emitDurable({
           type: 'run:admission_contract',
@@ -1331,7 +1356,7 @@ class RunExecution {
         });
         if (acknowledgement.kind !== 'persisted')
           throw new DurableAppendNotPersistedError(acknowledgement);
-        if (this.#settled || this.#abort.signal.aborted) return;
+        if (this.#startupStopped()) return;
       }
       await this.#startUsageCoverage('complete');
     } catch (error) {
@@ -1355,7 +1380,7 @@ class RunExecution {
       await this.#settle(this.#cancelling ? 'run:cancelled' : 'run:failed');
       return;
     }
-    if (this.#settled || this.#abort.signal.aborted) return;
+    if (this.#startupStopped()) return;
     this.#schedule();
   }
 
@@ -1587,6 +1612,16 @@ class RunExecution {
       },
     };
     this.#abort.abort();
+    // The marked starter may time out while its first append or the owned
+    // admission barrier is pending. Only terminal reconciliation is legal
+    // until that barrier is durable.
+    if (
+      this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+      !this.#markedBarrierPersisted
+    ) {
+      this.#schedule();
+      return;
+    }
     await this.#emitDurable({
       type: 'run:timeout',
       runId: this.runId,
@@ -1919,7 +1954,11 @@ class RunExecution {
 
   /** Passive context/effect admission: no execution registration, timer, reservation or egress. */
   async prepareResumeAdmission(): Promise<boolean> {
-    if (this.#resumePreparation === undefined && !(await this.#resolveContextOrFail()))
+    if (
+      !this.#markedBudgetRejectionOnly &&
+      this.#resumePreparation === undefined &&
+      !(await this.#resolveContextOrFail())
+    )
       return false;
     if (!(await this.#effectResumeGateOrFail())) return false;
     const cached = this.#resumePreparation;
@@ -2028,6 +2067,7 @@ class RunExecution {
         { runId: this.runId },
       );
     this.#publishingDispatchHold = false;
+    this.#pauseEpisode = false;
     await this.#startUsageCoverage('legacy_unverified');
     this.#activateCheckpoint();
     this.#schedule();
@@ -2230,6 +2270,13 @@ class RunExecution {
     return this.#hostWork.invoke(() => this.#resume(gateId, decision, alreadyGated));
   }
 
+  #requiresBudgetRejectionOnly(): boolean {
+    return (
+      this.#markedBudgetRejectionOnly ||
+      this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData
+    );
+  }
+
   async #resume(
     gateId: string,
     decision: GateDecision,
@@ -2263,7 +2310,7 @@ class RunExecution {
     // calls and no journal wired at all: the mere fact that the gate check is `async` was enough.
     const gate = this.#assertGatePending(gateId);
     if (
-      this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+      this.#requiresBudgetRejectionOnly() &&
       !(gate.isBudgetGate && decision.decision === 'rejected')
     )
       throw new EngineStateError(
@@ -2769,7 +2816,13 @@ class RunExecution {
           );
           return;
         }
-        if (this.#noNewDispatch || this.#settled || this.#abort.signal.aborted) return;
+        if (
+          this.#noNewDispatch ||
+          this.#settled ||
+          this.#abort.signal.aborted ||
+          this.#dispatchAdmissionBlocked !== undefined
+        )
+          return;
         if (!this.#admitPendingDispatch(vertex)) return;
         const continuation = this.#continuationDispatchBases.get(vertex.id);
         const firstAttempt = continuation?.nextAttemptNumber ?? 1;
@@ -3473,6 +3526,30 @@ class RunExecution {
     } satisfies NodeReceiptContext);
   }
 
+  /** A retry is either safely continued, durably held on its recorded basis, or refused. */
+  #retryAdmission(
+    vertex: PlanVertex,
+    nextAttemptNumber: number,
+  ): { kind: 'continue' } | { kind: 'held' } | { kind: 'failed'; error: NodeFailure } {
+    const refusal = this.#dispatchRefusal(vertex);
+    const deadlineFailure = this.#v2DeadlineFailure(vertex);
+    if (deadlineFailure !== undefined) return { kind: 'failed', error: deadlineFailure };
+    if (
+      this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+      vertex.config.kind === 'agent' &&
+      (this.#dispatchAdmissionBlocked !== undefined || refusal !== undefined)
+    ) {
+      const holdReason = this.#dispatchAdmissionBlocked?.reason ?? refusal;
+      if (
+        holdReason !== undefined &&
+        this.#holdRetryDispatch(vertex, nextAttemptNumber, holdReason)
+      )
+        return { kind: 'held' };
+      return { kind: 'failed', error: this.#failEnteredDispatchAdmission(vertex.id) };
+    }
+    return { kind: 'continue' };
+  }
+
   /**
    * Run a vertex's attempts against its above-chain node-retry budget (1.S, ADR-0040). The vertex stays
    * `running` across the whole loop — including the backoff sleep — so it never frees its slot or lets the
@@ -3571,27 +3648,12 @@ class RunExecution {
         await this.#onOutcome(vertex, outcome, startedAtMs, attempt);
         return;
       }
-      const refusal = this.#dispatchRefusal(vertex);
-      const deadlineFailure = this.#v2DeadlineFailure(vertex);
-      if (deadlineFailure !== undefined) {
+      const admission = this.#retryAdmission(vertex, attempt + 1);
+      if (admission.kind === 'held') return;
+      if (admission.kind === 'failed') {
         await this.#onOutcome(
           vertex,
-          { kind: 'failed', error: deadlineFailure },
-          startedAtMs,
-          attempt,
-        );
-        return;
-      }
-      if (
-        this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
-        (this.#dispatchAdmissionBlocked !== undefined || refusal !== undefined)
-      ) {
-        const holdReason = this.#dispatchAdmissionBlocked?.reason ?? refusal;
-        if (holdReason !== undefined && this.#holdRetryDispatch(vertex, attempt + 1, holdReason))
-          return;
-        await this.#onOutcome(
-          vertex,
-          { kind: 'failed', error: this.#failEnteredDispatchAdmission(vertex.id) },
+          { kind: 'failed', error: admission.error },
           startedAtMs,
           attempt,
         );
@@ -3800,6 +3862,7 @@ class RunExecution {
         if (stoppedBeforeExecute !== undefined) return Promise.resolve(stoppedBeforeExecute);
         if (
           this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+          vertex.config.kind === 'agent' &&
           (this.#dispatchAdmissionBlocked !== undefined ||
             this.#dispatchRefusal(vertex) !== undefined)
         ) {
@@ -6011,6 +6074,16 @@ class RunExecution {
       durable = this.#terminalPreparationFailure(durable.type === 'run:cancelled');
       event = this.#bus.next(durable);
     }
+    if (
+      this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+      event.type === 'run:started'
+    ) {
+      // Start the marked workflow clock at the exact starter stamp, even while
+      // the durable acknowledgement is pending. Dispatch still requires its ACK.
+      this.#startEpochMs = Date.parse(event.timestamp);
+      this.#v2AdmissionClockMs = this.#startEpochMs;
+      this.#armRunTimeout();
+    }
     // Retention follows the ordered writer's acknowledgement below. A numbered event alone is not
     // evidence this process still owns the run: a CAS pin may finish after another owner settles it.
     // NOTE: the terminal media reclaim used to sit here, before the write. It now runs only after the
@@ -6101,6 +6174,13 @@ class RunExecution {
           reclaimedHead !== undefined &&
           isAppendConflictError(writeError) &&
           writeError.actualLastSequenceNumber !== reclaimedHead;
+        const duplicateStarter = event.type === 'run:started' && isAppendConflictError(writeError);
+        if (duplicateStarter) {
+          // This execution did not establish the run. A terminal or outbox
+          // record would settle another execution's history.
+          this.#loseOwnership();
+          return acknowledgement;
+        }
         if (isLeaseFencedError(writeError) || movedSincePark) {
           this.#loseOwnership();
           if (movedSincePark && writeFence !== undefined) await this.#releaseLeaseRow(writeFence);
@@ -6145,14 +6225,7 @@ class RunExecution {
         }
       }
       if (acknowledgement.kind === 'persisted') {
-        if (
-          this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
-          event.type === 'run:started'
-        ) {
-          // Live and replayed marked runs share one absolute workflow deadline basis.
-          this.#startEpochMs = Date.parse(event.timestamp);
-          this.#v2AdmissionClockMs = this.#startEpochMs;
-        }
+        if (event.type === 'run:admission_contract') this.#markedBarrierPersisted = true;
         // In the marked profile the durable first node start is the unique
         // absolute timeout basis: a restart cannot grant extra time.
         if (
@@ -6866,17 +6939,22 @@ export class WorkflowEngine {
       await this.#releaseReconcileClaim(input.runId, fence);
       return createClosedRunHandle(input.runId, eventConsumption);
     }
-    // The initial v2 hook does not yet implement explicit durable hold release,
-    // gate admission or retry reconstruction. Never let a v2 checkpoint
-    // accidentally resume through the ordinary historical scheduler.
+    // The qualified hold leg is separate from historical scheduling. Unknown
+    // contracts cannot dispatch; an exact pending budget rejection is the
+    // existing non-dispatching exception.
+    const rejectsPendingBudget =
+      checkpoint.pendingDispatchHold === undefined &&
+      input.decision?.decision === 'rejected' &&
+      checkpoint.pendingGates.some((gate) => gate.gateId === input.gateId && gate.isBudgetGate);
     if (
-      checkpoint.catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
-      held === undefined
+      checkpoint.catalogAdmissionVersion !== undefined &&
+      held === undefined &&
+      !rejectsPendingBudget
     ) {
       await this.#releaseReconcileClaim(input.runId, fence);
       throw new EngineStateError(
         'admission_record_unreadable',
-        'this engine cannot yet continue the text/data admission contract; retain the run for compatible recovery',
+        'this engine cannot dispatch under this admission contract; retain the run for compatible recovery',
         { runId: input.runId },
       );
     }

@@ -444,6 +444,66 @@ workflow:
     ).not.toThrow();
   });
 
+  it('uses adapter output limits on custom primary and fallback routes', () => {
+    const options = { customRoute: (provider: string) => provider === 'openai' };
+    for (const modality of ['image', 'video']) {
+      const definition = workflow(
+        'fixture-image',
+        'fixture-chat',
+        `, output_modalities: ['${modality}']`,
+      );
+      expect(() => validateWorkflowWithCatalog(definition, lookup, options)).toThrow(
+        /does not support/,
+      );
+      const primaryOfficial = {
+        ...definition,
+        workflow: {
+          ...definition.workflow,
+          agents: definition.workflow.agents?.map((agent) =>
+            '$ref' in agent
+              ? agent
+              : { ...agent, provider: 'anthropic' as const, model: 'fixture-chat' },
+          ),
+        },
+      };
+      expect(() => validateWorkflowWithCatalog(primaryOfficial, lookup, options)).toThrow(
+        /does not support/,
+      );
+    }
+    expect(() =>
+      validateWorkflowWithCatalog(
+        workflow('fixture-image', 'fixture-chat', ", output_modalities: ['text','audio']"),
+        lookup,
+        options,
+      ),
+    ).not.toThrow();
+  });
+
+  it('allows an accepted media job to be polled without a new generative tool admission', () => {
+    const authored = workflow(
+      'fixture-image',
+      'fixture-chat',
+      ", model: fixture-image, output_modalities: ['image'], tools: ['read_file']",
+      "['read_file']",
+    );
+    const options = { legacyModalityAdmission: true };
+    expect(() => validateWorkflowWithCatalog(authored, lookup, options)).toThrow(
+      /generative primary cannot use tools/,
+    );
+    expect(() =>
+      validateWorkflowWithCatalog(authored, lookup, {
+        ...options,
+        pollingMediaNodeIds: new Set(['main']),
+      }),
+    ).not.toThrow();
+    expect(() =>
+      validateWorkflowWithCatalog(authored, lookup, {
+        ...options,
+        pollingMediaNodeIds: new Set(['other']),
+      }),
+    ).toThrow(/generative primary cannot use tools/);
+  });
+
   it('repairs only a known explicit legacy chat refusal with a jointly capable chat fallback', () => {
     const authored = workflow(
       'fixture-chat',
@@ -488,5 +548,16 @@ workflow:
       ['private-inert-marker', 'openai'],
       ['fixture-chat', 'openai'],
     ]);
+    seen.length = 0;
+    const explicit = workflow('fixture-chat', 'fixture-alt', ', model: fixture-chat');
+    validateWorkflowWithCatalog(
+      explicit,
+      (model, provider) => {
+        seen.push([model, provider]);
+        return caps([['text']]);
+      },
+      { legacyModalityAdmission: true },
+    );
+    expect(seen).toEqual([['fixture-chat', 'openai']]);
   });
 });

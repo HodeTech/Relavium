@@ -44,6 +44,20 @@ describe('admission contract reconstruction (ADR-0195)', () => {
     expect(reconstructCheckpointState([started, marker(1, 2)])?.catalogAdmissionVersion).toBe(2);
   });
 
+  it.each([1, 2, 3])('keeps run identity consistent for admission version %i', (version) => {
+    expect(
+      reconstructCheckpointState([started, marker(1, version), completed(2, 'a', 1)])
+        ?.catalogAdmissionVersion,
+    ).toBe(version);
+    expect(() =>
+      reconstructCheckpointState([
+        started,
+        marker(1, version),
+        { ...completed(2, 'a', 1), runId: 'other' },
+      ]),
+    ).toThrow(CorruptRunEventError);
+  });
+
   it.each([
     [marker(1)],
     [started, marker(2)],
@@ -1225,6 +1239,7 @@ it('preserves logical first-start and durable dispatch accounting through a bloc
   });
   const next: RunEvent = {
     ...base(6),
+    timestamp: '2026-01-01T00:00:01.000Z',
     type: 'node:started',
     nodeId: 'summary',
     nodeType: 'agent',

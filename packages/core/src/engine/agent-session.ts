@@ -1059,6 +1059,24 @@ export class AgentSession {
     }
   }
 
+  #prepareTextPerspectiveTurn(
+    text: string,
+    perspectives: TextPerspectiveTurnOptions | undefined,
+    turnPolicy: SessionTurnPolicy | undefined,
+  ): TextPerspectivesDelegate | undefined {
+    return perspectives !== undefined &&
+      turnPolicy?.hostLabel === 'auto' &&
+      turnPolicy.canAnswer === true &&
+      this.#agent.tools?.includes('text_perspectives') === true
+      ? createTextPerspectivesDelegate({
+          text,
+          model: this.#agent.model,
+          generate: (request) => this.runAuxiliaryRequest(request),
+          onProgress: perspectives.onProgress,
+        })
+      : undefined;
+  }
+
   /**
    * Run one user turn end to end: append the user message, drive the turn core (streaming + tool loop +
    * fallback), append the assistant reply, and emit `session:turn_started` → `session:turn_completed`.
@@ -1106,18 +1124,7 @@ export class AgentSession {
     // Snapshot the reseat-less mode policy for the whole turn (ADR-0057): a mid-turn setTurnPolicy applies
     // only on the NEXT turn, so the advertise-filter + approval regime stay consistent within this turn.
     const turnPolicy = this.#turnPolicy;
-    this.#textPerspectiveTurn =
-      perspectives !== undefined &&
-      turnPolicy?.hostLabel === 'auto' &&
-      turnPolicy.canAnswer === true &&
-      this.#agent.tools?.includes('text_perspectives') === true
-        ? createTextPerspectivesDelegate({
-            text,
-            model: this.#agent.model,
-            generate: (request) => this.runAuxiliaryRequest(request),
-            onProgress: perspectives.onProgress,
-          })
-        : undefined;
+    this.#textPerspectiveTurn = this.#prepareTextPerspectiveTurn(text, perspectives, turnPolicy);
     this.#failedTurnAccounting = undefined;
     this.#lastEngagedUsage = undefined;
     let lifecycleObserverFailure: { readonly error: unknown } | undefined;
@@ -1921,71 +1928,9 @@ export class AgentSession {
    * a ledger durability failure is NOT a reviewer failure and propagates (ADR-0074).
    */
   async runAuxiliaryRequest(input: AuxiliaryRequestInput): Promise<AuxiliaryRequestResult> {
-    if (this.#statusIs('cancelled') || input.signal.aborted) return { kind: 'cancelled' };
-    if (this.#auxiliaryInFlight) return { kind: 'busy' };
-    if (input.prompt === 'draft-sample') {
-      if (!this.#statusIs('idle')) return { kind: 'busy' };
-      if (input.model !== this.#agent.model)
-        return { kind: 'failed', message: 'sample evaluation requires the bound model' };
-    }
-    if (
-      input.prompt === 'text-perspective' &&
-      (!this.#statusIs('running') ||
-        this.#textPerspectiveTurn === undefined ||
-        input.model !== this.#agent.model)
-    )
-      return { kind: 'failed', message: 'text perspectives require the active bound turn' };
-    const provider = this.#deps.resolveProvider(this.#agent.provider);
-    if (provider === undefined)
-      return { kind: 'failed', message: `no provider wired for '${this.#agent.provider}'` };
-    if (
-      (input.prompt === 'draft-sample' || input.prompt === 'text-perspective') &&
-      provider.customEndpoint === true
-    )
-      return {
-        kind: 'failed',
-        message:
-          input.prompt === 'draft-sample'
-            ? 'sample evaluation requires an official endpoint'
-            : 'text perspectives require an official endpoint',
-      };
-    const deps = this.#deps;
-    // The one-entry plan, one attempt: no fallback, no retry, no authentication-error callback, no per-attempt timeout of the chain (so this is
-    // NOT `#chainCapabilities()`, which carries both).
-    const capabilities: ChainCapabilities = {
-      keyFor: deps.keyFor,
-      sleep: deps.sleep,
-      ...(deps.now === undefined ? {} : { now: deps.now }),
-      ...(deps.setTimer === undefined
-        ? {}
-        : { newAbortController: deps.newAbortController, setTimer: deps.setTimer }),
-    };
-    const params: AgentTurnParams = {
-      system: authoredSystemPrompt({ kind: 'engine', prompt: input.prompt }),
-      messages: [{ role: 'user', content: [{ type: 'text', text: input.user }] }],
-      planEntries: [{ provider, model: input.model, maxAttempts: 1 }],
-      chainCapabilities: capabilities,
-      ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
-      ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
-      nodeId: this.#agentRef,
-      maxTokens: input.maxOutputTokens,
-      singleResponse: true,
-      ...(input.temperature === undefined ? {} : { temperature: input.temperature }),
-      ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
-      // Only the cost reaches the session's accounting; nothing else a request emits is forwarded.
-      emit: (event) => {
-        if (event.type === 'cost:updated') this.#onTurnEmit(event);
-      },
-      ...(this.#deps.whenReady === undefined ? {} : { whenReady: this.#deps.whenReady }),
-      signal: input.signal,
-      registry: this.#deps.registry,
-      dispatchContext: this.#buildDispatchContext(new Set(), undefined),
-      // One request, never a loop: the request declares no tools, so a tool call in the reply is not a call to run and not an error to correct. Zero
-      // rounds stop the turn at the first one, whatever the session's own limits are (ADR-0158 sections 6 and 10).
-      limits: { maxToolTurns: 0, maxToolCorrections: 0 },
-      ...(this.#deps.preEgress === undefined ? {} : { preEgress: this.#deps.preEgress }),
-      ...(this.#deps.resolvePrice === undefined ? {} : { resolvePrice: this.#deps.resolvePrice }),
-    };
+    const admission = this.#admitAuxiliaryRequest(input);
+    if (admission.kind !== 'admitted') return admission;
+    const params = this.#auxiliaryParams(input, admission.provider);
     this.#auxiliaryInFlight = true;
     try {
       const outcome = await captureAgentTurnOutcome(params);
@@ -2017,6 +1962,80 @@ export class AgentSession {
     } finally {
       this.#auxiliaryInFlight = false;
     }
+  }
+
+  #admitAuxiliaryRequest(
+    input: AuxiliaryRequestInput,
+  ): AuxiliaryRequestResult | { readonly kind: 'admitted'; readonly provider: LlmProvider } {
+    if (this.#statusIs('cancelled') || input.signal.aborted) return { kind: 'cancelled' };
+    if (this.#auxiliaryInFlight) return { kind: 'busy' };
+    if (input.prompt === 'draft-sample') {
+      if (!this.#statusIs('idle')) return { kind: 'busy' };
+      if (input.model !== this.#agent.model)
+        return { kind: 'failed', message: 'sample evaluation requires the bound model' };
+    }
+    if (
+      input.prompt === 'text-perspective' &&
+      (!this.#statusIs('running') ||
+        this.#textPerspectiveTurn === undefined ||
+        input.model !== this.#agent.model)
+    )
+      return { kind: 'failed', message: 'text perspectives require the active bound turn' };
+    const provider = this.#deps.resolveProvider(this.#agent.provider);
+    if (provider === undefined)
+      return { kind: 'failed', message: `no provider wired for '${this.#agent.provider}'` };
+    if (
+      (input.prompt === 'draft-sample' || input.prompt === 'text-perspective') &&
+      provider.customEndpoint === true
+    )
+      return {
+        kind: 'failed',
+        message:
+          input.prompt === 'draft-sample'
+            ? 'sample evaluation requires an official endpoint'
+            : 'text perspectives require an official endpoint',
+      };
+    return { kind: 'admitted', provider };
+  }
+
+  #auxiliaryParams(input: AuxiliaryRequestInput, provider: LlmProvider): AgentTurnParams {
+    const deps = this.#deps;
+    // The one-entry plan, one attempt: no fallback, no retry, no authentication-error callback, no per-attempt timeout of the chain (so this is
+    // NOT `#chainCapabilities()`, which carries both).
+    const capabilities: ChainCapabilities = {
+      keyFor: deps.keyFor,
+      sleep: deps.sleep,
+      ...(deps.now === undefined ? {} : { now: deps.now }),
+      ...(deps.setTimer === undefined
+        ? {}
+        : { newAbortController: deps.newAbortController, setTimer: deps.setTimer }),
+    };
+    return {
+      system: authoredSystemPrompt({ kind: 'engine', prompt: input.prompt }),
+      messages: [{ role: 'user', content: [{ type: 'text', text: input.user }] }],
+      planEntries: [{ provider, model: input.model, maxAttempts: 1 }],
+      chainCapabilities: capabilities,
+      ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
+      ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
+      nodeId: this.#agentRef,
+      maxTokens: input.maxOutputTokens,
+      singleResponse: true,
+      ...(input.temperature === undefined ? {} : { temperature: input.temperature }),
+      ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
+      // Only the cost reaches the session's accounting; nothing else a request emits is forwarded.
+      emit: (event) => {
+        if (event.type === 'cost:updated') this.#onTurnEmit(event);
+      },
+      ...(this.#deps.whenReady === undefined ? {} : { whenReady: this.#deps.whenReady }),
+      signal: input.signal,
+      registry: this.#deps.registry,
+      dispatchContext: this.#buildDispatchContext(new Set(), undefined),
+      // One request, never a loop: the request declares no tools, so a tool call in the reply is not a call to run and not an error to correct. Zero
+      // rounds stop the turn at the first one, whatever the session's own limits are (ADR-0158 sections 6 and 10).
+      limits: { maxToolTurns: 0, maxToolCorrections: 0 },
+      ...(this.#deps.preEgress === undefined ? {} : { preEgress: this.#deps.preEgress }),
+      ...(this.#deps.resolvePrice === undefined ? {} : { resolvePrice: this.#deps.resolvePrice }),
+    };
   }
 
   /** Keep the latest proven completed exchange, following legacy context and the explicit pending user. */

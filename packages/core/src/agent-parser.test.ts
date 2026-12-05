@@ -204,10 +204,15 @@ describe('ADR-0060 session context admission', () => {
       ).session_context,
     ).toEqual({ focus: 'accessibility' });
   });
-  it('leaves a workflow reference prompt to the effective workflow contract', () => {
+  it('validates opt-in session context even on a workflow-referenced agent', () => {
     const yaml = prefix + 'system_prompt: "{{ctx.focus}}"\nsession_context: {}';
     expect(() => parseAgent(yaml)).toThrow(AgentParseError);
-    expect(parseAgent(yaml, { context: 'workflow' }).system_prompt).toBe('{{ctx.focus}}');
+    expect(() => parseAgent(yaml, { context: 'workflow' })).toThrow(AgentParseError);
+    expect(
+      parseAgent(prefix + 'system_prompt: "{{ctx.focus}}"\nsession_context: { focus: notes }', {
+        context: 'workflow',
+      }).system_prompt,
+    ).toBe('{{ctx.focus}}');
     expect(() => parseAgent(INVALID_EXTRA_KEY, { context: 'workflow' })).toThrow(AgentParseError);
   });
   it.each(['{{ctx.absent}}', '{{ctx.focus.more}}', '{{ctx.focus | upper}}', '{{inputs.focus}}'])(

@@ -27,7 +27,7 @@ export type AgentDefinition = Agent;
 export interface ParseAgentOptions {
   /** A workspace-relative label for the source, used ONLY in the error message — never resolved or read from disk. */
   readonly source?: string;
-  /** Workflow references are checked against the effective workflow after resolution. */
+  /** Caller context remains accepted for compatibility. Session declarations are validated for either caller. */
   readonly context?: 'session' | 'workflow';
 }
 
@@ -182,7 +182,6 @@ export function parseAgent(yamlText: string, opts?: ParseAgentOptions): AgentDef
       refusals.map((r) => r.field),
     );
   }
-  if (opts?.context === 'workflow') return result.data;
   try {
     materializeSessionPrompt(result.data);
   } catch (cause) {

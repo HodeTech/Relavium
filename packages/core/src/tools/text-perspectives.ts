@@ -70,6 +70,36 @@ export const TEXT_PERSPECTIVE_MAX_INPUT_BYTES = 16_000;
 const MAX_OUTPUT_CHARS = 2_000;
 const MAX_OUTPUT_BYTES = 8_000;
 
+type SettledPerspective = Exclude<TextPerspectiveResult, { readonly status: 'not_started' }>;
+function settlePerspective(
+  perspective: TextPerspective,
+  signal: AbortSignalLike,
+  result: AuxiliaryRequestResult,
+): SettledPerspective {
+  if (signal.aborted || result.kind === 'cancelled') return { perspective, status: 'cancelled' };
+  if (
+    result.kind !== 'completed' ||
+    result.stopReason !== 'stop' ||
+    !result.content.every((part) => part.type === 'text' || part.type === 'reasoning') ||
+    result.text.trim() === '' ||
+    result.text.length > MAX_OUTPUT_CHARS ||
+    utf8ByteLength(result.text) > MAX_OUTPUT_BYTES
+  )
+    return { perspective, status: 'unavailable' };
+  const safe = scrubSecrets(result.text);
+  return safe.length <= MAX_OUTPUT_CHARS && utf8ByteLength(safe) <= MAX_OUTPUT_BYTES
+    ? { perspective, status: 'completed', text: safe }
+    : { perspective, status: 'unavailable' };
+}
+
+function batchStatus(
+  signal: AbortSignalLike,
+  results: readonly TextPerspectiveResult[],
+): 'completed' | 'partial' | 'cancelled' {
+  if (signal.aborted || results.some((item) => item.status === 'cancelled')) return 'cancelled';
+  return results.every((item) => item.status === 'completed') ? 'completed' : 'partial';
+}
+
 /** No worker data or instructions come from tool arguments. Each fixed lens
  * receives the exact same host-captured text through one accounted request. */
 export function createTextPerspectivesDelegate(options: {
@@ -116,23 +146,7 @@ export function createTextPerspectivesDelegate(options: {
       });
       // Budget/host refusals contain no provider error text. Infrastructure
       // faults from the accounted call deliberately propagate.
-      let item: Exclude<TextPerspectiveResult, { readonly status: 'not_started' }>;
-      if (signal.aborted || result.kind === 'cancelled')
-        item = { perspective, status: 'cancelled' };
-      else if (
-        result.kind === 'completed' &&
-        result.stopReason === 'stop' &&
-        result.content.every((part) => part.type === 'text' || part.type === 'reasoning') &&
-        result.text.trim() !== '' &&
-        result.text.length <= MAX_OUTPUT_CHARS &&
-        utf8ByteLength(result.text) <= MAX_OUTPUT_BYTES
-      ) {
-        const safe = scrubSecrets(result.text);
-        item =
-          safe.length <= MAX_OUTPUT_CHARS && utf8ByteLength(safe) <= MAX_OUTPUT_BYTES
-            ? { perspective, status: 'completed', text: safe }
-            : { perspective, status: 'unavailable' };
-      } else item = { perspective, status: 'unavailable' };
+      const item = settlePerspective(perspective, signal, result);
       results.push(item);
       onProgress({ kind: 'settled', index, count, perspective, status: item.status });
       // A budget refusal or cancellation must not provoke further calls.
@@ -150,12 +164,7 @@ export function createTextPerspectivesDelegate(options: {
         break;
       }
     }
-    const status =
-      signal.aborted || results.some((item) => item.status === 'cancelled')
-        ? 'cancelled'
-        : results.every((item) => item.status === 'completed')
-          ? 'completed'
-          : 'partial';
+    const status = batchStatus(signal, results);
     onProgress({
       kind: 'finished',
       count,

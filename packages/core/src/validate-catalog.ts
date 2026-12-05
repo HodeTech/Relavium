@@ -1,4 +1,9 @@
-import { isOutputCombinationSupported, modelAccepts, type CapabilityFlags } from '@relavium/llm';
+import {
+  defaultProviders,
+  isOutputCombinationSupported,
+  modelAccepts,
+  type CapabilityFlags,
+} from '@relavium/llm';
 import {
   MEDIA_BILLED_MODALITIES,
   type MediaBilledModality,
@@ -42,6 +47,8 @@ export interface CatalogValidateOptions {
   readonly legacyModalityAdmission?: boolean;
   /** A reusable agent has no node-level output modality declaration. */
   readonly agentArtifact?: boolean;
+  /** An accepted durable job is polled, not newly dispatched. */
+  readonly pollingMediaNodeIds?: ReadonlySet<string>;
 }
 
 type WorkflowNode = WorkflowDefinition['workflow']['nodes'][number];
@@ -189,55 +196,98 @@ function nodeCatalogIssue(
   workflow: WorkflowDefinition,
   opts: CatalogValidateOptions | undefined,
 ): WorkflowIssue | undefined {
-  if (node.type !== 'agent') {
-    return undefined; // not an agent — nothing to load-check
-  }
-  // FIRST, and before the `node.model` guard below: the tool check resolves its own effective model
-  // (`node.model ?? agent.model`) because the common authored shape declares the model on the AGENT and
-  // leaves the node's override absent. It is also independent of the host catalog — `modelAccepts` reads the
-  // shipped snapshot directly — so the verdict is available even when the host cannot resolve capabilities.
-  if (opts?.customEndpoint?.(node) === true) return undefined;
+  if (node.type !== 'agent' || opts?.pollingMediaNodeIds?.has(node.id) === true) return undefined;
   const toolIssue = toolCapabilityIssue(node, workflow, opts);
   if (toolIssue !== undefined) return toolIssue;
   if (opts?.agentArtifact === true) return undefined;
   const candidates = candidateModels(node, workflow);
   const primary = candidates[0];
   if (primary === undefined) return undefined;
-  const custom = (candidate: (typeof candidates)[number]): boolean =>
-    candidate.provider !== undefined && opts?.customRoute?.(candidate.provider) === true;
-  if (opts?.legacyModalityAdmission === true) {
-    if (node.model === undefined || custom(primary)) return undefined;
-    const caps = catalog(primary.model);
-    if (caps === undefined) return undefined;
-    if (caps.media.surface === 'generative')
-      return (
-        generativeToolIssue(node, workflow) ??
-        generativeModalityIssue(node.id, node.output_modalities)
-      );
-    const issue = modalityIssue(node, caps);
-    if (issue === undefined) return undefined;
-    // Old snapshots retain explicit-node admission. Repair a known refusal only
-    // with a known chat fallback that satisfies BOTH the modalities and grant.
-    // Unknown/custom routes cannot establish this compatibility exception.
-    const needsTools = grantedToolCount(node, workflow) > 0;
-    for (const candidate of candidates.slice(1)) {
-      if (custom(candidate)) continue;
-      const fallback = catalog(candidate.model, candidate.provider);
-      if (fallback === undefined || fallback.media.surface === 'generative') continue;
-      if (needsTools && (!fallback.tools || !acceptsTools(candidate.model))) continue;
-      if (modalityIssue(node, fallback) === undefined) return undefined;
-    }
-    return issue;
-  }
+  if (opts?.legacyModalityAdmission === true && !customCandidate(node, primary, opts, true))
+    return legacyRouteIssue(node, candidates, catalog, workflow, opts);
+
   // The runner chooses the generative route solely from the primary. It never falls back.
-  if (custom(primary)) return undefined;
-  const primaryCaps = catalog(primary.model, primary.provider);
+  const primaryCaps = routeCapabilities(node, primary, catalog, opts, true);
   if (primaryCaps?.media.surface === 'generative')
     return (
       generativeToolIssue(node, workflow) ??
       generativeModalityIssue(node.id, node.output_modalities)
     );
   return chatRouteIssue(node, candidates, primaryCaps, catalog, workflow, opts);
+}
+
+type Candidate = ReturnType<typeof candidateModels>[number];
+
+function customCandidate(
+  node: WorkflowNode,
+  candidate: Candidate,
+  opts: CatalogValidateOptions | undefined,
+  primary: boolean,
+): boolean {
+  return (
+    (primary && opts?.customEndpoint?.(node) === true) ||
+    (candidate.provider !== undefined && opts?.customRoute?.(candidate.provider) === true)
+  );
+}
+
+/** Custom routes defer per-model verdicts, but use the actual protocol's chat capability matrix. */
+function routeCapabilities(
+  node: WorkflowNode,
+  candidate: Candidate,
+  catalog: WorkflowModelCatalog,
+  opts: CatalogValidateOptions | undefined,
+  primary: boolean,
+): CapabilityFlags | undefined {
+  if (!customCandidate(node, candidate, opts, primary))
+    return catalog(candidate.model, candidate.provider);
+  // The CLI's custom endpoint factory reuses these exact adapter matrices.
+  return candidate.provider === undefined
+    ? undefined
+    : defaultProviders()[candidate.provider].supports;
+}
+
+/** Old snapshots retain explicit-node admission and only known compatible chat repairs. */
+function legacyRouteIssue(
+  node: Extract<WorkflowNode, { type: 'agent' }>,
+  candidates: readonly Candidate[],
+  catalog: WorkflowModelCatalog,
+  workflow: WorkflowDefinition,
+  opts: CatalogValidateOptions | undefined,
+): WorkflowIssue | undefined {
+  const primary = candidates[0];
+  if (primary === undefined || node.model === undefined) return undefined;
+  const caps = catalog(primary.model, primary.provider);
+  if (caps === undefined) return undefined;
+  if (caps.media.surface === 'generative')
+    return (
+      generativeToolIssue(node, workflow) ??
+      generativeModalityIssue(node.id, node.output_modalities)
+    );
+  const issue = modalityIssue(node, caps);
+  if (issue === undefined) return undefined;
+
+  const needsTools = grantedToolCount(node, workflow) > 0;
+  const compatibleFallback = candidates.slice(1).some((candidate) => {
+    // A custom adapter supplies no model-level proof for the legacy compatibility exception.
+    if (customCandidate(node, candidate, opts, false)) return false;
+    return knownCompatibleChatFallback(node, candidate, catalog, needsTools);
+  });
+  return compatibleFallback ? undefined : issue;
+}
+
+function knownCompatibleChatFallback(
+  node: Extract<WorkflowNode, { type: 'agent' }>,
+  candidate: Candidate,
+  catalog: WorkflowModelCatalog,
+  needsTools: boolean,
+): boolean {
+  const fallback = catalog(candidate.model, candidate.provider);
+  return (
+    fallback !== undefined &&
+    fallback.media.surface !== 'generative' &&
+    (!needsTools || (fallback.tools && acceptsTools(candidate.model))) &&
+    modalityIssue(node, fallback) === undefined
+  );
 }
 
 /** Generative submission takes no tool definitions and never reaches a fallback. */
@@ -261,13 +311,12 @@ function chatRouteIssue(
   workflow: WorkflowDefinition,
   opts: CatalogValidateOptions | undefined,
 ): WorkflowIssue | undefined {
-  const custom = (candidate: (typeof candidates)[number]): boolean =>
-    candidate.provider !== undefined && opts?.customRoute?.(candidate.provider) === true;
   let firstIssue: WorkflowIssue | undefined;
   for (const [index, candidate] of candidates.entries()) {
-    if (custom(candidate)) return undefined;
-    if (grantedToolCount(node, workflow) > 0 && !acceptsTools(candidate.model)) continue;
-    const caps = index === 0 ? primaryCaps : catalog(candidate.model, candidate.provider);
+    const custom = customCandidate(node, candidate, opts, index === 0);
+    if (!custom && grantedToolCount(node, workflow) > 0 && !acceptsTools(candidate.model)) continue;
+    const caps =
+      index === 0 ? primaryCaps : routeCapabilities(node, candidate, catalog, opts, false);
     if (caps === undefined) return undefined;
     // A generative fallback cannot serve the inline chat route.
     if (caps.media.surface === 'generative') continue;

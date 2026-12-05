@@ -439,6 +439,49 @@ export function reconstructCheckpointState(
   return reconstructor.finish();
 }
 
+/** Marked admission is a contiguous, single-run prefix. */
+function verifyReplayAdmissionEvent(
+  acc: ReconAccumulator,
+  event: RunEvent,
+  eventCount: number,
+  catalogAdmissionVersion: number | undefined,
+): number | undefined {
+  if (catalogAdmissionVersion !== undefined && event.runId !== acc.runId)
+    throw new CorruptRunEventError(
+      acc.runId,
+      event.sequenceNumber,
+      event.type,
+      new Error('a marked dispatch history cannot contain another run identity'),
+    );
+  if (event.type === 'run:admission_contract') {
+    if (
+      eventCount !== 1 ||
+      !acc.started ||
+      acc.runId !== event.runId ||
+      acc.lastSequenceNumber !== 0 ||
+      event.sequenceNumber !== 1 ||
+      !Number.isSafeInteger(event.version) ||
+      event.version < 1 ||
+      catalogAdmissionVersion !== undefined
+    )
+      throw new CorruptRunEventError(
+        event.runId,
+        event.sequenceNumber,
+        event.type,
+        new Error('the admission contract must be the contiguous event after the run start'),
+      );
+    return event.version;
+  } else if (event.type === 'run:started' && catalogAdmissionVersion !== undefined) {
+    throw new CorruptRunEventError(
+      event.runId,
+      event.sequenceNumber,
+      event.type,
+      new Error('the admission contract cannot be followed by a second run start'),
+    );
+  }
+  return catalogAdmissionVersion;
+}
+
 export function createCheckpointReconstructor(): {
   readonly apply: (event: RunEvent) => void;
   readonly finish: () => CheckpointState | undefined;
@@ -470,39 +513,12 @@ export function createCheckpointReconstructor(): {
   let ledgerUnpricedCalls = 0;
   let snapshotUnpricedCalls = 0;
   const apply = (event: RunEvent): void => {
-    if (catalogAdmissionVersion === 2 && event.runId !== acc.runId)
-      throw new CorruptRunEventError(
-        acc.runId,
-        event.sequenceNumber,
-        event.type,
-        new Error('a marked dispatch history cannot contain another run identity'),
-      );
-    if (event.type === 'run:admission_contract') {
-      if (
-        eventCount !== 1 ||
-        !acc.started ||
-        acc.runId !== event.runId ||
-        acc.lastSequenceNumber !== 0 ||
-        event.sequenceNumber !== 1 ||
-        !Number.isSafeInteger(event.version) ||
-        event.version < 1 ||
-        catalogAdmissionVersion !== undefined
-      )
-        throw new CorruptRunEventError(
-          event.runId,
-          event.sequenceNumber,
-          event.type,
-          new Error('the admission contract must be the contiguous event after the run start'),
-        );
-      catalogAdmissionVersion = event.version;
-    } else if (event.type === 'run:started' && catalogAdmissionVersion !== undefined) {
-      throw new CorruptRunEventError(
-        event.runId,
-        event.sequenceNumber,
-        event.type,
-        new Error('the admission contract cannot be followed by a second run start'),
-      );
-    }
+    catalogAdmissionVersion = verifyReplayAdmissionEvent(
+      acc,
+      event,
+      eventCount,
+      catalogAdmissionVersion,
+    );
     eventCount++;
     if (event.type === 'cost:attempt_settled' && event.priced === false) ledgerUnpricedCalls++;
     snapshotUnpricedCalls = Math.max(snapshotUnpricedCalls, event.cumulativeUnpricedCalls ?? 0);
