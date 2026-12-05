@@ -65,6 +65,14 @@ function marker(path: string): BigIntStats | undefined {
   if (!stats.isDirectory()) throw new ProjectInitError('marker_invalid');
   return stats;
 }
+/** Only provision missing children. Existing sibling entries are not adopted or followed. */
+function catalogAbsent(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) === undefined;
+  } catch (error) {
+    throw new ProjectInitError('cwd_invalid', error);
+  }
+}
 function inspect(cwd: string, home: string) {
   try {
     if (!statSync(cwd).isDirectory()) throw new ProjectInitError('cwd_invalid');
@@ -136,8 +144,7 @@ export function prepareProjectInit(
   const catalogs = [join(planned.target, 'workflows'), join(planned.target, 'agents')];
   let directories: string[];
   if (planned.existing) {
-    directories =
-      options.repairCatalogs === true ? catalogs.filter((path) => marker(path) === undefined) : [];
+    directories = options.repairCatalogs === true ? catalogs.filter(catalogAbsent) : [];
   } else {
     directories = [planned.target, ...catalogs];
   }

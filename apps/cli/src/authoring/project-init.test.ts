@@ -76,6 +76,20 @@ describe('project initialization and global exclusion', () => {
   const link = (target: string, path: string): void =>
     symlinkSync(target, path, process.platform === 'win32' ? 'junction' : 'dir');
 
+  it('repairs an absent catalog without following or changing an existing sibling entry', () => {
+    const marker = join(cwd, '.relavium');
+    mkdirSync(marker);
+    const existing = join(cwd, 'existing-agents');
+    mkdirSync(existing);
+    const sibling = join(marker, 'agents');
+    link(existing, sibling);
+    const repair = prepareProjectInit(cwd, home, { repairCatalogs: true });
+    expect(repair.directories).toEqual([join(marker, 'workflows')]);
+    expect(repair.publish().created).toEqual([join(marker, 'workflows')]);
+    expect(lstatSync(sibling).isSymbolicLink()).toBe(true);
+    expect(readdirSync(existing)).toEqual([]);
+  });
+
   it('prepares without writing, then creates only the marker, workflows and agents', () => {
     const prepared = prepareProjectInit(cwd, home);
     const marker = join(cwd, '.relavium');

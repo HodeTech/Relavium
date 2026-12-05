@@ -1,8 +1,9 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTHORING_EXAMPLE, parseWorkflow } from '@relavium/core';
+import { detectAndParse, serializeAuthored } from '@relavium/authoring';
 import {
   draftDestination,
   renameDraft,
@@ -48,6 +49,10 @@ describe('reviewed authoring drafts', () => {
       routes: ['openai / fixture-model'],
     });
     const first = makeStarterDraft(options);
+    const catalog = join(options.cwd, '.relavium', 'workflows');
+    mkdirSync(catalog, { recursive: true });
+    writeFileSync(join(catalog, 'existing.relavium.yaml'), first.content);
+    expect(() => draftDestination(first, options)).toThrow();
     const renamed = renameDraft(first, 'Another workflow', options);
     expect(parseWorkflow(renamed.content).workflow.id).toBe('another-workflow');
     expect(draftDestination(renamed, options).display).toContain('another-workflow');
@@ -80,6 +85,9 @@ describe('reviewed authoring drafts', () => {
       new AbortController().signal,
     );
     expect(result.generated).toBe(true);
+    expect(result.content).toBe(
+      serializeAuthored(detectAndParse(AUTHORING_EXAMPLE, 'example', '.relavium.yaml')),
+    );
     expect(generate).toHaveBeenCalledTimes(2);
     expect(generate.mock.calls[0]?.[0]).toMatchObject({
       prompt: 'authoring',

@@ -4618,6 +4618,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
                     flow: native.flow,
                     assertAdmitting: assertModeAdmitting,
                     cleanupUncertain: owner.cleanupUncertain,
+                    notice: (text) => store.notice(text),
                   });
                 },
               }),

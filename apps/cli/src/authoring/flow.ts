@@ -24,7 +24,9 @@ import {
   type DraftHostOptions,
   type SavedDraft,
 } from './draft.js';
-import { toUserFacing } from '../process/errors.js';
+import { isCliError, toUserFacing } from '../process/errors.js';
+import { redactSourceExcerpt } from '../render/sanitize.js';
+import { ProjectInitError } from './project-init.js';
 import { nativeWriteFailureFacts } from '../engine/tool-host/fs-native-write.js';
 
 export interface AuthoringPort {
@@ -138,22 +140,24 @@ const overview = (text: string, width = 50): string => clipLine(flowText(text), 
 const closed: AuthoringResult = { kind: 'closed' };
 
 export function previewRows(content: string): string[] {
-  return content.split('\n').flatMap((line, index) => {
-    // Preserve every distinction lost by the terminal safety projection. Escaped lines
-    // show their precise Unicode code points, with explicit line and continuation markers.
-    const safe = flowText(line);
-    const shown =
-      safe === line
-        ? line
-        : 'escaped ' +
-          Array.from(
+  return redactSourceExcerpt(content)
+    .split('\n')
+    .flatMap((line, index) => {
+      // Preserve every distinction lost by the terminal safety projection. Escaped lines
+      // show their precise Unicode code points, with explicit line and continuation markers.
+      const safe = flowText(line);
+      const encoded = safe !== line;
+      const shown = encoded
+        ? Array.from(
             line,
             (char) => `U+${char.codePointAt(0)?.toString(16).toUpperCase() ?? '0'}`,
-          ).join(' ');
-    const parts = shown === line ? wrapLogicalLine(shown, 44) : wrapWords(shown, 44);
-    const first = `L${index + 1} `;
-    return parts.map((part, offset) => (offset === 0 ? first : '+ ') + part);
-  });
+          ).join(' ')
+        : line;
+      const parts = encoded ? wrapWords(shown, 44) : wrapLogicalLine(shown, 44);
+      const first = `L${index + 1}${encoded ? '~ ' : ' '}`;
+      const continuation = encoded ? '+~ ' : '+ ';
+      return parts.map((part, offset) => (offset === 0 ? first : continuation) + part);
+    });
 }
 
 async function wizardDraft(
@@ -329,9 +333,11 @@ function inspectPage(
   viewPages: number,
   details: boolean,
 ) {
+  const rows = viewing.slice(page * REVIEW_PAGE_SIZE, (page + 1) * REVIEW_PAGE_SIZE);
+  const encoded = rows.some((line) => /^(?:L\d+|\+)~ /u.test(line));
   return flow.at(2).select({
-    message: `${details ? 'Destination, models and advisories' : 'YAML preview'} · page ${page + 1}/${viewPages}`,
-    details: viewing.slice(page * REVIEW_PAGE_SIZE, (page + 1) * REVIEW_PAGE_SIZE),
+    message: `${details ? 'Destination and models' : 'YAML preview'} · ${page + 1}/${viewPages}${encoded ? ' · ~ = code points' : ''}`,
+    details: rows,
     options: [
       ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
       ...(page + 1 < viewPages ? [{ value: 'next', label: 'Next page' }] : []),
@@ -367,10 +373,13 @@ async function reportSaveFailure(
   flow: FramedChordFlow,
   signal: AbortSignal,
   cause: unknown,
-): Promise<void> {
+): Promise<boolean> {
   const facts = nativeWriteFailureFacts(cause);
-  if (facts?.primary === 'cancelled' && facts.cleanup !== 'uncertain') return;
-  if (facts !== undefined) {
+  if (facts?.primary === 'cancelled' && facts.cleanup !== 'uncertain') return false;
+  if (
+    facts !== undefined ||
+    (cause instanceof ProjectInitError && cause.reason === 'cleanup_incomplete')
+  ) {
     port.setCurrent(undefined);
     // Do not offer an automatic retry after a publication fault with uncertain effects.
     await flow.done({
@@ -379,8 +388,13 @@ async function reportSaveFailure(
       lines: ['Check the destination before retrying.'],
     });
   } else if (!signal.aborted) {
+    if (isCliError(cause) && cause.code === 'invalid_invocation') {
+      flow.note(flowText(toUserFacing(cause).message));
+      return true;
+    }
     await flow.fail(2, 'Cannot save or prepare the draft.', flowText(toUserFacing(cause).message));
   }
+  return false;
 }
 async function confirmSave(
   port: AuthoringPort,
@@ -389,7 +403,7 @@ async function confirmSave(
   draft: ArtifactDraft,
   destination: DraftDestination,
   requiresDetails: boolean,
-): Promise<SavedDraft | undefined> {
+): Promise<SavedDraft | 'retry' | undefined> {
   const answer = await flow.at(2).chord({
     message: 'Save this exact reviewed YAML as a new project file?',
     details: [
@@ -410,8 +424,7 @@ async function confirmSave(
     port.setCurrent(undefined);
     return saved;
   } catch (cause) {
-    await reportSaveFailure(port, flow, signal, cause);
-    return undefined;
+    return (await reportSaveFailure(port, flow, signal, cause)) ? 'retry' : undefined;
   }
 }
 async function reviewDraft(
@@ -437,8 +450,18 @@ async function reviewDraft(
         await inspectReview(flow, signal, state, destination, selected === 'details');
         break;
       case 'save':
-        if (destination.ok && writable)
-          return confirmSave(port, flow, signal, state.draft, destination.value, requiresDetails);
+        if (destination.ok && writable) {
+          const saved = await confirmSave(
+            port,
+            flow,
+            signal,
+            state.draft,
+            destination.value,
+            requiresDetails,
+          );
+          if (saved !== 'retry') return saved;
+          state.reviewedDestination = undefined;
+        }
         break;
     }
   }

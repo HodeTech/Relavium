@@ -2181,7 +2181,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           home: homeDir,
           configPath: deps.global.configPath,
           route: () => {
-            const chat = startingModes.read(deps.global.cwd).config.chat;
+            const chat = readEffectiveChat();
             const agent = resolveChatAgent(undefined, {
               cwd: deps.global.cwd,
               homeDir,

@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Key } from 'ink';
@@ -50,6 +50,55 @@ describe('authoring native review', () => {
       expect.arrayContaining([expect.stringContaining('U+FF21')]),
     );
     expect(previewRows('value: A')).toEqual(['L1 value: A']);
+    expect(previewRows('Ａ')).toEqual(['L1~ U+FF21']);
+    expect(previewRows('escaped U+FF21')).toEqual(['L1 escaped U+FF21']);
+  });
+
+  it('redacts recognized sensitive text before encoding a preview', () => {
+    const fixture = ['sk-', 'ant-', 'api03-', 'AbCdEf0123456789xyz'].join('');
+    const actual = previewRows(`Ａ ${fixture}`);
+    expect(actual).toEqual(previewRows('Ａ [REDACTED]'));
+    expect(actual.join(' ')).not.toContain(fixture);
+  });
+
+  it('returns to review with the draft intact when the chosen name becomes unavailable', async () => {
+    let now = 0;
+    const channel = createNativePromptChannel({ now: () => now });
+    channel.ui.bindVisibility((snapshot) => snapshot === channel.ui.getSnapshot());
+    const port = createAuthoringPort({ cwd, home }, channel.flow);
+    const acknowledge = () => {
+      now += 1000;
+      channel.ui.shown(channel.ui.getSnapshot());
+      now += 1500;
+    };
+    const operation = runAuthoringFlow(port, 'home', false, 'starter');
+    try {
+      await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('select'));
+      acknowledge();
+      channel.ui.input('', down);
+      acknowledge();
+      channel.ui.input('', enter);
+      await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('chord'));
+      const content = port.current()?.content;
+      const catalog = join(cwd, '.relavium', 'workflows');
+      mkdirSync(catalog, { recursive: true });
+      const target = join(catalog, 'first-workflow.relavium.yaml');
+      writeFileSync(target, content ?? '');
+      acknowledge();
+      channel.ui.input('y', ctrl);
+      await vi.waitFor(() => {
+        const current = channel.ui.getSnapshot();
+        expect(current.kind).toBe('select');
+        expect(current.options.map((option) => option.label)).toContain('Rename draft');
+        expect(current.options.map((option) => option.label)).not.toContain('Save new file');
+      });
+      expect(port.current()?.content).toBe(content);
+      expect(readFileSync(target, 'utf8')).toBe(content);
+      channel.ui.input('', { ...none, escape: true });
+      expect(await operation).toEqual({ kind: 'closed' });
+    } finally {
+      channel.ui.dispose();
+    }
   });
 
   it('keeps the draft on denial; a later visible save writes once and run stays separate', async () => {

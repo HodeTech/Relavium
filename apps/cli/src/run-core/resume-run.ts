@@ -392,6 +392,7 @@ export async function resumeRun(
   if (!rejectsBudget)
     assertWorkflowCatalogValid(workflow, wiring.workflowModelCatalog, {
       legacyModalityAdmission: true,
+      customRoute: (provider) => providers.endpointKind?.(provider) === 'custom',
     });
   // A budget rejection is fatal and dispatches no agent. Do not spawn tools merely to reject it.
   const mcpRuntime =

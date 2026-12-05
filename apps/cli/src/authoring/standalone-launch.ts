@@ -25,6 +25,7 @@ export interface StandaloneAuthoringLaunchOptions {
   readonly flow: NativePromptFlow & NativeChordPort;
   readonly assertAdmitting: () => void;
   readonly cleanupUncertain: (cause: unknown) => void;
+  readonly notice: (message: string) => void;
 }
 
 /** Join the modal wait without competing with the run's resource owner.
@@ -114,6 +115,7 @@ export async function launchStandaloneDraft(
           message: flowText(end.terminal.headline),
           lines: [
             `Run ${flowText(end.runId)}`,
+            ...(host.notices.snapshot().length > 0 ? ['Run notices will appear in chat.'] : []),
             ...(end.handedOff
               ? ['Open Home to answer the parked run.']
               : ['Open Home for the full run detail.']),
@@ -130,6 +132,7 @@ export async function launchStandaloneDraft(
     result = await run();
   } finally {
     await host.close();
+    for (const notice of host.notices.snapshot()) opts.notice(flowText(notice));
     if (host.abandoned) {
       cleanupError = new CliError('cli_internal', 'Workflow cleanup could not be confirmed.');
       opts.cleanupUncertain(cleanupError);

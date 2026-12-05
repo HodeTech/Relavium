@@ -342,10 +342,10 @@ export async function saveDraft(
       nonce: randomUUID().replaceAll('-', ''),
       stageMask,
       signal,
-      creationMask: async () => {
-        const mask = await captureMask();
+      creationMask: captureMask,
+      beforePublish: () => {
         checkParent();
-        return mask;
+        return Promise.resolve();
       },
     });
   } finally {

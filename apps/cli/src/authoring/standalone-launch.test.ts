@@ -10,6 +10,7 @@ import { createCliInvocation } from '../process/invocation.js';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
 import { draftDestination, makeStarterDraft, saveDraft } from './draft.js';
 import { launchStandaloneDraft, waitForLeg } from './standalone-launch.js';
+import { RunNotices } from '../home/run-notices.js';
 
 const key: Key = {
   upArrow: false,
@@ -64,6 +65,10 @@ describe('standalone authoring uses the normal run launch', () => {
     const { io } = captureIo();
     const invocation = createCliInvocation({ exit: vi.fn(), setExitCode: vi.fn() });
     const cleanupUncertain = vi.fn();
+    const notice = vi.fn();
+    const notices = vi
+      .spyOn(RunNotices.prototype, 'snapshot')
+      .mockReturnValue(['A workflow advisory.']);
     const run = launchStandaloneDraft(saved, {
       invocation,
       db: client.db,
@@ -77,6 +82,7 @@ describe('standalone authoring uses the normal run launch', () => {
       flow: channel.flow,
       assertAdmitting: () => undefined,
       cleanupUncertain,
+      notice,
     });
     try {
       await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('text'));
@@ -95,7 +101,9 @@ describe('standalone authoring uses the normal run launch', () => {
       channel.ui.input('', { ...key, return: true });
       await run;
       expect(cleanupUncertain).not.toHaveBeenCalled();
+      expect(notice).toHaveBeenCalledExactlyOnceWith('A workflow advisory.');
     } finally {
+      notices.mockRestore();
       channel.ui.dispose();
       client.sqlite.close();
     }
