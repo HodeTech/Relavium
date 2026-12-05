@@ -462,7 +462,7 @@ export interface SessionDeps {
   /**
    * The host's delegation delegates (Phase 2.6.N): catalog discovery, catalog launch, ephemeral launch,
    * status/wait, control and reviewed save. Each is optional and independently advertised; a surface that
-   * wires none never offers the matching tool (`CR-R3`, the same contract as `askUser`). A delegated child
+   * wires none never offers the matching tool (`CR-73`, the same contract as `askUser`). A delegated child
    * session is built without these delegates, so depth is capped by construction.
    */
   readonly invokeAgent?: ToolDispatchContext['invokeAgent'];

@@ -223,8 +223,9 @@ export function assembleToolEnv(opts: AssembleToolEnvOptions): AssembledToolEnv 
  * elsewhere) is kept; the registry still gates it.
  *
  * **`delegates` defaults to NONE, and that default is the fix.** Omitting it means "this caller wires no
- * dispatch delegates", so `invoke_agent` and `read_media` are dropped. Every in-tree caller omits it today
- * because nothing in the tree sets `ctx.invokeAgent` or `ctx.mediaRead` — the opposite default would have
+ * dispatch delegates", so a delegate-backed tool is dropped rather than falsely advertised. An interactive
+ * chat passes its delegation delegates (the `DelegationPort`); a workflow host and a delegated child pass
+ * none, which is exactly the boundary that keeps delegation depth one. The opposite default would have
  * re-created `CR-73` for the next caller that forgot.
  */
 export function wiredToolIds(
@@ -259,13 +260,14 @@ export function wiredToolIds(
  * offered to the model (an always-denied advertisement). Dropping it here is the advertise-side complement to the
  * read-only `fs` arm's dispatch refusal (still authoritative). A read/list fs tool is unaffected.
  *
- * **A DELEGATE is checked the same way, and it used not to be (`CR-73`).** `invoke_agent` and `read_media`
- * dispatch through `ctx.invokeAgent` / `ctx.mediaRead`, which are not reachable from `host` at all, so an
- * arm-only filter fell through to `true` and advertised them. An earlier version of this comment defended that
- * as "best-effort", and for an `os` tool it is: `host.os` is absent only on a profile that deliberately did not
- * wire it, and the tool works everywhere it IS wired. For these two the delegate is wired **nowhere in the
- * tree**, so the fall-through was not best-effort, it was a permanently false advertisement. The distinction is
- * whether an absent capability is a profile choice or a missing implementation.
+ * **A DELEGATE is checked the same way, and it used not to be (`CR-73`).** The delegate-backed tools dispatch
+ * through `ctx.invokeAgent` / `ctx.mediaRead` / the delegation delegates, which are not reachable from `host`
+ * at all, so an arm-only filter fell through to `true` and advertised them. An earlier version of this comment
+ * defended that as "best-effort", and for an `os` tool it is: `host.os` is absent only on a profile that
+ * deliberately did not wire it, and the tool works everywhere it IS wired. A missing DELEGATE is different:
+ * it is a caller that did not implement the capability, so the fall-through was a permanently false
+ * advertisement. The distinction is whether an absent capability is a profile choice or a missing
+ * implementation.
  */
 function requiredArmPresent(
   def: ToolDef,
