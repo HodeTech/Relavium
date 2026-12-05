@@ -147,7 +147,7 @@ function resultRows(db: Db, runId: string): string[] {
     const formatted = formatRunOutputs(
       Object.fromEntries(Object.entries(outputs)),
       '',
-      undefined,
+      runId,
       sanitizeUntrusted,
     );
     const rows: string[] = [];

@@ -119,6 +119,7 @@ export interface ReplCommandContext {
   /** `/copy` (2.6.F Step 6e) — put the WHOLE transcript on the system clipboard over OSC 52. The UNWRAPPED document,
    *  unlike a mouse selection's visual rows. Suspends nothing; a single control write. */
   readonly copyTranscript: () => void | Promise<void>;
+  readonly copyLastAnswer: () => void | Promise<void>;
 }
 
 /** A flag a {@link ReplCommand} accepts after its name (e.g. `/doctor --deep`). Flags only — the curated set has
@@ -850,6 +851,18 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       group: 'takeaway',
       rank: 10,
       description: 'Copy the whole transcript to the system clipboard (OSC 52).',
+      surface: 'instant',
+    }),
+  },
+  {
+    name: 'copy-last',
+    label: 'Copy last message',
+    effect: 'read',
+    run: (ctx) => ctx.copyLastAnswer(),
+    placements: inChats({
+      group: 'takeaway',
+      rank: 11,
+      description: 'Copy only the latest assistant message.',
       surface: 'instant',
     }),
   },

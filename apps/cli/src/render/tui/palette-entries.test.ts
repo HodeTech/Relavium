@@ -39,7 +39,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     ]);
 
     const chat = buildPaletteEntries('standalone-chat', CHAT);
-    expect(chat).toHaveLength(29);
+    expect(chat).toHaveLength(30);
     expect(groupStarts(chat), 'Model, Context, Inspect, Take away, End').toEqual([
       'models',
       'context',
@@ -49,7 +49,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     ]);
 
     const homeChat = buildPaletteEntries('home-chat', CHAT);
-    expect(homeChat).toHaveLength(31);
+    expect(homeChat).toHaveLength(32);
     expect(groupStarts(homeChat)).toEqual(['models', 'context', 'cost', 'copy', 'resume']);
   });
 
@@ -117,7 +117,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
 
   it('ignores a surface inside the context: the surface is the argument', () => {
     const entries = buildPaletteEntries('standalone-chat', { ...CHAT, surface: 'home' });
-    expect(entries).toHaveLength(29);
+    expect(entries).toHaveLength(30);
   });
 });
 
@@ -205,10 +205,11 @@ describe('filterPaletteEntries ranks a typed query (ADR-0145 §7.6)', () => {
 
   it('puts the commands that end a session or spend tokens after the others of the same tier', () => {
     // `c` starts context, cost, copy, create, compact, clear and cancel (a name tier), and nothing else of a chat.
-    expect(names(filterPaletteEntries(chat, 'c')).slice(0, 7)).toEqual([
+    expect(names(filterPaletteEntries(chat, 'c')).slice(0, 8)).toEqual([
       'context',
       'cost',
       'copy',
+      'copy-last',
       'create',
       'compact',
       'clear',

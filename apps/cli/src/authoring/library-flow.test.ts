@@ -8,6 +8,7 @@ import { createProviderResolver } from '../engine/providers.js';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
 import { preparePrivateDraft } from './private-drafts.js';
+import { PersonalTemplateChangedError } from './personal-library-store.js';
 import * as sampleBackend from './draft-sample.js';
 import { bundledTemplates, prepareBundledTemplate } from './bundled-library.js';
 import {
@@ -207,6 +208,18 @@ describe('native source-qualified library review', () => {
       await other.settle('Discard this exact personal');
       other.press('n', { ...none, ctrl: true });
       await discard;
+      expect(other.port.personalLibrary.list()).toHaveLength(1);
+      const discardRace = runAuthoringFlow(other.port, 'chat', true, 'browse-personal-library');
+      await other.choose(`item:${record.id}`);
+      await other.choose('discard');
+      await other.settle('Discard this exact personal');
+      vi.spyOn(other.port.personalLibrary, 'discard').mockImplementationOnce(() => {
+        throw new PersonalTemplateChangedError();
+      });
+      other.press('y', { ...none, ctrl: true });
+      await other.settle('Personal copy changed');
+      other.press('', { ...none, return: true });
+      await discardRace;
       expect(other.port.personalLibrary.list()).toHaveLength(1);
       const confirmed = runAuthoringFlow(other.port, 'chat', true, 'browse-personal-library');
       await other.choose(`item:${record.id}`);
@@ -644,10 +657,15 @@ describe('native source-qualified library review', () => {
           );
           await new Promise((resolve) => setTimeout(resolve, 800));
           const wanted = get().options.findIndex((entry) => entry.value === value);
-          while (get().selected !== wanted) {
+          for (
+            let attempt = 0;
+            get().selected !== wanted && attempt < get().options.length;
+            attempt += 1
+          ) {
             m.key(get().selected < wanted ? KEYS.down : KEYS.up);
             await m.settle();
           }
+          expect(get().selected).toBe(wanted);
           m.key(KEYS.enter);
           await m.settle();
         };

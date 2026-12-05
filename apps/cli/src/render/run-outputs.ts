@@ -24,7 +24,8 @@ import { sanitizeInline, stripTerminalControls } from './sanitize.js';
  * Outputs are the run's deliverable, not a diagnostic, so they do NOT get `sanitizeUntrusted`'s whole-text
  * fallback, which blanks a diagnostic outright when its fragments join into a shape once whitespace is removed: on
  * ordinary prose (a bare `https://host` and a later `@handle`) that blanked the whole result. The shared scrubber's
- * own normalized views still apply. A value that was masked says so, with the same pointer to the exact record.
+ * own normalized views still apply. Callers displaying untrusted authored-run results may also supply a leaf redactor;
+ * it is applied to individual keys and values before assembly, not to the joined document. A value that was masked says so, with the same pointer to the exact record.
  *
  * **Bounded.** A value shows at most {@link MAX_VALUE_LINES} lines and {@link MAX_VALUE_CHARS} code points, and
  * the values of the whole block at most {@link MAX_TOTAL_CHARS} code points between them; what is cut is counted and

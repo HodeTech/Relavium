@@ -3860,17 +3860,20 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         // The message comes back to the prompt and the failure is shown WHOLE, in the notice area that wraps and pages: the one-row line it
         // used to be cut the remedy off at 80 columns (observed). A draft that looks like a key never gets here: it was refused above.
         const restorable = state.input.text === '';
-        if (restorable) {
-          noteEvidenceIneligible = source === undefined || source.noteEligible === false;
-          literalEvidenceIneligible = source === undefined;
-          reviewerBulkInput = source?.reviewerEligible === false && source.literalEligible !== true;
-        }
         set({
           notice: `Couldn’t start the chat: ${failureLine(err)}`,
           ...(restorable ? { input: editorFromText(draft), attachments: taken } : {}),
           pendingMessage: '',
           mode: 'home', // route a build failure back to Home
         });
+        // The transition resets input provenance; restore it only for the returned draft.
+        if (restorable) {
+          noteEvidenceIneligible = source === undefined || source.noteEligible === false;
+          literalEvidenceIneligible =
+            source === undefined ||
+            (source.noteEligible === false && source.literalEligible !== true);
+          reviewerBulkInput = source?.reviewerEligible === false && source.literalEligible !== true;
+        }
       },
     );
   };
@@ -4182,6 +4185,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     dumpScrollback: () => undefined,
     editTranscript: () => undefined,
     copyTranscript: () => undefined,
+    copyLastAnswer: () => undefined,
 
     runDoctor: (deep) => {
       if (exiting) return Promise.resolve();

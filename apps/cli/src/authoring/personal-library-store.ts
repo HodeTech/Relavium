@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { detectAndParse, serializeAuthored, validateGeneratedArtifact } from '@relavium/authoring';
+import {
+  AuthoringError,
+  detectAndParse,
+  serializeAuthored,
+  validateGeneratedArtifact,
+} from '@relavium/authoring';
 import {
   instructionStateChild,
   instructionStateDirectory,
@@ -63,6 +68,13 @@ const STATE = z
 export type PersonalLibraryRecord = Readonly<z.infer<typeof RECORD>>;
 type State = z.infer<typeof STATE>;
 type Stored = CheckedDefinitionSnapshot<State>;
+
+/** The displayed copy no longer matches the atomic discard admission. */
+export class PersonalTemplateChangedError extends CliError {
+  constructor() {
+    super('invalid_invocation', 'The personal template changed or is unavailable.');
+  }
+}
 
 function unavailable(): never {
   throw new CliError(
@@ -206,7 +218,15 @@ export class PersonalDraftLibrary {
         ceiling: 'generated-tool-free-v1',
       });
       validateTemplate(record);
-    } catch {
+    } catch (error) {
+      if (
+        !(
+          error instanceof AuthoringError ||
+          error instanceof z.ZodError ||
+          error instanceof CliError
+        )
+      )
+        throw error;
       throw new CliError(
         'invalid_invocation',
         'Only an exact reviewed tool-free private definition can be copied to personal templates.',
@@ -244,11 +264,7 @@ export class PersonalDraftLibrary {
       const matching = records.find(
         (record) => record.id === id && record.digest === expectedDigest,
       );
-      if (folder === undefined || matching === undefined)
-        throw new CliError(
-          'invalid_invocation',
-          'The personal template changed or is unavailable.',
-        );
+      if (folder === undefined || matching === undefined) throw new PersonalTemplateChangedError();
       publish(
         folder,
         current,
@@ -277,19 +293,30 @@ export class PersonalDraftLibrary {
         owner === undefined ? undefined : instructionStateChild(owner, NAMESPACE, create);
       if (folder === undefined) return action(undefined, undefined);
       if (create && owner !== undefined) syncStateDirectory(owner);
-      // An inspect-only reader must not create or repair a missing coordinator.
-      if (
-        !this.#options.canKeep() &&
-        withStateFile(folder, CLAIM, 'read', (file) => file.stat.size === 0n) !== true
-      )
-        unavailable();
+      // Plan inspection, like private draft inspection, never opens or
+      // creates the writer coordinator and refuses pending recovery.
+      if (!this.#options.canKeep()) {
+        if (withStateFile(folder, CLAIM, 'read', (file) => file.stat.size === 0n) !== true)
+          unavailable();
+        return action(folder, settle(folder, false));
+      }
       return withOwnedStateClaim(folder, CLAIM, () => {
-        this.#options.assertAdmitting();
-        const current = settle(folder, this.#options.canKeep());
+        this.#assertWrite();
+        const current = settle(folder);
         return action(folder, current);
       });
     } catch (error) {
       if (error instanceof CliError) throw error;
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        (error.code === 'SQLITE_BUSY' || error.code === 'SQLITE_LOCKED')
+      )
+        throw new CliError(
+          'invalid_invocation',
+          'Another Relavium process is updating personal templates. Try again shortly.',
+        );
       unavailable();
     }
   }

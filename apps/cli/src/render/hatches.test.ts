@@ -478,3 +478,28 @@ describe('createHatches — /copy', () => {
     expect(copied).toHaveLength(1); // a plain / `--json` chat can still `/copy`
   });
 });
+
+describe('/copy-last', () => {
+  it('copies only the latest nonempty answer, without wrapping, notices or statistics', async () => {
+    const { deps, copied, notes } = harness({
+      transcriptEntries: [
+        { role: 'assistant', text: 'Older answer' },
+        { role: 'user', text: 'Another question' },
+        { role: 'assistant', text: '## Yanıt\nTürkçe içerik\n\n- Son madde' },
+        { role: 'assistant', text: '' },
+        { role: 'notice', text: 'Host notice' },
+        { role: 'user', text: 'Unanswered question' },
+      ],
+    });
+    await createHatches(deps).copyLastAnswer();
+    expect(copied).toEqual(['## Yanıt\nTürkçe içerik\n\n- Son madde']);
+    expect(notes[0]).toMatch(/^\/copy-last: sent /u);
+  });
+
+  it('does not touch the clipboard without an answer', async () => {
+    const { deps, copied, notes } = harness({ transcriptEntries: [userEntry('hello')] });
+    await createHatches(deps).copyLastAnswer();
+    expect(copied).toEqual([]);
+    expect(notes).toEqual(['/copy-last: No assistant answer yet.']);
+  });
+});

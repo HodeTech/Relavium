@@ -111,6 +111,8 @@ export type TranscriptEntry =
       readonly text: '';
       readonly calls: readonly ToolCallView[];
       readonly omitted?: number;
+      /** View-only disclosure, never persisted or added to the session store. */
+      readonly group?: { readonly id: string; readonly expanded: boolean };
       readonly summary?: never;
     };
 

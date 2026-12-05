@@ -3425,6 +3425,7 @@ export function createChatLineHandler(
     dumpScrollback: () => hatches.dumpScrollback(),
     editTranscript: () => hatches.editTranscript(),
     copyTranscript: () => hatches.copyTranscript(),
+    copyLastAnswer: () => hatches.copyLastAnswer(),
   };
 
   // Parse + dispatch a `/name [args]` REPL line (extracted from processLine so each stays under the Sonar

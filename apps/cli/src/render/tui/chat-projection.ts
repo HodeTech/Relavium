@@ -389,9 +389,60 @@ function toolCallRows(
   cols: number,
   displays: ReadonlyMap<string, ToolDisplay> | undefined,
 ): DisplayLine[] {
-  const rows = entry.calls.flatMap((call) =>
-    hangingRows(toolCallText(call, displays?.get(call.id)), 'notice', cols, 'toolCall'),
-  );
+  const group = entry.group;
+  const rows: DisplayLine[] = [];
+  if (group !== undefined) {
+    const failed = entry.calls.filter(
+      (call) =>
+        call.outcome === 'failure' || (call.outcome === undefined && call.success === false),
+    ).length;
+    const denied = entry.calls.filter((call) => call.outcome === 'denied').length;
+    const unknown = entry.calls.filter(
+      (call) =>
+        call.outcome === 'unknown' ||
+        (call.outcome === undefined && (!call.resolved || call.success === undefined)),
+    ).length;
+    const count = entry.calls.length + (entry.omitted ?? 0);
+    const status = [
+      failed > 0 ? `${failed} failed` : '',
+      denied > 0 ? `${denied} denied` : '',
+      unknown > 0 ? `${unknown} unresolved` : '',
+      (entry.omitted ?? 0) > 0 ? `${entry.omitted} omitted` : '',
+    ].filter(Boolean);
+    const header = hangingRows(
+      [
+        `${count} tool calls`,
+        ...status,
+        group.expanded ? 'click to collapse' : 'click to expand',
+        '/details',
+      ].join(' · '),
+      'notice',
+      cols,
+      'toolCall',
+    );
+    rows.push(
+      ...header.map(
+        (line): DisplayLine => ({ ...line, action: { kind: 'tool-group', id: group.id } }),
+      ),
+    );
+    if (!group.expanded) return rows;
+  }
+  for (const call of entry.calls) {
+    const callRows = hangingRows(
+      toolCallText(call, displays?.get(call.id)),
+      'notice',
+      cols,
+      'toolCall',
+    );
+    rows.push(
+      ...callRows.map(
+        (line): DisplayLine =>
+          group !== undefined && displays?.has(call.id) === true
+            ? { ...line, action: { kind: 'tool-detail', id: call.id } }
+            : line,
+      ),
+    );
+  }
   if ((entry.omitted ?? 0) > 0)
     rows.push(...hangingRows(`${entry.omitted} omitted calls`, 'notice', cols));
   return rows;
@@ -520,6 +571,17 @@ export function transcriptDocument(transcript: readonly TranscriptEntry[]): stri
   return transcript.flatMap((entry) => entryLines(entry).map((line) => line.text)).join('\n');
 }
 
+/** Latest available assistant answer, without host summaries, tools or notices. */
+export function lastAssistantAnswer(transcript: readonly TranscriptEntry[]): string | undefined {
+  for (let index = transcript.length - 1; index >= 0; index -= 1) {
+    const entry = transcript[index];
+    if (entry?.role !== 'assistant') continue;
+    const text = stripTerminalControls(entry.text);
+    if (text.trim() !== '') return text;
+  }
+  return undefined;
+}
+
 /**
  * PER-ENTRY wrap cache (2.6.F Step 4b-3, ADR-0068 §c). A `WeakMap` keyed on the IMMUTABLE, append-only transcript
  * ENTRY object → its last wrap `{ cols, lines }`. `wrapTranscript` re-wraps the whole transcript on each append (a new
@@ -630,6 +692,18 @@ export function wrapTranscript(
  * viewport's rows, the scroll geometry, the drag-copy and the inline renderer read, so the width they lay the transcript out at cannot differ
  * (a source-pin test holds every other caller off {@link wrapTranscript} and {@link liveScrollGeometry}). A suspended grid has no rows.
  */
+// Scroll, viewport and selection consume the very same immutable wrapped rows.
+// A wheel burst no longer allocates and flattens the entire history for each notch.
+const transcriptLayoutCache = new WeakMap<
+  readonly TranscriptEntry[],
+  {
+    cols: number;
+    color: boolean;
+    displays: ReadonlyMap<string, ToolDisplay> | undefined;
+    rows: DisplayLine[];
+  }
+>();
+
 export function transcriptRows(
   transcript: readonly TranscriptEntry[],
   grid: ChatGrid,
@@ -637,7 +711,14 @@ export function transcriptRows(
   displays?: ReadonlyMap<string, ToolDisplay>,
   previous?: TranscriptEntry,
 ): DisplayLine[] {
-  return wrapTranscript(transcript, grid.content, color, displays, previous);
+  if (previous !== undefined)
+    return wrapTranscript(transcript, grid.content, color, displays, previous);
+  const cached = transcriptLayoutCache.get(transcript);
+  if (cached?.cols === grid.content && cached.color === color && cached.displays === displays)
+    return cached.rows;
+  const rows = wrapTranscript(transcript, grid.content, color, displays);
+  transcriptLayoutCache.set(transcript, { cols: grid.content, color, displays, rows });
+  return rows;
 }
 
 /** The live scroll geometry ({@link liveScrollGeometry}) of the transcript on the chat's grid. */
@@ -648,7 +729,10 @@ export function transcriptScrollGeometry(
   color = false,
   displays?: ReadonlyMap<string, ToolDisplay>,
 ): ScrollGeometry {
-  return liveScrollGeometry(transcript, grid.content, measuredHeight, color, displays);
+  return {
+    totalLines: transcriptRows(transcript, grid, color, displays).length,
+    height: measuredHeight,
+  };
 }
 
 /**

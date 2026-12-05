@@ -55,7 +55,11 @@ import {
   prepareBundledTemplate,
   preparePersonalAgentOnSelectedModel,
 } from './bundled-library.js';
-import { PersonalDraftLibrary, type PersonalLibraryRecord } from './personal-library-store.js';
+import {
+  PersonalDraftLibrary,
+  PersonalTemplateChangedError,
+  type PersonalLibraryRecord,
+} from './personal-library-store.js';
 
 export interface AuthoringPort {
   readonly options: DraftHostOptions;
@@ -774,7 +778,13 @@ async function confirmPersonalDiscard(
     await flow.fail(1, 'Personal copy changed.', 'Reopen the library to review the current copy.');
     return;
   }
-  library.discard(personal.id, personal.digest);
+  try {
+    library.discard(personal.id, personal.digest);
+  } catch (cause) {
+    if (!(cause instanceof PersonalTemplateChangedError)) throw cause;
+    await flow.fail(1, 'Personal copy changed.', 'Reopen the library to review the current copy.');
+    return;
+  }
   await flow.done({ message: 'Personal library copy discarded.' });
 }
 

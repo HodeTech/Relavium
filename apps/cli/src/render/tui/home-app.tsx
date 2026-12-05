@@ -62,7 +62,12 @@ import {
 import type { EditorState } from './chat-input.js';
 import { pressesOnly } from './chord-guard.js';
 import { isInterruptKey } from './interrupt-keymap.js';
-import { transcriptScrollGeometry, transcriptSelectionText } from './chat-projection.js';
+import { groupToolCalls, useToolGroups, type ToolInteractionFrame } from './tool-groups.js';
+import {
+  transcriptRows,
+  transcriptScrollGeometry,
+  transcriptSelectionText,
+} from './chat-projection.js';
 import { chatGrid } from './chat-grid.js';
 import { sanitizeInline } from '../sanitize.js';
 import type { ChatStoreController } from './chat-store.js';
@@ -220,6 +225,8 @@ function ChatRegion(
           readonly rows: number;
           readonly cols: number;
           readonly scroll: ScrollState;
+          readonly expandedToolGroups?: ReadonlySet<string>;
+          readonly onToolFrame?: (frame: ToolInteractionFrame) => void;
           /** The active mouse selection, document-ordered (2.6.F Step 6). */
           readonly selection?: SelectionRange | undefined;
           readonly onMeasure: (geom: ViewportGeometry) => void;
@@ -725,6 +732,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // The alt-screen transcript SCROLL state (2.6.F Step 4b-2) — RootApp-local (a pure-render concern, like `size`;
   // NOT session state), ref-shadowed for coalesced-chunk safety, and the viewport's live geometry lifted into
   // `scrollGeomRef` via `onMeasure` so a scroll key reduces against the SAME geometry the viewport windows with.
+  const groups = useToolGroups(state.session?.store);
   const [scroll, setScroll] = useState<ScrollState>(INITIAL_SCROLL);
   const scrollRef = useRef<ScrollState>(INITIAL_SCROLL);
   // Survives an SGR mouse report SPLIT across two `useInput` calls (Step 6f). One reader per mount: it holds the
@@ -819,7 +827,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     return store === undefined
       ? scrollGeomRef.current
       : transcriptScrollGeometry(
-          store.getSnapshot().state.transcript,
+          groupToolCalls(store.getSnapshot().state.transcript, groups.currentExpanded()),
           chatGrid(size.cols), // the grid the hosted `ChatView` draws with: its viewport's columns are these
           scrollGeomRef.current.height,
           store.getSnapshot().color,
@@ -880,12 +888,20 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     )
       return;
     // The content a person sees, without the margin (OQ9): the one copy path of both chat hosts.
+    const snapshot = store.getSnapshot();
+    const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
+    const grid = chatGrid(size.cols);
+    const rows = transcriptRows(transcript, grid, snapshot.color, snapshot.toolDisplays);
+    if (!groups.canCopyAnchor(state_.anchor.line, rows)) {
+      applySelection(undefined);
+      return;
+    }
     const selected = transcriptSelectionText(
-      store.getSnapshot().state.transcript,
-      chatGrid(size.cols),
+      transcript,
+      grid,
       normalizeSelection(state_),
-      store.getSnapshot().color,
-      store.getSnapshot().toolDisplays,
+      snapshot.color,
+      snapshot.toolDisplays,
     );
     void attemptClipboardWrite(clipboard, selected)
       .then((outcome) => {
@@ -937,9 +953,11 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     if (props.alternateScreen !== true) return false;
     const read = mouseReaderRef.current.read(input);
     if (read.kind === 'none') return false;
+    if (read.kind === 'partial') return true;
     const mouse = read.kind === 'event' ? read.event : undefined;
     if (
       mouse !== undefined &&
+      controller.getSnapshot().session?.store === state.session?.store &&
       altChat && // the submodes, as of the last render
       // The prompt and the cards are read NOW, so a report that arrives in the chunk that opened one is not routed under it.
       !pointerBlocked({
@@ -949,9 +967,18 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         popup: props.popups?.getSnapshot().open === true,
       })
     ) {
-      if (mouse.kind === 'wheel') routeWheel(mouse.direction);
-      else routeSelection(mouse);
-    }
+      if (mouse.kind === 'wheel') {
+        groups.cancelClick();
+        routeWheel(mouse.direction);
+      } else {
+        routeSelection(mouse);
+        const anchor = groups.routeClick(mouse, scrollGeomRef.current);
+        if (anchor !== undefined) {
+          applySelection(undefined);
+          applyScroll({ offset: anchor, following: false });
+        }
+      }
+    } else groups.cancelClick();
     return true;
   };
 
@@ -1219,6 +1246,8 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
                     rows: chatViewportRows(flags, prompt, size),
                     cols: size.cols,
                     scroll,
+                    expandedToolGroups: groups.expanded,
+                    onToolFrame: groups.onFrame,
                     // Document-ordered here, once: the viewport draws it, `copySelection` re-derives it for the clipboard.
                     ...(selection === undefined
                       ? {}

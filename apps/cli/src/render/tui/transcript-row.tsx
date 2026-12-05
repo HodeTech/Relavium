@@ -133,6 +133,7 @@ export function TranscriptRow(
 ): ReactElement {
   const { line, grid, color } = props;
   const accent = line.margin === 'yourTurn' && line.style === 'user';
+  const disclosure = line.action?.kind === 'tool-group';
   return (
     <MarginRow
       role={line.margin}
@@ -145,7 +146,13 @@ export function TranscriptRow(
         {...transcriptStyleProps(line.style, color)}
         wrap={props.form === 'word' ? 'wrap' : 'truncate-end'}
       >
-        <TranscriptRowBody line={line} color={color} segments={props.segments} />
+        {disclosure ? (
+          <Emph kinds="bold">
+            <TranscriptRowBody line={line} color={color} segments={props.segments} />
+          </Emph>
+        ) : (
+          <TranscriptRowBody line={line} color={color} segments={props.segments} />
+        )}
       </Text>
     </MarginRow>
   );

@@ -1114,6 +1114,34 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
     expect(c.getSnapshot().session).toBeUndefined();
   });
 
+  it('restores literal provenance when a clean large paste retries after a failed chat build', async () => {
+    const made = makeSession();
+    const processLine = vi.fn(made.session.processLine);
+    const startChat = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('build failed'))
+      .mockResolvedValueOnce({ ...made.session, processLine });
+    const c = createHomeController({ startChat, homeStore, onExit: vi.fn(), onError: vi.fn() });
+    const plan =
+      'Review this garden plan. ' + 'Volunteers plant flowers on Saturday. '.repeat(8).trim();
+    c.handlePaste(plan);
+    c.handleKey('', ENTER);
+    await flush();
+    expect(c.getSnapshot().input.text).toBe(plan);
+    c.handleKey('', ENTER);
+    await flush();
+    expect(processLine).toHaveBeenCalledWith(
+      plan,
+      expect.anything(),
+      expect.objectContaining({
+        text: plan,
+        noteEligible: false,
+        reviewerEligible: false,
+        literalEligible: true,
+      }),
+    );
+  });
+
   it('a turn that throws tears the session down BEFORE propagating onError (never orphans it)', async () => {
     const made = makeSession({ onProcess: () => Promise.reject(new Error('turn-core bug')) });
     const onError = vi.fn();

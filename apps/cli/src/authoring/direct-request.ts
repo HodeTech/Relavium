@@ -17,7 +17,7 @@ function creationClause(text: string): string {
 const ENGLISH_CREATION =
   /^(?:(?:please|(?:can|could|would|will)\s+you|i\s+(?:want|need)\s+you\s+to)\s+)?(?:create|build|generate|make|draft)\s+(?:(?:a|an|the)\s+)?(?:(?!\b(?:a|an|the|to|of|about|for|using|with|from|on|in|explaining|describing|discussing|create|build|generate|make|draft)\b)[\p{L}\p{N}_'-]+\s+){0,14}?(workflow|agent|assistant)(?:\s+(?:for|that|which|with|to|using|called|named|in|from)\b|\s*$)/iu;
 const TURKISH_CREATION =
-  /(?:^|\s)(workflow|iş akışı|agent|ajan)\s+(?:oluştur(?:un|abilir\s+misin)?|hazırla(?:yın|yabilir\s+misin)?|tasarla(?:yın|yabilir\s+misin)?)(?:\s+lütfen)?\s*$/iu;
+  /(?:^|\s)(workflow|iş akışı|agent|ajan)\s+(?:oluştur(?:un|ur\s+musun(?:uz)?|abilir\s+misin(?:iz)?)?|hazırla(?:yın|r\s+mısın(?:ız)?|yabilir\s+misin(?:iz)?)?|tasarla(?:yın|r\s+mısın(?:ız)?|yabilir\s+misin(?:iz)?)?)(?:\s+lütfen)?\s*$/iu;
 
 function selectedCreation(
   description: string,
@@ -28,8 +28,12 @@ function selectedCreation(
     /^[/!>']/u.test(first) ||
     /[\x60"“”«»]/u.test(first) ||
     /(?:örnek cümle|alıntı|\bdedi\b|\bdiyor\b)/iu.test(first) ||
-    /\b(?:don't|don’t|do not|never)\s+(?:create|build|generate|make|draft)\b/iu.test(description) ||
-    /(?:^|\s)(?:oluşturma|hazırlama|tasarlama)(?:[.!?\s]|$)/iu.test(description)
+    /\b(?:don't|don’t|do not|never)\s+(?:create|build|generate|make|draft)\b(?!\s+(?:(?:a|an|the|any|new|project|yaml)\s+){0,5}files?\s*(?:[.!?,;\n]|$|until\b|before\b|yet\b|on\b|now\b))/iu.test(
+      description,
+    ) ||
+    /(?:^|\s)(?:oluşturma|hazırlama|tasarlama)(?:\s+(?:henüz|şimdilik|lütfen|sadece|yalnızca))?(?:[.!?,;\n]|$)/iu.test(
+      description,
+    )
   )
     return undefined;
   const english = ENGLISH_CREATION.exec(first);
@@ -61,6 +65,7 @@ export function directAuthoringRequest(text: string): DirectAuthoringRequest | u
 
 /** Destination must belong to the same first creation action. */
 export function explicitProjectArtifact(request: DirectAuthoringRequest): boolean {
+  if (request.description.length > MAX_AUTHORING_REQUEST_CHARS) return false;
   const selected = selectedCreation(request.description);
   return selected?.kind === request.kind && selected.project;
 }

@@ -1,7 +1,6 @@
 import { buildRunPlan, type WorkflowDefinition } from '@relavium/core';
 import type { EgressWorkOptions, ProviderStore } from '@relavium/db';
 import {
-  catalogModel,
   createCustomOpenAiProvider,
   defaultProviders,
   InvalidBaseUrlError,
@@ -532,20 +531,9 @@ function eligiblePrimaryForKeyProbe(
   resolver: ProviderResolver,
 ): boolean {
   const provider = resolver.resolveProvider(agent.provider);
-  if (provider === undefined || resolver.endpointKind?.(agent.provider) === 'custom') return false;
-  const model = node.model ?? agent.model;
-  if (catalogModel(model) === undefined) return false;
-  // An EMPTY combination set is the adapters' "no media-output claim" (Anthropic today), which still
-  // serves ordinary text. Only a non-empty set that lacks a text-only combination is a candidate the
-  // runtime would skip before credentials.
-  const textOutputCombinations = provider.supports.media.outputCombinations.filter(
-    (combination) => combination.length === 1 && combination[0] === 'text',
-  );
-  if (
-    provider.supports.media.outputCombinations.length > 0 &&
-    textOutputCombinations.length === 0
-  )
-    return false;
+  if (provider === undefined) return false;
+  // The shared capability gate always admits text-only output. An unknown model
+  // or custom endpoint can still dispatch it and needs its primary credential.
   const tools = node.tools ?? agent.tools ?? [];
   if (
     tools.length > 0 &&

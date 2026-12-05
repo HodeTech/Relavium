@@ -53,11 +53,11 @@ Even with mouse reporting on, the emulator's **bypass modifier** still reaches i
 **Shift** (xterm, GNOME Terminal, Konsole, Windows Terminal), **Option (⌥)** on iTerm2. Which modifier applies is
 a property of the terminal, not of Relavium.
 
-Three in-app **copy-and-search hatches** exist, in a live chat on either surface:
+Four in-app **copy-and-search hatches** exist, in a live chat on either surface:
 **`/scrollback`** prints the whole transcript to the primary buffer — where the emulator's own scrollback,
 search, selection and copy all work — and waits for Enter before repainting; **`/edit`** opens the transcript
-read-only in `$EDITOR`; **`/copy`** puts the whole transcript on the system clipboard over OSC 52 (the unwrapped
-document, unlike a mouse selection's visual rows). The three carry the transcript's text form: the person's turn
+read-only in `$EDITOR`; **`/copy-last`** copies just the latest nonempty assistant message; **`/copy`** puts the whole transcript on the system clipboard over OSC 52 (the unwrapped
+document, unlike a mouse selection's visual rows). The three whole-transcript hatches carry the transcript's text form: the person's turn
 starts with `> `, and there is no margin and no blank row between turns. None needs the mouse, and all restore every terminal mode on
 the way back.
 

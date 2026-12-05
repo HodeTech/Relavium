@@ -64,6 +64,30 @@ ${OUTPUT}`,
     expect(neededProviderIds(def)).toEqual(['anthropic']);
   });
 
+  it.each(['official', 'custom'] as const)(
+    'preflights a dispatchable unknown text model on %s routes',
+    (endpoint) => {
+      const def = parse(
+        `  agents:
+    - { id: summary, model: unlisted-text-model, provider: anthropic, system_prompt: summarize }`,
+        `${INPUT}
+    - { id: a, type: agent, agent_ref: summary }
+${OUTPUT}`,
+        `    - { from: start, to: a }
+    - { from: a, to: out }`,
+      );
+      const resolver = {
+        keyFor: vi.fn(),
+        endpointKind: () => endpoint,
+        resolveProvider: () => fakeProvider(vi.fn()),
+      };
+      expect(neededProviderIds(def, def, resolver)).toEqual(['anthropic']);
+      expect(
+        neededProviderIds(def, def, { ...resolver, resolveProvider: () => undefined }),
+      ).toEqual([]);
+    },
+  );
+
   it('excludes a fallback_chain provider (its key is conditional — surfaces at runtime)', () => {
     // `auth` is not retryable, so a missing PRIMARY key is fatal at attempt 1 and the chain never
     // fails over; a fallback key is only needed if the chain reaches it. Pre-flighting it would

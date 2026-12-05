@@ -255,7 +255,7 @@ export interface ChatStoreController extends ChatStore {
   /** A command ran without a card because the reviewer approved it: its row says so (`· reviewed`). */
   markReviewed: (callId: string) => void;
   sealToolPreviews: () => void;
-  openDetails: () => void;
+  openDetails: (callId?: string) => void;
   closeDetails: () => void;
   invalidateToolReview: () => void;
   /**
@@ -1054,8 +1054,16 @@ export function createChatStore(
       if (pendingInstruction !== undefined) closeInstructionCard()?.reject(abortError());
       flush();
     },
-    openDetails: () => {
+    openDetails: (callId) => {
       if (!sealed && approval === undefined && instructionConsent === undefined) {
+        if (callId !== undefined) {
+          const selected = toolDisplays.get(callId);
+          if (selected !== undefined) {
+            review = initialToolReview('details', selected.callId, detailsDocument(selected));
+            flush();
+          }
+          return;
+        }
         // The list opens on the newest call: the one the person has just seen happen is the one they are asking about.
         const ids = [...toolDisplays.keys()];
         review = {

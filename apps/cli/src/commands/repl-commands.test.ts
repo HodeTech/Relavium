@@ -47,6 +47,7 @@ function spyContext(): { ctx: ReplCommandContext; calls: () => Map<string, numbe
     dumpScrollback: vi.fn(),
     editTranscript: vi.fn(),
     copyTranscript: vi.fn(),
+    copyLastAnswer: vi.fn(),
   } satisfies Record<keyof ReplCommandContext, unknown>;
 
   return {
@@ -84,6 +85,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'doctor',
       'help',
       'copy',
+      'copy-last',
       'export',
       'create',
       'author',
@@ -190,6 +192,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       ['scrollback', 'dumpScrollback'],
       ['edit', 'editTranscript'],
       ['copy', 'copyTranscript'],
+      ['copy-last', 'copyLastAnswer'],
     ];
     for (const [name, capability] of cases) {
       const { ctx, calls } = spyContext();
@@ -228,7 +231,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
 
   it('replCommandList renders the slash hint, formatReplHelp lists every command', () => {
     expect(replCommandList()).toBe(
-      '/models, /mode, /effort, /thinking, /permissions, /settings, /context, /remember, /notes, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /doctor, /help, /copy, /export, /create, /author, /library, /edit, /scrollback, /clear, /cancel, /exit',
+      '/models, /mode, /effort, /thinking, /permissions, /settings, /context, /remember, /notes, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /doctor, /help, /copy, /copy-last, /export, /create, /author, /library, /edit, /scrollback, /clear, /cancel, /exit',
     );
     const help = formatReplHelp();
     for (const command of REPL_COMMANDS) {
@@ -264,6 +267,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     '  /doctor  Check your setup; --deep also validates keys and MCP.',
     '  /help  List the available slash commands.',
     '  /copy  Copy the whole transcript to the system clipboard (OSC 52).',
+    '  /copy-last  Copy only the latest assistant message.',
     '  /export  Scaffold the session so far to a .relavium.yaml.',
     '  /create  Create and review an agent or workflow.',
     '  /author  Draft a workflow with the current model; review before saving.',
@@ -323,6 +327,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'scrollback',
       'edit',
       'copy',
+      'copy-last',
     ]) {
       expect(REPL_COMMANDS_BY_NAME.get(name)?.effect).toBe('read');
     }
@@ -356,6 +361,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'doctor',
       'help',
       'copy',
+      'copy-last',
       'export',
       'create',
       'author',
