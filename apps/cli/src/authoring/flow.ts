@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { framedFlow, type FramedChordFlow } from '../home/framed-flow.js';
 import { displayWidth, wrapLogicalLine, wrapWords } from '../render/tui/viewport.js';
 import { clipLine } from '../render/tui/sheet-frame.js';
@@ -28,13 +29,23 @@ import {
 import { isCliError, toUserFacing } from '../process/errors.js';
 import { redactSourceExcerpt } from '../render/sanitize.js';
 import { ProjectInitError } from './project-init.js';
+import {
+  generatePrivateDraft,
+  preparePrivateDraft,
+  type PrivateDraftOptions,
+} from './private-drafts.js';
+import type { AuthoredKind } from '@relavium/authoring';
+import { PrivateDraftStore } from './private-drafts-store.js';
+import { workflowSourceDigest } from '../run-core/source-digest.js';
 import { nativeWriteFailureFacts } from '../engine/tool-host/fs-native-write.js';
 
 export interface AuthoringPort {
   readonly options: DraftHostOptions;
   readonly flow: NativePromptFlow & NativeChordPort;
   readonly current: () => ArtifactDraft | undefined;
-  readonly setCurrent: (draft: ArtifactDraft | undefined) => void;
+  readonly setCurrent: (draft: ArtifactDraft | undefined, keptId?: string) => void;
+  readonly privateStore?: PrivateDraftStore;
+  readonly currentReceipt: () => string | undefined;
   readonly lastRequest: () => string | undefined;
   readonly rememberRequest: (request: string) => void;
 }
@@ -44,7 +55,20 @@ export function createAuthoringPort(
 ): AuthoringPort {
   let current: ArtifactDraft | undefined;
   let request: string | undefined;
+  let receipt: string | undefined;
+  const owner = options.ownerSessionId;
+  const privateStore =
+    owner === undefined
+      ? undefined
+      : new PrivateDraftStore({
+          home: options.home,
+          ownerSessionId: owner,
+          assertAdmitting: () => options.assertAdmitting?.(),
+          canKeep: () => options.canSave?.() !== false,
+        });
   return {
+    ...(privateStore === undefined ? {} : { privateStore }),
+    currentReceipt: () => receipt,
     options,
     flow,
     current: () => current,
@@ -52,7 +76,9 @@ export function createAuthoringPort(
     rememberRequest: (value) => {
       request = value;
     },
-    setCurrent: (draft) => {
+    setCurrent: (draft, keptId) => {
+      if (current !== draft)
+        receipt = draft?.reviewOnly === true ? (keptId ?? randomUUID()) : undefined;
       current = draft;
     },
   };
@@ -61,6 +87,10 @@ export function createAuthoringPort(
 export type AuthoringChoice =
   | 'wizard'
   | 'describe'
+  | 'preview-workflow'
+  | 'preview-agent'
+  | 'validate-yaml'
+  | 'reopen-private'
   | 'starter'
   | 'model-starter'
   | 'agent-starter'
@@ -90,12 +120,34 @@ export function authoringChoices(
       : [{ value: 'resume' as const, label: 'Resume unsaved draft' }]),
     {
       value: 'describe',
-      label: 'Describe a workflow',
+      label: 'Describe a project workflow',
       hint:
         port.options.generate === undefined
           ? 'Open a chat with your configured model'
-          : 'Draft with the current model; no tools',
+          : 'Generate, then separately review project save and launch',
     },
+    ...(port.options.generate === undefined
+      ? []
+      : [
+          {
+            value: 'preview-workflow' as const,
+            label: 'Preview a private workflow',
+            hint: 'Validate only; cannot run or publish yet',
+          },
+          {
+            value: 'preview-agent' as const,
+            label: 'Preview a private agent',
+            hint: 'Validate only; cannot run or publish yet',
+          },
+        ]),
+    {
+      value: 'validate-yaml',
+      label: 'Validate YAML for review',
+      hint: 'Single-line YAML or JSON; no provider, run or publish',
+    },
+    ...(port.privateStore === undefined
+      ? []
+      : [{ value: 'reopen-private' as const, label: 'Reopen a privately kept draft' }]),
     ...(authorOnly
       ? []
       : [
@@ -130,6 +182,10 @@ function accepted(value: string | symbol): value is AuthoringChoice {
   return (
     value === 'wizard' ||
     value === 'describe' ||
+    value === 'preview-workflow' ||
+    value === 'preview-agent' ||
+    value === 'validate-yaml' ||
+    value === 'reopen-private' ||
     value === 'starter' ||
     value === 'model-starter' ||
     value === 'agent-starter' ||
@@ -198,6 +254,59 @@ async function describeDraft(
   return generateDraft(request, port.options, signal);
 }
 
+function privateOptions(port: AuthoringPort): PrivateDraftOptions {
+  return {
+    ...port.options,
+    // The legacy popup port does not prove the live parent grant; new drafts
+    // are tool-free until that trusted host fact is wired.
+    parentGrants: () => new Set<string>(),
+    assertAdmitting: () => port.options.assertAdmitting?.(),
+  };
+}
+
+async function previewPrivate(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  kind: AuthoredKind,
+): Promise<ArtifactDraft | undefined> {
+  const request = await flow.at(1).text({
+    message: `Describe the ${kind}. Only this request is sent to the current model; no history or tools.`,
+    validate: (value) =>
+      value.trim().length === 0 || value.length > MAX_AUTHORING_REQUEST_CHARS
+        ? 'Enter a description in 1–4,096 characters.'
+        : undefined,
+  });
+  if (typeof request !== 'string' || signal.aborted) return undefined;
+  flow.at(1).busy('Drafting and validating YAML…');
+  return (await generatePrivateDraft(kind, request, privateOptions(port), signal)).draft;
+}
+
+async function validatePasted(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+): Promise<ArtifactDraft | undefined> {
+  const kind = await flow.at(1).select({
+    message: 'What kind of definition?',
+    options: [
+      { value: 'workflow', label: 'Workflow' },
+      { value: 'agent', label: 'Agent' },
+    ],
+  });
+  if ((kind !== 'workflow' && kind !== 'agent') || signal.aborted) return undefined;
+  const content = await flow.at(1).text({
+    message:
+      'Enter single-line flow-style YAML or JSON (4,096 characters max). Validation uses no provider.',
+    validate: (value) =>
+      value.trim().length === 0 || value.length > MAX_AUTHORING_REQUEST_CHARS
+        ? 'Enter a definition in 1–4,096 characters.'
+        : undefined,
+  });
+  if (typeof content !== 'string' || signal.aborted) return undefined;
+  return preparePrivateDraft(kind, content, privateOptions(port)).draft;
+}
+
 async function prepareDraft(
   port: AuthoringPort,
   flow: FramedChordFlow,
@@ -207,6 +316,31 @@ async function prepareDraft(
   switch (choice) {
     case 'resume':
       return port.current();
+    case 'preview-workflow':
+      return previewPrivate(port, flow, signal, 'workflow');
+    case 'preview-agent':
+      return previewPrivate(port, flow, signal, 'agent');
+    case 'validate-yaml':
+      return validatePasted(port, flow, signal);
+    case 'reopen-private': {
+      const drafts = port.privateStore?.list() ?? [];
+      if (drafts.length === 0) {
+        await flow.fail(1, 'No kept drafts.', 'This session has no privately kept definitions.');
+        return undefined;
+      }
+      const selected = await flow.at(1).select({
+        message: 'Choose a kept definition to revalidate.',
+        options: drafts.map((item) => ({
+          value: item.id,
+          label: `${item.kind} · ${item.id.slice(0, 8)}`,
+        })),
+      });
+      const draft = drafts.find((item) => item.id === selected);
+      if (signal.aborted || draft === undefined) return undefined;
+      const reopened = preparePrivateDraft(draft.kind, draft.content, privateOptions(port)).draft;
+      port.setCurrent(reopened, draft.id);
+      return reopened;
+    }
     case 'wizard':
       return wizardDraft(port, flow, signal);
     case 'starter':
@@ -240,6 +374,11 @@ function pageCount(rows: readonly string[]): number {
   return Math.max(1, Math.ceil(rows.length / REVIEW_PAGE_SIZE));
 }
 function reviewDestination(draft: ArtifactDraft, port: AuthoringPort): ReviewDestination {
+  if (draft.reviewOnly === true)
+    return {
+      ok: false,
+      reason: 'Private review only; not available for execution or publication.',
+    };
   try {
     return { ok: true, value: draftDestination(draft, port.options) };
   } catch (cause) {
@@ -266,7 +405,11 @@ function reviewDetails(
     draft.routes.length === 0
       ? 'No model required'
       : `Model routes: ${draft.routes.length} · tools: ${draft.tools.length}`,
-    ...(draft.generated ? ['Model may receive project data; no commands or writes.'] : []),
+    ...(draft.reviewOnly === true
+      ? ['Review only: cannot publish or execute.']
+      : draft.generated
+        ? ['Model may receive project data; no commands or writes.']
+        : []),
     ...(draft.notices.length === 0 ? [] : [`${draft.notices.length} advisories · Inspect details`]),
     ...(plan ? ['Plan mode: draft and inspect only.'] : []),
     ...(needsReview ? ['Review the full destination in Details before saving.'] : []),
@@ -292,7 +435,16 @@ async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: R
         hint: `${state.pages} page${state.pages === 1 ? '' : 's'}`,
       },
       ...(writable ? [{ value: 'save', label: 'Save new file' }] : []),
-      { value: 'rename', label: 'Rename draft' },
+      ...(state.draft.reviewOnly === true ? [] : [{ value: 'rename', label: 'Rename draft' }]),
+      ...(state.draft.reviewOnly === true && port.privateStore !== undefined && !plan
+        ? [
+            {
+              value: 'keep-privately',
+              label: 'Keep privately',
+              hint: 'Store reviewed definition outside project',
+            },
+          ]
+        : []),
       { value: 'details', label: 'Inspect details' },
       { value: 'close', label: 'Keep draft and close' },
     ],
@@ -446,6 +598,36 @@ async function reviewDraft(
     );
     if (typeof selected !== 'string' || selected === 'close' || signal.aborted) return undefined;
     switch (selected) {
+      case 'keep-privately': {
+        const id = port.currentReceipt();
+        if (
+          id !== undefined &&
+          state.draft.reviewOnly === true &&
+          port.options.canSave?.() !== false &&
+          port.privateStore !== undefined
+        ) {
+          const answer = await flow.at(2).chord({
+            message: 'Keep this reviewed definition in private local storage?',
+            details: ['No project files, provider requests or execution.'],
+            allow: 'Keep privately',
+            deny: 'Do not keep',
+          });
+          if (
+            answer === 'allow' &&
+            !signal.aborted &&
+            port.current() === state.draft &&
+            port.currentReceipt() === id
+          ) {
+            port.privateStore.keep({
+              id,
+              draft: state.draft,
+              digest: workflowSourceDigest(state.draft.content),
+            });
+            flow.note('Definition kept privately.');
+          }
+        }
+        break;
+      }
       case 'rename':
         await renameReview(port, flow, state);
         break;
@@ -517,11 +699,22 @@ export async function runAuthoringFlow(
     const value =
       choice ??
       (await flow.at(0).select({
-        message: 'How would you like to create?',
+        message: 'Create or validate a definition',
         options: authoringChoices(port, authorOnly),
       }));
     if (!accepted(value)) return closed;
     if (value === 'describe' && port.options.generate === undefined) return { kind: 'open-author' };
+    if (port.current() !== undefined && value !== 'resume') {
+      const replace = await flow.at(0).select({
+        message: 'An unsaved draft is open. Replace it?',
+        options: [
+          { value: 'keep', label: 'Keep existing draft' },
+          { value: 'replace', label: 'Replace with new draft' },
+        ],
+        initialValue: 'keep',
+      });
+      if (replace !== 'replace' || signal.aborted) return closed;
+    }
     const draft = await prepareDraft(port, flow, signal, value);
     if (draft === undefined || signal.aborted) return closed;
     port.setCurrent(draft);

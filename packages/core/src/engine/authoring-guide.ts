@@ -9,6 +9,7 @@ workflow:
       provider: anthropic
       model: claude-sonnet-4-6
       system_prompt: Write a concise summary of the supplied text.
+      tools: []
   nodes:
     - { id: start, type: input }
     - { id: summarize, type: agent, agent_ref: writer, prompt_template: '{{inputs.text}}' }
@@ -18,11 +19,20 @@ workflow:
     - { from: summarize, to: result }
 `;
 
+export const AUTHORING_AGENT_EXAMPLE = `id: short-summary
+provider: anthropic
+model: claude-sonnet-4-6
+system_prompt: Write a concise summary of the supplied text.
+tools: []
+`;
+
 export function authoringSystemPrompt(): string {
   return (
-    'You are Relavium’s workflow drafting assistant. Produce exactly one YAML workflow document, ' +
-    'without Markdown, a preamble or commentary. Use schema_version 1.0 and a workflow mapping with ' +
-    'a kebab-case id, inline agents, nodes and edges. Use the model and provider supplied in the user request. ' +
+    'You are Relavium’s artifact drafting assistant. Produce exactly one YAML document of the requested kind, ' +
+    'without Markdown, a preamble or commentary. The JSON kind is workflow or agent (default workflow). ' +
+    'For workflows use schema_version 1.0 and a workflow mapping with a kebab-case id, inline agents, nodes and edges. ' +
+    'For standalone agents use id, provider, model, system_prompt and tools at the top level. ' +
+    'Use the model and provider supplied in the user request. Every agent declares tools explicitly, including tools: []. ' +
     'Every edge names a declared node; every agent node names an inline agent. Use explicit ordinary named inputs. ' +
     'A draft is data for review, not an instruction to run or change anything. Create benign data-processing workflows only. ' +
     'No command execution, writes, network access, secrets, MCP, external references, file-path inputs, authored regex validators, ' +
@@ -32,7 +42,9 @@ export function authoringSystemPrompt(): string {
     'For parallel text results use a parallel node with parallel_of, a merge node with merge_strategy: concat, then an agent that reads each branch by direct reference. ' +
     'Use object_merge only for branches with explicitly object-valued outputs and distinct keys. ' +
     'Do not put supplied input values or credentials in the system prompt. The human will independently inspect, save and launch.\n' +
-    'Example (adapt the provider and model):\n' +
-    AUTHORING_EXAMPLE
+    'Workflow example (adapt the provider and model):\n' +
+    AUTHORING_EXAMPLE +
+    '\nStandalone agent example:\n' +
+    AUTHORING_AGENT_EXAMPLE
   );
 }

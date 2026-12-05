@@ -3501,6 +3501,7 @@ export function createChatLineHandler(
           {
             cwd: built.context.workingDir,
             home: built.operatorHomeDir ?? homedir(),
+            ownerSessionId: built.sessionId,
             configPath: deps.global.configPath,
             route: () => ({ provider: built.agent.provider, model: built.agent.model }),
             generate: (input) => built.session.runAuxiliaryRequest(input),

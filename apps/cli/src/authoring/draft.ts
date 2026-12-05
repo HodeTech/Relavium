@@ -72,6 +72,8 @@ export interface ArtifactDraft {
   readonly slug: string;
   readonly content: string;
   readonly generated: boolean;
+  /** Private preview cannot enter publication or launch until managed provenance is implemented. */
+  readonly reviewOnly?: true;
   readonly tools: readonly string[];
   readonly routes: readonly string[];
   readonly notices: readonly string[];
@@ -94,6 +96,7 @@ export interface SavedDraft {
   readonly kind: AuthoredKind;
 }
 export interface DraftHostOptions {
+  readonly ownerSessionId?: string;
   readonly cwd: string;
   readonly home: string;
   readonly configPath?: string | undefined;
@@ -197,6 +200,8 @@ export function draftDestination(
   draft: ArtifactDraft,
   options: DraftHostOptions,
 ): DraftDestination {
+  if (draft.reviewOnly === true)
+    throw new CliError('invalid_invocation', 'This private draft is for review only.');
   if (draft.generated && !sandboxed(options))
     throw new CliError('invalid_invocation', 'Generated drafts require sandboxed project scope.');
   const { cwd, home } = options;
@@ -519,6 +524,11 @@ export function renameDraft(
   name: string,
   options: DraftHostOptions,
 ): ArtifactDraft {
+  if (draft.reviewOnly === true)
+    throw new CliError(
+      'invalid_invocation',
+      'Review a new definition rather than renaming a private preview.',
+    );
   return preflightInvocation(() => {
     const id = toSlug(name);
     const parsed = parsedDraft(draft);

@@ -62,6 +62,70 @@ describe('authoring native review', () => {
     expect(actual.join(' ')).not.toContain(fixture);
   });
 
+  it('opens a local YAML validation review with no save or launch, and preserves it on replacement denial', async () => {
+    let now = 0;
+    const channel = createNativePromptChannel({ now: () => now });
+    channel.ui.bindVisibility((snapshot) => snapshot === channel.ui.getSnapshot());
+    const generate = vi.fn<NonNullable<draftModule.DraftHostOptions['generate']>>();
+    const port = createAuthoringPort(
+      { cwd, home, generate, ownerSessionId: 'session-preview' },
+      channel.flow,
+    );
+    const acknowledge = () => {
+      now += 1000;
+      channel.ui.shown(channel.ui.getSnapshot());
+      now += 1500;
+    };
+    const enterAtVisible = () => {
+      acknowledge();
+      channel.ui.input('', enter);
+    };
+    const operation = runAuthoringFlow(port, 'home', true, 'validate-yaml');
+    try {
+      await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('select'));
+      enterAtVisible();
+      await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('text'));
+      const yaml = JSON.stringify({
+        schema_version: '1.0',
+        workflow: {
+          id: 'local-preview',
+          nodes: [
+            { id: 'start', type: 'input' },
+            { id: 'out', type: 'output' },
+          ],
+          edges: [{ from: 'start', to: 'out' }],
+        },
+      });
+      acknowledge();
+      channel.ui.paste(yaml);
+      enterAtVisible();
+      await vi.waitFor(() => {
+        const snapshot = channel.ui.getSnapshot();
+        expect(snapshot.kind).toBe('select');
+        expect(snapshot.message).toContain('validated YAML');
+        expect(snapshot.options.map((option) => option.label)).not.toContain('Save new file');
+        expect(snapshot.options.map((option) => option.label)).toContain('Keep privately');
+      });
+      expect(generate).not.toHaveBeenCalled();
+      expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+      expect(existsSync(join(home, '.relavium'))).toBe(false);
+      acknowledge();
+      channel.ui.input('', { ...none, escape: true });
+      expect(await operation).toEqual({ kind: 'closed' });
+      const reviewed = port.current();
+      expect(reviewed?.reviewOnly).toBe(true);
+      const replacement = runAuthoringFlow(port, 'home', false, 'starter');
+      await vi.waitFor(() => {
+        expect(channel.ui.getSnapshot().message).toContain('Replace it?');
+      });
+      enterAtVisible();
+      expect(await replacement).toEqual({ kind: 'closed' });
+      expect(port.current()).toBe(reviewed);
+    } finally {
+      channel.ui.dispose();
+    }
+  });
+
   it('requires Details again when a destination observation has a new identity', async () => {
     let now = 0;
     const channel = createNativePromptChannel({ now: () => now });
