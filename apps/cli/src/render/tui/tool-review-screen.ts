@@ -485,7 +485,7 @@ export const INSPECTION_EDGE_ROWS = 2;
 
 /** The sizes the inspection popup is drawn at and its page is projected for: one source for the frame, the page, the target and the copy. */
 export interface InspectionGeometry {
-  /** The popup's box (`popupGeometry`, kind `inspection`): `columns − 2` by `rows − 1`, 78 × 23 at 80×24. */
+  /** Approval keeps the full inspection geometry; read-only inspection leaves a visible backdrop. */
   readonly box: { readonly width: number; readonly height: number; readonly left: number };
   /**
    * The size every page computation is given in place of the terminal's: the terminal's columns, so a row of the screen is the box's width
@@ -505,19 +505,22 @@ export function inspectionGeometry(
     readonly cols: number;
     readonly rows: number;
   },
-  details = false,
+  readOnly = false,
 ): InspectionGeometry | undefined {
   const box = popupGeometry({
-    columns: details ? Math.min(size.cols, 112) : size.cols,
+    columns: readOnly ? Math.min(size.cols, 112) : size.cols,
     rows: size.rows,
     kind: 'inspection',
     placement: 'overlay',
     rail: false,
   });
   if (!box.fits) return undefined;
+  // Keep the established 80×24 page budget. Larger terminals preserve a
+  // visible backdrop around the read-only frame, even for long results.
+  const height = readOnly ? Math.max(23, box.height - 6) : box.height;
   return {
-    box: { width: box.width, height: box.height, left: box.left },
-    page: { cols: box.width + 2, rows: box.height - INSPECTION_EDGE_ROWS + FULL_SPARE_ROWS },
+    box: { width: box.width, height, left: Math.max(0, Math.floor((size.cols - box.width) / 2)) },
+    page: { cols: box.width + 2, rows: height - INSPECTION_EDGE_ROWS + FULL_SPARE_ROWS },
   };
 }
 

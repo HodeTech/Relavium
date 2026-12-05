@@ -1,3 +1,4 @@
+import './force-color.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { chatGrid } from './chat-grid.js';
@@ -155,8 +156,101 @@ describe('interactive tool groups in both chat hosts', () => {
       expect(chat.text()).not.toContain('list_directory');
     },
   );
+
+  it.each([
+    ['hosted', true],
+    ['standalone', true],
+    ['hosted', false],
+    ['standalone', false],
+  ] as const)(
+    '%s: details overlay keeps the conversation visible (color %s)',
+    async (host, color) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      chat = await mount({ ...variant, color });
+      for (let i = 0; i < 15; i += 1) {
+        chat.store.notice('BACKGROUND ' + 'x'.repeat(56));
+      }
+      chat.store.applyToolLiveEvent({ phase: 'started', callId: 'inspect', toolId: 'read_file' });
+      chat.store.applyToolLiveEvent({
+        phase: 'completed',
+        callId: 'inspect',
+        toolId: 'read_file',
+        outcome: 'success',
+        summary: 'Inspection result',
+      });
+      await chat.settle();
+      const before = chat.frame();
+      expect(before.filter((row) => row.includes('BACKGROUND')).length).toBeGreaterThan(6);
+      chat.store.openDetails('inspect');
+      await vi.waitFor(() => expect(chat?.text()).toContain('Tool details'));
+      await chat.settle();
+      const frame = chat.frame();
+      const top = frame.findIndex((row) => row.includes('Tool details'));
+      const bottom = frame.findIndex(
+        (row, i) =>
+          i > top &&
+          /^\s*[-─]{20,}\s*$/u.test(row) &&
+          i > frame.findIndex((r) => r.includes('Esc close')),
+      );
+      expect(top).toBeGreaterThan(0);
+      expect(bottom).toBeGreaterThan(top);
+      expect(frame.slice(top, bottom + 1).join('\n')).not.toContain('BACKGROUND');
+      const backdrop = frame.findIndex(
+        (row, i) => (i < top || i > bottom) && row.includes('BACKGROUND'),
+      );
+      expect(backdrop, frame.join('\n')).toBeGreaterThanOrEqual(0);
+      const column = frame[backdrop]?.indexOf('BACKGROUND') ?? -1;
+      expect(chat.cells()[backdrop]?.[column]?.style.dim).toBe(color);
+      const titleCol = frame[top]?.indexOf('Tool details') ?? -1;
+      expect(chat.cells()[top]?.[titleCol]?.style.dim).toBe(false);
+      chat.key('\x1b');
+      await vi.waitFor(() => expect(chat?.store.getSnapshot().review).toBeUndefined());
+      await chat.settle();
+      expect(chat.frame()).toEqual(before);
+    },
+  );
+
+  it.each(['hosted', 'standalone'] as const)(
+    '%s: a decision card displaces the inspection popup',
+    async (host) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      chat = await mount(variant);
+      chat.store.openDetails();
+      await vi.waitFor(() => expect(chat?.text()).toContain('/details'));
+      const abort = new AbortController();
+      const decision = chat.store
+        .requestQuestion(
+          {
+            questions: [
+              {
+                header: 'Choice',
+                question: 'Which file should I change?',
+                multiSelect: false,
+                options: [
+                  { label: 'First', description: 'The first file' },
+                  { label: 'Second', description: 'The second file' },
+                ],
+              },
+            ],
+          },
+          abort.signal,
+        )
+        .catch(() => undefined);
+      try {
+        expect(chat.store.getSnapshot().review).toBeUndefined();
+        await vi.waitFor(() => expect(chat?.text()).toContain('Which file should I change?'));
+        expect(chat.text()).not.toContain('/details');
+        chat.store.openDetails();
+        expect(chat.store.getSnapshot().review).toBeUndefined();
+      } finally {
+        abort.abort();
+        await decision;
+      }
+    },
+  );
   it('long read-only details scroll with wheel and b opens the call list', async () => {
     chat = mountStandaloneChat(variant);
+    for (let i = 0; i < 15; i += 1) chat.store.notice('BACKGROUND ' + 'x'.repeat(56));
     chat.store.applyToolLiveEvent({ phase: 'started', callId: 'long', toolId: 'read_file' });
     chat.store.applyToolLiveEvent({
       phase: 'preview',
@@ -179,6 +273,8 @@ describe('interactive tool groups in both chat hosts', () => {
     });
     chat.store.openDetails('long');
     await vi.waitFor(() => expect(chat?.text()).toContain('Tool details'));
+    expect(chat.frame().findIndex((row) => row.includes('Tool details'))).toBe(3);
+    expect(chat.text()).toContain('BACKGROUND');
     const prior = chat.store.getSnapshot().review?.cursor;
     await chat.settle();
     chat.key('\x1b[<65;20;10M');
@@ -186,5 +282,8 @@ describe('interactive tool groups in both chat hosts', () => {
     chat.key('b');
     await vi.waitFor(() => expect(chat?.store.getSnapshot().review?.screen).toBe('list'));
     expect(chat.store.getSnapshot().review?.selected).toBe(0);
+    await vi.waitFor(() => expect(chat?.text()).toContain('/details'));
+    expect(chat.frame().findIndex((row) => row.includes('/details'))).toBe(3);
+    expect(chat.text()).toContain('BACKGROUND');
   });
 });

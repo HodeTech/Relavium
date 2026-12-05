@@ -589,6 +589,14 @@ export function createChatStore(
   let reviewVisible: (() => boolean) | undefined;
   let reviewClipboard: ((text: string) => Promise<boolean>) | undefined;
   let reviewPage: ReviewPage | undefined;
+  // A read-only inspection must never cover a newly arrived decision card.
+  const dismissDetails = (): boolean => {
+    if (review?.kind !== 'details') return false;
+    review = undefined;
+    acknowledgedReview = undefined;
+    reviewPage = undefined;
+    return true;
+  };
   let tickCount = 0;
   let dirty = false;
   let snapshot: ChatStoreSnapshot = {
@@ -1055,7 +1063,13 @@ export function createChatStore(
       flush();
     },
     openDetails: (callId) => {
-      if (!sealed && approval === undefined && instructionConsent === undefined) {
+      if (
+        !sealed &&
+        approval === undefined &&
+        question === undefined &&
+        checkpoint === undefined &&
+        instructionConsent === undefined
+      ) {
         if (callId !== undefined) {
           const selected = toolDisplays.get(callId);
           if (selected !== undefined) {
@@ -1078,12 +1092,7 @@ export function createChatStore(
       }
     },
     closeDetails: () => {
-      if (review?.kind === 'details') {
-        review = undefined;
-        acknowledgedReview = undefined;
-        reviewPage = undefined;
-        flush();
-      }
+      if (dismissDetails()) flush();
     },
     invalidateToolReview: () => {
       invalidateQueueFrame();
@@ -1770,6 +1779,7 @@ export function createChatStore(
             reject(reason);
           },
         };
+        dismissDetails();
         question = initialQuestionCard(request);
         questionTypingUntil = keyHistory.lastForeignKeyAt + approvalGuard.typeaheadMs;
         mintQuestionFrame();
@@ -1850,6 +1860,7 @@ export function createChatStore(
           state.turnStartedAtMs === undefined
             ? 0
             : Math.max(0, opened - state.turnStartedAtMs - state.approvalWaitMs);
+        dismissDetails();
         checkpoint = { rounds: info.rounds, interval: info.interval, elapsedMs };
         checkpointFrame = {};
         checkpointShownAt = undefined;
@@ -1886,7 +1897,7 @@ export function createChatStore(
             reject(cause);
           },
         };
-        if (review?.kind === 'details') review = undefined;
+        dismissDetails();
         instructionConsent = openInstructionCard(request);
         resetInstructionFrame();
         state = { ...approvalOpened(state, Date.now()), instructionsPending: true };

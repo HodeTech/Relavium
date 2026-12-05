@@ -1,3 +1,4 @@
+import { Placed } from '../../popups/popup-slot.js';
 import { topCursor } from './tool-review-scroll.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
 import { approvalReasonWords } from '../../chat/approval-why.js';
@@ -140,6 +141,8 @@ export function toolReviewIdentity(
 export function ToolReviewHost(
   props: Readonly<{
     store: ChatStoreController;
+    /** Only read-only inspection is placed over the conversation. Approval keeps its own frame. */
+    overlay?: boolean;
     size: { cols: number; rows: number };
     hasCustody: () => boolean;
     clipboard?: ClipboardWriter | undefined;
@@ -249,6 +252,7 @@ export function ToolReviewHost(
     if (review === undefined) acknowledgement.invalidate();
     if (
       review === undefined ||
+      (props.overlay === true && review.kind !== 'details') ||
       !reviewTerminalFits(props.size) ||
       blocked === review ||
       page?.valid === false ||
@@ -258,13 +262,22 @@ export function ToolReviewHost(
     if (!acknowledgement.commit(review, ref.current, () => app.waitUntilRenderFlush()))
       setBlocked(review);
   });
-  if (review === undefined) return null;
+  if (review === undefined || (props.overlay === true && review.kind !== 'details')) return null;
+  const overlay = props.overlay === true && review.kind === 'details';
   if (!reviewTerminalFits(props.size))
-    return <Text>{reviewExitHint(review, TERMINAL_TOO_SMALL_TEXT, props.size.cols)}</Text>;
+    return (
+      <InspectionNotice
+        overlay={overlay}
+        columns={props.size.cols}
+        text={reviewExitHint(review, TERMINAL_TOO_SMALL_TEXT, props.size.cols)}
+      />
+    );
   if (blocked === review || page?.valid === false || identity?.valid === false)
     return (
-      <Text>
-        {reviewExitHint(
+      <InspectionNotice
+        overlay={overlay}
+        columns={props.size.cols}
+        text={reviewExitHint(
           review,
           reviewUnavailableText({
             identityInvalid: identity?.valid === false,
@@ -273,7 +286,7 @@ export function ToolReviewHost(
           }),
           props.size.cols,
         )}
-      </Text>
+      />
     );
   if (review.screen === 'card') {
     // The docked card (ADR-0129): the conversation stays above it, so this root draws only the card.
@@ -297,7 +310,7 @@ export function ToolReviewHost(
   // The full view and the call list: the large inspection popup the sheet owns (ADR-0148 §7), the page drawn inside its frame. The terminal
   // fits (checked above), so the popup's geometry exists.
   const detail = review.kind === 'details' && review.screen === 'full';
-  const baseGeometry = inspectionGeometry(props.size, detail);
+  const baseGeometry = inspectionGeometry(props.size, review.kind === 'details');
   const top = review.document === undefined ? undefined : topCursor(review.document);
   const compact =
     detail &&
@@ -335,6 +348,7 @@ export function ToolReviewHost(
   return (
     <InspectionFrame
       geometry={geometry}
+      overlay={overlay}
       center={compact && props.waitClock === 'ticking'}
       terminalRows={props.size.rows}
       columns={props.size.cols}
@@ -385,23 +399,22 @@ export function reviewPageSize(
   size: { readonly cols: number; readonly rows: number },
 ): { readonly cols: number; readonly rows: number } {
   if (review === undefined || review.screen === 'card') return size;
-  return (
-    inspectionGeometry(size, review.kind === 'details' && review.screen === 'full')?.page ?? size
-  );
+  return inspectionGeometry(size, review.kind === 'details')?.page ?? size;
 }
 
 /**
  * The inspection popup's frame (ADR-0148 §7): a box of the popup's size, `columns − 2` by `rows − 1`, centred, with its top edge (the popup's
  * name and where it came from), the screen across the box's whole width, and its bottom edge. The measured-frame acknowledgement is handed the
  * CONTENT node (`contentRef`), which has no fixed size of its own: a row one cell too wide wraps and an extra row is an extra row, and either makes
- * it taller than the box, which the acknowledgement refuses (Allow stays locked). The box is in the flow, in the body's place (the chat is hidden
- * while it is open), in both renderers: it is as tall as the full screen it replaces was, so nothing can be drawn over it.
+ * it taller than the box, which the acknowledgement refuses (Allow stays locked). Approval stays in the flow; read-only inspection uses the
+ * shared overlay slot in the alternate screen. Inline always replaces the live body.
  */
 function InspectionFrame(
   props: Readonly<{
     /** Absent below the popup's floor, where the host has drawn the refusal already: nothing is drawn. */
     geometry: InspectionGeometry | undefined;
     columns: number;
+    overlay?: boolean;
     center?: boolean;
     terminalRows?: number;
     title: string;
@@ -418,33 +431,58 @@ function InspectionFrame(
     inspectionTopEdge(props.title, props.origin, box.width),
   );
   const bottom = withGlyphForm(props.plain, () => inspectionBottomEdge(box.width));
+  const center = props.overlay === true || props.center === true;
+  const topOffset = center
+    ? Math.max(0, Math.floor(((props.terminalRows ?? box.height) - box.height - 1) / 2))
+    : 0;
+  const left = Math.max(0, Math.floor((props.columns - box.width) / 2));
   return (
-    <Box
-      width={box.width}
-      height={box.height}
-      marginTop={
-        props.center === true
-          ? Math.max(0, Math.floor(((props.terminalRows ?? box.height) - box.height - 1) / 2))
-          : 0
-      }
-      marginLeft={Math.max(0, Math.floor((props.columns - box.width) / 2))}
-      flexDirection="column"
-      flexShrink={0}
+    <Placed
+      placement={props.overlay === true ? 'overlay' : 'replace'}
+      left={left}
+      top={topOffset}
+      {...(props.overlay === true ? { opaqueSize: box } : {})}
     >
-      <Box ref={props.contentRef} flexDirection="column" flexGrow={1} flexShrink={0}>
-        <Text wrap="truncate-end">
-          <Text {...dimProps(props.color)}>{top.lead}</Text>
-          <EmphText emphasis="bold">{top.title}</EmphText>
-          <Text {...dimProps(props.color)}>{top.rest}</Text>
-        </Text>
-        <Box flexDirection="column" flexGrow={1}>
-          {props.children}
+      <Box
+        width={box.width}
+        height={box.height}
+        marginTop={props.overlay === true ? 0 : topOffset}
+        marginLeft={props.overlay === true ? 0 : left}
+        flexDirection="column"
+        flexShrink={0}
+      >
+        <Box ref={props.contentRef} flexDirection="column" flexGrow={1} flexShrink={0}>
+          <Text wrap="truncate-end">
+            <Text {...dimProps(props.color)}>{top.lead}</Text>
+            <EmphText emphasis="bold">{top.title}</EmphText>
+            <Text {...dimProps(props.color)}>{top.rest}</Text>
+          </Text>
+          <Box flexDirection="column" flexGrow={1}>
+            {props.children}
+          </Box>
+          <Text {...dimProps(props.color)} wrap="truncate-end">
+            {bottom}
+          </Text>
         </Box>
-        <Text {...dimProps(props.color)} wrap="truncate-end">
-          {bottom}
-        </Text>
       </Box>
-    </Box>
+    </Placed>
+  );
+}
+
+/** A refusal stays dismissible even when the terminal cannot fit the inspection frame. */
+function InspectionNotice(
+  props: Readonly<{ overlay: boolean; columns: number; text: string }>,
+): ReactElement {
+  if (!props.overlay) return <Text>{props.text}</Text>;
+  return (
+    <Placed placement="overlay" left={0} top={0}>
+      <Text wrap="truncate-end">
+        {props.text
+          .split('\n')
+          .map((row) => row + ' '.repeat(Math.max(0, props.columns - displayWidth(row))))
+          .join('\n')}
+      </Text>
+    </Placed>
   );
 }
 

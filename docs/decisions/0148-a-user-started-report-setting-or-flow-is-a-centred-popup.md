@@ -204,3 +204,7 @@ The unit 8 note above says of the inspection popup's body, "**Maintainer decisio
 ### MVP-5 Unit 9 implementation update
 
 **2026-12-04.** Entry to Auto requires the current versioned risk acceptance. The Auto mode chooser opens the risk disclosure and confirmation when needed. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
+
+### 2026-12-06 — Read-only inspection placement
+
+The maintainer requested tool details as a popup over the conversation rather than a separate page. Read-only inspection (the call list and individual call details) now uses the existing overlay slot in the alternate screen; inline still replaces the live region. The approval's full view and its measured-frame guards retain their original placement and geometry. The live behaviour is specified in [chat-session.md](../reference/cli/chat-session.md#the-full-view-and-the-tool-details).

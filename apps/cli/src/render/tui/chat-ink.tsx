@@ -3527,6 +3527,16 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         }
       : undefined;
 
+  const waitClock = waitClockForm(props.alternateScreen);
+  const reviewHost = {
+    store: props.store,
+    size: { cols: windowSize.columns, rows: windowSize.rows },
+    hasCustody: () => acceptsInput() && props.suspendPort?.isSuspended() !== true,
+    clipboard: props.reviewClipboard,
+    writeControl: props.writeApprovalControl,
+    color,
+    waitClock,
+  };
   const flushPopup = (): Promise<void> => app.waitUntilRenderFlush();
   const slotProps: PopupSlotProps = {
     host: popups,
@@ -3536,7 +3546,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         ? undefined
         : { snapshot: nativeSnapshot, acknowledgement: nativeAcknowledgement },
     placement,
-    size: { cols: windowSize.columns, rows: windowSize.rows },
+    inspection:
+      placement === 'overlay' && review?.kind === 'details' ? (
+        <ToolReviewHost {...reviewHost} overlay />
+      ) : undefined,
+    size: reviewHost.size,
     color,
     flush: flushPopup,
   };
@@ -3545,8 +3559,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // predicate takes the cursor out of the composer and the notification off the hint row while a popup is drawn.
   const drawing = slotDrawing(slotProps, popupSnapshot);
   const dimmed = dimsBackdrop(drawing, color);
-  // A sheet's wait clock ticks in the alternate screen and is the static `waiting since HH:MM` inline (ADR-0147 §2).
-  const waitClock = waitClockForm(props.alternateScreen);
+  const inspectionOverlay = drawing?.source === 'inspection';
+  useLayoutEffect(() => {
+    if (inspectionOverlay) acknowledgement.clearViewport();
+  }, [inspectionOverlay, acknowledgement]);
   return (
     <>
       <BackdropDim dimmed={dimmed}>
@@ -3571,11 +3587,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           {...(viewport === undefined ? {} : { height: viewport.rows })}
         >
           <ChatView
-            hidden={review !== undefined && review.screen !== 'card'}
+            hidden={!inspectionOverlay && review !== undefined && review.screen !== 'card'}
             toolDisplays={toolDisplays}
             markdown={markdown}
             displaySuspended={displaySuspended}
-            acknowledgement={acknowledgement}
+            acknowledgement={inspectionOverlay ? undefined : acknowledgement}
             printedAbove={props.introPrinted}
             state={state}
             tick={tick}
@@ -3621,17 +3637,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             cardDocked={dockedCardOpen(renderedOverlays)}
             terminalRows={windowSize.rows}
           />
-          {/* The docked approval card (ADR-0129) sits below the live region, where the other keyboard-owning
-            overlays do; its full view and call list take the screen instead (ChatView is hidden then). */}
-          <ToolReviewHost
-            store={props.store}
-            size={{ cols: windowSize.columns, rows: windowSize.rows }}
-            hasCustody={() => acceptsInput() && props.suspendPort?.isSuspended() !== true}
-            clipboard={props.reviewClipboard}
-            writeControl={props.writeApprovalControl}
-            color={color}
-            waitClock={waitClock}
-          />
+          {/* Approval remains docked or in-flow; read-only inspection is drawn only by the slot in the alternate screen. */}
+          {!inspectionOverlay && <ToolReviewHost {...reviewHost} />}
           {/* The docked `ask_user` question card (ADR-0132): where the approval card sits, and never both at once. */}
           <QuestionCardHost
             store={props.store}

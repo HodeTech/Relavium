@@ -231,7 +231,7 @@ The slot is the last child of a host's root and the **only absolutely positioned
 
 ### 4.3 The inspection popup
 
-The approval's full view (`[v]`) and `/details` are one **large popup that belongs to the sheet**: `columns − 2` by `rows − 1` (78 × 23 at 80×24), drawn in the flow in the body's place. `Esc` and `[b]` step back and never reject; the approval stays pending underneath. Its pages, keys, locks and geometry are [chat-session.md](chat-session.md#the-full-view-and-the-tool-details)'s and [ADR-0148 §7](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md#7-the-inspection-popup-the-full-view-and-details)'s.
+The approval's full view (`[v]`) is a **large popup that belongs to the sheet**: `columns − 2` by `rows − 1` (78 × 23 at 80×24), drawn in the flow in the body's place. `Esc` and `[b]` step back and never reject; the approval stays pending underneath. Read-only `/details` and inspection from a transcript tool call instead use the shared centred overlay slot in the alternate screen, leaving the conversation visible behind them; inline they replace the live region. Their pages, keys, locks and geometry are [chat-session.md](chat-session.md#the-full-view-and-the-tool-details)'s and [ADR-0148 §7](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md#7-the-inspection-popup-the-full-view-and-details)'s.
 
 ### 4.4 The Runs screen
 

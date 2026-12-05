@@ -206,6 +206,7 @@ function ChatRegion(
   props: Readonly<{
     store: ChatStoreController;
     reviewSize: { cols: number; rows: number };
+    inspectionOverlay: boolean;
     reviewCustody: () => boolean;
     reviewClipboard: ClipboardWriter | undefined;
     writeApprovalControl: ((sequence: string) => void | Promise<void>) | undefined;
@@ -307,11 +308,11 @@ function ChatRegion(
       {...(boundedRows === undefined ? {} : { height: boundedRows, overflowY: 'hidden' })}
     >
       <ChatView
-        hidden={review !== undefined && review.screen !== 'card'}
+        hidden={!props.inspectionOverlay && review !== undefined && review.screen !== 'card'}
         toolDisplays={toolDisplays}
         markdown={markdown}
         displaySuspended={displaySuspended}
-        acknowledgement={props.acknowledgement}
+        acknowledgement={props.inspectionOverlay ? undefined : props.acknowledgement}
         key={transcriptOwner.generation}
         state={state}
         tick={tick}
@@ -358,15 +359,17 @@ function ChatRegion(
         terminalRows={props.reviewSize.rows}
       />
       {/* The docked approval card (ADR-0129), below the live region like the other overlays. */}
-      <ToolReviewHost
-        store={props.store}
-        size={props.reviewSize}
-        hasCustody={props.reviewCustody}
-        clipboard={props.reviewClipboard}
-        writeControl={props.writeApprovalControl}
-        color={color}
-        waitClock={waitClock}
-      />
+      {!props.inspectionOverlay && (
+        <ToolReviewHost
+          store={props.store}
+          size={props.reviewSize}
+          hasCustody={props.reviewCustody}
+          clipboard={props.reviewClipboard}
+          writeControl={props.writeApprovalControl}
+          color={color}
+          waitClock={waitClock}
+        />
+      )}
       {/* The docked `ask_user` question card (ADR-0132) — where the approval card sits, never both at once. */}
       <QuestionCardHost
         store={props.store}
@@ -538,6 +541,12 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   );
   useEffect(() => () => nativeAcknowledgement?.dispose(), [nativeAcknowledgement]);
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  // Only the open/closed bit crosses into the root; normal streaming frames stay in ChatRegion.
+  const reviewStore = state.mode === 'chat' ? state.session?.store : undefined;
+  const detailsOpen = useSyncExternalStore(
+    reviewStore?.subscribe ?? noPopupSubscribe,
+    () => reviewStore?.getSnapshot().review?.kind === 'details',
+  );
   const prompt = useSyncExternalStore(
     props.nativePrompt?.subscribe ?? emptyPromptSubscribe,
     props.nativePrompt?.getSnapshot ?? emptyPromptSnapshot,
@@ -1270,6 +1279,10 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   }, [flushVisible, props.onRendererReady]);
 
   // The one overlay slot (ADR-0148 §2): the LAST child of the root in every branch, and the only absolutely positioned node of the CLI.
+  const reviewCustody = () =>
+    props.inputEnabled?.() !== false &&
+    props.suspendPort?.isSuspended() !== true &&
+    holdsCustody(liveOverlays());
   const slotProps: PopupSlotProps = {
     host: props.popups,
     acknowledgement: popupAcknowledgement,
@@ -1278,6 +1291,19 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         ? undefined
         : { snapshot: prompt, acknowledgement: nativeAcknowledgement },
     placement,
+    inspection:
+      placement === 'overlay' && detailsOpen && reviewStore !== undefined ? (
+        <ToolReviewHost
+          store={reviewStore}
+          size={size}
+          hasCustody={reviewCustody}
+          clipboard={props.reviewClipboard}
+          writeControl={props.writeApprovalControl}
+          color={reviewStore.getSnapshot().color}
+          waitClock="ticking"
+          overlay
+        />
+      ) : undefined,
     size,
     color,
     flush: () => app.waitUntilRenderFlush(),
@@ -1290,6 +1316,10 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // The same predicate takes the cursor out of the composer and the notification off the hint row while a popup is drawn.
   const drawing = slotDrawing(slotProps, popupSnapshot);
   const dimmed = dimsBackdrop(drawing, color);
+  const inspectionOverlay = drawing?.source === 'inspection';
+  useLayoutEffect(() => {
+    if (inspectionOverlay) acknowledgement.clearViewport();
+  }, [inspectionOverlay, acknowledgement]);
   const composer = composerEditor(state.input, drawing);
   const hintNotification = hintRowNotification(notification.current?.text, drawing);
   // In the overlay the root must be as tall as the screen less a row, so the absolutely positioned popup lies inside it.
@@ -1303,11 +1333,8 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             acknowledgement={acknowledgement}
             store={state.session.store}
             reviewSize={size}
-            reviewCustody={() =>
-              props.inputEnabled?.() !== false &&
-              props.suspendPort?.isSuspended() !== true &&
-              holdsCustody(liveOverlays())
-            }
+            inspectionOverlay={inspectionOverlay}
+            reviewCustody={reviewCustody}
             reviewClipboard={props.reviewClipboard}
             writeApprovalControl={props.writeApprovalControl}
             editor={state.input}
