@@ -22,6 +22,8 @@ import { approvalDecision } from '../gate/decision.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { captureIo } from '../test-support.js';
 import { RunHost, type HostedLaunch, type RunHostOptions } from './run-host.js';
+import { createHostedActivityPort } from './hosted-activity.js';
+import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
 
 // The net under the seam: anything that asks the OS for the home directory instead of being handed one is a leak.
 vi.mock('node:os', async (importOriginal) => {
@@ -137,6 +139,33 @@ describe('a start leg loads its configuration from the home the host was handed'
     if (launch.kind !== 'started') throw new Error(`expected a started leg: ${messageOf(launch)}`);
     expect((await launch.ended).terminal.disposition).toBe('completed');
     expect(r.builds).toHaveBeenCalledOnce();
+  });
+
+  it('reads a normally completed workflow through the operator activity view', async () => {
+    writeFileSync(join(home, '.relavium', 'config.toml'), '');
+    const r = hostFor(home);
+    const channel = createNativePromptChannel();
+    const port = createHostedActivityPort({
+      host: r.host,
+      db: client.db,
+      flow: channel.flow,
+      assertAdmitting: () => undefined,
+      notice: vi.fn(),
+    });
+    try {
+      const launch = await r.host.start({ workflow: r.path, rawInputs: { n: '3' } });
+      if (launch.kind !== 'started') throw new Error(`expected started: ${messageOf(launch)}`);
+      expect((await launch.ended).terminal.disposition).toBe('completed');
+      const viewing = port.watch({ runId: launch.runId, leg: launch.leg });
+      await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('select'));
+      expect(channel.ui.getSnapshot().details.join('\n')).toContain('6');
+      expect(r.host.snapshot().last?.runId).toBe(launch.runId);
+      channel.flow.cancel();
+      await viewing;
+    } finally {
+      channel.ui.dispose();
+      await r.host.close();
+    }
   });
 
   it('a host with no home does not compile: `homeDir` is required, so no leg can fall back to the OS home (H1)', () => {

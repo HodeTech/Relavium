@@ -452,6 +452,20 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     }),
   },
   {
+    name: 'activity',
+    label: 'Workflow activity',
+    effect: 'write',
+    opener: 'home',
+    placements: {
+      'home-chat': {
+        group: 'inspect',
+        rank: 45,
+        description: 'Watch, read or stop a hosted workflow.',
+        surface: 'popup',
+      },
+    },
+  },
+  {
     name: 'agent',
     label: 'Agent',
     // `read`: it shows the definition the session already holds, and reads and writes nothing. Zero-arg: the dispatch rejects any token.
@@ -1098,7 +1112,11 @@ export function homeOnlyPointer(name: string, surface: PaletteSurface): string |
   if (surface === 'home') return undefined;
   const definition = COMMAND_DEFINITIONS_BY_NAME.get(name);
   if (definition === undefined || definition.placements[surface] !== undefined) return undefined;
-  if (definition.placements.home === undefined) return undefined;
+  if (definition.placements.home === undefined) {
+    return surface === 'standalone-chat' && definition.placements['home-chat'] !== undefined
+      ? `/${name} is available in a Home chat: start Relavium without arguments, then open a chat.`
+      : undefined;
+  }
   return surface === 'standalone-chat'
     ? `/${name} is available from the Home: start Relavium without arguments.`
     : `/${name} is available from the Home.`;

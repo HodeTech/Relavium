@@ -3200,6 +3200,14 @@ export function createChatLineHandler(
     // with `['--deep']`. A zero-arg command takes no tokens (so `/exit now` is rejected), preserving the prior
     // exact-match strictness while admitting declared flags.
     const [name, ...tokens] = line.slice(1).split(/\s+/);
+    if (name === 'activity' && deps.surface === 'home-chat') {
+      emitOutput(
+        tokens.length === 0
+          ? 'Workflow activity is available in an idle Home chat.'
+          : '/activity accepts no arguments.',
+      );
+      return;
+    }
     const command =
       name !== undefined && name.length > 0 ? REPL_COMMANDS_BY_NAME.get(name) : undefined;
     if (command === undefined) {

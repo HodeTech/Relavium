@@ -450,3 +450,54 @@ describe.each(VARIANTS)('/export in a chat, $renderer at 80×24', (variant) => {
     JOURNEY_TIMEOUT_MS,
   );
 });
+
+describe.each(VARIANTS)('/activity in the Home chat, $renderer at 80×24', (variant) => {
+  it(
+    'opens an operator-only view and returns to the unchanged chat',
+    async () => {
+      const watch = vi.fn(() => Promise.resolve());
+      const stop = vi.fn(() => Promise.resolve());
+      const m = await mountHostedChat(variant, {
+        reports: {
+          surface: 'home-chat',
+          activity: {
+            snapshot: () => ({
+              active: { leg: 'start', runId: 'sample-workflow', cancelling: false },
+              launching: false,
+              last: undefined,
+            }),
+            watch,
+            stop,
+          },
+        },
+      });
+      try {
+        await m.settle();
+        const before = JSON.stringify(m.store.getSnapshot().state.transcript);
+        await m.typeLine('/activity');
+        await m.until(() => m.text().includes('Watch workflow'), 2000);
+        expect(m.text()).toContain('Stop workflow');
+        expect(m.text()).toContain('sample-workflow');
+        expect(m.submitted).toEqual([]);
+        await pause(PAST_THE_LOCKOUT_MS);
+        m.key(KEYS.escape);
+        await m.until(() => !m.popups.getSnapshot().open, 2000);
+        expect(watch).not.toHaveBeenCalled();
+        expect(stop).not.toHaveBeenCalled();
+        expect(JSON.stringify(m.store.getSnapshot().state.transcript)).toBe(before);
+
+        await m.typeLine('/activity');
+        await m.until(() => m.text().includes('Watch workflow'), 2000);
+        await pause(PAST_THE_LOCKOUT_MS);
+        m.key(KEYS.enter);
+        await m.until(() => watch.mock.calls.length === 1, 2000);
+        expect(watch).toHaveBeenCalledWith({ runId: 'sample-workflow', leg: 'start' });
+        expect(stop).not.toHaveBeenCalled();
+        expect(m.submitted).toEqual([]);
+      } finally {
+        m.unmount();
+      }
+    },
+    JOURNEY_TIMEOUT_MS,
+  );
+});

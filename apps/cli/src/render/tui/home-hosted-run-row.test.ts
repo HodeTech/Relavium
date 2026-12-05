@@ -92,6 +92,6 @@ describe('the line a chat gets when that run ends names it through the same scru
     );
     expect(unnamed).not.toMatch(/sk-ant/u);
     expect(unnamed).not.toContain(ch(0x202e));
-    expect(unnamed?.endsWith('failed. Leave this chat to see it on the Home.')).toBe(true);
+    expect(unnamed?.endsWith('failed. Read /activity or Home for details.')).toBe(true);
   });
 });

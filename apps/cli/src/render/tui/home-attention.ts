@@ -584,9 +584,9 @@ export function hostedEndNotice(
     case 'paused':
       return `${glyph('paused')} ${name} ${pausedWords(parked?.kind)} on the Home.`;
     case 'completed':
-      return `${glyph('completed')} ${name} completed. Leave this chat to see it on the Home.`;
+      return `${glyph('completed')} ${name} completed. Read /activity or Home for the result.`;
     case 'failed':
-      return `${glyph('failed')} ${name} failed. Leave this chat to see it on the Home.`;
+      return `${glyph('failed')} ${name} failed. Read /activity or Home for details.`;
     default:
       return undefined;
   }

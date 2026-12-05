@@ -214,7 +214,12 @@ const STANDALONE_COMMANDS = [
   'exit',
 ] as const;
 const HOME_CHAT_COMMANDS = [
-  ...STANDALONE_COMMANDS.slice(0, STANDALONE_COMMANDS.indexOf('clear')),
+  ...STANDALONE_COMMANDS.slice(0, STANDALONE_COMMANDS.indexOf('doctor')),
+  'activity',
+  ...STANDALONE_COMMANDS.slice(
+    STANDALONE_COMMANDS.indexOf('doctor'),
+    STANDALONE_COMMANDS.indexOf('clear'),
+  ),
   'resume',
   'clear',
   'cancel',

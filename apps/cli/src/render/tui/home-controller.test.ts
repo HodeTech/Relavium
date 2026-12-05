@@ -2666,9 +2666,41 @@ describe('the lines the controller writes into a chat itself follow `plainGlyphs
   };
   const homeStore: HomeStore = { read: () => EMPTY_HOME };
 
+  it('a confirmed authored launch in chat keeps the composer and announces the existing background leg', async () => {
+    const { session, store } = makeSession();
+    const note = vi.spyOn(store, 'note');
+    const before: RunHostSnapshot = { active: undefined, launching: false, last: undefined };
+    let run = before;
+    const c = createHomeController({
+      startChat: () => Promise.resolve(session),
+      homeStore,
+      hostedRuns: { snapshot: () => run, cancel: () => true, close: () => Promise.resolve() },
+      onExit: vi.fn(),
+      onError: vi.fn(),
+    });
+    type(c, 'hi');
+    c.handleKey('', ENTER);
+    await flush();
+    type(c, 'next message');
+    const draft = c.getSnapshot().input.text;
+    run = {
+      active: { leg: 'start', runId: RUN, cancelling: false },
+      launching: false,
+      last: undefined,
+    };
+    c.afterAuthoredLaunch(before);
+    expect(c.getSnapshot().mode).toBe('chat');
+    expect(c.getSnapshot().input.text).toBe(draft);
+    expect(note).toHaveBeenCalledWith(
+      'Workflow started in background · /activity to watch or stop it.',
+      'session',
+    );
+    await c.teardownActive();
+  });
+
   it.each([
-    { plain: false, line: '✓ run 3f2a9c1e completed. Leave this chat to see it on the Home.' },
-    { plain: true, line: 'ok run 3f2a9c1e completed. Leave this chat to see it on the Home.' },
+    { plain: false, line: '✓ run 3f2a9c1e completed. Read /activity or Home for the result.' },
+    { plain: true, line: 'ok run 3f2a9c1e completed. Read /activity or Home for the result.' },
   ])(
     'a leg that ends behind the chat is announced in the form of the colour setting (plainGlyphs $plain)',
     async ({ plain, line }) => {

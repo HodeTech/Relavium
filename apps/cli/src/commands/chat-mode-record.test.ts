@@ -515,7 +515,7 @@ describe('createChatLineHandler over a real session, store and persister: what t
     readonly withdrawn: string[];
     readonly dispose: () => Promise<void>;
   }
-  async function rig(interactive = true): Promise<Rig> {
+  async function rig(interactive = true, surface?: 'home-chat'): Promise<Rig> {
     const built = await buildChatSession({
       requestContext: 'none',
       instructions: noInstructions,
@@ -558,6 +558,7 @@ describe('createChatLineHandler over a real session, store and persister: what t
       {
         io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
         global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
+        ...(surface === undefined ? {} : { surface }),
       },
     );
     persister.start();
@@ -588,11 +589,18 @@ describe('createChatLineHandler over a real session, store and persister: what t
   afterEach(async () => {
     for (const made of rigs.splice(0)) await made.dispose();
   });
-  async function made(interactive = true): Promise<Rig> {
-    const r = await rig(interactive);
+  async function made(interactive = true, surface?: 'home-chat'): Promise<Rig> {
+    const r = await rig(interactive, surface);
     rigs.push(r);
     return r;
   }
+
+  it('rejects activity arguments in a Home chat without dispatching a model turn', async () => {
+    const r = await made(true, 'home-chat');
+    await r.handler.processLine('/activity extra');
+    expect(notices(r.chat)).toContain('/activity accepts no arguments.');
+    expect(r.handler.shouldStop()).toBe(false);
+  });
 
   it('a change into accept-edits or auto is announced with its effect; a narrowing is not (the status line shows it)', async () => {
     const r = await made();

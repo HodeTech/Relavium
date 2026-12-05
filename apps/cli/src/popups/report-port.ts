@@ -138,6 +138,7 @@ export interface ReportsPort extends PopupPortBase {
   readonly create?: import('../authoring/flow.js').AuthoringPort | undefined;
   readonly author?: import('../authoring/flow.js').AuthoringPort | undefined;
   readonly library?: import('../authoring/flow.js').AuthoringPort | undefined;
+  readonly activity?: import('../home/hosted-activity.js').HostedActivityPort | undefined;
 }
 
 /** One report: the port member it needs, the command that names it, and whether the command takes `--release`. */
@@ -168,6 +169,7 @@ export const REPORTS = [
   { kind: 'create', command: '/create', takesRelease: false },
   { kind: 'author', command: '/author', takesRelease: false },
   { kind: 'library', command: '/library', takesRelease: false },
+  { kind: 'activity', command: '/activity', takesRelease: false },
 ] as const satisfies readonly ReportDefinition[];
 
 /** The report a typed line names: `/agent`, `/cost` (with `--release`), `/workflows`, `/help` or `/export`: the name of the member of the port that makes it a popup. */

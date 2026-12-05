@@ -213,6 +213,7 @@ import { createHomeStore } from './home-store.js';
 import type { HomeStatusReader } from './home-status-facts.js';
 import { nextChatFacts, nextChatSettings, statusDirectory } from './next-chat-facts.js';
 import { RunHost } from './run-host.js';
+import { createHostedActivityPort } from './hosted-activity.js';
 import { runMediaContinue } from './media-continue.js';
 import { reviewDispatchAbandon } from './dispatch-abandon.js';
 import { readRunGates } from './run-gates.js';
@@ -1402,6 +1403,13 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 reports: {
                   ...reports,
                   surface: 'home-chat' as const,
+                  activity: createHostedActivityPort({
+                    host: hostedRuns,
+                    db: opened.db,
+                    flow: nativePrompt.flow,
+                    assertAdmitting: assertHomeAdmitting,
+                    notice: (message) => notifications.notify(message, homeAnnouncements),
+                  }),
                   ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
                   // `[c] copy` rides the Home's one clipboard closure, as `/copy` and the doctor's `[c]` do.
                   clipboard,
@@ -2179,19 +2187,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           },
         });
         if (fromChat && newRunId !== undefined) {
-          // The chat owns the same already-started Home leg, never a second
-          // executor. Keep its result display separate from the model history.
-          const { waitAndShowHostedResult } = await import('../authoring/standalone-launch.js');
-          const result = await waitAndShowHostedResult(
-            hostedRuns,
-            newRunId,
-            opened.db,
-            nativePrompt.flow,
-            true,
-          );
+          // The explicit launch has committed. Keep the Home's existing run
+          // owner, release the chat composer, and let /activity inspect it.
           controller?.afterAuthoredLaunch(before);
-          if (result !== '') notifications.notify(result, homeAnnouncements);
-          return result;
+          return 'Workflow started · /activity to watch, read the result or stop it.';
         }
         if (newRunId !== undefined) controller?.afterAuthoredLaunch(before);
         if (message !== '') notifications.notify(message, homeAnnouncements);

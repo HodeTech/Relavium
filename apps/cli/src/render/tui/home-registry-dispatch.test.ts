@@ -221,11 +221,11 @@ describe('every command the registry places on the Home is handled by the Home�
     });
   });
 
-  it('every command of the chat the Home hosts is the chat’s own dispatch or the Home’s /resume', () => {
+  it('every command of the chat the Home hosts is the chat’s own dispatch or a Home-hosted action', () => {
     const homeHandled = commandDefinitionsOf('home-chat')
       .map((definition) => definition.name)
       .filter((name) => !REPL_COMMANDS_BY_NAME.has(name));
-    expect(homeHandled).toEqual(['resume']);
+    expect(homeHandled).toEqual(['activity', 'resume']);
   });
 
   it('/resume typed in the chat the Home hosts is the Home’s: it opens the picker and is not sent to the chat', async () => {
@@ -320,7 +320,7 @@ describe('a word that is a chat’s is not the Home’s (the table has no entry 
   it('has chat-only commands to check', () => {
     expect(CHAT_ONLY).toContain('cost');
     expect(CHAT_ONLY).toContain('effort');
-    expect(CHAT_ONLY.every((name) => REPL_COMMANDS_BY_NAME.has(name))).toBe(true);
+    expect(CHAT_ONLY.filter((name) => !REPL_COMMANDS_BY_NAME.has(name))).toEqual(['activity']);
   });
 
   it.each(CHAT_ONLY)('/%s at the landing says it works in a chat, and opens nothing', (name) => {

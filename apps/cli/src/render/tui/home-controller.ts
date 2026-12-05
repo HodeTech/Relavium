@@ -3570,7 +3570,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       set({ input: emptyEditor(), notice: KEY_SHAPED_LINE_NOTICE });
       return true;
     }
-    if (REPL_COMMANDS_BY_NAME.has(token.slice(1))) {
+    if (
+      REPL_COMMANDS_BY_NAME.has(token.slice(1)) ||
+      HOME_CHAT_PALETTE_COMMANDS.some((command) => command.name === token.slice(1))
+    ) {
       if (!landing) return false; // a chat's own command: the dispatch takes it
       if (token === '/settings' && openLandingSetting(text)) {
         set({ input: emptyEditor() });
@@ -5491,7 +5494,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       refreshHostedRun();
       if (launchStartedRun(before)) {
         if (state.mode === 'home') openRunView();
-        else deps.announce?.('Workflow started. Return Home to view or stop it.');
+        else
+          state.session?.store.note(
+            'Workflow started in background · /activity to watch or stop it.',
+            'session',
+          );
       }
     },
     subscribe(listener) {

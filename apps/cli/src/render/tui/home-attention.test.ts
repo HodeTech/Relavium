@@ -443,10 +443,10 @@ describe('the line a chat gets when a hosted leg ends behind it', () => {
 
   it('says a run completed or failed, named by the first eight characters of its id when no row names it', () => {
     expect(hostedEndNotice(end('completed'), undefined)).toBe(
-      '✓ run 3f2a9c1e completed. Leave this chat to see it on the Home.',
+      '✓ run 3f2a9c1e completed. Read /activity or Home for the result.',
     );
     expect(hostedEndNotice(end('failed'), undefined)).toBe(
-      '✗ run 3f2a9c1e failed. Leave this chat to see it on the Home.',
+      '✗ run 3f2a9c1e failed. Read /activity or Home for details.',
     );
   });
 

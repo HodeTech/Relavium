@@ -39,6 +39,7 @@ export function waitForLeg(
   expected?: { readonly runId: string; readonly leg: 'start' | 'resume' },
   joinCancellation = false,
   onActive?: () => void,
+  stopOnClose = true,
 ): Promise<boolean> {
   let cancellationRequested = false;
   return new Promise((resolve, reject) => {
@@ -60,6 +61,11 @@ export function waitForLeg(
           return;
         }
         if (signal.aborted) {
+          if (!stopOnClose) {
+            finish();
+            resolve(false);
+            return;
+          }
           if (!cancellationRequested) {
             host.cancel();
             cancellationRequested = true;
@@ -162,9 +168,10 @@ export async function waitAndShowHostedResult(
   db: Db,
   flow: NativePromptFlow & NativeChordPort,
   joinCancellation = false,
+  stopOnClose = true,
 ): Promise<string> {
   const waiting = framedFlow(flow, {
-    title: '/run',
+    title: stopOnClose ? '/run' : '/activity',
     origin: 'chat',
     stepNames: ['Run', 'Done'],
     progress: 'manual',
@@ -174,7 +181,9 @@ export async function waitAndShowHostedResult(
     const started = host.snapshot();
     const selected = started.active ?? (started.launching ? undefined : started.last);
     if (selected?.runId !== runId) return 'The launched run is no longer available in this view.';
-    waiting.at(0).busy('Running workflow…');
+    const viewBack = stopOnClose ? undefined : { onBack: () => flow.cancel() };
+    waiting.at(0).busy('Running workflow…', viewBack);
+    if (!stopOnClose) waiting.note('Closing this view leaves the workflow running.');
     const reader = createRunHistoryReader(db);
     let nextProgressAt = 0;
     let lastProgress = '';
@@ -195,7 +204,7 @@ export async function waitAndShowHostedResult(
       const key = JSON.stringify(progress);
       if (key === lastProgress) return;
       lastProgress = key;
-      waiting.at(0).busy(progress.headline);
+      waiting.at(0).busy(progress.headline, viewBack);
       waiting.note(progress.note);
     };
     const cancellationRequested =
@@ -207,6 +216,7 @@ export async function waitAndShowHostedResult(
             { runId, leg: selected.leg },
             joinCancellation,
             observeProgress,
+            stopOnClose,
           );
     if (signal.aborted)
       return cancellationRequested

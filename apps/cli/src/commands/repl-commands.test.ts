@@ -370,7 +370,9 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     expect(REPL_COMMANDS.map((c) => c.name)).toEqual(chat);
     // The chat the Home hosts: a chat's list with /resume first in *End*, and without /providers and /init (OD-2).
     expect(HOME_CHAT_PALETTE_COMMANDS.map((c) => c.name)).toEqual([
-      ...chat.slice(0, chat.indexOf('clear')),
+      ...chat.slice(0, chat.indexOf('doctor')),
+      'activity',
+      ...chat.slice(chat.indexOf('doctor'), chat.indexOf('clear')),
       'resume',
       ...chat.slice(chat.indexOf('clear')),
     ]);

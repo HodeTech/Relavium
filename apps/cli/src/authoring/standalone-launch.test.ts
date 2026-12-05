@@ -556,3 +556,30 @@ it('publishes progress only while the selected leg remains active', async () => 
     vi.useRealTimers();
   }
 });
+
+it('closing a read-only activity view does not stop its workflow', async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AbortController();
+    const cancel = vi.fn();
+    const snapshot = () => ({
+      active: { leg: 'start' as const, runId: 'fixture-run', cancelling: false },
+      launching: false,
+      last: undefined,
+    });
+    const waiting = waitForLeg(
+      { snapshot, cancel },
+      controller.signal,
+      { runId: 'fixture-run', leg: 'start' },
+      false,
+      undefined,
+      false,
+    );
+    controller.abort();
+    expect(await waiting).toBe(false);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});

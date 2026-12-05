@@ -911,6 +911,11 @@ describe('chatCommand', () => {
   it.each([
     { label: 'an unknown command', command: '/bogus', expectedErr: "unknown command '/bogus'" },
     {
+      label: 'activity in standalone chat',
+      command: '/activity',
+      expectedErr: '/activity is available in a Home chat:',
+    },
+    {
       label: '/cost (read-only, $0 spend)',
       command: '/cost',
       expectedErr: 'Session cost: $0.0000',
