@@ -13,7 +13,9 @@ import {
   AgentParseError,
   parseWorkflow,
   serializeWorkflow,
+  validateWorkflowToolArms,
   WorkflowParseError,
+  WorkflowValidationError,
   type WorkflowDefinition,
   type WorkflowIssue,
 } from '@relavium/core';
@@ -113,6 +115,7 @@ export function preflightInvocation<T>(action: () => T): T {
     if (
       error instanceof AuthoringError ||
       error instanceof WorkflowParseError ||
+      error instanceof WorkflowValidationError ||
       error instanceof AgentParseError
     )
       throw new CliError('invalid_invocation', error.message, { cause: error });
@@ -135,6 +138,11 @@ export function resolveAuthoredWorkflow(
         : parseWorkflow(serializeWorkflow(resolved.definition));
     return { ...resolved, definition: effective };
   });
+}
+
+/** Provider-independent refusals must precede construction of any key service. */
+export function checkAuthoredWorkflowToolArms(definition: WorkflowDefinition): void {
+  preflightInvocation(() => validateWorkflowToolArms(definition, { unwired: CLI_WORKFLOW_ARMS }));
 }
 
 /** Common static validation. Keep shell input admission ahead of capability refusals. */

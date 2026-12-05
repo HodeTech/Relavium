@@ -21,6 +21,7 @@ import type { MediaBilledModality } from '@relavium/shared';
 import {
   advisoryLines,
   checkAuthoredWorkflow,
+  checkAuthoredWorkflowToolArms,
   resolveAuthoredWorkflow,
 } from '../authoring/preflight.js';
 import { warnSnapshotLiterals } from '../authoring/snapshot-notice.js';
@@ -417,6 +418,7 @@ export async function prepareRun(
   }
   const inputs = admitted.inputs;
   warnSnapshotLiterals(def, deps.io);
+  checkAuthoredWorkflowToolArms(def);
   // Resolve the actual adapter snapshot after complete input admission, before key probes or MCP.
   lifetime.checkpoint();
   const keys = deps.resolveKeys?.();
