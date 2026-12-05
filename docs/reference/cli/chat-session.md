@@ -1036,6 +1036,19 @@ or tools. Invalid candidates receive at most one correction request with
 value-free guidance. The request uses the session's ordinary auxiliary-call
 budget and accounting.
 
+The private-preview increment of [ADR-0194](../../decisions/0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md)
+adds selected-kind drafting for agents and workflows and local **Validate YAML
+for review**. The latter accepts a single-line YAML flow mapping or JSON in the
+current input field (up to 4,096 characters), without a provider request.
+A private preview requires explicit grants (the current preview host admits
+none), a verified text-model route for every declared model and strict generated
+validation. Previewing does not need a project destination. It cannot publish or
+execute. An interactive chat can explicitly **Keep privately** and reopen its
+own retained definitions; Plan may inspect and retain a draft in memory but
+cannot keep it on disk. The existing project workflow authoring action remains
+separate. Private launch, result attachment and the library are not activated
+by this increment.
+
 Generated drafts allow inline, manually launched text workflows, ordinary data
 inputs and the read-only project tools named in the ADR. They refuse effectful
 grants, external references, credentials, indirect template filters and output

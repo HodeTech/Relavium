@@ -238,6 +238,7 @@ flowchart TD
 | 0192 | [Skill imports can complete existing folders](0192-skill-imports-can-complete-existing-folders.md) | Accepted | 2026-12-04 |
 | 0194 | [Chat authoring prepares private run artifacts and an explicit library](0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md) | Accepted | 2026-12-05 |
 | 0195 | [Workflow resume retains the admitted execution contract](0195-workflow-resume-retains-the-admitted-catalog-contract.md) | Accepted | 2026-12-05 |
+| 0196 | [Qualify marked workflow admission by run profile](0196-qualify-marked-workflow-admission-by-run-profile.md) | Proposed | 2026-12-05 |
 
 ## Creating a new ADR
 

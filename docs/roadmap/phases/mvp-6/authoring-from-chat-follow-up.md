@@ -1,6 +1,6 @@
 # MVP-6 follow-up — author directly from chat, run privately, reuse a library
 
-- **Status**: Accepted design; implementation and acceptance evidence pending.
+- **Status**: Accepted design; implementation in progress. Durable admission foundation and isolated private preview implemented; private launch and library acceptance remain open.
 - **Date**: 2026-12-05
 - **Baseline**: `development` at `04b5baf1` (PR #105). Observations include the earlier reporting baseline `bf7e08d3`; the concat guide correction has since landed.
 - **Decisions**: [ADR-0194](../../../decisions/0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md) and its prerequisite [ADR-0195](../../../decisions/0195-workflow-resume-retains-the-admitted-catalog-contract.md).
