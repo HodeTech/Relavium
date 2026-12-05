@@ -15,6 +15,7 @@ import {
   type ToolDef,
   type ToolHost,
   WorkflowEngine,
+  type WorkflowEngineDeps,
 } from '@relavium/core';
 import { effortTiersFor, type PricingOverlay } from '@relavium/llm';
 import type { MediaBilledModality, MediaCostEstimate, MediaSurface } from '@relavium/shared';
@@ -27,6 +28,8 @@ import { createProviderResolver, type ProviderResolver } from './providers.js';
 import { assembleToolEnv, type ToolEnvProfile } from './tool-host/assemble.js';
 
 interface BuildEngineBaseOptions {
+  /** Local-only v2 admission observation; never grants additional authority. */
+  readonly checkDispatchAdmission?: WorkflowEngineDeps['checkDispatchAdmission'];
   /**
    * The durable effect journal factory (ADR-0080) — built per node from the run correlation the engine
    * supplies. Absent ⇒ a dispatch gets `unwiredEffectJournal()` and an effect is REFUSED rather than
@@ -232,6 +235,9 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
       ? {}
       : { maxTokensEstimate: options.maxTokensEstimate }),
     executor: createStandardNodeExecutor({ sandbox, agent, humanGate: {} }),
+    ...(options.checkDispatchAdmission === undefined
+      ? {}
+      : { checkDispatchAdmission: options.checkDispatchAdmission }),
     // ADR-0080: forwarded, not defaulted. A caller that omits it gets a run whose effectful dispatches are
     // REFUSED — loudly — rather than one that silently dispatches unrecorded effects.
     ...(options.effectJournal === undefined ? {} : { effectJournal: options.effectJournal }),
