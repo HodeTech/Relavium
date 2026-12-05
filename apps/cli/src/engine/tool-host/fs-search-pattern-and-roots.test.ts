@@ -51,6 +51,15 @@ describe('search_files refuses a pattern with a line break (the scan is per line
     expect(result?.stats.incomplete).toBe(false);
   });
 
+  it('explains how to narrow a search when a known file is supplied as the directory', async () => {
+    await writeFile(join(root, 'a.txt'), 'needle\n');
+    await expect(capability().searchFiles?.('a.txt', { pattern: 'needle' })).rejects.toThrow(
+      /containing directory with a file glob, or read_file/,
+    );
+    const result = await capability().searchFiles?.('.', { pattern: 'needle', glob: 'a.txt' });
+    expect(result?.matches.map((match) => match.path)).toEqual(['a.txt']);
+  });
+
   it('does not touch find_files, whose glob has no line semantics', async () => {
     await writeFile(join(root, 'a.txt'), 'x\n');
     const result = await capability().findFiles?.('.', { glob: '*.txt' });
