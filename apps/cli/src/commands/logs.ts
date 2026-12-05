@@ -16,7 +16,7 @@ import {
   budgetPromptLabel,
   budgetResumeHints,
 } from '../gate/budget.js';
-import { humanGateResumeHints, pendingGateDisplays } from '../gate/pending.js';
+import { humanGateResumeHints, pendingParkDisplays } from '../gate/pending.js';
 import { readPerRunOrDegrade } from '../history/per-run-read.js';
 import { CliError } from '../process/errors.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -102,7 +102,7 @@ export function logsCommand(args: LogsCommandArgs, deps: LogsCommandDeps): ExitC
 /**
  * `relavium logs <runId> --follow` (ADR-0140 §7): print the log exactly as {@link logsCommand} prints it, then keep
  * reading the durable events written after it and print each as it arrives, until the run is terminal or parked at
- * a gate. It ends with exit `0` whatever the run's own outcome (a log reader reports no run's result); a signal
+ * a gate or an admission hold. It ends with exit `0` whatever the run's own outcome (a log reader reports no run's result); a signal
  * ends it through the command lifetime's existing stop (the next write or poll finds the owner stopped, and the
  * wait itself is abort-aware), so the signal exits stay the process's own.
  *
@@ -209,6 +209,7 @@ async function followRun(
   for (;;) {
     const end = followEnd(state);
     if (end === 'gate') writeGateNotice(deps, reader, run.id);
+    if (end === 'admission') writeAdmissionNotice(deps, run.id);
     if (end !== undefined) return EXIT_CODES.success;
     // A stopped owner refuses here, before another read, whatever the wait below did.
     deps.commandLifetime?.work.assertAdmitting();
@@ -343,13 +344,19 @@ export function readHistory(
 /** What `--follow` has learned about the run's state from the events it has seen, in order. */
 interface FollowState {
   readonly terminal: boolean;
+  readonly dispatchHeld: boolean;
   /** The run's latest `run:paused` named a gate and nothing has answered it since. */
   readonly parkedAtGate: boolean;
   /** An event that carries a failure has been seen: the failure view has something to show besides the close. */
   readonly sawFailure: boolean;
 }
 
-const QUIET_RUN: FollowState = { terminal: false, parkedAtGate: false, sawFailure: false };
+const QUIET_RUN: FollowState = {
+  terminal: false,
+  dispatchHeld: false,
+  parkedAtGate: false,
+  sawFailure: false,
+};
 
 function observeFollow(state: FollowState, event: RunEvent): FollowState {
   switch (event.type) {
@@ -365,6 +372,10 @@ function observeFollow(state: FollowState, event: RunEvent): FollowState {
     // a gate a sibling branch is still running past. A park on a media job alone names no gate to answer.
     case 'run:paused':
       return { ...state, parkedAtGate: event.gateIds.length > 0 };
+    case 'run:dispatch_blocked':
+      return { ...state, dispatchHeld: true };
+    case 'run:dispatch_released':
+      return { ...state, dispatchHeld: false, parkedAtGate: false };
     case 'human_gate:resumed':
       return { ...state, parkedAtGate: false };
     case 'budget:authorization':
@@ -374,8 +385,9 @@ function observeFollow(state: FollowState, event: RunEvent): FollowState {
   }
 }
 
-function followEnd(state: FollowState): 'terminal' | 'gate' | undefined {
+function followEnd(state: FollowState): 'terminal' | 'gate' | 'admission' | undefined {
   if (state.terminal) return 'terminal';
+  if (state.dispatchHeld) return 'admission';
   return state.parkedAtGate ? 'gate' : undefined;
 }
 
@@ -435,6 +447,12 @@ interface GateAnswer {
   readonly commands: readonly string[];
 }
 
+function writeAdmissionNotice(deps: LogsCommandDeps, runId: string): void {
+  const text = `run ${sanitizeInline(runId)} is paused for model admission review. Work retained; review closure in Home, Runs > Active (a: all).\n`;
+  if (deps.global.json) deps.io.writeErr(text);
+  else deps.io.writeOut(text);
+}
+
 /**
  * The lines that say a followed run is waiting and how to answer it. They are the ones `relavium status` prints for
  * a pending gate, the same helpers' text, with each command on its own indented row (a recorded id is a UUID, and a
@@ -444,25 +462,16 @@ interface GateAnswer {
  */
 function writeGateNotice(deps: LogsCommandDeps, reader: RunHistoryReader, runId: string): void {
   const id = sanitizeInline(runId);
-  const gates = readPerRunOrDegrade<readonly GateAnswer[]>([], () => {
-    const pending = pendingGateDisplays(reader.loadRunEventLog(runId).events);
-    return [
-      ...pending.pendingBudgetGates.map(
-        (gate): GateAnswer => ({
-          title: `pending budget gate ${budgetIdentifier(gate.gateId)} at ${budgetIdentifier(gate.nodeId)} — ${budgetPromptLabel(gate.allowance)}`,
-          notes: budgetPromptDetails(gate.allowance),
-          commands: budgetResumeHints(runId, gate.gateId, gate.allowance),
-        }),
-      ),
-      ...pending.pendingGates.map(
-        (gate): GateAnswer => ({
-          title: `pending gate ${gate.gateId} (${gate.gateType}) at ${gate.nodeId}`,
-          notes: [],
-          commands: humanGateResumeHints(runId, gate.gateId, gate.gateType),
-        }),
-      ),
-    ];
-  }).value;
+  const parked = readPerRunOrDegrade<ReturnType<typeof pendingParkDisplays> | undefined>(
+    undefined,
+    () => pendingParkDisplays(reader.loadRunEventLog(runId).events),
+  ).value;
+  // The latest read may now name an admission hold even if the follower only saw the gate park.
+  if (parked?.dispatchHold !== undefined) {
+    writeAdmissionNotice(deps, runId);
+    return;
+  }
+  const gates = parked === undefined ? [] : gateAnswers(runId, parked);
   const [first, ...rest] = gates;
   const lines =
     first === undefined
@@ -482,6 +491,25 @@ function writeGateNotice(deps: LogsCommandDeps, reader: RunHistoryReader, runId:
   const text = lines.map((line) => `${sanitizeInline(line)}\n`).join('');
   if (deps.global.json) deps.io.writeErr(text);
   else deps.io.writeOut(text);
+}
+
+function gateAnswers(runId: string, pending: ReturnType<typeof pendingParkDisplays>): GateAnswer[] {
+  return [
+    ...pending.pendingBudgetGates.map(
+      (gate): GateAnswer => ({
+        title: `pending budget gate ${budgetIdentifier(gate.gateId)} at ${budgetIdentifier(gate.nodeId)} — ${budgetPromptLabel(gate.allowance)}`,
+        notes: budgetPromptDetails(gate.allowance),
+        commands: budgetResumeHints(runId, gate.gateId, gate.allowance),
+      }),
+    ),
+    ...pending.pendingGates.map(
+      (gate): GateAnswer => ({
+        title: `pending gate ${gate.gateId} (${gate.gateType}) at ${gate.nodeId}`,
+        notes: [],
+        commands: humanGateResumeHints(runId, gate.gateId, gate.gateType),
+      }),
+    ),
+  ];
 }
 
 /** The stderr note for rows a newer binary wrote (ADR-0074 §5); nothing when no row was skipped. */
@@ -579,6 +607,10 @@ function detailOf(event: RunEvent): string {
       return ' — completed';
     case 'run:cancelled':
       return ' — cancelled';
+    case 'run:dispatch_blocked':
+      return ' — model admission needs review';
+    case 'run:dispatch_released':
+      return ` — ${event.disposition}`;
     default:
       return '';
   }

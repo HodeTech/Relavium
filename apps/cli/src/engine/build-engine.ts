@@ -29,7 +29,7 @@ import { assembleToolEnv, type ToolEnvProfile } from './tool-host/assemble.js';
 
 interface BuildEngineBaseOptions {
   /** Local-only v2 admission observation; never grants additional authority. */
-  readonly checkDispatchAdmission?: WorkflowEngineDeps['checkDispatchAdmission'];
+  readonly checkDispatchAdmission?: NonNullable<WorkflowEngineDeps['checkDispatchAdmission']>;
   /**
    * The durable effect journal factory (ADR-0080) — built per node from the run correlation the engine
    * supplies. Absent ⇒ a dispatch gets `unwiredEffectJournal()` and an effect is REFUSED rather than
