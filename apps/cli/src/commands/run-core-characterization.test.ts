@@ -1727,6 +1727,53 @@ describe('run core characterization — gate refusals, in the order they are rai
     return lastRunId();
   }
 
+  it('keeps a marked ordinary gate parked until continuation is qualified', async () => {
+    const path = writeWorkflow('marked.relavium.yaml', GATED);
+    const started = await createHarness().observe((io, invocation) =>
+      runCommand(
+        { workflow: path, input: ['n=3'], allowMcpStdio: [] },
+        {
+          io,
+          invocation,
+          ...durableRun(false),
+          openRunStore: (workflow) => {
+            const opened = openDurable(workflow);
+            opened.store.armCatalogAdmission({
+              version: 1,
+              definitionJson: JSON.stringify(workflow),
+            });
+            return opened;
+          },
+          buildEngine: async (options) => {
+            const engine = await buildEngine(options);
+            const start = engine.start.bind(engine);
+            vi.spyOn(engine, 'start').mockImplementation((input) =>
+              start({ ...input, catalogAdmissionVersion: 1 }),
+            );
+            return engine;
+          },
+        },
+      ),
+    );
+    expect(started.result).toBe(3);
+    const runId = lastRunId();
+    const readEvents = () =>
+      client.sqlite.prepare('SELECT * FROM run_events WHERE run_id = ? ORDER BY seq').all(runId);
+    const before = readEvents();
+    const resolveKeys = vi.fn(() => {
+      throw new Error('A parked refusal must not construct key services.');
+    });
+    const resumed = await createHarness().observe((io, invocation) =>
+      gateCommand({ runId, approve: true }, { ...gateDeps(io, invocation, false), resolveKeys }),
+    );
+    expect(resumed.result).toMatchObject({ code: 'invalid_invocation', exitCode: 2 });
+    expect(resumed.result).toMatchObject({
+      message: expect.stringContaining('The run remains parked.'),
+    });
+    expect(resolveKeys).not.toHaveBeenCalled();
+    expect(readEvents()).toEqual(before);
+  });
+
   it('an unknown run id', async () => {
     const h = createHarness();
     expectObserved(
