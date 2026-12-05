@@ -1,7 +1,8 @@
 # MVP-6 — Conversational authoring
 
-- **Status**: Accepted design, implementation in progress
+- **Status**: Implementation and independent review complete on `development`; final PR gate pending
 - **Date**: 2026-12-05
+- **Evidence**: [Implementation record](mvp-6/implementation-log.md)
 - **Related**: [Current roadmap](../current.md#next-work--the-cli-mvp), [ADR-0058](../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md), [ADR-0060](../../decisions/0060-session-ctx-prompt-interpolation.md)
 
 ## Outcome

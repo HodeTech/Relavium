@@ -1039,10 +1039,12 @@ budget and accounting.
 Generated drafts allow inline, manually launched text workflows, ordinary data
 inputs and the read-only project tools named in the ADR. They refuse effectful
 grants, external references, credentials, indirect template filters and output
-files. The review names the project destination, models, tools and validation
-advisories. Inspect the paginated YAML. Lines changed by the safety renderer use reversible Unicode code-point notation; the saved content is the exact canonical YAML without display transformations. Saving always
-requires the native confirmation chord, never overwrites an artifact, and is
-unavailable in Plan mode. Closing or declining keeps the draft in that live
+files. The review summarizes the project destination, model routes, tools and advisory count.
+Choose **Inspect details** for the full path, model routes, tools and validation advisories.
+A destination that cannot fit faithfully in the summary requires completing the detail review
+before Save is offered. Inspect the paginated YAML. Lines changed by the safety renderer use reversible Unicode code-point notation; the saved content is the exact canonical YAML without display transformations. Saving always
+requires the native confirmation chord, never overwrites an artifact, provisions missing
+project catalog directories when needed, and is unavailable in Plan mode. Closing or declining keeps the draft in that live
 session. A generated draft requires sandboxed project scope. A saved workflow
 can be launched from the Home through the normal independent run confirmation;
 standalone chat uses the same launch machine in a modal until the leg settles; parked and completed runs are available from Home. See

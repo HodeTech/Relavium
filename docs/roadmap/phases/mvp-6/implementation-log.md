@@ -1,0 +1,114 @@
+# MVP-6 implementation record
+
+- **Status**: Implementation and independent review complete on `development`; final repository and PR gates pending.
+- **Date**: 2026-12-05
+- **Plan**: [MVP-6](../mvp-6.md)
+- **Decisions**: [ADR-0058](../../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md), [ADR-0060](../../../decisions/0060-session-ctx-prompt-interpolation.md)
+
+## Design and scope
+
+Starting baseline `ed766d0d` on `development`. The maintainer supplied three document
+reviews, followed by independent design review. Commit `15e3d922` records the revised
+and accepted ADRs and contracts. No new runtime library was added. The phase is
+limited to CLI conversational authoring, shared validation and session invocation
+data; model-initiated execution and child/background agent orchestration retain their
+separate phase-2.6 workstream homes.
+
+## Implementation and review history
+
+| Step | Implementation | Independent round 1 corrections | Fresh cumulative round 2 corrections / disposition |
+| --- | --- | --- | --- |
+| 1 · Shared preflight and portable references | `ec3c2a35` | `37034ecb`: admission order, artifact and catalog boundaries, reference preparation and compatibility | `b3f0c317`: reference/provider-qualified admission, legacy resume and model routing. Independent correctness and security review findings reconciled. |
+| 2 · Reviewed authoring | `6fbec8ff` | `b77f638d`: independent standalone launch, artifact/workspace identity, configured-model starter, literal-preserving review and generated-schema policy | `d121690e`: bound review presentation, full destination inspection, checked directory provisioning, launch result visibility and real terminal-host focus. Two experience and two security reviews reconciled. |
+| 3 · Named invocation data | `68d4e495` | `cf1ae819`: nonempty expanded prompts, cache-prefix accounting, transient ownership and cancellation, host reseat, and the export-tip preference regression test | Fresh correctness and separate security sittings both passed the cumulative Step 3 diff. The remaining low documentation finding is closed by this record and the live deferred-task update. |
+
+Final integration correction: `8ef7c589` reconciles the full-gate expectations and removes
+the duplicated native busy Escape hint. An independent close-out reviewer classified
+all 44 failed assertions; reruns of the affected 556 tests passed.
+
+This preserves the implementation and review history rather than squashing the
+independent corrections. The security sittings checked generated workflow grants,
+auxiliary-request authority, filesystem identity and publication, launch binding,
+authored-vs-invocation provenance, event/history privacy and resume/export.
+No provider SDK type crosses the seam; the shared package uses only core and shared.
+
+## Behavioral evidence
+
+- Step 1: focused authoring, catalog, CLI, core and database regressions passed.
+  Referenced-agent workflow launched through the normal host, parked, and resumed
+  after the source agent was removed using the frozen graph. Portable export/import
+  retained the resolved content. Existing input refusal and legacy provider routes
+  retained their behavior.
+- Step 2: deterministic starter and configured-model examples, bounded model
+  correction without tools, precise native no-overwrite save and separate launch
+  confirmation. The deterministic standalone run exercised the real launch host and
+  durable history without an API key. Both actual chat hosts rendered the authoring
+  review at 80×24 with no color, refused Save in Plan, retained the draft and restored
+  the composer on Esc. The real chat command and settings writer confirmed the export
+  tip appears once when enabled and does not appear when disabled.
+- Step 3: direct parser, constructor, provider-wire, fallback/tool-round, memory-none,
+  historical resume, CLI model reseat, export and error-projection tests. Named inputs
+  are absent from direct machine-event and durable-context projections; ordinary
+  model output can quote supplied plaintext. The original no-input Anthropic wire
+  fixture remains byte-identical. Independent second reviewer ran 201 targeted tests
+  across core, shared and CLI, all passed; the separate sitting found no blocking issues.
+- Existing no-TTY policy, credential custody, MCP consent, and effect authority are
+  unchanged. See [the user-facing authoring contract](../../../reference/cli/chat-session.md#create-and-describe-an-artifact)
+  and [session input contract](../../../reference/contracts/agent-session-spec.md#named-invocation-data-mvp-6-step-3).
+
+## Performance evidence
+
+Independent local measurement on `68d4e495`: Apple M5 Max arm64, Darwin 27.0.0,
+Node v22.23.1, Vitest 3.2.6. Temporary isolated project/operator home, no DB or
+provider calls. Each stage has one first call and 101 repeated calls. Times in ms;
+nearest-rank p95. Fixture creation and initial workflow source parse excluded.
+The isolated stages were measured after the combined calls; their first figures
+are not cold-process or cold-filesystem claims.
+
+| Workflow | Stage | First | Median | p95 |
+| --- | --- | ---: | ---: | ---: |
+| Inline agent, one node | Full preflight | 0.924 | 0.009 | 0.075 |
+| | Resolve | 0.010 | <0.001 | 0.001 |
+| | Validate | 0.017 | 0.008 | 0.010 |
+| Eight external references, eight sequential agent nodes | Full preflight | 9.703 | 3.651 | 5.093 |
+| | Resolve | 3.427 | 3.248 | 3.720 |
+| | Validate | 0.074 | 0.028 | 0.037 |
+
+Resolution includes verified descriptor reads, agent parsing and effective
+serialization/reparse. Source inspection confirmed the reference count is
+checked before I/O, distinct canonical files are opened once per preparation,
+and cumulative bytes and YAML-token budgets are enforced. See the
+[workflow reference contract](../../../reference/contracts/workflow-yaml-spec.md).
+The guide and authoring scans are lazy: ordinary chat render and keystrokes do
+not perform them.
+
+## Repository and release gates
+
+- Workspace lint, typecheck and builds: 21/21 tasks passed on the reviewed
+  implementation, including the engine and authoring purity fences.
+- Test isolation, DB migration sync, tools typecheck and lint, lint fixture
+  fences, engine dependency allowlists, CLI bundle closure and compiled CLI
+  bootstrap passed locally.
+- Full workspace gate: shared 1,851, llm 2,712, core 6,320, db 1,358, authoring 9
+  and mcp 251 passing tests (13 platform/fixture skips). The first complete CLI run
+  passed 31,991 tests, skipped 82 and identified 44 failing assertions across 13 files.
+  Corrected the literal palette/help inventory, geometric window counts, export-tip
+  notification expectations, fixed catalog diagnostic and named-input descriptor.
+  The legend guard caught a duplicate Escape instruction; the existing native footer
+  is now the sole source. All 556 affected regression tests passed in focused reruns;
+  final full CLI rerun and enforced coverage are in progress.
+- Compiled CLI smoke: isolated home/project, no provider key; `init` → `import` →
+  `export` → deterministic `run` with a supplied text input produced valid NDJSON
+  and `run:completed` (nine events). This exercises the bundled authoring preflight,
+  not a release-complete packed artifact.
+- Packed CLI acceptance requires the release-complete native platform asset
+  matrix. Local assets are development-current only; the packed gate failed
+  closed with `INCOMPLETE`. Do not treat the local partial artifact as a release
+  candidate. The hosted package workflow owns full platform evidence.
+- The two pre-existing CR-64 legacy resume-admission questions are not changes
+  introduced by MVP-6; ADR-0058 preserves the legacy behavior and the existing
+  dispatch-time authority. Their tracked scope remains in
+  [deferred tasks](../../deferred-tasks.md#phase-265-w6-residuals--cr-64-adr-0094-2026-09-02).
+
+No merge, published version or final-head CI success is claimed before the
+maintainer PR review and checks.

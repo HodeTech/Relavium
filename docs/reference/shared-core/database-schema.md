@@ -853,8 +853,9 @@ share a shape family but must not be merged, because a session and a run have di
 
 #### `agent_sessions`
 
-One row per chat session. `context_json` freezes the `SessionContext` (active file, selection,
-session variables); `agent_snapshot` freezes the agent config the session ran against.
+One row per chat session. `context_json` freezes the workspace `SessionContext` (active file and
+selection); `agent_snapshot` freezes the agent config the session ran against. Historical variables
+remain readable; fresh named data follows the [transient invocation contract](../contracts/agent-session-spec.md#named-invocation-data-mvp-6-step-3).
 Its `AgentSnapshotSchema` retains the existing structural and MCP-identity checks.
 Fresh [agent authoring](../contracts/agent-yaml-spec.md#retry-vs-fallback) additionally
 rejects duplicate fallback model/provider tuples through `AgentSchema`; that new

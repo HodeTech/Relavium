@@ -14,7 +14,19 @@ release path replaces the interim guard. Checkpoint evidence is recorded in the
 [MVP-2 acceptance register](../../docs/roadmap/phases/phase-2.6-conversational-authoring.md#step-4-acceptance-2026-11-10)
 and, for MVP-11, in its [implementation log](../../docs/roadmap/phases/mvp-11/implementation-log.md).
 
+MVP-6 conversational authoring is built on `development`; see its
+[implementation record](../../docs/roadmap/phases/mvp-6/implementation-log.md).
+
 ### Added
+
+- `/create` and `/author` in Home and chat, with guided agent/workflow creation,
+  starter examples, model-assisted drafting, paginated review, explicit save, and
+  an independent run confirmation (ADR-0058).
+- Shared authoring preflight for artifact commands and workflow launch, including
+  project-relative external agents and portable frozen references.
+- Configurable workflow-export tip in `/settings terminal`.
+- Opt-in authored `session_context` and repeatable `agent run --input name=value`;
+  invocation data remains in the current user-role request (ADR-0060).
 
 - In-house assistant markdown rendering, Unicode/tab-aware word wrapping and
   source-preserving copy/edit/scrollback hatches in both interactive renderers.

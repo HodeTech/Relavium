@@ -157,9 +157,11 @@ Both stay tracked in their canonical [deferred-tasks.md](../deferred-tasks.md) e
 
 The [MVP-6 plan](mvp-6.md) records the CLI implementation steps and source review for
 2.6.A, 2.6.B and 2.6.D. The revised [ADR-0058][] and [ADR-0060][] are Accepted (2026-12-05).
+The implementation and both review rounds for each workstream are complete on `development`;
+see the [MVP-6 implementation record](mvp-6/implementation-log.md) for close-out evidence.
 
-The authoring core exists in-tree (`apps/cli/src/authoring/authoring.ts`,
-landed with 2.J) and is promoted to a shared `@relavium/authoring` package so desktop
+The authoring core that landed in-tree with 2.J has been promoted to a shared
+`@relavium/authoring` package so desktop
 ([phase-3-desktop.md](phase-3-desktop.md)) and VS Code ([phase-4-vscode.md](phase-4-vscode.md)) can consume
 the same core.
 
@@ -173,13 +175,13 @@ the same core.
   `packages/authoring → apps/cli`. Follow
   [.claude/skills/add-package/SKILL.md](../../../.claude/skills/add-package/SKILL.md).
 - Expose a single `validateAuthoredWorkflow(yaml, catalog)` = `parseWorkflow` **+**
-  `validateWorkflowWithCatalog`, and **back-port** it into `create`/`import`/`export` (today those are
-  parse-only; only the run path catalog-validates), so `create` can never accept a model/modality the run
-  path rejects. Confirmed as a live gap by the review — `create`/`import`/`export` still parse-only today.
+  `validateWorkflowWithCatalog`, and **back-port** it into `create`/`import`/`export` (before MVP-6
+  these commands were parse-only). The shared admission uses the same known capability facts as run
+  preparation; runtime credentials, inputs, live providers and budgets retain their own checks.
   Also expose the agent-shaped sibling **`validateAuthoredAgent(yaml, catalog, parentGrants?)`** =
   `parseAgent` **+** model/catalog validation **+** tool-ID validity **+** a caller-supplied parent-grant
-  clamp. The authoring *commands* do not need it (they author for a human to review), but **2.6.O's
-  model-generated agents execute behind it** — parse success proves none of catalog compatibility, tool
+  clamp. The authoring commands now use this agent validator for standalone artifact admission;
+  **2.6.O's model-generated agents will execute behind it** — parse success proves none of catalog compatibility, tool
   validity, or permission containment, and 2.6.O's clamp cannot live only at spawn if the artifact is
   persisted. Unit-test its reject paths.
   *(L · `apps/cli/src/authoring/`; #2)*
@@ -193,8 +195,8 @@ the same core.
   *(M · `packages/core/src/validate-catalog.ts`; #88)*
   **Code check, 2026-12-04.** `56a315db` already fixed the inline-agent lookup. `candidateModels` uses
   the node override or the inline agent's model, then includes the agent's fallback models. Preserve
-  that behavior in the shared pre-flight. External `$ref` agents still need host resolution so the
-  pre-flight can see their models and grants. [Open `$ref` work](../deferred-tasks.md#phase-265-w6-residuals--cr-64-adr-0094-2026-09-02)
+  that behavior in the shared pre-flight. MVP-6 now resolves external `$ref` agents on the CLI path
+  before validation and freezes their definitions for new run snapshots. [CR-64 record](../deferred-tasks.md#phase-265-w6-residuals--cr-64-adr-0094-2026-09-02)
 - **Run-path tool pre-flight for the unwired egress/os arms:** `build-engine.ts` always assembles the tool
   host at `profile: 'workflow-read-write'`, and `assemble.ts`'s `wireEgressOs` only wires
   `host.egress`/`host.os` when `profile === 'chat-read-write'` — so a workflow agent node granted
@@ -206,8 +208,8 @@ the same core.
   these tools as unconditionally available. Does **not** wire the arms themselves — that stays out of
   scope per the recorded 2.5.E design boundary (Phase 3+). **Ruled 2026-11-05 (maintainer, MVP-1):** the
   pre-flight refuses such a workflow before the run starts (exit `2`), naming the tool; MCP-discovered tools are
-  exempt. Until MVP-6 back-ports `validateAuthoredWorkflow`, the check is `validateWorkflowToolArms`, beside
-  `validateWorkflowWithCatalog`, and `relavium run` calls it before any key is read. **Landed 2026-11-05 (MVP-1
+  exempt. Before MVP-6 back-ported `validateAuthoredWorkflow`, the check was `validateWorkflowToolArms`, beside
+  `validateWorkflowWithCatalog`, and `relavium run` called it before any key was read. **Landed 2026-11-05 (MVP-1
   1a)**; its limits ($ref grants, `mcp_call` without a server, resumes) are in
   [built-in-tools.md](../../reference/shared-core/built-in-tools.md#the-built-in-tools).
   *(M · `apps/cli/src/engine/build-engine.ts`, `apps/cli/src/engine/tool-host/assemble.ts`; #37, G29)*
@@ -225,16 +227,15 @@ the same core.
 (lint-fence enforced); the CLI consumes it with `create`/`import`/`export` round-tripping **unchanged**
 (regression-tested); **all three of `create`, `import` and `export`** run the same run-equivalent catalog
 pre-flight (`validateAuthoredWorkflow`, defined in the task above) that `relavium run` uses, so no authoring
-entrypoint can accept a **workflow** the run path would reject; the core is directly unit-tested. (All three
-commands also accept `.agent.yaml` via `detectAndParse` → `parseAgent`; the authoring *commands* keep the
-workflow-shaped pre-flight, but the package also exports the agent-shaped `validateAuthoredAgent`,
-unit-tested on its reject paths — it is 2.6.O's execution gate, not a command-surface one.) **Required ADR:** [ADR-0058](../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md)
-(Proposed → Accepted when this workstream begins).
+entrypoint can skip the common static checks; the core is directly unit-tested. All three commands
+also accept `.agent.yaml` via `detectAndParse` → `parseAgent`, with `validateAuthoredAgent` for standalone
+artifact preflight. Historical transcript scaffolds retain the explicit compatibility exception in ADR-0058. **Required ADR:** [ADR-0058](../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md)
+(Accepted 2026-12-05).
 
 ### 2.6.B — Conversational + wizard authoring in the Home
 
 The original conversational-authoring workstream, plus the in-Home wizard surface and two absorbed
-deferred items.
+deferred items. Built in [MVP-6 Step 2](mvp-6/implementation-log.md) on `development`.
 
 **Tasks:**
 
@@ -396,7 +397,8 @@ step's central change — had **zero test coverage** at any layer. All folded, e
 
 ### 2.6.D — Session `{{ctx.*}}` prompt interpolation
 
-Unchanged in intent; one absorbed deferred item makes the security mandate explicit.
+Built in [MVP-6 Step 3](mvp-6/implementation-log.md) on `development`, with the adopted
+ADR-0060 provenance and lifetime rule.
 
 **Tasks:** resolve opted-in `{{ctx.*}}` literals in the session system prompt per [ADR-0060][].
 Validate system template references at authored admission and preserve provenance at the engine's

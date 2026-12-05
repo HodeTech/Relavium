@@ -1255,7 +1255,9 @@ reproducible; snapshots satisfying current authored validation round-trip):
   and renameable, not guaranteed unique: normalisation and truncation can collide. Full original identity
   stays in metadata; the default export filename still uses the session id, not the generated workflow id.
 - **`agents`** — the session's frozen `agentSnapshot` (an inline `Agent`) is emitted as the sole `agents[]`
-  entry so `agent_ref` resolves. Historical snapshots retain their ordered fallback entries and attempt
+  entry so `agent_ref` resolves. For an opted-in session, the exporter materializes the authored
+  system prompt and removes `session_context`; it does not replay or copy named invocation data.
+  Historical snapshots retain their ordered fallback entries and attempt
   budgets even when current [authored admission](agent-yaml-spec.md#retry-vs-fallback) rejects them
   (for example, repeated model/provider tuples). Such a scaffold requires deliberate author repair
   before it parses/runs; export never silently deduplicates the frozen agent or rewrites history.
