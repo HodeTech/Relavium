@@ -22,6 +22,8 @@ export interface TailObservation {
   readonly mode?: (typeof MODES)[number];
   /** `false` when no person can answer an approval or a question in this run (see {@link SessionTurnPolicy.canAnswer}); absent ⇒ one can. */
   readonly canAnswer?: boolean;
+  /** The interactive host has an explicit user-opened authoring surface. */
+  readonly authoringAvailable?: true;
 }
 
 export type HostNotice =
@@ -172,6 +174,9 @@ export function renderTail(tail: TailObservation): string | undefined {
     zone +
     '.' +
     mode +
+    (tail.authoringAvailable === true && tail.canAnswer !== false
+      ? ' For a request to create a reusable agent or workflow, tell the user they can open /author themselves. Do not treat a description of an artifact as its runtime input, and do not use file or command tools to simulate the authoring surface.'
+      : '') +
     ']'
   );
 }

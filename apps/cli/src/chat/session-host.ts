@@ -1287,7 +1287,14 @@ function buildSessionRuntime(
               instructions?.bindWindow(input.firstAttempt.windowTokens) === true
             )
               requestFitChanged = true;
-            const request = requestContextState.source(input);
+            const captured = requestContextState.source(input);
+            const request =
+              input.operation === 'turn' &&
+              captured.tail !== undefined &&
+              opts.oneShot !== true &&
+              opts.askUser !== undefined
+                ? { ...captured, tail: { ...captured.tail, authoringAvailable: true as const } }
+                : captured;
             if (input.operation !== 'turn') return request;
             capturedStableContext = request.tokens > 0;
             const pending = undo?.pendingNote();

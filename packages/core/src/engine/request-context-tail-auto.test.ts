@@ -64,3 +64,11 @@ describe('the auto paragraph of the turn observation', () => {
     }
   });
 });
+
+it('offers the explicit authoring hint only on an attended surface that advertises it', () => {
+  expect(renderTail({ ...BASE, authoringAvailable: true })).toContain('open /author themselves');
+  expect(renderTail({ ...BASE, authoringAvailable: true, canAnswer: false })).not.toContain(
+    '/author',
+  );
+  expect(renderTail(BASE)).not.toContain('/author');
+});
