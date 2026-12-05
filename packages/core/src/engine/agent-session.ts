@@ -194,12 +194,13 @@ export interface MemoryPolicyRefusal {
 }
 
 /**
- * One auxiliary request: a single, tool-less model call the HOST needs from the session's own accounted path while the session is busy (today only the
- * optional reviewer, [ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) section 10).
+ * One auxiliary request: a single, tool-less model call the HOST needs from the session's own accounted path.
+ * The reviewer may call while a turn is busy ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) section 10);
+ * draft sample evaluation is a separate foreground, idle-host operation on the bound model.
  * The prompt is named by identity, never passed as text (ADR-0081); `user` is the only dynamic input and rides a user message.
  */
 export interface AuxiliaryRequestInput {
-  readonly prompt: 'reviewer' | 'authoring';
+  readonly prompt: 'reviewer' | 'authoring' | 'draft-sample';
   /** The user message: framed data, never instruction. */
   readonly user: string;
   /** A model of the session's own provider. */
@@ -1898,9 +1899,16 @@ export class AgentSession {
   async runAuxiliaryRequest(input: AuxiliaryRequestInput): Promise<AuxiliaryRequestResult> {
     if (this.#statusIs('cancelled') || input.signal.aborted) return { kind: 'cancelled' };
     if (this.#auxiliaryInFlight) return { kind: 'busy' };
+    if (input.prompt === 'draft-sample') {
+      if (!this.#statusIs('idle')) return { kind: 'busy' };
+      if (input.model !== this.#agent.model)
+        return { kind: 'failed', message: 'sample evaluation requires the bound model' };
+    }
     const provider = this.#deps.resolveProvider(this.#agent.provider);
     if (provider === undefined)
       return { kind: 'failed', message: `no provider wired for '${this.#agent.provider}'` };
+    if (input.prompt === 'draft-sample' && provider.customEndpoint === true)
+      return { kind: 'failed', message: 'sample evaluation requires an official endpoint' };
     const deps = this.#deps;
     // The one-entry plan, one attempt: no fallback, no retry, no authentication-error callback, no per-attempt timeout of the chain (so this is
     // NOT `#chainCapabilities()`, which carries both).
