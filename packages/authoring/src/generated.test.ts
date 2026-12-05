@@ -49,12 +49,47 @@ describe('generated artifact policy', () => {
       }),
     ).toThrow(/regex/);
   });
+  it.each([
+    { allOf: [{ pattern: 'literal' }] },
+    { anyOf: [{ pattern: 'literal' }] },
+    { oneOf: [{ pattern: 'literal' }] },
+    { not: { format: 'regex' } },
+    { if: { pattern: 'literal' }, then: {}, else: {} },
+    { if: {}, then: { pattern: 'literal' }, else: {} },
+    { if: {}, then: {}, else: { pattern: 'literal' } },
+    { $defs: { word: { pattern: 'literal' } } },
+    { dependentSchemas: { word: { pattern: 'literal' } } },
+    { prefixItems: [{ pattern: 'literal' }] },
+  ])('refuses authored regex constraints in input subschemas (%j)', (input_schema) => {
+    const agent = buildAuthored({
+      kind: 'agent',
+      name: 'Example',
+      provider: 'anthropic',
+      model: 'fixture-model',
+      systemPrompt: 'Describe a word.',
+      tools: [],
+    });
+    if (agent.kind !== 'agent') throw new Error('Expected agent');
+    expect(() =>
+      validateGeneratedArtifact({
+        ...agent,
+        definition: { ...agent.definition, input_schema },
+      }),
+    ).toThrow(/regex/);
+  });
   it('accepts parsed property names and annotation values that resemble schema keywords', () => {
     const yaml = `id: schema-example
 provider: anthropic
 model: fixture-model
 system_prompt: Describe the result.
 tools: []
+input_schema:
+  properties:
+    anyOf: { type: string }
+    not: { type: string }
+  $defs:
+    pattern: { type: string }
+  default: { anyOf: [{ pattern: literal }], format: regex }
 output_schema:
   type: object
   properties:

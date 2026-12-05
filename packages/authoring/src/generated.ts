@@ -34,6 +34,29 @@ function checkSchemaEntry(key: string, entry: unknown, field: string): void {
 function schemaObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
+const SCHEMA_CHILD_KEYS = new Set([
+  'items',
+  'additionalItems',
+  'additionalProperties',
+  'propertyNames',
+  'contains',
+  'not',
+  'if',
+  'then',
+  'else',
+  'unevaluatedItems',
+  'unevaluatedProperties',
+  'contentSchema',
+]);
+const SCHEMA_ARRAY_KEYS = new Set(['items', 'prefixItems', 'allOf', 'anyOf', 'oneOf']);
+const SCHEMA_MAP_KEYS = new Set([
+  'properties',
+  '$defs',
+  'definitions',
+  'dependencies',
+  'dependentSchemas',
+]);
+
 function checkSchema(schema: unknown, field: string): void {
   const pending: unknown[] = [schema];
   let count = 0;
@@ -44,10 +67,13 @@ function checkSchema(schema: unknown, field: string): void {
     if (!schemaObject(value)) continue;
     for (const [key, entry] of Object.entries(value)) {
       checkSchemaEntry(key, entry, field);
-      // Only these positions carry schemas in the supported subset. A property
-      // name or annotation value is not a schema keyword.
-      if (key === 'items' || key === 'additionalProperties') pending.push(entry);
-      if (key === 'properties' && schemaObject(entry))
+      // Input schemas are metadata and can carry a wider JSON Schema vocabulary
+      // than the strict output compiler. Walk schema positions, not data such as
+      // annotations, literal values, or names inside a property/definition map.
+      if (SCHEMA_CHILD_KEYS.has(key)) pending.push(entry);
+      if (SCHEMA_ARRAY_KEYS.has(key) && Array.isArray(entry))
+        for (const child of entry) pending.push(child);
+      if (SCHEMA_MAP_KEYS.has(key) && schemaObject(entry))
         for (const child of Object.values(entry)) pending.push(child);
     }
   }
