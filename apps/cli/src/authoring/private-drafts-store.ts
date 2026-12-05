@@ -1,17 +1,9 @@
-import { renameSync } from 'node:fs';
-import { join } from 'node:path';
 import { z } from 'zod';
 import { scrubSecrets } from '@relavium/llm';
 import {
-  appendStateFile,
-  assertStateDirectory,
-  assertStateFilePath,
   instructionStateChild,
   instructionStateDirectory,
-  readStateFile,
-  sameStateFileSnapshot,
   syncStateDirectory,
-  withStateFile,
   type InstructionStateDirectory,
 } from '../instructions/owned-state.js';
 import { withOwnedStateClaim } from '../instructions/owned-state-claim.js';
@@ -23,6 +15,10 @@ import {
   measureTemporaryArtifacts,
   type PrivateArtifactUsage,
 } from './private-artifact-quota.js';
+import {
+  checkedDefinitionSnapshots,
+  type CheckedDefinitionSnapshot,
+} from './checked-definition-snapshots.js';
 
 const CLAIM = '.claim';
 const CURRENT = 'kept-drafts.json';
@@ -51,7 +47,7 @@ const STATE = z
 
 type Kept = z.infer<typeof RECORD>;
 type State = z.infer<typeof STATE>;
-type Stored = NonNullable<ReturnType<typeof readSnapshot>>;
+type Stored = CheckedDefinitionSnapshot<State>;
 
 function unavailable(): never {
   throw new CliError(
@@ -59,11 +55,12 @@ function unavailable(): never {
     'Private drafts are unavailable or recovery is pending. Inspect before retrying.',
   );
 }
-function readSnapshot(folder: InstructionStateDirectory, name: string) {
-  return withStateFile(folder, name, 'read', (file) => {
-    const { bytes, stat } = readStateFile(file, MAX_BYTES);
-    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-    const raw: unknown = JSON.parse(text);
+const { settle, stage } = checkedDefinitionSnapshots({
+  current: CURRENT,
+  pending: PENDING,
+  maxBytes: MAX_BYTES,
+  unavailable,
+  parse(raw) {
     const state = STATE.parse(raw);
     const ids = new Set<string>();
     for (const draft of state.drafts) {
@@ -76,40 +73,9 @@ function readSnapshot(folder: InstructionStateDirectory, name: string) {
         unavailable();
       ids.add(draft.id);
     }
-    return { state, stat, digest: workflowSourceDigest(text) };
-  });
-}
-function unchanged(
-  folder: InstructionStateDirectory,
-  name: string,
-  snapshot: Stored | undefined,
-): void {
-  if (snapshot === undefined) {
-    if (readSnapshot(folder, name) !== undefined) unavailable();
-  } else if (
-    !sameStateFileSnapshot(
-      snapshot.stat,
-      assertStateFilePath(folder, join(folder.path, name), snapshot.stat),
-    )
-  )
-    unavailable();
-}
-
-function settle(folder: InstructionStateDirectory): Stored | undefined {
-  const current = readSnapshot(folder, CURRENT);
-  const pending = readSnapshot(folder, PENDING);
-  if (pending === undefined) return current;
-  if (pending.state.before !== (current?.digest ?? null)) unavailable();
-  syncStateDirectory(folder);
-  unchanged(folder, CURRENT, current);
-  unchanged(folder, PENDING, pending);
-  assertStateDirectory(folder);
-  renameSync(join(folder.path, PENDING), join(folder.path, CURRENT));
-  syncStateDirectory(folder);
-  const published = readSnapshot(folder, CURRENT);
-  if (published?.digest !== pending.digest) unavailable();
-  return published;
-}
+    return state;
+  },
+});
 
 /** Called only while holding the shared artifacts-v1 coordinator. */
 export function measureKeptPrivateDrafts(folder: InstructionStateDirectory): PrivateArtifactUsage {
@@ -140,8 +106,7 @@ function publish(
     records: drafts.length + temporary.records,
     bytes: Number(current?.stat.size ?? 0n) + bytes.length + temporary.bytes,
   });
-  withStateFile(folder, PENDING, 'new', (file) => appendStateFile(file, file.stat, [bytes]));
-  settle(folder);
+  stage(folder, bytes);
 }
 
 export interface PrivateDraftStoreOptions {

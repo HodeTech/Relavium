@@ -420,6 +420,26 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     },
   },
   {
+    name: 'library',
+    label: 'Agent and workflow library',
+    effect: 'write',
+    opener: 'home',
+    placements: {
+      home: {
+        group: 'work',
+        rank: 37,
+        description: 'Browse bundled and personal agent and workflow templates.',
+        surface: 'popup',
+      },
+      ...inChats({
+        group: 'takeaway',
+        rank: 23,
+        description: 'Browse and review bundled or personal templates.',
+        surface: 'popup',
+      }),
+    },
+  },
+  {
     name: 'export',
     label: 'Export session',
     effect: 'write',

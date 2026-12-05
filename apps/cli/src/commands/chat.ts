@@ -3235,8 +3235,12 @@ export function createChatLineHandler(
       emitOutput(rejection);
       return;
     }
-    if (command.name === 'create' || command.name === 'author') {
-      emitOutput('Authoring requires an idle interactive chat. Open /create or /author there.');
+    if (command.name === 'create' || command.name === 'author' || command.name === 'library') {
+      emitOutput(
+        command.name === 'library'
+          ? 'The library requires an idle interactive chat or Home.'
+          : 'Authoring requires an idle interactive chat. Open /create or /author there.',
+      );
       return;
     }
     await command.run(replCtx, tokens); // may be async (/cost, /doctor); never fire-and-forget
@@ -3686,7 +3690,9 @@ export function createChatLineHandler(
     // The report popups' members (ADR-0148 §10): interactive only, where there is a popup host to open them on.
     reports: interactive
       ? {
-          ...(authoring === undefined ? {} : { create: authoring, author: authoring }),
+          ...(authoring === undefined
+            ? {}
+            : { create: authoring, author: authoring, library: authoring }),
           agent: boundAgent,
           cost: {
             // One snapshot of the rows and the total they are printed under (a concurrent process's cost write cannot land between them), and

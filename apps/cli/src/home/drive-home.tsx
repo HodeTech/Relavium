@@ -2570,7 +2570,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             }),
           );
         },
-        createArtifact: () => runAuthoringFlow(homeAuthoring, 'home'),
+        createArtifact: (choice) => runAuthoringFlow(homeAuthoring, 'home', false, choice),
         importDefined: () =>
           runImportCard({
             flow: promptFlow,

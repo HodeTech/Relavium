@@ -6,6 +6,7 @@ import {
   witnessNativeToolProcess,
 } from '../commands/native-forwarding.test-support.js';
 import {
+  existsSync,
   copyFileSync,
   mkdirSync,
   mkdtempSync,
@@ -2109,6 +2110,23 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
         expect(requests[2]?.tools ?? []).toEqual([]);
         expect(chooserFrames).toEqual([]);
         expect(findProjectConfigDir(cwd, testHomeDir)).toBeUndefined();
+
+        type(props, '/library');
+        props.controller.handleKey('', ENTER);
+        await openedReport(props, 'library');
+        const content = props.popups?.getSnapshot().frame?.steps[0]?.content;
+        expect(content?.kind).toBe('list');
+        if (content?.kind !== 'list') throw new Error('missing library sources');
+        expect(content.rows.map((row) => row.label)).toEqual([
+          'Bundled',
+          'Personal',
+          'Project',
+          'Temporary',
+        ]);
+        expect(requests).toHaveLength(3);
+        expect(findProjectConfigDir(cwd, testHomeDir)).toBeUndefined();
+        expect(existsSync(join(testHomeDir, '.relavium', 'library-v1'))).toBe(false);
+        closeReport(props);
       } finally {
         unsubscribe();
       }

@@ -2030,10 +2030,11 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       d.handleKey('/', {});
       for (let step = 0; step < 30; step += 1) d.handleKey('', DOWN); // far past the end: it stops on the last row, never wraps
       expect(walked).not.toHaveBeenCalled(); // the highlight alone runs nothing
-      expect(
-        d.getSnapshot().palette?.state.index,
-        '/exit is the last row; /clear above it is dim',
-      ).toBe(19);
+      const palette = d.getSnapshot().palette;
+      expect(palette?.list.rows.at(-1)?.command.name).toBe('exit');
+      expect(palette?.state.index, '/exit is the last row; /clear above it is dim').toBe(
+        (palette?.list.rows.length ?? 0) - 1,
+      );
       d.handleKey('', ENTER);
       expect(walked).toHaveBeenCalledTimes(1);
     });

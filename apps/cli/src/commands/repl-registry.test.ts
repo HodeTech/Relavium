@@ -36,6 +36,7 @@ const HOME_ORDER = [
   'workflows',
   'create',
   'author',
+  'library',
   'agents',
   'skills',
   'notes',
@@ -84,6 +85,7 @@ const CHAT_ORDER = [
   'export',
   'create',
   'author',
+  'library',
   'edit',
   'scrollback',
   // end
@@ -144,6 +146,7 @@ const CLASSES: Readonly<Record<string, Partial<Record<'home' | 'chat', SurfaceCl
   export: { chat: 'popup' },
   create: { home: 'popup', chat: 'popup' },
   author: { home: 'popup', chat: 'popup' },
+  library: { home: 'popup', chat: 'popup' },
   agent: { chat: 'popup' },
   workflows: { home: 'popup', chat: 'popup' },
   cost: { chat: 'popup' },
@@ -227,10 +230,13 @@ const POPUP_NOT_BUILT_YET: readonly string[] = [
 const POPUP_MODULES: Readonly<Record<string, string>> = {
   'home:create': 'authoring/flow.ts',
   'home:author': 'popups/authoring-session.ts',
+  'home:library': 'authoring/flow.ts',
   'home-chat:create': 'popups/authoring-session.ts',
   'home-chat:author': 'popups/authoring-session.ts',
+  'home-chat:library': 'popups/authoring-session.ts',
   'standalone-chat:create': 'popups/authoring-session.ts',
   'standalone-chat:author': 'popups/authoring-session.ts',
+  'standalone-chat:library': 'popups/authoring-session.ts',
   'home:settings': 'popups/operator-settings-session.ts',
   'home-chat:settings': 'popups/operator-settings-session.ts',
   'standalone-chat:settings': 'popups/operator-settings-session.ts',
@@ -261,6 +267,7 @@ const BUILT_BY: Readonly<
     | 'MVP-5 unit 6'
     | 'MVP-5 Unit 10'
     | 'MVP-6 Step 2'
+    | 'MVP-6 follow-up Step 2'
   >
 > = {
   // 4b · reports
@@ -289,6 +296,7 @@ const BUILT_BY: Readonly<
   settings: 'MVP-5 Unit 10',
   create: 'MVP-6 Step 2',
   author: 'MVP-6 Step 2',
+  library: 'MVP-6 follow-up Step 2',
   context: 'MVP-5 unit 3',
   notes: 'MVP-5 unit 4',
   skills: 'MVP-5 unit 5',
@@ -370,6 +378,7 @@ describe('a command the Home opens carries a typed marker, not an empty handler 
         'agents',
         'author',
         'create',
+        'library',
         'import',
         'init',
         'pricing',
@@ -384,7 +393,11 @@ describe('a command the Home opens carries a typed marker, not an empty handler 
 
   it('is offered on the Home and on no stand-alone chat; the chat the Home hosts has only /resume of them', () => {
     for (const definition of OPENED) {
-      if (definition.name === 'create' || definition.name === 'author') {
+      if (
+        definition.name === 'create' ||
+        definition.name === 'author' ||
+        definition.name === 'library'
+      ) {
         expect(definition.placements.home).toBeDefined();
         expect(definition.placements['home-chat']).toBeDefined();
         expect(definition.placements['standalone-chat']).toBeDefined();
@@ -399,11 +412,13 @@ describe('a command the Home opens carries a typed marker, not an empty handler 
     const inHomeChat = OPENED.filter(
       (definition) => definition.placements['home-chat'] !== undefined,
     );
-    expect(names(inHomeChat)).toEqual(['resume', 'create', 'author']);
+    expect(names(inHomeChat)).toEqual(['resume', 'create', 'author', 'library']);
     // A word the chat’s own dispatch can run is never one the Home opens: its list is the chat placements.
     for (const definition of OPENED)
       expect(REPL_COMMANDS_BY_NAME.has(definition.name), `/${definition.name}`).toBe(
-        definition.name === 'create' || definition.name === 'author',
+        definition.name === 'create' ||
+          definition.name === 'author' ||
+          definition.name === 'library',
       );
   });
 
@@ -417,19 +432,19 @@ describe('the order of each surface is the contract (ADR-0145 §7.3)', () => {
   it('Home: Work, Set up, Check, End (16 entries)', () => {
     expect(names(commandDefinitionsOf('home'))).toEqual(HOME_ORDER);
     expect(names(HOME_PALETTE_COMMANDS)).toEqual(HOME_ORDER);
-    expect(HOME_ORDER).toHaveLength(20);
+    expect(HOME_ORDER).toHaveLength(21);
   });
 
   it('a stand-alone chat: Model, Context, Inspect, Take away, End (25 entries)', () => {
     expect(names(commandDefinitionsOf('standalone-chat'))).toEqual(CHAT_ORDER);
     expect(names(REPL_COMMANDS)).toEqual(CHAT_ORDER);
-    expect(CHAT_ORDER).toHaveLength(28);
+    expect(CHAT_ORDER).toHaveLength(29);
   });
 
   it('the chat the Home hosts: a chat’s list with /resume first in End, without /providers and /init (26 entries)', () => {
     expect(names(commandDefinitionsOf('home-chat'))).toEqual(HOME_CHAT_ORDER);
     expect(names(HOME_CHAT_PALETTE_COMMANDS)).toEqual(HOME_CHAT_ORDER);
-    expect(HOME_CHAT_ORDER).toHaveLength(29);
+    expect(HOME_CHAT_ORDER).toHaveLength(30);
     expect(HOME_CHAT_ORDER.slice(-4)).toEqual(['resume', 'clear', 'cancel', 'exit']);
     for (const home of ['providers', 'init', 'import', 'pricing', 'run', 'agents'])
       expect(HOME_CHAT_ORDER, `/${home} is the Home's`).not.toContain(home);

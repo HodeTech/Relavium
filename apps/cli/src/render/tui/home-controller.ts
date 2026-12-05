@@ -853,7 +853,9 @@ export interface HomeControllerDeps {
    */
   readonly importDefined?: (() => Promise<string | undefined>) | undefined;
   readonly createArtifact?:
-    | (() => Promise<import('../../authoring/flow.js').AuthoringResult>)
+    | ((
+        choice?: import('../../authoring/flow.js').AuthoringChoice,
+      ) => Promise<import('../../authoring/flow.js').AuthoringResult>)
     | undefined;
   /**
    * `/pricing` at the landing (ADR-0140 §9): the popup that sets or clears the operator's own price for a model, records it only on a Yes and
@@ -3117,19 +3119,24 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * `/import` at the landing: the import popup. Typed and chosen from the palette it is this one function, so the two cannot drift. What the
    * popup writes, it writes only on a Yes; its Done step says what happened, and a No is one notification (ADR-0148 §6).
    */
-  const openCreateCard = (): void => {
+  const openCreateCard = (choice?: import('../../authoring/flow.js').AuthoringChoice): void => {
     const create = deps.createArtifact;
     if (create === undefined) {
-      set({ notice: 'Create is unavailable in this session.' });
+      set({
+        notice:
+          choice === 'browse-library'
+            ? 'The library is unavailable in this session.'
+            : 'Create is unavailable in this session.',
+      });
       return;
     }
     let author = false;
     openNativeAction(
       async () => {
-        const result = await create();
+        const result = await create(choice);
         author = result.kind === 'open-author';
       },
-      'Create',
+      choice === 'browse-library' ? 'Library' : 'Create',
       {},
       () => {
         if (author) startAgentChat(undefined, true);
@@ -3376,7 +3383,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       'create',
       {
         argsNotice: '/create accepts no arguments. Choose a wizard or starter.',
-        open: openCreateCard,
+        open: () => openCreateCard(),
       },
     ],
     [
@@ -3388,6 +3395,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             set({ notice: 'Authoring is unavailable in this session.' });
           else startAgentChat(undefined, true);
         },
+      },
+    ],
+    [
+      'library',
+      {
+        argsNotice: '/library accepts no arguments. Choose a template source.',
+        open: () => openCreateCard('browse-library'),
       },
     ],
     [

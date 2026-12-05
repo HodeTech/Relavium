@@ -180,6 +180,11 @@ const ANSWERS: Readonly<Record<string, (home: Home) => void | Promise<void>>> = 
   author: (home) => {
     expect(home.controller.getSnapshot().notice).toBe('Authoring is unavailable in this session.');
   },
+  library: (home) => {
+    expect(home.controller.getSnapshot().notice).toBe(
+      'The library is unavailable in this session.',
+    );
+  },
   notes: (home) => {
     expect(home.controller.getSnapshot().notice).toBe('Notes are not available here.');
   },

@@ -1,4 +1,9 @@
-import { authoringChoices, runAuthoringFlow, type AuthoringPort } from '../authoring/flow.js';
+import {
+  authoringChoices,
+  libraryChoices,
+  runAuthoringFlow,
+  type AuthoringPort,
+} from '../authoring/flow.js';
 import type { PopupOpenResult } from './popup-host.js';
 import { startPopupWork } from './popup-work.js';
 import type { ReportOpenRequest } from './report-port.js';
@@ -8,19 +13,22 @@ export function openAuthoringPopup(
   request: ReportOpenRequest,
   port: AuthoringPort,
   authorOnly: boolean,
+  libraryOnly = false,
 ): PopupOpenResult {
-  const choices = authoringChoices(port, authorOnly);
+  const choices = libraryOnly ? libraryChoices(port) : authoringChoices(port, authorOnly);
   return request.host.openForUser(
     {
-      id: authorOnly ? 'author' : 'create',
-      title: authorOnly ? '/author' : '/create',
+      id: libraryOnly ? 'library' : authorOnly ? 'author' : 'create',
+      title: libraryOnly ? '/library' : authorOnly ? '/author' : '/create',
       origin: request.origin,
       steps: [
         {
           name: 'Choose',
           content: {
             kind: 'list',
-            lead: 'Choose an authoring action.',
+            lead: libraryOnly
+              ? 'Choose a source. Templates are definitions, not runs.'
+              : 'Choose an authoring action.',
             rows: choices.map((choice) => ({
               id: choice.value,
               label: choice.label,

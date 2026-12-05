@@ -165,6 +165,10 @@ const OPENERS: Readonly<Record<ReportKind, (request: ReportOpenRequest) => Popup
     request.port.author === undefined
       ? MISSING
       : openAuthoringPopup(request, request.port.author, true),
+  library: (request) =>
+    request.port.library === undefined
+      ? MISSING
+      : openAuthoringPopup(request, request.port.library, true, true),
 };
 
 /** Open the report popup `request.line` names; see the module header. A refused open is said by the host in one notification. */

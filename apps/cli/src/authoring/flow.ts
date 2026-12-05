@@ -46,6 +46,12 @@ import { PrivateDraftStore } from './private-drafts-store.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
 import { nativeWriteFailureFacts } from '../engine/tool-host/fs-native-write.js';
 import { canTestDraft, testDraftOnText } from './draft-sample.js';
+import {
+  bundledTemplates,
+  prepareBundledTemplate,
+  preparePersonalAgentOnSelectedModel,
+} from './bundled-library.js';
+import { PersonalDraftLibrary, type PersonalLibraryRecord } from './personal-library-store.js';
 
 export interface AuthoringPort {
   readonly options: DraftHostOptions;
@@ -53,6 +59,7 @@ export interface AuthoringPort {
   readonly current: () => ArtifactDraft | undefined;
   readonly setCurrent: (draft: ArtifactDraft | undefined, keptId?: string) => void;
   readonly privateStore?: PrivateDraftStore;
+  readonly personalLibrary: PersonalDraftLibrary;
   readonly currentReceipt: () => string | undefined;
   readonly currentIsKept: () => boolean;
   readonly markCurrentKept: (id: string) => void;
@@ -79,6 +86,11 @@ export function createAuthoringPort(
         });
   return {
     ...(privateStore === undefined ? {} : { privateStore }),
+    personalLibrary: new PersonalDraftLibrary({
+      home: options.home,
+      assertAdmitting: () => options.assertAdmitting?.(),
+      canKeep: () => options.canSave?.() !== false,
+    }),
     currentReceipt: () => receipt,
     currentIsKept: () => kept,
     markCurrentKept: (id) => {
@@ -108,6 +120,10 @@ export type AuthoringChoice =
   | 'preview-agent'
   | 'validate-yaml'
   | 'reopen-private'
+  | 'browse-library'
+  | 'browse-bundled-library'
+  | 'browse-personal-library'
+  | 'browse-project-library'
   | 'starter'
   | 'model-starter'
   | 'agent-starter'
@@ -170,6 +186,11 @@ export function authoringChoices(
     ...(port.privateStore === undefined
       ? []
       : [{ value: 'reopen-private' as const, label: 'Manage privately kept drafts' }]),
+    {
+      value: 'browse-library',
+      label: 'Browse library',
+      hint: 'Bundled templates and personal copies',
+    },
     ...(authorOnly
       ? []
       : [
@@ -200,6 +221,36 @@ export function authoringChoices(
         ]),
   ];
 }
+/** Source-qualified rows shared by the explicit library entry points. */
+export function libraryChoices(port: AuthoringPort): readonly {
+  value: AuthoringChoice;
+  label: string;
+  hint?: string;
+}[] {
+  return [
+    { value: 'browse-bundled-library', label: 'Bundled', hint: 'Built-in templates' },
+    {
+      value: 'browse-personal-library',
+      label: 'Personal',
+      hint: 'Operator-owned definition copies',
+    },
+    {
+      value: 'browse-project-library',
+      label: 'Project',
+      hint: 'Open the existing project catalog',
+    },
+    ...(port.privateStore === undefined
+      ? []
+      : [
+          {
+            value: 'reopen-private' as const,
+            label: 'Temporary',
+            hint: 'Session-kept definitions, not runs',
+          },
+        ]),
+  ];
+}
+
 function accepted(value: string | symbol): value is AuthoringChoice {
   return (
     value === 'wizard' ||
@@ -208,6 +259,10 @@ function accepted(value: string | symbol): value is AuthoringChoice {
     value === 'preview-agent' ||
     value === 'validate-yaml' ||
     value === 'reopen-private' ||
+    value === 'browse-library' ||
+    value === 'browse-bundled-library' ||
+    value === 'browse-personal-library' ||
+    value === 'browse-project-library' ||
     value === 'starter' ||
     value === 'model-starter' ||
     value === 'agent-starter' ||
@@ -350,7 +405,7 @@ async function confirmsReplacement(
 }
 
 type KeptDraft = ReturnType<PrivateDraftStore['list']>[number];
-function keptDraftLabel(item: KeptDraft): string {
+function keptDraftLabel(item: Pick<KeptDraft, 'id' | 'kind' | 'content'>): string {
   try {
     const parsed = detectAndParse(
       item.content,
@@ -398,6 +453,261 @@ async function discardKept(
   return true;
 }
 
+function personalLabel(item: PersonalLibraryRecord): string {
+  return `${item.kind} · ${overview(item.slug, 24)} · ${item.id.slice(0, 8)}`;
+}
+
+/** Parse only the selected definition to disclose the immutable stored route.
+ * Listing uses the validated slug metadata, never a parse of every record. */
+function personalModelDetails(item: PersonalLibraryRecord): string[] {
+  try {
+    const parsed = detectAndParse(
+      item.content,
+      'selected personal definition',
+      item.kind === 'agent' ? '.agent.yaml' : '.relavium.yaml',
+    );
+    const agents =
+      parsed.kind === 'agent'
+        ? [parsed.definition]
+        : (parsed.definition.workflow.agents ?? []).flatMap((agent) =>
+            '$ref' in agent ? [] : [agent],
+          );
+    const routes = new Set(
+      agents.flatMap((agent) => [
+        `${agent.provider} / ${agent.model}`,
+        ...(agent.fallback_chain ?? []).map((route) => `${route.provider} / ${route.model}`),
+      ]),
+    );
+    if (parsed.kind === 'workflow')
+      for (const node of parsed.definition.workflow.nodes) {
+        if (node.type !== 'agent' || node.model === undefined) continue;
+        const agent = agents.find((entry) => entry.id === node.agent_ref);
+        if (agent !== undefined) routes.add(`${agent.provider} / ${node.model}`);
+      }
+    if (routes.size === 0) return ['Stored model: none.'];
+    const rows = [...routes].flatMap((route) =>
+      wrapLogicalLine(flowLine(`Stored model: ${route}`), 44),
+    );
+    return rows.length <= 3 ? rows : [...rows.slice(0, 2), 'More stored model details in review.'];
+  } catch {
+    return ['Stored model unavailable; revalidation required.'];
+  }
+}
+
+const LIBRARY_PAGE_SIZE = 6;
+type LibraryRow = { readonly id: string; readonly label: string };
+
+/** Fixed page size keeps each list answerable on a compact viewport. */
+async function pickLibraryRow(
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  source: 'Bundled' | 'Personal',
+  rows: readonly LibraryRow[],
+): Promise<string | undefined> {
+  if (rows.length === 0) {
+    await flow.fail(1, `No ${source.toLowerCase()} definitions.`, 'Choose another library source.');
+    return undefined;
+  }
+  const pages = Math.ceil(rows.length / LIBRARY_PAGE_SIZE);
+  let page = 0;
+  while (!signal.aborted) {
+    const answer = await flow.at(1).select({
+      message: `${source} library · ${page + 1}/${pages}`,
+      options: [
+        ...rows.slice(page * LIBRARY_PAGE_SIZE, (page + 1) * LIBRARY_PAGE_SIZE).map((row) => ({
+          value: `item:${row.id}`,
+          label: row.label,
+        })),
+        ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
+        ...(page + 1 < pages ? [{ value: 'next', label: 'Next page' }] : []),
+        { value: 'close', label: 'Close library' },
+      ],
+    });
+    if (answer === 'previous') page--;
+    else if (answer === 'next') page++;
+    else if (typeof answer === 'string' && answer.startsWith('item:')) return answer.slice(5);
+    else return undefined;
+  }
+  return undefined;
+}
+
+async function browseLibrary(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  source: 'bundled' | 'personal',
+): Promise<ArtifactDraft | undefined> {
+  const library = port.personalLibrary;
+  const entries = source === 'bundled' ? bundledTemplates() : library.list();
+  const id = await pickLibraryRow(
+    flow,
+    signal,
+    source === 'bundled' ? 'Bundled' : 'Personal',
+    entries.map((entry) => ({
+      id: entry.id,
+      label:
+        'title' in entry ? `${entry.kind} · ${overview(entry.title, 34)}` : personalLabel(entry),
+    })),
+  );
+  const selected = entries.find((entry) => entry.id === id);
+  if (signal.aborted || selected === undefined) return undefined;
+  const personal = 'digest' in selected ? selected : undefined;
+  const title = 'title' in selected ? overview(selected.title) : personalLabel(selected);
+  let currentModel: ReturnType<NonNullable<DraftHostOptions['route']>> | undefined;
+  try {
+    currentModel = port.options.route?.();
+  } catch (cause) {
+    // An unavailable current route must not hide the stored personal copy
+    // or its independently confirmed discard action.
+    if (!isCliError(cause)) throw cause;
+  }
+  const selectedModel = currentModel === undefined ? undefined : { ...currentModel };
+  const selectedModelLabel =
+    selectedModel === undefined
+      ? 'No selected model. Choose a verified route.'
+      : `Selected model: ${selectedModel.provider} / ${selectedModel.model}`;
+  const action = await flow.at(1).select({
+    message: `${source === 'bundled' ? 'Bundled' : 'Personal'} · ${title}`,
+    details:
+      'description' in selected
+        ? [
+            ...wrapLogicalLine(flowLine(selected.description), 44).slice(0, 2),
+            ...wrapLogicalLine(flowLine(selectedModelLabel), 44).slice(0, 3),
+          ]
+        : [...personalModelDetails(selected), 'Exact stored copy; model is not changed.'],
+    options: [
+      {
+        value: 'review',
+        label: personal === undefined ? 'Load with selected model' : 'Review exact stored model',
+      },
+      ...(personal?.kind === 'agent' && selectedModel !== undefined
+        ? [{ value: 'copy-model', label: 'Copy with current model' }]
+        : []),
+      ...(personal !== undefined && port.options.canSave?.() !== false
+        ? [{ value: 'discard', label: 'Discard personal definition' }]
+        : []),
+      { value: 'close', label: 'Close' },
+    ],
+  });
+  if (signal.aborted) return undefined;
+  if (action === 'discard' && personal !== undefined) {
+    const answer = await flow.at(1).chord({
+      message: 'Discard this exact personal library definition?',
+      details: [
+        personalLabel(personal),
+        'Only the personal copy is removed.',
+        'Current, temporary and project drafts stay unchanged.',
+      ],
+      allow: 'Discard personal',
+      deny: 'Keep copy',
+    });
+    if (answer !== 'allow' || signal.aborted || port.options.canSave?.() === false)
+      return undefined;
+    port.options.assertAdmitting?.();
+    const fresh = library.list().find((entry) => entry.id === personal.id);
+    if (fresh?.digest !== personal.digest) {
+      await flow.fail(
+        1,
+        'Personal copy changed.',
+        'Reopen the library to review the current copy.',
+      );
+      return undefined;
+    }
+    library.discard(personal.id, personal.digest);
+    await flow.done({ message: 'Personal library copy discarded.' });
+    return undefined;
+  }
+  const copyModel = action === 'copy-model';
+  if (action !== 'review' && !copyModel) return undefined;
+  if (copyModel) {
+    if (personal?.kind !== 'agent' || selectedModel === undefined) return undefined;
+    const copy = await flow.at(1).select({
+      message: 'Prepare a new copy with current model?',
+      details: [
+        ...wrapLogicalLine(flowLine(selectedModelLabel), 44).slice(0, 3),
+        'Original personal definition remains unchanged.',
+        'The new variant is a review-only private draft.',
+      ],
+      options: [
+        { value: 'cancel', label: 'Cancel' },
+        { value: 'copy', label: 'Prepare private copy' },
+      ],
+      initialValue: 'cancel',
+    });
+    if (copy !== 'copy' || signal.aborted) return undefined;
+  }
+  const prior = port.current();
+  const receipt = port.currentReceipt();
+  if (!(await confirmsReplacement(port, flow, signal))) return undefined;
+  const stillCurrent = (): boolean => port.current() === prior && port.currentReceipt() === receipt;
+  if (signal.aborted || !stillCurrent()) return undefined;
+  port.options.assertAdmitting?.();
+  let draft: ArtifactDraft;
+  if (personal !== undefined) {
+    const fresh = library.list().find((entry) => entry.id === personal.id);
+    if (fresh?.digest !== personal.digest) {
+      await flow.fail(
+        1,
+        'Personal copy changed.',
+        'Reopen the library to review the current copy.',
+      );
+      return undefined;
+    }
+    if (copyModel) {
+      const route = port.options.route?.();
+      if (
+        selectedModel === undefined ||
+        route?.provider !== selectedModel.provider ||
+        route.model !== selectedModel.model
+      ) {
+        await flow.fail(1, 'Selected model changed or unavailable.', 'Open the copy action again.');
+        return undefined;
+      }
+      draft = preparePersonalAgentOnSelectedModel(fresh, port.options);
+    } else {
+      const validated = preparePrivateDraft(fresh.kind, fresh.content, privateOptions(port));
+      if (validated.digest !== fresh.digest || validated.draft.slug !== fresh.slug) {
+        await flow.fail(
+          1,
+          'Personal copy needs fresh validation.',
+          'The canonical definition changed.',
+        );
+        return undefined;
+      }
+      draft = validated.draft;
+    }
+  } else {
+    const route = port.options.route?.();
+    if (
+      selectedModel === undefined ||
+      route?.provider !== selectedModel.provider ||
+      route.model !== selectedModel.model
+    ) {
+      await flow.fail(
+        1,
+        'Selected model changed or unavailable.',
+        'Open the bundled template again after selecting a verified model.',
+      );
+      return undefined;
+    }
+    draft = prepareBundledTemplate(selected.id, port.options);
+  }
+  if (signal.aborted || !stillCurrent() || draft.reviewOnly !== true) return undefined;
+  if (
+    (personal === undefined || copyModel) &&
+    (selectedModel === undefined ||
+      draft.routes.length !== 1 ||
+      draft.routes[0] !== `${selectedModel.provider} / ${selectedModel.model}`)
+  ) {
+    await flow.fail(1, 'Selected model changed.', 'Open the selected-model copy again.');
+    return undefined;
+  }
+  // A library source is copied to a new live receipt. It never adopts
+  // the personal record ID or the originating session's kept receipt.
+  port.setCurrent(draft);
+  return draft;
+}
+
 async function prepareDraft(
   port: AuthoringPort,
   flow: FramedChordFlow,
@@ -405,6 +715,32 @@ async function prepareDraft(
   choice: AuthoringChoice,
 ): Promise<ArtifactDraft | undefined> {
   switch (choice) {
+    case 'browse-library': {
+      const selected = await flow.at(0).select({
+        message: 'Choose a library source.',
+        options: libraryChoices(port),
+      });
+      if (
+        selected === 'browse-bundled-library' ||
+        selected === 'browse-personal-library' ||
+        selected === 'browse-project-library' ||
+        selected === 'reopen-private'
+      )
+        return prepareDraft(port, flow, signal, selected);
+      return undefined;
+    }
+    case 'browse-bundled-library':
+      return browseLibrary(port, flow, signal, 'bundled');
+    case 'browse-personal-library':
+      return browseLibrary(port, flow, signal, 'personal');
+    case 'browse-project-library':
+      await flow.fail(
+        1,
+        'Project catalog',
+        'Open /workflows for project workflows or /agents from Home for project agents.',
+        { tone: 'ok' },
+      );
+      return undefined;
     case 'resume':
       return port.current();
     case 'preview-workflow':
@@ -578,6 +914,12 @@ async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: R
                 hint: 'Store reviewed definition outside project',
               },
             ]
+        : []),
+      ...(state.draft.reviewOnly === true &&
+      state.draft.generated &&
+      port.privateStore !== undefined &&
+      !plan
+        ? [{ value: 'keep-library', label: 'Keep a copy in library' }]
         : []),
       {
         value: 'details',
@@ -940,6 +1282,53 @@ async function reviewDraft(
         }
         break;
       }
+      case 'keep-library': {
+        const id = port.currentReceipt();
+        const owner = port.options.ownerSessionId;
+        const digest = workflowSourceDigest(state.draft.content);
+        const stillCurrent = (): boolean =>
+          port.current() === state.draft &&
+          port.currentReceipt() === id &&
+          workflowSourceDigest(state.draft.content) === digest;
+        if (
+          id === undefined ||
+          owner === undefined ||
+          port.privateStore === undefined ||
+          state.draft.reviewOnly !== true ||
+          !state.draft.generated ||
+          port.options.canSave?.() === false ||
+          !stillCurrent()
+        )
+          break;
+        const answer = await flow.at(2).chord({
+          message: 'Keep a personal copy of this exact reviewed definition?',
+          details: [
+            overview(state.draft.slug),
+            'Stored in your personal library, outside the project.',
+            'No project publication, provider request or execution.',
+          ],
+          allow: 'Keep copy',
+          deny: 'Do not keep',
+        });
+        if (
+          answer === 'allow' &&
+          !signal.aborted &&
+          port.options.canSave?.() !== false &&
+          stillCurrent()
+        ) {
+          port.options.assertAdmitting?.();
+          const validated = preparePrivateDraft(
+            state.draft.kind,
+            state.draft.content,
+            privateOptions(port),
+          );
+          if (validated.digest !== digest)
+            throw new CliError('invalid_invocation', 'The reviewed definition changed.');
+          port.personalLibrary.keep(owner, { id, draft: state.draft, digest });
+          flow.note('Personal library copy kept.');
+        }
+        break;
+      }
       case 'keep-privately': {
         const id = port.currentReceipt();
         if (
@@ -1108,7 +1497,7 @@ export async function runAuthoringFlow(
   choice?: AuthoringChoice,
 ): Promise<AuthoringResult> {
   const flow = framedFlow(port.flow, {
-    title: authorOnly ? '/author' : '/create',
+    title: choice?.startsWith('browse-') === true ? '/library' : authorOnly ? '/author' : '/create',
     origin,
     stepNames: ['Choose', 'Draft', 'Review', 'Done'],
     progress: 'manual',
@@ -1128,11 +1517,17 @@ export async function runAuthoringFlow(
     if (
       value !== 'resume' &&
       value !== 'reopen-private' &&
+      !value.startsWith('browse-') &&
       !(await confirmsReplacement(port, flow, signal))
     )
       return closed;
     const draft = await prepareDraft(port, flow, signal, value);
-    if (draft === undefined || signal.aborted) return closed;
+    if (
+      draft === undefined ||
+      signal.aborted ||
+      (value.startsWith('browse-') && port.current() !== draft)
+    )
+      return closed;
     port.setCurrent(draft);
     saved = await reviewDraft(port, flow, signal, draft);
     if (saved !== undefined) launch = await showSaved(port, flow, signal, saved);

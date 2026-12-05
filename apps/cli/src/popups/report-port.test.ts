@@ -87,6 +87,7 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
       ['export', '/export', false],
       ['create', '/create', false],
       ['author', '/author', false],
+      ['library', '/library', false],
     ]);
   });
 
@@ -124,6 +125,7 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
         },
         create: createAuthoringPort({ cwd: '', home: '' }, createNativePromptChannel().flow),
         author: createAuthoringPort({ cwd: '', home: '' }, createNativePromptChannel().flow),
+        library: createAuthoringPort({ cwd: '', home: '' }, createNativePromptChannel().flow),
         export: {
           prepare: () => ({ target: '.relavium/workflows/hello.relavium.yaml', overwrites: false }),
           commit: () => ({ target: '.relavium/workflows/hello.relavium.yaml' }),

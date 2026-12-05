@@ -206,6 +206,7 @@ const STANDALONE_COMMANDS = [
   'export',
   'create',
   'author',
+  'library',
   'edit',
   'scrollback',
   'clear',
