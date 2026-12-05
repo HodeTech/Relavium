@@ -28,7 +28,9 @@ export function authoringSystemPrompt(): string {
     'No command execution, writes, network access, secrets, MCP, external references, file-path inputs, authored regex validators, ' +
     'automatic triggers, or template filters. The only optional tools are read_file, find_files, search_files and list_directory ' +
     'for admitted project data. Nodes may be input, agent, output, transform, condition, parallel, merge or human_gate. ' +
-    'Use direct {{inputs.name}} references, simple data transformations, and explicit edges. ' +
+    'Use direct {{inputs.name}} and {{run.outputs["node-id"]}} references, simple data transformations, and explicit edges. ' +
+    'For parallel text results use a parallel node with parallel_of, a merge node with merge_strategy: concat, then an agent that reads each branch by direct reference. ' +
+    'Use object_merge only for branches with explicitly object-valued outputs and distinct keys. ' +
     'Do not put supplied input values or credentials in the system prompt. The human will independently inspect, save and launch.\n' +
     'Example (adapt the provider and model):\n' +
     AUTHORING_EXAMPLE

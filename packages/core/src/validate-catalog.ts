@@ -1,9 +1,4 @@
-import {
-  catalogModel,
-  isOutputCombinationSupported,
-  modelAccepts,
-  type CapabilityFlags,
-} from '@relavium/llm';
+import { isOutputCombinationSupported, modelAccepts, type CapabilityFlags } from '@relavium/llm';
 import {
   MEDIA_BILLED_MODALITIES,
   type MediaBilledModality,
@@ -145,19 +140,10 @@ function grantedTools(node: WorkflowNode, workflow: WorkflowDefinition): readonl
  * so nothing at load time can know whether a turn will carry one. That half stays the runtime gate's, and the
  * asymmetry is the honest one rather than a forgotten case.
  */
-function acceptsTools(
-  model: string,
-  provider: Agent['provider'] | undefined,
-  opts: CatalogValidateOptions | undefined,
-): boolean {
-  const known = catalogModel(model);
-  return (
-    (opts?.legacyModalityAdmission !== true &&
-      provider !== undefined &&
-      known !== undefined &&
-      known.provider !== provider) ||
-    modelAccepts(model, 'toolCall')
-  );
+function acceptsTools(model: string): boolean {
+  // Match the runtime request gate for official routes, including a familiar id
+  // authored on a different provider. Explicit custom routes defer separately.
+  return modelAccepts(model, 'toolCall');
 }
 function toolCapabilityIssue(
   node: WorkflowNode,
@@ -175,8 +161,7 @@ function toolCapabilityIssue(
   if (
     candidates.some(
       ({ model, provider }) =>
-        (provider !== undefined && opts?.customRoute?.(provider) === true) ||
-        acceptsTools(model, provider, opts),
+        (provider !== undefined && opts?.customRoute?.(provider) === true) || acceptsTools(model),
     )
   )
     return undefined;
@@ -246,11 +231,7 @@ function chatRouteIssue(
   let firstIssue: WorkflowIssue | undefined;
   for (const [index, candidate] of candidates.entries()) {
     if (custom(candidate)) return undefined;
-    if (
-      grantedToolCount(node, workflow) > 0 &&
-      !acceptsTools(candidate.model, candidate.provider, opts)
-    )
-      continue;
+    if (grantedToolCount(node, workflow) > 0 && !acceptsTools(candidate.model)) continue;
     const caps = index === 0 ? primaryCaps : catalog(candidate.model, candidate.provider);
     if (caps === undefined) return undefined;
     // A generative fallback cannot serve the inline chat route.

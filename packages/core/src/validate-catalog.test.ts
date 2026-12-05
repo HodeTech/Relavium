@@ -1,4 +1,4 @@
-import type { CapabilityFlags } from '@relavium/llm';
+import { supportsRequest, type CapabilityFlags } from '@relavium/llm';
 import type { OutputModality } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
@@ -139,18 +139,28 @@ describe('per-model TOOL capability at load time (CR-51, ADR-0071 §12)', () => 
     );
   });
 
-  it('defers tool metadata belonging to another provider', () => {
+  it('matches runtime tool admission for a known capability on another official provider', () => {
     const foreign = toolGrantingWorkflow(TOOL_INCAPABLE);
     const inline = foreign.workflow.agents?.[0];
     if (inline === undefined || '$ref' in inline) throw new Error('Expected inline agent');
+    const definition = {
+      ...foreign,
+      workflow: { ...foreign.workflow, agents: [{ ...inline, provider: 'openai' as const }] },
+    };
+    expect(() => validateWorkflowWithCatalog(definition, noCatalog)).toThrow(
+      /does not accept tool definitions/,
+    );
+    const request = {
+      model: TOOL_INCAPABLE,
+      messages: [],
+      tools: [{ name: 'read_file', parameters: { type: 'object' as const } }],
+    };
+    expect(supportsRequest(caps([['text']]), request)).toBe(false);
+    expect(supportsRequest(caps([['text']]), request, { catalogAuthoritative: false })).toBe(true);
     expect(() =>
-      validateWorkflowWithCatalog(
-        {
-          ...foreign,
-          workflow: { ...foreign.workflow, agents: [{ ...inline, provider: 'openai' }] },
-        },
-        noCatalog,
-      ),
+      validateWorkflowWithCatalog(definition, noCatalog, {
+        customRoute: (provider) => provider === 'openai',
+      }),
     ).not.toThrow();
   });
 
