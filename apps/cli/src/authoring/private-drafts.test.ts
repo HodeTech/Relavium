@@ -121,7 +121,8 @@ describe('private draft preview', () => {
     });
     expect(generate.mock.calls[1]?.[0].user).not.toContain('invalid untrusted result');
     expect(JSON.parse(generate.mock.calls[1]?.[0].user ?? '{}')).toMatchObject({
-      correction: expect.stringContaining('agent'),
+      correction:
+        'The agent definition used unsupported fields or an incorrect top-level structure. Use the example mapping.',
     });
   });
 
@@ -154,7 +155,10 @@ unexpected-rejected-key: DO_NOT_ECHO
     await expect(result).rejects.not.toThrow(/unexpected-rejected-key|DO_NOT_ECHO/);
     expect(generate).toHaveBeenCalledTimes(2);
     const retry = generate.mock.calls[1]?.[0].user ?? '{}';
-    expect(JSON.parse(retry)).toMatchObject({ correction: expect.stringContaining('id') });
+    expect(JSON.parse(retry)).toMatchObject({
+      correction:
+        'The agent definition failed validation for: id. Use the example mapping and correct these fields.',
+    });
     expect(retry).not.toMatch(/unexpected-rejected-key|DO_NOT_ECHO/);
   });
 
@@ -192,7 +196,8 @@ unexpected-rejected-key: DO_NOT_ECHO
     );
     expect(result.draft).toMatchObject({ kind: 'agent', tools: [] });
     expect(JSON.parse(generate.mock.calls[1]?.[0].user ?? '{}')).toMatchObject({
-      correction: expect.stringContaining('tools: []'),
+      correction:
+        'The draft omitted an explicit empty tool list or requested tools. Declare tools: [] on every agent.',
     });
   });
 
