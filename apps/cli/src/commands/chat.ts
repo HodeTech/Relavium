@@ -2789,6 +2789,11 @@ export function createChatLineHandler(
       ...(outcome.truncated || (result !== undefined && result.length > DELIVERED_RESULT_MAX_CHARS)
         ? ['[The result was truncated; the activity view has what the worker recorded.]']
         : []),
+      ...(worker.source === 'ephemeral'
+        ? [
+            '[This was a one-off specialist. If it is likely reusable, ask the user whether to save it, then use save_agent (the save is separately approved).]',
+          ]
+        : []),
       worker.status === 'completed'
         ? '[Continue the user’s request with this result. If the worker reports a missing decision, ask the user yourself with ask_user. Never present this as the user’s own words.]'
         : '[The worker did not complete. Tell the user what was recorded and what remains, and do not invent a result.]',

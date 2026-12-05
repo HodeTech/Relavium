@@ -515,7 +515,7 @@ export class DelegationHost {
       startedAt: worker.startedAt,
     };
     this.#options.onProgress(
-      `${input.source === 'catalog' ? 'Agent' : 'Worker'} ${worker.name} started · /activity to watch it.`,
+      `${input.source === 'catalog' ? 'Agent' : 'Worker'} ${worker.name} started · its result will be delivered to the chat.`,
     );
     worker.run = this.#run(worker, input.task);
     return { status: 'accepted', worker: { ...receipt, status: 'starting' }, note: input.note };
@@ -694,7 +694,7 @@ export class DelegationHost {
       worker.status === 'completed'
         ? `${worker.name} completed · result delivered to the chat.`
         : worker.status === 'failed'
-          ? `${worker.name} failed · /activity to read what it recorded.`
+          ? `${worker.name} failed · its recorded disposition is available in the activity view.`
           : `${worker.name} stopped.`,
     );
   }

@@ -108,6 +108,8 @@ Result:
 - A worker that failed or was stopped is delivered with its disposition and recorded error; the model must not
   invent a result.
 - If the model already read the result through `delegation_status`, the host does not deliver it again.
+- A one-off specialist's frame also asks the model to offer a save; the save itself is a separately
+  approved `save_agent` call.
 - Delivery is skipped when the chat is closing or cancelled.
 
 ## The read-only floor and the grant clamp
