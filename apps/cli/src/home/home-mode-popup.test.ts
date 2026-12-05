@@ -274,6 +274,8 @@ describe('/mode in the chat the Home hosts', () => {
       f.command('first message');
       await f.ready();
       const before = f.transcriptNotices();
+      expect(f.notified.filter((text) => text.startsWith('Tip: /export'))).toHaveLength(1);
+      const priorNotices = f.notified.length;
       f.command('/mode');
       await vi.waitFor(() => expect(f.popupStep()).toBe('mode:0'), WAIT);
       f.press({ end: true }); // → auto
@@ -281,7 +283,7 @@ describe('/mode in the chat the Home hosts', () => {
       expect(f.mounted.popups?.getSnapshot().open).toBe(false);
       expect(f.mode()).toBe('auto');
       expect(f.modeRecords()).toEqual(['ask→auto']);
-      expect(f.notified).toEqual([modeChangedNotice('auto')]);
+      expect(f.notified.slice(priorNotices)).toEqual([modeChangedNotice('auto')]);
       expect(f.transcriptNotices()).toEqual(before);
     } finally {
       await f.close();

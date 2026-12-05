@@ -147,9 +147,13 @@ describe('the / palette over a conversation, as observed', () => {
       // The window counts what it hides: the entries drawn, and the `▲`/`▼` rows, are every entry of the list, once.
       const tall = await frameWithTranscript(
         entry,
-        { ...variant, size: { cols: 100, rows: 60 } },
+        { ...variant, size: { cols: 100, rows: 80 } },
         0,
       );
+      expect(
+        tall.some((line) => hiddenRow(100).test(line)),
+        'the reference frame must show the whole palette',
+      ).toBe(false);
       const total = tall.filter((line) => entryRow(100).test(line)).length;
       const hidden = frame
         .map((line) => hiddenRow(size.cols).exec(line)?.[1])

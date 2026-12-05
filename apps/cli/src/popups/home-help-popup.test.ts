@@ -21,9 +21,25 @@ describe('the page', () => {
     expect(lines.join('\n')).toMatch(/Enter\s+start a chat with what you typed/u);
     expect(lines.join('\n')).toMatch(/Ctrl\+C\s+twice to exit/u);
     const commands = lines.slice(lines.findIndex((line) => line.startsWith('Commands')) + 1);
-    expect(commands[0]).toMatch(
-      /^ {2}Work\s+\/resume {2}\/run {2}\/workflows {2}\/agents {2}\/skills {2}\/notes$/u,
-    );
+    const setup = commands.findIndex((line) => /^ {2}Set up/u.test(line));
+    expect(setup).toBeGreaterThan(0);
+    expect(commands[0]).toMatch(/^ {2}Work\s+/u);
+    // The expanded Work group may wrap; preserve every literal and the exact order.
+    expect(
+      commands
+        .slice(0, setup)
+        .join(' ')
+        .match(/\/[a-z]+/gu),
+    ).toEqual([
+      '/resume',
+      '/run',
+      '/workflows',
+      '/create',
+      '/author',
+      '/agents',
+      '/skills',
+      '/notes',
+    ]);
     expect(commands.join('\n')).toMatch(/Set up\s+\/providers/u);
     expect(commands.join('\n')).toMatch(/Check\s+\/doctor/u);
     expect(commands.at(-1)).toMatch(/End\s+\/clear {2}\/exit$/u);

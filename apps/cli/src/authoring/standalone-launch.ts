@@ -72,7 +72,7 @@ export async function launchStandaloneDraft(
     });
     const signal = waiting.begin();
     try {
-      waiting.at(0).busy('Running workflow… Esc requests stop.');
+      waiting.at(0).busy('Running workflow…');
       for (;;) {
         if (signal.aborted) {
           host.cancel();
