@@ -89,7 +89,7 @@ export function budgetCardGates(run: RunGates): readonly RunBudgetGate[] {
 
 /** Every gate the card holds for `run`: its human gates, then its budget gates. */
 export function cardGatesOf(run: RunGates): readonly RunCardGate[] {
-  return [...run.gates, ...budgetCardGates(run)];
+  return run.dispatchHold !== undefined ? [] : [...run.gates, ...budgetCardGates(run)];
 }
 
 /** One parked run of this project and what it is waiting on. */
@@ -100,6 +100,8 @@ export interface RunGates {
   readonly gates: readonly RunGate[];
   /** Its open budget gates (the budget card's, not the human gate card's). */
   readonly budgetGates: readonly PendingBudgetGate[];
+  /** Admission hold is distinct from a gate; only explicit abandonment is currently available. */
+  readonly dispatchHold?: { readonly sequenceNumber: number };
   /**
    * The nodes whose async media jobs are still in flight, from the same fold of the log. A run with this and no gate is the media-only park:
    * the Home continues it with no decision ({@link isMediaOnlyPark}). Absent reads as none (a stand-in for a read that was not made).
@@ -121,10 +123,14 @@ export interface RunGates {
  * ([ADR-0139](../../../../docs/decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) §3).
  */
 export function isMediaOnlyPark(
-  run: Pick<RunGates, 'gates' | 'budgetGates' | 'pendingMediaJobNodeIds' | 'degraded'>,
+  run: Pick<
+    RunGates,
+    'gates' | 'budgetGates' | 'pendingMediaJobNodeIds' | 'degraded' | 'dispatchHold'
+  >,
 ): boolean {
   return (
     !run.degraded &&
+    run.dispatchHold === undefined &&
     run.gates.length === 0 &&
     run.budgetGates.length === 0 &&
     (run.pendingMediaJobNodeIds?.length ?? 0) > 0
@@ -190,6 +196,7 @@ export function gatesOfRun(
         }),
         budgetGates: pending.pendingBudgetGates,
         pendingMediaJobNodeIds: pending.pendingMediaJobNodeIds,
+        ...(pending.dispatchHold === undefined ? {} : { dispatchHold: pending.dispatchHold }),
       };
     },
   );

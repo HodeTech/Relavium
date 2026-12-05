@@ -214,6 +214,7 @@ import type { HomeStatusReader } from './home-status-facts.js';
 import { nextChatFacts, nextChatSettings, statusDirectory } from './next-chat-facts.js';
 import { RunHost } from './run-host.js';
 import { runMediaContinue } from './media-continue.js';
+import { reviewDispatchAbandon } from './dispatch-abandon.js';
 import { readRunGates } from './run-gates.js';
 import { createNativeConsentPrompter } from './consent-card.js';
 import { resolveHomeChatAgent, type HomeAgentRequest, type HomeChatAgent } from './agent-start.js';
@@ -2574,6 +2575,13 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         },
         // A run parked on media jobs alone has no gate to answer: `Enter` on it asks whether to continue it here (default No), and a Yes is the
         // run host's media resume, on the same prompt channel and the same single flight as a gate answer (ADR-0139 §3, the 2026-11-23 note).
+        abandonDispatch: (runId, reviewedBlockedSequence) =>
+          reviewDispatchAbandon(
+            opened.db,
+            promptFlow,
+            { runId, reviewedBlockedSequence },
+            assertHomeAdmitting,
+          ),
         continueMedia: (runId) =>
           runMediaContinue(
             { host: hostedRuns, flow: promptFlow, assertAdmitting: assertHomeAdmitting },

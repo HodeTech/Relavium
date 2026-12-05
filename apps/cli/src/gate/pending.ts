@@ -101,6 +101,7 @@ export function pendingParkDisplays(events: readonly RunEvent[]): {
   pendingGates: PendingGate[];
   pendingBudgetGates: PendingBudgetGate[];
   pendingMediaJobNodeIds: string[];
+  dispatchHold?: { readonly sequenceNumber: number };
 } {
   const checkpoint = reconstructCheckpointState(events);
   if (checkpoint === undefined)
@@ -116,6 +117,9 @@ export function pendingParkDisplays(events: readonly RunEvent[]): {
         ...(gate.expiresAt === undefined ? {} : { expiresAt: gate.expiresAt }),
       })),
     pendingMediaJobNodeIds: checkpoint.pendingMediaJobs.map((job) => job.nodeId),
+    ...(checkpoint.pendingDispatchHold === undefined
+      ? {}
+      : { dispatchHold: { sequenceNumber: checkpoint.pendingDispatchHold.sequenceNumber } }),
   };
 }
 

@@ -1,5 +1,6 @@
 import type { CheckpointState } from '@relavium/core';
 import type { RunResumeSnapshot } from '@relavium/db';
+import { CATALOG_ADMISSION_VERSIONS } from '@relavium/shared';
 
 import { CliError } from '../process/errors.js';
 
@@ -20,9 +21,17 @@ export function verifyResumeCatalogContract(
       throw new CliError('invalid_invocation', 'The private run has no valid admission record.');
     return 'historical';
   }
+  if (
+    version === CATALOG_ADMISSION_VERSIONS.textData &&
+    snapshot.privateAuthorityBindingJson === null
+  )
+    throw new CliError('invalid_invocation', 'The text/data run has no private authority binding.');
   // A strictly reconstructed budget rejection sends no work, regardless of the catalog.
   if (rejectsBudget) return 'candidate-aware';
-  if (version !== 1)
+  if (
+    version !== CATALOG_ADMISSION_VERSIONS.staging &&
+    version !== CATALOG_ADMISSION_VERSIONS.textData
+  )
     throw new CliError(
       'invalid_invocation',
       'This run requires a newer admission contract. Continue using a compatible Relavium version.',

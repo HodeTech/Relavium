@@ -895,6 +895,9 @@ export interface HomeControllerDeps {
    * `Esc`); it holds the native action for as long as the question is open. Absent ⇒ such a run says it cannot be continued here.
    */
   readonly continueMedia?: ((runId: string) => Promise<string | undefined>) | undefined;
+  readonly abandonDispatch?:
+    | ((runId: string, reviewedSequence: number) => Promise<string | undefined>)
+    | undefined;
   /** How long a confirmed exit waits for the run to settle before it abandons it (default {@link HOSTED_RUN_EXIT_GRACE_MS}). */
   readonly exitGraceMs?: number;
   /**
@@ -2206,6 +2209,21 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         back,
         from,
       );
+      return false;
+    }
+    if (run.dispatchHold !== undefined) {
+      const abandon = deps.abandonDispatch;
+      if (abandon === undefined || deps.hostedRuns?.snapshot().active?.runId === runId) {
+        notParked(runId, 'Model admission needs review. The run is retained.', back, from);
+        return false;
+      }
+      const sequence = run.dispatchHold.sequenceNumber;
+      openNativeAction(async () => {
+        const notice = await abandon(runId, sequence);
+        if (exiting) return;
+        set({ ...parkedPatch() });
+        if (notice !== undefined) notParked(runId, notice, back, from);
+      }, 'Review protected run');
       return false;
     }
     const gates = cardGatesOf(run);

@@ -31,10 +31,19 @@ describe('durable catalog contract', () => {
   });
 
   it('allows a strictly matched future contract only for budget rejection', () => {
-    const future = { ...snapshot, catalogAdmissionVersion: 2 };
-    const event = { catalogAdmissionVersion: 2 };
+    const future = { ...snapshot, catalogAdmissionVersion: 3 };
+    const event = { catalogAdmissionVersion: 3 };
     expect(() => verifyResumeCatalogContract(future, event, false)).toThrow('newer');
     expect(verifyResumeCatalogContract(future, event, true)).toBe('candidate-aware');
+  });
+
+  it('distinguishes v2 from staging and requires its private binding', () => {
+    const event = { catalogAdmissionVersion: 2 };
+    const marked = { ...snapshot, catalogAdmissionVersion: 2 };
+    expect(() => verifyResumeCatalogContract(marked, event, true)).toThrow('private authority');
+    expect(
+      verifyResumeCatalogContract({ ...marked, privateAuthorityBindingJson: '{}' }, event, false),
+    ).toBe('candidate-aware');
   });
 
   it('refuses an unmarked private binding instead of interpreting it as legacy', () => {
