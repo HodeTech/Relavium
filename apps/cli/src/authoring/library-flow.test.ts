@@ -7,11 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createProviderResolver } from '../engine/providers.js';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
+import { preparePrivateDraft } from './private-drafts.js';
+import * as sampleBackend from './draft-sample.js';
 import { bundledTemplates, prepareBundledTemplate } from './bundled-library.js';
 import {
   createAuthoringPort,
   libraryChoices,
   runAuthoringFlow,
+  runDraftSampleFlow,
   type AuthoringPort,
 } from './flow.js';
 import {
@@ -340,6 +343,191 @@ describe('native source-qualified library review', () => {
       expect(f.port.current()).toBe(prior);
       expect(readdirSync(cwd)).toEqual([]);
     } finally {
+      f.channel.ui.dispose();
+    }
+  });
+
+  it.each(['review', 'copy-model', 'discard'] as const)(
+    '%s refuses changed personal metadata even when id and digest still match',
+    async (action) => {
+      const f = fixture();
+      const prior = prepareBundledTemplate('pr-description-reviewer', f.port.options);
+      f.port.setCurrent(prior);
+      const id = f.port.currentReceipt();
+      if (id === undefined) throw new Error('missing receipt');
+      const record = f.port.personalLibrary.keep('library-session', {
+        id,
+        draft: prior,
+        digest: workflowSourceDigest(prior.content),
+      });
+      const list = vi.spyOn(f.port.personalLibrary, 'list');
+      const discard = vi.spyOn(f.port.personalLibrary, 'discard');
+      const operation = runAuthoringFlow(f.port, 'chat', true, 'browse-personal-library');
+      try {
+        await f.choose(`item:${record.id}`);
+        await f.choose(action);
+        if (action === 'copy-model') {
+          await f.choose('copy');
+        }
+        if (action === 'discard') await f.settle('Discard this exact personal');
+        else await f.settle('Replace it?');
+        list.mockReturnValue([
+          {
+            ...record,
+            origin: { ...record.origin, ownerSessionId: 'changed-owner' },
+          },
+        ]);
+        if (action === 'discard') f.press('y', { ...none, ctrl: true });
+        else await f.choose('replace');
+        await f.settle('Personal copy changed');
+        f.press('', { ...none, return: true });
+        await operation;
+        expect(f.port.current()).toBe(prior);
+        expect(f.port.currentReceipt()).toBe(id);
+        expect(discard).not.toHaveBeenCalled();
+        expect(f.generate).not.toHaveBeenCalled();
+        expect(f.launch).not.toHaveBeenCalled();
+      } finally {
+        list.mockRestore();
+        discard.mockRestore();
+        f.channel.ui.dispose();
+      }
+    },
+  );
+
+  it('filters captured personal inventory without extra store reads or definition parsing', async () => {
+    const f = fixture();
+    const keep = (template: string) => {
+      const draft = prepareBundledTemplate(template, f.port.options);
+      f.port.setCurrent(draft);
+      const id = f.port.currentReceipt();
+      if (id === undefined) throw new Error('missing receipt');
+      return f.port.personalLibrary.keep('library-session', {
+        id,
+        draft,
+        digest: workflowSourceDigest(draft.content),
+      });
+    };
+    const first = keep('pr-description-reviewer');
+    const second = keep('technical-documentation-reviewer');
+    const list = vi.spyOn(f.port.personalLibrary, 'list');
+    const operation = runAuthoringFlow(f.port, 'chat', true, 'browse-personal-library');
+    try {
+      const search = async (query: string) => {
+        await f.choose('search');
+        await f.settle('Search by definition name');
+        f.channel.ui.paste(query);
+        f.press('', { ...none, return: true });
+      };
+      await search('technical documentation');
+      await f.settle('1 match');
+      const ids = () => f.channel.ui.getSnapshot().options.map(({ value }) => value);
+      expect(ids()).toContain(`item:${second.id}`);
+      expect(ids()).not.toContain(`item:${first.id}`);
+      await search('no such template');
+      await f.settle('0 matches');
+      expect(f.channel.ui.getSnapshot().details).toContain('No matching personal definitions.');
+      await f.choose('clear-filter');
+      await f.settle('Personal library · 1/1');
+      expect(ids()).toContain(`item:${first.id}`);
+      expect(ids()).toContain(`item:${second.id}`);
+      expect(list).toHaveBeenCalledOnce();
+      await f.choose('close');
+      await operation;
+      expect(f.generate).not.toHaveBeenCalled();
+    } finally {
+      list.mockRestore();
+      f.channel.ui.dispose();
+    }
+  });
+
+  it('does not offer current-model copy for a nonminimal agent', async () => {
+    const f = fixture();
+    const draft = preparePrivateDraft(
+      'agent',
+      JSON.stringify({
+        id: 'nonminimal-reviewer',
+        provider: 'anthropic',
+        model: 'claude-haiku-5-5',
+        system_prompt: 'Summarize the supplied text.',
+        tools: [],
+        temperature: 0.7,
+      }),
+      { ...f.port.options, parentGrants: () => new Set<string>(), assertAdmitting: () => {} },
+    ).draft;
+    f.port.setCurrent(draft);
+    const id = f.port.currentReceipt();
+    if (id === undefined) throw new Error('missing receipt');
+    const record = f.port.personalLibrary.keep('library-session', {
+      id,
+      draft,
+      digest: workflowSourceDigest(draft.content),
+    });
+    const operation = runAuthoringFlow(f.port, 'chat', true, 'browse-personal-library');
+    try {
+      await f.choose(`item:${record.id}`);
+      await f.settle('Personal ·');
+      expect(f.channel.ui.getSnapshot().options.map(({ value }) => value)).not.toContain(
+        'copy-model',
+      );
+      expect(f.channel.ui.getSnapshot().details).toContain(
+        'Current-model copy unavailable for this definition.',
+      );
+      await f.choose('close');
+      await operation;
+      expect(f.port.current()).toBe(draft);
+      expect(f.generate).not.toHaveBeenCalled();
+    } finally {
+      f.channel.ui.dispose();
+    }
+  });
+
+  it('offers definition-only retention after a sample result and preserves the result on denial or keep', async () => {
+    const f = fixture();
+    const draft = prepareBundledTemplate('pr-description-reviewer', f.port.options);
+    f.port.setCurrent(draft);
+    const receipt = f.port.currentReceipt();
+    const sampleTest = vi.spyOn(sampleBackend, 'testDraftOnText').mockResolvedValue({
+      kind: 'completed',
+      text: 'Sample result sentinel',
+      usage: { input: 3, output: 2 },
+    });
+    const operation = runDraftSampleFlow(f.port, 'A short sample');
+    try {
+      await f.settle('Review exact');
+      while (f.channel.ui.getSnapshot().options.some(({ value }) => value === 'next')) {
+        await f.choose('next');
+        await vi.waitFor(() => expect(f.channel.ui.getSnapshot().kind).toBe('select'));
+      }
+      await f.choose('confirm');
+      await f.settle('Test this reviewed agent');
+      f.press('y', { ...none, ctrl: true });
+      await f.settle('Sample result');
+      expect(f.channel.ui.getSnapshot().details).toContain('Sample result sentinel');
+      expect(f.port.personalLibrary.list()).toEqual([]);
+      await f.choose('keep-library');
+      await f.settle('Keep a personal copy');
+      expect(f.channel.ui.getSnapshot().details.join(' ')).toContain('sample output is not stored');
+      f.press('n', { ...none, ctrl: true });
+      await f.settle('Sample result');
+      expect(f.channel.ui.getSnapshot().details).toContain('Sample result sentinel');
+      expect(f.port.personalLibrary.list()).toEqual([]);
+      await f.choose('keep-library');
+      await f.settle('Keep a personal copy');
+      f.press('y', { ...none, ctrl: true });
+      await f.settle('Sample result');
+      expect(f.channel.ui.getSnapshot().details).toContain('Sample result sentinel');
+      const copies = f.port.personalLibrary.list();
+      expect(copies).toHaveLength(1);
+      expect(copies[0]?.content).toBe(draft.content);
+      expect(JSON.stringify(copies)).not.toContain('Sample result sentinel');
+      expect(f.port.current()).toBe(draft);
+      expect(f.port.currentReceipt()).toBe(receipt);
+      await f.choose('close');
+      await operation;
+      expect(sampleTest).toHaveBeenCalledOnce();
+    } finally {
+      sampleTest.mockRestore();
       f.channel.ui.dispose();
     }
   });

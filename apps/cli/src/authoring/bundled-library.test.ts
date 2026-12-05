@@ -18,6 +18,7 @@ import type { DraftHostOptions, DraftRoute } from './draft.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
 import {
   bundledTemplates,
+  canPreparePersonalAgentOnSelectedModel,
   prepareBundledTemplate,
   preparePersonalAgentOnSelectedModel,
 } from './bundled-library.js';
@@ -200,11 +201,11 @@ describe('offline bundled text templates', () => {
     }
   });
   function recordFor(value: unknown) {
-    const content = serializeAuthored(
-      detectAndParse(JSON.stringify(value), 'personal fixture', '.agent.yaml'),
-    );
+    const parsed = detectAndParse(JSON.stringify(value), 'personal fixture', '.agent.yaml');
+    const content = serializeAuthored(parsed);
     return Object.freeze({
       kind: 'agent' as const,
+      slug: parsed.slug,
       content,
       digest: workflowSourceDigest(content),
     });
@@ -223,6 +224,7 @@ describe('offline bundled text templates', () => {
   it('explicitly copies a minimal personal agent with the selected model, keeping all other data and the original untouched', () => {
     const record = recordFor(personalAgent);
     const before = { ...record };
+    expect(canPreparePersonalAgentOnSelectedModel(record, options)).toBe(true);
     const draft = preparePersonalAgentOnSelectedModel(record, {
       ...options,
       route: () => ({ ...route, temperature: 0 }),
@@ -254,6 +256,7 @@ describe('offline bundled text templates', () => {
     for (const changed of [
       { ...record, kind: 'workflow' as const },
       { ...record, digest: '0'.repeat(64) },
+      { ...record, slug: 'mismatched-slug' },
       {
         ...record,
         content: record.content + '\n',
@@ -266,6 +269,7 @@ describe('offline bundled text templates', () => {
       recordFor({ ...personalAgent, fallback_chain: [] }),
       recordFor({ ...personalAgent, mcp_servers: [] }),
     ]) {
+      expect(canPreparePersonalAgentOnSelectedModel(changed, options)).toBe(false);
       expect(() => preparePersonalAgentOnSelectedModel(changed, options)).toThrow(
         /canonical, minimal tool-free/,
       );
@@ -286,6 +290,7 @@ describe('offline bundled text templates', () => {
       { ...options, route: () => ({ provider: 'anthropic' as const, model: 'unknown' }) },
       { ...options, providers: { ...providers, endpointKind: () => 'custom' as const } },
     ]) {
+      expect(canPreparePersonalAgentOnSelectedModel(record, changed)).toBe(false);
       expect(() => preparePersonalAgentOnSelectedModel(record, changed)).toThrow(
         /verified official text model/,
       );
@@ -294,5 +299,17 @@ describe('offline bundled text templates', () => {
     expect(keyFor).not.toHaveBeenCalled();
     expect(resolveProvider).not.toHaveBeenCalled();
     expect(launch).not.toHaveBeenCalled();
+  });
+  it('does not hide an unexpected host fault behind an unavailable variant choice', () => {
+    const fault = new Error('fixture host fault');
+    const changed = {
+      ...options,
+      assertAdmitting: () => {
+        throw fault;
+      },
+    };
+    expect(() => canPreparePersonalAgentOnSelectedModel(recordFor(personalAgent), changed)).toThrow(
+      fault,
+    );
   });
 });

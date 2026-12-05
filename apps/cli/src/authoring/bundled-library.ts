@@ -207,6 +207,13 @@ export function prepareBundledTemplate(id: string, options: DraftHostOptions): A
   );
 }
 
+/** A closed local preparation refusal, not a general host/storage failure. */
+class TemplatePreparationRefusal extends CliError {
+  constructor(message: string) {
+    super('invalid_invocation', message);
+  }
+}
+
 function prepareOnSelectedRoute(
   kind: AuthoredKind,
   definition: TemplateSpec['definition'],
@@ -216,8 +223,7 @@ function prepareOnSelectedRoute(
   const selected = options.route?.();
   const providers = options.providers;
   if (selected === undefined || providers === undefined)
-    throw new CliError(
-      'invalid_invocation',
+    throw new TemplatePreparationRefusal(
       'Select a verified official text model before opening a template.',
     );
   const route: DraftRoute = { provider: selected.provider, model: selected.model };
@@ -228,8 +234,7 @@ function prepareOnSelectedRoute(
       current.model !== route.model ||
       verifiedOfficialTextRoute(providers, route.provider, route.model) === undefined
     )
-      throw new CliError(
-        'invalid_invocation',
+      throw new TemplatePreparationRefusal(
         'Select a verified official text model before opening a template.',
       );
   };
@@ -252,7 +257,7 @@ function prepareOnSelectedRoute(
     return prepared.draft;
   } catch (error) {
     if (error instanceof AuthoringError || error instanceof WorkflowParseError)
-      throw new CliError('invalid_invocation', invalidMessage);
+      throw new TemplatePreparationRefusal(invalidMessage);
     throw error;
   }
 }
@@ -271,12 +276,19 @@ const MINIMAL_AGENT_FIELDS: ReadonlySet<string> = new Set([
  * Rebinding the route cannot silently strip optional runtime settings. No
  * original route compatibility assumption is needed to validate its bytes;
  * the selected replacement route must pass current positive validation. */
+interface PersonalAgentDefinition {
+  readonly kind: AuthoredKind;
+  readonly slug: string;
+  readonly content: string;
+  readonly digest: string;
+}
+
 export function preparePersonalAgentOnSelectedModel(
-  record: { readonly kind: AuthoredKind; readonly content: string; readonly digest: string },
+  record: PersonalAgentDefinition,
   options: DraftHostOptions,
 ): ArtifactDraft {
   options.assertAdmitting?.();
-  const { kind, content, digest } = record;
+  const { kind, slug, content, digest } = record;
   const invalid =
     'Only a canonical, minimal tool-free personal agent can be copied with the selected model.';
   if (
@@ -286,28 +298,43 @@ export function preparePersonalAgentOnSelectedModel(
     workflowSourceDigest(content) !== digest ||
     redactSourceExcerpt(content) !== content
   )
-    throw new CliError('invalid_invocation', invalid);
+    throw new TemplatePreparationRefusal(invalid);
   let agent: AgentDefinition;
   try {
     const parsed = detectAndParse(content, 'personal template', '.agent.yaml');
-    if (parsed.kind !== 'agent' || serializeAuthored(parsed) !== content)
-      throw new CliError('invalid_invocation', invalid);
+    if (parsed.kind !== 'agent' || parsed.slug !== slug || serializeAuthored(parsed) !== content)
+      throw new TemplatePreparationRefusal(invalid);
     validateGeneratedArtifact(parsed);
     agent = parsed.definition;
   } catch (error) {
     if (error instanceof AuthoringError || error instanceof WorkflowParseError)
-      throw new CliError('invalid_invocation', invalid);
+      throw new TemplatePreparationRefusal(invalid);
     throw error;
   }
   if (
     Object.keys(agent).some((field) => !MINIMAL_AGENT_FIELDS.has(field)) ||
     agent.tools?.length !== 0
   )
-    throw new CliError('invalid_invocation', invalid);
+    throw new TemplatePreparationRefusal(invalid);
   return prepareOnSelectedRoute(
     'agent',
     (route) => ({ ...agent, ...route }),
     options,
     'The personal agent copy is not valid for the selected text route.',
   );
+}
+
+/** Eligibility uses precisely the copy's validation and route checks. A
+ * known local refusal hides the choice; unexpected host failures propagate. */
+export function canPreparePersonalAgentOnSelectedModel(
+  record: PersonalAgentDefinition,
+  options: DraftHostOptions,
+): boolean {
+  try {
+    preparePersonalAgentOnSelectedModel(record, options);
+    return true;
+  } catch (error) {
+    if (error instanceof TemplatePreparationRefusal) return false;
+    throw error;
+  }
 }

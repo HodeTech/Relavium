@@ -12,6 +12,8 @@ import * as preflight from '../authoring/preflight.js';
 import { DEFAULT_CHAT_MODEL } from '../chat/default-agent.js';
 import { scriptedProvider, textTurn } from '../chat/test-support.js';
 import { createProviderResolver } from '../engine/providers.js';
+import { parseReportLine } from '../popups/report-port.js';
+import { reportRig } from '../popups/report.test-support.js';
 import type { QueuedTurnAdmission } from '../render/tui/queue-host.js';
 import { captureIo, CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { chatCommand, type ChatDriveContext } from './chat.js';
@@ -375,6 +377,53 @@ it('prepares an explicitly requested project agent without a private receipt or 
     false,
     [TEXT_AGENT],
   );
+});
+
+it('opens /library with the production standalone chat port and loads a bundled preview without a provider call', async () => {
+  await chat(async (ctx, requests) => {
+    const prompt = ctx.modePrompt;
+    const reports = ctx.reports;
+    if (prompt === undefined || reports?.library === undefined)
+      throw new Error('expected live authoring port');
+    prompt.ui.bindVisibility(() => true);
+    prompt.ready(async (publish) => {
+      await publish?.();
+    });
+    const rig = reportRig();
+    const line = parseReportLine('/library');
+    if (line === undefined) throw new Error('library command not registered');
+    expect(rig.open(reports, line).opened).toBe(true);
+    expect(rig.words()).toContain('Bundled');
+    expect(rig.words()).toContain('Personal');
+    expect(rig.words()).toContain('Temporary');
+    rig.show();
+    rig.clock.advance(6000);
+    rig.press('', { return: true });
+    await vi.waitFor(() => expect(prompt.ui.getSnapshot().message).toContain('Bundled library'));
+    const enter = () => {
+      prompt.ui.shown(prompt.ui.getSnapshot());
+      elapsed += 6000;
+      prompt.ui.input('', { ...NONE, return: true });
+    };
+    enter();
+    await vi.waitFor(() =>
+      expect(prompt.ui.getSnapshot().message).toContain('PR description reviewer'),
+    );
+    enter();
+    await vi.waitFor(() => expect(prompt.ui.getSnapshot().message).toContain('validated YAML'));
+    expect(reports.library?.current()).toMatchObject({
+      kind: 'agent',
+      reviewOnly: true,
+      tools: [],
+    });
+    expect(requests).toHaveLength(0);
+    expect(existsSync(join(home, '.relavium', 'library-v1'))).toBe(false);
+    expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+    prompt.ui.shown(prompt.ui.getSnapshot());
+    elapsed += 6000;
+    prompt.ui.input('', { ...NONE, escape: true });
+    await vi.waitFor(() => expect(prompt.ui.getSnapshot().active).toBe(false));
+  });
 });
 
 it('keeps an ordinary PR review request in chat', async () => {

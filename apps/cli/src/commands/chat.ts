@@ -2533,10 +2533,10 @@ function foregroundDraftNextAction(draft: ArtifactDraft, options: DraftHostOptio
       ? 'Say “review draft” to inspect, save to the project, and independently confirm a run.'
       : 'Say “review draft” to inspect and save the project agent. Open /agents from Home to start it.';
   if (canTestDraft(draft, options))
-    return 'Test on text: say “test draft: <sample>”. Or “review draft” to inspect or keep it privately. Text sample only; no private runtime.';
+    return 'Test on text: say “test draft: <sample>”. Or “review draft” to inspect, keep privately or copy to your library. Text sample only; no private runtime.';
   if (draft.kind === 'workflow')
-    return 'Say “review draft” to inspect or keep it privately. To run a project workflow, start with “replace draft: Create a project workflow…”; save and launch are separate.';
-  return 'Say “review draft” to inspect or keep it privately. To create a project agent, start with “replace draft: Create a project agent…”.';
+    return 'Say “review draft” to inspect, keep privately or copy to your library. To run a project workflow, start with “replace draft: Create a project workflow…”; save and launch are separate.';
+  return 'Say “review draft” to inspect, keep privately or copy to your library. To create a project agent, start with “replace draft: Create a project agent…”.';
 }
 
 export function createChatLineHandler(

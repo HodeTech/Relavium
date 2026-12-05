@@ -2044,6 +2044,28 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     const props = captured;
     if (props === undefined) throw new Error('the injected render was never invoked');
     try {
+      const homeNative = props.nativePrompt;
+      if (homeNative === undefined) throw new Error('missing native Home prompt');
+      type(props, '/library');
+      props.controller.handleKey('', ENTER);
+      await vi.waitFor(
+        () => expect(homeNative.getSnapshot().message).toContain('Choose a library source'),
+        {
+          timeout: WAIT_MS,
+        },
+      );
+      expect(homeNative.getSnapshot().options.map((option) => option.label)).toEqual([
+        'Bundled',
+        'Personal',
+        'Project',
+      ]);
+      expect(requests).toHaveLength(0);
+      homeNative.shown(homeNative.getSnapshot());
+      homeNative.input('', { ...NATIVE_RETURN, return: false, escape: true });
+      await vi.waitFor(() => expect(props.controller.getSnapshot().nativeActionBusy).toBe(false), {
+        timeout: WAIT_MS,
+      });
+      expect(props.controller.getSnapshot().mode).toBe('home');
       type(props, 'hello');
       props.controller.handleKey('', ENTER);
       await vi.waitFor(
