@@ -1628,7 +1628,7 @@ describe('chatCommand', () => {
     // The zero-config model is the starter table's Anthropic entry since MVP-11 unit 6 (ADR-0146 §6, ruled: Haiku 5.5).
     expect(out).toMatch(new RegExp(`Model\\s+${DEFAULT_CHAT_MODEL}`, 'u'));
     // A headless chat has no question card, so the grant's `ask_user` is not offered and the notice says so (the count leads).
-    expect(out).toMatch(/Tools\s+8 of 17 offered:/u);
+    expect(out).toMatch(/Tools\s+8 of 23 offered:/u);
     expect(out).toContain(`ask_user ${NOT_WIRED_MARK}`);
     expect(out).toContain(`propose_note ${NOT_WIRED_MARK}`);
     expect(out).toContain(`recall_note ${NOT_WIRED_MARK}`);
@@ -1688,7 +1688,7 @@ describe('chatCommand', () => {
   });
 
   it('an interactive chat hands the driver a view that names the file and marks only what ITS host does not wire (a question card is wired there)', async () => {
-    const file = writeCatalogAgent(['read_file', 'ask_user', 'invoke_agent']);
+    const file = writeCatalogAgent(['read_file', 'ask_user', 'read_media']);
     const { d } = deps([], [textTurn('unused')]);
     const seen: { label: string | undefined; unwired: readonly boolean[] | undefined }[] = [];
     await chatCommand(
@@ -1707,7 +1707,7 @@ describe('chatCommand', () => {
         },
       },
     );
-    // `ask_user` is offered where a person can answer; `invoke_agent` is wired nowhere.
+    // `ask_user` is offered where a person can answer; `read_media` has no delegate here.
     expect(seen).toEqual([{ label: AGENT_LABEL, unwired: [false, false, true] }]);
   });
 

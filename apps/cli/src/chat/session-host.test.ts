@@ -238,6 +238,33 @@ async function build(overrides: Partial<Parameters<typeof buildChatSession>[0]> 
 }
 
 describe('buildChatSession', () => {
+  it('offers the delegation tools only when a delegation port is wired', async () => {
+    const without = await build();
+    expect(without.wiredTools).not.toContain('delegate_task');
+    expect(without.wiredTools).not.toContain('invoke_agent');
+
+    const withDelegation = await build({
+      delegation: {
+        invokeAgent: () => Promise.resolve({ status: 'refused', reason: 'no catalog' }),
+        listAgents: () => Promise.resolve([]),
+        delegateTask: (spec) => Promise.resolve({ status: 'refused', reason: spec.name }),
+        delegationStatus: () => Promise.resolve([]),
+        delegationControl: () => Promise.resolve({ status: 'refused', reason: 'none' }),
+        saveAgent: () => Promise.resolve({ status: 'refused', reason: 'none' }),
+      },
+    });
+    expect(withDelegation.wiredTools).toEqual(
+      expect.arrayContaining([
+        'list_agents',
+        'invoke_agent',
+        'delegate_task',
+        'delegation_status',
+        'delegation_control',
+        'save_agent',
+      ]),
+    );
+  });
+
   const replayModes: readonly ChatMode[] = ['ask', 'plan', 'accept-edits', 'auto'];
   it.each(replayModes)(
     'replays the ordinary verification loop and its intervening edit in %s',

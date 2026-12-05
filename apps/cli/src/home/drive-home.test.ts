@@ -3186,7 +3186,7 @@ workflow:
     });
 
     it('the `/agent` popup of a chat started by `c` names the file the detail showed and marks the tool the Home’s chat does not wire; a `/clear` holds the definition and names no file', async () => {
-      writeProjectAgent(['  - invoke_agent']);
+      writeProjectAgent(['  - read_media']);
       const { providers } = capturingResolver([textTurn('first')]);
       const { props, running, popups } = await onDetail({ providers });
       popups.input('c', {});
@@ -3204,7 +3204,7 @@ workflow:
       const drawn = await openedReport(props, 'agent');
       expect(drawn).toMatch(/File\s+\.relavium[\\/]agents[\\/]reviewer\.agent\.yaml/u);
       expect(drawn).toMatch(/Tools\s+2 of 3 offered: read_file, search_files,/u);
-      expect(drawn).toContain('invoke_agent (not available in this chat)');
+      expect(drawn).toContain('read_media (not available in this chat)');
       closeReport(props);
 
       // A `/clear` rebinds the definition the session holds, with no file behind it: the view names none, and still marks the same tool.

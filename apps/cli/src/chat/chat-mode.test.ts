@@ -91,10 +91,18 @@ describe('isGovernedTool — mirrors the registry governedAction (advertise-filt
         'mcp_call',
         'read_clipboard',
         'notify',
+        'save_agent',
       ]),
     );
     // Explicit negatives for the read-only tools the positive cases above don't name.
-    for (const id of ['read_media', 'invoke_agent']) {
+    for (const id of [
+      'read_media',
+      'list_agents',
+      'invoke_agent',
+      'delegate_task',
+      'delegation_status',
+      'delegation_control',
+    ]) {
       expect(isGovernedTool(builtin(id))).toBe(false);
     }
   });

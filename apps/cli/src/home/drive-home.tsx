@@ -82,6 +82,8 @@ import {
   type BuiltChatSession,
   type ChatBudgetWarning,
 } from '../chat/session-host.js';
+import { createDelegationPort, type DelegationPort } from '../delegation/port.js';
+import { createDelegationSessionFactory } from '../delegation/session.js';
 import { type ChatRequestContext } from '../chat/request-context-port.js';
 import type { ChatUndo } from '../undo/session.js';
 import { assembleDoctorProbes } from '../chat/doctor-host.js';
@@ -1061,7 +1063,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     const wireHomeChatSession = async (
       built: BuiltChatSession,
       store: ChatStoreController,
-      opts: { readonly open: boolean; readonly initialSequenceNumber?: number },
+      opts: {
+        readonly open: boolean;
+        readonly initialSequenceNumber?: number;
+        /** The port whose delegates the build already captured (a restore); absent ⇒ this call creates and binds one. */
+        readonly delegationPort?: DelegationPort;
+      },
     ): Promise<HomeChatSession> => {
       let frame: ReturnType<typeof setInterval> | undefined;
       let unsubscribe: (() => void) | undefined;
@@ -1070,6 +1077,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       try {
         built.workOwner?.assertAdmitting();
         ownership?.surface.work.assertAdmitting();
+        const delegationPort = opts.delegationPort ?? createDelegationPort();
         // Surface any config-level MCP tools the build skipped through the chat's ⚠ warnings channel (NOT stderr,
         // which would corrupt the live TUI) — parity with `relavium chat`'s surfaceMcpSkipped. It holds for the whole session (the tool stays
         // skipped), so it is not consumed by the first message the way a turn's warning is.
@@ -1162,6 +1170,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           settings,
           setAnnouncer,
           resumeAfterFailedClear,
+          delegationHost,
         } = createChatLineHandler(
           {
             built,
@@ -1172,6 +1181,26 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             startingModes,
             sendGuard,
             authoringServices: { providers, mcpSecretResolver },
+            delegation: {
+              port: delegationPort,
+              buildSession: createDelegationSessionFactory({
+                buildSession: deps.buildSession ?? buildChatSession,
+                cwd: built.context.workingDir,
+                projectConfigDir,
+                homeDir,
+                providers,
+                chat: config.chat,
+                now,
+                uuid,
+                ...(fsPolicy === undefined ? {} : { fsPolicy }),
+                ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
+                ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
+              }),
+              projectConfigDir,
+              homeDir,
+              providers,
+              parentMaxCostMicrocents: config.chat.maxCostMicrocents,
+            },
           },
           {
             ...deps,
@@ -1291,6 +1320,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               };
         const finishTeardown = async (): Promise<void> => {
           setAnnouncer(undefined);
+          await (delegationHost?.close() ?? Promise.resolve());
           if (ownedTeardown !== undefined) return ownedTeardown();
           cancelOnce(); // the session's sole terminal — persister marks the row 'ended'
           closeQuietly(deps.io, 'tool previews', store.sealToolPreviews);
@@ -1409,6 +1439,15 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                     flow: nativePrompt.flow,
                     assertAdmitting: assertHomeAdmitting,
                     notice: (message) => notifications.notify(message, homeAnnouncements),
+                    ...(delegationHost === undefined
+                      ? {}
+                      : {
+                          delegations: {
+                            list: () => delegationHost.list(),
+                            result: (id: string) => delegationHost.result(id),
+                            stop: (id: string) => delegationHost.stop(id),
+                          },
+                        }),
                   }),
                   ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
                   // `[c] copy` rides the Home's one clipboard closure, as `/copy` and the doctor's `[c]` do.
@@ -1521,6 +1560,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // The Home is always a terminal with a person at it: it can always ask (ADR-0132).
         const askPort = createAskUserPort();
         askPort.bind(store);
+        const delegationPort = createDelegationPort();
         // A `/clear` rebinds the agent the session already holds; `c` binds the definition the one read above produced. Neither reads a file, and
         // the file's path rides with the second so the consent prompt names it (ADR-0084 §7).
         const boundAgent = boundAgentOptions(bound, resolvedAgent);
@@ -1544,6 +1584,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             },
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
+            ...(delegationPort === undefined ? {} : { delegation: delegationPort.delegates }),
             operatorHomeDir: homeDir,
             operatorConfigPath:
               deps.global.configPath === undefined ? undefined : start.loaded.globalConfigPath,
@@ -1624,7 +1665,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         ownership?.surface.work.assertAdmitting();
         if ((bound?.undo?.describe().files ?? 0) > 0)
           store.notice('Resume the previous chat and open /undo to see its covered changes.');
-        return wireHomeChatSession(built, store, { open: true });
+        return wireHomeChatSession(built, store, { open: true, delegationPort });
       });
 
     // Reseat the in-Home chat onto a NEW model (ADR-0059) — the counterpart of the standalone `chat` reseat. Reload
@@ -1704,6 +1745,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // store` and would TDZ-crash under the same condition it was protected against.
         const storeRef: { current?: ChatStoreController } = {};
         const askPort = createAskUserPort();
+        const delegationPort = createDelegationPort();
         const pendingNotes: string[] = [];
         const noteToStore = (text: string): undefined => {
           if (storeRef.current !== undefined) storeRef.current.notice(text);
@@ -1731,6 +1773,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             onRequestContextSent: noteToStore,
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
+            ...(delegationPort === undefined ? {} : { delegation: delegationPort.delegates }),
             operatorHomeDir: homeDir,
             operatorConfigPath:
               deps.global.configPath === undefined ? undefined : start.loaded.globalConfigPath,
@@ -1841,6 +1884,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           return await wireHomeChatSession(built, store, {
             open: false,
             initialSequenceNumber: built.nextSequenceNumber,
+            delegationPort,
           });
         } catch (cause) {
           if (!transferred && host === undefined) await closeFailedUnownedBuild(built);

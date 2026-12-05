@@ -69,6 +69,12 @@ describe('buildDefaultChatAgent', () => {
       'move_file',
       'delete_file',
       'text_perspectives',
+      'list_agents',
+      'invoke_agent',
+      'delegate_task',
+      'delegation_status',
+      'delegation_control',
+      'save_agent',
     ]);
     expect(agent.system_prompt).toContain('same turn');
     // ADR-0132: the prompt prefers the question tool only where it exists, and never promises it.
@@ -210,10 +216,20 @@ describe('isBuiltInChatAgent: the whole definition is the built-in one, not a su
 });
 
 it('recognises all frozen prompts and grants alongside the current definition', () => {
-  const [latest, beforePerspectives, beforeAuto, skills, notes, git, foundation, legacy] =
-    RECOGNISED_BUILT_IN_DEFINITIONS;
+  const [
+    latest,
+    beforeDelegation,
+    beforePerspectives,
+    beforeAuto,
+    skills,
+    notes,
+    git,
+    foundation,
+    legacy,
+  ] = RECOGNISED_BUILT_IN_DEFINITIONS;
   if (
     latest === undefined ||
+    beforeDelegation === undefined ||
     beforePerspectives === undefined ||
     beforeAuto === undefined ||
     skills === undefined ||
@@ -222,15 +238,33 @@ it('recognises all frozen prompts and grants alongside the current definition', 
     foundation === undefined ||
     legacy === undefined
   )
-    throw new Error('Expected eight built-in definitions');
+    throw new Error('Expected nine built-in definitions');
   expect(createHash('sha256').update(legacy.systemPrompt).digest('hex')).toBe(
     '96d40ca32d8aed31878cf7b62e4e0a3b5f7ca8d760678826746f361e2dbf3e2c',
   );
   const current = buildDefaultChatAgent(DEFAULT_CHAT_MODEL);
   expect(current.system_prompt).toBe(latest.systemPrompt);
   expect(current.tools).toEqual(latest.tools);
-  // the previous release's definition (before `auto` acted on its own) is still the built-in one for a session saved with it
-  expect(latest.tools).toEqual([...beforePerspectives.tools, 'text_perspectives']);
+  // The release before delegation is still the built-in one for a session saved with it; the current grant is
+  // that release plus the six delegation tools.
+  expect(beforeDelegation.tools).toEqual([...beforePerspectives.tools, 'text_perspectives']);
+  expect(latest.tools).toEqual([
+    ...beforeDelegation.tools,
+    'list_agents',
+    'invoke_agent',
+    'delegate_task',
+    'delegation_status',
+    'delegation_control',
+    'save_agent',
+  ]);
+  expect(latest.systemPrompt).toContain('Delegation:');
+  expect(
+    isBuiltInChatAgent({
+      ...current,
+      system_prompt: beforeDelegation.systemPrompt,
+      tools: [...beforeDelegation.tools],
+    }),
+  ).toBe(true);
   expect(
     isBuiltInChatAgent({
       ...current,

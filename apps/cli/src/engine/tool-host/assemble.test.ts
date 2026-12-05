@@ -413,11 +413,16 @@ describe('wiredToolIds (advertise-filter)', () => {
         .sort(),
     ).toEqual([
       'ask_user',
+      'delegate_task',
+      'delegation_control',
+      'delegation_status',
       'invoke_agent',
+      'list_agents',
       'propose_note',
       'read_media',
       'read_skill_file',
       'recall_note',
+      'save_agent',
       'text_perspectives',
       'use_skill',
     ]);

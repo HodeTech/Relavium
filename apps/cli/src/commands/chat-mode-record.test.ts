@@ -598,7 +598,7 @@ describe('createChatLineHandler over a real session, store and persister: what t
   it('rejects activity arguments in a Home chat without dispatching a model turn', async () => {
     const r = await made(true, 'home-chat');
     await r.handler.processLine('/activity extra');
-    expect(notices(r.chat)).toContain('/activity accepts no arguments.');
+    expect(notices(r.chat)).toContain('Activity accepts no arguments.');
     expect(r.handler.shouldStop()).toBe(false);
   });
 

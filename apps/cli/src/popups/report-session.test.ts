@@ -19,6 +19,48 @@ import {
 
 const KINDS = ['agent', 'cost', 'workflows', 'help'] as const satisfies readonly ReportKind[];
 
+describe('delegated work in the Home /activity popup (2.6.N)', () => {
+  it('lists a delegated worker beside the hosted workflow state', () => {
+    const r = reportRig();
+    const worker = {
+      id: 'work-1',
+      name: 'PR reviewer',
+      agentId: 'reviewer',
+      source: 'catalog' as const,
+      status: 'completed' as const,
+      task: 'Review the diff',
+      startedAt: 1,
+      elapsedMs: 4_000,
+      costMicrocents: 12,
+      tokens: { input: 10, output: 4 },
+      pendingMessages: 0,
+      resultAvailable: true,
+    };
+    const opened = r.open(
+      {
+        activity: {
+          snapshot: () => ({ launching: false, active: undefined, last: undefined }),
+          watch: () => Promise.resolve(),
+          stop: () => Promise.resolve(),
+          delegations: {
+            list: () => [worker],
+            result: () => ({ status: 'ok', worker, result: 'found three issues' }),
+            stop: () => true,
+          },
+        },
+      },
+      { kind: 'activity' },
+    );
+    expect(opened.opened).toBe(true);
+    expect(r.words()).toContain('PR reviewer · completed');
+    const content = r.content(0);
+    expect(content.kind).toBe('list');
+    if (content.kind !== 'list') return;
+    expect(content.rows.map((row) => row.id)).toContain('delegate:work-1');
+    expect(content.rows.map((row) => row.id)).toContain('close');
+  });
+});
+
 /** Every member a chat host can wire, each one its own and counted where it reads. */
 function members() {
   const cost = fakeCost({ held: 450 });

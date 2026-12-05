@@ -114,6 +114,7 @@ import {
   unpricedModelNote,
 } from './effort-notice.js';
 import { resolveChatAgentSource, type ResolvedChatAgent } from './agent-source.js';
+import type { DelegationDelegates } from '../delegation/port.js';
 import { modelOriginOf, type ModelBuild, type ModelOrigin } from './reviewer-model.js';
 import { verifiedOfficialTextRoute } from '../engine/verified-text-route.js';
 import { isBuiltInChatAgent } from './default-agent.js';
@@ -180,6 +181,13 @@ export interface BuildChatSessionOptions {
    * value, so the engine's advertise gate and the CLI's cannot disagree. Absent ⇒ the tool is never offered.
    */
   readonly askUser?: AskUserDelegate;
+  /**
+   * The host's delegation delegates (Phase 2.6.N). Present only on a chat that can start, inspect, steer,
+   * stop and save delegated agents; each tool is independently advertised from the delegate it needs. The
+   * child-session factory is deliberately NOT here: the session never builds another session, so the engine
+   * cannot recurse. A delegated child is built by the CLI host with this option omitted.
+   */
+  readonly delegation?: DelegationDelegates;
   /**
    * The continue checkpoint ([ADR-0136](../../../../docs/decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md)):
    * present only on a surface with a person who can answer. The configured continue interval
@@ -494,6 +502,7 @@ type SessionRuntimeOptions = Pick<
   | 'onRequestContextFault'
   | 'onRequestContextSent'
   | 'askUser'
+  | 'delegation'
   | 'checkpoint'
   | 'chat'
   | 'oneShot'
@@ -1452,6 +1461,17 @@ function buildSessionRuntime(
     // (ADR-0061) — see `chatToolPolicy` above. A 2.5.E/ADR-0057 per-mode allowlist flows through automatically.
     toolPolicy: chatToolPolicy,
     ...(opts.askUser === undefined ? {} : { askUser: opts.askUser }),
+    // Delegation (2.6.N): the host's stable delegates; a child session passes none, so its grant cannot recurse.
+    ...(opts.delegation === undefined
+      ? {}
+      : {
+          invokeAgent: opts.delegation.invokeAgent,
+          listAgents: opts.delegation.listAgents,
+          delegateTask: opts.delegation.delegateTask,
+          delegationStatus: opts.delegation.delegationStatus,
+          delegationControl: opts.delegation.delegationControl,
+          saveAgent: opts.delegation.saveAgent,
+        }),
     // Interactive-surface turn bounds: recover from a host tool EXECUTION failure (a file-not-found read, a
     // transient egress error) by feeding it back to the model so it can adapt / explain, instead of ending the
     // turn with a bare `tool_failed` (ADR-0057 UX). A WORKFLOW node keeps the default (fail-fast) — this opt-in
@@ -1887,6 +1907,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         verifiedOfficialTextRoute(providers, agent.provider, agent.model) !== undefined,
       notes,
       skills,
+      opts.delegation,
     );
     const sessionAgent =
       opts.oneShot === true
@@ -2036,6 +2057,14 @@ function withBuiltInChatGrants(agent: AgentDefinition): AgentDefinition {
         'move_file',
         'delete_file',
         'text_perspectives',
+        // Phase 2.6.N: offered only where the chat wired the delegation delegates; `narrowToWired` drops
+        // every one of them on a surface that did not.
+        'list_agents',
+        'invoke_agent',
+        'delegate_task',
+        'delegation_status',
+        'delegation_control',
+        'save_agent',
       ]),
     ],
   };
@@ -2065,6 +2094,7 @@ function narrowToWired(
   canTextPerspectives: boolean,
   notes: ChatNotes | undefined,
   skills: ChatSkills | undefined,
+  delegation: DelegationDelegates | undefined,
 ): AgentDefinition {
   // The SECOND advertise gate (the first is the engine's `delegateAvailable`, per turn): without `askUser` in this list the
   // tool is dropped from the effective grant even on a driver that wired the delegate (ADR-0132 §1).
@@ -2074,6 +2104,16 @@ function narrowToWired(
       delegates: [
         ...(canAsk ? (['askUser'] as const) : []),
         ...(canTextPerspectives ? (['textPerspectives'] as const) : []),
+        ...(delegation === undefined
+          ? []
+          : ([
+              'invokeAgent',
+              'listAgents',
+              'delegateTask',
+              'delegationStatus',
+              'delegationControl',
+              'saveAgent',
+            ] as const)),
         ...(notes?.modelDelegates() ?? []),
         ...(skills?.modelDelegates() ?? []),
       ],
@@ -2136,6 +2176,7 @@ export interface BuildResumedChatSessionOptions extends Pick<
   | 'onRequestContextFault'
   | 'onRequestContextSent'
   | 'askUser'
+  | 'delegation'
   | 'checkpoint'
   | 'afterTurnCompaction'
   | 'onCompactionStart'
@@ -2341,6 +2382,7 @@ export async function buildResumedChatSession(
           verifiedOfficialTextRoute(providers, agent.provider, agent.model) !== undefined,
         notes,
         skills,
+        opts.delegation,
       ),
       chatOutputSettings(opts.chat),
       officialEndpointOf(deps),

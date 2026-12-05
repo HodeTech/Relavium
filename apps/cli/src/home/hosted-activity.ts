@@ -1,4 +1,5 @@
 import type { Db } from '@relavium/db';
+import type { DelegationResult, DelegationSnapshot } from '@relavium/shared';
 import type { RunHost, RunHostSnapshot } from './run-host.js';
 import type { NativePromptFlow, NativeChordPort } from '../render/tui/native-prompt-channel.js';
 import { flowText } from '../render/tui/flow-text.js';
@@ -10,10 +11,18 @@ export interface HostedActivitySelection {
   readonly leg: NonNullable<RunHostSnapshot['active']>['leg'];
 }
 
+/** The delegated-worker half of `/activity` (Phase 2.6.N); read-only listing plus a bounded result and stop. */
+export interface HostedActivityDelegations {
+  readonly list: () => readonly DelegationSnapshot[];
+  readonly result: (id: string) => DelegationResult;
+  readonly stop: (id: string) => boolean;
+}
+
 export interface HostedActivityPort {
   readonly snapshot: () => RunHostSnapshot;
   readonly watch: (selection: HostedActivitySelection) => Promise<void>;
   readonly stop: (selection: HostedActivitySelection) => Promise<void>;
+  readonly delegations?: HostedActivityDelegations;
 }
 
 function sameLeg(
