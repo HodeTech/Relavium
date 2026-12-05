@@ -426,3 +426,31 @@ All 21 workspace lint/typecheck/build tasks passed after the final correction.
 The template catalog is present in the built CLI. This is not managed
 publication or launch qualification, private runtime acceptance or general
 model-started orchestration; the corresponding ADR-0195/0196 gates remain open.
+
+#### Operator transcript review of the library increment
+
+Reviewed the reported findings against `e67b2abfb`, not only the original
+feature commit. ADR-0194 C already defines separate private and personal
+128-record / 64 MiB limits. The origin session identifier is existing exact
+receipt provenance, not a session grant, and is retained only with the
+personal copy. Separate snapshot bounds and recovery/discard coverage exist;
+no quota redesign or schema migration was warranted.
+
+Validated template preparation now precedes replacement consent, with
+current route, exact definition and live receipt checked again after consent.
+Unavailable bundled routes do not offer Load. The personal Keep action is
+bound directly to a live draft owner and an empty tool ceiling; browse
+choices are an explicit closed set. New private preparation and retention
+use the same source screening as the personal library. Existing private
+inventory compatibility remains separate from current re-admission. A benign
+simulated policy change pins the ability to inspect/discard an old record
+without reopening it. Typed discovery guidance and its fixed file-vs-directory
+error explain the correct alternative; Git inspection guidance distinguishes
+truncated coverage from a full fixed-commit review. No access policy changes.
+
+Two independent review rounds were performed (four reviewers). The final
+scoped CLI run passed 414 tests in 28 files, core tool tests passed 154 in two
+files, and the focused actual Home fixture and final three-test legacy
+custody suite passed. A broader earlier Home/authoring run passed 522 in 28
+files; workspace lint/typecheck/build passed all 21 tasks. No independent
+reviewer execution was activated by these fixes.
