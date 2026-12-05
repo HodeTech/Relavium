@@ -245,6 +245,8 @@ flowchart TD
 | 0199 | [Chat can request bounded independent text perspectives](0199-chat-can-request-bounded-independent-text-perspectives.md) | Accepted | 2026-12-05 |
 | 0200 | [Chat delegation runs on independent read-only child sessions](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md) | Accepted; amends the single-activity clause of 0194 | 2026-12-05 |
 | 0201 | [An ephemeral specialist is a reviewed, clamped definition](0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) | Accepted | 2026-12-05 |
+| 0202 | [Delegation limits and budgets are operator controls](0202-delegation-limits-and-budgets-are-operator-controls.md) | Accepted; amends 0200 | 2026-12-06 |
+| 0203 | [A delegated worker can ask and delegate within the same boundary](0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md) | Accepted; amends 0200 | 2026-12-06 |
 
 ## Creating a new ADR
 

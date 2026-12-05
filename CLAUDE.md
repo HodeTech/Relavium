@@ -107,9 +107,14 @@ On 2026-12-05 the first **2.6.N / 2.6.O delegation increment** landed: independe
 specialist), the standardized [delegation I/O contract](docs/reference/contracts/delegation-io.md),
 up to five parallel workers, automatic result delivery to the parent model, the Home `/activity`
 worker rows, and a reviewed project/library save ([ADR-0200](docs/decisions/0200-chat-delegation-runs-on-independent-read-only-child-sessions.md),
-[ADR-0201](docs/decisions/0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md)). Child
-questions/approvals, write/exec workers, nested children, durable lineage/recovery, cost roll-up and
-generated workflows remain owed in 2.6.N/O.
+[ADR-0201](docs/decisions/0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md)). On
+2026-12-06 the second increment added the agents dock (`Down` on an empty composer, usable while a
+turn runs and in both chat hosts), a stand-alone `/activity`, relayed child questions answered through
+the parent's `ask_user`, nested workers under a shared live-worker tree, and operator-editable limits
+and cost/token budgets with no budget by default ([ADR-0202](docs/decisions/0202-delegation-limits-and-budgets-are-operator-controls.md),
+[ADR-0203](docs/decisions/0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md)).
+Child approvals, write/exec/egress workers, durable lineage/recovery, strict shared budgeting, cost
+roll-up and generated workflows remain owed in 2.6.N/O.
 
 Two rules shape every MVP increment. Step 9a.1's interim release guard (on `main` since PR #96) refuses any npm
 publication until the superseding pre-1.0 release ADR (D59) is Accepted. The acceptance bar is tiered (D64):

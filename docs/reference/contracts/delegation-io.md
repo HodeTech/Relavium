@@ -1,22 +1,24 @@
 # Delegation I/O contract (Phase 2.6.N)
 
-> **Status:** the first increment, 2026-12-05. Canonical home for the standardized task/result contract and
-> the read-only delegated-worker lifecycle. The schemas live in
+> **Status:** the second increment, 2026-12-06. Canonical home for the standardized task/result contract and
+> the delegated-worker lifecycle. The schemas live in
 > [`packages/shared/src/delegation.ts`](../../../packages/shared/src/delegation.ts); this page cites them
-> and does not replace them. Decisions: [ADR-0200](../../decisions/0200-chat-delegation-runs-on-independent-read-only-child-sessions.md)
-> and [ADR-0201](../../decisions/0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md).
+> and does not replace them. Decisions: [ADR-0200](../../decisions/0200-chat-delegation-runs-on-independent-read-only-child-sessions.md),
+> [ADR-0201](../../decisions/0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) and
+> [ADR-0202](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md).
 
 ## What it is
 
-A **delegated worker** is an independent `AgentSession` started by the main chat agent (or, in a future
-surface, by another worker) to do one bounded job. It has its own model turn, tool loop, cost and cancellation
-identity. It is not a workflow run, and it is not a tool call that blocks the parent: the launch returns a
-receipt immediately, the worker runs beside the parent, and its result reaches the parent at a safe boundary.
+A **delegated worker** is an independent `AgentSession` started by the main chat agent (or by another worker
+while depth remains) to do one bounded job. It has its own model turn, tool loop, cost and cancellation identity.
+It is not a workflow run, and it is not a tool call that blocks the parent: the launch returns a receipt
+immediately, the worker runs beside the parent, and its result reaches the parent at a safe boundary.
 
-This increment is deliberately **read-only**: a worker may read, list, search, find and inspect Git, and may
-not write, run a command, use egress, read the clipboard, send a notification, ask the user for a decision,
-approve an action, or start another worker. The full safety gradient (write delegation, child questions and
-approvals, recovery across a process restart, workflow child runs) remains the rest of 2.6.N and 2.6.O.
+The worker's **tool grant remains read-only** (`read_file`, `list_directory`, `find_files`, `search_files`,
+`git_inspect`, `git_status`). This increment adds the two capabilities that do not require a child approval or
+effect-journal identity of its own: a relayed `ask_user` question, and its own delegation tools when another
+depth level remains. Direct write, command, egress and MCP tools stay out until a child has a durable effect
+identity (see [What is not in this increment](#what-is-not-in-this-increment)).
 
 ## The task input
 
@@ -30,8 +32,9 @@ approvals, recovery across a process restart, workflow child runs) remains the r
 
 `DelegatedTaskInputSchema` is the executable contract. It is strict: an unknown key is refused. The task and
 context are framed as user-role data, never as a system instruction; the file references grant no authority —
-the worker reads each one through its own fs jail. A task or context containing recognized credential-shaped
-text is refused before a child is built.
+the worker reads each one through its own fs jail. A task, context, role, name or file reference containing
+recognized credential-shaped text is refused before a child is built. A file reference must be relative, must
+not contain a `..` segment, and must not be an absolute path or a home alias.
 
 ## The launch receipt
 
@@ -64,12 +67,22 @@ call that cannot succeed.
 | { status: 'refused'; reason: string }
 ```
 
-`wait_ms` is bounded to 30,000 ms. A model read of a completed result marks it **consumed**: the host will not
-deliver the same result again as a new parent turn. An operator reading it in `/activity` does not consume it.
+`wait_ms` is bounded to 30,000 ms and the id list to `DELEGATION_STATUS_MAX_IDS`. A model read of a completed
+result marks it **consumed**: the host will not deliver the same result again as a new parent turn. An operator
+reading it in `/activity` or the agents dock does not consume it. A live worker's snapshot carries a bounded
+`question` while it waits on an answer.
 
-`delegation_control({ action: 'send' | 'stop', id, message? })` queues one labelled follow-up (sender, order,
-delivery state) or stops the worker. A follow-up is data; it is never approval and cannot widen a grant. A
-stopped worker keeps its recorded result and spend.
+`delegation_control({ action: 'send' | 'stop' | 'answer', id, message? })`:
+
+- `send` queues one labelled follow-up (sender, order, delivery state). A follow-up is data; it is never approval
+  and cannot widen a grant.
+- `answer` resolves the question the worker is waiting on with the person's words. It is refused when no question
+  is pending.
+- `stop` stops the worker without spending a parent turn. A stopped worker keeps its recorded result and spend
+  and is readable afterwards; it is not auto-delivered.
+
+At most `DELEGATION_MAX_PENDING` follow-ups (8) may wait on one worker. A send while the worker is waiting on a
+question is refused: the model answers it first.
 
 ## The result
 
@@ -84,7 +97,8 @@ stopped worker keeps its recorded result and spend.
 
 The host records the final assistant text after the last tool round-trip (the persister's rule), plus the
 worker's cumulative cost and tokens. A terminal failure keeps any authorized partial text; an interruption is
-distinct from a completion.
+distinct from a completion. A worker that exceeds its wall-clock bound is failed with a fixed sentence, not left
+looking merely slow.
 
 ## Delivery to the parent
 
@@ -102,47 +116,84 @@ Result:
 ```
 
 - Delivery happens at the next safe boundary: after the current parent turn settles, or immediately when the
-  parent is idle. Results that settle together are batched (up to eight per turn).
+  parent is idle. Results and questions that settle together are batched.
 - The parent transcript gets a notice (`Worker result: …`), not a user row; the durable user-role message still
-  carries the framed result for resume.
+  carries the framed result for resume. A resumed transcript draws a `Worker result:`/`Worker question:` display
+  as a notice, not as a sentence the person appears to have written.
 - A worker that failed or was stopped is delivered with its disposition and recorded error; the model must not
   invent a result.
 - If the model already read the result through `delegation_status`, the host does not deliver it again.
-- A one-off specialist's frame also asks the model to offer a save; the save itself is a separately
-  approved `save_agent` call.
+- A one-off specialist's frame also asks the model to offer a save; the save itself is a separately approved
+  `save_agent` call.
+- The delivery turn is decided as **`ask`** when the chat is in `auto` or `accept-edits`, even though the chat's
+  footer does not change: a worker result is host-authored text derived from a child's output, and it must not
+  ride an acting mode into an unasked write or command. The card is the evidence.
 - Delivery is skipped when the chat is closing or cancelled.
+- Delivery and a person's own send are serialized through one turn chain, so whichever starts second waits for
+  the first to settle instead of failing with `not_active`.
 
-## The read-only floor and the grant clamp
+## Worker questions (relay)
 
-`DELEGABLE_READ_TOOLS` is the only tool set a worker may receive:
+A child may call `ask_user` only when the host wired an answer relay. The call holds the child's turn; the host
+publishes a framed question to the **parent model**, which asks the person with its own `ask_user` and sends the
+answer back with `delegation_control {action:'answer'}`.
+
+- The relay is framed as data; it cannot widen the child's tools.
+- The answer becomes the person's free text (`answers: [{ selected: [], other: '…' }]`) in the child's tool
+  result. The child still says any decision it relies on in its own reply.
+- A question times out after ten minutes, or resolves as skipped when the host has no relay or the chat closes.
+  A skipped question is a normal result, not an error.
+- A question is not approval. A governed action is still refused in a child.
+
+## The read-only floor, child delegation and depth
+
+`DELEGABLE_READ_TOOLS` is the base tool set a worker may receive:
 
 `read_file`, `list_directory`, `find_files`, `search_files`, `git_inspect`, `git_status`.
 
-Every launch intersects this set with the parent's **offered** tools (not merely its declared grant). A catalog
-agent's authored tools are clamped the same way; its authored model/provider is kept. An ephemeral specialist
-inherits the parent's verified model/provider. A requested tool outside the floor or the parent grant is omitted
-and named in the launch note. A child session is built with **no** `ask_user`, `checkpoint`, approval hook,
-notes, skills, undo, MCP connection, output store or delegation delegates, so it cannot ask, approve, widen or
-recurse. This makes depth one by construction; the engine's future fixed depth of three is not exercised by
-this increment.
+Every launch intersects the allowed set with the parent's **offered** tools (not merely its declared grant). A
+catalog agent's authored tools are clamped the same way; its authored model/provider is kept. An ephemeral
+specialist inherits the parent's verified model/provider. A requested tool outside the allowed set or the parent
+grant is omitted and named in the launch note.
+
+When the worker's depth is below `delegation_max_depth`, the allowed set also contains
+`DELEGATION_CHILD_TOOLS` — `list_agents`, `invoke_agent`, `delegate_task`, `delegation_status`,
+`delegation_control` — and the host gives it a real nested `DelegationHost`. Its own workers' results and
+questions are delivered to it at its turn boundaries, and the root result waits until that subtree has settled.
+`save_agent` is deliberately not in that set: it is a reviewed filesystem write, and a child has no approval
+path.
+
+A child session is still built with **no** checkpoint, approval hook, notes, skills, undo, MCP connection or
+output store. It cannot widen its authority; it can only recurse within the depth and live-worker ceilings.
 
 ## Limits
 
-| Limit | Value | Where enforced |
+| Limit | Default | Where enforced |
 |---|---|---|
-| Live workers beside one chat | **5** (`DELEGATION_MAX_ACTIVE`) | host launch admission |
-| Worker tool set | the read-only floor ∩ parent offer | host clamp before the child build |
+| Live workers across one delegation tree | **20** (`DELEGATION_DEFAULT_MAX_ACTIVE`); `0` = unlimited | shared `DelegationTree` admission |
+| Delegation depth | **3** (root → worker → its worker); `1` disables child delegation | host `maxDepth`; the grant omits child tools at the floor |
+| Worker tool set | read-only floor, plus child delegation tools and `ask_user` when wired | host clamp before the child build |
 | Worker task | 16,000 chars; context 8,000; files 32 | shared schema |
 | Worker result | 32,000 chars stored, 24,000 delivered | host capture / delivery |
-| Follow-up | 8,000 chars | shared schema |
-| Status wait | 30,000 ms | shared schema |
+| Follow-up | 8,000 chars, 8 queued | shared schema / host admission |
+| Status wait | 30,000 ms, 256 ids | shared schema |
 | Child model turns | the agent's own limits; the worker is a bounded job, not a conversation | engine |
-| Money | a per-child cap of one tenth of the parent's configured cap; no new launch at 90% of the parent cap. A `0`/absent parent cap is unbounded, exactly as the session governor reads it | host admission / child governor |
+| Worker wall clock | 15 minutes, then failed and cancelled | host timer |
+| Money (chat) | no cap by default; `[chat].max_cost_microcents` is the pre-egress cap | session governor |
+| Money (worker) | no separate slice by default; `[chat].delegation_child_max_cost_microcents` when set | child governor |
+| Tokens (chat) | no cap by default; `[chat].max_total_tokens`, checked at each **user** turn boundary | chat handler |
+| Tokens (worker) | no cap by default; `[chat].delegation_child_max_total_tokens`, checked before each follow-up turn | host |
 
-The parent's `max_cost_microcents` is a safety control: the host refuses a new worker when the parent plus
-delegated spend is within 10% of the cap, and each child has its own governor at one tenth of the parent's cap.
-Child spend is visible in `/activity` and in the delivery frame; it is **not** folded into the parent's
-`cost:updated`/`/cost` total in this increment (see the deferrals).
+The root host refuses a new launch when the chat plus delegated spend reaches 90% of
+`[chat].max_cost_microcents`; a `0`/absent cap is unbounded. The 90% gate and the child wall clock are code
+constants, not config keys. The token caps are deliberately **turn-boundary** caps, not pre-egress projections:
+the durable session total (or the worker's recorded tokens) is the authority, so a single turn that overshoots is
+recorded honestly rather than silently truncated. Cost stays the pre-egress governor.
+
+`[preferences]` keys set the operator defaults and ceilings; `[chat]` in `project.toml` or `workspace.toml` may
+only lower them (a repository `0` never erases a positive operator cap). The keys and their `/settings` rows are
+documented in [config-spec.md](config-spec.md#delegation-and-budgets--phase-26n) and
+[settings.md](../cli/settings.md#agents--budgets).
 
 ## Saving a specialist
 
@@ -155,31 +206,41 @@ Child spend is visible in `/activity` and in the delivery frame; it is **not** f
   only.
 - The call is `fs_write`-governed: the operator sees and approves the write. The tool is never offered to a
   worker.
+- One worker is one save. A second request for the other destination is refused, not relabelled with the first
+  path.
 
 The model is instructed to ask the user whether to save after a one-off specialist completes. The approval
 card is the authority; a model reply is never consent.
 
 ## Security posture
 
-- **Prompt injection → no new authority.** The specialist's role is model-authored text and can be a new
-  injection surface, so it is bounded (4,000 chars), wrapped as data in a fixed preamble, and cannot change the
-  child's tools, model, fs scope, approvals or delegation. The child has read-only local tools and no egress;
-  its result is framed as untrusted data to the parent.
-- **No secrets.** Recognized credential-shaped text in a name, role, task, context or follow-up is refused.
-  Child definitions never contain a key; keys stay in the host resolver.
-- **No background consent.** A worker cannot ask the user or approve an action. If it needs a decision, it says
-  so in its result and the parent model uses `ask_user` on the next turn. This is the deliberate first-increment
-  boundary; child question/approval routing is deferred.
-- **No durable child ledger.** A worker has no `agent_sessions` row, no history and no private artifact store in
-  this increment. Its result is delivered into the parent's session, which is the durable record. Recovery across
-  a process restart, lineage events and per-child cost attribution remain 2.6.N work.
+- **Prompt injection → no new authority.** The specialist's role is model-authored text and can be an injection
+  surface, so it is bounded (4,000 chars) and travels as labelled data in the first user message, never in the
+  child's system prompt. It cannot change the child's tools, model, fs scope, approvals or delegation. The child
+  has read-only local tools and no egress; its result is framed as untrusted data to the parent.
+- **No secrets.** Recognized credential-shaped text in a name, role, task, context, file reference, follow-up or
+  answer is refused. Child definitions never contain a key; keys stay in the host resolver.
+- **A question is not approval.** `ask_user` relays a question and its answer; it changes no permission. A child's
+  governed dispatch has no confirm hook and is fail-closed, and its grant does not include a governed tool.
+- **No durable child ledger.** A worker has no `agent_sessions` row, no history and no private artifact store.
+  Its result is delivered into the parent's session (or its parent worker's), which is the durable record.
+  Recovery across a process restart, lineage events and per-child cost attribution remain 2.6.N work.
+
+## Viewing workers
+
+The interactive chat draws a compact **agents dock** whenever a worker exists: a one-line count at rest, expanded
+by `Down` on an empty composer. `↑/↓` selects, `s` stops the selected live worker, `Enter` opens the full
+`/activity` popup, and `Esc` closes the dock at an idle prompt (mid-turn `Esc` remains the abort). The dock is a
+host-side display over the same host snapshots; it never starts or steers work, and it is available in both the
+Home-hosted chat and a stand-alone `relavium chat`. `/activity` also opens in a stand-alone chat, with the
+workflow half absent because that chat has no hosted run.
 
 ## What is not in this increment
 
 - A workflow launched from chat by the model (the Home's `/run` remains operator-confirmed).
-- Generated YAML workflows or a generated agent definition parsed from model text; the ephemeral specialist is
-  a structured, host-built definition.
-- Child questions, approvals or steering from `/activity`; steering is through the parent model or
-  `delegation_control`.
-- Write, command, egress or MCP tools inside a child; nested children (depth > 1).
+- Generated YAML workflows or an agent definition parsed from model text; the ephemeral specialist is a
+  structured, host-built definition.
+- Child approvals, write/command/egress/MCP tools inside a child, and durable child effect identities.
 - Durable child transcripts, recovery across restart, `childRunId` cost events and the full run-tree UI.
+- Strict shared budgeting across parent and children: the configured caps and the live-worker tree limit are
+  enforced, but the parent's own spend is still not a single shared wallet with every child's.

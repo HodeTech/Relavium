@@ -1078,7 +1078,8 @@ Say `review draft` or `taslağı incele` to inspect the current draft, or
 open `/author` manually. An existing draft is retained unless another
 creation request explicitly starts with `replace draft:` or
 `taslağı değiştir:`. Plan cannot publish or launch.
-There is no general model-facing execution or delegation tool.
+This authoring flow has no general model-facing execution tool; the separate delegated-worker tools are
+described under [Delegated work in chat](#delegated-work-in-chat).
 
 [ADR-0198](../../decisions/0198-reviewed-text-drafts-can-be-tested-with-supplied-samples.md)
 adds a user-operated **text sample test** for a minimal, tool-free private
@@ -1159,35 +1160,47 @@ standalone chat has no independent Home run owner.
 
 ## Delegated work in chat
 
-[ADR-0200](../../decisions/0200-chat-delegation-runs-on-independent-read-only-child-sessions.md) and
-[ADR-0201](../../decisions/0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) add a
-**delegation host** to an interactive chat. The main model can start independent, read-only workers beside
-the current turn with `invoke_agent` (a project catalog agent) or `delegate_task` (a one-off specialist),
-then keep working. The full task/result contract, the read-only floor, the limits and the security
-posture live in the canonical [delegation I/O reference](../contracts/delegation-io.md); this section owns
-the chat behavior.
+[ADR-0200](../../decisions/0200-chat-delegation-runs-on-independent-read-only-child-sessions.md),
+[ADR-0201](../../decisions/0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md),
+[ADR-0202](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md) and
+[ADR-0203](../../decisions/0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md) add a
+**delegation host** to an interactive chat. The main model can start independent workers beside the current
+turn with `invoke_agent` (a project catalog agent) or `delegate_task` (a one-off specialist), then keep working.
+The full task/result contract, the read-only floor, the limits and the security posture live in the canonical
+[delegation I/O reference](../contracts/delegation-io.md); this section owns the chat behavior.
 
 - A launch returns a receipt immediately. `list_agents` discovers the catalog; `invoke_agent` resolves a
   catalog id (never a path); `delegate_task` takes a bounded structured spec. A refused launch is a normal
   result the model can read.
 - `delegation_status` inspects workers and can wait up to 30 s for one or several; `delegation_control`
-  queues a labelled follow-up or stops a worker. A follow-up is data, never approval.
+  queues a labelled follow-up, answers a worker's pending question, or stops a worker. A follow-up and an
+  answer are data, never approval.
 - A settled result is delivered to the **parent model** at the next safe boundary as framed data, without
   the person typing. The transcript shows a `Worker result: …` notice; the model must not present it as
-  the user’s own words. A result already read through `delegation_status` is not delivered twice.
-- Workers are **read-only**. They may read, list, search, find and inspect Git; they cannot write, run,
-  egress, ask the user, approve an action, use MCP or start another worker. A worker that needs a decision
-  says so, and the parent model asks with `ask_user` on the next turn.
-- Up to five workers run at once. A live worker is visible in the Home chat’s `/activity` popup with its
-  state, elapsed time, spend, tools and authorized result; the popup can stop it. The popup does not start
-  work and is not available during a parent turn.
+  the user’s own words. A result already read through `delegation_status` is not delivered twice. The
+  delivery turn is decided as `ask` in `auto`/`accept-edits` even though the footer does not change.
+- Workers are **read-only at the base**. They may read, list, search, find and inspect Git; they cannot
+  write, run, egress, use MCP or approve an action. A worker may ask a question when the host wired the
+  relay: the parent model asks the person with its own `ask_user`, then answers with
+  `delegation_control {action:'answer'}`. A worker below the depth ceiling may also start its own workers;
+  the root result waits for that subtree and the live-worker ceiling is shared across it.
+- The default is **20 live workers** and **depth 3**, both operator-editable in
+  [`/settings` → Agents & budgets](settings.md#agents--budgets). Cost and token budgets are optional and off
+  by default; see [config precedence](../contracts/config-spec.md#delegation-and-budgets--phase-26n).
+- The interactive chat draws an **agents dock** whenever a worker exists: one line at rest, expanded by
+  `Down` on an empty composer. `↑/↓` selects, `s` stops the selected live worker, `Enter` opens `/activity`,
+  and `Esc` closes the dock at an idle prompt (mid-turn `Esc` remains the abort). The dock works in the Home
+  chat and a stand-alone `relavium chat`, and it is available while a turn runs.
+- `/activity` also opens in a stand-alone chat (the workflow half is absent there). It shows each worker's
+  state, elapsed time, spend, tools, a pending question and its authorized result, wraps the full result
+  instead of clipping one line, offers `[c] copy`, and can stop a worker without spending a parent turn.
 - A completed one-off specialist may be saved with `save_agent` after the model asks. The write is
   `fs_write`-governed, so the operator approves it: `.relavium/agents/<id>.agent.yaml` for the project, or
   a tool-free personal-library copy. A specialist with tools can be saved to the project only.
 
-This increment does not add a model-facing workflow launch, a generated YAML workflow, child questions or
-approvals, write/exec workers, nested workers, a durable child transcript or recovery across a process
-restart. Child results are durable only through the parent session’s transcript.
+This increment still does not add a model-facing workflow launch, a generated YAML workflow, child
+approvals, write/command/egress workers, a durable child transcript, recovery across a process restart or
+`childRunId` cost attribution. Child results are durable only through the parent session’s transcript.
 
 ## Independent text perspectives in Auto chat
 

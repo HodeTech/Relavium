@@ -37,6 +37,16 @@ contract [delegation-io.md](../reference/contracts/delegation-io.md). Child ques
 workers, nested children, durable lineage/recovery, cost roll-up and generated workflows remain owed; see the
 [phase record](phases/phase-2.6-conversational-authoring.md#first-delegation-increment--2026-12-05).
 
+On **2026-12-06** the second delegation increment landed on `development`: the agents dock (`Down` on an
+empty composer, usable while a turn runs and in both chat hosts), a stand-alone `/activity`, relayed child
+questions answered through the parent's `ask_user`, nested workers within a shared live-worker tree, and
+operator-editable limits and cost/token budgets with no budget by default. Decisions
+[ADR-0202](../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md) and
+[ADR-0203](../decisions/0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md). Write/exec
+workers, durable child lineage/recovery, strict shared budgeting and generated workflows remain owed; the
+[phase record](phases/phase-2.6-conversational-authoring.md#second-delegation-increment--2026-12-06) owns the
+evidence.
+
 <a id="what-is-active-now"></a>
 
 ## Now — the CLI MVP comes first

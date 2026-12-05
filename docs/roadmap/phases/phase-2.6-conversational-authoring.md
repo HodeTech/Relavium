@@ -1328,11 +1328,30 @@ batched, deduplicated result delivery into the parent model; a per-child budget 
 near the parent cap; `/activity` worker listing, detail/result and stop; a validated project save and a
 tool-free personal-library save; and the full test/doc set.
 
-**Still owed (2.6.N / 2.6.O):** child questions and approvals routed to the owning chat; write/exec
-workers behind an explicit consent design; nested children up to the fixed depth of three; durable child
-transcripts, lineage events (`childRunId`), recovery across a process restart, the private artifact store,
-cost roll-up into `/cost`, and the model-facing researched workflow-generation path with its dedicated
-security review. The full 2.6.O ADR and security review remain the ship gate for generated execution.
+**Still owed after the first increment:** child questions/approvals, write/exec workers, nested children,
+durable lineage/recovery and generated workflows.
+
+#### Second delegation increment — 2026-12-06
+
+The second slice adds the interactive observation surface and the two safe capabilities that do not need a
+child effect identity: a relayed `ask_user` and nested workers. Decisions:
+[ADR-0202](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md) and
+[ADR-0203](../../decisions/0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md); the
+canonical behavior is [delegation-io.md](../../reference/contracts/delegation-io.md).
+
+**Landed:** an agents dock in both chat hosts, opened by `Down` on an empty composer and usable while a turn
+runs; a stand-alone `/activity` with full result wrapping and `[c]` copy; a worker `ask_user` relay answered by
+the parent model through `ask_user` and `delegation_control {action:'answer'}`; nested `DelegationHost`s up to
+depth three under one shared `DelegationTree`; operator-editable `delegation_max_active` (default 20, `0`
+unlimited), `delegation_max_depth` (default 3), and optional per-chat/per-worker cost and token budgets (off by
+default) in `/settings` → **Agents & budgets**; a turn-boundary token cap; result delivery guarded as `ask`
+when the chat acts without cards; and the review corrections listed in the implementation log.
+
+**Still owed (2.6.N / 2.6.O):** child approvals; write/exec/egress/MCP workers behind a consent design and a
+durable child effect identity; durable child transcripts, lineage events (`childRunId`), recovery across a
+process restart, the private artifact store, strict shared budgeting and cost roll-up into `/cost`; and the
+model-facing researched workflow-generation path with its dedicated security review. The full 2.6.O ADR and
+security review remain the ship gate for generated execution.
 
 ### 2.6.P — Workflow composition: the `subworkflow` node + `schema_version` 1.1
 
