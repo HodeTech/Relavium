@@ -115,7 +115,26 @@ not perform them.
   strengthening the minimum. The install-only collection passed with 600 cases
   (two more than MVP-5), and the native-child inventory remains 71. The independent
   tooling reviewer confirmed the source chain and guard preservation, with both
-  recommendations addressed.
+  recommendations addressed. SonarCloud passed on `f8ef566f`; a complete
+  hosted acceptance on the ultimate head is still required.
+- PR #105's independent reference-admission observation is corrected in `c942042d`.
+  A supplied external reference digest is validated independently of the source digest;
+  source-only confirmation still binds the absence of references and unbound CLI
+  invocations retain their behavior. The independent focused review found no
+  correctness regression. All four binding combinations and normal host behavior
+  are covered by 65 passing focused tests, with targeted lint and CLI typecheck.
+  The subsequent stable-tree full CLI suite at `c942042d` passed 32,044 tests
+  (82 skipped, 1,251 files passed and nine skipped). An intervening suite had
+  collected a new test against an earlier transformed module while the PR
+  correction was being edited; it is not counted as final acceptance. The
+  repeated enforced package coverage gate after the Sonar correction passed
+  all 474 files and 12,501 tests (13 skips), at 95.16% overall line coverage.
+- The packed CLI and product-map jobs also passed on `f8ef566f`. The eight
+  W8/Wave 2 jobs then reported the same remaining exact source-location drift
+  in the existing create snapshot warning. `6e585999` uses one prepared parsed
+  artifact for the write and the existing warning call, with no change in
+  warning or admission behavior. All 49 focused create, project and notice tests
+  passed. The hosted gates must confirm the final head.
 - Compiled CLI smoke: isolated home/project, no provider key; `init` → `import` →
   `export` → deterministic `run` with a supplied text input produced valid NDJSON
   and `run:completed` (nine events). This exercises the bundled authoring preflight,
