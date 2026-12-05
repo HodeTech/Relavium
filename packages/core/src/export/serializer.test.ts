@@ -654,3 +654,17 @@ it('exports the materialized authored session prompt without invocation context 
   expect(yaml).not.toContain('historical-marker');
   expect(record.agentSnapshot?.session_context).toEqual({ focus: '{{ctx.another}}' });
 });
+
+it('exports a literal secret-reference example from session context without admitting a secret reference', () => {
+  const record = session({
+    agentSnapshot: AgentSchema.parse({
+      ...AGENT,
+      system_prompt: 'Explain {{ctx.focus}}.',
+      session_context: { focus: '{{secrets.example}}' },
+    }),
+  });
+  const yaml = serializeWorkflow(sessionToWorkflow(record, []));
+  expect(parseWorkflow(yaml).workflow.agents).toEqual([
+    { ...AGENT, system_prompt: 'Explain { {secrets.example}}.' },
+  ]);
+});
