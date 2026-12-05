@@ -1331,6 +1331,48 @@ describe('OpenAI-compatible adapter', () => {
     });
   });
 
+  it.each(['generate', 'stream'] as const)(
+    'refuses tool-result attachments before %s starts network work',
+    async (method) => {
+      let calls = 0;
+      const adapter = createOpenAiAdapter({
+        baseURL: 'https://example.test/v1',
+        fetch: () => {
+          calls += 1;
+          return Promise.resolve(okResponse());
+        },
+      });
+      const request: LlmRequest = {
+        model: 'custom-model',
+        messages: [
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool_result',
+                toolCallId: 'c1',
+                result: 'done',
+                media: [
+                  {
+                    type: 'media',
+                    mimeType: 'image/png',
+                    source: { kind: 'handle', ref: `media://sha256-${'a'.repeat(64)}` },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      };
+      await expect(async () =>
+        method === 'generate'
+          ? adapter.generate(request, 'k')
+          : collect(adapter.stream(request, 'k')),
+      ).rejects.toThrow(/tool-result media is not supported/);
+      expect(calls).toBe(0);
+    },
+  );
+
   it('rejects an unsupported audio subtype rather than mislabeling it as wav (audio/ogg — M4)', async () => {
     const adapter = createOpenAiAdapter({
       fetch: () => Promise.reject(new Error('must fail fast before any egress')),

@@ -781,6 +781,20 @@ function textOf(content: readonly ContentPart[]): string {
   return content.map((part) => (part.type === 'text' ? part.text : '')).join('');
 }
 
+/** Neither compatible chat protocol lowers tool-result attachments to wire content. */
+function assertToolResultMediaSupported(provider: ProviderId, req: LlmRequest): void {
+  if (
+    req.messages.some((message) =>
+      message.content.some((part) => part.type === 'tool_result' && (part.media?.length ?? 0) > 0),
+    )
+  )
+    throw new UnsupportedCapabilityError(
+      provider,
+      'media',
+      'tool-result media is not supported by this adapter',
+    );
+}
+
 /** Map one canonical message to one or more OpenAI message params (tool results split out). */
 function toOpenAiMessages(
   message: LlmMessage,
@@ -823,9 +837,8 @@ function toOpenAiMessages(
       return [msg];
     }
     case 'tool':
-      // Each tool_result rides in its own {role:'tool'} message keyed by the tool-call id. `part.media`
-      // (handle-only durable attachments) is intentionally not lowered here — deferred to 1.AF (resolve
-      // via EgressCapability before egress); it is gate-admitted on capable providers but not yet sent.
+      // Each tool_result rides in its own {role:'tool'} message keyed by the tool-call id.
+      // Nonempty attachments on the part were refused by the adapter-entry gate.
       return message.content
         .filter((part): part is ToolResultPart => part.type === 'tool_result')
         .map((part) => ({
@@ -1486,6 +1499,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
       req = owned.request;
       assertSupported(providerId, supports, req, catalogAuthority); // fail fast, never silently drop an unsupported feature
       assertMediaCapabilities(providerId, supports, req, catalogAuthority); // per-modality input/output gate (ADR-0031, 1.AE)
+      assertToolResultMediaSupported(providerId, req);
       const work =
         options === undefined ? undefined : new ProviderInvocationWork(options, req.signal);
       let usage: UsageEvidence | undefined;
@@ -1607,6 +1621,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
       assertSupported(providerId, supports, req, catalogAuthority); // fail fast on an unsupported feature or no streaming
       assertStreamable(providerId, supports);
       assertMediaCapabilities(providerId, supports, req, catalogAuthority); // per-modality input/output gate (ADR-0031, 1.AE)
+      assertToolResultMediaSupported(providerId, req);
       assertNoStreamingMediaOutput(providerId, req); // media-out is generate()-only; streaming triad deferred (ADR-0046 §4)
       if (options === undefined) {
         return streamChunks(createClient(key), req, providerId, owned.plan, rejectionScope, key);
