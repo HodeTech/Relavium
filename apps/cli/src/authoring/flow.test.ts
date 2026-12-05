@@ -284,6 +284,9 @@ workflow:
           provider,
           model,
           allowedTools: [],
+          ...(destination === 'project'
+            ? { routePolicy: 'Use only explicitly requested verified project routes.' }
+            : {}),
           correction: '',
         });
         expect(channel.ui.getSnapshot().kind).toBe('idle');

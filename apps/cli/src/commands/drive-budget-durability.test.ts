@@ -381,7 +381,7 @@ for (const mode of ['invalid', 'stale', 'reject', 'cancel', 'none'] as const)
       releasePause.resolve();
       const code = await execution;
       expect(code).toBe(mode === 'reject' || mode === 'cancel' ? 1 : 3);
-      expect(f.counts()).toMatchObject({ calls: 0, keys: 1 });
+      expect(f.counts()).toMatchObject({ calls: 0, keys: 0 });
       await waiting;
       await wait(30);
       const inspect = createClient(file);

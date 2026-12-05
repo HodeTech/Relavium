@@ -535,10 +535,15 @@ function eligiblePrimaryForKeyProbe(
   if (provider === undefined || resolver.endpointKind?.(agent.provider) === 'custom') return false;
   const model = node.model ?? agent.model;
   if (catalogModel(model) === undefined) return false;
+  // An EMPTY combination set is the adapters' "no media-output claim" (Anthropic today), which still
+  // serves ordinary text. Only a non-empty set that lacks a text-only combination is a candidate the
+  // runtime would skip before credentials.
+  const textOutputCombinations = provider.supports.media.outputCombinations.filter(
+    (combination) => combination.length === 1 && combination[0] === 'text',
+  );
   if (
-    !provider.supports.media.outputCombinations.some(
-      (combination) => combination.length === 1 && combination[0] === 'text',
-    )
+    provider.supports.media.outputCombinations.length > 0 &&
+    textOutputCombinations.length === 0
   )
     return false;
   const tools = node.tools ?? agent.tools ?? [];
