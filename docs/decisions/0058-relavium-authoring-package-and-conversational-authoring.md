@@ -112,3 +112,14 @@ use the validator with their own admitted artifact and provider sources.
 - Model-generated drafts have a narrower effect vocabulary. The UI explains unsupported
   capabilities where they are requested. New write and authority paths require a separate
   security sitting before acceptance.
+
+
+### Implementation clarification (2026-12-05)
+
+The sandboxed project scope requirement in “Author, review and run” applies to
+model-generated drafts. Product starters and manually entered wizard drafts
+(`generated: false`) continue to use the configured, explicitly confirmed run
+file scope, including project or full scope where the existing launch policy
+permits it. Exact definition/identity binding and independent launch confirmation
+apply to every draft. This clarification records the delivered behavior; it does
+not widen generated-draft grants.

@@ -174,12 +174,12 @@ the same core.
   `findProjectConfigDir` CLI-side and pass the catalog **in**. Add an import-zone lint fence banning
   `packages/authoring → apps/cli`. Follow
   [.claude/skills/add-package/SKILL.md](../../../.claude/skills/add-package/SKILL.md).
-- Expose a single `validateAuthoredWorkflow(yaml, catalog)` = `parseWorkflow` **+**
-  `validateWorkflowWithCatalog`, and **back-port** it into `create`/`import`/`export` (before MVP-6
+- Expose a single `validateAuthoredWorkflow(definition: WorkflowDefinition, facts?: AuthoringFacts)` after parsing
+  and resolving external references, using `validateWorkflowWithCatalog`, and **back-port** it into `create`/`import`/`export` (before MVP-6
   these commands were parse-only). The shared admission uses the same known capability facts as run
   preparation; runtime credentials, inputs, live providers and budgets retain their own checks.
-  Also expose the agent-shaped sibling **`validateAuthoredAgent(yaml, catalog, parentGrants?)`** =
-  `parseAgent` **+** model/catalog validation **+** tool-ID validity **+** a caller-supplied parent-grant
+  Also expose the agent-shaped sibling **`validateAuthoredAgent(agent: AgentDefinition, facts?: AuthoringFacts, options?: { knownTools?: ReadonlySet<string>; parentGrants?: ReadonlySet<string> })`**
+  validates a parsed agent's model/catalog facts and tool IDs, with an optional caller-supplied parent-grant
   clamp. The authoring commands now use this agent validator for standalone artifact admission;
   **2.6.O's model-generated agents will execute behind it** — parse success proves none of catalog compatibility, tool
   validity, or permission containment, and 2.6.O's clamp cannot live only at spawn if the artifact is

@@ -150,3 +150,44 @@ not perform them.
 
 No merge, published version or final-head CI success is claimed before the
 maintainer PR review and checks.
+
+## Maintainer follow-up review (2026-12-05)
+
+The maintainer supplied 21 additional inline findings and a normal-chat
+PR-description authoring journey. The reference-only digest finding duplicates
+`c942042d`; the source-copy authoring package finding is already corrected by
+`24d8c4c0`. Two resume-catalog findings require a durable distinction between
+historical and newly admitted snapshots; the separate proposed decision awaits
+maintainer approval rather than guessing from the snapshot or its timestamp.
+
+The 17 other findings have been reconciled: `7cc56ee1` keeps safe pre-publication
+refusals in review, retains native cleanup uncertainty, separates encoded and
+literal preview markers after credential masking, repairs only missing catalog
+children, relays standalone run notices, honors invocation-only model routes,
+preserves historical variables only in durable persistence, and uses current
+custom-route identity on resume. `958b4f92` walks only schema-valued positions
+while retaining genuine regex refusal. `f6ad91e0` aligns official-route tool
+capability checks with runtime and explains text-vs-object fan-in in the existing
+authoring guide. `b5e1648e` preserves read-only native failure provenance;
+`c8a5fcfd` names the existing session-context exports explicitly. The phase
+plan and ADR-0058 clarification now match the delivered contracts.
+
+A fixture based on the reported Turkish prompt passes generated preflight and
+the real engine with an offline provider: both text-analysis branches overlap,
+the report agent receives both outputs via direct references, and the final
+report is present in the terminal event. It does not establish a live model's
+quality or ordinary-chat immediate authoring support. The proposed follow-up
+design keeps validation, private execution, result display and separate
+publication as explicit host-owned operations; that implementation is not
+claimed here.
+
+Focused checks: 353 CLI tests passed (one existing skip), including persistence,
+gate admission, authoring, native-stage cleanup, standalone launch and review.
+The invocation-only Home starter journey and parallel report fixture each passed
+separately; core catalog 27, authoring 12 and database client 25 tests passed.
+Independent focused and cross-package reviewers confirmed the corrections.
+Workspace lint/typecheck passed on the reviewed tree; hosted CI acceptance is
+still separate. The preceding `bf7e08d3` hosted run passed SonarCloud but the
+Linux x86 native metadata profile reported a Rust custody-test failure; the
+dependent jobs refused the failed native asset prerequisite. No native test
+ceiling or platform gate was changed in this follow-up.
