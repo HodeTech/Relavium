@@ -82,6 +82,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'agent',
       'skills',
       'workflows',
+      'activity',
       'doctor',
       'help',
       'copy',
@@ -231,7 +232,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
 
   it('replCommandList renders the slash hint, formatReplHelp lists every command', () => {
     expect(replCommandList()).toBe(
-      '/models, /mode, /effort, /thinking, /permissions, /settings, /context, /remember, /notes, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /doctor, /help, /copy, /copy-last, /export, /create, /author, /library, /edit, /scrollback, /clear, /cancel, /exit',
+      '/models, /mode, /effort, /thinking, /permissions, /settings, /context, /remember, /notes, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /activity, /doctor, /help, /copy, /copy-last, /export, /create, /author, /library, /edit, /scrollback, /clear, /cancel, /exit',
     );
     const help = formatReplHelp();
     for (const command of REPL_COMMANDS) {
@@ -264,6 +265,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     '  /agent  Show the agent this chat is bound to.',
     '  /skills  Browse skills and rules, or use a skill by name.',
     '  /workflows  List the workflows and agents discovered in this project.',
+    '  /activity  Read or stop this chat’s delegated workers.',
     '  /doctor  Check your setup; --deep also validates keys and MCP.',
     '  /help  List the available slash commands.',
     '  /copy  Copy the whole transcript to the system clipboard (OSC 52).',
@@ -358,6 +360,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'agent',
       'skills',
       'workflows',
+      'activity',
       'doctor',
       'help',
       'copy',
@@ -376,9 +379,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     expect(REPL_COMMANDS.map((c) => c.name)).toEqual(chat);
     // The chat the Home hosts: a chat's list with /resume first in *End*, and without /providers and /init (OD-2).
     expect(HOME_CHAT_PALETTE_COMMANDS.map((c) => c.name)).toEqual([
-      ...chat.slice(0, chat.indexOf('doctor')),
-      'activity',
-      ...chat.slice(chat.indexOf('doctor'), chat.indexOf('clear')),
+      ...chat.slice(0, chat.indexOf('clear')),
       'resume',
       ...chat.slice(chat.indexOf('clear')),
     ]);

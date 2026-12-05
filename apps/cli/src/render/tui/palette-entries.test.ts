@@ -39,7 +39,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     ]);
 
     const chat = buildPaletteEntries('standalone-chat', CHAT);
-    expect(chat).toHaveLength(30);
+    expect(chat).toHaveLength(31);
     expect(groupStarts(chat), 'Model, Context, Inspect, Take away, End').toEqual([
       'models',
       'context',
@@ -117,7 +117,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
 
   it('ignores a surface inside the context: the surface is the argument', () => {
     const entries = buildPaletteEntries('standalone-chat', { ...CHAT, surface: 'home' });
-    expect(entries).toHaveLength(30);
+    expect(entries).toHaveLength(31);
   });
 });
 

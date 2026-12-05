@@ -78,6 +78,7 @@ const CHAT_ORDER = [
   'agent',
   'skills',
   'workflows',
+  'activity',
   'doctor',
   'help',
   // takeaway
@@ -97,9 +98,7 @@ const CHAT_ORDER = [
 
 /** The Home-hosted chat: a chat's list with `/resume` first in *End* (and without `/providers` and `/init`, OD-2). */
 const HOME_CHAT_ORDER = [
-  ...CHAT_ORDER.slice(0, CHAT_ORDER.indexOf('doctor')),
-  'activity',
-  ...CHAT_ORDER.slice(CHAT_ORDER.indexOf('doctor'), CHAT_ORDER.indexOf('clear')),
+  ...CHAT_ORDER.slice(0, CHAT_ORDER.indexOf('clear')),
   'resume',
   'clear',
   'cancel',
@@ -240,6 +239,7 @@ const POPUP_MODULES: Readonly<Record<string, string>> = {
   'home-chat:author': 'popups/authoring-session.ts',
   'home-chat:library': 'popups/authoring-session.ts',
   'home-chat:activity': 'popups/activity-session.ts',
+  'standalone-chat:activity': 'popups/activity-session.ts',
   'standalone-chat:create': 'popups/authoring-session.ts',
   'standalone-chat:author': 'popups/authoring-session.ts',
   'standalone-chat:library': 'popups/authoring-session.ts',
@@ -405,7 +405,7 @@ describe('a command the Home opens carries a typed marker, not an empty handler 
       if (definition.name === 'activity') {
         expect(definition.placements.home).toBeUndefined();
         expect(definition.placements['home-chat']).toBeDefined();
-        expect(definition.placements['standalone-chat']).toBeUndefined();
+        expect(definition.placements['standalone-chat']).toBeDefined();
         continue;
       }
       if (
@@ -431,7 +431,8 @@ describe('a command the Home opens carries a typed marker, not an empty handler 
     // A word the chat’s own dispatch can run is never one the Home opens: its list is the chat placements.
     for (const definition of OPENED)
       expect(REPL_COMMANDS_BY_NAME.has(definition.name), `/${definition.name}`).toBe(
-        definition.name === 'create' ||
+        definition.name === 'activity' ||
+          definition.name === 'create' ||
           definition.name === 'author' ||
           definition.name === 'library',
       );
@@ -453,7 +454,7 @@ describe('the order of each surface is the contract (ADR-0145 §7.3)', () => {
   it('a stand-alone chat: Model, Context, Inspect, Take away, End (25 entries)', () => {
     expect(names(commandDefinitionsOf('standalone-chat'))).toEqual(CHAT_ORDER);
     expect(names(REPL_COMMANDS)).toEqual(CHAT_ORDER);
-    expect(CHAT_ORDER).toHaveLength(30);
+    expect(CHAT_ORDER).toHaveLength(31);
   });
 
   it('the chat the Home hosts: a chat’s list with /resume first in End, with /activity in Inspect, without /providers and /init (32 entries)', () => {
