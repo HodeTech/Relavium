@@ -1078,7 +1078,7 @@ describe('marked text dispatch suspension replay (ADR-0196)', () => {
     ...base(3),
     type: 'run:dispatch_blocked',
     reason: 'route_changed',
-    nodes: [{ nodeId: 'summary', nextAttemptNumber: 2, deadlineAt: TS }],
+    nodes: [{ nodeId: 'summary', nextAttemptNumber: 1 }],
   };
   const release = (disposition: 'continue' | 'abandon'): RunEvent => ({
     ...base(4),
@@ -1103,6 +1103,30 @@ describe('marked text dispatch suspension replay (ADR-0196)', () => {
     expect(cp?.nodeStates.has('summary')).toBe(false);
   });
 
+  it('refuses a held retry without its prior entered attempt and retry announcement', () => {
+    const fabricated = {
+      ...block,
+      nodes: [{ nodeId: 'summary', nextAttemptNumber: 2 }],
+    };
+    expect(() => reconstructCheckpointState([...partial.slice(0, -1), fabricated])).toThrow(
+      /dispatch suspension history/,
+    );
+    const entered: RunEvent = {
+      ...base(3),
+      type: 'node:started',
+      nodeId: 'summary',
+      nodeType: 'agent',
+    };
+    for (const candidate of [block, fabricated])
+      expect(() =>
+        reconstructCheckpointState([
+          ...partial.slice(0, -1),
+          entered,
+          { ...candidate, sequenceNumber: 4 },
+        ]),
+      ).toThrow(/dispatch suspension history/);
+  });
+
   it('clears the exact hold on continue, retaining settled outputs', () => {
     const cp = reconstructCheckpointState([...partial, release('continue')]);
     expect(cp?.pendingDispatchHold).toBeUndefined();
@@ -1111,8 +1135,7 @@ describe('marked text dispatch suspension replay (ADR-0196)', () => {
     expect(cp?.releasedDispatchBasis).toEqual([
       {
         nodeId: 'summary',
-        nextAttemptNumber: 2,
-        deadlineAt: TS,
+        nextAttemptNumber: 1,
         blockedSequenceNumber: 3,
         releasedSequenceNumber: 4,
       },
@@ -1122,7 +1145,7 @@ describe('marked text dispatch suspension replay (ADR-0196)', () => {
       type: 'node:started',
       nodeId: 'summary',
       nodeType: 'agent',
-      attemptNumber: 2,
+      attemptNumber: 1,
     };
     expect(
       reconstructCheckpointState([...partial, release('continue'), next])?.releasedDispatchBasis,

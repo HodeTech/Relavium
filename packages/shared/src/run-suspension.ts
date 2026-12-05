@@ -66,6 +66,15 @@ interface GateHistory extends Identity {
   budgetPause?: BudgetPause;
   humanDecision?: HumanGateResumedEvent;
 }
+/** V2's actual entered node life; a retry announcement is not another start. */
+interface DispatchAttemptHistory {
+  readonly nodeType: Extract<RunEvent, { type: 'node:started' }>['nodeType'];
+  readonly startedAtMs: number;
+  attempt: number;
+  nextRetry?: number;
+  /** Once witnessed, subsequent holds during the same life must keep this exact deadline. */
+  deadlineEvidence?: { readonly deadlineAt: string | undefined };
+}
 function corrupt(): never {
   throw new RunSuspensionCorruptionError('gate_state_conflict');
 }
@@ -147,6 +156,7 @@ export class RunSuspensionReducer {
   readonly #firstStarts = new Set<string>();
   readonly #dispatchHolds = new Map<string, RunDispatchBlockedEvent>();
   readonly #releasedDispatchBases = new Map<string, Map<string, DispatchContinuationBasis>>();
+  readonly #dispatchAttempts = new Map<string, Map<string, DispatchAttemptHistory>>();
   /** A completed replay may not end after an abandon release without its cancellation. */
   readonly #abandoning = new Map<string, number>();
   readonly #terminalNodes = new Map<string, Set<string>>();
@@ -379,16 +389,30 @@ export class RunSuspensionReducer {
       );
       for (const node of event.nodes) {
         const basis = released?.get(node.nodeId);
+        const life = this.#dispatchAttempts.get(runId)?.get(node.nodeId);
+        // Only the frozen definition can verify the authored timeout's exact
+        // duration. History can prove prior entry/retry, reject a first-start
+        // deadline, and preserve the once-recorded absolute deadline unchanged.
         if (
           unique.has(node.nodeId) ||
           this.#terminalNodes.get(runId)?.has(node.nodeId) === true ||
           this.#media.get(runId)?.has(node.nodeId) === true ||
           unavailable.has(node.nodeId) ||
+          (node.nextAttemptNumber === 1
+            ? life !== undefined || node.deadlineAt !== undefined
+            : life?.nodeType !== 'agent' ||
+              life.attempt !== node.nextAttemptNumber - 1 ||
+              life.nextRetry !== node.nextAttemptNumber ||
+              (node.deadlineAt !== undefined &&
+                !(Date.parse(node.deadlineAt) > life.startedAtMs)) ||
+              (life.deadlineEvidence !== undefined &&
+                life.deadlineEvidence.deadlineAt !== node.deadlineAt)) ||
           (basis !== undefined &&
             (basis.nextAttemptNumber !== node.nextAttemptNumber ||
               basis.deadlineAt !== node.deadlineAt))
         )
           corruptDispatch();
+        if (life !== undefined) life.deadlineEvidence = { deadlineAt: node.deadlineAt };
         unique.add(node.nodeId);
       }
       this.#dispatchHolds.set(runId, copyHold(event));
@@ -426,18 +450,54 @@ export class RunSuspensionReducer {
         if ((event.attemptNumber ?? 1) !== basis.nextAttemptNumber) corruptDispatch();
         released?.delete(event.nodeId);
       }
+      if (version === 2) {
+        const attempts =
+          this.#dispatchAttempts.get(runId) ?? new Map<string, DispatchAttemptHistory>();
+        this.#dispatchAttempts.set(runId, attempts);
+        const life = attempts.get(event.nodeId);
+        const attempt = event.attemptNumber ?? 1;
+        const startedAtMs = Date.parse(event.timestamp);
+        if (this.#terminalNodes.get(runId)?.has(event.nodeId) === true) corruptDispatch();
+        if (life === undefined) {
+          if (attempt !== 1 || !Number.isFinite(startedAtMs)) corruptDispatch();
+          attempts.set(event.nodeId, { nodeType: event.nodeType, startedAtMs, attempt });
+        } else {
+          if (
+            life.nodeType !== event.nodeType ||
+            life.nextRetry !== attempt ||
+            attempt !== life.attempt + 1 ||
+            !Number.isFinite(startedAtMs)
+          )
+            corruptDispatch();
+          life.attempt = attempt;
+          delete life.nextRetry;
+        }
+      }
+    } else if (event.type === 'node:retrying' && version === 2) {
+      const life = this.#dispatchAttempts.get(runId)?.get(event.nodeId);
+      if (
+        life?.nodeType !== 'agent' ||
+        life.attempt !== event.attemptNumber ||
+        life.nextRetry !== undefined ||
+        !event.error.retryable ||
+        !Number.isSafeInteger(event.attemptNumber + 1)
+      )
+        corruptDispatch();
+      life.nextRetry = event.attemptNumber + 1;
     } else if (
       event.type === 'node:completed' ||
       event.type === 'node:failed' ||
       event.type === 'node:skipped'
     ) {
       released?.delete(event.nodeId);
+      this.#dispatchAttempts.get(runId)?.delete(event.nodeId);
     } else if (
       event.type === 'run:completed' ||
       event.type === 'run:failed' ||
       event.type === 'run:cancelled'
     ) {
       this.#releasedDispatchBases.delete(runId);
+      this.#dispatchAttempts.delete(runId);
     }
   }
 

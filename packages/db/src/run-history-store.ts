@@ -861,7 +861,7 @@ function assertNever(value: never): never {
  * without parsing the blob that just failed to parse.
  */
 function readEventLog(
-  db: Db,
+  db: Db | TxDb,
   runId: string,
   opts: { readonly streamingIncluded: boolean },
 ): RunEventLog {
@@ -1219,7 +1219,7 @@ function verifyDispatchTransition(
   runId: string,
   ctx: DurableWriteContext | undefined,
   abandon: boolean,
-): void {
+): 'running' | 'paused' | undefined {
   if (event.type !== 'run:dispatch_blocked' && event.type !== 'run:dispatch_released') return;
   const refuse = () =>
     new RunAdmissionContractError(
@@ -1269,6 +1269,35 @@ function verifyDispatchTransition(
     )
       throw refuse();
   }
+
+  // A hold is immutable once published. Check the same suspension history
+  // that interruption discovery and strict checkpoint replay consume before
+  // writing it or releasing it, not merely its most recent discriminator.
+  // This fold runs only for the relatively rare block/release transitions.
+  const log = readEventLog(tx, runId, { streamingIncluded: true });
+  if (log.skipped.length > 0)
+    throw new UnreadableRunEventLogError(
+      runId,
+      log.skipped.map((entry) => entry.sequenceNumber),
+    );
+  const suspensions = new RunSuspensionReducer();
+  try {
+    for (const stored of log.events) suspensions.apply(stored);
+    suspensions.assertReplayComplete(runId);
+    suspensions.apply(event);
+  } catch (cause) {
+    throw new RunAdmissionContractError(
+      'The protected dispatch suspension history is inconsistent. Open the run again.',
+      { cause },
+    );
+  }
+  if (event.type === 'run:dispatch_blocked') return 'paused';
+  // Abandonment's intermediate projection is not visible outside the same
+  // transaction's terminal cancellation. Continue preserves genuine parks.
+  return suspensions.pendingGates(runId).length > 0 ||
+    suspensions.pendingMediaJobs(runId).length > 0
+    ? 'paused'
+    : 'running';
 }
 
 /** Wire a {@link RunHistoryStore} over a `@relavium/db` connection. */
@@ -1436,6 +1465,7 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
     runId: string,
     ts: number,
     admission?: ArmedAdmission,
+    dispatchStatus?: 'running' | 'paused',
   ): void => {
     switch (event.type) {
       case 'run:started': {
@@ -1692,7 +1722,12 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
         tx.update(runs).set({ status: 'paused', updatedAt: ts }).where(eq(runs.id, runId)).run();
         return;
       case 'run:dispatch_released':
-        tx.update(runs).set({ status: 'running', updatedAt: ts }).where(eq(runs.id, runId)).run();
+        if (dispatchStatus === undefined)
+          throw new RunAdmissionContractError('The dispatch release status was not verified.');
+        tx.update(runs)
+          .set({ status: dispatchStatus, updatedAt: ts })
+          .where(eq(runs.id, runId))
+          .run();
         return;
       case 'run:admission_contract':
         // The immutable marker lives on `runs`; the contiguous barrier is state-bearing only in replay.
@@ -1833,7 +1868,7 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
       if (prior !== undefined) throw new RunAlreadyTerminalError(runId);
     }
     verifyAdmissionAppend(tx, event, runId, ctx);
-    verifyDispatchTransition(tx, event, runId, ctx, abandon);
+    const dispatchStatus = verifyDispatchTransition(tx, event, runId, ctx, abandon);
     const version =
       event.type === 'run:started'
         ? admission?.version
@@ -1860,7 +1895,8 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
         ts,
       };
       tx.insert(runEvents).values(eventRow).run();
-      if (event.type === 'run:dispatch_released') applyDerived(tx, event, runId, ts, admission);
+      if (event.type === 'run:dispatch_released')
+        applyDerived(tx, event, runId, ts, admission, dispatchStatus);
     } finally {
       if (compatibleWriter)
         tx.delete(runAdmissionWrites).where(eq(runAdmissionWrites.runId, runId)).run();

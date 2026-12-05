@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { CatalogAdmissionVersion, RunEvent } from '@relavium/shared';
+import {
+  RunSuspensionReducer,
+  type CatalogAdmissionVersion,
+  type RunEvent,
+} from '@relavium/shared';
 import { createClient, runMigrations, type DbClient } from './client.js';
 import { RunAdmissionContractError, type RunPrivateAuthorityBinding } from './run-admission.js';
 import {
@@ -379,6 +383,69 @@ describe('durable run admission contract', () => {
       ...before.map((event) => event.type),
       'run:dispatch_released',
       'run:cancelled',
+    ]);
+  });
+
+  it('preserves a genuine sibling gate and the paused row status when continuing a dispatch hold', async () => {
+    arm(binding(2), 2);
+    await store.persistEvent(started);
+    const ctx = ownedFirstEvent();
+    await store.persistEvent({ ...barrier, version: 2 }, ctx);
+    await store.persistEvent(
+      {
+        ...envelope,
+        type: 'node:started',
+        sequenceNumber: 2,
+        nodeId: 'review',
+        nodeType: 'human_in_the_loop',
+      },
+      { ...ctx, expectedLastSequenceNumber: 1 },
+    );
+    const gate = {
+      ...envelope,
+      type: 'human_gate:paused',
+      sequenceNumber: 3,
+      nodeId: 'review',
+      gateId: 'review-gate',
+      gateType: 'approval',
+      message: 'Review',
+      timeoutMs: 500,
+      timeoutAction: 'reject',
+      expiresAt: '2026-12-05T00:00:00.500Z',
+    } as const;
+    await store.persistEvent(gate, { ...ctx, expectedLastSequenceNumber: 2 });
+    await store.persistEvent(
+      {
+        ...envelope,
+        type: 'run:dispatch_blocked',
+        sequenceNumber: 4,
+        reason: 'catalog_unavailable',
+        nodes: [{ nodeId: 'summary', nextAttemptNumber: 1 }],
+      },
+      { ...ctx, expectedLastSequenceNumber: 3 },
+    );
+    await store.persistEvent(
+      {
+        ...envelope,
+        type: 'run:dispatch_released',
+        sequenceNumber: 5,
+        blockedSequenceNumber: 4,
+        disposition: 'continue',
+      },
+      { ...ctx, expectedLastSequenceNumber: 4 },
+    );
+    expect(store.loadRun(runId)?.status).toBe('paused');
+    expect(await store.listInterruptedRuns()).toMatchObject([
+      { runId, resumable: true, lastSequenceNumber: 5 },
+    ]);
+    const suspensions = new RunSuspensionReducer();
+    for (const event of store.loadRunEventLogForReplay(runId)) suspensions.apply(event);
+    expect(suspensions.pendingDispatchHold(runId)).toBeUndefined();
+    expect(suspensions.pendingGates(runId)).toMatchObject([
+      { nodeId: gate.nodeId, gateId: gate.gateId, expiresAt: gate.expiresAt },
+    ]);
+    expect(suspensions.releasedDispatchBasis(runId)).toMatchObject([
+      { nodeId: 'summary', nextAttemptNumber: 1 },
     ]);
   });
 });
