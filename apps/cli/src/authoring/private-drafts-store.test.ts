@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync, statSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrivateDraftStore } from './private-drafts-store.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
-import type { PrivateDraftReceipt } from './private-drafts.js';
+import { preparePrivateDraft, type PrivateDraftReceipt } from './private-drafts.js';
+import * as sanitize from '../render/sanitize.js';
 
 const content =
   'id: report\nprovider: anthropic\nmodel: claude-sonnet-4-6\nsystem_prompt: Summarize text.\ntools: []\n';
@@ -61,6 +62,35 @@ describe('kept private definition custody', () => {
     expect(() => owner('session-a').discard(draft.id, 'wrong')).toThrow(/changed/);
     owner('session-a').discard(draft.id, draft.digest);
     expect(owner('session-a').list()).toEqual([]);
+  });
+
+  it('keeps legacy definitions inspectable and discardable after an admission policy change', () => {
+    const draft = receipt();
+    const store = owner('session-a');
+    store.keep(draft);
+    // Simulate a future screening rule on ordinary fixture text. No secret
+    // or credential-filter bypass is needed to exercise compatibility.
+    const oldFilter = sanitize.redactSourceExcerpt;
+    const nextFilter = vi
+      .spyOn(sanitize, 'redactSourceExcerpt')
+      .mockImplementation((text, end) => (text === content ? '[REDACTED]' : oldFilter(text, end)));
+    try {
+      expect(store.list()).toEqual([
+        { id: draft.id, owner: 'session-a', kind: 'agent', content, digest: draft.digest },
+      ]);
+      expect(() =>
+        preparePrivateDraft('agent', content, {
+          home,
+          parentGrants: () => new Set<string>(),
+          assertAdmitting: () => undefined,
+        }),
+      ).toThrow(/credential-shaped/);
+      expect(() => store.keep({ ...draft, id: randomUUID() })).toThrow(/safe content bounds/);
+      store.discard(draft.id, draft.digest);
+      expect(store.list()).toEqual([]);
+    } finally {
+      nextFilter.mockRestore();
+    }
   });
 
   it('settles an interrupted checked publication and refuses mismatched recovery without deleting it', () => {
