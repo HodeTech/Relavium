@@ -111,7 +111,7 @@ it.each(['home-chat', 'standalone'] as const)(
       }),
     );
     let finishGeneration: (() => void) | undefined;
-    let generationSignal: AbortSignal | undefined;
+    let generationSignal: Parameters<NonNullable<DraftHostOptions['generate']>>[0]['signal'];
     const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>((input) => {
       generationSignal = input.signal;
       return new Promise((resolve) => {
