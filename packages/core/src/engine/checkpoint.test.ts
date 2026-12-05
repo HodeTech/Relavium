@@ -1109,7 +1109,7 @@ describe('marked text dispatch suspension replay (ADR-0196)', () => {
       nodes: [{ nodeId: 'summary', nextAttemptNumber: 2 }],
     };
     expect(() => reconstructCheckpointState([...partial.slice(0, -1), fabricated])).toThrow(
-      /dispatch suspension history/,
+      CorruptRunEventError,
     );
     const entered: RunEvent = {
       ...base(3),
@@ -1124,7 +1124,7 @@ describe('marked text dispatch suspension replay (ADR-0196)', () => {
           entered,
           { ...candidate, sequenceNumber: 4 },
         ]),
-      ).toThrow(/dispatch suspension history/);
+      ).toThrow(CorruptRunEventError);
   });
 
   it('clears the exact hold on continue, retaining settled outputs', () => {
@@ -1154,7 +1154,7 @@ describe('marked text dispatch suspension replay (ADR-0196)', () => {
 
   it('refuses orphaned abandon release and accepts its completed terminal cancellation', () => {
     expect(() => reconstructCheckpointState([...partial, release('abandon')])).toThrow(
-      /dispatch suspension history/,
+      CorruptRunEventError,
     );
     expect(reconstructCheckpointState([...partial, release('abandon'), cancelled])).toMatchObject({
       runStatus: 'cancelled',

@@ -542,13 +542,24 @@ export function createCheckpointReconstructor(): {
         event.cumulativeCostMicrocents,
       );
     }
-    const transition = acc.suspensions.apply(event);
-    if (event.type === 'run:dispatch_blocked') {
-      // A settled or separately paused node cannot be a newly runnable dispatch.
-      for (const node of event.nodes) {
-        if (acc.nodeStates.has(node.nodeId))
-          throw new RunSuspensionCorruptionError('dispatch_hold_conflict');
+    let transition: GateTransition | undefined;
+    try {
+      transition = acc.suspensions.apply(event);
+      if (event.type === 'run:dispatch_blocked') {
+        // A settled or separately paused node cannot be a newly runnable dispatch.
+        for (const node of event.nodes) {
+          if (acc.nodeStates.has(node.nodeId))
+            throw new RunSuspensionCorruptionError('dispatch_hold_conflict');
+        }
       }
+    } catch (cause) {
+      if (!(cause instanceof RunSuspensionCorruptionError)) throw cause;
+      throw new CorruptRunEventError(
+        event.runId ?? acc.runId,
+        event.sequenceNumber,
+        event.type,
+        cause,
+      );
     }
     applyRunEvent(acc, event);
     applyNodeEvent(acc, event);
@@ -569,7 +580,17 @@ export function createCheckpointReconstructor(): {
     if (!acc.started) {
       return undefined;
     }
-    acc.suspensions.assertReplayComplete(acc.runId);
+    try {
+      acc.suspensions.assertReplayComplete(acc.runId);
+    } catch (cause) {
+      if (!(cause instanceof RunSuspensionCorruptionError)) throw cause;
+      throw new CorruptRunEventError(
+        acc.runId,
+        acc.lastSequenceNumber,
+        'run:dispatch_released',
+        cause,
+      );
+    }
     const pendingDispatchHold = acc.suspensions.pendingDispatchHold(acc.runId);
     const releasedDispatchBasis = acc.suspensions.releasedDispatchBasis(acc.runId);
     const completedNodeIds = [...acc.nodeStates]
