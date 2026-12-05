@@ -1147,13 +1147,9 @@ function verifyAdmissionAppend(
   event: RunEvent,
   runId: string,
   ctx: DurableWriteContext | undefined,
+  marker: number | null | undefined,
 ): void {
   if (event.type === 'run:started') return;
-  const marker = tx
-    .select({ version: runs.catalogAdmissionVersion })
-    .from(runs)
-    .where(eq(runs.id, runId))
-    .get()?.version;
   const refuse = (): never => {
     throw new RunAdmissionContractError(
       'The run admission marker and initial event log do not agree. Review recovery for this run.',
@@ -1194,10 +1190,9 @@ function verifyAdmissionAppend(
   if (second === undefined) {
     if (event.sequenceNumber > 0 && (event.type === 'run:failed' || event.type === 'run:cancelled'))
       return;
-    refuse();
-  }
-  if (second === undefined || second.seq !== 1 || second.eventType !== 'run:admission_contract')
     return refuse();
+  }
+  if (second.seq !== 1 || second.eventType !== 'run:admission_contract') return refuse();
   const barrier = tx
     .select({
       seq: runEvents.seq,
@@ -1260,15 +1255,13 @@ function verifyDispatchTransition(
       new Set(event.nodes.map((node) => node.nodeId)).size !== event.nodes.length
     )
       throw refuse();
-  } else {
-    if (
-      last?.eventType !== 'run:dispatch_blocked' ||
-      last.seq !== event.blockedSequenceNumber ||
-      ctx.expectedLastSequenceNumber !== last.seq ||
-      event.disposition !== (abandon ? 'abandon' : 'continue')
-    )
-      throw refuse();
-  }
+  } else if (
+    last?.eventType !== 'run:dispatch_blocked' ||
+    last.seq !== event.blockedSequenceNumber ||
+    ctx.expectedLastSequenceNumber !== last.seq ||
+    event.disposition !== (abandon ? 'abandon' : 'continue')
+  )
+    throw refuse();
 
   // A hold is immutable once published. Check the same suspension history
   // that interruption discovery and strict checkpoint replay consume before
@@ -1298,6 +1291,70 @@ function verifyDispatchTransition(
     suspensions.pendingMediaJobs(runId).length > 0
     ? 'paused'
     : 'running';
+}
+
+/** Compare-and-append and exact fence share the caller's write transaction. */
+function verifyRunAppendGuards(
+  tx: TxDb,
+  event: RunEvent,
+  runId: string,
+  ctx: DurableWriteContext | undefined,
+): void {
+  // **The compare-and-append (ADR-0078 §2), INSIDE this transaction and through `tx`.** Outside it the
+  // read and the insert would be two statements a concurrent writer could interleave, which is the exact
+  // race the guard exists to close; through the outer `db` it would, on a pooled Postgres driver, be a
+  // different client whose read is not part of the transaction it is guarding. `UNIQUE(run_id, seq)` bars
+  // a duplicate and says nothing about order or holes — this is what says the rest.
+  //
+  // `max(seq)` rather than a denormalized `runs.last_event_seq`: the unique index on (run_id, seq) already
+  // serves it, so there is no migration, no drizzle snapshot regeneration, and no second source of truth
+  // that can drift from the rows it describes.
+  if (ctx?.expectedLastSequenceNumber !== undefined) {
+    const actual =
+      tx
+        .select({ max: sql<number | null>`max(${runEvents.seq})` })
+        .from(runEvents)
+        .where(eq(runEvents.runId, runId))
+        .get()?.max ?? -1;
+    if (actual !== ctx.expectedLastSequenceNumber) {
+      throw new AppendConflictError(runId, ctx.expectedLastSequenceNumber, actual);
+    }
+    // **…and the event must be AHEAD of the log, which the equality above does not say.** Sequence gaps
+    // are legitimate — a transient event consumes a number without becoming a row — so the `(run_id, seq)`
+    // unique index cannot establish order either: a stale event's number is unique AND lower. A review
+    // reproduced the consequence against this store: a terminal at sequence 3 appended behind durable work
+    // at 5, `applyDerived` marked the run finished, and `listInterruptedRuns()` stopped reporting it. The
+    // terminal-outbox drain is the reachable path, and it deletes its recovery entry on that false success.
+    if (event.sequenceNumber <= actual) {
+      throw new AppendConflictError(
+        runId,
+        ctx.expectedLastSequenceNumber,
+        actual,
+        event.sequenceNumber,
+      );
+    }
+  }
+  // **The fence (ADR-0079 §2), beside the append guard and inside the SAME transaction.** Checked here
+  // rather than before it because both are refusals of the same write and both must be atomic with it;
+  // checked AFTER the append guard because a stale belief about the log is the more specific diagnosis
+  // when a writer has both problems, and a fenced writer's belief is stale precisely BECAUSE it was fenced.
+  //
+  // A missing lease row is a rejection too, not a pass: the run was taken over and released, or the row was
+  // never created. Either way this writer cannot prove ownership, and ADR-0079 fails closed.
+  if (ctx?.fence !== undefined) {
+    const lease = tx
+      .select({ ownerId: runLeases.ownerId, generation: runLeases.generation })
+      .from(runLeases)
+      .where(eq(runLeases.runId, runId))
+      .get();
+    if (
+      lease === undefined ||
+      lease.ownerId !== ctx.fence.ownerId ||
+      lease.generation !== ctx.fence.generation
+    ) {
+      throw new LeaseFencedError(runId, ctx.fence.ownerId, ctx.fence.generation, lease?.generation);
+    }
+  }
 }
 
 /** Wire a {@link RunHistoryStore} over a `@relavium/db` connection. */
@@ -1650,7 +1707,8 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
       }
       case 'human_gate:paused':
       case 'budget:paused':
-      case 'run:paused': {
+      case 'run:paused':
+      case 'run:dispatch_blocked': {
         tx.update(runs).set({ status: 'paused', updatedAt: ts }).where(eq(runs.id, runId)).run();
         return;
       }
@@ -1707,9 +1765,6 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
           .run();
         return;
       }
-      case 'run:dispatch_blocked':
-        tx.update(runs).set({ status: 'paused', updatedAt: ts }).where(eq(runs.id, runId)).run();
-        return;
       case 'run:dispatch_released':
         if (dispatchStatus === undefined)
           throw new RunAdmissionContractError('The dispatch release status was not verified.');
@@ -1791,66 +1846,7 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
     admission?: ArmedAdmission,
     abandon = false,
   ): void => {
-    // **The compare-and-append (ADR-0078 §2), INSIDE this transaction and through `tx`.** Outside it the
-    // read and the insert would be two statements a concurrent writer could interleave, which is the exact
-    // race the guard exists to close; through the outer `db` it would, on a pooled Postgres driver, be a
-    // different client whose read is not part of the transaction it is guarding. `UNIQUE(run_id, seq)` bars
-    // a duplicate and says nothing about order or holes — this is what says the rest.
-    //
-    // `max(seq)` rather than a denormalized `runs.last_event_seq`: the unique index on (run_id, seq) already
-    // serves it, so there is no migration, no drizzle snapshot regeneration, and no second source of truth
-    // that can drift from the rows it describes.
-    if (ctx?.expectedLastSequenceNumber !== undefined) {
-      const actual =
-        tx
-          .select({ max: sql<number | null>`max(${runEvents.seq})` })
-          .from(runEvents)
-          .where(eq(runEvents.runId, runId))
-          .get()?.max ?? -1;
-      if (actual !== ctx.expectedLastSequenceNumber) {
-        throw new AppendConflictError(runId, ctx.expectedLastSequenceNumber, actual);
-      }
-      // **…and the event must be AHEAD of the log, which the equality above does not say.** Sequence gaps
-      // are legitimate — a transient event consumes a number without becoming a row — so the `(run_id, seq)`
-      // unique index cannot establish order either: a stale event's number is unique AND lower. A review
-      // reproduced the consequence against this store: a terminal at sequence 3 appended behind durable work
-      // at 5, `applyDerived` marked the run finished, and `listInterruptedRuns()` stopped reporting it. The
-      // terminal-outbox drain is the reachable path, and it deletes its recovery entry on that false success.
-      if (event.sequenceNumber <= actual) {
-        throw new AppendConflictError(
-          runId,
-          ctx.expectedLastSequenceNumber,
-          actual,
-          event.sequenceNumber,
-        );
-      }
-    }
-    // **The fence (ADR-0079 §2), beside the append guard and inside the SAME transaction.** Checked here
-    // rather than before it because both are refusals of the same write and both must be atomic with it;
-    // checked AFTER the append guard because a stale belief about the log is the more specific diagnosis
-    // when a writer has both problems, and a fenced writer's belief is stale precisely BECAUSE it was fenced.
-    //
-    // A missing lease row is a rejection too, not a pass: the run was taken over and released, or the row was
-    // never created. Either way this writer cannot prove ownership, and ADR-0079 fails closed.
-    if (ctx?.fence !== undefined) {
-      const lease = tx
-        .select({ ownerId: runLeases.ownerId, generation: runLeases.generation })
-        .from(runLeases)
-        .where(eq(runLeases.runId, runId))
-        .get();
-      if (
-        lease === undefined ||
-        lease.ownerId !== ctx.fence.ownerId ||
-        lease.generation !== ctx.fence.generation
-      ) {
-        throw new LeaseFencedError(
-          runId,
-          ctx.fence.ownerId,
-          ctx.fence.generation,
-          lease?.generation,
-        );
-      }
-    }
+    verifyRunAppendGuards(tx, event, runId, ctx);
     // **Exactly one terminal (ADR-0036), held HERE for every writer.** Neither check above stops a second
     // one: the engine exempts its terminal from the append guard (ADR-0078 §2), and a writer that never
     // acquired a lease carries no fence. The reachable case is a `reconcile()` in another process settling a
@@ -1867,8 +1863,6 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
         .get();
       if (prior !== undefined) throw new RunAlreadyTerminalError(runId);
     }
-    verifyAdmissionAppend(tx, event, runId, ctx);
-    const dispatchStatus = verifyDispatchTransition(tx, event, runId, ctx, abandon);
     const version =
       event.type === 'run:started'
         ? admission?.version
@@ -1877,6 +1871,8 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
             .from(runs)
             .where(eq(runs.id, runId))
             .get()?.version;
+    verifyAdmissionAppend(tx, event, runId, ctx, version);
+    const dispatchStatus = verifyDispatchTransition(tx, event, runId, ctx, abandon);
     const compatibleWriter = version === CATALOG_ADMISSION_VERSIONS.textData;
     if (compatibleWriter) tx.insert(runAdmissionWrites).values({ runId }).run();
     try {
