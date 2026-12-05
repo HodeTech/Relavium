@@ -102,6 +102,14 @@ MVP-6 (conversational authoring, ADR-0058 and ADR-0060) has completed all three 
 steps and independent review rounds on `development`. Hosted acceptance and maintainer review
 remain in [PR #105](https://github.com/HodeTech/Relavium/pull/105); the [MVP-6 implementation record](docs/roadmap/phases/mvp-6/implementation-log.md)
 owns the evidence.
+On 2026-12-05 the first **2.6.N / 2.6.O delegation increment** landed: independent, read-only child
+`AgentSession`s (`invoke_agent` for a catalog agent, `delegate_task` for a structured ephemeral
+specialist), the standardized [delegation I/O contract](docs/reference/contracts/delegation-io.md),
+up to five parallel workers, automatic result delivery to the parent model, the Home `/activity`
+worker rows, and a reviewed project/library save ([ADR-0200](docs/decisions/0200-chat-delegation-runs-on-independent-read-only-child-sessions.md),
+[ADR-0201](docs/decisions/0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md)). Child
+questions/approvals, write/exec workers, nested children, durable lineage/recovery, cost roll-up and
+generated workflows remain owed in 2.6.N/O.
 
 Two rules shape every MVP increment. Step 9a.1's interim release guard (on `main` since PR #96) refuses any npm
 publication until the superseding pre-1.0 release ADR (D59) is Accepted. The acceptance bar is tiered (D64):

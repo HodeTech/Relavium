@@ -1312,6 +1312,28 @@ values or grants wider than the parent's. Demonstrate sibling overlap and explic
 under the chosen error policy. **Required ADR.** On-the-fly generation and parallel orchestration,
 with the dedicated security review, tool-grant clamp, and ADR-0060 provenance boundary.
 
+#### First delegation increment — 2026-12-05
+
+The first vertical slice of 2.6.N (with 2.6.O's safe, read-only half) is implemented and on
+`development`: the delegation host, the standardized I/O contract, catalog and ephemeral read-only
+workers, five-worker fan-out, automatic result delivery, the Home `/activity` worker rows, and the
+reviewed project/library save. Decisions: [ADR-0200](../../decisions/0200-chat-delegation-runs-on-independent-read-only-child-sessions.md)
+and [ADR-0201](../../decisions/0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md);
+the canonical contract is [delegation-io.md](../../reference/contracts/delegation-io.md), and the chat
+behavior is in [chat-session.md](../../reference/cli/chat-session.md#delegated-work-in-chat).
+
+**Landed:** independent `AgentSession` children behind `invoke_agent` and `delegate_task`; the list/status/
+control/save tools; the read-only tool floor and parent-offer clamp; launch receipts and typed refusals;
+batched, deduplicated result delivery into the parent model; a per-child budget slice and launch refusal
+near the parent cap; `/activity` worker listing, detail/result and stop; a validated project save and a
+tool-free personal-library save; and the full test/doc set.
+
+**Still owed (2.6.N / 2.6.O):** child questions and approvals routed to the owning chat; write/exec
+workers behind an explicit consent design; nested children up to the fixed depth of three; durable child
+transcripts, lineage events (`childRunId`), recovery across a process restart, the private artifact store,
+cost roll-up into `/cost`, and the model-facing researched workflow-generation path with its dedicated
+security review. The full 2.6.O ADR and security review remain the ship gate for generated execution.
+
 ### 2.6.P — Workflow composition: the `subworkflow` node + `schema_version` 1.1
 
 Authored **workflow-in-workflow** composition — a workflow invokes another as a sub-graph via the

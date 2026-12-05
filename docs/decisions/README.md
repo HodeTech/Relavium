@@ -243,6 +243,8 @@ flowchart TD
 | 0197 | [Explicit chat drafting does not need a choice popup](0197-explicit-chat-drafting-does-not-need-a-choice-popup.md) | Accepted, amended by 0198 | 2026-12-05 |
 | 0198 | [Reviewed text drafts can be tested with supplied samples](0198-reviewed-text-drafts-can-be-tested-with-supplied-samples.md) | Accepted | 2026-12-05 |
 | 0199 | [Chat can request bounded independent text perspectives](0199-chat-can-request-bounded-independent-text-perspectives.md) | Accepted | 2026-12-05 |
+| 0200 | [Chat delegation runs on independent read-only child sessions](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md) | Accepted; amends the single-activity clause of 0194 | 2026-12-05 |
+| 0201 | [An ephemeral specialist is a reviewed, clamped definition](0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) | Accepted | 2026-12-05 |
 
 ## Creating a new ADR
 

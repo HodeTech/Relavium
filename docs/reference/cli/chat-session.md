@@ -1148,8 +1148,40 @@ and separate run confirmation. No model-facing launch or stop tool is added.
   gates, larger outputs and full history remain in Home's run browser.
 
 The existing Home notice reports a completion or failure while a chat is in
-front. This surface does not create another executor, child session or
-private workflow launch; standalone chat has no independent Home run owner.
+front. This surface does not create another executor or private workflow launch;
+standalone chat has no independent Home run owner.
+
+## Delegated work in chat
+
+[ADR-0200](../../decisions/0200-chat-delegation-runs-on-independent-read-only-child-sessions.md) and
+[ADR-0201](../../decisions/0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) add a
+**delegation host** to an interactive chat. The main model can start independent, read-only workers beside
+the current turn with `invoke_agent` (a project catalog agent) or `delegate_task` (a one-off specialist),
+then keep working. The full task/result contract, the read-only floor, the limits and the security
+posture live in the canonical [delegation I/O reference](../contracts/delegation-io.md); this section owns
+the chat behavior.
+
+- A launch returns a receipt immediately. `list_agents` discovers the catalog; `invoke_agent` resolves a
+  catalog id (never a path); `delegate_task` takes a bounded structured spec. A refused launch is a normal
+  result the model can read.
+- `delegation_status` inspects workers and can wait up to 30 s for one or several; `delegation_control`
+  queues a labelled follow-up or stops a worker. A follow-up is data, never approval.
+- A settled result is delivered to the **parent model** at the next safe boundary as framed data, without
+  the person typing. The transcript shows a `Worker result: …` notice; the model must not present it as
+  the user’s own words. A result already read through `delegation_status` is not delivered twice.
+- Workers are **read-only**. They may read, list, search, find and inspect Git; they cannot write, run,
+  egress, ask the user, approve an action, use MCP or start another worker. A worker that needs a decision
+  says so, and the parent model asks with `ask_user` on the next turn.
+- Up to five workers run at once. A live worker is visible in the Home chat’s `/activity` popup with its
+  state, elapsed time, spend, tools and authorized result; the popup can stop it. The popup does not start
+  work and is not available during a parent turn.
+- A completed one-off specialist may be saved with `save_agent` after the model asks. The write is
+  `fs_write`-governed, so the operator approves it: `.relavium/agents/<id>.agent.yaml` for the project, or
+  a tool-free personal-library copy. A specialist with tools can be saved to the project only.
+
+This increment does not add a model-facing workflow launch, a generated YAML workflow, child questions or
+approvals, write/exec workers, nested workers, a durable child transcript or recovery across a process
+restart. Child results are durable only through the parent session’s transcript.
 
 ## Independent text perspectives in Auto chat
 

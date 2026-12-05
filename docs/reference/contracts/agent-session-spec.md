@@ -917,7 +917,9 @@ rewritten here.
 | `none` | **no** | **no** (no environment, no date, no mode) | an agent that asks to remember nothing is sent nothing about the project either |
 
 A workflow `agent` node (memory has no effect there, one turn) receives **no** default injection; an explicit field may be added later and is
-outside MVP-5. A child session started by `invoke_agent` is inert and **inherits nothing**: no region, no tail, no active set. `relavium agent
+outside MVP-5. A delegated child session (the read-only `invoke_agent`/`delegate_task` path of
+[delegation-io.md](delegation-io.md)) is built with instructions off and **inherits nothing**: no region, no tail, no active set, no notes,
+skills, undo, MCP or delegation delegates. `relavium agent
 run` sends no project-context region either (its builder option is `'none'`). Explicit invocation data follows the [MVP-6 contract](#named-invocation-data-mvp-6-step-3). Each of those three call sites passes **`instructions: off` explicitly** to the
 instruction loader, so a later change of a default cannot start injecting repository text into an unattended run.
 
