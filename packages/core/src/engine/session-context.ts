@@ -57,6 +57,8 @@ export function materializeSessionPrompt(agent: Agent): string {
       );
     chunks.push(text);
   }
+  if (size === 0)
+    throw new SessionContextError('system_prompt', 'the expanded prompt must not be empty');
   return chunks.join('');
 }
 

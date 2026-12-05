@@ -1505,6 +1505,44 @@ describe('buildResumedChatSession (2.N)', () => {
     }
   });
 
+  it('ADR-0060 uses the frozen literal prompt through the host reseat and excludes historical data', async () => {
+    const original = {
+      ...RESUME_AGENT,
+      system_prompt: 'Focus: {{ctx.topic}}',
+      session_context: { topic: 'accessibility' },
+    };
+    const rebound = swapAgentModel(original, 'claude-haiku-4-5', 'anthropic');
+    const { providers, requests } = capturingResolver([textTurn('continued')]);
+    const built = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
+      chat: EMPTY_CHAT,
+      record: record({
+        agentSnapshot: rebound,
+        context: {
+          workingDir: '/workspace',
+          fsScopeTier: 'project',
+          variables: { old: 'historical-marker' },
+        },
+      }),
+      messages: [message(0, 'user', 'before'), message(1, 'assistant', 'done')],
+      now: () => Date.parse(ISO),
+      providers,
+      toolHost: {},
+      consentGate: () => Promise.resolve(new Map()),
+    });
+    try {
+      expect(built.context.variables).toBeUndefined();
+      await built.session.sendMessage('continue');
+      expect(requests[0]?.model).toBe('claude-haiku-4-5');
+      expect(requests[0]?.system).toBe('Focus: accessibility');
+      expect(JSON.stringify(requests[0])).not.toContain('historical-marker');
+    } finally {
+      built.session.cancel();
+      await built.recordedEvents;
+    }
+  });
+
   it('rebinds the frozen agent + context and reconstructs the carried-over state', async () => {
     const built = await resume([message(0, 'user', 'hi'), message(1, 'assistant', 'hello')]);
     expect(built.sessionId).toBe('sess-r');

@@ -227,3 +227,29 @@ describe('ADR-0060 session context admission', () => {
     }
   });
 });
+
+it('ADR-0060 accepts empty values but rejects an empty or over-cap expanded system prompt', () => {
+  const prefix = 'id: summarizer\nprovider: anthropic\nmodel: example\n';
+  const emptyLiteral = '\nsession_context:\n  focus: ""';
+  expect(() => parseAgent(prefix + 'system_prompt: "{{ctx.focus}}"' + emptyLiteral)).toThrow(
+    /expanded prompt must not be empty/,
+  );
+  expect(() =>
+    parseAgent(prefix + 'system_prompt: "Focus: {{ctx.focus}}"' + emptyLiteral),
+  ).not.toThrow();
+  const literal = '\nsession_context:\n  focus: "' + 'x'.repeat(4096) + '"';
+  expect(() =>
+    parseAgent(
+      prefix + 'system_prompt: "' + '{{ctx.focus}}'.repeat(MAX_SOURCE_CHARS / 4096) + '"' + literal,
+    ),
+  ).not.toThrow();
+  expect(() =>
+    parseAgent(
+      prefix +
+        'system_prompt: "' +
+        '{{ctx.focus}}'.repeat(MAX_SOURCE_CHARS / 4096 + 1) +
+        '"' +
+        literal,
+    ),
+  ).toThrow(/expanded prompt exceeds/);
+});

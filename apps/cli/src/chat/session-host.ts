@@ -1745,7 +1745,11 @@ function assertSessionFsPolicy(
   assertChatWorkspaceAdmission(workspace, policy);
 }
 
-export async function buildChatSession(opts: BuildChatSessionOptions): Promise<BuiltChatSession> {
+export async function buildChatSession(input: BuildChatSessionOptions): Promise<BuiltChatSession> {
+  // Runtime/MCP callbacks retain host options. Never include the transient inputs in those options.
+  const opts = { ...input };
+  delete opts.invocationInputs;
+  delete opts.variables;
   opts.workOwner?.assertAdmitting();
   assertSessionFsPolicy(opts.fsPolicy, opts.cwd, opts.chat);
   const sessionId = opts.uuid();
@@ -1756,7 +1760,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
   const hasKey = memoizedHasKey(providers);
   const { agent, artifact } = bindChatAgent(opts, hasKey);
   validateSessionAgentPrompt(agent);
-  const invocationInputs = admitInvocationInputs(agent, opts.invocationInputs, opts.variables);
+  const invocationInputs = admitInvocationInputs(agent, input.invocationInputs, input.variables);
   if (
     opts.refuseAgentStdio === true &&
     agent.mcp_servers?.some((server) =>

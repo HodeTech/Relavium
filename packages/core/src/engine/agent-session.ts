@@ -1471,6 +1471,7 @@ export class AgentSession {
   cancel(): void {
     if (this.#status === 'cancelled') return;
     this.#status = 'cancelled';
+    this.#nextInvocationData = undefined;
     this.#abort?.abort();
     this.#abort = undefined;
     this.#deps.emit({ type: 'session:cancelled' });
@@ -1767,9 +1768,15 @@ export class AgentSession {
         .slice(0, (marks.regionIndex ?? -1) + 1)
         .reduce((sum, count) => sum + count, 0) ?? 0;
     const regionIndex = fixedTokens + regionTokens >= 2_048 ? marks.regionIndex : undefined;
+    const invocationTokens =
+      this.#invocationData === undefined
+        ? 0
+        : estimateTextTokens(
+            JSON.stringify({ type: 'text', text: unwrapUntrusted(this.#invocationData) }),
+          );
     const suffixTokens = this.#requestSuffix.reduce(
       (sum, text) => sum + estimateTextTokens(JSON.stringify({ type: 'text', text })),
-      0,
+      invocationTokens,
     );
     const pending = prepared.inputTokensEstimate - suffixTokens >= 2_048;
     if (regionIndex === marks.regionIndex && pending === marks.pending) return prepared;
