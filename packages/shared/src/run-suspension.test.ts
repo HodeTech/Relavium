@@ -911,3 +911,28 @@ it('owns the blocked node evidence rather than aliasing caller-owned event objec
     { nodeId: 'agent', nextAttemptNumber: 1 },
   ]);
 });
+
+it('replays an ordinary retry of a transform in a marked history', () => {
+  const { start, marker } = markedDispatchRows();
+  const reducer = fold([
+    start,
+    marker,
+    row({ sequenceNumber: 2, type: 'node:started', nodeId: 'transform', nodeType: 'transform' }),
+    row({
+      sequenceNumber: 3,
+      type: 'node:retrying',
+      nodeId: 'transform',
+      attemptNumber: 1,
+      error: { code: 'internal', message: 'temporary failure', retryable: true },
+      delayMs: 1,
+    }),
+    row({
+      sequenceNumber: 4,
+      type: 'node:started',
+      nodeId: 'transform',
+      nodeType: 'transform',
+      attemptNumber: 2,
+    }),
+  ]);
+  expect(reducer.pendingDispatchHold(RUN)).toBeUndefined();
+});

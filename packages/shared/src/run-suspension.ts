@@ -371,7 +371,7 @@ export class RunSuspensionReducer {
     }
     if (
       version === 2 &&
-      (this.#terminalRuns.has(runId) ||
+      ((this.#terminalRuns.has(runId) && event.type !== 'cost:attempt_settled') ||
         (prior !== undefined && event.sequenceNumber <= prior.sequenceNumber) ||
         (event.type === 'run:started' && prior !== undefined))
     )
@@ -476,7 +476,7 @@ export class RunSuspensionReducer {
     } else if (event.type === 'node:retrying' && version === 2) {
       const life = this.#dispatchAttempts.get(runId)?.get(event.nodeId);
       if (
-        life?.nodeType !== 'agent' ||
+        life === undefined ||
         life.attempt !== event.attemptNumber ||
         life.nextRetry !== undefined ||
         !event.error.retryable ||
