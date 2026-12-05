@@ -1,0 +1,225 @@
+import { createHash } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { RunEvent } from '@relavium/shared';
+import { createClient, runMigrations, type DbClient } from './client.js';
+import { RunAdmissionContractError, type RunPrivateAuthorityBinding } from './run-admission.js';
+import {
+  createRunHistoryStore,
+  loadRunSnapshot,
+  type RunHistoryStore,
+} from './run-history-store.js';
+import { runs, runEvents, stepExecutions } from './schema.js';
+
+const TS = '2026-12-05T00:00:00.000Z';
+const WORKFLOW = { slug: 'demo', name: 'Demo', definitionJson: '{"workflow":{"id":"demo"}}' };
+const projectRoot = '/workspace';
+const runId = 'run-1';
+const envelope = { runId, timestamp: TS };
+const barrier: RunEvent = {
+  ...envelope,
+  type: 'run:admission_contract',
+  sequenceNumber: 1,
+  version: 1,
+};
+const progress: RunEvent = {
+  ...envelope,
+  type: 'node:started',
+  sequenceNumber: 2,
+  nodeId: 'step',
+  nodeType: 'transform',
+};
+
+describe('durable run admission contract', () => {
+  let client: DbClient;
+  let store: RunHistoryStore;
+  let started: Extract<RunEvent, { type: 'run:started' }>;
+  beforeEach(async () => {
+    client = createClient(':memory:');
+    runMigrations(client.db);
+    let next = 0;
+    store = createRunHistoryStore(client.db, {
+      uuid: () => `00000000-0000-4000-8000-${String(++next).padStart(12, '0')}`,
+      now: () => Date.parse(TS),
+      workflow: WORKFLOW,
+      projectRoot,
+    });
+    const workflowId = await store.resolveWorkflowId(WORKFLOW.slug);
+    started = {
+      ...envelope,
+      type: 'run:started',
+      sequenceNumber: 0,
+      workflowId,
+      inputs: { text: 'fixture' },
+      executionMode: 'local',
+    };
+  });
+  afterEach(() => client.sqlite.close());
+
+  function arm(privateAuthority?: RunPrivateAuthorityBinding): void {
+    store.armCatalogAdmission({
+      version: 1,
+      definitionJson: WORKFLOW.definitionJson,
+      ...(privateAuthority === undefined ? {} : { privateAuthority }),
+    });
+  }
+
+  function binding(): RunPrivateAuthorityBinding {
+    return {
+      version: 1,
+      source: {
+        path: '/private/store/fixture.yaml',
+        dev: '10',
+        ino: '20',
+        kind: 'private',
+        digest: 'a'.repeat(64),
+        storeRoot: { path: '/private/store', dev: '10', ino: '21' },
+      },
+      definitionDigest: createHash('sha256').update(WORKFLOW.definitionJson).digest('hex'),
+      workspace: { path: projectRoot, dev: '2', ino: '3' },
+      project: { path: projectRoot, dev: '2', ino: '3' },
+      fsScope: 'sandboxed',
+      tools: ['read_file'],
+      roots: [{ path: projectRoot, dev: '2', ino: '3' }],
+      routes: [
+        {
+          provider: 'anthropic',
+          model: 'fixture',
+          endpointKind: 'official',
+          endpointIdentity: 'b'.repeat(64),
+        },
+      ],
+    };
+  }
+
+  function ownedFirstEvent() {
+    const lease = store.leases.acquire(runId, 'owner', 1000);
+    if (lease === undefined) throw new Error('Missing fixture lease');
+    return {
+      expectedLastSequenceNumber: 0,
+      fence: { ownerId: lease.ownerId, generation: lease.generation },
+    };
+  }
+
+  it('keeps historical starts unmarked; arming cannot retrofit an existing run', async () => {
+    await store.persistEvent(started);
+    expect(loadRunSnapshot(client.db, runId)).toMatchObject({
+      catalogAdmissionVersion: null,
+      privateAuthorityBindingJson: null,
+    });
+    expect(() => arm()).toThrow(RunAdmissionContractError);
+    await expect(store.persistEvent(barrier, ownedFirstEvent())).rejects.toThrow(
+      RunAdmissionContractError,
+    );
+    expect(store.loadRunEvents(runId)).toEqual([started]);
+  });
+
+  it('arms only the exact graph once, publishes marker with the starter, and requires the contiguous owned barrier', async () => {
+    expect(() => store.armCatalogAdmission({ version: 1, definitionJson: '{}' })).toThrow(
+      RunAdmissionContractError,
+    );
+    arm();
+    expect(() => arm()).toThrow(RunAdmissionContractError);
+    await store.persistEvent(started, { expectedLastSequenceNumber: -1 });
+    expect(loadRunSnapshot(client.db, runId)).toEqual({
+      workflowDefinitionSnapshot: WORKFLOW.definitionJson,
+      inputJson: JSON.stringify(started.inputs),
+      projectRoot,
+      catalogAdmissionVersion: 1,
+      privateAuthorityBindingJson: null,
+    });
+    expect(store.loadRun(runId)).not.toHaveProperty('catalogAdmissionVersion');
+    expect(store.loadRun(runId)).not.toHaveProperty('privateAuthorityBindingJson');
+    await expect(store.persistEvent({ ...started, runId: 'another' })).rejects.toThrow(
+      RunAdmissionContractError,
+    );
+    const ctx = ownedFirstEvent();
+    await expect(store.persistEvent(progress, ctx)).rejects.toThrow(RunAdmissionContractError);
+    await expect(store.persistEvent(barrier)).rejects.toThrow(RunAdmissionContractError);
+    await expect(store.persistEvent({ ...barrier, version: 2 }, ctx)).rejects.toThrow(
+      RunAdmissionContractError,
+    );
+    await expect(store.persistEvent({ ...barrier, sequenceNumber: 2 }, ctx)).rejects.toThrow(
+      RunAdmissionContractError,
+    );
+    const row = client.db.select().from(runs).where(eq(runs.id, runId)).get();
+    await store.persistEvent(barrier, ctx);
+    expect(client.db.select().from(runs).where(eq(runs.id, runId)).get()).toEqual(row);
+    expect(store.loadRunEventLogForReplay(runId)).toEqual([started, barrier]);
+    await expect(
+      store.persistEvent(
+        { ...barrier, sequenceNumber: 3 },
+        { ...ctx, expectedLastSequenceNumber: 1 },
+      ),
+    ).rejects.toThrow(RunAdmissionContractError);
+    await store.persistEvent(progress, { ...ctx, expectedLastSequenceNumber: 1 });
+    expect(client.db.select().from(stepExecutions).all()).toHaveLength(1);
+  });
+
+  it('persists a checked private ceiling only in run metadata and owns the original bytes at arm time', async () => {
+    const reviewed = binding();
+    const roots = [...reviewed.roots];
+    const mutable = { ...reviewed, roots };
+    arm(mutable);
+    roots.push({ path: '/other', dev: '3', ino: '4' });
+    await store.persistEvent(started);
+    await store.persistEvent(barrier, ownedFirstEvent());
+    const serialized = loadRunSnapshot(client.db, runId)?.privateAuthorityBindingJson;
+    expect(JSON.parse(serialized ?? '{}')).toEqual(reviewed);
+    expect(store.loadRunEvents(runId)).toEqual([started, barrier]);
+    expect(JSON.stringify(store.loadRun(runId))).not.toContain('/private/store');
+  });
+
+  it('rejects malformed binding data, non-hash route identities, and mismatched definition/workspace identity', () => {
+    const original = binding();
+    expect(() => arm({ ...original, definitionDigest: 'c'.repeat(64) })).toThrow(
+      RunAdmissionContractError,
+    );
+    expect(() =>
+      arm({ ...original, workspace: { ...original.workspace, path: '/elsewhere' } }),
+    ).toThrow(RunAdmissionContractError);
+    expect(() =>
+      arm({ ...original, roots: Array.from({ length: 513 }, () => original.workspace) }),
+    ).toThrow(RunAdmissionContractError);
+    const route = original.routes[0];
+    if (route === undefined) throw new Error('Missing fixture route');
+    expect(() =>
+      arm({ ...original, routes: [{ ...route, endpointIdentity: 'not-an-opaque-hash' }] }),
+    ).toThrow(RunAdmissionContractError);
+    const expanded = { ...route, endpointUrl: 'not-persisted' };
+    expect(() => arm({ ...original, routes: [expanded] })).toThrow(RunAdmissionContractError);
+    expect(client.db.select().from(runs).all()).toEqual([]);
+  });
+
+  it('rolls back the marker and snapshot if publishing the starter event fails', async () => {
+    arm();
+    client.sqlite.exec(
+      "CREATE TRIGGER fail_run_start BEFORE INSERT ON run_events BEGIN SELECT RAISE(ABORT, 'fixture write fault'); END",
+    );
+    await expect(store.persistEvent(started)).rejects.toThrow(/fixture write fault/);
+    expect(loadRunSnapshot(client.db, runId)).toBeUndefined();
+    expect(client.db.select().from(runEvents).all()).toEqual([]);
+    await expect(store.persistEvent(started)).rejects.toThrow(RunAdmissionContractError);
+  });
+
+  it('allows terminal reconciliation of a starter alone, but never a normal progress record before the barrier', async () => {
+    arm();
+    await store.persistEvent(started);
+    const ctx = ownedFirstEvent();
+    await expect(store.persistEvent(progress, ctx)).rejects.toThrow(RunAdmissionContractError);
+    expect(await store.listInterruptedRuns()).toEqual([
+      expect.objectContaining({ runId, resumable: false }),
+    ]);
+    await store.persistEvent(
+      {
+        ...envelope,
+        type: 'run:failed',
+        sequenceNumber: 1,
+        error: { code: 'internal', message: 'Interrupted', retryable: false },
+        partialOutputs: {},
+      },
+      { fence: ctx.fence },
+    );
+    expect(store.loadRun(runId)?.status).toBe('failed');
+  });
+});

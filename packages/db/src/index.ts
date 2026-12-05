@@ -68,6 +68,13 @@ export {
 } from './client.js';
 export { isOwnedStorageFailure } from './storage-failure-facts.js';
 
+export {
+  RunAdmissionContractError,
+  type RunCatalogAdmission,
+  type RunPrivateAuthorityBinding,
+  type RunAuthorityPathIdentity,
+} from './run-admission.js';
+
 // Session persistence (1.X) — the directly-stored, append-only transcript layer over the
 // agent_sessions + session_messages tables. The domain ↔ row mappers double as the validation
 // boundary; the platform-free engine never imports this (a host wires it over the encrypted history.db).

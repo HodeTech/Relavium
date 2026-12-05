@@ -305,6 +305,10 @@ export const runs = sqliteTable(
     projectRoot: text('project_root'),
     // The frozen graph that actually ran — for replay/resume after the YAML changes.
     workflowDefinitionSnapshot: jsonText('workflow_definition_snapshot').notNull(),
+    // Host-owned admission contract; NULL identifies historical runs, not a current default.
+    catalogAdmissionVersion: integer('catalog_admission_version'),
+    // Persisted-only authority ceiling for private/generated runs; never a grant by itself.
+    privateAuthorityBindingJson: jsonText('private_authority_binding_json'),
     status: text('status').$type<RunStatus>().notNull().default('pending'),
     executionMode: text('execution_mode').$type<ExecutionMode>().notNull().default('local'),
     // trigger_type carries NO strict CHECK (database-schema.md) — webhook/schedule are

@@ -35,6 +35,11 @@ import {
 import type { Db, TxDb } from './client.js';
 import { withBusyRetry, withBusyRetryAsync } from './retry.js';
 import {
+  encodePrivateAuthorityBinding,
+  RunAdmissionContractError,
+  type RunCatalogAdmission,
+} from './run-admission.js';
+import {
   runCosts,
   runEvents,
   runLeases,
@@ -721,6 +726,8 @@ export interface RunHistoryStore extends Pick<
   | 'loadRunEventLogForReplay'
   | 'visitRunEventsForReplay'
 > {
+  /** One-run host attestation after successful admission of the exact frozen effective graph. */
+  armCatalogAdmission: (admission: RunCatalogAdmission) => void;
   resolveWorkflowId: (slug: string) => Promise<string>;
   /** Structurally the core `RunStore.persistEvent`; `ctx` carries ADR-0078 §2's compare-and-append guard. */
   persistEvent: (event: RunEvent, ctx?: DurableWriteContext) => Promise<void>;
@@ -1111,11 +1118,134 @@ function fromRunSummaryRow(row: RunSummaryRow): RunSummaryRecord {
   };
 }
 
+/** ADR-0195: only a checked marked starter may acquire its contiguous, owned barrier.
+ * Until that pair exists, no durable scheduling/progress/park may be appended. The only
+ * exception is terminal reconciliation of the starter alone, not a continuation. */
+function verifyAdmissionAppend(
+  tx: TxDb,
+  event: RunEvent,
+  runId: string,
+  ctx: DurableWriteContext | undefined,
+): void {
+  if (event.type === 'run:started') return;
+  const marker = tx
+    .select({ version: runs.catalogAdmissionVersion })
+    .from(runs)
+    .where(eq(runs.id, runId))
+    .get()?.version;
+  const refuse = (): never => {
+    throw new RunAdmissionContractError(
+      'The run admission marker and initial event log do not agree. Review recovery for this run.',
+    );
+  };
+  if (event.type === 'run:admission_contract') {
+    if (
+      marker !== 1 ||
+      event.version !== marker ||
+      event.sequenceNumber !== 1 ||
+      ctx?.fence === undefined ||
+      ctx.expectedLastSequenceNumber !== 0
+    )
+      refuse();
+  } else if (marker === null || marker === undefined) {
+    return; // Historical writers and runs do not acquire a new admission contract.
+  }
+
+  // The first two positions are sufficient: the marker is only allowed as the contiguous
+  // second event, never as a late upgrade to a run that already began progressing.
+  const prefix = tx
+    .select({
+      seq: runEvents.seq,
+      eventType: runEvents.eventType,
+    })
+    .from(runEvents)
+    .where(eq(runEvents.runId, runId))
+    .orderBy(asc(runEvents.seq))
+    .limit(2)
+    .all();
+  const first = prefix[0];
+  if (first === undefined || first.seq !== 0 || first.eventType !== 'run:started') refuse();
+  const second = prefix[1];
+  if (event.type === 'run:admission_contract') {
+    if (second !== undefined) refuse();
+    return;
+  }
+  if (second === undefined) {
+    if (TERMINAL_EVENT_TYPES.has(event.type)) return;
+    refuse();
+  }
+  if (second === undefined || second.seq !== 1 || second.eventType !== 'run:admission_contract')
+    return refuse();
+  const barrier = tx
+    .select({
+      seq: runEvents.seq,
+      eventType: runEvents.eventType,
+      payloadJson: runEvents.payloadJson,
+    })
+    .from(runEvents)
+    .where(and(eq(runEvents.runId, runId), eq(runEvents.seq, 1)))
+    .get();
+  if (barrier === undefined) return refuse();
+  const committed = readStoredEventRow(runId, barrier);
+  if (committed?.type !== 'run:admission_contract' || committed.version !== marker) refuse();
+}
+
 /** Wire a {@link RunHistoryStore} over a `@relavium/db` connection. */
 export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHistoryStore {
   // The store's own read methods are the workflow-agnostic reader's — one implementation per query, and the
   // 2.I read commands reach the same SQL without this store's workflow scope (createRunHistoryReader).
   const reader = createRunHistoryReader(db);
+  interface ArmedAdmission {
+    readonly version: 1;
+    readonly definitionJson: string;
+    readonly privateAuthorityBindingJson: string | null;
+    readonly projectRoot: string | null;
+  }
+  let armedAdmission: ArmedAdmission | undefined;
+  let creationAttempted = false;
+
+  const armCatalogAdmission = (admission: RunCatalogAdmission): void => {
+    if (
+      creationAttempted ||
+      armedAdmission !== undefined ||
+      admission.version !== 1 ||
+      admission.definitionJson !== deps.workflow.definitionJson
+    )
+      throw new RunAdmissionContractError(
+        'The run admission does not attest this fresh frozen workflow. Review the run again.',
+      );
+    armedAdmission = {
+      version: admission.version,
+      definitionJson: admission.definitionJson,
+      projectRoot: deps.projectRoot ?? null,
+      privateAuthorityBindingJson:
+        admission.privateAuthority === undefined
+          ? null
+          : encodePrivateAuthorityBinding(
+              admission.privateAuthority,
+              admission.definitionJson,
+              deps.projectRoot,
+            ),
+    };
+  };
+
+  // Claim the one-run arm before any async DB retry. A failed marked creation may not be
+  // retried as an unmarked historical run on this store instance.
+  const creationAdmission = (event: RunEvent): ArmedAdmission | undefined => {
+    if (event.type !== 'run:started') return undefined;
+    if (
+      armedAdmission !== undefined &&
+      (creationAttempted ||
+        event.sequenceNumber !== 0 ||
+        deps.workflow.definitionJson !== armedAdmission.definitionJson ||
+        (deps.projectRoot ?? null) !== armedAdmission.projectRoot)
+    )
+      throw new RunAdmissionContractError(
+        'The marked run creation is unavailable. Review the run again.',
+      );
+    creationAttempted = true;
+    return armedAdmission;
+  };
 
   /** The run-wide cumulative cost already persisted on `runs` — the baseline a node-cost delta subtracts from. */
   const currentRunCost = (tx: TxDb, runId: string): number =>
@@ -1205,18 +1335,26 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
       .get()?.c ?? 0;
 
   /** Apply an event's derived `runs`/`step_executions`/`run_costs` writes (`run:started` inserts the runs row). */
-  const applyDerived = (tx: TxDb, event: RunEvent, runId: string, ts: number): void => {
+  const applyDerived = (
+    tx: TxDb,
+    event: RunEvent,
+    runId: string,
+    ts: number,
+    admission?: ArmedAdmission,
+  ): void => {
     switch (event.type) {
       case 'run:started': {
         const row: NewRunRow = {
           id: runId,
           workflowId: event.workflowId,
-          workflowDefinitionSnapshot: deps.workflow.definitionJson,
+          workflowDefinitionSnapshot: admission?.definitionJson ?? deps.workflow.definitionJson,
+          catalogAdmissionVersion: admission?.version ?? null,
+          privateAuthorityBindingJson: admission?.privateAuthorityBindingJson ?? null,
           status: 'running',
           executionMode: event.executionMode,
           triggerType: 'manual',
           inputJson: JSON.stringify(event.inputs),
-          projectRoot: deps.projectRoot ?? null,
+          projectRoot: admission === undefined ? (deps.projectRoot ?? null) : admission.projectRoot,
           startedAt: ts,
           createdAt: ts,
           updatedAt: ts,
@@ -1455,6 +1593,9 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
       case 'agent:tool_result':
         // The streamed firehose goes through the bus, never `persistEvent`; a stored one is log-only.
         return;
+      case 'run:admission_contract':
+        // The immutable marker lives on `runs`; the contiguous barrier is state-bearing only in replay.
+        return;
       case 'agent:approval_requested':
       case 'agent:file_patch_proposed':
         // A display-only prompt or proposal for a human; it changes no run, step or money row.
@@ -1511,6 +1652,7 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
     runId: string,
     ts: number,
     ctx: DurableWriteContext | undefined,
+    admission?: ArmedAdmission,
   ): void => {
     // **The compare-and-append (ADR-0078 §2), INSIDE this transaction and through `tx`.** Outside it the
     // read and the insert would be two statements a concurrent writer could interleave, which is the exact
@@ -1588,7 +1730,8 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
         .get();
       if (prior !== undefined) throw new RunAlreadyTerminalError(runId);
     }
-    applyDerived(tx, event, runId, ts);
+    verifyAdmissionAppend(tx, event, runId, ctx);
+    applyDerived(tx, event, runId, ts, admission);
     const eventRow: NewRunEventRow = {
       id: deps.uuid(),
       runId,
@@ -1603,6 +1746,7 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
   };
 
   return {
+    armCatalogAdmission,
     resolveWorkflowId: (slug) => {
       const find = (): string | undefined =>
         db
@@ -1645,6 +1789,7 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
           // The bus never routes a session-only event to the run store (ADR-0036); fail loud if it ever does.
           throw new Error(`run-history store received a non-run event: ${parsed.type}`);
         }
+        const admission = creationAdmission(parsed);
         const ts = isoToEpochMs(parsed.timestamp);
         // One IMMEDIATE transaction per event: the run_events append and its derived rows land atomically, so a
         // crash can never leave a derived row without its event (or vice-versa). `BEGIN IMMEDIATE` takes the
@@ -1659,7 +1804,9 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
         // before we sleep. Within a single branch the engine awaits these sequentially, so no event can
         // overtake its own predecessor.
         await withBusyRetryAsync(() =>
-          db.transaction((tx) => fold(tx, parsed, runId, ts, ctx), { behavior: 'immediate' }),
+          db.transaction((tx) => fold(tx, parsed, runId, ts, ctx, admission), {
+            behavior: 'immediate',
+          }),
         );
       } catch (error) {
         // Preserve the root cause (error-handling.md): never swallow it to rethrow a vaguer one.
@@ -2297,6 +2444,10 @@ export interface RunResumeSnapshot {
    * started in dir A and resumed from B still writes under A). `null` for a run started before this column was
    * populated ⇒ the caller falls back to the resumer's cwd. */
   readonly projectRoot: string | null;
+  /** NULL for historical runs; unknown non-null values must never be read as historical. */
+  readonly catalogAdmissionVersion: number | null;
+  /** Persisted-only private authority ceiling; validate before relying on it, never treat it as a grant. */
+  readonly privateAuthorityBindingJson: string | null;
 }
 
 /**
@@ -2317,6 +2468,8 @@ export function loadRunSnapshot(db: Db, runId: string): RunResumeSnapshot | unde
       snapshot: runs.workflowDefinitionSnapshot,
       inputJson: runs.inputJson,
       projectRoot: runs.projectRoot,
+      catalogAdmissionVersion: runs.catalogAdmissionVersion,
+      privateAuthorityBindingJson: runs.privateAuthorityBindingJson,
     })
     .from(runs)
     .where(and(eq(runs.id, runId), isNull(runs.deletedAt)))
@@ -2327,5 +2480,7 @@ export function loadRunSnapshot(db: Db, runId: string): RunResumeSnapshot | unde
         workflowDefinitionSnapshot: row.snapshot,
         inputJson: row.inputJson,
         projectRoot: row.projectRoot,
+        catalogAdmissionVersion: row.catalogAdmissionVersion,
+        privateAuthorityBindingJson: row.privateAuthorityBindingJson,
       };
 }
