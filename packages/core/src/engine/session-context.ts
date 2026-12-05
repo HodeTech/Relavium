@@ -4,7 +4,7 @@ import {
   SessionContextLiteralsSchema,
   type Agent,
 } from '@relavium/shared';
-import { parseTemplate } from '../interpolation/references.js';
+import { parseTemplate, type TemplateSegment } from '../interpolation/references.js';
 import { MAX_SOURCE_CHARS } from '../parser.js';
 import { markUntrusted, type Untrusted } from '../tools/untrusted.js';
 
@@ -19,6 +19,23 @@ export class SessionContextError extends RelaviumError {
   }
 }
 
+function materializeSegment(
+  segment: TemplateSegment,
+  literals: Readonly<Record<string, string>>,
+): string {
+  if (segment.kind === 'literal') return segment.text;
+  const ref = segment.reference;
+  if (ref.kind !== 'ctx' || ref.path !== '' || ref.filters.length !== 0)
+    throw new SessionContextError('system_prompt', 'only direct ctx.name lookups are permitted');
+  const value = Object.hasOwn(literals, ref.identifier) ? literals[ref.identifier] : undefined;
+  if (value === undefined)
+    throw new SessionContextError(
+      'system_prompt',
+      'a referenced session_context literal is not declared',
+    );
+  return value;
+}
+
 /** Session-only interpretation. A workflow's system field retains its literal meaning. */
 export function materializeSessionPrompt(agent: Agent): string {
   if (agent.session_context === undefined) return agent.system_prompt;
@@ -30,25 +47,7 @@ export function materializeSessionPrompt(agent: Agent): string {
   const chunks: string[] = [];
   let size = 0;
   for (const segment of parseTemplate(agent.system_prompt)) {
-    let text: string;
-    if (segment.kind === 'literal') text = segment.text;
-    else {
-      const ref = segment.reference;
-      if (ref.kind !== 'ctx' || ref.path !== '' || ref.filters.length !== 0)
-        throw new SessionContextError(
-          'system_prompt',
-          'only direct ctx.name lookups are permitted',
-        );
-      const value = Object.hasOwn(checked.data, ref.identifier)
-        ? checked.data[ref.identifier]
-        : undefined;
-      if (value === undefined)
-        throw new SessionContextError(
-          'system_prompt',
-          'a referenced session_context literal is not declared',
-        );
-      text = value;
-    }
+    const text = materializeSegment(segment, checked.data);
     size += text.length;
     if (size > MAX_SOURCE_CHARS)
       throw new SessionContextError(

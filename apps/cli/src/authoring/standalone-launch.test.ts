@@ -9,7 +9,7 @@ import { createProviderResolver } from '../engine/providers.js';
 import { createCliInvocation } from '../process/invocation.js';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
 import { draftDestination, makeStarterDraft, saveDraft } from './draft.js';
-import { launchStandaloneDraft } from './standalone-launch.js';
+import { launchStandaloneDraft, waitForLeg } from './standalone-launch.js';
 
 const key: Key = {
   upArrow: false,
@@ -100,4 +100,89 @@ describe('standalone authoring uses the normal run launch', () => {
       client.sqlite.close();
     }
   });
+});
+
+it('requests cancellation immediately and releases the modal wait timer', async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AbortController();
+    const cancel = vi.fn();
+    const snapshot = vi.fn(() => ({
+      active: { leg: 'start' as const, runId: 'fixture-run', cancelling: false },
+      launching: false,
+      last: undefined,
+    }));
+    const waiting = waitForLeg({ snapshot, cancel }, controller.signal);
+    controller.abort();
+    await waiting;
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('settles a finished leg without cancellation or retaining a timer', async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AbortController();
+    const cancel = vi.fn();
+    const snapshot = vi.fn(() => ({ active: undefined, launching: false, last: undefined }));
+    await waitForLeg({ snapshot, cancel }, controller.signal);
+    controller.abort();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('settles an active leg on observation of its normal completion', async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AbortController();
+    const cancel = vi.fn();
+    let active = true;
+    const snapshot = () => ({
+      active: active
+        ? { leg: 'start' as const, runId: 'fixture-run', cancelling: false }
+        : undefined,
+      launching: false,
+      last: undefined,
+    });
+    const waiting = waitForLeg({ snapshot, cancel }, controller.signal);
+    active = false;
+    await vi.advanceTimersByTimeAsync(80);
+    await waiting;
+    controller.abort();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('joins the observation failure without retaining its timer or listener', async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AbortController();
+    const cancel = vi.fn();
+    const failure = new Error('fixture observation failure');
+    await expect(
+      waitForLeg(
+        {
+          snapshot: () => {
+            throw failure;
+          },
+          cancel,
+        },
+        controller.signal,
+      ),
+    ).rejects.toBe(failure);
+    controller.abort();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });

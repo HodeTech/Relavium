@@ -134,11 +134,13 @@ export function prepareProjectInit(
       ? undefined
       : { path: planned.target, identity: { dev: existing.dev, ino: existing.ino } };
   const catalogs = [join(planned.target, 'workflows'), join(planned.target, 'agents')];
-  const directories = planned.existing
-    ? options.repairCatalogs === true
-      ? catalogs.filter((path) => marker(path) === undefined)
-      : []
-    : [planned.target, ...catalogs];
+  let directories: string[];
+  if (planned.existing) {
+    directories =
+      options.repairCatalogs === true ? catalogs.filter((path) => marker(path) === undefined) : [];
+  } else {
+    directories = [planned.target, ...catalogs];
+  }
   return {
     projectConfigDir: planned.target,
     alreadyInitialized: directories.length === 0,

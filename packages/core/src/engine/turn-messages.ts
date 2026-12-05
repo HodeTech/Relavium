@@ -88,16 +88,14 @@ export function buildTurnMessages(
   const allowedSummary = memory?.type === 'none' || memory?.type === 'window' ? undefined : summary;
   const notice = renderReceiptNotice(selectedSpans.map((span) => span.receipts));
   const decoration = projection?.decorate?.(selected) ?? projection;
-  const withPending =
-    memory?.type === 'none'
-      ? appendPendingProjection(
-          selected,
-          projection?.pendingUser,
-          decoration?.invocationData === undefined
-            ? undefined
-            : { invocationData: decoration.invocationData },
-        )
-      : appendPendingProjection(selected, projection?.pendingUser, decoration);
+  let pendingDecoration = decoration;
+  if (memory?.type === 'none') {
+    pendingDecoration =
+      decoration?.invocationData === undefined
+        ? undefined
+        : { invocationData: decoration.invocationData };
+  }
+  const withPending = appendPendingProjection(selected, projection?.pendingUser, pendingDecoration);
   const region = memory?.type === 'none' ? undefined : decoration?.region;
   return foldAdjacent(placeHead(allowedSummary, notice, withPending, region));
 }

@@ -1745,6 +1745,49 @@ function assertSessionFsPolicy(
   assertChatWorkspaceAdmission(workspace, policy);
 }
 
+function assertPrintAgentMcpAdmission(opts: BuildChatSessionOptions, agent: AgentDefinition): void {
+  if (
+    opts.refuseAgentStdio === true &&
+    agent.mcp_servers?.some((server) =>
+      server.ref === undefined
+        ? server.transport === 'stdio'
+        : opts.mcpRegistrations?.some(
+            (registration) =>
+              registration.name === server.ref && registration.transport === 'stdio',
+          ),
+    ) === true
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'chat: print mode does not allow agent-declared stdio MCP servers.',
+    );
+}
+
+function freshSessionFeatures(runtime: ReturnType<typeof buildSessionRuntime>) {
+  const {
+    requestContextState,
+    projectConfinementObservation,
+    notes,
+    undo,
+    skills,
+    instructions,
+    instructionFloor,
+    confinement,
+    governor,
+  } = runtime;
+  return {
+    ...(requestContextState === undefined ? {} : { requestContextState }),
+    ...(projectConfinementObservation === undefined ? {} : { projectConfinementObservation }),
+    ...(notes === undefined ? {} : { notes }),
+    ...(undo === undefined ? {} : { undo }),
+    ...(skills === undefined ? {} : { skills }),
+    ...(instructions === undefined ? {} : { instructions }),
+    ...(instructionFloor === undefined ? {} : { instructionFloor }),
+    ...(confinement === undefined ? {} : { confinement }),
+    ...(governor === undefined ? {} : { governor }),
+  };
+}
+
 export async function buildChatSession(input: BuildChatSessionOptions): Promise<BuiltChatSession> {
   // Runtime/MCP callbacks retain host options. Never include the transient inputs in those options.
   const opts = { ...input };
@@ -1761,21 +1804,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   const { agent, artifact } = bindChatAgent(opts, hasKey);
   validateSessionAgentPrompt(agent);
   const invocationInputs = admitInvocationInputs(agent, input.invocationInputs, input.variables);
-  if (
-    opts.refuseAgentStdio === true &&
-    agent.mcp_servers?.some((server) =>
-      server.ref === undefined
-        ? server.transport === 'stdio'
-        : opts.mcpRegistrations?.some(
-            (registration) =>
-              registration.name === server.ref && registration.transport === 'stdio',
-          ),
-    ) === true
-  )
-    throw new CliError(
-      'invalid_invocation',
-      'chat: print mode does not allow agent-declared stdio MCP servers.',
-    );
+  assertPrintAgentMcpAdmission(opts, agent);
   assertProviderKey(agent, hasKey, providers.credentialSurface);
   const mcpArtifact = opts.mcpArtifact ?? artifact;
   const context: SessionContext = {
@@ -1804,28 +1833,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       outputStore = await prepareSessionOutputStore(opts.operatorHomeDir, opts.outputStoreFactory);
     reportOutputStartupSweep(outputStore, opts.onListenerError);
     opts.workOwner?.assertAdmitting();
-    const {
-      attachUsageWriter,
-      whenHostSafeToClose,
-      confinement,
-      bus,
-      deps,
-      emit,
-      host,
-      governor,
-      attachDurabilityProbe,
-      attachEffectJournal,
-      attachEffectTurnAllocator,
-      projectConfinementObservation,
-      requestContextState,
-      notes,
-      undo,
-      skills,
-      instructions,
-      instructionFloor,
-      announceContextLoaded,
-      publishContextLoaded,
-    } = buildSessionRuntime(
+    const runtime = buildSessionRuntime(
       { ...opts, providers, binding: agent },
       sessionId,
       mcp,
@@ -1833,6 +1841,22 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       agent.memory?.type === 'none',
       outputStore,
     );
+    const {
+      attachUsageWriter,
+      whenHostSafeToClose,
+      bus,
+      deps,
+      emit,
+      host,
+      attachDurabilityProbe,
+      attachEffectJournal,
+      attachEffectTurnAllocator,
+      notes,
+      skills,
+      instructions,
+      announceContextLoaded,
+      publishContextLoaded,
+    } = runtime;
     // The session runs against the EFFECTIVE agent: its grant unioned with the discovered MCP tool ids (2.R)
     // and then narrowed by the 2.5.A advertise-filter to the tools whose ToolHost arm is actually wired (an
     // unwired tool is never offered). The ORIGINAL `agent` is what we return + persist (see {@link BuiltChatSession.agent}).
@@ -1883,14 +1907,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       handle,
       sessionId,
       agent,
-      ...(requestContextState === undefined ? {} : { requestContextState }),
-      ...(projectConfinementObservation === undefined ? {} : { projectConfinementObservation }),
-      ...(notes === undefined ? {} : { notes }),
-      ...(undo === undefined ? {} : { undo }),
-      ...(skills === undefined ? {} : { skills }),
-      ...(instructions === undefined ? {} : { instructions }),
-      ...(instructionFloor === undefined ? {} : { instructionFloor }),
-      ...(confinement === undefined ? {} : { confinement }),
+      ...freshSessionFeatures(runtime),
       ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
       announceContextLoaded,
       publishContextLoaded,
@@ -1923,7 +1940,6 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       attachDurabilityProbe,
       attachEffectTurnAllocator,
       attachEffectJournal,
-      ...(governor === undefined ? {} : { governor }),
     };
   } catch (err) {
     // Self-clean: a post-connect construction fault (e.g. a duplicate-id `createToolRegistry` build) must not

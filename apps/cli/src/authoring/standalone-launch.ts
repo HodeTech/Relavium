@@ -27,6 +27,39 @@ export interface StandaloneAuthoringLaunchOptions {
   readonly cleanupUncertain: (cause: unknown) => void;
 }
 
+/** Join the modal wait without competing with the run's resource owner.
+ * A cancellation is requested immediately, but host.close still joins actual cleanup. */
+export function waitForLeg(
+  host: Pick<RunHost, 'snapshot' | 'cancel'>,
+  signal: AbortSignal,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const finish = (): void => {
+      clearInterval(timer);
+      signal.removeEventListener('abort', check);
+    };
+    const check = (): void => {
+      try {
+        if (signal.aborted) host.cancel();
+        else {
+          const { active, launching } = host.snapshot();
+          if (active !== undefined || launching) return;
+        }
+        finish();
+        resolve();
+      } catch (error) {
+        finish();
+        reject(
+          error instanceof Error ? error : new Error('Workflow wait failed.', { cause: error }),
+        );
+      }
+    };
+    const timer = setInterval(check, 80);
+    signal.addEventListener('abort', check, { once: true });
+    check();
+  });
+}
+
 /** A standalone chat uses the SAME launch machine and durable run host.
  * Its modal owns the keyboard until the leg settles, so a chat exit/reseat cannot
  * strand a second background producer. Parked work remains in Home's run history. */
@@ -73,14 +106,7 @@ export async function launchStandaloneDraft(
     const signal = waiting.begin();
     try {
       waiting.at(0).busy('Running workflow…');
-      for (;;) {
-        if (signal.aborted) {
-          host.cancel();
-          break;
-        }
-        if (host.snapshot().active === undefined && !host.snapshot().launching) break;
-        await new Promise<void>((resolve) => setTimeout(resolve, 80));
-      }
+      await waitForLeg(host, signal);
       if (signal.aborted) return 'Workflow stop requested. Its history is available from Home.';
       const end = host.snapshot().last;
       if (end !== undefined)

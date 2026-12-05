@@ -1,4 +1,4 @@
-import { parseTemplate, type AgentDefinition } from '@relavium/core';
+import { parseTemplate, type AgentDefinition, type WorkflowDefinition } from '@relavium/core';
 import { AuthoringError, type ParsedAuthored } from './document.js';
 import {
   validateAuthoredAgent,
@@ -27,10 +27,16 @@ function refuse(field: string, reason: string): never {
   throw new GeneratedPolicyError(field, reason);
 }
 
+function checkSchemaEntry(key: string, entry: unknown, field: string): void {
+  if (key === 'pattern' || key === 'patternProperties' || (key === 'format' && entry === 'regex'))
+    refuse(field, 'Generated schemas cannot contain authored regex constraints.');
+}
 function checkSchema(schema: unknown, field: string): void {
   const pending: unknown[] = [schema];
-  for (let count = 0; pending.length > 0; count++) {
+  let count = 0;
+  while (pending.length > 0) {
     if (count > 4096) refuse(field, 'Use a smaller schema without authored regex constraints.');
+    count += 1;
     const value = pending.pop();
     if (typeof value !== 'object' || value === null) continue;
     if (Array.isArray(value)) {
@@ -38,12 +44,7 @@ function checkSchema(schema: unknown, field: string): void {
       continue;
     }
     for (const [key, entry] of Object.entries(value)) {
-      if (
-        key === 'pattern' ||
-        key === 'patternProperties' ||
-        (key === 'format' && entry === 'regex')
-      )
-        refuse(field, 'Generated schemas cannot contain authored regex constraints.');
+      checkSchemaEntry(key, entry, field);
       pending.push(entry);
     }
   }
@@ -73,6 +74,41 @@ function checkTemplate(value: string | undefined, field: string): void {
   }
 }
 
+type GeneratedWorkflow = WorkflowDefinition['workflow'];
+function checkInputs(workflow: GeneratedWorkflow): void {
+  for (const [index, input] of (workflow.inputs ?? []).entries()) {
+    if (
+      input.type === 'secret' ||
+      input.type === 'file_path' ||
+      input.validation?.pattern !== undefined
+    )
+      refuse(
+        `workflow.inputs[${index}]`,
+        'Use ordinary data inputs without authored patterns or file access.',
+      );
+  }
+}
+
+function checkNode(node: GeneratedWorkflow['nodes'][number], field: string): void {
+  if ('output_schema' in node) checkSchema(node.output_schema, `${field}.output_schema`);
+  if (node.type === 'agent') {
+    checkTools(node.tools, `${field}.tools`);
+    checkTemplate(node.prompt_template, `${field}.prompt_template`);
+    if (node.output_modalities?.some((modality) => modality !== 'text') === true)
+      refuse(`${field}.output_modalities`, 'Generated drafts produce text only.');
+  }
+  if (node.type === 'output' && node.save_to !== undefined)
+    refuse(`${field}.save_to`, 'Generated workflows cannot write output files.');
+  if (node.type === 'human_gate') {
+    checkTemplate(node.message_template, `${field}.message_template`);
+    checkTemplate(node.assignee, `${field}.assignee`);
+  }
+}
+
+function checkNodes(workflow: GeneratedWorkflow): void {
+  for (const [index, node] of workflow.nodes.entries()) checkNode(node, `workflow.nodes[${index}]`);
+}
+
 /** No reference resolution or effects occur before this policy validates the parsed generated draft. */
 export function validateGeneratedArtifact(parsed: ParsedAuthored, facts?: AuthoringFacts): void {
   if (parsed.kind === 'agent') {
@@ -89,35 +125,10 @@ export function validateGeneratedArtifact(parsed: ParsedAuthored, facts?: Author
     if ('$ref' in agent) refuse(`workflow.agents[${index}]`, 'Use inline agents.');
     checkAgent(agent, `workflow.agents[${index}]`);
   }
-  for (const [index, input] of (workflow.inputs ?? []).entries()) {
-    if (
-      input.type === 'secret' ||
-      input.type === 'file_path' ||
-      input.validation?.pattern !== undefined
-    )
-      refuse(
-        `workflow.inputs[${index}]`,
-        'Use ordinary data inputs without authored patterns or file access.',
-      );
-  }
+  checkInputs(workflow);
   // Context can carry a template; generated candidates use direct node and input references instead.
   if ((workflow.context?.length ?? 0) > 0)
     refuse('workflow.context', 'Use direct data references in node prompts.');
-  for (const [index, node] of workflow.nodes.entries()) {
-    const field = `workflow.nodes[${index}]`;
-    if ('output_schema' in node) checkSchema(node.output_schema, `${field}.output_schema`);
-    if (node.type === 'agent') {
-      checkTools(node.tools, `${field}.tools`);
-      checkTemplate(node.prompt_template, `${field}.prompt_template`);
-      if (node.output_modalities?.some((modality) => modality !== 'text') === true)
-        refuse(`${field}.output_modalities`, 'Generated drafts produce text only.');
-    }
-    if (node.type === 'output' && node.save_to !== undefined)
-      refuse(`${field}.save_to`, 'Generated workflows cannot write output files.');
-    if (node.type === 'human_gate') {
-      checkTemplate(node.message_template, `${field}.message_template`);
-      checkTemplate(node.assignee, `${field}.assignee`);
-    }
-  }
+  checkNodes(workflow);
   validateAuthoredWorkflow(parsed.definition, facts);
 }

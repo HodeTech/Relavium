@@ -1,9 +1,12 @@
-import { framedFlow } from '../home/framed-flow.js';
+import { framedFlow, type FramedChordFlow } from '../home/framed-flow.js';
 import { displayWidth, wrapLogicalLine, wrapWords } from '../render/tui/viewport.js';
 import { clipLine } from '../render/tui/sheet-frame.js';
 import { flowText } from '../render/tui/flow-text.js';
-import type { NativeChordPort, NativePromptFlow } from '../render/tui/native-prompt-channel.js';
-import type { NativePopupDescriptor } from '../render/tui/native-prompt-channel.js';
+import type {
+  NativeChordPort,
+  NativePromptFlow,
+  NativePopupDescriptor,
+} from '../render/tui/native-prompt-channel.js';
 import { createClackPrompter } from './create-prompter.js';
 import {
   draftDestination,
@@ -17,6 +20,7 @@ import {
   makeModelStarterDraft,
   saveDraft,
   type ArtifactDraft,
+  type DraftDestination,
   type DraftHostOptions,
   type SavedDraft,
 } from './draft.js';
@@ -147,8 +151,324 @@ export function previewRows(content: string): string[] {
             (char) => `U+${char.codePointAt(0)?.toString(16).toUpperCase() ?? '0'}`,
           ).join(' ');
     const parts = shown === line ? wrapLogicalLine(shown, 44) : wrapWords(shown, 44);
-    return parts.map((part, offset) => `${offset === 0 ? `L${index + 1} ` : '+ '}${part}`);
+    const first = `L${index + 1} `;
+    return parts.map((part, offset) => (offset === 0 ? first : '+ ') + part);
   });
+}
+
+async function wizardDraft(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+): Promise<ArtifactDraft | undefined> {
+  const gather = createClackPrompter({
+    select: (options) => flow.at(1).select(options),
+    text: ({ message, validate }) =>
+      flow.at(1).text({ message, ...(validate === undefined ? {} : { validate }) }),
+    isCancel: (answer): answer is symbol => typeof answer === 'symbol',
+  });
+  const spec = await gather.gather();
+  return spec === null || signal.aborted ? undefined : makeManualDraft(spec, port.options);
+}
+
+async function describeDraft(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  retry: boolean,
+): Promise<ArtifactDraft | undefined> {
+  const request = retry
+    ? port.lastRequest()
+    : await flow.at(1).text({
+        message:
+          'Describe your workflow. Your words will be sent to the current model; no tools or chat history are sent.',
+        validate: (text) =>
+          text.trim().length === 0 || text.length > MAX_AUTHORING_REQUEST_CHARS
+            ? 'Describe the workflow in 1–4,096 characters.'
+            : undefined,
+      });
+  if (typeof request !== 'string' || signal.aborted) return undefined;
+  port.rememberRequest(request);
+  flow.at(1).busy('Drafting and validating YAML…');
+  return generateDraft(request, port.options, signal);
+}
+
+async function prepareDraft(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  choice: AuthoringChoice,
+): Promise<ArtifactDraft | undefined> {
+  switch (choice) {
+    case 'resume':
+      return port.current();
+    case 'wizard':
+      return wizardDraft(port, flow, signal);
+    case 'starter':
+      return makeStarterDraft(port.options);
+    case 'model-starter':
+      return makeModelStarterDraft(port.options);
+    case 'agent-starter':
+      return makeAgentStarterDraft(port.options);
+    case 'describe':
+    case 'retry-description':
+      return describeDraft(port, flow, signal, choice === 'retry-description');
+  }
+}
+
+const REVIEW_PAGE_SIZE = 5;
+type ReviewDestination =
+  | { readonly ok: true; readonly value: DraftDestination }
+  | { readonly ok: false; readonly reason: string };
+interface ReviewState {
+  draft: ArtifactDraft;
+  rows: string[];
+  pages: number;
+  page: number;
+  reviewedDestination: string | undefined;
+}
+function reviewState(draft: ArtifactDraft): ReviewState {
+  const rows = previewRows(draft.content);
+  return { draft, rows, pages: pageCount(rows), page: 0, reviewedDestination: undefined };
+}
+function pageCount(rows: readonly string[]): number {
+  return Math.max(1, Math.ceil(rows.length / REVIEW_PAGE_SIZE));
+}
+function reviewDestination(draft: ArtifactDraft, port: AuthoringPort): ReviewDestination {
+  try {
+    return { ok: true, value: draftDestination(draft, port.options) };
+  } catch (cause) {
+    return { ok: false, reason: toUserFacing(cause).message };
+  }
+}
+function destinationNeedsDetails(destination: ReviewDestination): boolean {
+  return (
+    destination.ok &&
+    (displayWidth(destination.value.display) > 50 ||
+      flowText(destination.value.display) !== destination.value.display)
+  );
+}
+
+function reviewDetails(
+  state: ReviewState,
+  destination: ReviewDestination,
+  plan: boolean,
+  needsReview: boolean,
+): string[] {
+  const { draft } = state;
+  return [
+    destination.ok ? overview(destination.value.display) : overview(destination.reason),
+    draft.routes.length === 0
+      ? 'No model required'
+      : `Model routes: ${draft.routes.length} · tools: ${draft.tools.length}`,
+    ...(draft.generated ? ['Model may receive project data; no commands or writes.'] : []),
+    ...(draft.notices.length === 0 ? [] : [`${draft.notices.length} advisories · Inspect details`]),
+    ...(plan ? ['Plan mode: draft and inspect only.'] : []),
+    ...(needsReview ? ['Review the full destination in Details before saving.'] : []),
+  ];
+}
+async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: ReviewState) {
+  const destination = reviewDestination(state.draft, port);
+  const requiresDetails = destinationNeedsDetails(destination);
+  const needsReview =
+    requiresDetails && destination.ok && state.reviewedDestination !== destination.value.path;
+  const plan = port.options.canSave?.() === false;
+  const writable = destination.ok && !needsReview && !plan;
+  const selected = await flow.at(2).select({
+    message: `${state.draft.kind} · ${overview(state.draft.slug, 23)} · validated YAML`,
+    details: reviewDetails(state, destination, plan, needsReview),
+    options: [
+      {
+        value: 'inspect',
+        label: 'Inspect YAML',
+        hint: `${state.pages} page${state.pages === 1 ? '' : 's'}`,
+      },
+      ...(writable ? [{ value: 'save', label: 'Save new file' }] : []),
+      { value: 'rename', label: 'Rename draft' },
+      { value: 'details', label: 'Inspect details' },
+      { value: 'close', label: 'Keep draft and close' },
+    ],
+  });
+  return { selected, destination, requiresDetails, writable };
+}
+
+async function renameReview(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  state: ReviewState,
+): Promise<void> {
+  const name = await flow.at(2).text({
+    message: 'New artifact name',
+    validate: (value) => (value.trim() === '' ? 'Name is required.' : undefined),
+  });
+  if (typeof name !== 'string') return;
+  try {
+    const draft = renameDraft(state.draft, name, port.options);
+    port.setCurrent(draft);
+    Object.assign(state, reviewState(draft));
+  } catch (cause) {
+    flow.note(flowText(toUserFacing(cause).message));
+  }
+}
+function detailRows(draft: ArtifactDraft, destination: ReviewDestination): string[] {
+  return previewRows(
+    [
+      destination.ok ? `Destination: ${destination.value.display}` : destination.reason,
+      ...(destination.ok ? [`Full path: ${destination.value.path}`] : []),
+      ...draft.routes.map((route) => `Model: ${route}`),
+      ...draft.tools.map((tool) => `Tool: ${tool}`),
+      ...draft.notices.map((notice) => `Advisory: ${notice}`),
+    ].join('\n'),
+  );
+}
+
+function inspectPage(
+  flow: FramedChordFlow,
+  viewing: readonly string[],
+  page: number,
+  viewPages: number,
+  details: boolean,
+) {
+  return flow.at(2).select({
+    message: `${details ? 'Destination, models and advisories' : 'YAML preview'} · page ${page + 1}/${viewPages}`,
+    details: viewing.slice(page * REVIEW_PAGE_SIZE, (page + 1) * REVIEW_PAGE_SIZE),
+    options: [
+      ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
+      ...(page + 1 < viewPages ? [{ value: 'next', label: 'Next page' }] : []),
+      { value: 'review', label: 'Back to review' },
+    ],
+  });
+}
+
+async function inspectReview(
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  state: ReviewState,
+  destination: ReviewDestination,
+  details: boolean,
+): Promise<void> {
+  const viewing = details ? detailRows(state.draft, destination) : state.rows;
+  const viewPages = pageCount(viewing);
+  if (details) state.page = 0;
+  state.page = Math.min(state.page, viewPages - 1);
+  for (;;) {
+    const selected = await inspectPage(flow, viewing, state.page, viewPages, details);
+    if (signal.aborted) return;
+    if (details && destination.ok && state.page === viewPages - 1 && selected === 'review')
+      state.reviewedDestination = destination.value.path;
+    if (selected === 'next') state.page++;
+    else if (selected === 'previous') state.page--;
+    else return;
+  }
+}
+
+async function reportSaveFailure(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  cause: unknown,
+): Promise<void> {
+  const facts = nativeWriteFailureFacts(cause);
+  if (facts?.primary === 'cancelled' && facts.cleanup !== 'uncertain') return;
+  if (facts !== undefined) {
+    port.setCurrent(undefined);
+    // Do not offer an automatic retry after a publication fault with uncertain effects.
+    await flow.done({
+      message: 'Save did not complete cleanly.',
+      tone: 'failed',
+      lines: ['Check the destination before retrying.'],
+    });
+  } else if (!signal.aborted) {
+    await flow.fail(2, 'Cannot save or prepare the draft.', flowText(toUserFacing(cause).message));
+  }
+}
+async function confirmSave(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  draft: ArtifactDraft,
+  destination: DraftDestination,
+  requiresDetails: boolean,
+): Promise<SavedDraft | undefined> {
+  const answer = await flow.at(2).chord({
+    message: 'Save this exact reviewed YAML as a new project file?',
+    details: [
+      overview(destination.display),
+      ...(requiresDetails ? ['Full destination reviewed in Details.'] : []),
+      'No existing file will be replaced. Saving does not run the workflow.',
+      ...(destination.parentIdentity === undefined
+        ? ['Missing project catalog directories will be initialized.']
+        : []),
+    ],
+    allow: 'Save draft',
+    deny: 'Keep draft',
+  });
+  if (answer !== 'allow' || signal.aborted) return undefined;
+  flow.at(2).busy('Saving reviewed YAML…');
+  try {
+    const saved = await saveDraft(draft, destination, port.options, signal);
+    port.setCurrent(undefined);
+    return saved;
+  } catch (cause) {
+    await reportSaveFailure(port, flow, signal, cause);
+    return undefined;
+  }
+}
+async function reviewDraft(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  draft: ArtifactDraft,
+): Promise<SavedDraft | undefined> {
+  const state = reviewState(draft);
+  while (!signal.aborted) {
+    const { selected, destination, requiresDetails, writable } = await reviewPrompt(
+      port,
+      flow,
+      state,
+    );
+    if (typeof selected !== 'string' || selected === 'close' || signal.aborted) return undefined;
+    switch (selected) {
+      case 'rename':
+        await renameReview(port, flow, state);
+        break;
+      case 'inspect':
+      case 'details':
+        await inspectReview(flow, signal, state, destination, selected === 'details');
+        break;
+      case 'save':
+        if (destination.ok && writable)
+          return confirmSave(port, flow, signal, state.draft, destination.value, requiresDetails);
+        break;
+    }
+  }
+  return undefined;
+}
+async function showSaved(
+  port: AuthoringPort,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  saved: SavedDraft,
+): Promise<boolean> {
+  if (signal.aborted) return false;
+  if (saved.kind === 'workflow' && port.options.launch !== undefined) {
+    const action = await flow.at(3).select({
+      message: 'Saved workflow',
+      details: [overview(saved.display), 'Launching asks separately for inputs and confirmation.'],
+      options: [
+        { value: 'close', label: 'Close' },
+        { value: 'run', label: 'Run workflow' },
+      ],
+      initialValue: 'close',
+    });
+    return action === 'run' && !signal.aborted;
+  }
+  await flow.done({
+    message: `Saved ${saved.kind}`,
+    target: overview(saved.display),
+    lines: [draftNextAction(saved, port.options)],
+  });
+  return false;
 }
 
 export async function runAuthoringFlow(
@@ -175,214 +495,11 @@ export async function runAuthoringFlow(
       }));
     if (!accepted(value)) return closed;
     if (value === 'describe' && port.options.generate === undefined) return { kind: 'open-author' };
-    let draft = value === 'resume' ? port.current() : undefined;
-    if (value === 'wizard') {
-      const gather = createClackPrompter({
-        select: (options) => flow.at(1).select(options),
-        text: ({ message, validate }) =>
-          flow.at(1).text({ message, ...(validate === undefined ? {} : { validate }) }),
-        isCancel: (answer): answer is symbol => typeof answer === 'symbol',
-      });
-      const spec = await gather.gather();
-      if (spec === null || signal.aborted) return closed;
-      draft = makeManualDraft(spec, port.options);
-    } else if (value === 'starter') {
-      draft = makeStarterDraft(port.options);
-    } else if (value === 'model-starter') {
-      draft = makeModelStarterDraft(port.options);
-    } else if (value === 'agent-starter') {
-      draft = makeAgentStarterDraft(port.options);
-    } else if (value === 'describe' || value === 'retry-description') {
-      const request =
-        value === 'retry-description'
-          ? port.lastRequest()
-          : await flow.at(1).text({
-              message:
-                'Describe your workflow. Your words will be sent to the current model; no tools or chat history are sent.',
-              validate: (text) =>
-                text.trim().length === 0 || text.length > MAX_AUTHORING_REQUEST_CHARS
-                  ? 'Describe the workflow in 1–4,096 characters.'
-                  : undefined,
-            });
-      if (typeof request !== 'string' || signal.aborted) return closed;
-      port.rememberRequest(request);
-      flow.at(1).busy('Drafting and validating YAML…');
-      draft = await generateDraft(request, port.options, signal);
-    }
+    const draft = await prepareDraft(port, flow, signal, value);
     if (draft === undefined || signal.aborted) return closed;
     port.setCurrent(draft);
-    const pageSize = 5;
-    let rows = previewRows(draft.content);
-    let pages = Math.max(1, Math.ceil(rows.length / pageSize));
-    let page = 0;
-    let reviewedDestination: string | undefined;
-    for (;;) {
-      const destination = (() => {
-        try {
-          return { ok: true as const, value: draftDestination(draft, port.options) };
-        } catch (cause) {
-          return { ok: false as const, reason: toUserFacing(cause).message };
-        }
-      })();
-      const requiresDetails =
-        destination.ok &&
-        (displayWidth(destination.value.display) > 50 ||
-          flowText(destination.value.display) !== destination.value.display);
-      const needsReview =
-        requiresDetails && destination.ok && reviewedDestination !== destination.value.path;
-      const writable = destination.ok && !needsReview && port.options.canSave?.() !== false;
-      const selected = await flow.at(2).select({
-        message: `${draft.kind} · ${overview(draft.slug, 23)} · validated YAML`,
-        details: [
-          destination.ok ? overview(destination.value.display) : overview(destination.reason),
-          draft.routes.length === 0
-            ? 'No model required'
-            : `Model routes: ${draft.routes.length} · tools: ${draft.tools.length}`,
-          ...(draft.generated ? ['Model may receive project data; no commands or writes.'] : []),
-          ...(draft.notices.length === 0
-            ? []
-            : [`${draft.notices.length} advisories · Inspect details`]),
-          ...(port.options.canSave?.() === false ? ['Plan mode: draft and inspect only.'] : []),
-          ...(needsReview ? ['Review the full destination in Details before saving.'] : []),
-        ],
-        options: [
-          {
-            value: 'inspect',
-            label: 'Inspect YAML',
-            hint: `${pages} page${pages === 1 ? '' : 's'}`,
-          },
-          ...(writable ? [{ value: 'save', label: 'Save new file' }] : []),
-          { value: 'rename', label: 'Rename draft' },
-          { value: 'details', label: 'Inspect details' },
-          { value: 'close', label: 'Keep draft and close' },
-        ],
-      });
-      if (typeof selected !== 'string' || selected === 'close' || signal.aborted) return closed;
-      if (selected === 'rename') {
-        const name = await flow.at(2).text({
-          message: 'New artifact name',
-          validate: (value) => (value.trim() === '' ? 'Name is required.' : undefined),
-        });
-        if (typeof name === 'string') {
-          try {
-            draft = renameDraft(draft, name, port.options);
-            port.setCurrent(draft);
-            reviewedDestination = undefined;
-            rows = previewRows(draft.content);
-            pages = Math.max(1, Math.ceil(rows.length / pageSize));
-            page = 0;
-          } catch (cause) {
-            flow.note(flowText(toUserFacing(cause).message));
-          }
-        }
-        if (signal.aborted) return closed;
-        continue;
-      }
-      if (selected === 'inspect' || selected === 'details') {
-        const viewing =
-          selected === 'inspect'
-            ? rows
-            : previewRows(
-                [
-                  destination.ok ? `Destination: ${destination.value.display}` : destination.reason,
-                  ...(destination.ok ? [`Full path: ${destination.value.path}`] : []),
-                  ...draft.routes.map((route) => `Model: ${route}`),
-                  ...draft.tools.map((tool) => `Tool: ${tool}`),
-                  ...draft.notices.map((notice) => `Advisory: ${notice}`),
-                ].join('\n'),
-              );
-        const viewPages = Math.max(1, Math.ceil(viewing.length / pageSize));
-        if (selected === 'details') page = 0;
-        page = Math.min(page, viewPages - 1);
-        for (;;) {
-          const selectedPage = await flow.at(2).select({
-            message: `${selected === 'inspect' ? 'YAML preview' : 'Destination, models and advisories'} · page ${page + 1}/${viewPages}`,
-            details: viewing.slice(page * pageSize, (page + 1) * pageSize),
-            options: [
-              ...(page > 0 ? [{ value: 'previous', label: 'Previous page' }] : []),
-              ...(page + 1 < viewPages ? [{ value: 'next', label: 'Next page' }] : []),
-              { value: 'review', label: 'Back to review' },
-            ],
-          });
-          if (signal.aborted) return closed;
-          if (
-            selected === 'details' &&
-            destination.ok &&
-            page === viewPages - 1 &&
-            selectedPage === 'review'
-          )
-            reviewedDestination = destination.value.path;
-          if (selectedPage === 'next') page++;
-          else if (selectedPage === 'previous') page--;
-          else break;
-        }
-        continue;
-      }
-      if (selected !== 'save' || !destination.ok || !writable) continue;
-      const answer = await flow.at(2).chord({
-        message: 'Save this exact reviewed YAML as a new project file?',
-        details: [
-          overview(destination.value.display),
-          ...(requiresDetails ? ['Full destination reviewed in Details.'] : []),
-          'No existing file will be replaced. Saving does not run the workflow.',
-          ...(destination.value.parentIdentity === undefined
-            ? ['Missing project catalog directories will be initialized.']
-            : []),
-        ],
-        allow: 'Save draft',
-        deny: 'Keep draft',
-      });
-      if (answer !== 'allow' || signal.aborted) return closed;
-      flow.at(2).busy('Saving reviewed YAML…');
-      try {
-        saved = await saveDraft(draft, destination.value, port.options, signal);
-        port.setCurrent(undefined);
-      } catch (cause) {
-        const facts = nativeWriteFailureFacts(cause);
-        if (facts !== undefined && facts.primary === 'cancelled' && facts.cleanup !== 'uncertain')
-          return closed;
-        if (facts !== undefined) {
-          port.setCurrent(undefined);
-          // Do not offer an automatic retry after a publication fault with uncertain effects.
-          await flow.done({
-            message: 'Save did not complete cleanly.',
-            tone: 'failed',
-            lines: ['Check the destination before retrying.'],
-          });
-          return closed;
-        }
-        if (!signal.aborted)
-          await flow.fail(
-            2,
-            'Cannot save or prepare the draft.',
-            flowText(toUserFacing(cause).message),
-          );
-        return closed;
-      }
-      if (signal.aborted) return { kind: 'saved', draft: saved };
-      if (saved.kind === 'workflow' && port.options.launch !== undefined) {
-        const action = await flow.at(3).select({
-          message: 'Saved workflow',
-          details: [
-            overview(saved.display),
-            'Launching asks separately for inputs and confirmation.',
-          ],
-          options: [
-            { value: 'close', label: 'Close' },
-            { value: 'run', label: 'Run workflow' },
-          ],
-          initialValue: 'close',
-        });
-        launch = action === 'run' && !signal.aborted;
-      } else {
-        await flow.done({
-          message: `Saved ${saved.kind}`,
-          target: overview(saved.display),
-          lines: [draftNextAction(saved, port.options)],
-        });
-      }
-      break;
-    }
+    saved = await reviewDraft(port, flow, signal, draft);
+    if (saved !== undefined) launch = await showSaved(port, flow, signal, saved);
   } catch (cause) {
     if (!signal.aborted)
       await flow.fail(

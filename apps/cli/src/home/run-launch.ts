@@ -1465,36 +1465,7 @@ function runSession(options: {
     }
   }
 
-  async function pick(effect: Extract<LaunchEffect, { kind: 'pick' }>): Promise<void> {
-    const wanted = chosenSlug ?? preselect;
-    const at = wanted === undefined ? -1 : effect.choices.findIndex((c) => c.slug === wanted);
-    let answer: string | symbol;
-    if (preselected && at >= 0) {
-      // The `/workflows` popup asked for this workflow: the picker is skipped this once, and everything after it is the ordinary flow.
-      preselected = false;
-      answer = String(at);
-    } else {
-      preselected = false;
-      // Each row says its file, not the directory they all share: a name and its file are one row at 80 columns.
-      const shared = sharedDirectory(effect.choices.map((choice) => choice.path)).length;
-      answer = await flow.at(STEP.workflow).select({
-        message: 'Run which workflow?',
-        options: effect.choices.map((choice, index) => ({
-          value: String(index),
-          label: choice.label,
-          hint: bounded(choice.path.slice(shared), REASON_LIMIT),
-        })),
-        ...(at >= 0 ? { initialValue: String(at) } : {}),
-        escape: 'cancel',
-      });
-    }
-    const choice = typeof answer === 'string' ? effect.choices[Number(answer)] : undefined;
-    if (choice === undefined) {
-      dispatch({ kind: 'stop' });
-      return;
-    }
-    chosenSlug = choice.slug;
-    const fresh = catalog.load(choice.path);
+  function assertPickedWorkflow(fresh: LoadedWorkflow, choice: LaunchChoice): void {
     if (options.expectedArtifactIdentity !== undefined) {
       // The catalog's load owns the canonical source identity for the reviewed path.
       if (fresh.sourcePath === undefined || fresh.workspace === undefined)
@@ -1525,6 +1496,39 @@ function runSession(options: {
         'invalid_invocation',
         launchChanged(choice.slug, fresh.definition.workflow.id),
       );
+  }
+
+  async function pick(effect: Extract<LaunchEffect, { kind: 'pick' }>): Promise<void> {
+    const wanted = chosenSlug ?? preselect;
+    const at = wanted === undefined ? -1 : effect.choices.findIndex((c) => c.slug === wanted);
+    let answer: string | symbol;
+    if (preselected && at >= 0) {
+      // The `/workflows` popup asked for this workflow: the picker is skipped this once, and everything after it is the ordinary flow.
+      preselected = false;
+      answer = String(at);
+    } else {
+      preselected = false;
+      // Each row says its file, not the directory they all share: a name and its file are one row at 80 columns.
+      const shared = sharedDirectory(effect.choices.map((choice) => choice.path)).length;
+      answer = await flow.at(STEP.workflow).select({
+        message: 'Run which workflow?',
+        options: effect.choices.map((choice, index) => ({
+          value: String(index),
+          label: choice.label,
+          hint: bounded(choice.path.slice(shared), REASON_LIMIT),
+        })),
+        ...(at >= 0 ? { initialValue: String(at) } : {}),
+        escape: 'cancel',
+      });
+    }
+    const choice = typeof answer === 'string' ? effect.choices[Number(answer)] : undefined;
+    if (choice === undefined) {
+      dispatch({ kind: 'stop' });
+      return;
+    }
+    chosenSlug = choice.slug;
+    const fresh = catalog.load(choice.path);
+    assertPickedWorkflow(fresh, choice);
     loaded = fresh.definition;
     loadedPlace = fresh.place;
     loadedAdvisory = fresh.advisory;

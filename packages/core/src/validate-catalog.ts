@@ -230,6 +230,19 @@ function nodeCatalogIssue(
   const primaryCaps = catalog(primary.model, primary.provider);
   if (primaryCaps?.media.surface === 'generative')
     return generativeModalityIssue(node.id, node.output_modalities);
+  return chatRouteIssue(node, candidates, primaryCaps, catalog, workflow, opts);
+}
+
+function chatRouteIssue(
+  node: Extract<WorkflowNode, { type: 'agent' }>,
+  candidates: ReturnType<typeof candidateModels>,
+  primaryCaps: CapabilityFlags | undefined,
+  catalog: WorkflowModelCatalog,
+  workflow: WorkflowDefinition,
+  opts: CatalogValidateOptions | undefined,
+): WorkflowIssue | undefined {
+  const custom = (candidate: (typeof candidates)[number]): boolean =>
+    candidate.provider !== undefined && opts?.customRoute?.(candidate.provider) === true;
   let firstIssue: WorkflowIssue | undefined;
   for (const [index, candidate] of candidates.entries()) {
     if (custom(candidate)) return undefined;

@@ -1,5 +1,4 @@
 import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
-import { WorkflowValidationError } from '@relavium/core';
 import {
   observePathIdentity,
   samePathIdentity,
@@ -7,16 +6,17 @@ import {
   type AuthoredLaunchIdentity,
 } from '../run-core/artifact-identity.js';
 import { prepareProjectInit } from './project-init.js';
-import { GeneratedPolicyError, toSlug } from '@relavium/authoring';
-import { WorkflowParseError } from '@relavium/core';
 import { warnSnapshotLiterals } from './snapshot-notice.js';
 import { scrubSecrets } from '@relavium/llm';
+import { byCodeUnit } from '@relavium/shared';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, relative } from 'node:path';
 
 import {
   AuthoringError,
+  GeneratedPolicyError,
+  toSlug,
   buildAuthored,
   detectAndParse,
   serializeAuthored,
@@ -27,6 +27,8 @@ import {
 } from '@relavium/authoring';
 import {
   AUTHORING_EXAMPLE,
+  WorkflowValidationError,
+  WorkflowParseError,
   parseWorkflow,
   type AgentSession,
   type AgentDefinition,
@@ -114,7 +116,7 @@ function artifactTools(parsed: ParsedAuthored): string[] {
             '$ref' in agent ? [] : (agent.tools ?? []),
           ),
     ),
-  ].sort();
+  ].sort(byCodeUnit);
 }
 
 function artifactRoutes(parsed: ParsedAuthored): string[] {
@@ -136,7 +138,7 @@ function artifactRoutes(parsed: ParsedAuthored): string[] {
       const agent = agents.find((item) => item.id === node.agent_ref);
       if (agent !== undefined) routes.add(`${agent.provider} / ${node.model}`);
     }
-  return [...routes].sort();
+  return [...routes].sort(byCodeUnit);
 }
 
 export function draftFromParsed(
@@ -236,6 +238,14 @@ export function draftDestination(
   };
 }
 
+function sameDestinationParent(
+  actual: PathIdentity | undefined,
+  reviewed: PathIdentity | undefined,
+): boolean {
+  if (reviewed === undefined) return actual === undefined;
+  return actual !== undefined && samePathIdentity(actual, reviewed);
+}
+
 function sameDestination(
   a: DraftDestination,
   b: DraftDestination,
@@ -246,11 +256,7 @@ function sameDestination(
     a.projectDirectory === b.projectDirectory &&
     samePathIdentity(a.rootIdentity, b.rootIdentity) &&
     samePathIdentity(a.workspaceIdentity, b.workspaceIdentity) &&
-    (b.parentIdentity === undefined
-      ? created === undefined
-        ? a.parentIdentity === undefined
-        : a.parentIdentity !== undefined && samePathIdentity(a.parentIdentity, created)
-      : a.parentIdentity !== undefined && samePathIdentity(a.parentIdentity, b.parentIdentity))
+    sameDestinationParent(a.parentIdentity, b.parentIdentity ?? created)
   );
 }
 
@@ -353,7 +359,7 @@ export async function saveDraft(
   } catch (cause) {
     throw nativeWriteAttentionFailure(cause);
   }
-  if (published === undefined || published.dev !== artifact.dev || published.ino !== artifact.ino)
+  if (published?.dev !== artifact.dev || published?.ino !== artifact.ino)
     throw nativeWriteAttentionFailure();
   const identity: AuthoredLaunchIdentity = {
     artifact,
@@ -414,6 +420,14 @@ function correctionFor(error: unknown): string {
   return 'Return one valid YAML document with schema_version 1.0 and workflow id, nodes and edges. Use inline agents and no effectful tools.';
 }
 
+function isCorrectableDraftError(error: unknown): boolean {
+  return (
+    error instanceof AuthoringError ||
+    error instanceof WorkflowParseError ||
+    (error instanceof CliError && error.code === 'invalid_invocation')
+  );
+}
+
 export async function generateDraft(
   request: string,
   options: DraftHostOptions,
@@ -458,12 +472,7 @@ export async function generateDraft(
       const parsed = detectAndParse(raw, 'generated draft', '.relavium.yaml');
       return draftFromParsed(parsed, true, options);
     } catch (error) {
-      if (
-        !(error instanceof AuthoringError) &&
-        !(error instanceof WorkflowParseError) &&
-        !(error instanceof CliError && error.code === 'invalid_invocation')
-      )
-        throw error;
+      if (!isCorrectableDraftError(error)) throw error;
       // Only fixed, value-free correction guidance goes back to the provider.
       correction = correctionFor(error);
     }
@@ -475,11 +484,10 @@ export async function generateDraft(
 }
 
 export function draftNextAction(saved: SavedDraft, options: DraftHostOptions): string {
-  return saved.kind === 'agent'
-    ? 'Use /agents from Home to start this agent.'
-    : options.launch === undefined
-      ? 'Open Home and use /run to launch this workflow.'
-      : 'Run this workflow through the normal input and confirmation flow.';
+  if (saved.kind === 'agent') return 'Use /agents from Home to start this agent.';
+  return options.launch === undefined
+    ? 'Open Home and use /run to launch this workflow.'
+    : 'Run this workflow through the normal input and confirmation flow.';
 }
 export function draftRelativePath(saved: SavedDraft, options: DraftHostOptions): string {
   return relative(options.cwd, saved.path);
