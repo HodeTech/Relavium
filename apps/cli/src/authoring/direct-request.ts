@@ -1,5 +1,5 @@
 import type { AuthoredKind } from '@relavium/authoring';
-import { MAX_AUTHORING_REQUEST_CHARS } from './draft.js';
+import { MAX_AUTHORING_REQUEST_CHARS } from './limits.js';
 
 /** A literal user request, not a model response or permission to generate or run. */
 export interface DirectAuthoringRequest {
@@ -24,7 +24,9 @@ export function directAuthoringRequest(text: string): DirectAuthoringRequest | u
   const first = creationClause(text);
   if (
     first.length === 0 ||
-    /^[/!>\x60"'“‘]/u.test(first) ||
+    /^[/!>']/u.test(first) ||
+    /[\x60"“”«»]/u.test(first) ||
+    /(?:örnek cümle|alıntı|\bdedi\b|\bdiyor\b)/iu.test(first) ||
     /\b(?:how|why|what|explain|don't|do not|never)\b|(?:nasıl|neden|nedir|oluşturma|hazırlama)/iu.test(
       first,
     )
@@ -36,7 +38,7 @@ export function directAuthoringRequest(text: string): DirectAuthoringRequest | u
       first,
     )?.[1];
   const english =
-    /^(?:(?:please|(?:can|could|would|will)\s+you|i\s+(?:want|need)\s+you\s+to)\s+)?(?:create|build|generate|make|draft)\s+(?:(?!\b(?:of|about|for|using|with|from|on|in)\b)[\p{L}\p{N}_'-]+\s+){0,14}?(workflow|agent|assistant)\b(?![-'\p{L}])/iu.exec(
+    /^(?:(?:please|(?:can|could|would|will)\s+you|i\s+(?:want|need)\s+you\s+to)\s+)?(?:create|build|generate|make|draft)\s+(?:(?:a|an|the)\s+)?(?:(?!\b(?:a|an|the|to|of|about|for|using|with|from|on|in|explaining|describing|discussing|create|build|generate|make|draft)\b)[\p{L}\p{N}_'-]+\s+){0,14}?(workflow|agent|assistant)(?:\s+(?:for|that|which|with|to|using|called|named|in|from)\b|\s*$)/iu.exec(
       first,
     )?.[1];
   const noun = (turkish ?? english)?.toLocaleLowerCase('tr');

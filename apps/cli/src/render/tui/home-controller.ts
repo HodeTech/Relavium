@@ -24,6 +24,7 @@ import {
   type ReplCommandContext,
 } from '../../commands/repl-commands.js';
 import { isSlashCommandLine } from '../../commands/slash-line.js';
+import { directAuthoringRequest } from '../../authoring/direct-request.js';
 import type { RefreshReport } from '../../engine/model-refresh.js';
 import { providerDisplayName } from '../../engine/providers.js';
 import { saveDefaultModel } from '../../chat/default-model-save.js';
@@ -3782,9 +3783,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const taken = state.attachments;
     const { message, display, consumed } = outboundOf(trimmed, draft);
     // Preserve a literal landing description for the chat's direct-authoring
-    // offer, even when Notes evidence was ineligible. The normal chat handler
-    // still trims its ordinary message and the attachment path is unchanged.
-    const submitted = consumed.length === 0 && !isSlashCommandLine(trimmed) ? draft : message;
+    // preparation, even when Notes evidence was ineligible. Ordinary chat
+    // keeps its trimmed message and the attachment path is unchanged.
+    const submitted =
+      consumed.length === 0 && directAuthoringRequest(draft) !== undefined ? draft : message;
     const source = withSubmittedFileTouches(notesSource(draft), consumed);
     submitEpoch += 1; // the draft is consumed: a `@` read still on its way must not splice its marker into the empty prompt
     // The message that starts the chat is recallable via Up in it (the input history is in memory only).

@@ -63,8 +63,10 @@ import {
 } from '../process/native-process-owner.js';
 import { CliError } from '../process/errors.js';
 
+import { MAX_AUTHORING_REQUEST_CHARS } from './limits.js';
+
+export { MAX_AUTHORING_REQUEST_CHARS } from './limits.js';
 const MAX_DRAFT_CHARS = 48_000;
-export const MAX_AUTHORING_REQUEST_CHARS = 4096;
 const MAX_ATTEMPTS = 2;
 
 export type DraftRoute = Pick<AgentDefinition, 'provider' | 'model'>;
