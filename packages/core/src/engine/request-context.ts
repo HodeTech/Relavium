@@ -175,7 +175,7 @@ export function renderTail(tail: TailObservation): string | undefined {
     '.' +
     mode +
     (tail.authoringAvailable === true && tail.canAnswer !== false
-      ? ' For a reusable agent or workflow request that reaches ordinary chat, explain that /author prepares and validates a reviewed definition. Do not invent YAML or claim an artifact was created. Do not treat its description as runtime input or use file or command tools to simulate authoring.'
+      ? ' Ordinary review and analysis requests are tasks for this conversation; carry them out with the existing admitted capabilities and ask only when an essential detail is missing. For a reusable agent or workflow, the attended host can prepare a reviewed draft from a literal creation request; /author and review draft open its review. No model-facing agent or workflow launcher is available. Do not invent YAML, claim delegation or execution, treat a description as runtime input, or use file or command tools to simulate authoring.'
       : '') +
     ']'
   );

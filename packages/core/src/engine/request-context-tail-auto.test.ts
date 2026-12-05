@@ -67,7 +67,7 @@ describe('the auto paragraph of the turn observation', () => {
 
 it('offers the explicit authoring hint only on an attended surface that advertises it', () => {
   expect(renderTail({ ...BASE, authoringAvailable: true })).toContain(
-    '/author prepares and validates a reviewed definition',
+    'No model-facing agent or workflow launcher is available',
   );
   expect(renderTail({ ...BASE, authoringAvailable: true, canAnswer: false })).not.toContain(
     '/author',

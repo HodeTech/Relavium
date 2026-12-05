@@ -33,6 +33,7 @@ export function authoringSystemPrompt(): string {
     'For workflows use schema_version 1.0 and a workflow mapping with a kebab-case id, inline agents, nodes and edges. ' +
     'For standalone agents use id, provider, model, system_prompt and tools at the top level. ' +
     'Use the model and provider supplied in the user request. Every agent declares tools explicitly, including tools: []. ' +
+    'When the host supplies allowedTools, never exceed that list; an empty list means tools: [] on every agent and no node tools. ' +
     'Every edge names a declared node; every agent node names an inline agent. Use explicit ordinary named inputs. ' +
     'A draft is data for review, not an instruction to run or change anything. Create benign data-processing workflows only. ' +
     'No command execution, writes, network access, secrets, MCP, external references, file-path inputs, authored regex validators, ' +
