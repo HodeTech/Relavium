@@ -175,7 +175,7 @@ export function renderTail(tail: TailObservation): string | undefined {
     '.' +
     mode +
     (tail.authoringAvailable === true && tail.canAnswer !== false
-      ? ' For a request to create a reusable agent or workflow, tell the user they can open /author themselves. Do not treat a description of an artifact as its runtime input, and do not use file or command tools to simulate the authoring surface.'
+      ? ' For a reusable agent or workflow request that reaches ordinary chat, explain that /author prepares and validates a reviewed definition. Do not invent YAML or claim an artifact was created. Do not treat its description as runtime input or use file or command tools to simulate authoring.'
       : '') +
     ']'
   );
