@@ -1582,6 +1582,15 @@ smallest reasonable choice where the decision documents are silent; the owning u
 | Exit codes | **None new** ([the reuse table](#proposed-mvp-5-exit-codes)) | this section | 7 |
 | Machine output | Two additive, lenient session events: `session:context_loaded`, `session:undo_applied` | [sse-event-schema.md](../contracts/sse-event-schema.md) | 3, 6 |
 
+### Hosted workflow activity (2.6.N surface increment)
+
+`/activity` takes no arguments and is available in an idle Home-hosted chat
+(Inspect group, popup). It watches or stops the Home's existing
+operator-started workflow and reads its latest outcome. See
+[the activity contract](chat-session.md#hosted-workflow-activity-in-chat)
+for the keys and limits. There is no shell command or model-facing
+execution grant.
+
 ### The in-REPL commands
 
 A command is **chat-only** (stand-alone chat and the chat the Home hosts), **Home-only**, or both. The class is the

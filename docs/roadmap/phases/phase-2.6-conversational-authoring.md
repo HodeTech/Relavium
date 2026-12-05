@@ -1189,6 +1189,21 @@ Keep durable lineage, cost roll-up, the host artifact boundary and the depth and
 
 #### Background work in chat UI proposal
 
+**Surface increment, 2026-12-05.** The Home-hosted chat can return to its
+composer after an operator-confirmed authored workflow launch and inspect or
+stop the existing hosted run through
+[`/activity`](../../reference/cli/chat-session.md#hosted-workflow-activity-in-chat).
+This reuses the single Home workflow owner and does not activate child
+sessions, model-directed workflow launch or generation. Two independent
+review rounds checked the surface increment; the native confirmation and
+non-cancelling watch dismissal, actual completed run output, Home composer
+retention, and typed routing in both terminal renderers have focused local
+evidence. The last broad CLI run passed 32,270 tests (83 skipped); three
+assertion failures from the changing implementation/notice expectations
+were corrected and passed their final focused regression. CLI typecheck,
+changed-file lint and build passed. The proposal below remains the wider
+workstream scope.
+
 **Design proposal, 2026-12-05.** The existing plan proposes transcript status and child details.
 The Home can already show and inspect a hosted run. This proposal covers the user's complete loop in
 the originating chat. The [child execution analysis](../../analysis/chat-child-execution-2026-12-04.md)

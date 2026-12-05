@@ -1111,15 +1111,43 @@ complete the full detail review before Save is offered. Inspect the paginated YA
 requires the native confirmation chord, never overwrites an artifact, provisions missing
 project catalog directories when needed, and is unavailable in Plan mode. Closing or declining keeps the draft in that live
 session. A generated draft requires sandboxed project scope. A saved workflow
-can be launched through the normal independent run confirmation;
-both chat surfaces display the selected run's bounded, durable node
-progress in its waiting view, allow stopping that exact leg, and show
-completed output in pages without adding the report to the model context. Parked and completed runs remain available from Home. See
+can be launched through the normal independent run confirmation.
+In the Home-hosted chat the confirmed launch returns to the composer,
+leaving the existing Home run owner running. The operator can type
+[`/activity`](#hosted-workflow-activity-in-chat) to watch the run or read its
+recorded result. A standalone chat retains its joined modal wait, which
+can stop the exact leg. Both display bounded durable node progress and
+paged completed output without adding the report to model context.
+Parked and completed runs remain available from Home. See
 [Home authoring](home.md#creating-a-workflow-or-agent).
 
 The first successful new-chat exchange can offer a transient `/export` tip
 only when the queue is empty. Turn it off in `/settings terminal` (Workflow
 export hint). It is a notification, not a transcript message.
+
+## Hosted workflow activity in chat
+
+The Home-hosted chat's `/activity` popup inspects the workflow already owned
+by that Home ([ADR-0139](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)).
+Open it between chat turns, by typing the word or using the palette's Inspect
+group. It names the current run or the last settled leg; it is not the full
+history browser. A launch still uses the normal reviewed definition, inputs
+and separate run confirmation. No model-facing launch or stop tool is added.
+
+- **Watch workflow** opens the existing durable progress view. Escape closes
+  the view without stopping the run; the chat can continue. Progress uses
+  the latest attempt of each node, so completed retries are not described
+  as failures. A read failure does not terminate the workflow.
+- **Stop workflow** opens a separate confirmation naming the run; Ctrl+Y
+  requests cancellation, Ctrl+N or Esc leaves it running. If the selected
+  leg has already ended, nothing is stopped.
+- **Read outcome** shows the actual durable result or why it is unavailable.
+  Completed output is paged, not implicitly passed to the chat model. Parked
+  gates, larger outputs and full history remain in Home's run browser.
+
+The existing Home notice reports a completion or failure while a chat is in
+front. This surface does not create another executor, child session or
+private workflow launch; standalone chat has no independent Home run owner.
 
 ## Independent text perspectives in Auto chat
 
