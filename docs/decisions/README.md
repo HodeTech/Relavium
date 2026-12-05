@@ -241,6 +241,7 @@ flowchart TD
 | 0196 | [Qualify marked workflow admission by run profile](0196-qualify-marked-workflow-admission-by-run-profile.md) | Accepted | 2026-12-05 |
 | 0197 | [Explicit chat drafting does not need a choice popup](0197-explicit-chat-drafting-does-not-need-a-choice-popup.md) | Accepted, amended by 0198 | 2026-12-05 |
 | 0198 | [Reviewed text drafts can be tested with supplied samples](0198-reviewed-text-drafts-can-be-tested-with-supplied-samples.md) | Accepted | 2026-12-05 |
+| 0199 | [Chat can request bounded independent text perspectives](0199-chat-can-request-bounded-independent-text-perspectives.md) | Accepted | 2026-12-05 |
 
 ## Creating a new ADR
 
