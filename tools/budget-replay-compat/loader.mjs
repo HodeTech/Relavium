@@ -52,6 +52,7 @@ const aliases = Object.fromEntries(
     ['@relavium/llm/adapters', 'packages/llm/src/adapters/index.ts'],
     ['@relavium/llm/scrub-secrets', 'packages/llm/src/scrub-secrets.ts'],
     ['@relavium/core', 'packages/core/src/index.ts'],
+    ['@relavium/authoring', 'packages/authoring/src/index.ts'],
     ['@relavium/core/tool-dispatch-error', 'packages/core/src/tools/dispatch-error.ts'],
     ['@relavium/db', 'packages/db/src/index.ts'],
     ['@relavium/mcp', 'packages/mcp/src/index.ts'],

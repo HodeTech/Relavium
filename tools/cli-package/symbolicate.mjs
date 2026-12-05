@@ -36,24 +36,26 @@ function refuse(code) {
 }
 
 /**
- * The named call sites the canary import passes through: three in the CLI and two in the inlined
- * `@relavium/core`. Each is the one call to `call` inside the function `within`; its expected line and
+ * The named call sites the canary import passes through: three in the CLI, two in the inlined `@relavium/authoring`,
+ * and two in `@relavium/core`. Each is the one call to `call` inside the function `within`; its expected line and
  * column come from the source revision, never from this table.
  */
 export const ANCHORS = Object.freeze([
   { source: 'packages/core/src/yaml-decode.ts', within: 'decodeHardenedYaml', call: 'parseYaml' },
   { source: 'packages/core/src/parser.ts', within: 'parseWorkflow', call: 'decodeHardenedYaml' },
   {
-    source: 'apps/cli/src/authoring/authoring.ts',
+    source: 'packages/authoring/src/document.ts',
     within: 'parseAsWorkflow',
     call: 'parseWorkflow',
   },
   {
-    source: 'apps/cli/src/authoring/authoring.ts',
+    source: 'packages/authoring/src/document.ts',
     within: 'detectAndParse',
     call: 'parseAsWorkflow',
   },
   { source: 'apps/cli/src/commands/import.ts', within: 'prepareImport', call: 'detectAndParse' },
+  { source: 'apps/cli/src/commands/import.ts', within: 'importCommand', call: 'prepareImport' },
+  { source: 'apps/cli/src/commands/dispatch.ts', within: 'executeImport', call: 'importCommand' },
 ]);
 
 const PRELOAD = fileURLToPath(new URL('./frame-capture.mjs', import.meta.url));
@@ -289,14 +291,21 @@ export async function symbolicateCandidate({
   anchors = ANCHORS,
 }) {
   // The maintainer's coverage ruling: at least two `@relavium/core` and three CLI call sites, counted
-  // as distinct call sites, so a repeated entry does not count twice.
+  // as distinct call sites, so a repeated entry does not count twice. MVP-6 also retains the
+  // two authoring call sites that moved out of the CLI into the shared package.
   const within = (root) =>
     new Set(
       anchors
         .filter((anchor) => anchor.source.startsWith(root))
         .map((anchor) => JSON.stringify([anchor.source, anchor.within, anchor.call])),
     ).size;
-  if (within('packages/core/src/') < 2 || within('apps/cli/src/') < 3) refuse('ANCHORS');
+  if (
+    within('packages/core/src/') < 2 ||
+    within('apps/cli/src/') < 3 ||
+    within('packages/authoring/src/') < 2
+  ) {
+    refuse('ANCHORS');
+  }
   const manifest = readPrivateManifest(staging);
   const frames = await capture({ candidate, work, run });
   const paths = [...new Set(anchors.map((anchor) => anchor.source))];

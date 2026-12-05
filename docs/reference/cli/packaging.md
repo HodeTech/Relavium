@@ -474,10 +474,11 @@ preload uses (CI's pack jobs run the `.nvmrc` major); on an older Node it refuse
   though nothing enforces that. Exactly one captured stack is required.
 - **Symbolication.** Each frame inside the finalized `dist` must be a file the manifest and the
   tarball record (re-hashed after the run), its map must be the staged bytes the manifest records,
-  and only a frame that lands exactly on a mapping segment counts. Five named call sites must be
-  reached — three in the CLI and two in the inlined `@relavium/core`, each the one call to a named
-  function inside another, and the table itself refuses fewer than two distinct core or three
-  distinct CLI call sites — at the line and UTF-16 column that the matching source revision's
+  and only a frame that lands exactly on a mapping segment counts. Seven named call sites must be
+  reached — three in the CLI, two in the inlined `@relavium/core` and two in the inlined
+  `@relavium/authoring` — each the one call to a named function inside another. The table itself
+  refuses fewer than three distinct CLI, two distinct core or two distinct authoring call sites,
+  and each must land at the line and UTF-16 column that the matching source revision's
   syntax tree gives: for a
   clean candidate the checkout's Git objects at the recorded commit, read as the raw blob (no filter
   or text conversion) by Git without home, global or system configuration and without replace refs
