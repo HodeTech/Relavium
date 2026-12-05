@@ -67,7 +67,7 @@ import { sanitizeInline } from '../render/sanitize.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import type { RunLifetime } from './run-lifetime.js';
 import type { RunResources } from './run-resources.js';
-import { uncompletedCatalogWork, verifyResumeCatalogContract } from './resume-catalog-contract.js';
+import { verifyResumeCatalogContract } from './resume-catalog-contract.js';
 
 /** How many held node ids the ADR-0074 §3 hold notice names before it elides — the same bound-the-diagnostic
  *  reasoning as `logs.ts`'s `MAX_REPORTED_SKIPS`: the COUNT is the signal, the first few ids are the lead. */
@@ -362,20 +362,14 @@ export async function resumeRun(
   const rejectsBudget =
     answer?.request.kind === 'budget' && answer.request.decision.decision === 'rejected';
   const admission = verifyResumeCatalogContract(snapshot, parked.checkpoint, rejectsBudget);
-  // Private authority and accepted paid jobs require an independent route/identity proof.
-  // Until their host verification is wired, neither may dispatch from a marked snapshot.
-  if (!rejectsBudget && admission === 'candidate-aware') {
-    if (snapshot.privateAuthorityBindingJson !== null)
-      throw new CliError(
-        'invalid_invocation',
-        'This private run cannot be continued without verifying its original workspace and authority. Open the reviewed definition to start a new run.',
-      );
-    if (parked.checkpoint.pendingMediaJobs.length > 0)
-      throw new CliError(
-        'invalid_invocation',
-        'The original paid job route cannot be verified. The run remains parked.',
-      );
-  }
+  // This build can read the new contract, but has not qualified the dispatch
+  // path (original authority, route custody and scheduler-time admission).
+  // Do not silently fall back to legacy execution for an attested history.
+  if (!rejectsBudget && admission === 'candidate-aware')
+    throw new CliError(
+      'invalid_invocation',
+      'This run requires a build with verified admission continuation. The run remains parked.',
+    );
   const inputs = await resolveSecretInputs(
     parseInputs(snapshot.inputJson, runId),
     request,
@@ -407,16 +401,10 @@ export async function resumeRun(
   // original run and this resume is rejected consistently (exit 2), not silently routed at runtime.
   // Rejecting a budget dispatches no model; a catalog change must not obstruct that choice.
   if (!rejectsBudget)
-    assertWorkflowCatalogValid(
-      admission === 'candidate-aware'
-        ? uncompletedCatalogWork(workflow, parked.checkpoint)
-        : workflow,
-      wiring.workflowModelCatalog,
-      {
-        legacyModalityAdmission: admission === 'historical',
-        customRoute: (provider) => providers.endpointKind?.(provider) === 'custom',
-      },
-    );
+    assertWorkflowCatalogValid(workflow, wiring.workflowModelCatalog, {
+      legacyModalityAdmission: true,
+      customRoute: (provider) => providers.endpointKind?.(provider) === 'custom',
+    });
   // A budget rejection is fatal and dispatches no agent. Do not spawn tools merely to reject it.
   const mcpRuntime =
     workflowDeclaresMcp(workflow) && !rejectsBudget

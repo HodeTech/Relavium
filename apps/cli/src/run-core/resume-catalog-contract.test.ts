@@ -1,8 +1,7 @@
-import { parseWorkflow, type CheckpointState } from '@relavium/core';
 import type { RunResumeSnapshot } from '@relavium/db';
 import { describe, expect, it } from 'vitest';
 
-import { uncompletedCatalogWork, verifyResumeCatalogContract } from './resume-catalog-contract.js';
+import { verifyResumeCatalogContract } from './resume-catalog-contract.js';
 
 const snapshot: RunResumeSnapshot = {
   workflowDefinitionSnapshot: '{}',
@@ -42,25 +41,5 @@ describe('durable catalog contract', () => {
     expect(() =>
       verifyResumeCatalogContract({ ...snapshot, privateAuthorityBindingJson: '{}' }, {}, true),
     ).toThrow('no valid admission');
-  });
-
-  it('does not re-admit completed, failed or skipped vertices', () => {
-    const workflow = parseWorkflow(`schema_version: '1.0'
-workflow:
-  id: catalog-work
-  nodes:
-    - { id: start, type: input }
-    - { id: report, type: transform, transform: '1' }
-    - { id: output, type: output }
-  edges:
-    - { from: start, to: report }
-    - { from: report, to: output }`);
-    const nodeStates: CheckpointState['nodeStates'] = new Map([
-      ['start', { status: 'completed' }],
-      ['report', { status: 'paused' }],
-    ]);
-    const remaining = uncompletedCatalogWork(workflow, { nodeStates });
-    expect(remaining.workflow.nodes.map(({ id }) => id)).toEqual(['report', 'output']);
-    expect(workflow.workflow.nodes).toHaveLength(3);
   });
 });

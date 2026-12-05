@@ -1,4 +1,4 @@
-import type { CheckpointState, WorkflowDefinition } from '@relavium/core';
+import type { CheckpointState } from '@relavium/core';
 import type { RunResumeSnapshot } from '@relavium/db';
 
 import { CliError } from '../process/errors.js';
@@ -28,19 +28,4 @@ export function verifyResumeCatalogContract(
       'This run requires a newer admission contract. Continue using a compatible Relavium version.',
     );
   return 'candidate-aware';
-}
-
-/** Current catalog capability is relevant to new calls, not settled outputs. */
-export function uncompletedCatalogWork(
-  workflow: WorkflowDefinition,
-  checkpoint: Pick<CheckpointState, 'nodeStates'>,
-): WorkflowDefinition {
-  const remaining = workflow.workflow.nodes.filter((node) => {
-    const status = checkpoint.nodeStates.get(node.id)?.status;
-    return status !== 'completed' && status !== 'failed' && status !== 'skipped';
-  });
-  return {
-    ...workflow,
-    workflow: { ...workflow.workflow, nodes: remaining },
-  };
 }
