@@ -33,6 +33,11 @@ Two SQLite databases exist:
 | Global history | `~/.relavium/history.db` | Desktop: SQLCipher (key from OS keychain) · CLI: none — `0600`/`0700` OS perms ([ADR-0050](../../decisions/0050-cli-history-db-at-rest-posture.md)) | Full runs, every event, every cost row, the catalog tables | Never committed |
 | Project history | `{projectRoot}/.relavium/runs.db` | None | Run **metadata only** (no event payloads) so teammates see historical run summaries after a `git pull` | Committed |
 
+Private authoring definitions and personal library templates are separate
+non-database operator state, not run history or project catalog aliases.
+The checked storage layout, ownership and recovery contracts are in
+[artifact custody](../cli/artifact-custody.md).
+
 The database is opened with `PRAGMA journal_mode = WAL` (readers never block the writer and vice-versa — but SQLite still allows **only one writer at a time**, so engine authors must funnel `run_events` and other hot-path writes through a single serialized writer, never concurrent writers) and `PRAGMA foreign_keys = ON` per connection (SQLite does **not** enforce foreign keys by default). Run events in `history.db` are pruned after 90 days by a background job that runs on app launch.
 
 The Node client also uses `secure_delete = ON`. After migration and session-effect high-water initialization,

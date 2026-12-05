@@ -1094,8 +1094,8 @@ validation. Previewing does not need a project destination. It cannot publish or
 execute. An interactive chat can explicitly **Keep privately** and reopen its
 own retained definitions; Plan may inspect and retain a draft in memory but
 cannot keep it on disk. The existing project workflow authoring action remains
-separate. Private launch, result attachment and the library are not activated
-by this increment. See [artifact custody and qualified admission](artifact-custody.md) for the retained draft and protected-run contracts.
+separate. Private launch, result attachment and managed library publication/launch
+are not activated by this increment. See [artifact custody and qualified admission](artifact-custody.md) for the retained draft and protected-run contracts.
 
 Generated drafts allow inline, manually launched text workflows, ordinary data
 inputs and the read-only project tools named in the ADR. They refuse effectful
@@ -1116,6 +1116,45 @@ completed output in pages without adding the report to the model context. Parked
 The first successful new-chat exchange can offer a transient `/export` tip
 only when the queue is empty. Turn it off in `/settings terminal` (Workflow
 export hint). It is a notification, not a transcript message.
+
+## Template library
+
+[ADR-0194 E](../../decisions/0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md)
+introduces an explicit, source-qualified definition browser. Open `/library`
+from Home or either interactive chat, or choose **Browse library** in
+`/create` or `/author`.
+
+- **Bundled:** seven versioned offline templates (PR-description reviewer,
+  technical documentation reviewer, architecture tradeoffs, project planner,
+  data analyst, parallel document review, and parallel plan review). Review a
+  private copy using the selected verified official text model; no generation
+  request, tool grant, project write or run happens on selection.
+- **Personal:** copies explicitly kept from reviewed tool-free private
+  definitions, available across chats on the same operator home. The review's
+  **Keep a copy in library** asks independently; after a successful text
+  sample, **Keep agent definition in library** offers the same separate
+  confirmation without retaining the sample result. Search the personal list by
+  name, kind or ID; the bounded inventory is filtered locally. **Discard personal definition**
+  applies only to the reviewed personal record, not the session draft. Load the
+  exact stored definition, or for a minimal standalone text agent explicitly
+  choose **Copy with current model** to prepare a separate variant. An original
+  definition is never overwritten or silently rebound.
+- **Project:** use the existing `/workflows` and Home's `/agents` catalogs for
+  normal project definitions and their separately confirmed runtime paths.
+- **Temporary:** privately kept definitions of this live originating session,
+  when available. They are not runs or operator-wide personal copies.
+
+Home can browse, inspect and manage existing personal copies; creating a
+personal copy or testing a sample requires a live chat-owned draft. Open a
+chat and reselect the template to use those actions.
+
+Selection never implicitly replaces the current draft; consent is required
+when replacing an existing one. Plan can browse and inspect, not keep or
+discard personal definitions. A minimal agent copy can use the separate text
+sample test from a live chat. No bundled/personal template is implicitly
+published to a project, resolved by the ordinary project slug lookup or
+launched; managed runtime and result-retention qualification remain distinct.
+See the [custody contract](artifact-custody.md#template-library).
 
 ## Export to workflow
 

@@ -236,6 +236,12 @@ preparation; neither is evidence of qualified private execution.
 
 ## Step 2 acceptance — library
 
+The definition-browser increment implements explicit bundled and personal
+selection, reviewed copies, operator-owned custody and a minimal text-agent
+current-model variant. It does not qualify managed publication, execution,
+general delegation, or automatic result delivery. Those acceptance gates
+remain open.
+
 - Installed offline fixtures with no startup provisioning or scan; stable
   source-qualified names, no project shadowing or silent fallback, old global
   files untouched. Browse Project/Library/Temporary with distinct source

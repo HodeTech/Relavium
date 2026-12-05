@@ -398,3 +398,31 @@ passed. Two review rounds tightened exact input indentation and added
 full generated-guidance review before confirmation. The 60 final focused
 recognition, chat and native-flow tests passed. No live provider-call
 qualification is claimed.
+
+#### Explicit bundled and personal template library
+
+The definition-only increment of ADR-0194 E adds `/library` to Home and
+both interactive chats, with shared source-qualified selection in the
+existing authoring review. Seven bounded offline templates are shipped
+(five benign text agents and two parallel text/data report definitions).
+Personal definitions use the separate checked `library-v1` snapshot store;
+explicit Keep is idempotent for the original receipt, and discard is
+identity-bound. The ordinary project catalogs and session-kept drafts are
+not silently merged. Selected definitions are revalidated into fresh private
+receipts. A minimal personal agent may be explicitly copied on the current
+verified model, preserving the original. The personal list filters bounded
+metadata locally. A successful text sample can offer independent
+**Keep agent definition in library**; no result bytes are persisted.
+
+Independent review corrected metadata/slug equality at selection, exact
+variant eligibility, source labels and the personal search experience.
+The actual Home landing and Home-chat library routes, the production
+standalone authoring/report port, and both compact Ink surfaces are tested
+with offline fixtures. Final targeted CLI regression: 832 tests across
+37 files passed. The second independent review clarified the bare Home
+owner boundary; the actual Home fixture passed separately with the review
+notice and absence of personal Keep and sample actions pinned.
+All 21 workspace lint/typecheck/build tasks passed after the final correction.
+The template catalog is present in the built CLI. This is not managed
+publication or launch qualification, private runtime acceptance or general
+model-started orchestration; the corresponding ADR-0195/0196 gates remain open.

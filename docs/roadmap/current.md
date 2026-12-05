@@ -22,7 +22,8 @@ the [follow-up plan](phases/mvp-6/authoring-from-chat-follow-up.md) now includes
 The internal v2 text/data classifier, protected holds, reviewed source custody and exact continuation
 now have local implementation evidence. [ADR-0197](../decisions/0197-explicit-chat-drafting-does-not-need-a-choice-popup.md)
 removes the redundant choice popup from explicit user draft preparation and verifies sparse official text
-metadata without inventing grants. The initial production private launch and separately owed remaining
+metadata without inventing grants. The explicit [template library](../reference/cli/chat-session.md#template-library)
+now offers bundled and personal definition review/retention, not managed launch. The initial production private launch and separately owed remaining
 profiles/producers are not yet qualified. The [implementation record](phases/mvp-6/implementation-log.md)
 tracks their evidence, final checks and the maintainer PR review.
 

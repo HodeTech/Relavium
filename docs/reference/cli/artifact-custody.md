@@ -37,6 +37,38 @@ unverifiable definition remains discardable. Plan cannot durably keep or
 discard. No model tool can address this store through a generic protected
 path exception. This store is not a workspace or a permission grant.
 
+## Template library
+
+The user-operated [template browser](chat-session.md#template-library) has
+two distinct non-project sources. Bundled entries are product-owned offline
+definitions, identified by stable source/id/version; the installed catalog
+does not create files or scan operator state. A selected template becomes a
+new canonical review-only private draft on the current verified text route.
+
+Personal copies are operator-owned, not session-owned. Their separate lazy
+store is `~/.relavium/library-v1/`, with `templates.json`,
+`.templates.pending` and the checked exclusive `.claim`. It reuses the
+private-definition checked snapshot, descriptor and atomic recovery protocol,
+without sharing its namespace or temporary-run quota. The state is capped
+at 128 records; individual canonical definitions at 48,000 characters /
+192,000 bytes; each snapshot at 32 MiB, with the current plus pending
+publication/recovery capped at 64 MiB. Records carry independent opaque IDs,
+kind, validated slug metadata, canonical content digest, originating session
+and receipt ID/digest, and a non-authorizing `generated-tool-free-v1` ceiling.
+A repeated Keep of the exact same origin/digest is idempotent, not an
+overwrite. Discard requires exact personal record ID/digest and consent.
+
+Inventory checks bounded metadata, digest and credential screening; selecting
+a definition revalidates the actual canonical YAML and empty tool ceiling
+before preparing a new private receipt. A minimal agent's explicit current
+model copy preserves the source and does not confer runtime rights. Missing
+stores read as empty without provisioning. Plan does not create a claim or
+settle a pending publication; it reports unresolved recovery instead. The
+existing owner-only storage assumptions apply. The store is not an execution
+workspace, global fallback catalog, or model-accessible tool path.
+Managed publication, private launch and library launch qualification remain
+open.
+
 ## Temporary source custody (internal)
 
 The private source preparation path now stores the canonical reviewed YAML
