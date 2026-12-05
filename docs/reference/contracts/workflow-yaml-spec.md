@@ -192,6 +192,28 @@ receives, rejecting `"3"` for a `number`. That split is what makes two surfaces 
 > The separate [tool provenance boundary](../shared-core/tool-registry.md#secret-argument-provenance)
 > does not claim a live authored tool-input mapping producer.
 
+## Authored workflow pre-flight
+
+The CLI uses the pure `@relavium/authoring` validator in artifact creation,
+import, export and fresh run preparation under
+[ADR-0058](../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md).
+It checks the effective DAG, known model capabilities and wired tool grants.
+An authored maximum above a known route ceiling is an advisory; runtime
+clamping remains per route. Unknown catalog data is deferred to runtime.
+The current local catalog is read without creating a database or resolving credentials.
+
+An explicit `agents: [{ $ref: ../agents/summary.agent.yaml }]` entry resolves relative
+to the declaring workflow's directory within its admitted project root. Both
+`.agent.yaml` and `.agent.yml` are accepted. Only regular files are admitted,
+using the project catalog's identity, confidentiality and cumulative byte/token
+checks and the 64-reference ceiling. The project's agent catalog is the
+narrow host-owned exception to the protected `.relavium` path. External
+absolute paths and remote references are refused. Duplicate resolved ids are
+invalid. The effective inline definitions undergo the same static and graph
+checks, including for referenced agent prompts and grants. Import and artifact
+export embed those definitions. A fresh run stores its effective definition;
+resume retains the snapshot rather than rereading the referenced files.
+
 ## Context and interpolation
 
 `system_prompt_append` is literal authored system text, appended after the agent system prompt with a blank line. Braces remain literal; the session-only ADR-0060 design leaves this behavior intact. Existing reference/dependency and secret-taint scans remain in force.

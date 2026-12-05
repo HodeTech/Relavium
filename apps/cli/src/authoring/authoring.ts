@@ -1,18 +1,22 @@
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 
+import { MAX_SOURCE_CHARS } from '@relavium/core';
 import {
-  AgentParseError,
-  MAX_SOURCE_CHARS,
-  WorkflowParseError,
-  parseAgent,
-  parseWorkflow,
-  serializeAgent,
-  serializeWorkflow,
-  type AgentDefinition,
-  type WorkflowDefinition,
-} from '@relavium/core';
-import { SCHEMA_VERSION } from '@relavium/shared';
+  AuthoringError,
+  buildAuthored as sharedBuildAuthored,
+  detectAndParse as parseAuthored,
+  toSlug as sharedToSlug,
+  type AuthoredKind,
+  type CreateSpec,
+  type ParsedAuthored,
+} from '@relavium/authoring';
+export {
+  serializeAuthored,
+  type AuthoredKind,
+  type CreateSpec,
+  type ParsedAuthored,
+} from '@relavium/authoring';
 
 import { canonicalProjectPath } from '../config/paths.js';
 import { resolveProjectDirectory } from '../config/project-directory.js';
@@ -37,13 +41,6 @@ import { discoverCatalog, type CatalogKind } from '../workflows/catalog.js';
  * or make the document safe to share. The create/import/run notices are finite, bounded best-effort checks;
  * authors must review the content that files and faithful run snapshots retain.
  */
-
-export type AuthoredKind = 'workflow' | 'agent';
-
-/** A parsed, validated authored document + its identity (`slug` = the in-file `id`). */
-export type ParsedAuthored =
-  | { readonly kind: 'workflow'; readonly slug: string; readonly definition: WorkflowDefinition }
-  | { readonly kind: 'agent'; readonly slug: string; readonly definition: AgentDefinition };
 
 /** Per-kind catalog subdir (also the `discoverCatalog` kind) and canonical filename suffix. */
 const KIND_DIR: Record<AuthoredKind, CatalogKind> = { workflow: 'workflows', agent: 'agents' };
@@ -144,84 +141,28 @@ export function confineCatalogTarget(opts: {
   return { ...confined, targetDisplay: relative(opts.cwd, confined.target) };
 }
 
-/** Re-serialize canonical YAML, preserving authored literals and placeholders; this is not secret redaction. */
-export function serializeAuthored(doc: ParsedAuthored): string {
-  return doc.kind === 'workflow'
-    ? serializeWorkflow(doc.definition)
-    : serializeAgent(doc.definition);
+/** Map the shared document failures to the CLI's invocation contract. */
+function authoringInvocation<T>(operation: () => T): T {
+  try {
+    return operation();
+  } catch (error) {
+    if (error instanceof AuthoringError) {
+      throw new CliError('invalid_invocation', error.message, { cause: error });
+    }
+    throw error;
+  }
 }
 
-/**
- * Detect a YAML document's kind and parse-validate it into a {@link ParsedAuthored}. A malformed/invalid doc is
- * a typed, exit-2 {@link CliError} (the parser's message is field-named + secret-free by contract). The
- * `fileName` extension is a HINT that picks the parser, so a clearly-`.agent.yaml` / `.relavium.yaml` file
- * reports the right kind's error; a bare `.yaml`/`.yml` is SNIFFED — workflow first (its schema requires a
- * top-level `workflow:`), then agent — and a doc that is neither surfaces both typed reasons.
- */
 export function detectAndParse(yaml: string, source: string, fileName: string): ParsedAuthored {
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith('.agent.yaml') || lower.endsWith('.agent.yml')) {
-    return parseAsAgent(yaml, source);
-  }
-  if (lower.endsWith('.relavium.yaml') || lower.endsWith('.relavium.yml')) {
-    return parseAsWorkflow(yaml, source);
-  }
-  // Bare .yaml/.yml — sniff. A workflow has a top-level `workflow:`; an agent does not, so try workflow first.
-  let workflowError: WorkflowParseError;
-  try {
-    return asWorkflow(parseWorkflow(yaml, { source }));
-  } catch (err) {
-    if (!(err instanceof WorkflowParseError)) throw err;
-    workflowError = err;
-  }
-  try {
-    return asAgent(parseAgent(yaml, { source }));
-  } catch (err) {
-    if (!(err instanceof AgentParseError)) throw err;
-    throw new CliError(
-      'invalid_invocation',
-      `${source} is not a valid workflow (${workflowError.message}) or agent (${err.message}).`,
-    );
-  }
+  return authoringInvocation(() => parseAuthored(yaml, source, fileName));
 }
 
-function parseAsWorkflow(yaml: string, source: string): ParsedAuthored {
-  try {
-    return asWorkflow(parseWorkflow(yaml, { source }));
-  } catch (err) {
-    if (err instanceof WorkflowParseError) {
-      throw new CliError('invalid_invocation', err.message, { cause: err });
-    }
-    throw err;
-  }
+export function toSlug(name: string): string {
+  return authoringInvocation(() => sharedToSlug(name));
 }
 
-function parseAsAgent(yaml: string, source: string): ParsedAuthored {
-  try {
-    return asAgent(parseAgent(yaml, { source }));
-  } catch (err) {
-    if (err instanceof AgentParseError) {
-      throw new CliError('invalid_invocation', err.message, { cause: err });
-    }
-    throw err;
-  }
-}
-
-function asWorkflow(definition: WorkflowDefinition): ParsedAuthored {
-  return { kind: 'workflow', slug: definition.workflow.id, definition };
-}
-function asAgent(definition: AgentDefinition): ParsedAuthored {
-  return { kind: 'agent', slug: definition.id, definition };
-}
-
-/** The answers a `create` wizard gathers (the surface-agnostic core; the clack TTY layer is a separate module). */
-export interface CreateSpec {
-  readonly kind: AuthoredKind;
-  readonly name: string;
-  readonly provider: AgentDefinition['provider'];
-  readonly model: string;
-  readonly systemPrompt: string;
-  readonly tools: readonly string[];
+export function buildAuthored(spec: CreateSpec): ParsedAuthored {
+  return authoringInvocation(() => sharedBuildAuthored(spec));
 }
 
 /**
@@ -231,65 +172,6 @@ export interface CreateSpec {
  */
 export interface CreatePrompter {
   gather(): Promise<CreateSpec | null>;
-}
-
-/**
- * Derive a kebab-case id from a human name — lowercase, ASCII-alphanumeric runs joined by single dashes (the
- * `kebabIdSchema` charset). A name with no usable `[a-z0-9]` (e.g. only punctuation / non-ASCII) yields an empty
- * slug, which is a clean exit-2 {@link CliError} (the name is NOT echoed — it is arbitrary user input).
- */
-export function toSlug(name: string): string {
-  const slug = name
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((segment) => segment.length > 0)
-    .join('-');
-  if (slug.length === 0) {
-    throw new CliError(
-      'invalid_invocation',
-      'the name needs at least one ASCII letter or digit to form an id.',
-    );
-  }
-  return slug;
-}
-
-/**
- * Build a new authored document from a {@link CreateSpec} and VALIDATE it by round-tripping through the strict
- * parser — a bad model/provider/system_prompt (or a slug the schema rejects) surfaces as the SAME typed exit-2
- * {@link CliError} a `run` would raise. A `workflow` wraps the agent in a minimal `input → agent → output`
- * scaffold (the inline agent, a single agent node, the two edges). Returns the validated {@link ParsedAuthored}.
- */
-export function buildAuthored(spec: CreateSpec): ParsedAuthored {
-  const id = toSlug(spec.name);
-  const agent: AgentDefinition = {
-    id,
-    ...(spec.name === id ? {} : { name: spec.name }),
-    provider: spec.provider,
-    model: spec.model,
-    system_prompt: spec.systemPrompt,
-    ...(spec.tools.length === 0 ? {} : { tools: [...spec.tools] }),
-  };
-  if (spec.kind === 'agent') {
-    return detectAndParse(serializeAgent(agent), `<new agent>`, '.agent.yaml');
-  }
-  const definition: WorkflowDefinition = {
-    schema_version: SCHEMA_VERSION,
-    workflow: {
-      id,
-      ...(agent.name === undefined ? {} : { name: agent.name }),
-      agents: [agent],
-      nodes: [
-        { id: 'input', type: 'input' },
-        { id: 'main', type: 'agent', agent_ref: id },
-        { id: 'output', type: 'output' },
-      ],
-      edges: [
-        { from: 'input', to: 'main' },
-        { from: 'main', to: 'output' },
-      ],
-    },
-  };
-  return detectAndParse(serializeWorkflow(definition), `<new workflow>`, '.relavium.yaml');
 }
 
 /**

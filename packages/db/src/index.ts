@@ -57,6 +57,7 @@ export type {
 
 export {
   createClient,
+  openReadOnlyClient,
   runMigrations,
   DbOpenError,
   type Db,

@@ -22,6 +22,7 @@ export type { AgentDefinition, ParseAgentOptions } from './agent-parser.js';
 export {
   validateWorkflowToolArms,
   validateWorkflowWithCatalog,
+  type CatalogValidateOptions,
   type ToolHostArm,
   type WorkflowModelCatalog,
 } from './validate-catalog.js';

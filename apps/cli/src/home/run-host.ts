@@ -69,6 +69,7 @@ export interface HostedStartRequest {
    * bound. It binds the workflow file only (see `PrepareRunRequest.expectedSourceDigest` for what it does not).
    */
   readonly expectedSourceDigest?: string | undefined;
+  readonly expectedReferenceDigest?: string | undefined;
   /**
    * The file scope tier the confirmation named (`PrepareRunRequest.expectedFsScope`): the start is refused, before anything else, when
    * the project's configuration resolves another one now. Absent, nothing is bound.
@@ -1097,6 +1098,9 @@ export class RunHost {
         ...(request.expectedSourceDigest === undefined
           ? {}
           : { expectedSourceDigest: request.expectedSourceDigest }),
+        ...(request.expectedReferenceDigest === undefined
+          ? {}
+          : { expectedReferenceDigest: request.expectedReferenceDigest }),
         ...(request.expectedFsScope === undefined
           ? {}
           : { expectedFsScope: request.expectedFsScope }),

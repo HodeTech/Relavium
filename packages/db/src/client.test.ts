@@ -8,7 +8,13 @@ import { EXECUTION_MODES, RunStatusSchema } from '@relavium/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createClient, DbOpenError, runMigrations, type DbClient } from './client.js';
+import {
+  createClient,
+  DbOpenError,
+  openReadOnlyClient,
+  runMigrations,
+  type DbClient,
+} from './client.js';
 import {
   mediaObjects,
   mediaReferences,
@@ -71,6 +77,21 @@ describe('@relavium/db migrations + client', () => {
   it('opens a real file and applies WAL + foreign_keys pragmas', () => {
     expect(client.sqlite.pragma('journal_mode', { simple: true })).toBe('wal');
     expect(client.sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
+  });
+
+  it('opens an existing catalog read-only without creating missing databases', () => {
+    const reader = openReadOnlyClient(dbFile);
+    try {
+      expect(reader.sqlite.readonly).toBe(true);
+      expect(reader.sqlite.prepare('SELECT count(*) FROM llm_providers').get()).toBeDefined();
+      expect(() =>
+        reader.sqlite.prepare('CREATE TABLE read_only_probe (id integer)').run(),
+      ).toThrow();
+    } finally {
+      reader.sqlite.close();
+    }
+    const missing = join(tmpDir, 'absent.db');
+    expect(() => openReadOnlyClient(missing)).toThrow(DbOpenError);
   });
 
   it('creates every Phase-1 table', () => {

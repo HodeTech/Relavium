@@ -1,0 +1,16 @@
+export {
+  AuthoringError,
+  buildAuthored,
+  detectAndParse,
+  serializeAuthored,
+  toSlug,
+  type AuthoredKind,
+  type CreateSpec,
+  type ParsedAuthored,
+} from './document.js';
+export {
+  validateAuthoredAgent,
+  validateAuthoredWorkflow,
+  defaultAuthoringFacts,
+  type AuthoringFacts,
+} from './validation.js';

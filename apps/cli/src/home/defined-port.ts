@@ -187,7 +187,13 @@ export function createExportPort(deps: ExportPortDeps): ExportPort {
         };
       return {
         ok: true,
-        offer: { kind: plan.kind, slug: plan.slug, destination, bytes: plan.bytes },
+        offer: {
+          kind: plan.kind,
+          slug: plan.slug,
+          destination,
+          bytes: plan.bytes,
+          ...(plan.warnings === undefined ? {} : { warnings: plan.warnings }),
+        },
         commit: commitOf(plan, deps),
       };
     },

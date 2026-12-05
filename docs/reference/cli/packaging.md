@@ -332,10 +332,10 @@ describes the implemented mechanism; independent acceptance is recorded in the
   existing content-addressed store, which pnpm discovers in the repository with only
   `HOME`, `USERPROFILE`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `LOCALAPPDATA`, `APPDATA`,
   `PNPM_HOME`, `npm_config_store_dir` and `NPM_CONFIG_STORE_DIR` of the caller's environment. Every `@relavium/*`
-  link of the CLI and the five inlined engine packages must resolve to that package inside
+  link of the CLI and the six inlined packages must resolve to that package inside
   the tree, no other `@relavium/*` link is admitted, and the root `node_modules` must
   resolve inside the tree too.
-- **Fresh upstream maps.** The five engine packages compile in order with the installed
+- **Fresh upstream maps.** The six inlined packages compile in order with the installed
   compiler's `--sourceMap true --inlineSources false --incremental false` overrides after
   their `dist` and incremental files are removed. No Turbo or other build cache is
   invoked, and a Turbo directory, `*.tsbuildinfo` or `node_modules/.cache` left in the
@@ -373,7 +373,7 @@ describes the implemented mechanism; independent acceptance is recorded in the
   finalizer's record; the actual tarball is inspected as in Step 7b. The receipt remained
   `compiled_package_test` until Step 9a.2b flipped it to `package_test`.
 - **Ordinary map-free control.** The ordinary closure guard refuses any map, map link or
-  unreviewed file in `dist`, and the five build configurations and the CLI configuration
+  unreviewed file in `dist`, and the six build configurations and the CLI configuration
   are pinned map-free outside a named candidate.
 
 Private maps, the metafile, the hash record and the candidate tree are removed when the

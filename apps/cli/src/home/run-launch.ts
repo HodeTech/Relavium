@@ -1,3 +1,4 @@
+import { advisoryLines, prepareAuthoredWorkflow } from '../authoring/preflight.js';
 import { realpathSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 
@@ -118,14 +119,14 @@ type InputDecl = NonNullable<WorkflowDefinition['workflow']['inputs']>[number];
  * `sourceDigest` is the digest of the exact file text of ONE read: the pick-time `catalog.load`. The fields, the `choice.label` the
  * confirmation prints (rebuilt at the pick from that read, not taken from the list's) and the values asked for are all from it, so
  * the digest binds what the confirmation names and asks. It goes to the host with the start, which refuses when the file it reads is
- * not that text (LAUNCH-5). It is not a secret. It binds the workflow file only: the project and global configuration, the consent
- * grants and the other things a start reads are not in it (see `PrepareRunRequest.expectedSourceDigest`).
+ * not that text (LAUNCH-5). The separate reference digest binds declared agent sources. Configuration and runtime grants are resolved by the start.
  */
 interface LaunchForm {
   readonly choice: LaunchChoice;
   readonly fields: readonly LaunchField[];
   readonly values: Readonly<Record<string, string>>;
   readonly sourceDigest: string;
+  readonly referenceDigest?: string | undefined;
   /** The file scope the confirmation names, as read with the same file: the start refuses when the project's has changed since. */
   readonly fsScope: LaunchFsScope | undefined;
 }
@@ -163,6 +164,7 @@ export type LaunchEvent =
       readonly fields: readonly LaunchField[];
       /** The digest of the file text `fields` were built from, carried to the start. */
       readonly sourceDigest: string;
+      readonly referenceDigest?: string | undefined;
       /** The file scope read with it (`undefined` when the configuration could not be read: the start then reads it and refuses). */
       readonly fsScope?: LaunchFsScope | undefined;
     }
@@ -377,6 +379,7 @@ function reducePicked(state: LaunchState, event: EventOf<'picked'>): LaunchStep 
     fields: event.fields,
     values: Object.create(null) as Record<string, string>,
     sourceDigest: event.sourceDigest,
+    ...(event.referenceDigest === undefined ? {} : { referenceDigest: event.referenceDigest }),
     fsScope: event.fsScope,
   };
   return toField(state, state.choices, form, 0, []);
@@ -466,6 +469,7 @@ export interface LoadedWorkflow {
   readonly definition: WorkflowDefinition;
   /** `workflowSourceDigest` of the text `definition` was parsed from: the one the start is later checked against. */
   readonly sourceDigest: string;
+  readonly referenceDigest?: string | undefined;
   /**
    * The file scope the same pick found. A catalog that reports none (a stub) leaves the confirmation naming no scope, which reads as the
    * default, so the start is bound to `sandboxed`: the scope the confirmation implied.
@@ -477,6 +481,7 @@ export interface LoadedWorkflow {
    * another directory holds (a link in the Home's path repointed) shows that directory. A catalog that reports none (a stub) names none.
    */
   readonly place?: string | undefined;
+  readonly advisory?: string | undefined;
 }
 
 /** The project's workflow files and their parsed definitions, behind a port so the flow is testable without a project. */
@@ -538,11 +543,22 @@ export function createProjectCatalog(options: {
         homeDir,
       });
       try {
-        const definition = parseWorkflow(source.yaml, { source: sourceLabel(cwd, source.path) });
+        const prepared = prepareAuthoredWorkflow(
+          parseWorkflow(source.yaml, { source: sourceLabel(cwd, source.path) }),
+          source.path,
+          homeDir,
+        );
+        const definition = prepared.definition;
         // The digest is of the very string the parse was given. The host digests the string IT reads the same way, before it parses.
         return {
           definition,
           sourceDigest: workflowSourceDigest(source.yaml),
+          ...(prepared.referenceDigest === undefined
+            ? {}
+            : { referenceDigest: prepared.referenceDigest }),
+          ...(prepared.advisories.length === 0
+            ? {}
+            : { advisory: advisoryLines(prepared.advisories)[0] }),
           fsScope: readFsScope(cwd, homeDir, options.configPath),
           place: workflowPlace(resolve(cwd, source.path), homeDir),
         };
@@ -831,8 +847,7 @@ const SERVER_NAME_LIMIT = 22;
 const TOOL_POLICY = new Map(BUILTIN_TOOLS.map((tool) => [tool.id, tool.policy]));
 
 /**
- * The tools the workflow's agent nodes may call: a node's own `tools` (which only narrows) or else its inline agent's. A `$ref` agent
- * is not read by the launch (the CLI reads no agent file while it prepares), so a node bound to one adds nothing here.
+ * The tools the workflow's agent nodes may call: a node's own `tools` (which only narrows) or else its inline agent's. Resolved external definitions participate just like inline agents.
  */
 function grantedTools(def: WorkflowDefinition): ReadonlySet<string> {
   const inline = new Map<string, readonly string[] | undefined>();
@@ -1345,6 +1360,7 @@ function runSession(options: {
   let loaded: WorkflowDefinition | undefined;
   /** Where that same read found the file (`File: …`), for the confirmation's first row; none from a catalog that reports none. */
   let loadedPlace: string | undefined;
+  let loadedAdvisory: string | undefined;
   let finish: (notice: string) => void = () => undefined;
   const done = new Promise<string>((resolve) => {
     finish = resolve;
@@ -1471,6 +1487,7 @@ function runSession(options: {
       );
     loaded = fresh.definition;
     loadedPlace = fresh.place;
+    loadedAdvisory = fresh.advisory;
     // The digest of that very read goes into the form, and so to the start: the id above is a name, this is the content. The label the
     // confirmation prints is rebuilt from the same read: the list's label may be from a file that has changed since (a new `name:`
     // with the id kept), and the question would then name one workflow over the graph another file digested.
@@ -1484,6 +1501,7 @@ function runSession(options: {
       choice: named,
       fields: launchFields(fresh.definition),
       sourceDigest: fresh.sourceDigest,
+      ...(fresh.referenceDigest === undefined ? {} : { referenceDigest: fresh.referenceDigest }),
       fsScope: fresh.fsScope,
     });
   }
@@ -1551,6 +1569,7 @@ function runSession(options: {
         details: [
           ...(loadedPlace === undefined ? [] : [loadedPlace]),
           ...(authority === undefined ? [] : [authority]),
+          ...(loadedAdvisory === undefined ? [] : [flowLine(loadedAdvisory)]),
         ],
         allow: RUN_CONFIRM_ALLOW,
         deny: RUN_CONFIRM_DENY,
@@ -1570,7 +1589,7 @@ function runSession(options: {
       dispatch({ kind: 'stop', notice: LAUNCH_CANCELLED });
       return;
     }
-    const { choice, values, sourceDigest, fsScope } = effect.form;
+    const { choice, values, sourceDigest, referenceDigest, fsScope } = effect.form;
     // **`Esc` and `Ctrl+C` while the leg prepares (P1-4).** The screen says `Esc cancel`, and the engine build, the reconcile and an MCP
     // connect can take up to two minutes. The abort does two things at once: it closes THIS flow (the keyboard is the Home's again, the
     // held values are wiped) and, through the request's signal, stops the host's leg, so the connect and the consent card close and the run
@@ -1592,6 +1611,7 @@ function runSession(options: {
           secrets: hold.port,
           // The host reads the file again; it must find the text this confirmation was built from, or it starts nothing.
           expectedSourceDigest: sourceDigest,
+          ...(referenceDigest === undefined ? {} : { expectedReferenceDigest: referenceDigest }),
           // The file scope the confirmation named: the start refuses, before anything is asked, when the project now sets another.
           expectedFsScope: fsScope?.tier ?? 'sandboxed',
           signal,

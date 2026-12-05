@@ -7,15 +7,16 @@
  * that every one of those would be reached by a start that was not refused.
  */
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createInMemoryHost, type RunHandle } from '@relavium/core';
+import { createInMemoryHost, parseWorkflow, type RunHandle } from '@relavium/core';
 import { createClient, createRunHistoryStore, runMigrations, type DbClient } from '@relavium/db';
 import { startMcpClient as realStartMcpClient } from '@relavium/mcp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { prepareAuthoredWorkflow } from '../authoring/preflight.js';
 import { HostedRunLifetime } from '../home/hosted-run-lifetime.js';
 import { buildEngine } from '../engine/build-engine.js';
 import type { ResolvedStdioSpawn } from '../engine/mcp-consent.js';
@@ -192,6 +193,49 @@ async function refusalOf(call: () => Promise<unknown>): Promise<{ code: string; 
 }
 
 describe('a confirmed start runs the file that was confirmed (LAUNCH-5)', () => {
+  it('refuses a changed referenced agent before asking for any run inputs', async () => {
+    const project = join(root, 'project');
+    mkdirSync(project);
+    mkdirSync(join(project, '.git'));
+    const path = join(project, 'example.relavium.yaml');
+    const referenced = join(project, 'summary.agent.yaml');
+    const yaml = `schema_version: '1.0'
+workflow:
+  id: summary-flow
+  agents:
+    - $ref: summary.agent.yaml
+  nodes:
+    - { id: summary, type: agent, agent_ref: summary }
+  edges: []
+`;
+    const agent =
+      'id: summary\nmodel: fixture-model\nprovider: anthropic\nsystem_prompt: Summarize.\n';
+    writeFileSync(path, yaml);
+    writeFileSync(referenced, agent);
+    const picked = prepareAuthoredWorkflow(parseWorkflow(yaml), path, root);
+    writeFileSync(referenced, agent.replace('Summarize.', 'Describe.'));
+    const r = rig();
+    try {
+      const refusal = await refusalOf(() =>
+        r.prepare({
+          workflow: path,
+          rawInputs: {},
+          expectedSourceDigest: workflowSourceDigest(yaml),
+          expectedReferenceDigest: picked.referenceDigest,
+        }),
+      );
+      expect(refusal.message).toBe(
+        'A referenced agent changed after you confirmed. Open the list again.',
+      );
+      expect(r.ports.secretInputs).not.toHaveBeenCalled();
+      expect(r.services.resolveKeys).not.toHaveBeenCalled();
+      expect(r.services.openRunStore).not.toHaveBeenCalled();
+      expect(r.services.buildEngine).not.toHaveBeenCalled();
+    } finally {
+      await r.cleanup();
+    }
+  });
+
   it('refuses a file that changed after the confirmation, with every service untouched', async () => {
     const path = writeWorkflow(CONFIRMED);
     const digest = workflowSourceDigest(CONFIRMED);

@@ -17,6 +17,11 @@ import {
 } from '@relavium/db';
 import type { MediaBilledModality } from '@relavium/shared';
 
+import {
+  advisoryLines,
+  checkAuthoredWorkflow,
+  resolveAuthoredWorkflow,
+} from '../authoring/preflight.js';
 import { warnSnapshotLiterals } from '../authoring/snapshot-notice.js';
 import { onceEffortNotice, unpricedModelNote } from '../chat/effort-notice.js';
 import {
@@ -24,13 +29,12 @@ import {
   inputAdmissionMessage,
   resolveInputs,
 } from '../commands/inputs.js';
-import { assertWorkflowCatalogValid, assertWorkflowToolArmsWired } from '../commands/drive.js';
+import { assertWorkflowCatalogValid } from '../commands/drive.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { loadResolvedConfig } from '../config/load.js';
 import type { ResolvedConfig } from '../config/resolve.js';
 import {
   buildEngine as defaultBuildEngine,
-  RUN_TOOL_PROFILE,
   type BuildEngineOptions,
 } from '../engine/build-engine.js';
 import { createCliHost } from '../engine/host.js';
@@ -46,7 +50,6 @@ import {
   neededProviderIds,
   type ProviderResolver,
 } from '../engine/providers.js';
-import { unwiredToolArms } from '../engine/tool-host/assemble.js';
 import type { OpenedHistory } from '../history/open.js';
 import { projectRootOf } from '../history/project-root.js';
 import { acquireNativeResource } from '../process/acquire-native-resource.js';
@@ -104,12 +107,13 @@ export interface PrepareRunRequest {
    * port, keys, MCP consent and connect, the history and its lease, the engine). The configuration load and the host's own leg owner
    * come first.
    *
-   * It binds the workflow file only; it does NOT bind a file the workflow names (the CLI reads no external agent file while preparing),
+   * The separately supplied reference digest binds external-agent files. The source digest does not bind
    * the project files `.relavium/project.toml` and `.relavium/workspace.toml` (read after the confirmation; they set `[defaults].fs_scope`
    * and add `mcp_servers` registrations), the global configuration, the consent grant log, the keychain, the pricing and catalog rows, or
    * the MCP tool lists discovered at connect time. A changed MCP command still meets the consent gate: consent is fingerprinted on the declaration.
    */
   readonly expectedSourceDigest?: string | undefined;
+  readonly expectedReferenceDigest?: string | undefined;
   /**
    * The file scope tier (`[defaults].fs_scope`, `sandboxed` when none is set) a person confirmed before this start, because it was named
    * in what they confirmed. Absent, nothing is bound. Present, the tier THIS start resolves must be the same one, or the start is refused
@@ -297,7 +301,9 @@ function durableEngineOptions(input: DurableWiringInput): {
   // each inline agent's `tools` grant, which this check does not read — so the verdict is identical
   // either way. Said here because the sentence that used to carry it covered the store too, and the store
   // moved to `runWorkflow` a few lines up.
-  assertWorkflowCatalogValid(def, wiring.workflowModelCatalog);
+  assertWorkflowCatalogValid(def, wiring.workflowModelCatalog, {
+    customRoute: (provider) => base.providers?.endpointKind?.(provider) === 'custom',
+  });
   // The ADR-0065 §2 user-pricing overlay (2.5.G S10), read from the SAME durable `history.db` — so a
   // workflow using a user-priced model is enforced by `budget.max_cost_microcents` (pre-egress) + priced in
   // realized cost (the agent node). Only wired on this durable-history branch: the in-memory unit/harness
@@ -382,7 +388,21 @@ export async function prepareRun(
 
   assertConfirmedStart(request, config, source.yaml);
 
-  const def = parseOrRefuse(source.yaml, sourceLabel(deps.global.cwd, source.path));
+  const prepared = resolveAuthoredWorkflow(
+    parseOrRefuse(source.yaml, sourceLabel(deps.global.cwd, source.path)),
+    source.path,
+    homeDir,
+  );
+  if (
+    request.expectedSourceDigest !== undefined &&
+    request.expectedReferenceDigest !== prepared.referenceDigest
+  ) {
+    throw new CliError(
+      'invalid_invocation',
+      'A referenced agent changed after you confirmed. Open the list again.',
+    );
+  }
+  const def = prepared.definition;
   assertOrdinaryInputsAllowed(def, rawInputs);
   const secretInputs = await ports.secretInputs(def);
   lifetime.checkpoint();
@@ -396,8 +416,8 @@ export async function prepareRun(
   }
   const inputs = admitted.inputs;
   warnSnapshotLiterals(def, deps.io);
-  // Before any key is resolved: a grant this path cannot serve is refused with nothing read (2.6.A, MVP-1).
-  assertWorkflowToolArmsWired(def, unwiredToolArms(RUN_TOOL_PROFILE));
+  // Preserve input admission before capability checks and before any key or MCP access.
+  for (const line of advisoryLines(checkAuthoredWorkflow(def, homeDir))) deps.io.writeErr(line);
   lifetime.checkpoint();
   const keys = deps.resolveKeys?.();
   lifetime.checkpoint();

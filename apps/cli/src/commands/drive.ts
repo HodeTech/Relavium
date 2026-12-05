@@ -9,6 +9,7 @@ import {
   type WorkflowEngine,
   type ToolHostArm,
   type WorkflowModelCatalog,
+  type CatalogValidateOptions,
 } from '@relavium/core';
 import type {
   ErrorCode,
@@ -40,9 +41,10 @@ import { wireRunJobControl } from '../render/run-job-control.js';
 export function assertWorkflowCatalogValid(
   workflow: WorkflowDefinition,
   catalog: WorkflowModelCatalog,
+  options?: CatalogValidateOptions,
 ): void {
   try {
-    validateWorkflowWithCatalog(workflow, catalog);
+    validateWorkflowWithCatalog(workflow, catalog, options);
   } catch (err) {
     if (err instanceof WorkflowValidationError) {
       throw new CliError('invalid_invocation', err.message, { cause: err });

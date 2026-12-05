@@ -12,6 +12,7 @@ import {
   serializeAuthored,
   writeAuthoredFile,
 } from '../authoring/authoring.js';
+import { advisoryLines, prepareAuthoredDocument } from '../authoring/preflight.js';
 import { CliError } from '../process/errors.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
@@ -49,6 +50,7 @@ export interface ExportPlan {
   /** The bytes {@link ExportPlan.content} takes on disk. */
   readonly bytes: number;
   readonly force: boolean;
+  readonly warnings?: readonly string[];
 }
 
 /**
@@ -79,7 +81,12 @@ export function prepareExport(
   const yaml = readAuthoredFile(path, displayPath);
   // Re-validate the source (it was valid at the catalog scan) to get the AST before canonical serialization.
   // This validates structure, not secrecy. The basename hint picks the parser for a precise error.
-  const parsed = detectAndParse(yaml, displayPath, basename(path));
+  const prepared = prepareAuthoredDocument(
+    detectAndParse(yaml, displayPath, basename(path)),
+    path,
+    home,
+  );
+  const parsed = prepared.parsed;
 
   // The default destination is named after the id, which comes from a file in the repository: an id Windows reserves for a device
   // (`aux`, `com1`, ...) makes a file name that cannot be added to git there and may open the device. The explicit `--out` stays the
@@ -100,6 +107,9 @@ export function prepareExport(
   // every other write is the final-component rule in {@link writeAuthoredFile}: a link or a special file there is never written through.
   if (args.out === undefined) assertProjectArtifactPath(target, home);
   const content = serializeAuthored(parsed);
+  const warnings = advisoryLines(prepared.advisories);
+  if (prepared.embeddedReferences === true)
+    warnings.push('Referenced agent definitions are embedded in this copy.\n');
   return {
     kind: parsed.kind,
     slug: parsed.slug,
@@ -108,6 +118,7 @@ export function prepareExport(
     content,
     bytes: Buffer.byteLength(content, 'utf8'),
     force: args.force,
+    ...(warnings.length === 0 ? {} : { warnings }),
   };
 }
 
@@ -138,6 +149,7 @@ export function exportCommand(args: ExportCommandArgs, deps: ExportCommandDeps):
   // The one place the command reads the process's own home; every rule below is handed it.
   const plan = prepareExport(args, { global: deps.global, homeDir: deps.homeDir ?? homedir() });
   commitExport(plan);
+  for (const warning of plan.warnings ?? []) deps.io.writeErr(warning);
   const { kind, slug, targetDisplay } = plan;
 
   // Emit the cwd-relative path in both modes — the same contract `import` uses, so a script consuming either

@@ -388,7 +388,11 @@ export async function resumeRun(
   // D15 catalog load-check on the resume path too (the SAME helper `run` uses) — re-validate the snapshot's
   // authored `output_modalities` against the CURRENT catalog, so a model that lost a capability between the
   // original run and this resume is rejected consistently (exit 2), not silently routed at runtime.
-  assertWorkflowCatalogValid(workflow, wiring.workflowModelCatalog);
+  // Rejecting a budget dispatches no model; a catalog change must not obstruct that choice.
+  if (!rejectsBudget)
+    assertWorkflowCatalogValid(workflow, wiring.workflowModelCatalog, {
+      customRoute: (provider) => providers.endpointKind?.(provider) === 'custom',
+    });
   // A budget rejection is fatal and dispatches no agent. Do not spawn tools merely to reject it.
   const mcpRuntime =
     workflowDeclaresMcp(workflow) && !rejectsBudget

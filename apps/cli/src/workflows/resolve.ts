@@ -48,7 +48,7 @@ export function resolveWorkflowSource(
     kind: 'workflow',
     subdir: 'workflows',
     projectConfigDir: opts.projectConfigDir,
-    idSuffixes: ['.relavium.yaml', '.yaml'],
+    idSuffixes: ['.relavium.yaml', '.relavium.yml', '.yaml', '.yml'],
     homeDir: opts.homeDir,
   });
 }

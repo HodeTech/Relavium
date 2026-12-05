@@ -8,7 +8,8 @@ import {
   realpathSync,
   statSync,
 } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join, relative, resolve, win32 } from 'node:path';
+import { createHash } from 'node:crypto';
 import { byCodeUnit } from '@relavium/shared';
 
 import {
@@ -20,12 +21,15 @@ import {
   parseAgent,
   parseWorkflow,
   type AgentDefinition,
+  type WorkflowDefinition,
 } from '@relavium/core';
 
 import { CliError } from '../process/errors.js';
 import { sourceLabel } from '../process/source-label.js';
 import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
 import { assertProjectArtifactPath } from '../config/project-directory.js';
+import { resolveWorkRoot } from '../config/work-root.js';
+import { isProtectedPath } from '../engine/tool-host/fs.js';
 
 /**
  * Discover the workflow / agent YAML catalog under a project's `.relavium/` for `relavium list` (2.I). It is a
@@ -307,7 +311,13 @@ const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /** The hardened read of one catalog file: its text, or the `valid: false` entry that says why it was not read. */
 type CatalogText =
-  | { readonly ok: true; readonly yaml: string; readonly rel: string }
+  | {
+      readonly ok: true;
+      readonly yaml: string;
+      readonly rel: string;
+      readonly canonical: string;
+      readonly identity: string;
+    }
   | { readonly ok: false; readonly entry: CatalogEntry };
 
 function refused(path: string, rel: string, reason: string): CatalogText {
@@ -331,6 +341,7 @@ function readCatalogText(
   root: string,
   budget: ScanBudget,
   homeDir: string,
+  admit?: (canonical: string) => boolean,
 ): CatalogText {
   const rel = sourceLabel(cwd, path);
   if (budget.spent()) return refused(path, rel, budget.reason);
@@ -342,12 +353,14 @@ function readCatalogText(
       return refused(path, rel, 'not an admitted project artifact; check global catalog links');
     }
     if (!isWithinFsRoot(root, canonical)) return refused(path, rel, 'outside the project catalog');
+    if (admit?.(canonical) === false)
+      return refused(path, rel, 'outside the admitted project catalog');
     const stats = statSync(canonical, { bigint: true });
     // statSync FOLLOWS a symlink, so a `.yaml` symlinked to a directory, FIFO, or character device (e.g.
     // /dev/zero) resolves here — and readFileSync on a FIFO/char-device BLOCKS INDEFINITELY (a local DoS via a
     // crafted symlink in the catalog dir). Reject anything that is not a regular file BEFORE reading; the size
     // check cannot guard it (a device reports stat.size 0, which passes).
-    if (!stats.isFile()) {
+    if (!stats.isFile() || (admit !== undefined && stats.nlink !== 1n)) {
       return refused(path, rel, 'not a regular file');
     }
     // The parser's authoritative cap is a CHARACTER count; `stat.size` is BYTES. UTF-8 encodes at most 4
@@ -371,7 +384,9 @@ function readCatalogText(
       closeSync(fd);
     }
     if ('reason' in read) return refused(path, rel, read.reason);
-    return { ok: true, yaml: read.yaml, rel };
+    if (admit !== undefined && realpathSync.native(path) !== canonical)
+      return refused(path, rel, 'file identity changed');
+    return { ok: true, yaml: read.yaml, rel, canonical, identity: `${stats.dev}:${stats.ino}` };
   } catch (err) {
     // Generic, path-free reason — never echo a raw fs `err.message` (it carries the absolute path) into the
     // catalog entry / `--json` `error` field (error-handling.md; same discipline as parseReason below).
@@ -556,4 +571,92 @@ function errnoCode(err: unknown): string | undefined {
     return typeof code === 'string' ? code : undefined;
   }
   return undefined;
+}
+
+/** Only the project's actual agent catalog is an exception to the host-owned .relavium floor. */
+function allowedReferencePath(root: string, target: string): boolean {
+  if (!isWithinFsRoot(root, target) || !/\.agent\.ya?ml$/u.test(target)) return false;
+  if (!isProtectedPath(target)) return true;
+  const agents = join(root, '.relavium', 'agents');
+  return isWithinFsRoot(agents, target) && !isProtectedPath(join(root, relative(agents, target)));
+}
+
+export interface ResolvedWorkflowAgents {
+  readonly definition: WorkflowDefinition;
+  /** A digest of ordered reference identities and exactly the source text each parse consumed. */
+  readonly referenceDigest?: string | undefined;
+}
+
+/**
+ * Host-owned admission of explicitly referenced files. Reads share the catalog's checked
+ * descriptor and its cumulative byte/token budgets. The effective graph owns the resolved
+ * values, so a run or relocated artifact has no dependency on later file reads.
+ */
+export function resolveWorkflowAgents(
+  definition: WorkflowDefinition,
+  sourcePath: string,
+  homeDir: string,
+): ResolvedWorkflowAgents {
+  const entries = definition.workflow.agents ?? [];
+  const refs = entries.filter((agent) => '$ref' in agent);
+  if (refs.length === 0) return { definition };
+  const refuse: (message: string) => never = (message) => {
+    throw new CliError('invalid_invocation', `workflow.agents: ${message}`);
+  };
+  if (refs.length > 64) refuse('too many external agent references (maximum 64).');
+  const canonicalPath = (path: string): string => {
+    try {
+      return realpathSync.native(path);
+    } catch {
+      return refuse('a referenced agent or its directory could not be resolved.');
+    }
+  };
+  const sourceDirectory = canonicalPath(dirname(sourcePath));
+  const work = resolveWorkRoot(sourceDirectory, homeDir);
+  if (work.via === 'none') refuse('external agent references require a project root.');
+  const root = canonicalPath(work.root);
+  assertProjectArtifactPath(root, homeDir);
+  const budget = newScanBudget('agents');
+  const ids = new Set<string>();
+  const seenFiles = new Set<string>();
+  const digest = createHash('sha256').update('relavium-workflow-references-v1\0');
+  const agents: AgentDefinition[] = [];
+  for (const [index, agent] of entries.entries()) {
+    let resolvedAgent: AgentDefinition;
+    if ('$ref' in agent) {
+      const field = `reference ${index + 1}`;
+      const reference = agent.$ref;
+      if (reference.length > 4096 || win32.isAbsolute(reference) || /[\\:\p{Cc}]/u.test(reference))
+        refuse(`${field} must be a relative agent YAML path.`);
+      const path = resolve(sourceDirectory, reference);
+      if (!allowedReferencePath(root, path))
+        refuse(`${field} is outside the admitted agent paths.`);
+      const canonical = canonicalPath(path);
+      if (seenFiles.has(canonical)) refuse(`${field} names an agent already referenced.`);
+      const text = readCatalogText(path, root, root, budget, homeDir, (target) =>
+        allowedReferencePath(root, target),
+      );
+      if (!text.ok)
+        refuse(`${field} could not be admitted within the project and reference budgets.`);
+      if (seenFiles.has(text.canonical)) refuse(`${field} names an agent already referenced.`);
+      seenFiles.add(text.canonical);
+      try {
+        resolvedAgent = parseAgent(text.yaml, { source: field });
+      } catch (error) {
+        if (error instanceof AgentParseError)
+          throw new CliError('invalid_invocation', error.message, { cause: error });
+        throw error;
+      }
+      digest.update(JSON.stringify([index, text.canonical, text.identity, text.yaml]));
+    } else {
+      resolvedAgent = agent;
+    }
+    if (ids.has(resolvedAgent.id)) refuse('duplicate resolved agent id.');
+    ids.add(resolvedAgent.id);
+    agents.push(resolvedAgent);
+  }
+  return {
+    definition: { ...definition, workflow: { ...definition.workflow, agents } },
+    referenceDigest: digest.digest('hex'),
+  };
 }

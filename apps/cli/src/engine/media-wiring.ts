@@ -59,7 +59,7 @@ export interface MediaEngineWiring {
  * emits a secret-free, per-model-deduped line (model id + Zod issue messages — capability flags carry no secret),
  * so a future `CapabilityFlagsSchema` evolution that silently invalidates previously-valid rows is observable.
  */
-function createWorkflowModelCatalog(
+export function createWorkflowModelCatalog(
   catalog: ModelCatalogStore,
   warn?: (message: string) => void,
 ): WorkflowModelCatalog {

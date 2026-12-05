@@ -3,6 +3,7 @@ import {
   MEDIA_BILLED_MODALITIES,
   type MediaBilledModality,
   type OutputModality,
+  type Agent,
 } from '@relavium/shared';
 
 import { WorkflowValidationError, type WorkflowIssue } from './errors.js';
@@ -33,6 +34,7 @@ export type WorkflowModelCatalog = (modelId: string) => CapabilityFlags | undefi
  */
 export interface CatalogValidateOptions {
   readonly customEndpoint?: (node: WorkflowDefinition['workflow']['nodes'][number]) => boolean;
+  readonly customRoute?: ((provider: Agent['provider']) => boolean) | undefined;
 }
 
 type WorkflowNode = WorkflowDefinition['workflow']['nodes'][number];
@@ -87,12 +89,15 @@ function inlineAgent(node: WorkflowNode, workflow: WorkflowDefinition) {
  * plan at load would reject a workflow the engine would have run correctly, and would contradict the promise
  * the seam doc makes about that skip.
  */
-function candidateModels(node: WorkflowNode, workflow: WorkflowDefinition): readonly string[] {
+function candidateModels(
+  node: WorkflowNode,
+  workflow: WorkflowDefinition,
+): readonly { readonly model: string; readonly provider?: Agent['provider'] | undefined }[] {
   if (node.type !== 'agent') return [];
   const agent = inlineAgent(node, workflow);
   const primary = node.model ?? agent?.model;
   if (primary === undefined) return []; // a `$ref`'d agent with no node override — defer to runtime
-  return [primary, ...(agent?.fallback_chain?.map((fallback) => fallback.model) ?? [])];
+  return [{ model: primary, provider: agent?.provider }, ...(agent?.fallback_chain ?? [])];
 }
 
 /**
@@ -141,13 +146,20 @@ function toolCapabilityIssue(
   // different service that merely shares the id, and refusing on its strength broke the custom-endpoint
   // feature outright. Absent ⇒ official, which is every host that does not configure one.
   if (opts?.customEndpoint?.(node) === true) return undefined;
-  if (candidates.some((model) => modelAccepts(model, 'toolCall'))) return undefined;
+  if (
+    candidates.some(
+      ({ model, provider }) =>
+        (provider !== undefined && opts?.customRoute?.(provider) === true) ||
+        modelAccepts(model, 'toolCall'),
+    )
+  )
+    return undefined;
   // Two phrasings, because "model 'x' does not accept…" is wrong for a multi-entry plan (each entry was
   // checked) and "no model in this node's plan…" is needlessly indirect when there is only one.
   const subject =
     candidates.length === 1
-      ? `model '${candidates[0]}' does not accept tool definitions`
-      : `no model in this node's plan (${candidates.join(', ')}) accepts tool definitions`;
+      ? `model '${candidates[0]?.model}' does not accept tool definitions`
+      : `no model in this node's plan (${candidates.map(({ model }) => model).join(', ')}) accepts tool definitions`;
   return {
     field: `node \`${node.id}\`.model`,
     message: `${subject}, but this node grants tools — pick a tool-capable model, add a tool-capable fallback_chain entry, or remove the grant`,
@@ -173,27 +185,40 @@ function nodeCatalogIssue(
   // (`node.model ?? agent.model`) because the common authored shape declares the model on the AGENT and
   // leaves the node's override absent. It is also independent of the host catalog — `modelAccepts` reads the
   // shipped snapshot directly — so the verdict is available even when the host cannot resolve capabilities.
+  if (opts?.customEndpoint?.(node) === true) return undefined;
   const toolIssue = toolCapabilityIssue(node, workflow, opts);
   if (toolIssue !== undefined) return toolIssue;
-  if (node.model === undefined) {
-    return undefined; // the modality checks below need an explicit node model
+  const candidates = candidateModels(node, workflow);
+  let firstIssue: WorkflowIssue | undefined;
+  for (const { model, provider } of candidates) {
+    if (provider !== undefined && opts?.customRoute?.(provider) === true) return undefined;
+    const caps = catalog(model);
+    if (grantedToolCount(node, workflow) > 0 && !modelAccepts(model, 'toolCall')) continue;
+    if (caps === undefined) return undefined;
+    const issue = modalityIssue(node, model, caps);
+    if (issue === undefined) return undefined;
+    firstIssue ??= issue;
   }
-  const caps = catalog(node.model);
-  if (caps === undefined) {
-    return undefined; // unresolvable model — defer to the runtime FallbackChain pre-skip (never a silent drop)
-  }
+  return firstIssue;
+}
+
+function modalityIssue(
+  node: Extract<WorkflowNode, { type: 'agent' }>,
+  model: string,
+  caps: CapabilityFlags,
+): WorkflowIssue | undefined {
   if (caps.media.surface === 'generative') {
     return generativeModalityIssue(node.id, node.output_modalities);
   }
-  if (node.output_modalities === undefined) {
-    return undefined; // non-generative model, text-only node — nothing to load-check
-  }
-  if (isOutputCombinationSupported(caps.media.outputCombinations, node.output_modalities)) {
+  if (
+    node.output_modalities === undefined ||
+    isOutputCombinationSupported(caps.media.outputCombinations, node.output_modalities)
+  ) {
     return undefined;
   }
   return {
     field: `node \`${node.id}\`.output_modalities`,
-    message: `model '${node.model}' does not support the output-modality combination [${node.output_modalities.join(', ')}]`,
+    message: `model '${model}' does not support the output-modality combination [${node.output_modalities.join(', ')}]`,
   };
 }
 

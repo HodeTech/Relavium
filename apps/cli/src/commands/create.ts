@@ -14,6 +14,7 @@ import {
 } from '../authoring/authoring.js';
 import { createClackPrompter, createOwnedClackPrompter } from '../authoring/create-prompter.js';
 import type { CommandLifetime } from '../process/command-lifetime.js';
+import { advisoryLines, prepareAuthoredDocument } from '../authoring/preflight.js';
 import { warnSnapshotLiterals } from '../authoring/snapshot-notice.js';
 import { CliError } from '../process/errors.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -114,10 +115,12 @@ export async function createCommand(
     target: catalogTarget,
   });
   // Written through the canonical directory the confinement computed, which must still resolve to itself at the write.
-  writeAuthoredFile(writeTarget, targetDisplay, serializeAuthored(parsed), args.force, {
+  const prepared = prepareAuthoredDocument(parsed, writeTarget, home);
+  writeAuthoredFile(writeTarget, targetDisplay, serializeAuthored(prepared.parsed), args.force, {
     pinDirectory: true,
   });
-  warnSnapshotLiterals(parsed.definition, deps.io);
+  warnSnapshotLiterals(prepared.parsed.definition, deps.io);
+  for (const line of advisoryLines(prepared.advisories)) deps.io.writeErr(line);
   // The destination is spelled from the directory names under the project, which a link inside it can make anything: one row, no controls.
   deps.io.writeOut(`Created ${parsed.kind} '${parsed.slug}' at ${sanitizeInline(targetDisplay)}\n`);
   return EXIT_CODES.success;
