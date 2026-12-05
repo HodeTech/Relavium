@@ -62,6 +62,15 @@ const SCHEMA_MAP_KEYS = new Set([
   'dependentSchemas',
 ]);
 
+function enqueueSchemaChildren(pending: unknown[], key: string, entry: unknown): void {
+  // Only schema positions, never annotation/literal data or property names.
+  if (SCHEMA_CHILD_KEYS.has(key)) pending.push(entry);
+  if (SCHEMA_ARRAY_KEYS.has(key) && Array.isArray(entry))
+    for (const child of entry) pending.push(child);
+  if (SCHEMA_MAP_KEYS.has(key) && schemaObject(entry))
+    for (const child of Object.values(entry)) pending.push(child);
+}
+
 function checkSchema(schema: unknown, field: string): void {
   const pending: unknown[] = [schema];
   let count = 0;
@@ -72,14 +81,7 @@ function checkSchema(schema: unknown, field: string): void {
     if (!schemaObject(value)) continue;
     for (const [key, entry] of Object.entries(value)) {
       checkSchemaEntry(key, entry, field);
-      // Input schemas are metadata and can carry a wider JSON Schema vocabulary
-      // than the strict output compiler. Walk schema positions, not data such as
-      // annotations, literal values, or names inside a property/definition map.
-      if (SCHEMA_CHILD_KEYS.has(key)) pending.push(entry);
-      if (SCHEMA_ARRAY_KEYS.has(key) && Array.isArray(entry))
-        for (const child of entry) pending.push(child);
-      if (SCHEMA_MAP_KEYS.has(key) && schemaObject(entry))
-        for (const child of Object.values(entry)) pending.push(child);
+      enqueueSchemaChildren(pending, key, entry);
     }
   }
 }

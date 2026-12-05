@@ -130,22 +130,29 @@ export function assertMarkedTextProfile(
   // Preserve the existing generated ceiling (including schema constraints,
   // direct template references and graph binding) as an independent floor.
   validateGeneratedArtifact(parsed, facts);
-  for (const [index, agent] of agents.entries()) {
-    const field = `workflow.agents[${index}]`;
-    assertVerifiedRoute(agent.provider, agent.model, `${field}.model`, facts);
+  const checkedFallbacks = new Set<string>();
+  for (const [index, node] of workflow.nodes.entries()) {
+    if (node.type !== 'agent') continue;
+    const agentIndex = agents.findIndex((candidate) => candidate.id === node.agent_ref);
+    const agent = agents[agentIndex];
+    if (agent === undefined)
+      refuse(`workflow.nodes[${index}].agent_ref`, 'This profile requires an inline agent.');
+    assertVerifiedRoute(
+      agent.provider,
+      node.model ?? agent.model,
+      node.model === undefined
+        ? `workflow.agents[${agentIndex}].model`
+        : `workflow.nodes[${index}].model`,
+      facts,
+    );
+    if (checkedFallbacks.has(agent.id)) continue;
+    checkedFallbacks.add(agent.id);
     for (const [position, fallback] of (agent.fallback_chain ?? []).entries())
       assertVerifiedRoute(
         fallback.provider,
         fallback.model,
-        `${field}.fallback_chain[${position}]`,
+        `workflow.agents[${agentIndex}].fallback_chain[${position}]`,
         facts,
       );
-  }
-  for (const [index, node] of workflow.nodes.entries()) {
-    if (node.type !== 'agent' || node.model === undefined) continue;
-    const agent = agents.find((candidate) => candidate.id === node.agent_ref);
-    if (agent === undefined)
-      refuse(`workflow.nodes[${index}].agent_ref`, 'This profile requires an inline agent.');
-    assertVerifiedRoute(agent.provider, node.model, `workflow.nodes[${index}].model`, facts);
   }
 }

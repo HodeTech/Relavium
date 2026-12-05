@@ -35,6 +35,18 @@ export function validateReviewedDraft(
       : (parsed.definition.workflow.agents ?? []).filter(
           (agent): agent is AgentDefinition => !('$ref' in agent),
         );
+  checkReviewedAgentGrants(agents, parentGrants, facts);
+  checkReviewedOverrides(parsed, agents, facts);
+  const canonical = serializeAuthored(parsed);
+  if (canonical.length > REVIEWED_DRAFT_MAX_CHARS) throw new AuthoringError('Use a smaller draft.');
+  return { parsed, content: canonical, advisories };
+}
+
+function checkReviewedAgentGrants(
+  agents: readonly AgentDefinition[],
+  parentGrants: ReadonlySet<string>,
+  facts: AuthoringFacts,
+): void {
   for (const agent of agents) {
     if (agent.tools === undefined)
       throw new GeneratedPolicyError(
@@ -49,6 +61,13 @@ export function validateReviewedDraft(
     ])
       assertReviewedRoute(route.provider, route.model, agent.tools.length !== 0, facts);
   }
+}
+
+function checkReviewedOverrides(
+  parsed: ParsedAuthored,
+  agents: readonly AgentDefinition[],
+  facts: AuthoringFacts,
+): void {
   if (parsed.kind === 'workflow') {
     for (const node of parsed.definition.workflow.nodes) {
       if (node.type !== 'agent' || node.model === undefined) continue;
@@ -63,9 +82,6 @@ export function validateReviewedDraft(
       );
     }
   }
-  const canonical = serializeAuthored(parsed);
-  if (canonical.length > REVIEWED_DRAFT_MAX_CHARS) throw new AuthoringError('Use a smaller draft.');
-  return { parsed, content: canonical, advisories };
 }
 
 export function assertReviewedRoute(

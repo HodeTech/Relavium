@@ -73,7 +73,11 @@ describe('marked text/data profile', () => {
         return facts.verifiedTextChatRoute(provider, model);
       },
     });
-    expect(checked).toEqual(['anthropic/claude-sonnet-4-6', 'openai/gpt-5.4']);
+    expect(checked).toEqual([
+      'anthropic/claude-sonnet-4-6',
+      'openai/gpt-5.4',
+      'anthropic/claude-sonnet-4-6',
+    ]);
   });
 
   it('refuses standalone agents even with a known route and explicit empty grant', () => {
@@ -226,13 +230,30 @@ describe('marked text/data profile', () => {
     ).toThrow(/fallback_chain\[1\]/);
   });
 
+  it('qualifies effective overrides without requiring an unused agent default', () => {
+    const overridden = AUTHORING_EXAMPLE.replace(
+      'model: claude-sonnet-4-6',
+      'model: not-verified',
+    ).replace('agent_ref: writer,', 'agent_ref: writer, model: claude-sonnet-4-6,');
+    expect(() => check(overridden)).not.toThrow();
+    expect(() =>
+      check(
+        PARALLEL.replace('model: claude-sonnet-4-6', 'model: not-verified').replace(
+          'id: plot, type: agent, agent_ref: reviewer,',
+          'id: plot, type: agent, agent_ref: reviewer, model: claude-sonnet-4-6,',
+        ),
+      ),
+    ).toThrow(/workflow.agents\[0\].model/);
+  });
+
   it('does not reinterpret the general capability projection as verified chat', () => {
     const catalog: MarkedTextProfileFacts['catalog'] = (model, provider) => {
       const known = facts.catalog(model, provider);
-      return known === undefined
-        ? undefined
+      return known === undefined || model !== 'gpt-5.4'
+        ? known
         : { ...known, media: { ...known.media, surface: 'generative' } };
     };
-    expect(() => check(AUTHORING_EXAMPLE, { ...facts, catalog })).toThrow();
+    expect(() => check(PARALLEL, { ...facts, catalog })).toThrow(MarkedTextProfileError);
+    expect(() => check(PARALLEL, { ...facts, catalog })).toThrow(/fallback_chain\[0\]/);
   });
 });
