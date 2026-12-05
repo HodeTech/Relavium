@@ -13,6 +13,7 @@ Part of [reference/](../README.md).
 | [settings.md](settings.md) | Operator preferences, the installed version and environment, recovery copies for preference reset, and reversible project history archives. |
 | [commands.md](commands.md) | The full `relavium` command surface (run, chat, chat-resume/list/export, agent run, list, create, import, export, logs, gate, init, provider) plus interactive TUI vs CI JSON mode. |
 | [provider-and-model-management.md](provider-and-model-management.md) | Proposed MVP-9 journeys for connecting providers, choosing models, reviewing catalog changes, and recovering from errors. |
+| [mcp-management.md](mcp-management.md) | Proposed MVP-9 MCP registration, connection checks, built-in agent grants, and CLI parity. |
 | [home.md](home.md) | The bare-invocation interactive **Home** — the TTY gate, indexed management strip and openable recent sessions over `history.db`, native provider/project setup, the Home↔chat mode machine + keymap, bracketed paste, the min-terminal degrade, and the signal/exit-code lifecycle (ADR-0054 / ADR-0122). |
 | [chat-session.md](chat-session.md) | The `relavium chat` agent-session REPL — entry, agent/model selection, the multi-turn loop, streaming, tool availability, the `--json` session-event stream, and exit code 4. |
 | [artifact-custody.md](artifact-custody.md) | Private authoring previews, custody, qualified text/data admission and protected run recovery. |

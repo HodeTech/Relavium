@@ -24,6 +24,7 @@ and the integration with MCP on the shared Home.
 | Execution order and live progress | [Current state](../current.md) |
 | Scope, review units and acceptance | This plan |
 | CLI journeys, screens and copy | [Provider and model experience](../../reference/cli/provider-and-model-management.md) |
+| MCP registration, tool grants and management | [MCP management](../../reference/cli/mcp-management.md) · [MCP transport contract](../../reference/shared-core/mcp-integration.md#mvp-9-auth-discovery-and-cancellation-proposed) |
 | Command names, scripting and compatibility | [CLI commands](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands-proposed) |
 | Model identity, route admission, pricing and durable history | [Provider and model resolution](../../reference/shared-core/provider-and-model-resolution.md) |
 | Provider wire profile, account discovery dialects and probe matrix | [Protocol profiles](../../reference/shared-core/provider-protocol-profiles.md) |
@@ -98,23 +99,66 @@ model download, provisioning and administration to its owner.
 ### Readiness to start
 
 The [current roadmap](../current.md#next-work--the-cli-mvp) governs milestone
-order. Under the recorded order, MVP-5 close-out, MVP-6 and MVP-7 precede
-MVP-9 product implementation. V1 specifically consumes the MVP-5 reviewer
-and settings contracts and the MVP-6 authored-validation contract. MVP-7
-also supplies the existing Home permissions integration with its network
-policy. Keep any change to milestone order in the current roadmap.
+order. MVP-5 closed through PR #104. MVP-6 remains active. Its
+[authoring plan](mvp-6.md) and [validation port](../../../packages/authoring/src/validation.ts)
+give MVP-9 an existing boundary for host-supplied model and route facts.
+MVP-6 also writes the agent, session, event and config contracts used by MVP-9.
+Before opening a shared code or reference path for a write, verify that the
+MVP-6 owner has completed its changes and that the recorded validation boundary
+has settled. Use the corresponding accepted checkpoint as the integration base.
+Reserve shared CLI settings, Home, permissions, and MCP network activation
+until the responsible MVP-6/MVP-7 work and decisions are ready.
 
-Preparation can establish repository baselines and controlled fixtures for
-provider identity collisions, migration compatibility, local connection and
-catalog verification. Use the current rules for runtime reads and writes
-until the relevant decisions below are accepted. Staging fixture work
-can use generated test trust and synthetic content.
+The proposed first implementation step is an offline catalog tool and
+verifier test path. Its source, synthetic data and work files are separate
+from the CLI runtime, live user home and the MVP-6 change set. Start it only
+after the plan and catalog trust policy are approved. Published production
+keys, network fetching, case-specific prices, schema cutovers in shared
+packages and user-facing enablement follow their owning steps. Record any
+change in the product milestone order in the current roadmap.
+
+Before each write and commit, inspect the current `development` branch,
+the working-tree changes, and the paths touched since the prior checkpoint.
+Use explicit paths and include only the incremental MVP-9 diff. A concurrent
+edit to the same file or unstable shared contract moves that work behind
+its owner's checkpoint. Keep reviews anchored to the step's immutable
+commit range so unrelated work on `development` cannot enter the findings.
+Run isolated tests with temporary operator and project state.
+
+### Implementation steps and review boundaries
+
+The V1–V7 rows below remain the workstream coverage index. The six steps
+below group that coverage into changes that can be implemented, verified
+and reviewed together. Complete each step's commit and review evidence
+before its dependent step starts.
+
+| Step | Change and verified boundary | When it can start |
+|---|---|---|
+| **1. Offline catalog publisher and verifier fixtures** | V4 publisher foundation. Use a dedicated tool area under `tools/` and a private catalog wire verifier under `packages/llm/src/catalog/`. The publisher and tests use the same wire contract. Leave the public LLM exports and CLI runtime consumers for the integration step. Prove deterministic bundle bytes, crossed channels, root threshold, tampering, expiry, rollback, and offline exchange against fixed fixtures. Use synthetic provider records and defer their full semantic validation to the canonical shared provider schema in Step 2. | Approval of this plan and ADR-0187. Use synthetic data and fixture trust in parallel with MVP-6. No product authority is enabled in this step. |
+| **2. Identity, registry and route custody** | V1 and V2. Add compatible readers first, preserve history and defaults, and bind portable definitions, approved destinations and credentials through the real host operations. Use the settled authoring port for validation facts. Prove collision, migration, rotation, cancel and two-process edit scenarios. Preserve a guarded cutover for any new egress until its price and capability policy is exercised. | Stable MVP-6 authoring, agent, event and session contracts, the recorded product sequence, and ADR-0186. ADR-0188 applies to any spending change in this step. |
+| **3. Protocols, discovery and local providers** | V3. Preserve built-in wire goldens, add Responses and bounded data profiles, qualify each supported route class, and prove a local and custom account journey using controlled servers. Keep capability disclosure and probe limits on the actual adapter paths. | Step 2, and approved route and header policy. Exercise charged production requests only after the relevant admission controls are available. |
+| **4. Verified catalog install and auditable spending** | Remaining client-side V4 and V5. Install complete generations and effective price decisions atomically. Connect route, cap, quote, settlement and history through the execution paths. Rehearse revocation, pin, restart, rollback refusal, native credits and old resume compatibility. | Steps 1–3 and ADRs 0187/0188. Start authorized staging rehearsals as soon as the verifier and operator prerequisites are ready. |
+| **5. Provider and model experience** | Provider/model part of V6. Complete first run, Connections and Models, Settings, diagnostics, shell/CI parity and migration UX. Use the existing terminal surface conventions and prove usable first paint, keyboard focus, cancellation, small terminals and latency on the named fixtures. | Steps 2–4 and completed shared Home, settings and command boundary work. |
+| **6. MCP experience and milestone integration** | MCP part of V6 and V7 integration. Land registration, credentials, cache, cancellation and attachment through Home, shell and permissions. Rehearse the complete production catalog and rollback/restore workflows and finish final-head acceptance, docs and operator handover. Start catalog operational qualification before this step once Step 4 and operating custody are ready. | ADR-0193, closed MVP-7/D90 network-policy review and Step 5. Product completion requires all V7 evidence. |
+
+Start each step from its recorded base, run the exact focused checks and the
+repository lint/typecheck/test/build gate on the candidate, update the
+affected reference in the owning commit, and commit on `development`.
+Run two fresh independent review rounds. For each round, verify evidence
+against the pinned change range, fix confirmed findings and commit the
+fixes. Use reviewers covering correctness/compatibility and UX/performance
+or security as the step warrants. Retain the separate D64 security sitting
+on trust-boundary changes. Refresh the targeted review when a correction
+changes the authority boundary so the final security-sensitive diff has
+the required clean evidence. Run the full installed-CLI and product
+acceptance at the milestone close, then open the `development` to `main` PR
+for the maintainer.
 
 ### Units and dependencies
 
-Each unit has one integrated review cycle. Units have vertical acceptance evidence
-and may contain several package-scoped commits. V1–V7 are the provider/model
-implementation units of MVP-9.
+V1–V7 are the coverage areas of MVP-9. Each area has vertical acceptance
+evidence and can involve several package-scoped commits within the review
+boundaries above.
 
 | Unit | Work and normal entry points | Dependency and exit evidence |
 |---|---|---|
@@ -155,6 +199,12 @@ Exercise both [workflow](../../../packages/core/src/engine/engine.ts) and
 YAML, a copied persisted home and exact model ids containing slashes and mixed
 case. Add two providers and two routes with the same raw model id. Confirm
 the same tuple follows selection, dispatch, estimate, receipt and history.
+Use MVP-6's [authoring facts port](../../../packages/authoring/src/validation.ts)
+to project the same qualified route verdict into proposed, imported, saved,
+and executable artifacts. Keep the existing distinction between advisory
+ceilings and execution refusal. Prove an unknown preferred route, an exact
+custom route with an official model-id collision, an inline override, and a
+resolved external agent through both the authoring and CLI launch paths.
 Only locally admitted fixture definitions are executable during this cutover.
 
 **V2 · Make a connection round-trip through real hosts.** Lower a shared
@@ -240,11 +290,21 @@ governing the existing runtime.
 | Identity, route authorization, protocol breadth and local access | [ADR-0186](../../decisions/0186-provider-identities-resolve-to-approved-routes.md). Accept the provider/model identity change before V1 changes runtime admission or durable identities. Review route authorization, amendments to ADR-0011 and ADR-0064/0065, and header custody under ADR-0108 before V2/V3. |
 | Public catalog, trust and operating posture | [ADR-0187](../../decisions/0187-model-catalog-is-independently-published-and-verified.md). Accept the signed trust and client policy, including the interactive refresh default and the replacement of ADR-0071/0072 clauses, before V4 changes the catalog authority. Production origin, custody and live publisher qualification are V7 gates. |
 | Effective price, unknown cost and run pins | [ADR-0188](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md). Accept before V1's money cutover and V5. Decide the policy for missing prices and unsupported meters, the credit-cap contract, repricing at safe boundaries and history provenance. |
-| MCP management and built-in network access | [Phase 2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home) requires a management and typed configuration-write ADR under ADR-0063 and ADR-0052/0053. Carry that decision into V6. Revisit the [D90 policy](../current.md#wave-gating-decisions) on silent network egress in `auto` before granting network MCP tools to the built-in agent if MVP-7 has yet to resolve it. Preserve the existing MCP consent and secret-handling obligations. |
+| MCP management and built-in network access | [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md) records the proposed management and typed configuration-write decision required by [Phase 2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home). It proposes a scoped network tool grant with explicit unattended-use permission for the built-in agent. Reconcile the [D90 policy](../current.md#wave-gating-decisions) with MVP-7 before network MCP activation. |
 | Evidence of current price defects | Exercise the custom-route estimate locally, including a collision, and verify the DeepSeek multiplier against eligible original evidence. Close both within V1/V5 with fixtures and compare the first catalog seed against an explicit list of approved corrections. |
 | Public operations | HodeTech selects a stable domain and publisher owners, confirms host access and retention, proves signer compatibility and chooses the licensed source policy before stable publication. The staging trial can use offline test roots and fixture data while those dependencies are resolved. |
 | Vendor-specific launch gates | Verify Evren's live account model list, terms, native credit policy and outcome-unknown behavior. Record an actual listing review before enabling it in the public catalog. Prove the general credit and recovery flow in MVP-9 with controlled fixtures even if any particular provider remains unqualified. |
 | Rollout | MVP-9 owns the stable, production-ready catalog and end-to-end implementation. MVP-10 owns the CLI binary release and the existing release guard under the [release ADR](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md). Existing interactive/headless configuration is migrated with its explicit preferences. |
+
+Before implementation, review the six-step delivery order and the four ADRs
+above as one decision set. Give particular attention to the catalog's
+interactive refresh default after disclosure, refusal of unpriced capped
+work, operator-global MCP writes, and explicit unattended network MCP
+permission. HodeTech's production repository and stable origin, publisher
+owner and backup, offline root custodians, signing-store access, and
+authorized live test conditions determine V7 readiness. Obtain those
+operating inputs early. Step 1 uses only synthetic entries and test trust
+and can begin once its plan and ADR are accepted.
 
 D64 applies the rigor pass, one clean cumulative review round and separate
 security sitting to credentials, URL/egress, first-use consent, catalog trust,

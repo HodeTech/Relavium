@@ -476,3 +476,61 @@ it. See [../cli/commands.md](../cli/commands.md).
 - **A local stdio spawn requires the user's consent on that machine** ([ADR-0084](../../decisions/0084-consent-before-a-local-mcp-spawn.md)) — an artifact chooses the program, so the decision cannot belong to the artifact. The fingerprint, the grant store and the shared environment denylist are specified above as a cross-surface contract; a host that spawns without consulting it is the bypass. No credential enters the digest or the grant line.
 - Outbound (workflow-as-MCP) exposure is opt-in per workflow (only those listed in the adapter config are published).
 - All inbound MCP tool calls are schema-validated before dispatch, and tool inputs in events are sanitized — see [built-in-tools.md](built-in-tools.md) and [../contracts/sse-event-schema.md](../contracts/sse-event-schema.md).
+
+## MVP-9 auth, discovery and cancellation (proposed)
+
+The [management ADR](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md)
+governs new registration operations and default-agent authority. The
+[CLI management reference](../cli/mcp-management.md) owns entry points and
+outcomes. Existing reviewed transports and stdio behavior remain the baseline
+for compatibility tests.
+
+**Registration and credential custody.** Add a typed mutation for
+operator-global `[[mcp_servers]]` using the existing prepared config writer.
+The preview binds the global file revision and effective candidate. Revalidate
+the entire configuration and effective registration set before atomic
+publication. Use the existing pre- and post-publication outcomes. Reject both
+duplicate names and collisions at the effective MCP tool namespace. Project
+and inline entries keep their existing read and authorship paths.
+
+The new network auth form stores a reference only. The allowlisted header is
+`Authorization` with the exact `Bearer {{secrets.<name>}}` template. Its
+authenticated transports are Streamable HTTP and the supported legacy SSE
+path over certificate-validated HTTPS. Check the exact normalized endpoint
+and the binding revision at every credential-bearing request. A continuation
+can carry the credential only on the approved endpoint or an explicitly
+approved same-origin request path bound to that connection. Preserve the
+validated dialer, redirect refusal and existing WebSocket boundary. For
+network auth, an unavailable keychain gives a typed refusal. Existing stdio
+secret resolution retains its documented behavior. Rotation and withdrawal
+invalidate older bindings without emitting identifiers or values in results.
+
+**Default-agent grant and cache.** Bind a grant to the approved host scope,
+registration revision, effective endpoint or stdio proof, credential revision
+when present, and selected tool ids with canonical schema digests. A route
+or schema change requires new approval for affected tools. A project config,
+server description and cached observation supply no additional authority.
+Re-check the relevant grant and connection immediately before dispatch.
+Use the same check for dynamically registered tool definitions, the
+lower-level `mcp_call` entry and every alias for a server. An agent-owned
+tool label cannot select a credential binding. Withdrawal fences future
+calls even when a previously prepared immutable registry still names a tool.
+
+Cache bounded normalized tool descriptors under the operator home for up to
+one hour after complete discovery. Key by transport, endpoint or stdio proof,
+normalized registration revision, credential binding revision, and negotiated
+protocol and peer version. Re-check live initialization, current authority,
+and the cache key before use. Apply the existing schema compiler, size limits
+and presentation rules on load. Persist no credentials, arguments, results,
+live objects or executable grants. Mark partial or stale results separately.
+Expiry, binding change, a tools-list change notification or a transport
+schema-related refusal invalidate the affected cache. Honor invalidation at
+dispatch and rebuild an immutable registry at the next safe boundary.
+
+**Cancellation.** Preserve the existing signal path through the manager and
+adapter. Exercise the real Home and shell calls with one admitted in-flight
+invocation and simultaneous completion. A pre-dispatch cancellation sends
+no call. After dispatch, transmit the applicable request cancellation through
+the SDK and distinguish local cancellation from a remotely confirmed outcome.
+Late responses never reopen the operation. Follow the existing no-replay
+policy for possible side effects. [MCP cancellation specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)

@@ -110,6 +110,14 @@ hex characters of SHA-256. Times on the wire are UTC RFC 3339 timestamps.
 Opaque generation ids are generated from the validated tuple and never
 used as unchecked path segments.
 
+Decode UTF-8 strictly and reject duplicate object keys after escape
+decoding. Reject trailing data and bound structural depth before schema
+validation. Permit up to 32 nested JSON levels in the wire format, subject
+to stricter record-level limits. `JSON.parse` alone cannot enforce the
+duplicate-key rule. Apply the same byte and ambiguity checks to
+unsigned envelopes and authenticated payloads. Bind signature verification
+and later parsing to the same decoded payload instance.
+
 Hash the decoded immutable manifest and key-set payload bytes for
 `manifestSha256` and `previousKeySetSha256`. Envelope encoding and
 signatures are outside those identities. Hash the exact compressed
@@ -134,7 +142,11 @@ verify operation. For key sets require valid signatures from two distinct
 pinned root keys. For manifests require a valid signature from an active
 authorized publisher for that channel. An author hint cannot satisfy a
 threshold. The test oracle signs fixed bytes with fixture keys and varies
-the authenticated payload bytes and signers separately.
+the authenticated payload bytes and signers separately. Keep one
+independently generated valid fixture and rejection cases for duplicated
+signer identity, the wrong envelope type or channel, and literal and
+escaped spellings that decode to the same JSON key. Check that reading
+the envelope cannot substitute a different payload after verification.
 [DSSE specification and verification vectors](https://github.com/dsse-lf/dsse/blob/master/protocol.md)
 
 Use these v1 ceilings on both publisher and client. Envelope 64 KiB,
