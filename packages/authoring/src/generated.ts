@@ -31,6 +31,9 @@ function checkSchemaEntry(key: string, entry: unknown, field: string): void {
   if (key === 'pattern' || key === 'patternProperties' || (key === 'format' && entry === 'regex'))
     refuse(field, 'Generated schemas cannot contain authored regex constraints.');
 }
+function schemaObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 function checkSchema(schema: unknown, field: string): void {
   const pending: unknown[] = [schema];
   let count = 0;
@@ -38,14 +41,14 @@ function checkSchema(schema: unknown, field: string): void {
     if (count > 4096) refuse(field, 'Use a smaller schema without authored regex constraints.');
     count += 1;
     const value = pending.pop();
-    if (typeof value !== 'object' || value === null) continue;
-    if (Array.isArray(value)) {
-      for (const entry of value) pending.push(entry);
-      continue;
-    }
+    if (!schemaObject(value)) continue;
     for (const [key, entry] of Object.entries(value)) {
       checkSchemaEntry(key, entry, field);
-      pending.push(entry);
+      // Only these positions carry schemas in the supported subset. A property
+      // name or annotation value is not a schema keyword.
+      if (key === 'items' || key === 'additionalProperties') pending.push(entry);
+      if (key === 'properties' && schemaObject(entry))
+        for (const child of Object.values(entry)) pending.push(child);
     }
   }
 }

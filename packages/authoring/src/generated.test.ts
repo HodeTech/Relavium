@@ -28,7 +28,11 @@ describe('generated artifact policy', () => {
       }),
     ).toThrow(/read-only/);
   });
-  it('refuses regex constraints inside generated output schemas', () => {
+  it.each([
+    { type: 'object', properties: { word: { type: 'string', pattern: '^[a-z]+$' } } },
+    { type: 'array', items: { type: 'string', pattern: '^[a-z]+$' } },
+    { type: 'object', additionalProperties: { type: 'string', pattern: '^[a-z]+$' } },
+  ])('refuses regex constraints inside generated output schemas (%j)', (output_schema) => {
     const agent = buildAuthored({
       kind: 'agent',
       name: 'Example',
@@ -41,16 +45,29 @@ describe('generated artifact policy', () => {
     expect(() =>
       validateGeneratedArtifact({
         ...agent,
-        definition: {
-          ...agent.definition,
-          output_schema: {
-            type: 'object',
-            properties: { word: { type: 'string', pattern: '^[a-z]+$' } },
-          },
-        },
+        definition: { ...agent.definition, output_schema },
       }),
     ).toThrow(/regex/);
   });
+  it('accepts parsed property names and annotation values that resemble schema keywords', () => {
+    const yaml = `id: schema-example
+provider: anthropic
+model: fixture-model
+system_prompt: Describe the result.
+tools: []
+output_schema:
+  type: object
+  properties:
+    pattern: { type: string }
+    format: { type: string }
+  examples:
+    - { pattern: literal, format: regex }
+`;
+    expect(() =>
+      validateGeneratedArtifact(detectAndParse(yaml, 'schema', '.agent.yaml')),
+    ).not.toThrow();
+  });
+
   it('rejects references, output files and secret inputs at the effective graph boundary', () => {
     const parsed = example();
     if (parsed.kind !== 'workflow') throw new Error('Expected workflow');
