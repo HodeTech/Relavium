@@ -214,6 +214,15 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
+  it('treats a configured zero cap as unbounded, like the chat governor', async () => {
+    const { host, built } = rig({ maxCostMicrocents: 0 });
+    const launch = await host.delegateTask({ name: 'unbounded', task: 'work' });
+    expect(launch.status).toBe('accepted');
+    expect(built[0]?.options.maxCostMicrocents).toBeUndefined();
+    if (launch.status === 'accepted') await host.status([launch.worker.id], 1_000);
+    await host.close();
+  });
+
   it('refuses a launch near the parent budget', async () => {
     const { host } = rig({ maxCostMicrocents: 1_000, parentCost: 950 });
     const launch = await host.delegateTask({ name: 'late', task: 'work' });

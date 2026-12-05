@@ -137,7 +137,7 @@ this increment.
 | Follow-up | 8,000 chars | shared schema |
 | Status wait | 30,000 ms | shared schema |
 | Child model turns | the agent's own limits; the worker is a bounded job, not a conversation | engine |
-| Money | a per-child cap of one tenth of the parent's configured cap; no new launch at 90% of the parent cap | host admission / child governor |
+| Money | a per-child cap of one tenth of the parent's configured cap; no new launch at 90% of the parent cap. A `0`/absent parent cap is unbounded, exactly as the session governor reads it | host admission / child governor |
 
 The parent's `max_cost_microcents` is a safety control: the host refuses a new worker when the parent plus
 delegated spend is within 10% of the cap, and each child has its own governor at one tenth of the parent's cap.

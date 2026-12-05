@@ -476,7 +476,7 @@ export class DelegationHost {
       return refusal(
         `This chat already has ${DELEGATION_MAX_ACTIVE} live workers. Wait for one to finish or stop one.`,
       );
-    const cap = this.#options.parentMaxCostMicrocents;
+    const cap = this.#parentCap();
     if (cap !== undefined) {
       const spent = this.#options.parentCostMicrocents() + this.#delegatedCost();
       if (spent >= Math.floor(cap * 0.9))
@@ -523,10 +523,9 @@ export class DelegationHost {
 
   async #run(worker: Worker, task: DelegatedTaskInput): Promise<void> {
     try {
+      const parentCap = this.#parentCap();
       const childCap =
-        this.#options.parentMaxCostMicrocents === undefined
-          ? undefined
-          : Math.max(1, Math.floor(this.#options.parentMaxCostMicrocents / 10));
+        parentCap === undefined ? undefined : Math.max(1, Math.floor(parentCap / 10));
       const built = await this.#options.buildSession(worker.agent, {
         maxCostMicrocents: childCap,
         onListenerError: (note) => this.#options.onProgress(`${worker.name}: ${note}`),
@@ -711,6 +710,12 @@ export class DelegationHost {
       .then(() => built.closeMcp?.())
       .then(() => built.closeOutputStore?.())
       .catch(() => undefined);
+  }
+
+  /** A configured cap is positive; `0` is the config's unbounded value, exactly as the session governor reads it. */
+  #parentCap(): number | undefined {
+    const cap = this.#options.parentMaxCostMicrocents;
+    return cap === undefined || cap <= 0 ? undefined : cap;
   }
 
   #delegatedCost(): number {
