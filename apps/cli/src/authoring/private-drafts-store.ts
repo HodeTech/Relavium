@@ -18,6 +18,11 @@ import { withOwnedStateClaim } from '../instructions/owned-state-claim.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
 import type { PrivateDraftReceipt } from './private-drafts.js';
 import { CliError } from '../process/errors.js';
+import {
+  assertPrivateArtifactQuota,
+  measureTemporaryArtifacts,
+  type PrivateArtifactUsage,
+} from './private-artifact-quota.js';
 
 const CLAIM = '.claim';
 const CURRENT = 'kept-drafts.json';
@@ -106,6 +111,12 @@ function settle(folder: InstructionStateDirectory): Stored | undefined {
   return published;
 }
 
+/** Called only while holding the shared artifacts-v1 coordinator. */
+export function measureKeptPrivateDrafts(folder: InstructionStateDirectory): PrivateArtifactUsage {
+  const current = settle(folder);
+  return { records: current?.state.drafts.length ?? 0, bytes: Number(current?.stat.size ?? 0n) };
+}
+
 function publish(
   folder: InstructionStateDirectory,
   current: Stored | undefined,
@@ -124,6 +135,11 @@ function publish(
       'invalid_invocation',
       'Private draft capacity reached. Discard a kept draft first.',
     );
+  const temporary = measureTemporaryArtifacts(folder);
+  assertPrivateArtifactQuota({
+    records: drafts.length + temporary.records,
+    bytes: Number(current?.stat.size ?? 0n) + bytes.length + temporary.bytes,
+  });
   withStateFile(folder, PENDING, 'new', (file) => appendStateFile(file, file.stat, [bytes]));
   settle(folder);
 }
