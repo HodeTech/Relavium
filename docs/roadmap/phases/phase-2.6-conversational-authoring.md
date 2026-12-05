@@ -307,7 +307,9 @@ The [child execution analysis](../../analysis/chat-child-execution-2026-12-04.md
 artifact retention options and records the scenarios for the 2.6.N and 2.6.O ADRs. Chat-initiated work
 uses the workflow host's admission and gate boundaries. Authored workflow nesting belongs to
 [2.6.P](#26p--workflow-composition-the-subworkflow-node--schema_version-11), and runtime selection from
-inside a workflow agent node follows [D57](../current.md#wave-gating-decisions).
+inside a workflow agent node follows [D57](../current.md#wave-gating-decisions). The
+[background work UI proposal](#background-work-in-chat-ui-proposal) covers how the originating chat
+shows and controls this work.
 
 ### 2.6.C — Mid-session model reseat — residual + transcript-carry fix — ✅ **Done (PR #75, merged 2026-07-13)**
 
@@ -1159,13 +1161,8 @@ before implementation.
   - **fs-floor prerequisite (L605; pulled forward 2026-10-12):** the [Wave 2 Step 2 acceptance](phase-2.5.5-hardening-and-remediation.md#step-2-acceptance--2026-10-12) records the exact host-issued private scratch descriptor/factory and removes automatic global tmp provisioning. It replaces the historical inert `FsHostConfig.tmpDir` prerequisite; no basename or general home-anchor exemption is granted. Lexical/canonical containment, pinned identities, POSIX private-directory checks and nested floors apply; Windows retains the owner-controlled profile/ACL assumption. Independent Step 2 review and platform gates are accepted. This supplies no ordinary-chat allocator or child lifecycle: production provisioning, per-parent isolation, join, cleanup and recovery remain 2.6.N obligations.
 
 - **Chat UX for sub-agent spawn (foundation)**:
-  - **Model-driven spawn**: the agent autonomously calls `invoke_agent` — the transcript shows an inline
-    status indicator: `→ delegated to "code-reviewer" · running… (12s)` then
-    `✓ code-reviewer · completed (23s, $0.04)` or `✗ code-reviewer · failed — type mismatch in output`.
-  - **User-driven spawn**: `/spawn <agent> <task>` — manually start a catalog sub-agent from the chat
-    prompt; its result returns as a notice in the transcript.
-  - **Child result panel**: the child's full output is available in a collapsible detail panel (the
-    `/details` toggle from 2.6.M's render v2); the parent transcript carries a one-line summary.
+  - **Model-driven or user-driven start.** `invoke_agent` and `/spawn <agent> <task>` lead to the same
+    host-owned activity and result projection. See the [background work UI proposal](#background-work-in-chat-ui-proposal).
   - **Permission model + hard guardrails (bind everything, incl. 2.6.O)**: bound a child's effective
     authority by the parent grant and the child's own host policy. The ADR must define any allowed
     grant reuse and respect scope and approval lifetimes. Route a child's information request or
@@ -1191,12 +1188,81 @@ child's result across reopen. Demonstrate eligible continuation after interrupti
 Keep durable lineage, cost roll-up, the host artifact boundary and the depth and concurrency ceilings.
 **Required ADR:** child-session foundation (extends ADR-0024 and ADR-0036).
 
+#### Background work in chat UI proposal
+
+**Design proposal, 2026-12-05.** The existing plan proposes transcript status and child details.
+The Home can already show and inspect a hosted run. This proposal covers the user's complete loop in
+the originating chat. The [child execution analysis](../../analysis/chat-child-execution-2026-12-04.md)
+owns the lifecycle options. The N and O ADRs will settle the implementation and the key bindings.
+
+**Keep the composer in place.** Show one host-owned `Background work` row immediately above the
+composer while this chat has active work, unresolved requests or new results. Group by `running`,
+`needs you`, `can continue` and `new results`. At narrow widths keep the next actionable count and the
+entry point. The parent status identifies its own work or names the child it is explicitly waiting for.
+The user can still write. Launch, new requests and terminal outcomes get a short transcript marker
+with the work's name and an action where appropriate. Progress and logs stay in detail. A waiting
+clock never writes transcript history. A quiet chat omits the row when it has nothing actionable.
+
+**Use the existing surface language.** The compact row leads to a user-opened, centered work picker.
+`/activity` and `Ctrl+X` then `a` are candidate entry points. Verify them against the existing palette,
+input queue and terminal key behavior. The picker covers the originating conversation, groups items
+by next action, and keeps selection by work id as states change. Show kind, name, status and next
+action. Open one item's detail as a browsable screen. Reuse the workflow run view for workflow nodes,
+logs and gates. Show an agent's state, last safe progress, model, elapsed time, spend and authorized
+output in its detail. Leave `/details` scoped to tool calls and `/agent` scoped to the bound agent.
+Use one keyboard owner and the existing popup and sheet hosts. Entering the proposed work picker
+during a parent turn needs a narrow host review because current popups generally open between turns.
+The picker reads host state while the parent executes. It preserves the parent's draft, queue,
+attachments and scroll position. [CLI surface language](../../reference/cli/surface-language.md)
+
+| User goal | Proposed interaction |
+|---|---|
+| See what just started | Show a compact receipt with kind, name and starting state. If a workflow needs launch approval, show `needs approval` until the confirmed definition starts. Keep automatic scheduling delays separate from a required decision. |
+| Steer a running agent | Open `Send to <agent>` on that item's detail. Name its target in the input and acknowledge `Queued for <agent>`. Show a separate delivered state when the child consumes it. Preserve the main composer and the child draft separately. Workflow inputs stay at their authored entry or input gate. |
+| Resolve several simultaneous requests | Keep `needs you` visible, with the oldest pending requests first. Select a specific request to open its docked question or approval sheet. Show who asks, why, what scope will change and how long it has waited. Closing leaves it pending and restores the former focus. A newly arrived request never takes the keyboard from the composer or an open sheet. |
+| Read a finished result | Keep the terminal marker and authorized result reachable after reopen. Detail distinguishes `Ready for the parent` from `Delivered to the parent`. Reading the result is independent of the model consuming it. Saving a reusable workflow is an explicit reviewed action. |
+| Recover after a disconnect | Show why the item stopped and which progress was retained. Use `Continue from checkpoint` or `Continue from last saved turn` only when eligible. Show `Run again` as a separate confirmed action with a new linked run. An uncertain external effect receives its own attention reason. |
+| Stop or go back | Esc returns one level and preserves work and drafts. `Stop this work` identifies the selected child and uses the applicable confirmation. Stopping the parent turn keeps independent children available. A parent waiting for a result can leave that wait through its own scoped action. |
+
+**Approval and focus.** Opening an item inspects it. The operator intentionally opens a sheet for a
+particular request. The owning host enforces its existing keys, painted-frame acknowledgement and
+confirmation guards. A stale request or an item that settled elsewhere invalidates its controls.
+Existing workflow input, budget and human-gate behavior governs the answer. Fixture the case where
+an approval appears just after a queued prompt or while a different sheet owns the keyboard. For
+the web review preview, announce state changes without moving focus and restore focus when a dialog
+closes. [W3C status messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html) ·
+[W3C dialog focus](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)
+
+**Alternatives considered.** A persistent split pane keeps several jobs visible but costs transcript
+width and gives every result the weight of the main task. Inline-only branches keep eyes on the
+transcript but make a pending request hard to find after scrolling or reopening. The compact row and
+on-demand detail support both monitoring and deep inspection in the existing single-column chat.
+
+**Findings from the terminal UI comparison, 2026-12-05.** Keep a shared entry point for all work
+associated with this chat, with a direct jump from its transcript marker. After entering a child, make
+the input target explicit and provide a direct return to the parent with its draft intact. Fold repeated
+message and progress events in detail. Give workflows a run → node → detail path with counts when the
+denominator is known. Distinguish a child's idle report or partial result from work that has settled.
+Show pause reason, attempt and retained progress together so `Continue` and `Run again` describe
+different actions. List one-off and saved-workflow executions together for this chat, with their
+origin on the run detail. The project catalog lists saved definitions. Give one-off runs the same
+inspection and recovery entry points, and offer explicit save where the definition can be promoted.
+
+**Review evidence.** In both chat hosts and renderers, exercise a long draft while a child completes,
+navigation during an active parent turn, two simultaneous requests, a targeted child prompt, an
+interrupted child and a reopen with an undelivered result. At 80×24 with color off, preserve a usable
+draft, readable state, a reachable decision and visible escape keys. Test the terminal's narrower
+fallback, stale or repeated keys, preserved scroll, and focus recovery after a concurrent state change.
+2.6.N exercises catalog-agent flows first. 2.6.O adds generated work, sibling concurrency, and the
+workflow-detail and gate path under the existing workflow-host policy.
+
 ### 2.6.O — On-the-fly generation + parallel orchestration (highest-risk)
 
 2.6.O adds model-generated one-off agents and workflows and concurrent sibling execution. It builds on
 2.6.N's independent child lifecycle and 2.6.B's authoring loop. Generated execution requires a dedicated
 security review. The [child execution analysis](../../analysis/chat-child-execution-2026-12-04.md) records
-the background workflow, recovery and result-delivery cases for the ADR.
+the background workflow, recovery and result-delivery cases for the ADR. The
+[background work UI proposal](#background-work-in-chat-ui-proposal) covers the common chat projection.
 
 **Tasks:**
 
