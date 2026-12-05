@@ -49,6 +49,8 @@ export interface CatalogValidateOptions {
   readonly agentArtifact?: boolean;
   /** An accepted durable job is polled, not newly dispatched. */
   readonly pollingMediaNodeIds?: ReadonlySet<string>;
+  /** A settled node is never newly dispatched during resume. */
+  readonly settledNodeIds?: ReadonlySet<string>;
 }
 
 type WorkflowNode = WorkflowDefinition['workflow']['nodes'][number];
@@ -196,7 +198,12 @@ function nodeCatalogIssue(
   workflow: WorkflowDefinition,
   opts: CatalogValidateOptions | undefined,
 ): WorkflowIssue | undefined {
-  if (node.type !== 'agent' || opts?.pollingMediaNodeIds?.has(node.id) === true) return undefined;
+  if (
+    node.type !== 'agent' ||
+    opts?.pollingMediaNodeIds?.has(node.id) === true ||
+    opts?.settledNodeIds?.has(node.id) === true
+  )
+    return undefined;
   const toolIssue = toolCapabilityIssue(node, workflow, opts);
   if (toolIssue !== undefined) return toolIssue;
   if (opts?.agentArtifact === true) return undefined;

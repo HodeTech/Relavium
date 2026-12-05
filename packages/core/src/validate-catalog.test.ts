@@ -502,6 +502,12 @@ workflow:
         pollingMediaNodeIds: new Set(['other']),
       }),
     ).toThrow(/generative primary cannot use tools/);
+    expect(() =>
+      validateWorkflowWithCatalog(authored, lookup, {
+        ...options,
+        settledNodeIds: new Set(['main']),
+      }),
+    ).not.toThrow();
   });
 
   it('repairs only a known explicit legacy chat refusal with a jointly capable chat fallback', () => {

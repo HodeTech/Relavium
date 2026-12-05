@@ -222,12 +222,17 @@ export function sessionToWorkflow(
         .join('\n\n'),
     );
     const tools = [...new Set(turn.messages.flatMap((message) => toolsUsedIn(message.content)))]; // dedupe across the turn, first-seen order (determinism-safe)
+    const usedPerspectives = turn.messages.some((message) =>
+      message.content.some(
+        (part) => part.type === 'tool_call' && part.name === 'text_perspectives',
+      ),
+    );
     const node: AgentNode = {
       id: nodeId,
       type: 'agent',
       agent_ref: record.agentSlug,
       ...(prompt.length > 0 ? { prompt_template: prompt } : {}),
-      ...(tools.length > 0 ? { tools } : {}),
+      ...(tools.length > 0 || usedPerspectives ? { tools } : {}),
     };
     carriedPrefix = [];
     nodes.push(node);

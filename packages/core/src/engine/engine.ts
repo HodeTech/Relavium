@@ -950,6 +950,7 @@ class RunExecution {
   /** Ends the handle's iteration without a terminal — the fenced path only (ADR-0079 §5). */
   #closeStream: (() => void) | undefined;
   #startEpochMs = 0;
+  #markedStarterStamped = false;
   /** Latest wall-clock observation at marked admission boundaries; backwards clocks refuse new work. */
   #v2AdmissionClockMs = 0;
   #markedBarrierPersisted = false;
@@ -1893,6 +1894,7 @@ class RunExecution {
     // wall-clock (pre- + post-resume), not just the post-resume segment. NO `run:started` is re-emitted —
     // it is already in the persisted log.
     this.#startEpochMs = cp.startedAtMs;
+    this.#markedStarterStamped = true;
   }
 
   async #startUsageCoverage(basis: 'complete' | 'legacy_unverified'): Promise<void> {
@@ -2042,6 +2044,11 @@ class RunExecution {
         refuse();
     }
     if (this.#abort.signal.aborted || this.#cancelling) refuse();
+  }
+
+  /** Hold cancellation and timer actors before the resumed execution becomes observable. */
+  protectHeldResume(): void {
+    this.#publishingDispatchHold = true;
   }
 
   /** Publish the exact release first. If the ACK is refused, retire without a terminal append. */
@@ -5537,7 +5544,12 @@ class RunExecution {
   #restoreAttachedTimers(): void {
     if (this.#publishingDispatchHold || this.#dispatchHoldPublished) return;
     if (this.#settled || this.#retiringHost || this.#abort.signal.aborted) return;
-    if (this.#runTimeoutDisarm === undefined) this.#armRunTimeout();
+    if (
+      this.#runTimeoutDisarm === undefined &&
+      (this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData ||
+        this.#markedStarterStamped)
+    )
+      this.#armRunTimeout();
     for (const [id, gate] of this.#pendingGates) {
       if (
         !this.#gateTimers.has(id) &&
@@ -6080,6 +6092,7 @@ class RunExecution {
     ) {
       // Start the marked workflow clock at the exact starter stamp, even while
       // the durable acknowledgement is pending. Dispatch still requires its ACK.
+      this.#markedStarterStamped = true;
       this.#startEpochMs = Date.parse(event.timestamp);
       this.#v2AdmissionClockMs = this.#startEpochMs;
       this.#armRunTimeout();
@@ -7139,6 +7152,7 @@ export class WorkflowEngine {
         );
       if (held !== undefined) {
         execution.verifyHeldResumeAdmission();
+        execution.protectHeldResume();
         this.#runs.set(input.runId, execution);
         execution.adoptLease(fence);
         await execution.beginHeldResume();

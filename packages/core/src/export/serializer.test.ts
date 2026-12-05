@@ -211,17 +211,20 @@ describe('sessionToWorkflow (1.Z) — linear-chain scaffold', () => {
     expect(def.workflow.nodes[2]).not.toHaveProperty('tools');
   });
   it('does not advertise interactive text perspectives in an exported workflow node', () => {
-    const def = sessionToWorkflow(session(), [
-      msg(0, 'user', [{ type: 'text', text: 'Review the supplied garden plan.' }]),
-      msg(1, 'assistant', [
-        { type: 'tool_call', id: 'session-tool:1:0', name: 'text_perspectives', argsBytes: 40 },
-      ]),
-      msg(2, 'tool', [
-        { type: 'tool_result', toolCallId: 'session-tool:1:0', resultBytes: 30, outcome: 'ok' },
-      ]),
-      msg(3, 'assistant', [{ type: 'text', text: 'Report' }]),
-    ]);
-    expect(def.workflow.nodes[1]).not.toHaveProperty('tools');
+    const def = sessionToWorkflow(
+      session({ agentSnapshot: { ...AGENT, tools: ['read_file', 'text_perspectives'] } }),
+      [
+        msg(0, 'user', [{ type: 'text', text: 'Review the supplied garden plan.' }]),
+        msg(1, 'assistant', [
+          { type: 'tool_call', id: 'session-tool:1:0', name: 'text_perspectives', argsBytes: 40 },
+        ]),
+        msg(2, 'tool', [
+          { type: 'tool_result', toolCallId: 'session-tool:1:0', resultBytes: 30, outcome: 'ok' },
+        ]),
+        msg(3, 'assistant', [{ type: 'text', text: 'Report' }]),
+      ],
+    );
+    expect(def.workflow.nodes[1]).toMatchObject({ tools: [] });
   });
 
   it('omits ask_user from a node’s tools: a workflow node cannot ask a question (ADR-0132 §1)', () => {

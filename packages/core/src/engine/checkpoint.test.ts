@@ -750,6 +750,25 @@ describe('reconstructCheckpointState', () => {
       cumulativeCostMicrocents: cumulative,
     });
 
+    it('folds a late accounting receipt after a marked completed run without reopening it', () => {
+      const state = reconstructCheckpointState([
+        started,
+        { type: 'run:admission_contract', ...base(1), version: 2 },
+        {
+          type: 'run:completed',
+          ...base(2),
+          outputs: {},
+          totalTokensUsed: { input: 0, output: 0 },
+          totalCostMicrocents: 0,
+          durationMs: 1,
+        },
+        settled(3, 'a', 400, 400),
+      ]);
+      expect(state?.runStatus).toBe('completed');
+      expect(state?.lastSequenceNumber).toBe(3);
+      expect(state?.cumulativeCostMicrocents).toBe(400);
+    });
+
     it('restores from the attempt events, taking the highest absolute cumulative', () => {
       const state = reconstructCheckpointState([
         started,
