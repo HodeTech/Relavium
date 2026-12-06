@@ -64,6 +64,11 @@ import {
   type UsageInvocation,
 } from '@relavium/shared';
 
+import {
+  createWorkflowAuthorDelegate,
+  createWorkflowRunQueue,
+  type WorkflowRunQueue,
+} from '../authoring/workflow-tool.js';
 import type { ResolvedChatConfig } from '../config/resolve.js';
 import { sessionAgentPricing } from '../engine/pricing-overlay.js';
 import { governedToolIds } from './chat-mode.js';
@@ -188,6 +193,15 @@ export interface BuildChatSessionOptions {
    * cannot recurse. A delegated child is built by the CLI host with this option omitted.
    */
   readonly delegation?: DelegationDelegates;
+  /**
+   * The model-facing workflow delegates (2.6.O safe precursor). Present only on a chat whose host can validate
+   * and publish a generated workflow and queue a saved workflow for the operator's confirmed launch. Absent ⇒
+   * neither `author_workflow` nor `run_workflow` is offered.
+   */
+  readonly workflows?: {
+    readonly author: NonNullable<import('@relavium/core').SessionDeps['authorWorkflow']>;
+    readonly requestRun: NonNullable<import('@relavium/core').SessionDeps['runWorkflow']>;
+  };
   /**
    * The continue checkpoint ([ADR-0136](../../../../docs/decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md)):
    * present only on a surface with a person who can answer. The configured continue interval
@@ -397,6 +411,11 @@ export interface BuiltChatSession {
   readonly session: AgentSession;
   readonly handle: SessionHandle;
   readonly sessionId: string;
+  /**
+   * The model-requested workflow-run queue, present exactly when this chat wired the workflow tools. The line
+   * handler drains it after a turn and opens the ordinary launch view; nothing starts from the tool call itself.
+   */
+  readonly workflows?: { readonly queue: WorkflowRunQueue };
   readonly fsPolicy?: FsPathPolicy;
   /**
    * The bound agent — its `id` is the session's `agentRef`. This is the **ORIGINAL** resolved agent (it carries
@@ -503,6 +522,7 @@ type SessionRuntimeOptions = Pick<
   | 'onRequestContextSent'
   | 'askUser'
   | 'delegation'
+  | 'workflows'
   | 'checkpoint'
   | 'chat'
   | 'oneShot'
@@ -1472,6 +1492,9 @@ function buildSessionRuntime(
           delegationControl: opts.delegation.delegationControl,
           saveAgent: opts.delegation.saveAgent,
         }),
+    ...(opts.workflows === undefined
+      ? {}
+      : { authorWorkflow: opts.workflows.author, runWorkflow: opts.workflows.requestRun }),
     // Interactive-surface turn bounds: recover from a host tool EXECUTION failure (a file-not-found read, a
     // transient egress error) by feeding it back to the model so it can adapt / explain, instead of ending the
     // turn with a bare `tool_failed` (ADR-0057 UX). A WORKFLOW node keeps the default (fail-fast) — this opt-in
@@ -1816,6 +1839,41 @@ function freshSessionFeatures(runtime: ReturnType<typeof buildSessionRuntime>) {
   };
 }
 
+/**
+ * The model workflow tools are enabled exactly where this session is the main interactive chat: it wired the
+ * delegation delegates. A delegated child is built with `delegation` omitted, so it can never author or request a
+ * run. The queue is returned to the surface so the line handler can open the launch view after the turn.
+ */
+function workflowRuntime(
+  opts: Pick<
+    BuildChatSessionOptions,
+    'delegation' | 'operatorHomeDir' | 'operatorConfigPath' | 'nativeProcesses' | 'providers'
+  >,
+  cwd: string,
+  sessionId: string,
+  providers: ProviderResolver,
+): {
+  readonly wiring?: NonNullable<BuildChatSessionOptions['workflows']>;
+  readonly queue?: WorkflowRunQueue;
+} {
+  if (opts.delegation === undefined) return {};
+  const queue = createWorkflowRunQueue();
+  return {
+    queue,
+    wiring: {
+      author: createWorkflowAuthorDelegate({
+        ownerSessionId: sessionId,
+        cwd,
+        home: opts.operatorHomeDir ?? homedir(),
+        configPath: opts.operatorConfigPath,
+        providers,
+        processes: opts.nativeProcesses,
+      }),
+      requestRun: queue.request,
+    },
+  };
+}
+
 export async function buildChatSession(input: BuildChatSessionOptions): Promise<BuiltChatSession> {
   // Runtime/MCP callbacks retain host options. Never include the transient inputs in those options.
   const opts = { ...input };
@@ -1829,6 +1887,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   // The default-model choice and the pre-flight ask the same question of the same provider; one answer per
   // provider per build keeps them agreeing by construction and keeps the build at one keychain read per provider.
   const hasKey = memoizedHasKey(providers);
+  const workflow = workflowRuntime(opts, opts.cwd, sessionId, providers);
   const { agent, artifact } = bindChatAgent(opts, hasKey);
   validateSessionAgentPrompt(agent);
   const invocationInputs = admitInvocationInputs(agent, input.invocationInputs, input.variables);
@@ -1862,7 +1921,12 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     reportOutputStartupSweep(outputStore, opts.onListenerError);
     opts.workOwner?.assertAdmitting();
     const runtime = buildSessionRuntime(
-      { ...opts, providers, binding: agent },
+      {
+        ...opts,
+        providers,
+        ...(workflow.wiring === undefined ? {} : { workflows: workflow.wiring }),
+        binding: agent,
+      },
       sessionId,
       mcp,
       context,
@@ -1908,6 +1972,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       notes,
       skills,
       opts.delegation,
+      workflow.wiring,
     );
     const sessionAgent =
       opts.oneShot === true
@@ -1939,6 +2004,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       session,
       handle,
       sessionId,
+      ...(workflow.queue === undefined ? {} : { workflows: { queue: workflow.queue } }),
       agent,
       ...freshSessionFeatures(runtime),
       ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
@@ -2065,6 +2131,9 @@ function withBuiltInChatGrants(agent: AgentDefinition): AgentDefinition {
         'delegation_status',
         'delegation_control',
         'save_agent',
+        // The workflow tools are dropped by `narrowToWired` on a host without the workflow delegates.
+        'author_workflow',
+        'run_workflow',
       ]),
     ],
   };
@@ -2095,6 +2164,7 @@ function narrowToWired(
   notes: ChatNotes | undefined,
   skills: ChatSkills | undefined,
   delegation: DelegationDelegates | undefined,
+  workflows: BuildChatSessionOptions['workflows'] | undefined,
 ): AgentDefinition {
   // The SECOND advertise gate (the first is the engine's `delegateAvailable`, per turn): without `askUser` in this list the
   // tool is dropped from the effective grant even on a driver that wired the delegate (ADR-0132 §1).
@@ -2114,6 +2184,7 @@ function narrowToWired(
               'delegationControl',
               'saveAgent',
             ] as const)),
+        ...(workflows === undefined ? [] : (['authorWorkflow', 'runWorkflow'] as const)),
         ...(notes?.modelDelegates() ?? []),
         ...(skills?.modelDelegates() ?? []),
       ],
@@ -2177,6 +2248,7 @@ export interface BuildResumedChatSessionOptions extends Pick<
   | 'onRequestContextSent'
   | 'askUser'
   | 'delegation'
+  | 'workflows'
   | 'checkpoint'
   | 'afterTurnCompaction'
   | 'onCompactionStart'
@@ -2314,6 +2386,7 @@ export async function buildResumedChatSession(
     fsScopeTier: clampChatTier(record.context.fsScopeTier),
   };
   delete context.variables; // Historical variables are never replayed.
+  const workflow = workflowRuntime(opts, context.workingDir, record.id, providers);
   const resumeState = reconstructSessionState(record, messages);
 
   // Re-discover the frozen agent's `mcp_servers` fresh each resume (2.R) — the snapshot stored the author's
@@ -2360,7 +2433,13 @@ export async function buildResumedChatSession(
       announceContextLoaded,
       publishContextLoaded,
     } = buildSessionRuntime(
-      { ...opts, providers, binding: agent, openingFromDisk: true },
+      {
+        ...opts,
+        providers,
+        ...(workflow.wiring === undefined ? {} : { workflows: workflow.wiring }),
+        binding: agent,
+        openingFromDisk: true,
+      },
       record.id,
       mcp,
       context,
@@ -2383,6 +2462,7 @@ export async function buildResumedChatSession(
         notes,
         skills,
         opts.delegation,
+        workflow.wiring,
       ),
       chatOutputSettings(opts.chat),
       officialEndpointOf(deps),
@@ -2421,6 +2501,7 @@ export async function buildResumedChatSession(
       session,
       handle,
       sessionId: record.id,
+      ...(workflow.queue === undefined ? {} : { workflows: { queue: workflow.queue } }),
       agent,
       ...(requestContextState === undefined ? {} : { requestContextState }),
       ...(projectConfinementObservation === undefined ? {} : { projectConfinementObservation }),

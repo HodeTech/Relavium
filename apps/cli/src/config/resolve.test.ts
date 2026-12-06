@@ -111,6 +111,10 @@ describe('resolveConfig', () => {
     expect(resolved.chat.delegationMaxActive).toBe(8);
     expect(resolveConfig({}).chat.delegationMaxActive).toBe(20);
     expect(resolveConfig({}).chat.delegationMaxDepth).toBe(3);
+    const unlimited = GlobalConfigSchema.parse({
+      preferences: { delegation_max_active: 0 },
+    });
+    expect(resolveConfig({ global: unlimited }).chat.delegationMaxActive).toBe(0);
   });
 
   it('lets only the operator configure undo and validates both resolved capacity limits', () => {

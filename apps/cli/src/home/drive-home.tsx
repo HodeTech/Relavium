@@ -1,6 +1,7 @@
 import { CHAT_KEYBOARD_OPTIONS } from '../render/tui/composer-keyboard.js';
 import { createAuthoringPort, runAuthoringFlow } from '../authoring/flow.js';
 import type { SavedDraft } from '../authoring/draft.js';
+import type { WorkflowRunRequest } from '../authoring/workflow-tool.js';
 import { resolveChatAgent } from '../chat/agent-source.js';
 import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { createSessionConfinement } from '../engine/tool-host/confinement/provider.js';
@@ -431,6 +432,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   // exit guard (the controller). What one answered, the next is locked against, so a key held through an answer cannot answer the next card.
   const chordHistory = createChordHistory();
   let launchAuthored: ((draft: SavedDraft) => Promise<string>) | undefined;
+  let launchWorkflowImpl: ((request: WorkflowRunRequest) => Promise<string>) | undefined;
   const nativePrompt = createNativePromptChannel({ history: chordHistory });
   // The Home's one notification channel and its popup host (ADR-0148 §2): the popup host is built once the renderer is known (a popup is an
   // overlay in the alternate screen and a block in the flow inline), on the SAME chord history, which the chat stores share too, so a key
@@ -1259,6 +1261,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             },
             notesFlow: nativePrompt.flow,
             launchAuthored,
+            launchWorkflow: async (request) => {
+              if (launchWorkflowImpl === undefined)
+                throw new CliError('invalid_invocation', 'Workflow launch is unavailable.');
+              return launchWorkflowImpl(request);
+            },
             onInterruptedNotesExport: recordEffectAttention,
             readStartupDefault: () => readStartupDefault(startingModes, built.context.workingDir),
           },
@@ -2246,6 +2253,25 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           return 'Workflow started · /activity to watch, read the result or stop it.';
         }
         if (newRunId !== undefined) controller?.afterAuthoredLaunch(before);
+        if (message !== '') notifications.notify(message, homeAnnouncements);
+        return message;
+      };
+      // A model-requested run (2.6.O safe precursor): the same launch machine, with the operator's confirmation
+      // and input form, and the same Home ownership hand-off as an authored launch. The model supplied only a
+      // catalog slug; no path, secret or input reaches this call.
+      launchWorkflowImpl = async (request: WorkflowRunRequest) => {
+        const fromChat = controller?.getSnapshot().mode === 'chat';
+        const before = hostedRuns.snapshot();
+        let newRunId: string | undefined;
+        const message = await runLaunch.open(request.workflow, undefined, {
+          leaveOnBack: true,
+          onStarted: (runId) => {
+            newRunId = runId;
+          },
+        });
+        if (newRunId !== undefined) controller?.afterAuthoredLaunch(before);
+        if (fromChat && newRunId !== undefined)
+          return 'Workflow started · /activity to watch, read the result or stop it.';
         if (message !== '') notifications.notify(message, homeAnnouncements);
         return message;
       };

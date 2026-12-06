@@ -182,12 +182,12 @@ export function openHostedActivityPopup(
   request: ReportOpenRequest,
   port: HostedActivityPort,
 ): PopupOpenResult {
-  const state = port.snapshot?.();
+  const state = port.snapshot();
   const workers = port.delegations?.list() ?? [];
-  const shown = state?.active ?? (state?.launching === true ? undefined : state?.last);
+  const shown = state.active ?? (state.launching ? undefined : state.last);
   const selection: HostedActivitySelection | undefined =
     shown?.runId === undefined ? undefined : { runId: shown.runId, leg: shown.leg };
-  const running = state?.active !== undefined;
+  const running = state.active !== undefined;
   const rows = [
     ...workers.map((worker) => ({
       id: `delegate:${worker.id}`,
@@ -209,14 +209,14 @@ export function openHostedActivityPopup(
               ? 'Closing the view leaves the workflow running.'
               : 'Read the recorded outcome.',
           },
-          ...(running && state?.active?.cancelling !== true
+          ...(running && state.active?.cancelling !== true
             ? [{ id: 'workflow-stop', label: 'Stop workflow', detail: 'Review before cancelling.' }]
             : []),
         ]),
     { id: 'close', label: 'Close' },
   ];
-  let status: string = state?.last?.terminal.disposition ?? 'Not started';
-  if (running) status = state?.active?.cancelling === true ? 'Cancelling' : 'Running';
+  let status: string = state.last?.terminal.disposition ?? 'Not started';
+  if (running) status = state.active?.cancelling === true ? 'Cancelling' : 'Running';
   const pieces: string[] = [];
   if (workers.length > 0)
     pieces.push(`${workers.length} delegated worker${workers.length === 1 ? '' : 's'}`);
@@ -224,7 +224,7 @@ export function openHostedActivityPopup(
   const lead =
     pieces.length > 0
       ? pieces.join(' · ')
-      : state?.launching === true
+      : state.launching
         ? 'Workflow is starting. Reopen /activity when it starts.'
         : 'No background work in this chat.';
   const selectedWorkerId = (rowId: string): string | undefined =>
@@ -263,5 +263,6 @@ export function openHostedActivityPopup(
         );
       },
     },
+    { allowTurn: true },
   );
 }

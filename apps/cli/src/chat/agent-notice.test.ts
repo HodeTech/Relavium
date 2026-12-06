@@ -258,15 +258,17 @@ describe('the tools this chat does not offer, and the file the agent was read fr
           'move_file',
           'delete_file',
           'text_perspectives',
+          'author_workflow',
+          'run_workflow',
         ].includes(tool),
     );
     const view = hostView(agent, wired);
-    expect(declared).toHaveLength(23);
+    expect(declared).toHaveLength(25);
     for (const [name, text] of [
       ['the sheet at 80×24', texts(fieldsAt(view, SIZES[0])).join('\n')],
       ['the notice', agentNotice(view)],
     ] as const) {
-      expect(text, name).toMatch(/Tools\s+13 of 23 offered:/u);
+      expect(text, name).toMatch(/Tools\s+13 of 25 offered:/u);
       expect(text, name).toContain(`run_command ${NOT_WIRED_MARK}`);
       expect(text, name).toContain(`ask_user ${NOT_WIRED_MARK}`);
       // The names that are offered are what a cut leaves out, shown by one `…`, and the order of what stays is the declared order.
@@ -283,7 +285,9 @@ describe('the tools this chat does not offer, and the file the agent was read fr
 
   it('discloses the verified runtime capability on a legacy built-in definition and refuses unsupported routes honestly', () => {
     const agent = buildDefaultChatAgent('claude-sonnet-4-6', undefined, 'anthropic');
-    const legacy = RECOGNISED_BUILT_IN_DEFINITIONS[2];
+    const legacy = RECOGNISED_BUILT_IN_DEFINITIONS.find(
+      (definition) => !definition.tools.includes('text_perspectives'),
+    );
     if (legacy === undefined) throw new Error('missing legacy definition');
     const older = { ...agent, system_prompt: legacy.systemPrompt, tools: [...legacy.tools] };
     expect(boundToolsText(hostView(older, [...legacy.tools, 'text_perspectives']))).toContain(

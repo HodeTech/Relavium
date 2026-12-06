@@ -226,7 +226,12 @@ export function restoreSessionTranscript(options: {
     const restored = recorded === undefined ? undefined : stripTerminalControls(recorded);
     // A host-authored delivery is not the person's turn. The live renderer already draws it as a notice; a resumed
     // chat must not turn the model's worker result into a sentence the person appears to have written.
-    if (restored !== undefined && /^(?:Worker result|Worker question):/u.test(restored))
+    const canonical = textOf(unit.user);
+    if (
+      restored !== undefined &&
+      /^(?:Worker result|Worker question):/u.test(restored) &&
+      /^\[Delegated worker (?:result|question)\b/u.test(canonical)
+    )
       entries.push({ role: 'notice', text: restored, hostLead: 'yourTurn' });
     else
       entries.push({

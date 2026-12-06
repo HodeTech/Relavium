@@ -346,9 +346,11 @@ function resolveCapped(
   absentDefault?: number,
 ): number | undefined {
   const repository = projectValue ?? workspaceValue;
-  if (operatorValue === undefined || operatorValue === 0) {
-    return repository ?? absentDefault;
-  }
+  // An ABSENT operator value means "no ceiling". A PRESENT `0` means the operator chose "unlimited"; it must stay
+  // unlimited when no repository sets a smaller ceiling, or `/settings` would show Unlimited while the resolver
+  // silently imposed the default 20.
+  if (operatorValue === undefined) return repository ?? absentDefault;
+  if (operatorValue === 0) return repository ?? 0;
   if (repository === undefined || repository === 0) return operatorValue;
   return Math.min(repository, operatorValue);
 }

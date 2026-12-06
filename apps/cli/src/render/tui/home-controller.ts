@@ -5071,7 +5071,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       active.delegationHost === undefined
         ? []
         : visibleAgents(active.delegationHost.list(), Date.now());
-    if (dockWorkers.length > 0 && state.input.text === '' && state.attachments.length === 0) {
+    if (
+      !approvalPending &&
+      dockWorkers.length > 0 &&
+      state.input.text === '' &&
+      state.attachments.length === 0
+    ) {
       const current = active.store.getSnapshot().agentsPanel;
       const selected = Math.max(0, Math.min(current.selected, dockWorkers.length - 1));
       const plain = key.ctrl !== true && key.meta !== true && key.shift !== true;
@@ -5107,8 +5112,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           return;
         }
         if (key.return === true && plain) {
-          if (running) active.store.note('Worker details open when the current turn ends.');
-          else if (active.reports?.activity !== undefined)
+          if (active.reports?.activity !== undefined)
             openPopupOverChat(active, { kind: 'report', line: { kind: 'activity' } });
           else active.store.note('Worker details are unavailable in this chat.');
           return;

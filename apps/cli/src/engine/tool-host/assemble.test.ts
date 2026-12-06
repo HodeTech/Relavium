@@ -413,6 +413,7 @@ describe('wiredToolIds (advertise-filter)', () => {
         .sort(),
     ).toEqual([
       'ask_user',
+      'author_workflow',
       'delegate_task',
       'delegation_control',
       'delegation_status',
@@ -422,6 +423,7 @@ describe('wiredToolIds (advertise-filter)', () => {
       'read_media',
       'read_skill_file',
       'recall_note',
+      'run_workflow',
       'save_agent',
       'text_perspectives',
       'use_skill',

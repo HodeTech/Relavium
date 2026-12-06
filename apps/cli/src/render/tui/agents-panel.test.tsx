@@ -53,7 +53,7 @@ describe('the delegated-agents dock', () => {
       worker({ id: 'two', name: 'tester', status: 'completed', endedAt: now }),
     ];
     expect(agentsPanelHeight({ open: false, selected: 0 }, workers.length)).toBe(1);
-    expect(agentsPanelHeight({ open: true, selected: 0 }, 8)).toBe(7);
+    expect(agentsPanelHeight({ open: true, selected: 0 }, 8)).toBe(8);
 
     const collapsed = render(
       createElement(AgentsPanel, {
@@ -80,6 +80,52 @@ describe('the delegated-agents dock', () => {
     expect(open.lastFrame()).toContain('reviewer · running');
     expect(open.lastFrame()).toContain('tester · completed');
     expect(open.lastFrame()).toContain('↑/↓ select');
+  });
+
+  it('counts a waiting question apart from working, names the mid-turn Esc, and marks the selection', async () => {
+    const now = 1_000;
+    const workers = [
+      worker({ id: 'one', name: 'reviewer', status: 'running' }),
+      worker({
+        id: 'two',
+        name: 'asker',
+        status: 'running',
+        question: 'Environment: Which environment?',
+      }),
+    ];
+    const open = render(
+      createElement(AgentsPanel, {
+        workers,
+        state: { open: true, selected: 1 },
+        nowMs: now,
+        color: false,
+        running: true,
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(open.lastFrame()).toContain('Agents · 1 working · 1 waiting');
+    expect(open.lastFrame()).toContain('asker · waiting');
+    expect(open.lastFrame()).toContain('Esc stops the turn');
+    expect(open.lastFrame()).toContain('> ~');
+  });
+
+  it('keeps six rows plus the overflow row when more workers exist', async () => {
+    const now = 1_000;
+    const workers = Array.from({ length: 9 }, (_, index) =>
+      worker({ id: `w${String(index)}`, name: `worker ${String(index)}` }),
+    );
+    expect(agentsPanelHeight({ open: true, selected: 0 }, workers.length)).toBe(8);
+    const open = render(
+      createElement(AgentsPanel, {
+        workers,
+        state: { open: true, selected: 0 },
+        nowMs: now,
+        color: false,
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(open.lastFrame()).toContain('3 more · /activity');
+    expect(open.lastFrame()).not.toContain('worker 6');
   });
 
   it('draws nothing when no worker is live or recent', () => {

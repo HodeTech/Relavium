@@ -242,6 +242,9 @@ describe('buildChatSession', () => {
     const without = await build();
     expect(without.wiredTools).not.toContain('delegate_task');
     expect(without.wiredTools).not.toContain('invoke_agent');
+    expect(without.wiredTools).not.toContain('author_workflow');
+    expect(without.wiredTools).not.toContain('run_workflow');
+    expect(without.workflows).toBeUndefined();
 
     const withDelegation = await build({
       delegation: {
@@ -261,8 +264,11 @@ describe('buildChatSession', () => {
         'delegation_status',
         'delegation_control',
         'save_agent',
+        'author_workflow',
+        'run_workflow',
       ]),
     );
+    expect(withDelegation.workflows?.queue).toBeDefined();
   });
 
   const replayModes: readonly ChatMode[] = ['ask', 'plan', 'accept-edits', 'auto'];

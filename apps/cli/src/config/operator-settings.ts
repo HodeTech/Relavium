@@ -221,7 +221,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     name: 'delegation_max_depth',
     label: 'Delegation depth',
     detail:
-      'How far work may nest: 1 is a chat and its workers, 2 lets a worker start its own worker, 3 is the contract maximum.',
+      'How far work may nest: 1 is a chat and its direct workers, 2 lets a worker start its own worker, and 3 allows one more level (the contract maximum).',
     kind: 'count',
     default: 3,
     bounds: { min: 1, max: 3, suggested: 3 },

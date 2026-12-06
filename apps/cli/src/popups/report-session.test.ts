@@ -59,6 +59,63 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     expect(content.rows.map((row) => row.id)).toContain('delegate:work-1');
     expect(content.rows.map((row) => row.id)).toContain('close');
   });
+
+  it('lists the hosted workflow and refuses its actions while a turn runs', async () => {
+    const r = reportRig({ turn: true });
+    const watch = vi.fn(() => Promise.resolve());
+    const stop = vi.fn(() => Promise.resolve());
+    const port = {
+      activity: {
+        snapshot: () => ({
+          launching: false,
+          active: { leg: 'start' as const, runId: 'run-1', cancelling: false },
+          last: undefined,
+        }),
+        watch,
+        stop,
+      },
+    };
+    const opened = r.open(port, { kind: 'activity' });
+    expect(opened.opened).toBe(true);
+    const content = r.content(0);
+    expect(content.kind).toBe('list');
+    if (content.kind !== 'list') return;
+    expect(content.rows.map((row) => row.id)).toEqual([
+      'workflow-watch',
+      'workflow-stop',
+      'close',
+    ]);
+    expect(content.lead).toContain('Running');
+    // A workflow action is never started from a view opened in a running turn: the activity view may open
+    // (an inspection), its work may not.
+    r.show();
+    await settleWork();
+    r.clock.advance(600);
+    r.press('', { return: true });
+    await settleWork();
+    expect(watch).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+    expect(r.host.getSnapshot().open).toBe(true);
+
+    r.host.closeAll('escape');
+    r.setTurn(false);
+    expect(r.open(port, { kind: 'activity' }).opened).toBe(true);
+    r.show();
+    await settleWork();
+    r.clock.advance(600);
+    r.press('', { return: true });
+    await settleWork();
+    expect(watch).toHaveBeenCalledWith({ runId: 'run-1', leg: 'start' });
+
+    expect(r.open(port, { kind: 'activity' }).opened).toBe(true);
+    r.show();
+    await settleWork();
+    r.clock.advance(600);
+    r.press('', { downArrow: true });
+    r.press('', { return: true });
+    await settleWork();
+    expect(stop).toHaveBeenCalledWith({ runId: 'run-1', leg: 'start' });
+  });
 });
 
 /** Every member a chat host can wire, each one its own and counted where it reads. */

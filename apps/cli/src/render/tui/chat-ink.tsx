@@ -1576,6 +1576,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           state={agentsPanel}
           nowMs={props.nowMs}
           color={color}
+          running={running}
         />
       )}
 
@@ -3275,9 +3276,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           return;
         }
         if (key.return === true && plain) {
-          if (isRunning)
-            props.store.note('Worker details open when the current turn ends.');
-          else if (popups !== undefined && props.reports?.activity !== undefined)
+          if (popups !== undefined && props.reports?.activity !== undefined)
             openPopupRoute(popups, { kind: 'report', line: { kind: 'activity' } });
           else props.store.note('Worker details are unavailable in this chat.');
           return;

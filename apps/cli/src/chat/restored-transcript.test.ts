@@ -87,6 +87,18 @@ describe('safe initial archive display', () => {
     expect(entries.some((entry) => entry.role === 'user')).toBe(false);
   });
 
+  it('does not take a person’s own sentence that merely starts “Worker result:” as host text', () => {
+    const entries = restore(
+      [
+        row(0, 'user', 'Worker result: this is my own note'),
+        row(1, 'assistant', 'A normal answer.'),
+      ],
+      new Map([[0, 'Worker result: this is my own note']]),
+    );
+    expect(entries.some((entry) => entry.role === 'user')).toBe(true);
+    expect(entries.some((entry) => entry.role === 'notice' && entry.text.startsWith('Worker result:'))).toBe(false);
+  });
+
   it('uses only explicit user display, sanitizes terminals, and invents no restored usage summary', () => {
     const messages = [
       row(0, 'user', 'PRIVATE expanded attachment body'),

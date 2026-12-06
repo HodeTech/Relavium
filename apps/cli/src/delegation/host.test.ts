@@ -60,16 +60,20 @@ class FakeChild implements DelegatedChildSession {
   #listener: ((event: SessionStreamHandleEvent) => void) | undefined;
   #release: (() => void) | undefined;
 
+  #sends = 0;
+
   constructor(
     readonly reply: string,
     private readonly sessionId: string,
     private readonly hang: boolean,
+    private readonly hangOnSend?: number,
   ) {}
 
   readonly session = {
     start: (): void => undefined,
     sendMessage: (text: string): Promise<void> => {
       this.sent.push(text);
+      this.#sends += 1;
       const complete = (): void => {
         this.emit({
           ...base('agent:token', this.sessionId),
@@ -92,7 +96,7 @@ class FakeChild implements DelegatedChildSession {
           tokensUsed: { input: 12, output: 5 },
         });
       };
-      if (this.hang) {
+      if (this.hang || this.#sends === this.hangOnSend) {
         return new Promise<void>((resolve) => {
           this.#release = () => {
             complete();
@@ -144,6 +148,8 @@ function rig(options?: {
   readonly onQuestion?: (question: import('./host.js').DelegatedQuestion) => void;
   readonly questionTimeoutMs?: number;
   readonly hangFirstOnly?: boolean;
+  readonly hangNestedOnly?: boolean;
+  readonly hangSecondTurnOnly?: boolean;
   readonly workerTimeoutMs?: number;
 }) {
   const children: FakeChild[] = [];
@@ -184,10 +190,17 @@ function rig(options?: {
     assertAdmitting: () => undefined,
     buildSession: (agent, childOptions) => {
       built.push({ agent, options: childOptions });
+      const hangs =
+        (options?.hangFirstOnly === true && built.length === 1) ||
+        (options?.hangNestedOnly === true && built.length > 1) ||
+        (options?.hangFirstOnly !== true &&
+          options?.hangNestedOnly !== true &&
+          options?.hang === true);
       const child = new FakeChild(
         'found 3 issues',
         `child-${String(built.length)}`,
-        options?.hangFirstOnly === true ? built.length === 1 : (options?.hang ?? false),
+        hangs,
+        options?.hangSecondTurnOnly === true ? 2 : undefined,
       );
       children.push(child);
       return Promise.resolve(child);
@@ -362,6 +375,58 @@ describe('the delegation host (2.6.N)', () => {
     await timed.host.close();
   });
 
+  it('does not run a queued follow-up after the worker timed out', async () => {
+    const { host, children } = rig({ hang: true, workerTimeoutMs: 5 });
+    const launch = await host.delegateTask({ name: 'slow', task: 'hold' });
+    if (launch.status !== 'accepted') throw new Error('launch refused');
+    await vi.waitFor(async () => {
+      const [read] = await host.status([launch.worker.id], 0);
+      expect(read?.status === 'ok' ? read.worker.status : undefined).toBe('running');
+    });
+    const queued = await host.control({
+      action: 'send',
+      id: launch.worker.id,
+      message: 'after the timeout',
+    });
+    expect(queued.status).toBe('ok');
+    await vi.waitFor(async () => {
+      const [read] = await host.status([launch.worker.id], 0);
+      expect(read?.status === 'ok' ? read.worker.status : undefined).toBe('failed');
+    });
+    // The queued follow-up was never sent: a failed worker is not resurrected by a pending turn.
+    expect(children[0]?.sent).toHaveLength(1);
+    const refused = await host.control({ action: 'send', id: launch.worker.id, message: 'again' });
+    expect(refused.status).toBe('refused');
+    await host.close();
+  });
+
+  it('re-admits a completed worker for a follow-up and gives the new turn its own timeout', async () => {
+    const { host, children } = rig({
+      hangSecondTurnOnly: true,
+      maxActive: 1,
+      workerTimeoutMs: 20,
+    });
+    const launch = await host.delegateTask({ name: 'again', task: 'first' });
+    if (launch.status !== 'accepted') throw new Error('launch refused');
+    const [first] = await host.status([launch.worker.id], 1_000);
+    expect(first?.status === 'ok' ? first.worker.status : undefined).toBe('completed');
+    // maxActive is 1: the reopen only succeeds because the completed worker released its tree slot.
+    const sent = await host.control({
+      action: 'send',
+      id: launch.worker.id,
+      message: 'second turn',
+    });
+    expect(sent.status).toBe('ok');
+    await vi.waitFor(async () => {
+      const [read] = await host.status([launch.worker.id], 0);
+      expect(read?.status === 'ok' ? read.worker.status : undefined).toBe('failed');
+    });
+    const [failed] = await host.status([launch.worker.id], 0);
+    expect(failed?.status === 'ok' ? failed.worker.error : undefined).toContain('time limit');
+    expect(children[0]?.sent).toHaveLength(2);
+    await host.close();
+  });
+
   it('relays a worker question to the parent and resolves it with the person’s answer', async () => {
     const questions: import('./host.js').DelegatedQuestion[] = [];
     const { host, built } = rig({ hang: true, onQuestion: (question) => questions.push(question) });
@@ -401,6 +466,57 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
+  it('relays every question in a multi-question call and answers each one', async () => {
+    const questions: import('./host.js').DelegatedQuestion[] = [];
+    const { host, built } = rig({ hang: true, onQuestion: (question) => questions.push(question) });
+    const launch = await host.delegateTask({ name: 'multi', task: 'decide' });
+    if (launch.status !== 'accepted') throw new Error('launch refused');
+    await vi.waitFor(() => expect(built[0]?.options.askUser).toBeDefined());
+    const request: AskUserRequest = {
+      questions: [
+        {
+          header: 'Environment',
+          question: 'Which environment?',
+          multiSelect: false,
+          options: [
+            { label: 'Staging', description: 'Staging.' },
+            { label: 'Production', description: 'Production.' },
+          ],
+        },
+        {
+          header: 'Scope',
+          question: 'Which scope?',
+          multiSelect: false,
+          options: [
+            { label: 'Diff', description: 'Only the diff.' },
+            { label: 'Project', description: 'The project.' },
+          ],
+        },
+      ],
+    };
+    const asked = built[0]?.options.askUser?.(request);
+    expect(questions).toHaveLength(1);
+    expect(questions[0]?.worker.question).toContain('Which scope');
+    await host.control({ action: 'answer', id: launch.worker.id, message: 'Staging, diff only.' });
+    await expect(asked).resolves.toEqual({
+      kind: 'answered',
+      answers: [
+        { selected: [], other: 'Staging, diff only.' },
+        { selected: [], other: 'Staging, diff only.' },
+      ],
+    });
+    await host.close();
+  });
+
+  it('refuses an absolute or traversing file reference on delegate_task too', async () => {
+    const { host } = rig();
+    for (const files of [['/etc/passwd'], ['../outside.txt'], ['~/.ssh/id_rsa']]) {
+      const launch = await host.delegateTask({ name: 'files', task: 'read', files });
+      expect(launch.status).toBe('refused');
+    }
+    await host.close();
+  });
+
   it('delivers a descendant result to the worker that owns it before the root settles', async () => {
     const { host, children, built, outcomes } = rig({
       hangFirstOnly: true,
@@ -424,6 +540,96 @@ describe('the delegation host (2.6.N)', () => {
     await host.status([launch.worker.id], 1_000);
     expect(outcomes).toHaveLength(1);
     expect(outcomes[0]?.worker.status).toBe('completed');
+    await host.close();
+  });
+
+  it('wakes a parent drain when a nested worker is stopped, so the lead can settle', async () => {
+    const { host, children, built } = rig({ hang: true, maxDepth: 2 });
+    const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+    if (lead.status !== 'accepted') throw new Error('launch refused');
+    await vi.waitFor(() => expect(built[0]?.options.delegation).toBeDefined());
+    const nested = built[0]?.options.delegation;
+    if (nested === undefined) throw new Error('child has no delegation');
+    const grandchild = await nested.delegateTask({ name: 'stuck', task: 'inspect' });
+    if (grandchild.status !== 'accepted') throw new Error('grandchild refused');
+    await vi.waitFor(() => expect(children[1]?.sent).toHaveLength(1));
+    // The lead's first turn ends; the drain waits on the still-live grandchild without a result to deliver.
+    children[0]?.release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const stopped = await nested.delegationControl({
+      action: 'stop',
+      id: grandchild.worker.id,
+    });
+    expect(stopped.status === 'ok' ? stopped.worker.status : undefined).toBe('stopped');
+    const [read] = await host.status([lead.worker.id], 1_000);
+    expect(read?.status === 'ok' ? read.worker.status : undefined).toBe('completed');
+    await host.close();
+  });
+
+  it('relays every question from a nested worker to the lead frame', async () => {
+    const { host, children, built } = rig({
+      hangFirstOnly: true,
+      hangNestedOnly: true,
+      maxDepth: 2,
+    });
+    const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+    if (lead.status !== 'accepted') throw new Error('launch refused');
+    await vi.waitFor(() => expect(built[0]?.options.delegation).toBeDefined());
+    const nested = built[0]?.options.delegation;
+    if (nested === undefined) throw new Error('child has no delegation');
+    const grandchild = await nested.delegateTask({ name: 'asker', task: 'decide' });
+    if (grandchild.status !== 'accepted') throw new Error('grandchild refused');
+    await vi.waitFor(() => expect(built[1]?.options.askUser).toBeDefined());
+    const asked = built[1]?.options.askUser?.({
+      questions: [
+        {
+          header: 'Environment',
+          question: 'Which environment?',
+          multiSelect: false,
+          options: [{ label: 'Staging', description: 'Staging.' }],
+        },
+        {
+          header: 'Scope',
+          question: 'Which scope?',
+          multiSelect: false,
+          options: [{ label: 'Diff', description: 'The diff.' }],
+        },
+      ],
+    });
+    children[0]?.release();
+    await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
+    const frame = children[0]?.sent[1] ?? '';
+    expect(frame).toContain('1. Environment: Which environment?');
+    expect(frame).toContain('2. Scope: Which scope?');
+    await host.control({ action: 'stop', id: lead.worker.id });
+    await expect(asked).resolves.toEqual({ kind: 'skipped' });
+    await host.close();
+  });
+
+  it('bounds a worker’s descendant frame queue and drops the oldest result', async () => {
+    const { host, children, built } = rig({ hangFirstOnly: true, maxDepth: 2 });
+    const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+    if (lead.status !== 'accepted') throw new Error('launch refused');
+    await vi.waitFor(() => expect(built[0]?.options.delegation).toBeDefined());
+    const nested = built[0]?.options.delegation;
+    if (nested === undefined) throw new Error('child has no delegation');
+    const launches = [];
+    for (let index = 0; index < 9; index += 1) {
+      launches.push(await nested.delegateTask({ name: `g${String(index)}`, task: 'inspect' }));
+    }
+    const ids = launches.flatMap((launch) =>
+      launch.status === 'accepted' ? [launch.worker.id] : [],
+    );
+    await nested.delegationStatus(ids, 1_000);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    children[0]?.release();
+    await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
+    const frame = children[0]?.sent[1] ?? '';
+    expect(frame.match(/Result from a worker you started/gu)).toHaveLength(8);
+    const delivered = [...frame.matchAll(/Worker: (g\d) \(/gu)].map((match) => match[1]);
+    expect(delivered).toHaveLength(8);
+    expect(delivered.every((name) => name !== undefined)).toBe(true);
+    await host.status([lead.worker.id], 1_000);
     await host.close();
   });
 

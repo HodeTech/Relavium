@@ -66,12 +66,15 @@ export function visibleAgents(
 /** The number of rows the dock would occupy, for the prompt's own row budget. */
 export function agentsPanelHeight(state: AgentsPanelState, visibleCount: number): number {
   if (visibleCount === 0) return 0;
-  return state.open ? 1 + Math.min(visibleCount, AGENTS_PANEL_MAX_ROWS) : 1;
+  if (!state.open) return 1;
+  // The header, up to six worker rows, and the one "N more" row when the list overflows.
+  return 1 + Math.min(visibleCount, AGENTS_PANEL_MAX_ROWS) + (visibleCount > AGENTS_PANEL_MAX_ROWS ? 1 : 0);
 }
 
-function countWords(working: number, settled: number): string {
+function countWords(working: number, waiting: number, settled: number): string {
   const parts: string[] = [];
   if (working > 0) parts.push(`${String(working)} working`);
+  if (waiting > 0) parts.push(`${String(waiting)} waiting`);
   if (settled > 0) parts.push(`${String(settled)} settled`);
   return parts.length === 0 ? 'no live workers' : parts.join(' · ');
 }
@@ -92,6 +95,7 @@ function WorkerRow(
     props.worker.pendingMessages > 0 ? ` · ${String(props.worker.pendingMessages)} queued` : '';
   return (
     <Box>
+      <Text>{props.selected ? glyphOf('selection', !props.color) : ' '} </Text>
       <Text {...(props.color ? { color: toneOf(role) } : {})}>{mark} </Text>
       <Box flexShrink={1} minWidth={0}>
         <EmphText emphasis={props.selected ? SELECTED_ROW : undefined} wrap="truncate-end">
@@ -110,8 +114,8 @@ function WorkerRow(
 /**
  * The delegated-agents dock (Phase 2.6.N): a one-line status above the composer, expanded by `Down` on an empty
  * composer into a small selectable list. It reads live snapshots every frame; it never starts or steers work. The
- * full result, the stop action and the untruncated task stay in `/activity`, which is why `Enter` opens that popup
- * (and says so when a turn is still running and the popup gate is closed).
+ * full result, the stop action and the untruncated task stay in `/activity`, which is why `Enter` opens that popup;
+ * that one inspection is allowed through a running turn (ADR-0148 §2's turn gate has the activity exception).
  */
 export function AgentsPanel(
   props: Readonly<{
@@ -119,20 +123,24 @@ export function AgentsPanel(
     state: AgentsPanelState;
     nowMs: number;
     color: boolean;
+    /** A turn is streaming: `Esc` is the abort, not the dock's close key. */
+    running?: boolean;
   }>,
 ): ReactElement | undefined {
   const visible = visibleAgents(props.workers, props.nowMs);
   if (visible.length === 0) return undefined;
-  const working = visible.filter(isLive).length;
-  const settled = visible.length - working;
+  const active = visible.filter(isLive);
+  const waiting = active.filter((worker) => worker.question !== undefined).length;
+  const working = active.length - waiting;
+  const settled = visible.length - active.length;
   const selected = Math.max(0, Math.min(props.state.selected, visible.length - 1));
-  const header = `Agents · ${countWords(working, settled)}`;
+  const header = `Agents · ${countWords(working, waiting, settled)}`;
   const hint = props.state.open
     ? legendItems([
         { keys: '↑/↓', verb: 'select' },
         { keys: 's', verb: 'stop' },
         { keys: 'Enter', verb: 'details' },
-        { keys: 'Esc', verb: 'close' },
+        { keys: 'Esc', verb: props.running === true ? 'stops the turn' : 'close' },
       ]).text
     : legendItems([{ keys: '↓', verb: 'details' }]).text;
   return (

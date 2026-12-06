@@ -75,6 +75,8 @@ describe('buildDefaultChatAgent', () => {
       'delegation_status',
       'delegation_control',
       'save_agent',
+      'author_workflow',
+      'run_workflow',
     ]);
     expect(agent.system_prompt).toContain('same turn');
     // ADR-0132: the prompt prefers the question tool only where it exists, and never promises it.
@@ -218,6 +220,7 @@ describe('isBuiltInChatAgent: the whole definition is the built-in one, not a su
 it('recognises all frozen prompts and grants alongside the current definition', () => {
   const [
     latest,
+    beforeWorkflow,
     beforeDelegation,
     beforePerspectives,
     beforeAuto,
@@ -229,6 +232,7 @@ it('recognises all frozen prompts and grants alongside the current definition', 
   ] = RECOGNISED_BUILT_IN_DEFINITIONS;
   if (
     latest === undefined ||
+    beforeWorkflow === undefined ||
     beforeDelegation === undefined ||
     beforePerspectives === undefined ||
     beforeAuto === undefined ||
@@ -238,7 +242,7 @@ it('recognises all frozen prompts and grants alongside the current definition', 
     foundation === undefined ||
     legacy === undefined
   )
-    throw new Error('Expected nine built-in definitions');
+    throw new Error('Expected ten built-in definitions');
   expect(createHash('sha256').update(legacy.systemPrompt).digest('hex')).toBe(
     '96d40ca32d8aed31878cf7b62e4e0a3b5f7ca8d760678826746f361e2dbf3e2c',
   );
@@ -249,6 +253,11 @@ it('recognises all frozen prompts and grants alongside the current definition', 
   // that release plus the six delegation tools.
   expect(beforeDelegation.tools).toEqual([...beforePerspectives.tools, 'text_perspectives']);
   expect(latest.tools).toEqual([
+    ...beforeWorkflow.tools,
+    'author_workflow',
+    'run_workflow',
+  ]);
+  expect(beforeWorkflow.tools).toEqual([
     ...beforeDelegation.tools,
     'list_agents',
     'invoke_agent',
@@ -258,6 +267,7 @@ it('recognises all frozen prompts and grants alongside the current definition', 
     'save_agent',
   ]);
   expect(latest.systemPrompt).toContain('Delegation:');
+  expect(latest.systemPrompt).toContain('Workflows:');
   expect(
     isBuiltInChatAgent({
       ...current,

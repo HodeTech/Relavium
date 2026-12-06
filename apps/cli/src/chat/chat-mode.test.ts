@@ -92,6 +92,7 @@ describe('isGovernedTool — mirrors the registry governedAction (advertise-filt
         'read_clipboard',
         'notify',
         'save_agent',
+        'author_workflow',
       ]),
     );
     // Explicit negatives for the read-only tools the positive cases above don't name.
@@ -422,6 +423,77 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
     const first = await policy.confirm!(bare);
     if (first.outcome === 'approve') first.onDispatchSucceeded?.();
     expect(cache.isAlways('run_command')).toBe(false);
+  });
+
+  it('a delivery-guarded turn ignores a standing tool grant and offers only Once', async () => {
+    const prompt = vi.fn<ApprovalPrompt>(() =>
+      Promise.resolve<ApprovalAnswer>({ outcome: 'approve', scope: 'always' }),
+    );
+    const cache = new ApprovalCache();
+    cache.rememberAlways('write_file');
+    const policy = buildTurnPolicy('ask', deps({ prompt, cache, ignoreStandingGrants: true }));
+    const request = req();
+    expect(await successful(policy.confirm!(request))).toEqual({ outcome: 'approve' });
+    // The standing grant did not short-circuit the card, and the card cannot mint a new session grant from a
+    // turn whose user message carries the worker's untrusted text.
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(prompt).toHaveBeenNthCalledWith(
+      1,
+      request,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      expect.objectContaining({ why: 'mode_ask' }),
+    );
+    expect(cache.isAlways('write_file')).toBe(true); // the operator's earlier grant stays for ordinary turns
+  });
+
+  it('a delivery-guarded card does not remember an "always" answer', async () => {
+    const prompt = vi.fn<ApprovalPrompt>(() =>
+      Promise.resolve<ApprovalAnswer>({ outcome: 'approve', scope: 'always' }),
+    );
+    const cache = new ApprovalCache();
+    const policy = buildTurnPolicy('ask', deps({ prompt, cache, ignoreStandingGrants: true }));
+    const egress = req({
+      toolId: 'http_request',
+      action: 'egress',
+      preview: { host: 'api.example.com' },
+    });
+    expect(await successful(policy.confirm!(egress))).toEqual({ outcome: 'approve' });
+    expect(cache.isAlways('http_request')).toBe(false);
+  });
+
+  it('a delivery-guarded command ignores an exact-argv grant and offers no session or kind answer', async () => {
+    const prompt = vi.fn<ApprovalPrompt>(() =>
+      Promise.resolve<ApprovalAnswer>({ outcome: 'approve', scope: 'always' }),
+    );
+    const cache = new ApprovalCache();
+    const argv = ['ls', '-la'];
+    cache.rememberAlwaysCommand(argv);
+    const policy = buildTurnPolicy(
+      'ask',
+      deps({ prompt, cache, commandSessionGrants: true, ignoreStandingGrants: true }),
+    );
+    const request = req({
+      toolId: 'run_command',
+      action: 'process',
+      preview: { command: 'ls -la' },
+      argv,
+    });
+    expect(await successful(policy.confirm!(request))).toEqual({ outcome: 'approve' });
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(prompt).toHaveBeenNthCalledWith(
+      1,
+      request,
+      false,
+      undefined,
+      undefined,
+      expect.objectContaining({ offers: { session: false } }),
+      expect.objectContaining({ why: 'mode_ask' }),
+    );
+    // Nothing from this card was written into the shared session cache.
+    expect(cache.commandApprovals()).toEqual([{ argv }]);
   });
 
   it('ask: a BLANK-preview tool (mcp_call/web_search) NEVER caches "always" — no session-long blank check', async () => {

@@ -279,11 +279,22 @@ export async function waitAndShowHostedResult(
   }
 }
 
+/** The workflow a standalone chat asks to launch: a reviewed draft keeps its digest and identity; a
+ * model-requested run names only a catalog slug, and the launch flow itself shows the file and asks for
+ * the confirmation and inputs. */
+export interface StandaloneWorkflowTarget {
+  readonly slug: string;
+  readonly display?: string;
+  readonly expectedSourceDigest?: string;
+  readonly expectedArtifactIdentity?: import('../run-core/artifact-identity.js').AuthoredLaunchIdentity;
+  readonly requireSandboxed?: boolean;
+}
+
 /** A standalone chat uses the SAME launch machine and durable run host.
  * Its modal owns the keyboard until the leg settles, so a chat exit/reseat cannot
  * strand a second background producer. Parked work remains in Home's run history. */
-export async function launchStandaloneDraft(
-  saved: SavedDraft,
+export async function launchStandaloneWorkflow(
+  target: StandaloneWorkflowTarget,
   opts: StandaloneAuthoringLaunchOptions,
 ): Promise<string> {
   opts.assertAdmitting();
@@ -310,10 +321,16 @@ export async function launchStandaloneDraft(
   });
   const run = async (): Promise<string> => {
     let runId: string | undefined;
-    const message = await launch.open(saved.slug, saved.display, {
-      expectedSourceDigest: saved.digest,
-      expectedArtifactIdentity: saved.identity,
-      requireSandboxed: saved.generated,
+    const message = await launch.open(target.slug, target.display, {
+      ...(target.expectedSourceDigest === undefined
+        ? {}
+        : { expectedSourceDigest: target.expectedSourceDigest }),
+      ...(target.expectedArtifactIdentity === undefined
+        ? {}
+        : { expectedArtifactIdentity: target.expectedArtifactIdentity }),
+      ...(target.requireSandboxed === undefined
+        ? {}
+        : { requireSandboxed: target.requireSandboxed }),
       leaveOnBack: true,
       onStarted: (id) => {
         runId = id;
@@ -336,4 +353,25 @@ export async function launchStandaloneDraft(
   }
   if (cleanupError !== undefined) throw cleanupError;
   return result;
+}
+
+/**
+ * The `/author` launch: a saved draft carries the digest and artifact identity the confirmation must still
+ * match, and a generated one requires sandboxed project scope. It is the same flow as a model-requested run,
+ * with those bindings supplied.
+ */
+export async function launchStandaloneDraft(
+  saved: SavedDraft,
+  opts: StandaloneAuthoringLaunchOptions,
+): Promise<string> {
+  return launchStandaloneWorkflow(
+    {
+      slug: saved.slug,
+      display: saved.display,
+      expectedSourceDigest: saved.digest,
+      expectedArtifactIdentity: saved.identity,
+      requireSandboxed: saved.generated,
+    },
+    opts,
+  );
 }

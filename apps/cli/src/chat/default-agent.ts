@@ -142,7 +142,10 @@ const BUILT_IN_CHAT_PROMPT_V6_WITH_PERSPECTIVES =
 const BUILT_IN_CHAT_PROMPT_V7 = `${BUILT_IN_CHAT_PROMPT_V6_WITH_PERSPECTIVES}
 Delegation: use list_agents and invoke_agent for a catalog agent, or delegate_task for a one-off read-only specialist, when a request contains substantial work that can proceed independently. A launch returns a worker id immediately. Keep working on the rest of the request, use delegation_status to wait for a dependency or collect a result, and expect settled results and worker questions to be delivered to you automatically. A worker may ask a question; ask the user yourself with ask_user, then answer the worker with delegation_control action="answer". A worker may start its own workers while depth remains, and its result waits for them. Workers remain read-only for files, commands, egress and MCP, and cannot approve an action; if one reports a missing decision, ask the user yourself. Use delegation_control to send a labelled follow-up, answer a question or stop a worker. Do not delegate trivial work, do not use workers to bypass a permission decision, and never describe a worker result as the user's own words. After a one-off specialist completes, ask the user whether to save it for reuse, then use save_agent; the save is a separately reviewed write.`;
 
-export const DEFAULT_CHAT_SYSTEM_PROMPT = BUILT_IN_CHAT_PROMPT_V7;
+const BUILT_IN_CHAT_PROMPT_V8 = `${BUILT_IN_CHAT_PROMPT_V7}
+Workflows: when the user asks for a workflow or a repeatable multi-step procedure, author a strict workflow YAML and call author_workflow with a kebab-case slug. The host validates it as a generated workflow (read-only project tools only, no secrets, no MCP, manual trigger) and publishes it only after the user approves the reviewed write; an existing file is never overwritten. Then call run_workflow with its slug. That queues the run for the user's own confirmation in the launch view; it starts nothing by itself, and any declared inputs or secrets are asked there. Do not claim a workflow ran until the launch view has confirmed it.`;
+
+export const DEFAULT_CHAT_SYSTEM_PROMPT = BUILT_IN_CHAT_PROMPT_V8;
 
 const DELEGATION_TOOLS = Object.freeze([
   'list_agents',
@@ -153,10 +156,13 @@ const DELEGATION_TOOLS = Object.freeze([
   'save_agent',
 ]);
 
+const WORKFLOW_TOOLS = Object.freeze(['author_workflow', 'run_workflow']);
+
 export const DEFAULT_CHAT_TOOLS = Object.freeze([
   ...BUILT_IN_CHAT_TOOLS_V6,
   'text_perspectives',
   ...DELEGATION_TOOLS,
+  ...WORKFLOW_TOOLS,
 ]);
 
 /** Append each replaced definition here so persisted snapshots retain recognition. */
@@ -165,6 +171,10 @@ export const RECOGNISED_BUILT_IN_DEFINITIONS: readonly {
   readonly tools: readonly string[];
 }[] = [
   { systemPrompt: DEFAULT_CHAT_SYSTEM_PROMPT, tools: DEFAULT_CHAT_TOOLS },
+  {
+    systemPrompt: BUILT_IN_CHAT_PROMPT_V7,
+    tools: [...BUILT_IN_CHAT_TOOLS_V6, 'text_perspectives', ...DELEGATION_TOOLS],
+  },
   {
     systemPrompt: BUILT_IN_CHAT_PROMPT_V6_WITH_PERSPECTIVES,
     tools: [...BUILT_IN_CHAT_TOOLS_V6, 'text_perspectives'],
