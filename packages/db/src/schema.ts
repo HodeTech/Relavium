@@ -177,6 +177,7 @@ export const providerRouteBindings = sqliteTable(
     source: text('source', { enum: ['keychain', 'environment', 'none'] }).notNull(),
     // A host-generated UUID selects the account in the keychain namespace.
     keyId: text('key_id'),
+    registryScope: text('registry_scope'),
     createdAt: epochMs('created_at').notNull(),
     retiredAt: epochMs('retired_at'),
     cleanedAt: epochMs('cleaned_at'),
@@ -221,6 +222,7 @@ export const providerMutations = sqliteTable(
     approvalRevision: integer('approval_revision').notNull(),
     expectedBindingRevision: integer('expected_binding_revision'),
     ownerPid: integer('owner_pid').notNull(),
+    registryScope: text('registry_scope'),
     state: text('state', { enum: ['writing', 'cleanup'] }).notNull(),
     createdAt: epochMs('created_at').notNull(),
   },

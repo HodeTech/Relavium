@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -8,7 +8,12 @@ import {
 } from '@relavium/shared/provider-definition';
 import { describe, expect, it } from 'vitest';
 
-import { createClient, openExistingRegistryWriter, runMigrations } from './client.js';
+import {
+  acquireProviderKeyClaim,
+  createClient,
+  openExistingRegistryWriter,
+  runMigrations,
+} from './client.js';
 import { createProviderDraftStore } from './provider-draft-store.js';
 import { createProviderKeyStore, type ProviderKeyTarget } from './provider-key-store.js';
 
@@ -20,7 +25,7 @@ const definition = {
   base_url: 'https://api.example.com/v1',
   auth: { mode: 'bearer' },
 };
-const guards = { verifyRegistry: () => true };
+const guards = { verifyRegistry: () => true, verifyClaim: () => true };
 
 async function withKeys(
   run: (
@@ -58,15 +63,17 @@ async function withKeys(
     });
     if (approved.kind !== 'approved') throw new Error('Expected an approved route.');
     left = openExistingRegistryWriter(database);
+    expect(left.sqlite.pragma('synchronous', { simple: true })).toBe(2);
     right = openExistingRegistryWriter(database);
     return await run(
-      createProviderKeyStore(left.db),
-      createProviderKeyStore(right.db),
+      createProviderKeyStore(left.db, 'test-physical-registry'),
+      createProviderKeyStore(right.db, 'test-physical-registry'),
       {
         ...route,
         approvalRevision: approved.approval.revision,
         authority: approved.approval.authority,
         expectedBindingRevision: null,
+        expectedLatestRevision: 0,
       },
       setup,
     );
@@ -79,6 +86,48 @@ async function withKeys(
 }
 
 describe('provider key custody persistence', () => {
+  it('takes an exclusive claim on the separate SQLite lock file', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'relavium-key-claim-'));
+    const path = join(folder, 'claim');
+    writeFileSync(path, '', { mode: 0o600 });
+    try {
+      const first = acquireProviderKeyClaim(path, () => undefined);
+      expect(first.kind).toBe('held');
+      try {
+        const contender = acquireProviderKeyClaim(path, () => undefined);
+        expect(contender.kind).toBe('busy');
+        contender.close();
+      } finally {
+        first.close();
+      }
+      const recovered = acquireProviderKeyClaim(path, () => undefined);
+      expect(recovered.kind).toBe('held');
+      recovered.close();
+    } finally {
+      rmSync(folder, { force: true, recursive: true });
+    }
+  });
+
+  it('rejects an absent-state challenge after an intervening publish and revoke', async () => {
+    await withKeys(async (first, second, target) => {
+      const reserved = await second.reserve(target, guards);
+      if (reserved.kind !== 'reserved') throw new Error('Expected a write intent.');
+      expect(await second.publish(reserved.write, guards)).toMatchObject({ revision: 1 });
+      expect(
+        await second.revoke(
+          {
+            ...target,
+            expectedLatestRevision: 1,
+            expectedBindingRevision: 1,
+          },
+          guards,
+        ),
+      ).toEqual({ kind: 'revoked' });
+      expect(first.inspect(target)).toMatchObject({ latestRevision: 1, binding: undefined });
+      expect(await first.reserve(target, guards)).toEqual({ kind: 'conflict' });
+    });
+  });
+
   it('permits one writer and never publishes a receipt superseded by another process', async () => {
     await withKeys(async (first, second, target, setup) => {
       const reserved = await first.reserve(target, guards);
@@ -98,7 +147,7 @@ describe('provider key custody persistence', () => {
       expect(await first.publish(reserved.write, guards)).toEqual({ kind: 'conflict' });
       expect(first.inspect(target).binding).toBeUndefined();
       await first.abandon(reserved.write, guards);
-      expect(await second.collectCleanup(target, () => false, guards)).toMatchObject({
+      expect(await second.collectCleanup(target, guards)).toMatchObject({
         kind: 'collected',
         items: [{ keyId: reserved.write.keyId, source: 'mutation' }],
       });
@@ -109,10 +158,10 @@ describe('provider key custody persistence', () => {
     await withKeys(async (first, second, target) => {
       const abandoned = await first.reserve(target, guards);
       if (abandoned.kind !== 'reserved') throw new Error('Expected a write intent.');
-      expect(await second.collectCleanup(target, () => false, guards)).toMatchObject({
-        items: [],
+      expect(await second.collectCleanup(target, { ...guards, verifyClaim: () => false })).toEqual({
+        kind: 'conflict',
       });
-      const recovered = await second.collectCleanup(target, () => true, guards);
+      const recovered = await second.collectCleanup(target, guards);
       if (recovered.kind !== 'collected') throw new Error('Expected one recoverable account.');
       expect(recovered.items.map((item) => item.keyId)).toEqual([abandoned.write.keyId]);
       expect(await first.publish(abandoned.write, guards)).toEqual({ kind: 'conflict' });
@@ -124,7 +173,7 @@ describe('provider key custody persistence', () => {
         kind: 'published',
         revision: 1,
       });
-      expect(await first.collectCleanup(target, () => true, guards)).toMatchObject({
+      expect(await first.collectCleanup(target, guards)).toMatchObject({
         items: [],
       });
       expect(first.inspect(target).binding).toMatchObject({ revision: 1, source: 'keychain' });

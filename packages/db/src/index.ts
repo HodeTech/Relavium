@@ -59,6 +59,7 @@ export {
   createClient,
   openReadOnlyClient,
   openExistingRegistryWriter,
+  acquireProviderKeyClaim,
   runMigrations,
   DbOpenError,
   type Db,

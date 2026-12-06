@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { canonicalJson, isPrivateOrLocalHost, RelaviumError } from '@relavium/shared';
+import { canonicalJson, isPrivateOrLocalHost } from '@relavium/shared';
 import {
   CustomProviderIdentitySchema,
   ProviderDefinitionV1Schema,
@@ -13,6 +13,10 @@ import {
 import { and, desc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
+import { ProviderDraftStorageError } from './provider-registry-error.js';
+import { custodySchemaReady, verifyKeyId, safeKeyRevision } from './provider-key-evidence.js';
+
+export { ProviderDraftStorageError } from './provider-registry-error.js';
 import { withBusyRetry, withBusyRetryAsync, type AsyncBusyRetryOptions } from './retry.js';
 import {
   llmProviders,
@@ -56,14 +60,6 @@ interface ApproveRouteGuards {
   readonly verifyRegistry?: () => boolean;
   readonly verifyPolicy?: (authority: PolicyAuthority) => boolean;
   readonly sleep?: AsyncBusyRetryOptions['sleep'];
-}
-
-export class ProviderDraftStorageError extends RelaviumError {
-  readonly code = 'provider_draft_invalid';
-  constructor() {
-    super('The saved provider draft is invalid. Inspect the registration before using it.');
-    this.name = 'ProviderDraftStorageError';
-  }
 }
 
 // Canonical JSON can expand whitespace escapes from the bounded TOML or YAML.
@@ -318,6 +314,7 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
     inspect(
       provider: string,
       route?: string,
+      registryScope?: string,
     ): (ProviderDraftInspection & { readonly keyBindingRevision?: number }) | undefined {
       return owned(() =>
         db.transaction((tx) => {
@@ -327,11 +324,15 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
             snapshot === undefined ||
             route === undefined ||
             approval?.authority.credentialSource !== 'keychain' ||
-            !tableExists(tx, 'provider_route_bindings')
+            registryScope === undefined ||
+            !custodySchemaReady(tx)
           )
             return snapshot;
           const row = tx
-            .select({ revision: providerRouteBindings.revision })
+            .select({
+              revision: providerRouteBindings.revision,
+              keyId: providerRouteBindings.keyId,
+            })
             .from(providerRouteBindings)
             .where(
               and(
@@ -339,14 +340,14 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
                 eq(providerRouteBindings.routeId, route),
                 eq(providerRouteBindings.approvalRevision, approval.revision),
                 eq(providerRouteBindings.source, 'keychain'),
+                eq(providerRouteBindings.registryScope, registryScope),
                 isNull(providerRouteBindings.retiredAt),
               ),
             )
             .get();
           if (row === undefined) return snapshot;
-          if (!Number.isSafeInteger(row.revision) || row.revision < 1)
-            throw new ProviderDraftStorageError();
-          return { ...snapshot, keyBindingRevision: row.revision };
+          verifyKeyId(row.keyId);
+          return { ...snapshot, keyBindingRevision: safeKeyRevision(row.revision) };
         }),
       );
     },

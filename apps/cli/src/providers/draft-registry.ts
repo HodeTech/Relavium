@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { lstatSync, type BigIntStats } from 'node:fs';
 import { join } from 'node:path';
 import type { ProviderDraft, ProviderRouteApproval } from '@relavium/db/provider-drafts';
@@ -35,6 +36,24 @@ export function draftRegistryState(directory: string): DraftRegistryState {
 
 export function isRegistryFile(file: BigIntStats): boolean {
   return file.isFile() && file.nlink === 1n && file.ino !== 0n;
+}
+
+/** Use physical identity so path aliases share an authority and file copies do not. */
+export function providerKeyRegistryScope({
+  parent,
+  file,
+}: Extract<DraftRegistryState, { kind: 'regular' }>): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        'provider-key-registry-v1',
+        parent.dev.toString(),
+        parent.ino.toString(),
+        file.dev.toString(),
+        file.ino.toString(),
+      ]),
+    )
+    .digest('hex');
 }
 
 export function sameRegistry(before: DraftRegistryState, after: DraftRegistryState): boolean {
@@ -95,7 +114,8 @@ export async function inspectProviderDraft(
   try {
     if (!sameRegistry(registry, registryState())) return { kind: 'registry_unavailable' };
     const store = createProviderDraftStore(opened.db);
-    found = store.inspect(provider, route);
+    const scope = process.platform === 'win32' ? undefined : providerKeyRegistryScope(registry);
+    found = store.inspect(provider, route, scope);
   } catch (cause) {
     if (cause instanceof ProviderDraftStorageError) return { kind: 'invalid_saved_draft' };
     if (isOwnedStorageFailure(cause)) return { kind: 'registry_unavailable' };

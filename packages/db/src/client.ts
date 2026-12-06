@@ -10,6 +10,7 @@ import { migrateWithOwnedStorageFacts } from './migration-storage-origin.js';
 import { databaseLocation, rememberDatabaseLocation } from './database-file-identity.js';
 import {
   hasOwnedClient,
+  isOwnedStorageFailure,
   rememberOwnedClient,
   transferStorageFailure,
   withOwnedFilesystem,
@@ -150,12 +151,42 @@ export function openExistingRegistryWriter(
   };
   try {
     captureClose?.(close);
-    withOwnedSqlite(() => sqlite.pragma('foreign_keys = ON'));
+    withOwnedSqlite(() => {
+      sqlite.pragma('foreign_keys = ON');
+      // The registry can authorize external keychain effects. Its intent and
+      // publication records must survive a power loss ahead of those effects.
+      sqlite.pragma('synchronous = FULL');
+    });
     const db = drizzle(sqlite, { schema });
     rememberOwnedClient(db, sqlite);
     return { db, sqlite, path };
   } catch (cause) {
     close();
+    throw cause;
+  }
+}
+
+/**
+ * Take the process-lifetime claim on an initialized, separate key-custody lock database.
+ * The host admits the private pathname. No operation may continue if the OS lock is busy.
+ */
+export function acquireProviderKeyClaim(path: string, captureClose: (close: () => void) => void) {
+  const sqlite = withOwnedSqlite(() => new Database(path, { fileMustExist: true, timeout: 0 }));
+  const close = (): void => {
+    if (sqlite.open) sqlite.close();
+  };
+  try {
+    captureClose(close);
+    withOwnedSqlite(() => sqlite.exec('BEGIN EXCLUSIVE'));
+    return { kind: 'held' as const, close, held: () => sqlite.open && sqlite.inTransaction };
+  } catch (cause) {
+    close();
+    if (
+      cause instanceof Database.SqliteError &&
+      isOwnedStorageFailure(cause) &&
+      cause.code.startsWith('SQLITE_BUSY')
+    )
+      return { kind: 'busy' as const, close };
     throw cause;
   }
 }

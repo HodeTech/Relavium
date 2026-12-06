@@ -1,15 +1,16 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createCliInvocation } from '../process/invocation.js';
 import { readProviderDefinition } from '../providers/definition-file.js';
 import { previewProviderRoute } from '../providers/route-preview.js';
 import { KeychainUnavailableError } from '../secrets/keychain.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import { readSecretFromStdin } from '../secrets/read-secret.js';
 import { captureIo } from '../test-support.js';
-import type { CommandInput } from './input.js';
+import type { CommandInput, DispatchContext } from './input.js';
 import { executeLazyCommand } from './lazy-dispatch.js';
 
 vi.mock('../secrets/os-keychain.js', () => ({ createOsKeychainStore: vi.fn() }));
@@ -66,13 +67,19 @@ afterEach(() => {
   rmSync(home, { force: true, recursive: true });
 });
 
-async function invoke(id: string, arg: string, options: CommandInput['options'] = {}) {
+async function invoke(
+  id: string,
+  arg: string,
+  options: CommandInput['options'] = {},
+  invocation?: DispatchContext['invocation'],
+) {
   const captured = captureIo();
   const code = await executeLazyCommand(
     id,
     { positionals: [arg], options },
     {
       io: captured.io,
+      ...(invocation === undefined ? {} : { invocation }),
       global: {
         cwd: workspace,
         json: true,
@@ -192,6 +199,90 @@ describe.skipIf(process.platform === 'win32')('custom provider key custody', () 
     expect(stored.has(original ?? '')).toBe(false);
     expect(remove).toHaveBeenCalledTimes(2);
   });
+
+  it('keeps both key commands headless in CI even when it receives a pseudo-terminal', async () => {
+    const invocation = createCliInvocation({ setExitCode: vi.fn(), exit: vi.fn() });
+    for (const action of ['set-key', 'remove-key'] as const) {
+      const captured = captureIo({ CI: 'true' });
+      const code = await executeLazyCommand(
+        `provider.${action}`,
+        { positionals: [provider], options: {} },
+        {
+          invocation,
+          io: { ...captured.io, stdinIsTty: true, stdoutIsTty: true },
+          global: {
+            cwd: workspace,
+            json: false,
+            color: false,
+            configPath: undefined,
+            verbosity: 'normal',
+          },
+        },
+      );
+      expect(code).toBe(2);
+      expect(captured.out()).toBe('');
+      expect(captured.err()).toContain(action === 'set-key' ? 'through a pipe' : '--force');
+    }
+    expect(readSecretFromStdin).not.toHaveBeenCalled();
+    expect(createOsKeychainStore).not.toHaveBeenCalled();
+  });
+
+  it('does not give a copied registry custody or cleanup authority over the original', async () => {
+    await invoke('provider.import', 'provider.toml');
+    await approve();
+    await setKey();
+    const originalService = vi.mocked(createOsKeychainStore).mock.calls.at(-1)?.[0];
+    const originalHome = home;
+    const copy = join(originalHome, 'copy');
+    mkdirSync(join(copy, '.relavium'), { mode: 0o700, recursive: true });
+    copyFileSync(join(home, '.relavium', 'history.db'), join(copy, '.relavium', 'history.db'));
+    vi.stubEnv('HOME', copy);
+    vi.stubEnv('USERPROFILE', copy);
+    const explained = await invoke('provider.explain', provider, { route: 'adopted' });
+    expect(explained.outcome).not.toHaveProperty('keyCustody');
+    expect(
+      await invoke('provider.remove-key', provider, { route: 'adopted', force: true }),
+    ).toMatchObject({ code: 0, outcome: { credentialState: 'removed' } });
+    const copiedService = vi.mocked(createOsKeychainStore).mock.calls.at(-1)?.[0];
+    expect(copiedService).toBeDefined();
+    expect(copiedService).not.toEqual(originalService);
+    expect(remove).not.toHaveBeenCalled();
+    expect([...stored.values()]).toEqual([firstKey]);
+    vi.stubEnv('HOME', originalHome);
+    vi.stubEnv('USERPROFILE', originalHome);
+    expect(await invoke('provider.explain', provider, { route: 'adopted' })).toMatchObject({
+      outcome: { keyCustody: { state: 'recorded', revision: 1 } },
+    });
+  });
+
+  it.each(['set-key', 'remove-key'] as const)(
+    'reports committed %s if cleanup is interrupted',
+    async (action) => {
+      await invoke('provider.import', 'provider.toml');
+      await approve();
+      await setKey();
+      const invocation = createCliInvocation({ setExitCode: vi.fn(), exit: vi.fn() });
+      remove.mockImplementationOnce((ref) => {
+        invocation.finiteExit.signal(2);
+        return stored.delete(ref);
+      });
+      vi.mocked(readSecretFromStdin).mockResolvedValue(secondKey);
+      const result = await invoke(
+        `provider.${action}`,
+        provider,
+        action === 'set-key'
+          ? { route: 'adopted', bindingPolicy: policy }
+          : { route: 'adopted', force: true },
+        invocation,
+      );
+      expect(invocation.registry.termination).toBeDefined();
+      expect(result.outcome).toMatchObject({
+        status: 'ok',
+        credentialState: action === 'set-key' ? 'stored' : 'removed',
+        cleanupPending: true,
+      });
+    },
+  );
 
   it('requires explicit removal and retries a deferred keychain cleanup', async () => {
     await invoke('provider.import', 'provider.toml');

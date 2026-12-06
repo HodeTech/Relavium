@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { canonicalJson } from '@relavium/shared';
-import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import {
@@ -8,6 +8,7 @@ import {
   ProviderDraftStorageError,
   type ProviderRouteApproval,
 } from './provider-draft-store.js';
+import { custodySchemaReady, safeKeyRevision, verifyKeyId } from './provider-key-evidence.js';
 import { withBusyRetryAsync, type AsyncBusyRetryOptions } from './retry.js';
 import { providerMutations, providerRouteBindings } from './schema.js';
 import { hasOwnedClient, withOwnedSqlite } from './storage-failure-facts.js';
@@ -19,6 +20,7 @@ export interface ProviderKeyRoute {
 
 interface ProviderKeyVersion extends ProviderKeyRoute {
   readonly expectedBindingRevision: number | null;
+  readonly expectedLatestRevision: number;
 }
 
 export interface ProviderKeyTarget extends ProviderKeyVersion {
@@ -42,6 +44,7 @@ export type ProviderKeyCleanup = {
 
 interface KeyGuards {
   readonly verifyRegistry: () => boolean;
+  readonly verifyClaim: () => boolean;
   readonly assertAdmitting?: () => void;
   readonly verifyPolicy?: (
     authority: Extract<ProviderRouteApproval['authority'], { kind: 'policy' }>,
@@ -59,29 +62,10 @@ export class ProviderKeyStorageUpgradeRequired extends Error {
   }
 }
 
-// Drizzle migration 0033. A recorded migration with missing tables means data damage.
-const KEY_CUSTODY_MIGRATION = 1796595931705;
-const KEY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const CLEANUP_BATCH_SIZE = 16;
 
-function verifyKeyId(value: string | null): string {
-  if (value === null || !KEY_ID.test(value)) throw new ProviderDraftStorageError();
-  return value;
-}
-
 function requireCustodySchema(db: Db | TxDb): void {
-  const table = (name: string) =>
-    db.get(sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ${name}`);
-  if (table('provider_route_bindings') !== undefined && table('provider_mutations') !== undefined)
-    return;
-  if (
-    table('__drizzle_migrations') === undefined ||
-    db.get(
-      sql`SELECT 1 FROM __drizzle_migrations WHERE created_at >= ${KEY_CUSTODY_MIGRATION} LIMIT 1`,
-    ) !== undefined
-  )
-    throw new ProviderDraftStorageError();
-  throw new ProviderKeyStorageUpgradeRequired();
+  if (!custodySchemaReady(db)) throw new ProviderKeyStorageUpgradeRequired();
 }
 
 function bindingRoute({ provider, route }: ProviderKeyRoute) {
@@ -101,6 +85,17 @@ function currentBinding(db: Db | TxDb, route: ProviderKeyRoute) {
     .from(providerRouteBindings)
     .where(and(bindingRoute(route), isNull(providerRouteBindings.retiredAt)))
     .get();
+}
+
+function latestRevision(db: Db | TxDb, route: ProviderKeyRoute): number {
+  const newest = db
+    .select({ revision: providerRouteBindings.revision })
+    .from(providerRouteBindings)
+    .where(bindingRoute(route))
+    .orderBy(desc(providerRouteBindings.revision))
+    .limit(1)
+    .get();
+  return newest === undefined ? 0 : safeKeyRevision(newest.revision);
 }
 
 function currentWriter(tx: TxDb, route: ProviderKeyRoute) {
@@ -129,7 +124,8 @@ function targetRefusal(
     approval.routeKey !== target.routeKey ||
     approval.authority.credentialSource !== 'keychain' ||
     canonicalJson(approval.authority) !== canonicalJson(target.authority) ||
-    (currentBinding(tx, target)?.revision ?? null) !== target.expectedBindingRevision
+    (currentBinding(tx, target)?.revision ?? null) !== target.expectedBindingRevision ||
+    latestRevision(tx, target) !== target.expectedLatestRevision
   )
     return 'conflict';
   if (approval.authority.kind === 'policy') {
@@ -159,13 +155,12 @@ function isReferenced(tx: TxDb, keyId: string): boolean {
   );
 }
 
-function safeRevision(value: number): number {
-  if (!Number.isSafeInteger(value) || value < 1) throw new ProviderDraftStorageError();
-  return value;
-}
-
 /** Only custody metadata enters this store. The platform keychain owns the credential value. */
-export function createProviderKeyStore(db: Db, now: () => number = Date.now) {
+export function createProviderKeyStore(
+  db: Db,
+  registryScope: string,
+  now: () => number = Date.now,
+) {
   const owned = <T>(action: () => T): T =>
     hasOwnedClient(db) ? withOwnedSqlite(action) : action();
   const mutate = <T>(
@@ -178,7 +173,7 @@ export function createProviderKeyStore(db: Db, now: () => number = Date.now) {
         return owned(() =>
           db.transaction(
             (tx): KeyChange<T> => {
-              if (!guards.verifyRegistry()) return { kind: 'conflict' };
+              if (!guards.verifyRegistry() || !guards.verifyClaim()) return { kind: 'conflict' };
               requireCustodySchema(tx);
               return action(tx);
             },
@@ -200,15 +195,17 @@ export function createProviderKeyStore(db: Db, now: () => number = Date.now) {
           requireCustodySchema(tx);
           const snapshot = inspectProviderDraftSnapshot(tx, route.provider, route.route);
           const binding = currentBinding(tx, route);
-          if (binding?.source === 'keychain') verifyKeyId(binding.keyId);
+          if (binding?.registryScope === registryScope && binding.source === 'keychain')
+            verifyKeyId(binding.keyId);
           return {
             snapshot,
+            latestRevision: latestRevision(tx, route),
             binding:
               binding === undefined
                 ? undefined
                 : {
-                    revision: safeRevision(binding.revision),
-                    approvalRevision: safeRevision(binding.approvalRevision),
+                    revision: safeKeyRevision(binding.revision),
+                    approvalRevision: safeKeyRevision(binding.approvalRevision),
                     source: binding.source,
                   },
           };
@@ -241,6 +238,7 @@ export function createProviderKeyStore(db: Db, now: () => number = Date.now) {
             approvalRevision: target.approvalRevision,
             expectedBindingRevision: target.expectedBindingRevision,
             ownerPid: process.pid,
+            registryScope,
             state: 'writing',
             createdAt: now(),
           })
@@ -259,20 +257,14 @@ export function createProviderKeyStore(db: Db, now: () => number = Date.now) {
           pending === undefined ||
           pending.id !== verifyKeyId(keyId) ||
           pending.ownerPid !== process.pid ||
+          pending.registryScope !== registryScope ||
           pending.approvalRevision !== target.approvalRevision ||
           pending.expectedBindingRevision !== target.expectedBindingRevision
         )
           return { kind: 'conflict' };
         const reason = targetRefusal(tx, target, now, guards);
         if (reason !== undefined) return { kind: reason };
-        const newest = tx
-          .select({ revision: providerRouteBindings.revision })
-          .from(providerRouteBindings)
-          .where(bindingRoute(target))
-          .orderBy(desc(providerRouteBindings.revision))
-          .limit(1)
-          .get();
-        const revision = safeRevision((newest?.revision ?? 0) + 1);
+        const revision = safeKeyRevision(target.expectedLatestRevision + 1);
         const at = now();
         retireBinding(tx, target, at);
         tx.insert(providerRouteBindings)
@@ -283,6 +275,7 @@ export function createProviderKeyStore(db: Db, now: () => number = Date.now) {
             approvalRevision: target.approvalRevision,
             source: 'keychain',
             keyId,
+            registryScope,
             createdAt: at,
           })
           .run();
@@ -301,6 +294,7 @@ export function createProviderKeyStore(db: Db, now: () => number = Date.now) {
               eq(providerMutations.id, verifyKeyId(write.keyId)),
               eq(providerMutations.state, 'writing'),
               eq(providerMutations.ownerPid, process.pid),
+              eq(providerMutations.registryScope, registryScope),
             ),
           )
           .run();
@@ -315,11 +309,14 @@ export function createProviderKeyStore(db: Db, now: () => number = Date.now) {
       return mutate(guards, (tx) => {
         if (currentWriter(tx, target) !== undefined) return { kind: 'write_in_progress' };
         const binding = currentBinding(tx, target);
-        if ((binding?.revision ?? null) !== target.expectedBindingRevision)
+        if (
+          (binding?.revision ?? null) !== target.expectedBindingRevision ||
+          latestRevision(tx, target) !== target.expectedLatestRevision
+        )
           return { kind: 'conflict' };
         if (binding === undefined) return { kind: 'unchanged' };
         if (binding.source !== 'keychain') return { kind: 'conflict' };
-        verifyKeyId(binding.keyId);
+        if (binding.registryScope === registryScope) verifyKeyId(binding.keyId);
         retireBinding(tx, target, now());
         return { kind: 'revoked' };
       });
@@ -327,7 +324,6 @@ export function createProviderKeyStore(db: Db, now: () => number = Date.now) {
 
     collectCleanup(
       route: ProviderKeyRoute,
-      ownerEnded: (pid: number) => boolean,
       guards: KeyGuards,
     ): Promise<
       KeyChange<{
@@ -338,18 +334,28 @@ export function createProviderKeyStore(db: Db, now: () => number = Date.now) {
     > {
       return mutate(guards, (tx) => {
         const writer = currentWriter(tx, route);
-        if (writer !== undefined && (!Number.isSafeInteger(writer.ownerPid) || writer.ownerPid < 1))
-          throw new ProviderDraftStorageError();
-        if (writer !== undefined && ownerEnded(writer.ownerPid)) {
+        if (writer?.registryScope === registryScope) {
+          // The caller holds the same exclusive file claim the old writer
+          // had to hold before entering the keychain. The old writer is gone.
           tx.update(providerMutations)
             .set({ state: 'cleanup' })
             .where(eq(providerMutations.id, verifyKeyId(writer.id)))
             .run();
+        } else if (writer !== undefined) {
+          // A restored copy may carry another registry's intent. It cannot
+          // authorize any keychain operation in this registry.
+          tx.delete(providerMutations).where(eq(providerMutations.id, writer.id)).run();
         }
         const mutations = tx
           .select({ id: providerMutations.id })
           .from(providerMutations)
-          .where(and(mutationRoute(route), eq(providerMutations.state, 'cleanup')))
+          .where(
+            and(
+              mutationRoute(route),
+              eq(providerMutations.state, 'cleanup'),
+              eq(providerMutations.registryScope, registryScope),
+            ),
+          )
           .orderBy(asc(providerMutations.createdAt), asc(providerMutations.id))
           .limit(CLEANUP_BATCH_SIZE + 1)
           .all();
@@ -360,6 +366,7 @@ export function createProviderKeyStore(db: Db, now: () => number = Date.now) {
             and(
               bindingRoute(route),
               eq(providerRouteBindings.source, 'keychain'),
+              eq(providerRouteBindings.registryScope, registryScope),
               isNotNull(providerRouteBindings.retiredAt),
               isNull(providerRouteBindings.cleanedAt),
             ),
@@ -401,6 +408,7 @@ export function createProviderKeyStore(db: Db, now: () => number = Date.now) {
                 mutationRoute(item.route),
                 eq(providerMutations.id, keyId),
                 eq(providerMutations.state, 'cleanup'),
+                eq(providerMutations.registryScope, registryScope),
               ),
             )
             .run();
@@ -411,6 +419,7 @@ export function createProviderKeyStore(db: Db, now: () => number = Date.now) {
               and(
                 bindingRoute(item.route),
                 eq(providerRouteBindings.keyId, keyId),
+                eq(providerRouteBindings.registryScope, registryScope),
                 isNotNull(providerRouteBindings.retiredAt),
                 isNull(providerRouteBindings.cleanedAt),
               ),

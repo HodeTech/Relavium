@@ -15,6 +15,7 @@ import { globalConfigDir } from '../config/paths.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
+import { isInteractiveTerminal } from '../process/output-mode.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
 import {
   inspectProviderBindingPolicy,
@@ -93,10 +94,13 @@ function isStopping(ctx: DispatchContext): boolean {
 
 function canReviewInteractively(ctx: DispatchContext): boolean {
   return (
-    !ctx.global.json &&
     ctx.invocation !== undefined &&
-    ctx.io.stdinIsTty &&
-    ctx.io.stdoutIsTty &&
+    isInteractiveTerminal({
+      stdoutIsTty: ctx.io.stdoutIsTty,
+      stdinIsTty: ctx.io.stdinIsTty,
+      env: ctx.io.env,
+      json: ctx.global.json,
+    }) &&
     ctx.io.nativeStdin !== undefined &&
     ctx.io.nativeStdout !== undefined
   );

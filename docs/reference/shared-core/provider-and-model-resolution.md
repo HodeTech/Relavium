@@ -251,12 +251,24 @@ that commit. The new binding is still a draft and is ineligible for egress.
 A runtime-active binding must also follow the qualification and dispatch
 ownership checks below before retirement.
 
-An interrupted key write leaves its durable intent. A later command can
-recover it when the prior process has ended, or retry an already-recorded
-cleanup. Cleanup can delete only a retired or abandoned account outside any
-current binding. Removing the local binding happens before keychain deletion
-and remains effective if cleanup needs a retry. Local inspection reads
-recorded authority and custody without retrieving a credential.
+The CLI holds an exclusive SQLite claim in a separate private lock file
+while entering the keychain and updating custody. Kernel release of that
+claim permits another command to recover an interrupted intent. The
+history DB uses full commit synchronization for custody writes. Scope the
+keychain service to the physical owner directory and database identity.
+A copied or replaced registry has its own namespace and requires fresh
+credential entry. It cannot read or delete the original registry's keys.
+
+Cleanup can delete only a retired or abandoned account within the verified
+registry scope and outside any current binding. Removing the local binding
+commits before keychain deletion. A stop after commit keeps the outcome and
+reports pending cleanup when the output is still deliverable. Local
+inspection reads recorded authority and custody without retrieving a key.
+
+The CLI admits keychain custody on verified local APFS and the qualified
+Linux storage profiles. Windows needs native registry ACL verification
+before this custody path can be enabled. Offline route review remains
+available according to the platform rules below.
 
 Built-ins keep their existing standard environment consent and precedence
 on their official routes. For a custom binding select the source explicitly:

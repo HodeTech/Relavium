@@ -336,7 +336,7 @@ async function readProviderDraftCommand(
         }
       : undefined;
   const keyCustody =
-    matchingApproval?.state === 'approved' && inspected.keyBindingRevision !== undefined
+    matchingApproval !== undefined && inspected.keyBindingRevision !== undefined
       ? { state: 'recorded', revision: inspected.keyBindingRevision }
       : undefined;
   if (ctx.global.json)
@@ -364,8 +364,6 @@ async function readProviderDraftCommand(
       );
     else if (matchingApproval?.state === 'approved')
       ctx.io.writeOut('Route approved. Connection activation is pending.\n');
-    else if (matchingApproval?.state === 'expired')
-      ctx.io.writeOut('Route policy expired. Review the route again.\n');
     else ctx.io.writeOut('Route approval required.\n');
   }
   return EXIT_CODES.success;

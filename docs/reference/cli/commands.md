@@ -2056,8 +2056,13 @@ printf '%s' "$PROVIDER_API_KEY" | relavium provider set-key example-ai \
   --route production --binding-policy "$HOME/relavium-bindings.toml" --json
 ```
 
-`provider explain` shows local credential custody when recorded. Account
-checks and runtime qualification follow in connection activation.
+`provider explain` shows local credential custody when recorded. The
+masked prompt has a bounded input and does not run under CI or `--json`.
+Cancelling custom key removal in the terminal exits successfully with the
+binding intact. A copy of the registry needs a fresh credential. For
+qualified local storage profiles, see the
+[credential lifecycle](../shared-core/provider-and-model-resolution.md#approval-and-credential-lifecycle).
+Account checks and runtime qualification follow in connection activation.
 
 ### Machine outcomes and exits
 
@@ -2129,7 +2134,8 @@ Stable reason families include `invalid_definition`, `ambiguous_model`,
 `binding_policy_mismatch`, `binding_policy_expired`,
 `binding_policy_unsupported`, `credential_source_mismatch`,
 `registry_upgrade_required`, `terminal_changed`, `credential_invalid`,
-`confirmation_required` and `write_in_progress`.
+`confirmation_required`, `credential_pipe_required`, `custody_unsupported` and
+`write_in_progress`.
 For an operational failure, prefer the narrow cause already known at the
 operation boundary. In-process UI actions use the same reasons and never
 derive eligibility from formatted stderr.

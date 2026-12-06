@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { setImmediate, setTimeout } from 'node:timers/promises';
-import { password, select } from '@clack/prompts';
+import { select } from '@clack/prompts';
 import { isOwnedStorageFailure, openExistingRegistryWriter } from '@relavium/db';
 import {
   ProviderDraftStorageError,
@@ -24,26 +24,32 @@ import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.j
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
 import { CliError } from '../process/errors.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
+import { isInteractiveTerminal } from '../process/output-mode.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
 import { inspectProviderBindingPolicy } from '../providers/binding-policy.js';
 import { containsProviderCredentialText } from '../providers/definition-text-safety.js';
-import { sameRegistry } from '../providers/draft-registry.js';
+import { providerKeyRegistryScope, sameRegistry } from '../providers/draft-registry.js';
+import { claimProviderKeys, hasSupportedKeyStorage } from '../providers/provider-key-claim.js';
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
 import { writeRecordLines } from '../render/records.js';
+import { stringifyJsonLine } from '../render/sanitize.js';
 import {
   keychainAccount,
   KeychainUnavailableError,
   type KeychainStore,
 } from '../secrets/keychain.js';
 import { readSecretFromStdin } from '../secrets/read-secret.js';
+import {
+  readTerminalSecret,
+  MAX_TERMINAL_SECRET_BYTES,
+  TERMINAL_SECRET_CANCELLED,
+} from '../secrets/terminal-secret.js';
 import type { CommandInput, DispatchContext } from './input.js';
 
 type KeyStore = ReturnType<typeof createProviderKeyStore>;
 type KeyGuards = Parameters<KeyStore['reserve']>[1];
 type Action = 'provider set-key' | 'provider remove-key';
 
-const MAX_KEY_BYTES = 65_536;
-const KEY_PROMPT_CANCELLED = Symbol();
 const REPAIR = {
   invalid_definition: 'Choose an imported provider ID and a declared route ID.',
   draft_not_found: 'Import the provider definition before setting a key.',
@@ -57,6 +63,9 @@ const REPAIR = {
     'The local registry failed its integrity checks. Inspect it or restore a verified backup.',
   credential_source_mismatch:
     'This route uses a different credential source. Change it with relavium provider rebind.',
+  credential_pipe_required:
+    'Provide the API key through a pipe when terminal prompts are disabled.',
+  custody_unsupported: 'Custom key custody needs a verified local registry storage profile.',
   credential_invalid: 'Provide one nonempty API key in a masked prompt or on stdin.',
   credential_unavailable:
     'The OS keychain could not confirm this operation. Unlock it or repair its access and retry.',
@@ -71,8 +80,7 @@ const REPAIR = {
   cancelled: 'Key change cancelled.',
   conflict:
     'The provider approval, credential or registry changed. Inspect the current route and retry.',
-  write_in_progress:
-    'A key change is already in progress for this route. Retry after it has finished.',
+  write_in_progress: 'Another provider key change is in progress. Retry after it finishes.',
   commit_failed: 'The local registry could not save the key change. Check the registry and retry.',
 } as const;
 
@@ -88,25 +96,42 @@ function keyOutcome(
     reason === 'registry_unavailable' ||
     reason === 'invalid_saved_draft' ||
     reason === 'commit_failed';
+  const declined = action === 'provider remove-key' && reason === 'cancelled';
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [
-      { schemaVersion: 1, action, status: failed ? 'failed' : 'refused', reason, ...route },
+      {
+        schemaVersion: 1,
+        action,
+        status: declined ? 'ok' : failed ? 'failed' : 'refused',
+        reason,
+        ...route,
+        ...(declined ? { state: 'draft', credentialState: 'unchanged' } : {}),
+      },
     ]);
   } else {
-    ctx.io.writeErr(REPAIR[reason] + '\n');
+    if (declined) ctx.io.writeOut(REPAIR[reason] + '\n');
+    else ctx.io.writeErr(REPAIR[reason] + '\n');
   }
+  if (declined) return EXIT_CODES.success;
   return failed ? EXIT_CODES.workflowFailed : EXIT_CODES.invalidInvocation;
+}
+
+function canPrompt(ctx: DispatchContext): boolean {
+  return isInteractiveTerminal({
+    stdinIsTty: ctx.io.stdinIsTty,
+    stdoutIsTty: ctx.io.stdoutIsTty,
+    json: ctx.global.json,
+    env: ctx.io.env,
+  });
 }
 
 function interactiveOutput(ctx: DispatchContext) {
   const lifetime = ctx.commandLifetime;
   const io = lifetime?.terminalIo;
   if (
-    ctx.global.json ||
+    !canPrompt(ctx) ||
     lifetime === undefined ||
-    !io?.stdinIsTty ||
-    !io.stdoutIsTty ||
-    io.nativeStdin === undefined ||
+    io?.nativeStdin === undefined ||
     io.nativeStdout === undefined
   )
     return undefined;
@@ -117,7 +142,7 @@ function validKey(raw: string): boolean {
   const trimmed = raw.trim();
   return (
     trimmed !== '' &&
-    Buffer.byteLength(trimmed, 'utf8') <= MAX_KEY_BYTES &&
+    Buffer.byteLength(trimmed, 'utf8') <= MAX_TERMINAL_SECRET_BYTES &&
     !/\p{Cc}/u.test(trimmed)
   );
 }
@@ -125,29 +150,25 @@ function validKey(raw: string): boolean {
 async function readKey(
   ctx: DispatchContext,
   label: string,
-): Promise<string | typeof KEY_PROMPT_CANCELLED | undefined> {
+): Promise<string | typeof TERMINAL_SECRET_CANCELLED | undefined> {
   if (ctx.io.stdinIsTty) {
     const interactive = interactiveOutput(ctx);
     if (interactive === undefined) return undefined;
-    const { lifetime, input, output } = interactive;
+    const { lifetime, input } = interactive;
     const { work } = lifetime;
     const raw = await runSessionPrompt(
       work.invocation,
       lifetime.terminalIo,
       work.assertAdmitting,
       work.failure,
-      (signal) =>
-        password({
-          message: `API key for ${label}`,
-          input,
-          output,
-          signal,
-          validate: (value) =>
-            typeof value === 'string' && validKey(value) ? undefined : REPAIR.credential_invalid,
-        }),
+      (signal) => readTerminalSecret(input, lifetime.terminalIo, label, signal),
       work.signal,
     );
-    return typeof raw === 'symbol' ? KEY_PROMPT_CANCELLED : validKey(raw) ? raw.trim() : undefined;
+    return typeof raw === 'symbol'
+      ? raw
+      : raw !== undefined && validKey(raw)
+        ? raw.trim()
+        : undefined;
   }
   const work = ctx.commandLifetime?.work;
   try {
@@ -190,28 +211,18 @@ async function confirmRemoval(ctx: DispatchContext, route: ProviderKeyRoute) {
   return answer === 'remove' ? 'confirmed' : 'cancelled';
 }
 
-function previousWriterEnded(pid: number): boolean {
-  if (pid === process.pid) return false;
-  try {
-    process.kill(pid, 0);
-  } catch (cause) {
-    return typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'ESRCH';
-  }
-  return false;
-}
-
 async function cleanKeys(
   store: KeyStore,
   route: ProviderKeyRoute,
   keychain: KeychainStore,
   guards: KeyGuards,
 ): Promise<boolean> {
-  const ready = await store.collectCleanup(route, previousWriterEnded, guards);
+  const ready = await store.collectCleanup(route, guards);
   if (ready.kind !== 'collected') return false;
   let completed = !ready.remaining;
   for (const item of ready.items) {
     guards.assertAdmitting?.();
-    if (!guards.verifyRegistry()) return false;
+    if (!guards.verifyRegistry() || !guards.verifyClaim()) return false;
     try {
       keychain.delete(keychainAccount(route.provider, item.keyId));
       const result = await store.acknowledgeCleanup(item, guards);
@@ -229,39 +240,49 @@ async function cleanAfterCommit(
   route: ProviderKeyRoute,
   keychain: KeychainStore,
   guards: KeyGuards,
+  ctx: DispatchContext,
 ): Promise<boolean> {
   try {
     return await cleanKeys(store, route, keychain, guards);
   } catch (cause) {
-    if (isOwnedStorageFailure(cause) || cause instanceof ProviderDraftStorageError) return false;
+    if (
+      ctx.commandLifetime?.work.isStoppedFailure(cause) ||
+      isOwnedStorageFailure(cause) ||
+      cause instanceof ProviderDraftStorageError
+    )
+      return false;
     throw cause;
   }
 }
 
-function reportKeyChange(
+async function reportKeyChange(
   ctx: DispatchContext,
   action: Action,
   route: ProviderKeyRoute,
   state: 'stored' | 'removed' | 'unchanged',
   cleanupComplete: boolean,
   revision?: number,
-): ExitCode {
+): Promise<ExitCode> {
+  // This projection has already committed. The captured terminal port
+  // can deliver it during finite shutdown without admitting another mutation.
+  const lifetime = ctx.commandLifetime;
+  const io = lifetime?.terminalIo ?? ctx.io;
+  if (lifetime?.invocation.registry.budget.remainingMs() === 0) lifetime.work.assertAdmitting();
   if (ctx.global.json) {
-    writeRecordLines(ctx.io, [
-      {
-        schemaVersion: 1,
-        action,
-        status: 'ok',
-        state: 'draft',
-        ...route,
-        credentialState: state,
-        ...(revision === undefined ? {} : { bindingRevision: revision }),
-        ...(!cleanupComplete ? { cleanupPending: true } : {}),
-      },
-    ]);
+    const record = {
+      schemaVersion: 1,
+      action,
+      status: 'ok',
+      state: 'draft',
+      ...route,
+      credentialState: state,
+      ...(revision === undefined ? {} : { bindingRevision: revision }),
+      ...(!cleanupComplete ? { cleanupPending: true } : {}),
+    };
+    await io.writeOutAcknowledged(stringifyJsonLine(record) + '\n');
   } else {
     const label = `${route.provider} / ${route.route}`;
-    ctx.io.writeOut(
+    await io.writeOutAcknowledged(
       state === 'stored'
         ? `Stored the API key for ${label}. Connection activation is pending.\n`
         : state === 'removed'
@@ -269,7 +290,9 @@ function reportKeyChange(
           : `No API key is bound to ${label}.\n`,
     );
     if (!cleanupComplete)
-      ctx.io.writeErr('Keychain cleanup is pending. Retry after restoring keychain access.\n');
+      await io.writeErrAcknowledged(
+        'Keychain cleanup is pending. Check keychain and local registry access, then retry.\n',
+      );
   }
   return EXIT_CODES.success;
 }
@@ -289,7 +312,7 @@ async function persistKey(
   let published = false;
   try {
     guards.assertAdmitting?.();
-    if (!guards.verifyRegistry()) return { kind: 'conflict' as const };
+    if (!guards.verifyRegistry() || !guards.verifyClaim()) return { kind: 'conflict' as const };
     const ref = keychainAccount(target.provider, write.keyId);
     keychain.set(ref, raw);
     if (keychain.get(ref) !== raw) return { kind: 'credential_unavailable' as const };
@@ -321,6 +344,11 @@ export async function providerRouteKeyCommand(
   const subject = { provider: provider.data, route: route.data };
   const policyPath = input.options['bindingPolicy'];
 
+  if (action === 'provider remove-key' && input.options['force'] !== true && !canPrompt(ctx))
+    return keyOutcome(ctx, action, 'confirmation_required', subject);
+  if (action === 'provider set-key' && ctx.io.stdinIsTty && !canPrompt(ctx))
+    return keyOutcome(ctx, action, 'credential_pipe_required', subject);
+
   return withCommandLifetime(ctx, async (owned) => {
     const refuse = (reason: KeyFailure) => keyOutcome(owned, action, reason, subject);
     const home = resolveHomeDir({});
@@ -331,24 +359,39 @@ export async function providerRouteKeyCommand(
     const registry = approvalRegistryState(folder);
     if (registry.kind === 'missing') return refuse('draft_not_found');
     if (registry.kind !== 'regular') return refuse('registry_unavailable');
+    if (!hasSupportedKeyStorage(folder)) return refuse('custody_unsupported');
+    const registryScope = providerKeyRegistryScope(registry);
     const verifyRegistry = () => sameRegistry(registry, approvalRegistryState(folder));
     try {
       const client = acquireCommandResource(owned.commandLifetime, (capture) => {
         const opened = openExistingRegistryWriter(join(folder, 'history.db'), capture);
         return { db: opened.db, close: () => opened.sqlite.close() };
       });
+      let claim: Extract<ReturnType<typeof claimProviderKeys>, { kind: 'held' }> | undefined;
+      const claimKeyChange = () => {
+        const opened = claimProviderKeys(folder, owned.commandLifetime, verifyRegistry);
+        if (opened.kind !== 'held')
+          return opened.kind === 'busy' ? 'write_in_progress' : 'registry_unavailable';
+        claim = opened;
+        return undefined;
+      };
       try {
         if (!verifyRegistry()) return refuse('conflict');
-        const store = createProviderKeyStore(client.db);
-        const { snapshot, binding } = store.inspect(subject);
+        const store = createProviderKeyStore(client.db, registryScope);
+        const { snapshot, binding, latestRevision } = store.inspect(subject);
         if (snapshot === undefined) return refuse('draft_not_found');
         const { approval, draft } = snapshot;
         if (containsProviderCredentialText(draft.definition)) return refuse('invalid_saved_draft');
         const preview = prepareProviderRouteReview(draft.definition, subject.route);
         if (preview === undefined) return refuse('route_not_found');
-        const targetVersion = { ...subject, expectedBindingRevision: binding?.revision ?? null };
+        const targetVersion = {
+          ...subject,
+          expectedBindingRevision: binding?.revision ?? null,
+          expectedLatestRevision: latestRevision,
+        };
         const baseGuards: KeyGuards = {
           verifyRegistry,
+          verifyClaim: () => claim?.verify() === true,
           ...(work === undefined
             ? {}
             : {
@@ -371,12 +414,14 @@ export async function providerRouteKeyCommand(
           await setImmediate();
           work?.assertAdmitting();
           const { createOsKeychainStore } = await import('../secrets/os-keychain.js');
-          const keychain = createOsKeychainStore();
+          const blocked = claimKeyChange();
+          if (blocked !== undefined) return refuse(blocked);
+          const keychain = createOsKeychainStore(`relavium-provider-${registryScope}`);
           await cleanKeys(store, subject, keychain, baseGuards);
           const revoked = await store.revoke(targetVersion, baseGuards);
           if (revoked.kind !== 'revoked' && revoked.kind !== 'unchanged')
             return refuse(revoked.kind);
-          const cleanup = await cleanAfterCommit(store, subject, keychain, baseGuards);
+          const cleanup = await cleanAfterCommit(store, subject, keychain, baseGuards, owned);
           return reportKeyChange(
             owned,
             action,
@@ -428,17 +473,22 @@ export async function providerRouteKeyCommand(
           `${subject.provider} / ${subject.route} (${preview.origin})`,
         );
         if (key === undefined) return refuse('credential_invalid');
-        if (key === KEY_PROMPT_CANCELLED) return refuse('cancelled');
+        if (key === TERMINAL_SECRET_CANCELLED) return refuse('cancelled');
         await setImmediate();
         work?.assertAdmitting();
         const { createOsKeychainStore } = await import('../secrets/os-keychain.js');
-        const keychain = createOsKeychainStore();
+        const blocked = claimKeyChange();
+        if (blocked !== undefined) return refuse(blocked);
+        const keychain = createOsKeychainStore(`relavium-provider-${registryScope}`);
         const written = await persistKey(store, target, key, keychain, guards);
         if (written.kind !== 'published') return refuse(written.kind);
-        const cleanup = await cleanAfterCommit(store, subject, keychain, baseGuards);
+        const cleanup = await cleanAfterCommit(store, subject, keychain, baseGuards, owned);
         return reportKeyChange(owned, action, subject, 'stored', cleanup, written.revision);
       } finally {
-        if (owned.commandLifetime === undefined) client.close();
+        if (owned.commandLifetime === undefined) {
+          claim?.close();
+          client.close();
+        }
       }
     } catch (cause) {
       if (cause instanceof ProviderDraftStorageError) return refuse('invalid_saved_draft');
