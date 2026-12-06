@@ -24,6 +24,7 @@ import {
   type EffortGateResult,
   reconstructSessionState,
   RunEventBus,
+  type RunWorkflowResult,
   type AskUserDelegate,
   type SessionDeps,
   type AgentTurnLimits,
@@ -2050,6 +2051,24 @@ function workflowRuntime(
   };
 }
 
+/** The late-bound writer for an inline run's usage disposition (fresh and resumed paths share it). */
+type InlineUsageDispositionWriter = (
+  disposition: import('./inline-workflow.js').InlineWorkflowUsageDisposition,
+) => Promise<void>;
+
+/** The parent's realized + conservative spend for an inline run, or the local fallback when uncapped. */
+function inlineParentSpent(governor: GovernorWiring | undefined, local: number): number {
+  if (governor === undefined) return local;
+  return governor.realizedCostMicrocents + governor.conservativeState().microcents;
+}
+
+/** Fold one inline run's cost into the turn-local total the next inline run sees. */
+function addInlineRunCost(total: number, result: RunWorkflowResult): number {
+  if (result.status === 'completed') return total + result.costMicrocents;
+  if (result.status === 'failed') return total + (result.costMicrocents ?? 0);
+  return total;
+}
+
 export async function buildChatSession(input: BuildChatSessionOptions): Promise<BuiltChatSession> {
   // Runtime/MCP callbacks retain host options. Never include the transient inputs in those options.
   const opts = { ...input };
@@ -2081,11 +2100,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   let recordInlineUsagePending:
     | ((pending: import('./inline-workflow.js').InlineWorkflowUsagePending) => Promise<void>)
     | undefined;
-  let recordInlineUsageDisposition:
-    | ((
-        disposition: import('./inline-workflow.js').InlineWorkflowUsageDisposition,
-      ) => Promise<void>)
-    | undefined;
+  let recordInlineUsageDisposition: InlineUsageDispositionWriter | undefined;
   // Late-bound after `narrowToWired`: the inline check runs during a turn, never before the builder returns.
   let parentOfferedTools: readonly string[] | undefined;
   let inlineWorkflowCost = 0;
@@ -2114,11 +2129,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       // A second inline run in the same turn must see what the first one spent. The governor carries the
       // parent's realized total (including inline rows folded by `recordInlineCost`) and the conservative
       // commitments; the local total is the fallback for an uncapped session (where it cannot bind anyway).
-      parentSpentMicrocents: () =>
-        workflowGovernor === undefined
-          ? inlineWorkflowCost
-          : workflowGovernor.realizedCostMicrocents +
-            workflowGovernor.conservativeState().microcents,
+      parentSpentMicrocents: () => inlineParentSpent(workflowGovernor, inlineWorkflowCost),
       signal,
       onCost: async (cost) => {
         await recordInlineCost?.(cost);
@@ -2133,8 +2144,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         await workflowGovernor?.recordExternalCommitment(commitment);
       },
     });
-    if (result.status === 'completed') inlineWorkflowCost += result.costMicrocents;
-    else if (result.status === 'failed') inlineWorkflowCost += result.costMicrocents ?? 0;
+    inlineWorkflowCost = addInlineRunCost(inlineWorkflowCost, result);
     return result;
   };
   const workflow = workflowRuntime(opts, context.workingDir, sessionId, providers, runInline);
@@ -2205,15 +2215,18 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       withMcpGrant(opts.oneShot === true ? agent : withBuiltInChatGrants(agent), mcp),
       host,
       deps.tools,
-      opts.askUser !== undefined,
-      opts.oneShot !== true &&
-        opts.askUser !== undefined &&
-        isBuiltInChatAgent(agent) &&
-        verifiedOfficialTextRoute(providers, agent.provider, agent.model) !== undefined,
-      notes,
-      skills,
-      opts.delegation,
-      workflow.wiring,
+      {
+        canAsk: opts.askUser !== undefined,
+        canTextPerspectives:
+          opts.oneShot !== true &&
+          opts.askUser !== undefined &&
+          isBuiltInChatAgent(agent) &&
+          verifiedOfficialTextRoute(providers, agent.provider, agent.model) !== undefined,
+        notes,
+        skills,
+        delegation: opts.delegation,
+        workflows: workflow.wiring,
+      },
     );
     const sessionAgent =
       opts.oneShot === true
@@ -2400,17 +2413,22 @@ function visibleToolGrants(
  * the original (persisted/exported) agent keeps the author's full grant. The dispatch `tool_unavailable`
  * backstop (EA1) still fail-closes anything that slips through.
  */
+interface WiredToolGates {
+  readonly canAsk: boolean;
+  readonly canTextPerspectives: boolean;
+  readonly notes: ChatNotes | undefined;
+  readonly skills: ChatSkills | undefined;
+  readonly delegation: DelegationDelegates | undefined;
+  readonly workflows: BuildChatSessionOptions['workflows'] | undefined;
+}
+
 function narrowToWired(
   agent: AgentDefinition,
   host: ToolHost,
   defs: readonly ToolDef[],
-  canAsk: boolean,
-  canTextPerspectives: boolean,
-  notes: ChatNotes | undefined,
-  skills: ChatSkills | undefined,
-  delegation: DelegationDelegates | undefined,
-  workflows: BuildChatSessionOptions['workflows'] | undefined,
+  gates: WiredToolGates,
 ): AgentDefinition {
+  const { canAsk, canTextPerspectives, notes, skills, delegation, workflows } = gates;
   // The SECOND advertise gate (the first is the engine's `delegateAvailable`, per turn): without `askUser` in this list the
   // tool is dropped from the effective grant even on a driver that wired the delegate (ADR-0132 §1).
   return {
@@ -2636,11 +2654,7 @@ export async function buildResumedChatSession(
   let recordInlineUsagePending:
     | ((pending: import('./inline-workflow.js').InlineWorkflowUsagePending) => Promise<void>)
     | undefined;
-  let recordInlineUsageDisposition:
-    | ((
-        disposition: import('./inline-workflow.js').InlineWorkflowUsageDisposition,
-      ) => Promise<void>)
-    | undefined;
+  let recordInlineUsageDisposition: InlineUsageDispositionWriter | undefined;
   // Late-bound after `narrowToWired`: the inline check runs during a turn, never before the builder returns.
   let parentOfferedTools: readonly string[] | undefined;
   let inlineWorkflowCost = 0;
@@ -2667,11 +2681,7 @@ export async function buildResumedChatSession(
       parentTools: parentOfferedTools,
       onListenerError: opts.onListenerError,
       // Same rule as the fresh path: the governor's realized + conservative totals are the parent's spend.
-      parentSpentMicrocents: () =>
-        workflowGovernor === undefined
-          ? inlineWorkflowCost
-          : workflowGovernor.realizedCostMicrocents +
-            workflowGovernor.conservativeState().microcents,
+      parentSpentMicrocents: () => inlineParentSpent(workflowGovernor, inlineWorkflowCost),
       signal,
       onCost: async (cost) => {
         await recordInlineCost?.(cost);
@@ -2686,8 +2696,7 @@ export async function buildResumedChatSession(
         await workflowGovernor?.recordExternalCommitment(commitment);
       },
     });
-    if (result.status === 'completed') inlineWorkflowCost += result.costMicrocents;
-    else if (result.status === 'failed') inlineWorkflowCost += result.costMicrocents ?? 0;
+    inlineWorkflowCost = addInlineRunCost(inlineWorkflowCost, result);
     return result;
   };
   const workflow = workflowRuntime(opts, context.workingDir, record.id, providers, runInline);
@@ -2762,19 +2771,17 @@ export async function buildResumedChatSession(
     // would have shipped the bound on one of the two ways a chat starts.
     const attached: { handle?: SessionHandle } = {};
     const sessionAgent = withChatOutputDefault(
-      narrowToWired(
-        withMcpGrant(withBuiltInChatGrants(agent), mcp),
-        host,
-        deps.tools,
-        opts.askUser !== undefined,
-        opts.askUser !== undefined &&
+      narrowToWired(withMcpGrant(withBuiltInChatGrants(agent), mcp), host, deps.tools, {
+        canAsk: opts.askUser !== undefined,
+        canTextPerspectives:
+          opts.askUser !== undefined &&
           isBuiltInChatAgent(agent) &&
           verifiedOfficialTextRoute(providers, agent.provider, agent.model) !== undefined,
         notes,
         skills,
-        opts.delegation,
-        workflow.wiring,
-      ),
+        delegation: opts.delegation,
+        workflows: workflow.wiring,
+      }),
       chatOutputSettings(opts.chat),
       officialEndpointOf(deps),
     );

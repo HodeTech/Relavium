@@ -1348,7 +1348,7 @@ export function openOperatorSettings(
           step === draft.steps.money
         ) {
           const text = entry.trim();
-          const dollars = /^[0-9]{1,10}(?:\.[0-9]{1,8})?$/u.test(text) ? Number(text) : Number.NaN;
+          const dollars = /^\d{1,10}(?:\.\d{1,8})?$/u.test(text) ? Number(text) : Number.NaN;
           const microcents = Math.round(dollars * 100_000_000);
           if (
             Number.isSafeInteger(microcents) &&

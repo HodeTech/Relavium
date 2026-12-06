@@ -12,10 +12,14 @@ import {
   type EphemeralAgentSpec,
 } from '@relavium/shared';
 import { parseAgent, serializeAgent, type AgentDefinition } from '@relavium/core';
-import { detectAndParse } from '../authoring/authoring.js';
+import {
+  catalogPath,
+  confineCatalogTarget,
+  detectAndParse,
+  writeAuthoredFile,
+} from '../authoring/authoring.js';
 import { preparePrivateDraft } from '../authoring/private-drafts.js';
 import { PersonalDraftLibrary } from '../authoring/personal-library-store.js';
-import { catalogPath, confineCatalogTarget, writeAuthoredFile } from '../authoring/authoring.js';
 import { discoverAgentDefinitions, type AgentCatalogItem } from '../workflows/catalog.js';
 import { looksLikeProviderKey } from '../render/provider-key-shape.js';
 import { redactSourceExcerpt } from '../render/sanitize.js';
