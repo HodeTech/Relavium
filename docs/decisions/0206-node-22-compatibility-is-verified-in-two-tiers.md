@@ -48,6 +48,19 @@ The Node 22 cache remains isolated from Node 24 (`--force` reads no cache; the j
 `TURBO_TOKEN`/`TURBO_TEAM` blanks stop writes). The Node 22.13.0 floor itself and the Node 22.0.0
 published-CLI check are unchanged.
 
+The scheduled full run executes on the repository's default branch, **`main`**. A regression that
+exists only on `development` and falls outside the per-commit targeted slice is therefore not covered
+by the nightly until it reaches `main`. To run the complete suite on `development`, dispatch the
+workflow against that ref once it is available on the default branch:
+
+```bash
+gh workflow run node-floor-full.yml --ref development
+```
+
+(or choose `development` as the ref for a manual `Node 22 full compatibility` dispatch in the
+Actions UI). GitHub exposes a workflow's scheduled and manual entry points only after the workflow
+is present on the default branch.
+
 ## Consequences
 
 ### Positive

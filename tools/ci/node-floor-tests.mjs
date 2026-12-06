@@ -34,7 +34,7 @@ for (const suite of suites) {
   const result = spawnSync(
     pnpm,
     ['--filter', suite.filter, 'exec', 'vitest', 'run', '--maxWorkers=1', ...suite.files],
-    { stdio: 'inherit', shell: false },
+    { stdio: 'inherit', shell: process.platform === 'win32' },
   );
   if (result.error !== undefined) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
