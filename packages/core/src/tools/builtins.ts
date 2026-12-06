@@ -1681,7 +1681,7 @@ const delegationControlTool = defineBuiltin({
 const authorWorkflowTool = defineBuiltin({
   id: 'author_workflow',
   description:
-    'Create one new project workflow from strict YAML. The host validates it as a generated workflow: read-only project tools only, no secrets, no MCP servers, a manual trigger, text output only, and sandboxed project scope. This is a reviewed file write: the operator approves the destination, and an existing file is never overwritten. After it is saved, request a run with run_workflow.',
+    "Create one new project workflow from strict YAML. The host validates it as a generated workflow: read-only project tools only, no secrets, no MCP servers, a manual trigger, text output only, and sandboxed project scope. A minimal document is `schema_version: '1.0'` plus `workflow: { id, agents: [{ id, provider, model, system_prompt, tools }], nodes: [input, agent, output], edges }`; use inline agents and direct data references. This is a reviewed file write: the operator approves the destination, and an existing file is never overwritten. After it is saved, request a run with run_workflow.",
   args: z
     .object({
       slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/u),
