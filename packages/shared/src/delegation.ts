@@ -60,10 +60,10 @@ export const DELEGATION_DEFAULT_MAX_ACTIVE = 20;
 /** The largest number of worker ids one `delegation_status` call may name. */
 export const DELEGATION_STATUS_MAX_IDS = 256;
 
-/** The default delegation depth: a root chat, its worker, and that worker's own worker. */
+/** The default delegation depth: three worker levels below the root chat (root → w1 → w2 → w3). */
 export const DELEGATION_DEFAULT_MAX_DEPTH = 3;
 
-/** The fixed maximum delegation depth of the engine contract (parent → child → grandchild). */
+/** The fixed maximum delegation depth of the engine contract: three worker levels (root → w1 → w2 → w3). */
 export const DELEGATION_MAX_DEPTH = 3;
 
 /** The standardized input to one delegated agent or workflow. */

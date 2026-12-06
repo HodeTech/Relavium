@@ -367,7 +367,7 @@ export const GlobalConfigSchema = z
         // them; `0` is the documented "no cap" value and never raises a positive operator ceiling.
         chat_max_cost_microcents: nonNegativeInt.optional(),
         chat_max_total_tokens: nonNegativeInt.optional(),
-        delegation_max_active: nonNegativeInt.optional(),
+        delegation_max_active: nonNegativeInt.max(256).optional(),
         delegation_max_depth: z.number().int().min(1).max(DELEGATION_MAX_DEPTH).optional(),
         delegation_child_max_cost_microcents: nonNegativeInt.optional(),
         delegation_child_max_total_tokens: nonNegativeInt.optional(),
@@ -436,9 +436,10 @@ export const ChatConfigSchema = z
     // refuses a new turn once the session's recorded input+output tokens cross it. 0/absent = unbounded.
     max_total_tokens: nonNegativeInt.optional(),
     // Delegation limits (Phase 2.6.N). `delegation_max_active` 0 = unlimited; absent ⇒ the operator default
-    // (20). `delegation_max_depth` is 1–3 (root chat → worker → its worker). The child caps are per worker and
-    // default to none; a positive parent budget no longer silently creates a one-tenth slice.
-    delegation_max_active: nonNegativeInt.optional(),
+    // (20). `delegation_max_depth` is 1–3 worker levels below the root chat (root → w1 → … → w3; 1 = direct
+    // workers only). The child caps are per worker and default to none; a positive parent budget no longer
+    // silently creates a one-tenth slice.
+    delegation_max_active: nonNegativeInt.max(256).optional(),
     delegation_max_depth: z.number().int().min(1).max(DELEGATION_MAX_DEPTH).optional(),
     delegation_child_max_cost_microcents: nonNegativeInt.optional(),
     delegation_child_max_total_tokens: nonNegativeInt.optional(),
