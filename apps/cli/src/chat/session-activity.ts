@@ -12,6 +12,7 @@ import {
 } from '@relavium/shared';
 import { z } from 'zod';
 
+import { sanitizeUntrusted, sanitizeUntrustedInline } from '../render/sanitize.js';
 import { InlineWorkflowSnapshotSchema, type InlineWorkflowSnapshot } from './inline-activity.js';
 
 const WorkerPayloadSchema = z
@@ -24,6 +25,71 @@ const InlinePayloadSchema = z.object({ run: InlineWorkflowSnapshotSchema }).stri
 
 /** The largest serialized inline summary retained; a bigger output is dropped with an explicit history note. */
 const MAX_INLINE_PAYLOAD_CHARS = 64_000;
+
+/** Scrub every string in a nested output before it is written to the local journal. */
+function sanitizedValue(value: unknown): unknown {
+  if (typeof value === 'string') return sanitizeUntrusted(value);
+  if (Array.isArray(value)) return value.map(sanitizedValue);
+  if (typeof value === 'object' && value !== null)
+    return Object.fromEntries(
+      Object.entries(value).map(([key, child]) => [
+        sanitizeUntrustedInline(key),
+        sanitizedValue(child),
+      ]),
+    );
+  return value;
+}
+
+/** The durable form of a worker row: the same summary the sheet draws, with credentials removed at rest. */
+function sanitizedWorker(worker: DelegationSnapshot): DelegationSnapshot {
+  return {
+    ...worker,
+    name: sanitizeUntrustedInline(worker.name),
+    task: sanitizeUntrustedInline(worker.task),
+    ...(worker.question === undefined
+      ? {}
+      : { question: sanitizeUntrustedInline(worker.question) }),
+    ...(worker.error === undefined ? {} : { error: sanitizeUntrusted(worker.error) }),
+    ...(worker.tools === undefined
+      ? {}
+      : { tools: worker.tools.map((tool) => sanitizeUntrustedInline(tool)) }),
+  };
+}
+
+/** The durable form of an inline row: scrub the definition and bounded output before storage. */
+function sanitizedInline(run: InlineWorkflowSnapshot): InlineWorkflowSnapshot {
+  return {
+    ...run,
+    workflowId: sanitizeUntrustedInline(run.workflowId),
+    ...(run.definition === undefined
+      ? {}
+      : {
+          definition: {
+            agents: run.definition.agents.map((agent) => ({
+              id: sanitizeUntrustedInline(agent.id),
+              provider: sanitizeUntrustedInline(agent.provider),
+              model: sanitizeUntrustedInline(agent.model),
+              tools: agent.tools.map((tool) => sanitizeUntrustedInline(tool)),
+            })),
+            nodes: run.definition.nodes.map((node) => ({
+              id: sanitizeUntrustedInline(node.id),
+              type: sanitizeUntrustedInline(node.type),
+              ...(node.agentRef === undefined
+                ? {}
+                : { agentRef: sanitizeUntrustedInline(node.agentRef) }),
+            })),
+            edgeCount: run.definition.edgeCount,
+          },
+        }),
+    ...(run.outputs === undefined
+      ? {}
+      : { outputs: sanitizedValue(run.outputs) as Readonly<Record<string, unknown>> }),
+    ...(run.reason === undefined ? {} : { reason: sanitizeUntrusted(run.reason) }),
+    ...(run.historyNote === undefined
+      ? {}
+      : { historyNote: sanitizeUntrustedInline(run.historyNote) }),
+  };
+}
 
 export interface RestoredSessionActivity {
   readonly workers: readonly DelegationSnapshot[];
@@ -127,14 +193,16 @@ export function recordWorkerActivity(
   },
 ): void {
   const result =
-    outcome.result === undefined ? undefined : outcome.result.slice(0, DELEGATION_RESULT_MAX_CHARS);
+    outcome.result === undefined
+      ? undefined
+      : sanitizeUntrusted(outcome.result.slice(0, DELEGATION_RESULT_MAX_CHARS));
   recordSessionActivity(db, {
     sessionId,
     kind: 'worker',
     refId: outcome.worker.id,
     status: outcome.worker.status,
     payloadJson: JSON.stringify({
-      worker: outcome.worker,
+      worker: sanitizedWorker(outcome.worker),
       ...(result === undefined ? {} : { result }),
     }),
     createdAt: outcome.worker.startedAt,
@@ -144,9 +212,10 @@ export function recordWorkerActivity(
 
 /** Record one settled inline run, dropping an oversized output with an explicit note. */
 export function recordInlineActivity(db: Db, sessionId: string, run: InlineWorkflowSnapshot): void {
-  let stored = run;
-  if (JSON.stringify({ run }).length > MAX_INLINE_PAYLOAD_CHARS) {
-    const { outputs, endedAt, ...summary } = run;
+  const safe = sanitizedInline(run);
+  let stored = safe;
+  if (JSON.stringify({ run: safe }).length > MAX_INLINE_PAYLOAD_CHARS) {
+    const { outputs, endedAt, ...summary } = safe;
     void outputs;
     stored = {
       ...summary,

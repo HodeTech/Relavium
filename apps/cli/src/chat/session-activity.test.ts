@@ -73,6 +73,19 @@ describe('the session activity journal', () => {
     expect(restored.workers.map((entry) => entry.id)).toEqual(['work-1']);
   });
 
+  it('scrubs credentials from the result and inline output before storing them', () => {
+    const secret = `sk-ant-api03-${'a'.repeat(40)}`;
+    recordWorkerActivity(client.db, 's1', { worker, result: `found ${secret}` });
+    recordInlineActivity(client.db, 's1', {
+      ...run,
+      outputs: { review: `use ${secret}` },
+    });
+    const restored = loadSessionActivity(client.db, 's1');
+    expect(JSON.stringify(restored)).not.toContain(secret);
+    expect(restored.workerResults.get('work-1')).toContain('[REDACTED]');
+    expect(JSON.stringify(restored.inline[0]?.outputs)).toContain('[REDACTED]');
+  });
+
   it('drops an oversized inline output with an explicit history note', () => {
     const huge: InlineWorkflowSnapshot = {
       ...run,
