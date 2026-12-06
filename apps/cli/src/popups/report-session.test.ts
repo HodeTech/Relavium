@@ -8,6 +8,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { DelegationSnapshot } from '@relavium/shared';
 
+import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
+
 import { boundAgentView } from '../chat/bound-agent-view.js';
 import { openReportPopup } from './report-session.js';
 import type { ReportKind, ReportsPort } from './report-port.js';
@@ -54,7 +56,7 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
       { kind: 'activity' },
     );
     expect(opened.opened).toBe(true);
-    expect(r.words()).toContain('PR reviewer · completed');
+    expect(r.words()).toContain('PR reviewer');
     const content = r.content(0);
     expect(content.kind).toBe('list');
     if (content.kind !== 'list') return;
@@ -312,6 +314,107 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     expect(refreshed.rows.map((row) => row.id)).toContain('empty-workflows');
   });
 
+  it('copies the refreshed inline report, not the opening snapshot', async () => {
+    const r = reportRig();
+    let copied = '';
+    let live: InlineWorkflowSnapshot = {
+      id: 'run-1',
+      workflowId: 'inline-review',
+      status: 'running' as const,
+      startedAt: 1,
+      elapsedMs: 1_000,
+      costMicrocents: 0,
+      tokens: { input: 0, output: 0 },
+      summary: [{ nodeId: 'start', status: 'completed' as const }],
+    };
+    r.open(
+      {
+        clipboard: (text) => {
+          copied = text;
+          return { kind: 'written', characters: text.length };
+        },
+        activity: {
+          snapshot: () => ({ launching: false, active: undefined, last: undefined }),
+          watch: () => Promise.resolve(),
+          stop: () => Promise.resolve(),
+          inline: { list: () => [live], detail: () => live, stop: () => true },
+        },
+      },
+      { kind: 'activity' },
+    );
+    r.show();
+    await settleWork();
+    r.clock.advance(600);
+    r.press('', { return: true }); // the inline row opens on its detail
+    r.press('', { escape: true }); // back to its menu
+    live = {
+      ...live,
+      status: 'completed',
+      endedAt: 2,
+      costMicrocents: 42,
+      tokens: { input: 10, output: 4 },
+      outputs: { result: 'fresh output' },
+      summary: [
+        { nodeId: 'start', status: 'completed' },
+        { nodeId: 'review', status: 'completed' },
+      ],
+    };
+    r.show();
+    r.clock.advance(600);
+    r.press('', { return: true }); // the detail reads the live record now
+    r.press('c');
+    await settleWork();
+    expect(copied).toContain('Status: completed');
+    expect(copied).toContain('fresh output');
+  });
+
+  it('refreshes the live lists while a running row is highlighted', async () => {
+    const r = reportRig();
+    let run: InlineWorkflowSnapshot = {
+      id: 'run-1',
+      workflowId: 'inline-review',
+      status: 'running' as const,
+      startedAt: 1,
+      elapsedMs: 1_000,
+      costMicrocents: 0,
+      tokens: { input: 0, output: 0 },
+      summary: [{ nodeId: 'start', status: 'completed' as const }],
+    };
+    r.open(
+      {
+        activity: {
+          snapshot: () => ({ launching: false, active: undefined, last: undefined }),
+          watch: () => Promise.resolve(),
+          stop: () => Promise.resolve(),
+          inline: { list: () => [run], detail: () => run, stop: () => true },
+        },
+      },
+      { kind: 'activity' },
+    );
+    r.show();
+    await settleWork();
+    r.clock.advance(600);
+    run = {
+      ...run,
+      status: 'completed',
+      endedAt: 2,
+      costMicrocents: 42,
+      tokens: { input: 10, output: 4 },
+      summary: [
+        { nodeId: 'start', status: 'completed' },
+        { nodeId: 'review', status: 'completed' },
+      ],
+    };
+    r.press('r');
+    const content = r.content(0);
+    expect(content.kind).toBe('list');
+    if (content.kind !== 'list') return;
+    const row = content.rows.find((candidate) => candidate.id === 'inline:run-1');
+    expect(row?.label).toBe('inline-review');
+    expect(row?.detail).toContain('2/2 nodes');
+    expect(row?.tail?.words).toBe('completed');
+  });
+
   it('says a foreground turn is running when no background work exists', () => {
     const r = reportRig({ turn: true });
     const opened = r.open(
@@ -413,7 +516,12 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     const content = r.content(0);
     expect(content.kind).toBe('list');
     if (content.kind !== 'list') return;
-    expect(content.rows.map((row) => row.id)).toEqual(['workflow-watch', 'workflow-stop', 'close']);
+    expect(content.rows.map((row) => row.id)).toEqual([
+      'workflows-saved',
+      'workflow-watch',
+      'workflow-stop',
+      'close',
+    ]);
     expect(content.lead).toContain('Running');
     // A workflow action is never started from a view opened in a running turn: the activity view may open
     // (an inspection), its work may not.
