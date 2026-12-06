@@ -86,7 +86,11 @@ export function createInlineWorkflowActivity(input: {
   };
   return {
     start: (started) => {
-      if (runs.length >= MAX_RUNS) runs.shift();
+      if (runs.length >= MAX_RUNS) {
+        // Drop the oldest settled run before a live one; a running row is what the operator may still need to stop.
+        const settled = runs.findIndex((run) => run.status !== 'running');
+        runs.splice(settled >= 0 ? settled : 0, 1);
+      }
       runs.push({
         id: started.id,
         workflowId: started.workflowId,
