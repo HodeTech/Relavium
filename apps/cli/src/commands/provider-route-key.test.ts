@@ -200,6 +200,44 @@ describe.skipIf(process.platform === 'win32')('custom provider key custody', () 
     expect(remove).toHaveBeenCalledTimes(2);
   });
 
+  it('reports an expired policy in terminal and JSON with a recorded key', async () => {
+    await invoke('provider.import', 'provider.toml');
+    await approve();
+    await setKey();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2090, 0, 2));
+    try {
+      const captured = captureIo();
+      expect(
+        await executeLazyCommand(
+          'provider.explain',
+          { positionals: [provider], options: { route: 'adopted' } },
+          {
+            io: captured.io,
+            global: {
+              cwd: workspace,
+              json: false,
+              color: false,
+              configPath: undefined,
+              verbosity: 'normal',
+            },
+          },
+        ),
+      ).toBe(0);
+      expect(captured.out()).toContain(
+        'Route policy expired. Renew it and review the route again.',
+      );
+      expect(captured.out()).not.toContain('Route approved');
+      expect(await invoke('provider.explain', provider, { route: 'adopted' })).toMatchObject({
+        outcome: {
+          routeApproval: { state: 'expired' },
+          keyCustody: { state: 'recorded', revision: 1 },
+        },
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('keeps both key commands headless in CI even when it receives a pseudo-terminal', async () => {
     const invocation = createCliInvocation({ setExitCode: vi.fn(), exit: vi.fn() });
     for (const action of ['set-key', 'remove-key'] as const) {

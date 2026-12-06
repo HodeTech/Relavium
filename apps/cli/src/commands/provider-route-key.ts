@@ -43,6 +43,8 @@ import {
   readTerminalSecret,
   MAX_TERMINAL_SECRET_BYTES,
   TERMINAL_SECRET_CANCELLED,
+  TERMINAL_SECRET_UNSUPPORTED,
+  isSameSecretTerminal,
 } from '../secrets/terminal-secret.js';
 import type { CommandInput, DispatchContext } from './input.js';
 
@@ -64,7 +66,7 @@ const REPAIR = {
   credential_source_mismatch:
     'This route uses a different credential source. Change it with relavium provider rebind.',
   credential_pipe_required:
-    'Provide the API key through a pipe when terminal prompts are disabled.',
+    'Provide the API key through a pipe when terminal input or paste framing cannot be verified.',
   custody_unsupported: 'Custom key custody needs a verified local registry storage profile.',
   credential_invalid: 'Provide one nonempty API key in a masked prompt or on stdin.',
   credential_unavailable:
@@ -150,10 +152,13 @@ function validKey(raw: string): boolean {
 async function readKey(
   ctx: DispatchContext,
   label: string,
-): Promise<string | typeof TERMINAL_SECRET_CANCELLED | undefined> {
+): Promise<
+  string | typeof TERMINAL_SECRET_CANCELLED | typeof TERMINAL_SECRET_UNSUPPORTED | undefined
+> {
   if (ctx.io.stdinIsTty) {
     const interactive = interactiveOutput(ctx);
-    if (interactive === undefined) return undefined;
+    if (interactive === undefined || !isSameSecretTerminal(interactive.input, interactive.output))
+      return TERMINAL_SECRET_UNSUPPORTED;
     const { lifetime, input } = interactive;
     const { work } = lifetime;
     const raw = await runSessionPrompt(
@@ -186,7 +191,8 @@ async function readKey(
 
 async function confirmRemoval(ctx: DispatchContext, route: ProviderKeyRoute) {
   const interactive = interactiveOutput(ctx);
-  if (interactive === undefined) return 'confirmation_required';
+  if (interactive === undefined || !isSameSecretTerminal(interactive.input, interactive.output))
+    return 'confirmation_required';
   const { lifetime, input, output } = interactive;
   const { work } = lifetime;
   const answer = await runSessionPrompt(
@@ -221,6 +227,7 @@ async function cleanKeys(
   if (ready.kind !== 'collected') return false;
   let completed = !ready.remaining;
   for (const item of ready.items) {
+    await setImmediate();
     guards.assertAdmitting?.();
     if (!guards.verifyRegistry() || !guards.verifyClaim()) return false;
     try {
@@ -361,7 +368,15 @@ export async function providerRouteKeyCommand(
     if (registry.kind !== 'regular') return refuse('registry_unavailable');
     if (!hasSupportedKeyStorage(folder)) return refuse('custody_unsupported');
     const registryScope = providerKeyRegistryScope(registry);
-    const verifyRegistry = () => sameRegistry(registry, approvalRegistryState(folder));
+    if (registryScope === undefined) return refuse('custody_unsupported');
+    const verifyRegistry = () => {
+      const current = approvalRegistryState(folder);
+      return (
+        current.kind === 'regular' &&
+        sameRegistry(registry, current) &&
+        providerKeyRegistryScope(current) === registryScope
+      );
+    };
     try {
       const client = acquireCommandResource(owned.commandLifetime, (capture) => {
         const opened = openExistingRegistryWriter(join(folder, 'history.db'), capture);
@@ -474,6 +489,7 @@ export async function providerRouteKeyCommand(
         );
         if (key === undefined) return refuse('credential_invalid');
         if (key === TERMINAL_SECRET_CANCELLED) return refuse('cancelled');
+        if (key === TERMINAL_SECRET_UNSUPPORTED) return refuse('credential_pipe_required');
         await setImmediate();
         work?.assertAdmitting();
         const { createOsKeychainStore } = await import('../secrets/os-keychain.js');

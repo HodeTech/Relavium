@@ -358,13 +358,15 @@ async function readProviderDraftCommand(
     );
     ctx.io.writeOut(`Route SHA-256 ${preview.routeKey}\n`);
     ctx.io.writeOut(`Definition SHA-256 ${summary.definitionSha256}\n`);
-    if (keyCustody !== undefined)
+    if (matchingApproval?.state === 'expired') {
+      ctx.io.writeOut('Route policy expired. Renew it and review the route again.\n');
+    } else if (matchingApproval?.state === 'approved') {
       ctx.io.writeOut(
-        'Route approved with a recorded API key. Connection activation is pending.\n',
+        keyCustody === undefined
+          ? 'Route approved. Connection activation is pending.\n'
+          : 'Route approved with a recorded API key. Connection activation is pending.\n',
       );
-    else if (matchingApproval?.state === 'approved')
-      ctx.io.writeOut('Route approved. Connection activation is pending.\n');
-    else ctx.io.writeOut('Route approval required.\n');
+    } else ctx.io.writeOut('Route approval required.\n');
   }
   return EXIT_CODES.success;
 }

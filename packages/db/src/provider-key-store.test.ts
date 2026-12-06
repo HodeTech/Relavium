@@ -14,7 +14,7 @@ import {
   openExistingRegistryWriter,
   runMigrations,
 } from './client.js';
-import { createProviderDraftStore } from './provider-draft-store.js';
+import { createProviderDraftStore, ProviderDraftStorageError } from './provider-draft-store.js';
 import { createProviderKeyStore, type ProviderKeyTarget } from './provider-key-store.js';
 
 const definition = {
@@ -64,6 +64,11 @@ async function withKeys(
     if (approved.kind !== 'approved') throw new Error('Expected an approved route.');
     left = openExistingRegistryWriter(database);
     expect(left.sqlite.pragma('synchronous', { simple: true })).toBe(2);
+    if (process.platform === 'darwin') {
+      expect(left.sqlite.pragma('fullfsync', { simple: true })).toBe(1);
+      expect(left.sqlite.pragma('checkpoint_fullfsync', { simple: true })).toBe(1);
+      expect(setup.sqlite.pragma('checkpoint_fullfsync', { simple: true })).toBe(1);
+    }
     right = openExistingRegistryWriter(database);
     return await run(
       createProviderKeyStore(left.db, 'test-physical-registry'),
@@ -125,6 +130,33 @@ describe('provider key custody persistence', () => {
       ).toEqual({ kind: 'revoked' });
       expect(first.inspect(target)).toMatchObject({ latestRevision: 1, binding: undefined });
       expect(await first.reserve(target, guards)).toEqual({ kind: 'conflict' });
+    });
+  });
+
+  it('fails closed for malformed key UUID storage during inspection and cleanup', async () => {
+    await withKeys(async (first, _second, target, setup) => {
+      const reserved = await first.reserve(target, guards);
+      if (reserved.kind !== 'reserved') throw new Error('Expected a write intent.');
+      expect(await first.publish(reserved.write, guards)).toMatchObject({ revision: 1 });
+      setup.sqlite
+        .prepare('update provider_route_bindings set key_id = cast(key_id as blob)')
+        .run();
+      expect(() => first.inspect(target)).toThrow(ProviderDraftStorageError);
+      setup.sqlite
+        .prepare(
+          `insert into provider_mutations
+        (id, provider_id, route_id, approval_revision, owner_pid, state, created_at, registry_scope)
+        values (?, ?, ?, ?, ?, 'cleanup', ?, 'test-physical-registry')`,
+        )
+        .run(
+          reserved.write.keyId,
+          target.provider,
+          target.route,
+          target.approvalRevision,
+          process.pid,
+          Date.now(),
+        );
+      await expect(first.collectCleanup(target, guards)).rejects.toThrow(ProviderDraftStorageError);
     });
   });
 

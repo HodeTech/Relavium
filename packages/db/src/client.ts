@@ -1,7 +1,7 @@
 import { RelaviumError } from '@relavium/shared';
 
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import Database from 'better-sqlite3';
@@ -96,6 +96,12 @@ export class DbOpenError extends RelaviumError {
   }
 }
 
+function syncHistoryCheckpoints(db: Database.Database, path: string): void {
+  if (process.platform === 'darwin' && basename(path) === 'history.db') {
+    withOwnedSqlite(() => db.pragma('checkpoint_fullfsync = ON'));
+  }
+}
+
 /** Open an existing database for short catalog reads without creation or migrations. */
 export function openReadOnlyClient(path: string): DbClient {
   if (path.startsWith('file:') || path === ':memory:') {
@@ -110,6 +116,7 @@ export function openReadOnlyClient(path: string): DbClient {
     opened = withOwnedSqlite(
       () => new Database(path, { readonly: true, fileMustExist: true, timeout: 250 }),
     );
+    syncHistoryCheckpoints(opened, path);
     const db = drizzle(opened, { schema });
     rememberOwnedClient(db, opened);
     return { db, sqlite: opened, path };
@@ -156,7 +163,9 @@ export function openExistingRegistryWriter(
       // The registry can authorize external keychain effects. Its intent and
       // publication records must survive a power loss ahead of those effects.
       sqlite.pragma('synchronous = FULL');
+      if (process.platform === 'darwin') sqlite.pragma('fullfsync = ON');
     });
+    syncHistoryCheckpoints(sqlite, path);
     const db = drizzle(sqlite, { schema });
     rememberOwnedClient(db, sqlite);
     return { db, sqlite, path };
@@ -254,6 +263,7 @@ export function createClient(
     // It was not: `createClient` is the shipping open path. (Setting `busy_timeout` first was measured too,
     // and does NOT help — 15/25 with it first against 17/25 with it second — so the pragma order is left as
     // it was rather than changed on a plausible-sounding theory.)
+    syncHistoryCheckpoints(opened, path);
     withBusyRetry(() => withOwnedSqlite(() => opened.pragma('journal_mode = WAL')));
     withOwnedSqlite(() => opened.pragma('foreign_keys = ON'));
     withOwnedSqlite(() => opened.pragma('busy_timeout = 5000'));

@@ -7,8 +7,8 @@ const KEY_CUSTODY_MIGRATION = 1796595931705;
 const KEY_SCOPE_MIGRATION = 1796597431589;
 const KEY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
-export function verifyKeyId(value: string | null): string {
-  if (value === null || !KEY_ID.test(value)) throw new ProviderDraftStorageError();
+export function verifyKeyId(value: unknown): string {
+  if (typeof value !== 'string' || !KEY_ID.test(value)) throw new ProviderDraftStorageError();
   return value;
 }
 

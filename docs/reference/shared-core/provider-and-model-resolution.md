@@ -254,10 +254,14 @@ ownership checks below before retirement.
 The CLI holds an exclusive SQLite claim in a separate private lock file
 while entering the keychain and updating custody. Kernel release of that
 claim permits another command to recover an interrupted intent. The
-history DB uses full commit synchronization for custody writes. Scope the
-keychain service to the physical owner directory and database identity.
-A copied or replaced registry has its own namespace and requires fresh
-credential entry. It cannot read or delete the original registry's keys.
+history DB uses full commit synchronization for custody writes. On macOS
+it also requests full filesystem synchronization for custody commits
+and history checkpoints. The keychain service is scoped to the device,
+inode and birth timestamp of the owner directory and database. Copying a
+registry to a new file identity gives it a separate namespace and requires
+fresh credential entry. Restore to a new file and replace the old path
+with writers stopped. In-place rewriting of the SQLite file is outside the
+custody restore contract.
 
 Cleanup can delete only a retired or abandoned account within the verified
 registry scope and outside any current binding. Removing the local binding

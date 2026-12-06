@@ -42,15 +42,18 @@ export function isRegistryFile(file: BigIntStats): boolean {
 export function providerKeyRegistryScope({
   parent,
   file,
-}: Extract<DraftRegistryState, { kind: 'regular' }>): string {
+}: Extract<DraftRegistryState, { kind: 'regular' }>): string | undefined {
+  if (parent.birthtimeNs <= 0n || file.birthtimeNs <= 0n) return undefined;
   return createHash('sha256')
     .update(
       JSON.stringify([
         'provider-key-registry-v1',
         parent.dev.toString(),
         parent.ino.toString(),
+        parent.birthtimeNs.toString(),
         file.dev.toString(),
         file.ino.toString(),
+        file.birthtimeNs.toString(),
       ]),
     )
     .digest('hex');

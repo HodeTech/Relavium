@@ -1186,7 +1186,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         repetition: 'single',
         negated: false,
         required: false,
-        description: 'remove the key without an interactive confirmation',
+        description: 'skip removal confirmation for an imported custom route',
         conflicts: [],
         model: false,
       },

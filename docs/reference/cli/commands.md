@@ -2057,7 +2057,14 @@ printf '%s' "$PROVIDER_API_KEY" | relavium provider set-key example-ai \
 ```
 
 `provider explain` shows local credential custody when recorded. The
-masked prompt has a bounded input and does not run under CI or `--json`.
+masked prompt verifies paired input and output and the terminal's
+bracketed-paste mode before accepting a key. It bounds pasted input,
+requires a separate submission after a paste and stays disabled under
+CI and `--json`. During a cooperative
+stop, the prompt keeps input hidden until an arriving paste frame closes.
+For a terminal that cannot reliably close a paste frame, use bounded
+stdin. Forced process termination follows the CLI's finite shutdown
+deadline.
 Cancelling custom key removal in the terminal exits successfully with the
 binding intact. A copy of the registry needs a fresh credential. For
 qualified local storage profiles, see the

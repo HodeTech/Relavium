@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { canonicalJson } from '@relavium/shared';
-import { and, asc, desc, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import {
@@ -150,7 +150,12 @@ function isReferenced(tx: TxDb, keyId: string): boolean {
     tx
       .select({ source: providerRouteBindings.source })
       .from(providerRouteBindings)
-      .where(and(eq(providerRouteBindings.keyId, keyId), isNull(providerRouteBindings.retiredAt)))
+      .where(
+        and(
+          sql`CAST(${providerRouteBindings.keyId} AS TEXT) = ${keyId}`,
+          isNull(providerRouteBindings.retiredAt),
+        ),
+      )
       .get() !== undefined
   );
 }
