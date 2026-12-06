@@ -55,6 +55,7 @@ type DraftRegistryInspection =
       readonly kind: 'found';
       readonly draft: ProviderDraft;
       readonly approval: ProviderRouteApproval | undefined;
+      readonly keyBindingRevision?: number;
       readonly registry: Extract<DraftRegistryState, { kind: 'regular' }>;
     }
   | {
@@ -85,7 +86,11 @@ export async function inspectProviderDraft(
     return { kind: 'registry_unavailable' };
   }
   let found:
-    | { readonly draft: ProviderDraft; readonly approval: ProviderRouteApproval | undefined }
+    | {
+        readonly draft: ProviderDraft;
+        readonly approval: ProviderRouteApproval | undefined;
+        readonly keyBindingRevision?: number;
+      }
     | undefined;
   try {
     if (!sameRegistry(registry, registryState())) return { kind: 'registry_unavailable' };

@@ -299,6 +299,12 @@ const cases: readonly Case[] = [
     options: {},
   },
   {
+    id: 'provider.set-key',
+    argv: ['provider', 'set-key', 'example-ai', '--route', 'eu', '--binding-policy', 'policy.toml'],
+    positionals: ['example-ai'],
+    options: { route: 'eu', bindingPolicy: 'policy.toml' },
+  },
+  {
     id: 'media.prune-temporaries',
     argv: ['media', 'prune-temporaries', '--legacy-offline', '--force'],
     positionals: [],
@@ -322,6 +328,12 @@ const cases: readonly Case[] = [
     argv: ['provider', 'remove-key', 'openai'],
     positionals: ['openai'],
     options: {},
+  },
+  {
+    id: 'provider.remove-key',
+    argv: ['provider', 'remove-key', 'example-ai', '--route', 'eu', '--force'],
+    positionals: ['example-ai'],
+    options: { route: 'eu', force: true },
   },
   {
     id: 'provider.test',

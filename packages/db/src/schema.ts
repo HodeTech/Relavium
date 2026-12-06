@@ -30,6 +30,7 @@ import {
 import { desc, sql } from 'drizzle-orm';
 import {
   check,
+  foreignKey,
   index,
   integer,
   primaryKey,
@@ -162,6 +163,82 @@ export const providerRouteApprovals = sqliteTable(
       'provider_route_approvals_authority_bytes',
       sql`length(CAST(${t.authorityJson} AS BLOB)) <= 1024`,
     ),
+  ],
+);
+
+/** A credential stored for one exact review. The route still needs runtime qualification. */
+export const providerRouteBindings = sqliteTable(
+  'provider_route_bindings',
+  {
+    providerId: text('provider_id').notNull(),
+    routeId: text('route_id').notNull(),
+    revision: integer('revision').notNull(),
+    approvalRevision: integer('approval_revision').notNull(),
+    source: text('source', { enum: ['keychain', 'environment', 'none'] }).notNull(),
+    // A host-generated UUID selects the account in the keychain namespace.
+    keyId: text('key_id'),
+    createdAt: epochMs('created_at').notNull(),
+    retiredAt: epochMs('retired_at'),
+    cleanedAt: epochMs('cleaned_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.providerId, t.routeId, t.revision] }),
+    foreignKey({
+      columns: [t.providerId, t.routeId, t.approvalRevision],
+      foreignColumns: [
+        providerRouteApprovals.providerId,
+        providerRouteApprovals.routeId,
+        providerRouteApprovals.revision,
+      ],
+    }),
+    uniqueIndex('idx_provider_route_bindings_key_id').on(t.keyId),
+    uniqueIndex('idx_provider_route_bindings_current')
+      .on(t.providerId, t.routeId)
+      .where(sql`${t.retiredAt} is null`),
+    check(
+      'provider_route_bindings_revisions',
+      sql`${t.revision} > 0 and ${t.approvalRevision} > 0`,
+    ),
+    check(
+      'provider_route_bindings_source',
+      sql`(${t.source} = 'keychain' and ${t.keyId} is not null)
+        or (${t.source} in ('environment', 'none') and ${t.keyId} is null)`,
+    ),
+    check(
+      'provider_route_bindings_cleanup',
+      sql`${t.cleanedAt} is null or ${t.retiredAt} is not null`,
+    ),
+  ],
+);
+
+/** Durable edit intent exists before entering the platform keychain. */
+export const providerMutations = sqliteTable(
+  'provider_mutations',
+  {
+    id: uuidPk(),
+    providerId: text('provider_id').notNull(),
+    routeId: text('route_id').notNull(),
+    approvalRevision: integer('approval_revision').notNull(),
+    expectedBindingRevision: integer('expected_binding_revision'),
+    ownerPid: integer('owner_pid').notNull(),
+    state: text('state', { enum: ['writing', 'cleanup'] }).notNull(),
+    createdAt: epochMs('created_at').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.providerId, t.routeId, t.approvalRevision],
+      foreignColumns: [
+        providerRouteApprovals.providerId,
+        providerRouteApprovals.routeId,
+        providerRouteApprovals.revision,
+      ],
+    }),
+    uniqueIndex('idx_provider_mutations_one_writer')
+      .on(t.providerId, t.routeId)
+      .where(sql`${t.state} = 'writing'`),
+    index('idx_provider_mutations_route').on(t.providerId, t.routeId, t.state, t.createdAt),
+    check('provider_mutations_owner', sql`${t.ownerPid} > 0 and ${t.approvalRevision} > 0`),
+    check('provider_mutations_state', sql`${t.state} in ('writing', 'cleanup')`),
   ],
 );
 

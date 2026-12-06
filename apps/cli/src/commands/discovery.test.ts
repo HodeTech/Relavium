@@ -95,9 +95,9 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
         'provider validate',
         'provider import',
         'provider explain',
-      'provider init',
-      'provider export',
-      'provider rebind',
+        'provider init',
+        'provider export',
+        'provider rebind',
       ],
     ],
     [['agent'], ['agent', 'agent run']],
@@ -190,8 +190,13 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
     expect(discoverCommands(['gate']).commands[0]?.positionals).toMatchObject([
       { name: 'runId', required: false, variadic: false },
     ]);
+    expect(discoverCommands(['provider', 'set-key']).commands[0]?.options).toMatchObject([
+      { binding: 'route', spellings: ['--route'] },
+      { binding: 'bindingPolicy', spellings: ['--binding-policy'] },
+    ]);
     expect(discoverCommands(['provider', 'remove-key']).commands[0]?.options).toMatchObject([
       { binding: 'force', spellings: ['--force'] },
+      { binding: 'route', spellings: ['--route'] },
     ]);
   });
 

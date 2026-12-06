@@ -239,6 +239,25 @@ until the host admits the credential binding and the runtime qualifies the
 connection. The approval stores neither a credential value nor a credential
 reference.
 
+For a route approved with the OS keychain source, the host can record a
+locally verified key before the runtime connection is enabled. The key is
+entered through a masked prompt or a pipe. A policy-based approval requires
+the same owner-controlled binding policy at reservation and publication.
+The host compares the exact approval, current definition and previous
+binding under the write lock, reserves a fresh account in a durable intent,
+writes and reads it back through the OS keychain, and publishes the new
+binding revision. The previous locally recorded key remains available until
+that commit. The new binding is still a draft and is ineligible for egress.
+A runtime-active binding must also follow the qualification and dispatch
+ownership checks below before retirement.
+
+An interrupted key write leaves its durable intent. A later command can
+recover it when the prior process has ended, or retry an already-recorded
+cleanup. Cleanup can delete only a retired or abandoned account outside any
+current binding. Removing the local binding happens before keychain deletion
+and remains effective if cleanup needs a retry. Local inspection reads
+recorded authority and custody without retrieving a credential.
+
 Built-ins keep their existing standard environment consent and precedence
 on their official routes. For a custom binding select the source explicitly:
 an OS keychain account, an operator-provisioned environment entry or the

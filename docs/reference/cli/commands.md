@@ -1950,7 +1950,8 @@ will use after migration.
 | `provider export <id> [--format toml\|yaml] [--output <file>]` | Export the saved portable definition of an imported draft. |
 | `provider list [--verify]` | Inspect registered connections or request explicit verification. |
 | `provider explain <id> [--route <route>]` | Read an imported draft's state, revision, definition digest and counts from the operator database. Inspect the default or named route's protocol and fingerprint. Each route remains a proposal until the operator approves it. |
-| `provider set-key <id>`, `provider remove-key <id>` | Use masked input on a TTY and the documented bounded stdin path for a pipe. Confirm removal under the existing force/TTY contract. The command publishes no credential in its output. |
+| `provider set-key <id> [--route <id>] [--binding-policy <file>]` | Store a fresh API key for an approved custom route. Select a declared route or omit the flag for `default`. Use a masked terminal prompt or the bounded stdin path for automation. For a policy-approved route, supply the same private policy file. |
+| `provider remove-key <id> [--route <id>] [--force]` | Remove custody for the selected imported route. The terminal defaults to Cancel. Headless removal requires `--force`. |
 | `provider refresh <id> [--route <route>]`, `provider test <id> [--model <model>]`, `provider probe <id> [--model <model>] [--deep]` | Refresh one account's model list, do a minimal connection/model check, or do an explicitly bounded capability test. Network use follows the current approved route. Headless testing with possible charges requires an admitted operator policy and never prompts. |
 | `provider rebind <id> [--route <route>] [--binding-policy <file>]` | Review the exact destination and choose a credential source on a TTY, or supply a private operator policy for the exact route. Save or return the current approval revision while the draft awaits connection activation. |
 | `provider enable <id>`, `provider disable <id>`, `provider remove <id>` | Review the exact connection effect. Explicit confirmation is required for destructive actions. Re-enable revalidates the previous binding before it becomes usable. |
@@ -2046,7 +2047,17 @@ Re-import an existing definition if the registry reports
 `registry_upgrade_required` or if ordinary registry modes need to be
 restored. A registry with missing committed schema or inconsistent approval
 evidence needs inspection or restoration from a verified backup.
-The credential binding and account checks follow in connection activation.
+After selecting the OS keychain source, run `relavium provider set-key
+example-ai`. Pass the same route ID for named routes. For a policy-approved
+route, pipe the key from a secret source and pass its exact policy again.
+
+```bash
+printf '%s' "$PROVIDER_API_KEY" | relavium provider set-key example-ai \
+  --route production --binding-policy "$HOME/relavium-bindings.toml" --json
+```
+
+`provider explain` shows local credential custody when recorded. Account
+checks and runtime qualification follow in connection activation.
 
 ### Machine outcomes and exits
 
@@ -2088,7 +2099,15 @@ or cleanup faults follow the existing infrastructure exit family.
 Successful `provider rebind` adds `approvalRevision` and `credentialSource`.
 Draft inspection includes `routeApproval` for the current definition with
 `state` (`approved` or `expired`), `revision`, `credentialSource` and
-`approvedAt`.
+`approvedAt`. If a keychain binding was recorded for that approval,
+`keyCustody` reports `state: "recorded"` and its `revision` without opening
+the keychain.
+
+Custom `provider set-key` and `provider remove-key` return `state: "draft"`
+with `credentialState` of `stored`, `removed` or `unchanged`. A stored
+key adds `bindingRevision`. `cleanupPending: true` means the local change
+committed and a keychain cleanup remains outstanding. Neither key values nor
+keychain account identifiers appear in these records.
 
 Use `0` for completed or useful partial read/check results, `2` for
 invalid invocation or an unmet local admission precondition, and `1` for
@@ -2109,7 +2128,8 @@ Stable reason families include `invalid_definition`, `ambiguous_model`,
 `invalid_saved_draft`, `unsupported_destination`, `binding_policy_invalid`,
 `binding_policy_mismatch`, `binding_policy_expired`,
 `binding_policy_unsupported`, `credential_source_mismatch`,
-`registry_upgrade_required` and `terminal_changed`.
+`registry_upgrade_required`, `terminal_changed`, `credential_invalid`,
+`confirmation_required` and `write_in_progress`.
 For an operational failure, prefer the narrow cause already known at the
 operation boundary. In-process UI actions use the same reasons and never
 derive eligibility from formatted stderr.

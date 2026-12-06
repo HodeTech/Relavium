@@ -1,0 +1,424 @@
+import { randomUUID } from 'node:crypto';
+import { canonicalJson } from '@relavium/shared';
+import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+
+import type { Db, TxDb } from './client.js';
+import {
+  inspectProviderDraftSnapshot,
+  ProviderDraftStorageError,
+  type ProviderRouteApproval,
+} from './provider-draft-store.js';
+import { withBusyRetryAsync, type AsyncBusyRetryOptions } from './retry.js';
+import { providerMutations, providerRouteBindings } from './schema.js';
+import { hasOwnedClient, withOwnedSqlite } from './storage-failure-facts.js';
+
+export interface ProviderKeyRoute {
+  readonly provider: string;
+  readonly route: string;
+}
+
+interface ProviderKeyVersion extends ProviderKeyRoute {
+  readonly expectedBindingRevision: number | null;
+}
+
+export interface ProviderKeyTarget extends ProviderKeyVersion {
+  readonly routeKey: string;
+  readonly definitionSha256: string;
+  readonly draftRevision: number;
+  readonly approvalRevision: number;
+  readonly authority: ProviderRouteApproval['authority'];
+}
+
+export interface ProviderKeyWrite {
+  readonly target: ProviderKeyTarget;
+  readonly keyId: string;
+}
+
+export type ProviderKeyCleanup = {
+  readonly route: ProviderKeyRoute;
+  readonly keyId: string;
+  readonly source: 'mutation' | 'binding';
+};
+
+interface KeyGuards {
+  readonly verifyRegistry: () => boolean;
+  readonly assertAdmitting?: () => void;
+  readonly verifyPolicy?: (
+    authority: Extract<ProviderRouteApproval['authority'], { kind: 'policy' }>,
+  ) => boolean;
+  readonly sleep?: AsyncBusyRetryOptions['sleep'];
+}
+
+type KeyRefusal = 'conflict' | 'write_in_progress' | 'binding_policy_expired';
+type KeyChange<T> = T | { readonly kind: KeyRefusal };
+
+export class ProviderKeyStorageUpgradeRequired extends Error {
+  constructor() {
+    super('The key custody schema has not been initialized.');
+    this.name = 'ProviderKeyStorageUpgradeRequired';
+  }
+}
+
+// Drizzle migration 0033. A recorded migration with missing tables means data damage.
+const KEY_CUSTODY_MIGRATION = 1796595931705;
+const KEY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const CLEANUP_BATCH_SIZE = 16;
+
+function verifyKeyId(value: string | null): string {
+  if (value === null || !KEY_ID.test(value)) throw new ProviderDraftStorageError();
+  return value;
+}
+
+function requireCustodySchema(db: Db | TxDb): void {
+  const table = (name: string) =>
+    db.get(sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ${name}`);
+  if (table('provider_route_bindings') !== undefined && table('provider_mutations') !== undefined)
+    return;
+  if (
+    table('__drizzle_migrations') === undefined ||
+    db.get(
+      sql`SELECT 1 FROM __drizzle_migrations WHERE created_at >= ${KEY_CUSTODY_MIGRATION} LIMIT 1`,
+    ) !== undefined
+  )
+    throw new ProviderDraftStorageError();
+  throw new ProviderKeyStorageUpgradeRequired();
+}
+
+function bindingRoute({ provider, route }: ProviderKeyRoute) {
+  return and(
+    eq(providerRouteBindings.providerId, provider),
+    eq(providerRouteBindings.routeId, route),
+  );
+}
+
+function mutationRoute({ provider, route }: ProviderKeyRoute) {
+  return and(eq(providerMutations.providerId, provider), eq(providerMutations.routeId, route));
+}
+
+function currentBinding(db: Db | TxDb, route: ProviderKeyRoute) {
+  return db
+    .select()
+    .from(providerRouteBindings)
+    .where(and(bindingRoute(route), isNull(providerRouteBindings.retiredAt)))
+    .get();
+}
+
+function currentWriter(tx: TxDb, route: ProviderKeyRoute) {
+  return tx
+    .select()
+    .from(providerMutations)
+    .where(and(mutationRoute(route), eq(providerMutations.state, 'writing')))
+    .get();
+}
+
+function targetRefusal(
+  tx: TxDb,
+  target: ProviderKeyTarget,
+  now: () => number,
+  guards: KeyGuards,
+): KeyRefusal | undefined {
+  const snapshot = inspectProviderDraftSnapshot(tx, target.provider, target.route);
+  const approval = snapshot?.approval;
+  if (
+    snapshot === undefined ||
+    approval === undefined ||
+    snapshot.draft.revision !== target.draftRevision ||
+    snapshot.draft.definitionSha256 !== target.definitionSha256 ||
+    approval.revision !== target.approvalRevision ||
+    approval.draftRevision !== target.draftRevision ||
+    approval.routeKey !== target.routeKey ||
+    approval.authority.credentialSource !== 'keychain' ||
+    canonicalJson(approval.authority) !== canonicalJson(target.authority) ||
+    (currentBinding(tx, target)?.revision ?? null) !== target.expectedBindingRevision
+  )
+    return 'conflict';
+  if (approval.authority.kind === 'policy') {
+    if (approval.authority.expiresAt <= now()) return 'binding_policy_expired';
+    if (guards.verifyPolicy?.(approval.authority) !== true) return 'conflict';
+    if (approval.authority.expiresAt <= now()) return 'binding_policy_expired';
+  }
+  return undefined;
+}
+
+function retireBinding(tx: TxDb, target: ProviderKeyVersion, at: number): void {
+  const expected = target.expectedBindingRevision;
+  if (expected === null) return;
+  tx.update(providerRouteBindings)
+    .set({ retiredAt: at })
+    .where(and(bindingRoute(target), eq(providerRouteBindings.revision, expected)))
+    .run();
+}
+
+function isReferenced(tx: TxDb, keyId: string): boolean {
+  return (
+    tx
+      .select({ source: providerRouteBindings.source })
+      .from(providerRouteBindings)
+      .where(and(eq(providerRouteBindings.keyId, keyId), isNull(providerRouteBindings.retiredAt)))
+      .get() !== undefined
+  );
+}
+
+function safeRevision(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1) throw new ProviderDraftStorageError();
+  return value;
+}
+
+/** Only custody metadata enters this store. The platform keychain owns the credential value. */
+export function createProviderKeyStore(db: Db, now: () => number = Date.now) {
+  const owned = <T>(action: () => T): T =>
+    hasOwnedClient(db) ? withOwnedSqlite(action) : action();
+  const mutate = <T>(
+    guards: KeyGuards,
+    action: (tx: TxDb) => KeyChange<T>,
+  ): Promise<KeyChange<T>> =>
+    withBusyRetryAsync(
+      () => {
+        guards.assertAdmitting?.();
+        return owned(() =>
+          db.transaction(
+            (tx): KeyChange<T> => {
+              if (!guards.verifyRegistry()) return { kind: 'conflict' };
+              requireCustodySchema(tx);
+              return action(tx);
+            },
+            { behavior: 'immediate' },
+          ),
+        );
+      },
+      {
+        maxAttempts: 8,
+        baseDelayMs: 40,
+        ...(guards.sleep === undefined ? {} : { sleep: guards.sleep }),
+      },
+    );
+
+  return {
+    inspect(route: ProviderKeyRoute) {
+      return owned(() =>
+        db.transaction((tx) => {
+          requireCustodySchema(tx);
+          const snapshot = inspectProviderDraftSnapshot(tx, route.provider, route.route);
+          const binding = currentBinding(tx, route);
+          if (binding?.source === 'keychain') verifyKeyId(binding.keyId);
+          return {
+            snapshot,
+            binding:
+              binding === undefined
+                ? undefined
+                : {
+                    revision: safeRevision(binding.revision),
+                    approvalRevision: safeRevision(binding.approvalRevision),
+                    source: binding.source,
+                  },
+          };
+        }),
+      );
+    },
+
+    reserve(
+      target: ProviderKeyTarget,
+      guards: KeyGuards,
+    ): Promise<KeyChange<{ readonly kind: 'reserved'; readonly write: ProviderKeyWrite }>> {
+      const keyId = randomUUID();
+      return mutate(guards, (tx) => {
+        const reason = targetRefusal(tx, target, now, guards);
+        if (reason !== undefined) return { kind: reason };
+        if (currentWriter(tx, target) !== undefined) return { kind: 'write_in_progress' };
+        if (
+          tx
+            .select({ revision: providerRouteBindings.revision })
+            .from(providerRouteBindings)
+            .where(eq(providerRouteBindings.keyId, keyId))
+            .get() !== undefined
+        )
+          return { kind: 'conflict' };
+        tx.insert(providerMutations)
+          .values({
+            id: keyId,
+            providerId: target.provider,
+            routeId: target.route,
+            approvalRevision: target.approvalRevision,
+            expectedBindingRevision: target.expectedBindingRevision,
+            ownerPid: process.pid,
+            state: 'writing',
+            createdAt: now(),
+          })
+          .run();
+        return { kind: 'reserved', write: { target, keyId } };
+      });
+    },
+
+    publish(
+      { target, keyId }: ProviderKeyWrite,
+      guards: KeyGuards,
+    ): Promise<KeyChange<{ readonly kind: 'published'; readonly revision: number }>> {
+      return mutate(guards, (tx) => {
+        const pending = currentWriter(tx, target);
+        if (
+          pending === undefined ||
+          pending.id !== verifyKeyId(keyId) ||
+          pending.ownerPid !== process.pid ||
+          pending.approvalRevision !== target.approvalRevision ||
+          pending.expectedBindingRevision !== target.expectedBindingRevision
+        )
+          return { kind: 'conflict' };
+        const reason = targetRefusal(tx, target, now, guards);
+        if (reason !== undefined) return { kind: reason };
+        const newest = tx
+          .select({ revision: providerRouteBindings.revision })
+          .from(providerRouteBindings)
+          .where(bindingRoute(target))
+          .orderBy(desc(providerRouteBindings.revision))
+          .limit(1)
+          .get();
+        const revision = safeRevision((newest?.revision ?? 0) + 1);
+        const at = now();
+        retireBinding(tx, target, at);
+        tx.insert(providerRouteBindings)
+          .values({
+            providerId: target.provider,
+            routeId: target.route,
+            revision,
+            approvalRevision: target.approvalRevision,
+            source: 'keychain',
+            keyId,
+            createdAt: at,
+          })
+          .run();
+        tx.delete(providerMutations).where(eq(providerMutations.id, keyId)).run();
+        return { kind: 'published', revision };
+      });
+    },
+
+    abandon(write: ProviderKeyWrite, guards: KeyGuards) {
+      return mutate(guards, (tx) => {
+        tx.update(providerMutations)
+          .set({ state: 'cleanup' })
+          .where(
+            and(
+              mutationRoute(write.target),
+              eq(providerMutations.id, verifyKeyId(write.keyId)),
+              eq(providerMutations.state, 'writing'),
+              eq(providerMutations.ownerPid, process.pid),
+            ),
+          )
+          .run();
+        return { kind: 'done' as const };
+      });
+    },
+
+    revoke(
+      target: ProviderKeyVersion,
+      guards: KeyGuards,
+    ): Promise<KeyChange<{ readonly kind: 'revoked' | 'unchanged' }>> {
+      return mutate(guards, (tx) => {
+        if (currentWriter(tx, target) !== undefined) return { kind: 'write_in_progress' };
+        const binding = currentBinding(tx, target);
+        if ((binding?.revision ?? null) !== target.expectedBindingRevision)
+          return { kind: 'conflict' };
+        if (binding === undefined) return { kind: 'unchanged' };
+        if (binding.source !== 'keychain') return { kind: 'conflict' };
+        verifyKeyId(binding.keyId);
+        retireBinding(tx, target, now());
+        return { kind: 'revoked' };
+      });
+    },
+
+    collectCleanup(
+      route: ProviderKeyRoute,
+      ownerEnded: (pid: number) => boolean,
+      guards: KeyGuards,
+    ): Promise<
+      KeyChange<{
+        readonly kind: 'collected';
+        readonly items: readonly ProviderKeyCleanup[];
+        readonly remaining: boolean;
+      }>
+    > {
+      return mutate(guards, (tx) => {
+        const writer = currentWriter(tx, route);
+        if (writer !== undefined && (!Number.isSafeInteger(writer.ownerPid) || writer.ownerPid < 1))
+          throw new ProviderDraftStorageError();
+        if (writer !== undefined && ownerEnded(writer.ownerPid)) {
+          tx.update(providerMutations)
+            .set({ state: 'cleanup' })
+            .where(eq(providerMutations.id, verifyKeyId(writer.id)))
+            .run();
+        }
+        const mutations = tx
+          .select({ id: providerMutations.id })
+          .from(providerMutations)
+          .where(and(mutationRoute(route), eq(providerMutations.state, 'cleanup')))
+          .orderBy(asc(providerMutations.createdAt), asc(providerMutations.id))
+          .limit(CLEANUP_BATCH_SIZE + 1)
+          .all();
+        const bindings = tx
+          .select({ id: providerRouteBindings.keyId })
+          .from(providerRouteBindings)
+          .where(
+            and(
+              bindingRoute(route),
+              eq(providerRouteBindings.source, 'keychain'),
+              isNotNull(providerRouteBindings.retiredAt),
+              isNull(providerRouteBindings.cleanedAt),
+            ),
+          )
+          .orderBy(asc(providerRouteBindings.revision))
+          .limit(CLEANUP_BATCH_SIZE + 1)
+          .all();
+        const items: ProviderKeyCleanup[] = [
+          ...mutations.slice(0, CLEANUP_BATCH_SIZE).map(({ id }) => ({
+            keyId: verifyKeyId(id),
+            route,
+            source: 'mutation' as const,
+          })),
+          ...bindings.slice(0, CLEANUP_BATCH_SIZE).map(({ id }) => ({
+            keyId: verifyKeyId(id),
+            route,
+            source: 'binding' as const,
+          })),
+        ];
+        for (const item of items) {
+          if (isReferenced(tx, item.keyId)) throw new ProviderDraftStorageError();
+        }
+        return {
+          kind: 'collected',
+          items,
+          remaining: mutations.length > CLEANUP_BATCH_SIZE || bindings.length > CLEANUP_BATCH_SIZE,
+        };
+      });
+    },
+
+    acknowledgeCleanup(item: ProviderKeyCleanup, guards: KeyGuards) {
+      return mutate(guards, (tx) => {
+        const keyId = verifyKeyId(item.keyId);
+        if (isReferenced(tx, keyId)) throw new ProviderDraftStorageError();
+        if (item.source === 'mutation') {
+          tx.delete(providerMutations)
+            .where(
+              and(
+                mutationRoute(item.route),
+                eq(providerMutations.id, keyId),
+                eq(providerMutations.state, 'cleanup'),
+              ),
+            )
+            .run();
+        } else {
+          tx.update(providerRouteBindings)
+            .set({ cleanedAt: now() })
+            .where(
+              and(
+                bindingRoute(item.route),
+                eq(providerRouteBindings.keyId, keyId),
+                isNotNull(providerRouteBindings.retiredAt),
+                isNull(providerRouteBindings.cleanedAt),
+              ),
+            )
+            .run();
+        }
+        return { kind: 'done' as const };
+      });
+    },
+  };
+}

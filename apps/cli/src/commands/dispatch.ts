@@ -982,6 +982,23 @@ function providerExecutor(build: (input: CommandInput) => ProviderCommandArgs): 
   };
 }
 
+function providerKeyExecutor(action: 'set-key' | 'remove-key'): CommandExecutor {
+  return async (input, ctx) => {
+    const name = reqPositional(input, 0, 'name');
+    if (KNOWN_PROVIDER_IDS.some((id) => id === name)) {
+      if (input.options['route'] !== undefined || input.options['bindingPolicy'] !== undefined)
+        throw new CliError(
+          'invalid_invocation',
+          'Route options apply to imported custom providers.',
+        );
+      return withProviderDeps(ctx, (deps) => runProviderCommand({ action, name }, deps));
+    }
+    const { providerRouteKeyCommand } = await import('./provider-route-key.js');
+    if (ctx.invocation?.registry.termination !== undefined) return EXIT_CODES.success;
+    return providerRouteKeyCommand(`provider ${action}`, input, ctx);
+  };
+}
+
 export { buildMediaPruneArgs } from './media-input.js';
 
 // ── the dispatch table ───────────────────────────────────────────────────────
@@ -1018,14 +1035,8 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
   ['models.pricing', executeModelsPricing],
   ['provider.list', providerExecutor(buildProviderListArgs)],
   ['provider.add', providerExecutor(buildProviderAddArgs)],
-  [
-    'provider.set-key',
-    providerExecutor((input) => ({ action: 'set-key', name: reqPositional(input, 0, 'name') })),
-  ],
-  [
-    'provider.remove-key',
-    providerExecutor((input) => ({ action: 'remove-key', name: reqPositional(input, 0, 'name') })),
-  ],
+  ['provider.set-key', providerKeyExecutor('set-key')],
+  ['provider.remove-key', providerKeyExecutor('remove-key')],
   ['provider.test', providerExecutor(buildProviderTestArgs)],
   [
     'provider.validate',

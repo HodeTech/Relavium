@@ -80,6 +80,33 @@ function freezeData<T>(value: T): T {
   return value;
 }
 
+const PROVIDER_ROUTE_OPTION: AuthoredOption = {
+  binding: 'route',
+  spellings: ['--route'],
+  deprecatedSpellings: [],
+  arity: 'required',
+  type: 'string',
+  repetition: 'single',
+  negated: false,
+  required: false,
+  description: 'declared route of the imported provider (defaults to default)',
+  conflicts: [],
+  placeholder: 'id',
+};
+const PROVIDER_BINDING_POLICY_OPTION: AuthoredOption = {
+  binding: 'bindingPolicy',
+  spellings: ['--binding-policy'],
+  deprecatedSpellings: [],
+  arity: 'required',
+  type: 'string',
+  repetition: 'single',
+  negated: false,
+  required: false,
+  description: 'private operator-owned TOML route policy',
+  conflicts: [],
+  placeholder: 'file',
+};
+
 const PORTABLE_PROVIDER_OUTPUT_OPTIONS: readonly AuthoredOption[] = [
   {
     binding: 'format',
@@ -1125,7 +1152,10 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         description: 'provider name (e.g. anthropic)',
       },
     ],
-    options: [],
+    options: [
+      { ...PROVIDER_ROUTE_OPTION, model: false },
+      { ...PROVIDER_BINDING_POLICY_OPTION, model: false },
+    ],
     executorId: 'provider.set-key',
     legacyModelOrder: 20,
   },
@@ -1158,9 +1188,9 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         required: false,
         description: 'remove the key without an interactive confirmation',
         conflicts: [],
-        compatibility: false,
         model: false,
       },
+      { ...PROVIDER_ROUTE_OPTION, model: false },
     ],
     executorId: 'provider.remove-key',
     legacyModelOrder: 22,
@@ -1337,32 +1367,8 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
       },
     ],
     options: [
-      {
-        binding: 'route',
-        spellings: ['--route'],
-        deprecatedSpellings: [],
-        arity: 'required',
-        type: 'string',
-        repetition: 'single',
-        negated: false,
-        required: false,
-        description: 'route ID to approve (defaults to default)',
-        conflicts: [],
-        placeholder: 'id',
-      },
-      {
-        binding: 'bindingPolicy',
-        spellings: ['--binding-policy'],
-        deprecatedSpellings: [],
-        arity: 'required',
-        type: 'string',
-        repetition: 'single',
-        negated: false,
-        required: false,
-        description: 'private operator-owned TOML route policy',
-        conflicts: [],
-        placeholder: 'file',
-      },
+      { ...PROVIDER_ROUTE_OPTION, description: 'route ID to approve (defaults to default)' },
+      PROVIDER_BINDING_POLICY_OPTION,
     ],
     executorId: 'provider.rebind',
     legacyModelOrder: 32,

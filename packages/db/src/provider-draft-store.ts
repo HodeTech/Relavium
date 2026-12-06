@@ -10,11 +10,16 @@ import {
   type ProviderDefinitionV1,
   type ProviderRouteApprovalAuthority,
 } from '@relavium/shared/provider-definition';
-import { and, desc, eq, getTableColumns, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import { withBusyRetry, withBusyRetryAsync, type AsyncBusyRetryOptions } from './retry.js';
-import { llmProviders, providerDefinitionDrafts, providerRouteApprovals } from './schema.js';
+import {
+  llmProviders,
+  providerDefinitionDrafts,
+  providerRouteApprovals,
+  providerRouteBindings,
+} from './schema.js';
 import { hasOwnedClient, withOwnedSqlite } from './storage-failure-facts.js';
 import { epochMsToIso } from './time.js';
 
@@ -235,6 +240,24 @@ function currentDraft(db: Db | TxDb, provider: string): ProviderDraft | undefine
   return row === undefined ? undefined : readDraft(row);
 }
 
+export interface ProviderDraftInspection {
+  readonly draft: ProviderDraft;
+  readonly approval: ProviderRouteApproval | undefined;
+}
+
+/** Use the caller's snapshot when another authority operation must also check the approval. */
+export function inspectProviderDraftSnapshot(
+  db: Db | TxDb,
+  provider: string,
+  route?: string,
+): ProviderDraftInspection | undefined {
+  const draft = currentDraft(db, provider);
+  if (draft === undefined) return undefined;
+  const row =
+    route !== undefined && hasApprovalTable(db) ? currentApproval(db, provider, route) : undefined;
+  return { draft, approval: row === undefined ? undefined : readApproval(row, draft) };
+}
+
 function saveRouteApproval(
   tx: TxDb,
   input: ReturnType<typeof ProviderRouteApprovalInputSchema.parse>,
@@ -295,21 +318,35 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
     inspect(
       provider: string,
       route?: string,
-    ):
-      | {
-          readonly draft: ProviderDraft;
-          readonly approval: ProviderRouteApproval | undefined;
-        }
-      | undefined {
+    ): (ProviderDraftInspection & { readonly keyBindingRevision?: number }) | undefined {
       return owned(() =>
         db.transaction((tx) => {
-          const draft = currentDraft(tx, provider);
-          if (draft === undefined) return undefined;
-          const row =
-            route !== undefined && hasApprovalTable(tx)
-              ? currentApproval(tx, provider, route)
-              : undefined;
-          return { draft, approval: row === undefined ? undefined : readApproval(row, draft) };
+          const snapshot = inspectProviderDraftSnapshot(tx, provider, route);
+          const approval = snapshot?.approval;
+          if (
+            snapshot === undefined ||
+            route === undefined ||
+            approval?.authority.credentialSource !== 'keychain' ||
+            !tableExists(tx, 'provider_route_bindings')
+          )
+            return snapshot;
+          const row = tx
+            .select({ revision: providerRouteBindings.revision })
+            .from(providerRouteBindings)
+            .where(
+              and(
+                eq(providerRouteBindings.providerId, provider),
+                eq(providerRouteBindings.routeId, route),
+                eq(providerRouteBindings.approvalRevision, approval.revision),
+                eq(providerRouteBindings.source, 'keychain'),
+                isNull(providerRouteBindings.retiredAt),
+              ),
+            )
+            .get();
+          if (row === undefined) return snapshot;
+          if (!Number.isSafeInteger(row.revision) || row.revision < 1)
+            throw new ProviderDraftStorageError();
+          return { ...snapshot, keyBindingRevision: row.revision };
         }),
       );
     },

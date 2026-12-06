@@ -172,9 +172,7 @@ describe('provider draft registry', () => {
       store.stage(proposal);
       left.sqlite.exec('DROP TABLE provider_route_approvals');
       expect(() => store.inspect(proposal.id, 'default')).toThrow(ProviderDraftStorageError);
-      left.sqlite.exec(
-        'DELETE FROM __drizzle_migrations WHERE created_at = (SELECT max(created_at) FROM __drizzle_migrations)',
-      );
+      left.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796592989549');
       expect(store.inspect(proposal.id, 'default')?.approval).toBeUndefined();
       left.sqlite.exec('DROP TABLE provider_definition_drafts');
       expect(() => store.inspect(proposal.id, 'default')).toThrow(ProviderDraftStorageError);

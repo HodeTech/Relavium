@@ -335,6 +335,10 @@ async function readProviderDraftCommand(
           approvedAt: approval.approvedAt,
         }
       : undefined;
+  const keyCustody =
+    matchingApproval?.state === 'approved' && inspected.keyBindingRevision !== undefined
+      ? { state: 'recorded', revision: inspected.keyBindingRevision }
+      : undefined;
   if (ctx.global.json)
     writeRecordLines(ctx.io, [
       {
@@ -344,6 +348,7 @@ async function readProviderDraftCommand(
         ...summary,
         ...preview,
         ...(matchingApproval === undefined ? {} : { routeApproval: matchingApproval }),
+        ...(keyCustody === undefined ? {} : { keyCustody }),
       },
     ]);
   else {
@@ -353,7 +358,11 @@ async function readProviderDraftCommand(
     );
     ctx.io.writeOut(`Route SHA-256 ${preview.routeKey}\n`);
     ctx.io.writeOut(`Definition SHA-256 ${summary.definitionSha256}\n`);
-    if (matchingApproval?.state === 'approved')
+    if (keyCustody !== undefined)
+      ctx.io.writeOut(
+        'Route approved with a recorded API key. Connection activation is pending.\n',
+      );
+    else if (matchingApproval?.state === 'approved')
       ctx.io.writeOut('Route approved. Connection activation is pending.\n');
     else if (matchingApproval?.state === 'expired')
       ctx.io.writeOut('Route policy expired. Review the route again.\n');
