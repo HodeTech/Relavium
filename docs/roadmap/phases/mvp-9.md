@@ -1,6 +1,6 @@
 # MVP-9 — Provider, model and MCP management
 
-- **Status**: Implementation started. The offline publisher and provider discovery checkpoints are recorded below.
+- **Status**: The offline publisher and provider discovery checkpoints have landed. Step 2 is in progress on `development`.
 - **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
 - **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
 
@@ -99,7 +99,7 @@ model download, provisioning and administration to its owner.
 ### Readiness to start
 
 The [current roadmap](../current.md#next-work--the-cli-mvp) governs milestone
-order. MVP-5 closed through PR #104. MVP-6 remains active. Its
+order. MVP-5 closed through PR #104 and MVP-6 merged through PR #105. The MVP-6
 [authoring plan](mvp-6.md) and [validation port](../../../packages/authoring/src/validation.ts)
 give MVP-9 an existing boundary for host-supplied model and route facts.
 MVP-6 also writes the agent, session, event and config contracts used by MVP-9.
@@ -143,8 +143,8 @@ before its dependent step starts.
 
 Start each step from its recorded base, run the exact focused checks and the
 repository lint/typecheck/test/build gate on the candidate and update the
-affected reference in the owning commit. Use the maintainer-approved isolated
-MVP-9 branch based on local `development` while the MVP-6 pull request is open.
+affected reference in the owning commit. The maintainer approved resuming on
+`development` after the MVP-6 pull request merged.
 Run two fresh independent review rounds. For each round, verify evidence
 against the pinned change range, fix confirmed findings and commit the
 fixes. Use reviewers covering correctness/compatibility and UX/performance
@@ -202,9 +202,25 @@ clean checkout of `6e0e6117b`.
 
 This checkpoint covers an independent part of Step 2. The versioned registry,
 credential rotation and explicit route rebind, history migration and authoring
-integration remain in Step 2. The shared authoring and session changes are
-still active in MVP-6's `development` work. Resume that integration from its
-accepted checkpoint before taking on the dependent steps.
+integration remain in Step 2. The maintainer authorized merging the isolated
+work after PR #105 landed on `main`. The discovery checkpoint joined
+`development` in `4c9883fef`.
+
+#### Provider draft checkpoint — 2026-12-07
+
+The [portable definition decoder](../../reference/shared-core/provider-and-model-resolution.md#definition-contract),
+[CLI draft commands](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands-proposed)
+and [draft storage](../../reference/shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed)
+landed together in `3f1ab0eb0`. Validation is offline. Import saves an
+inactive draft and preserves an existing connection or conflicting draft.
+The built CLI was exercised with competing imports against a fresh operator
+home. Exactly one definition was saved and inspection returned its digest
+and revision on a fresh invocation.
+
+Step 2 remains open for normalized route preview and approval, credential
+ownership and rotation, portable scaffold and export, compatible history and
+defaults, and integration with the settled authoring facts port. The
+admitted route, protocol and cost gates still govern runtime enablement.
 
 ### Units and dependencies
 

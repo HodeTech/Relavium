@@ -84,17 +84,28 @@ function isPlainData(value: unknown, depth: number): boolean {
 }
 
 function fieldDiagnostic(issue: z.core.$ZodIssue): ProviderDefinitionDiagnostic {
-  const message =
-    issue.code === 'custom'
-      ? issue.message
-      : issue.code === 'unrecognized_keys'
-        ? 'Remove fields outside the v1 provider definition.'
-        : issue.code === 'too_big' || issue.code === 'too_small'
-          ? 'Adjust this value to the documented bounds.'
-          : 'Provide a value matching this field in the v1 provider definition.';
   // Strict objects have schema-owned field names; array positions are the only input-derived parts.
   const fieldPath = issue.path.filter((part): part is string | number => typeof part !== 'symbol');
-  return { code: 'schema', fieldPath, message };
+  return { code: 'schema', fieldPath, message: schemaGuidance(issue) };
+}
+
+function schemaGuidance(issue: z.core.$ZodIssue): string {
+  switch (issue.code) {
+    case 'custom':
+      return issue.message;
+    case 'unrecognized_keys':
+      return 'Remove fields outside the v1 provider definition.';
+    case 'invalid_value':
+      return `Use one of: ${issue.values.map(String).join(', ')}.`;
+    case 'invalid_type':
+      return `Provide a value of type ${issue.expected}.`;
+    case 'too_big':
+      return `Use a value no greater than ${issue.maximum}.`;
+    case 'too_small':
+      return `Use a value of at least ${issue.minimum}.`;
+    default:
+      return 'Provide a value matching this field in the v1 provider definition.';
+  }
 }
 
 /** Read one explicitly selected proposal. This operation has no registry or network authority. */

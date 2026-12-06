@@ -1,6 +1,6 @@
-import { existsSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ProviderDraft } from '@relavium/db/provider-drafts';
+import type { ProviderDraft, StageProviderDraftResult } from '@relavium/db/provider-drafts';
 import {
   CustomProviderIdentitySchema,
   ProviderIdentitySchema,
@@ -47,6 +47,7 @@ function refusedDefinition(
 export function providerValidateCommand(input: CommandInput, ctx: DispatchContext): ExitCode {
   const result = readProviderDefinition(input.positionals[0] ?? '', ctx.global.cwd);
   if (!result.valid) return refusedDefinition(ctx, 'provider validate', result.diagnostics);
+  const localImportIdAllowed = CustomProviderIdentitySchema.safeParse(result.definition.id).success;
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [
       {
@@ -54,12 +55,20 @@ export function providerValidateCommand(input: CommandInput, ctx: DispatchContex
         action: 'provider validate',
         status: 'ok',
         valid: true,
+        localImportIdAllowed,
         provider: result.definition.id,
         definitionSha256: result.definitionSha256,
         diagnostics: [],
       },
     ]);
-  } else ctx.io.writeOut('Provider definition is valid.\n');
+  } else {
+    ctx.io.writeOut('Provider definition is valid.\n');
+    if (!localImportIdAllowed) {
+      ctx.io.writeOut(
+        'This ID is reserved for a built-in provider. Choose a custom ID to import.\n',
+      );
+    }
+  }
   return EXIT_CODES.success;
 }
 
@@ -81,11 +90,46 @@ function refusal(
   action: 'provider import' | 'provider explain',
   reason: string,
   message: string,
+  definitionSha256?: string,
 ): ExitCode {
-  if (ctx.global.json)
-    writeRecordLines(ctx.io, [{ schemaVersion: 1, action, status: 'refused', reason }]);
-  else ctx.io.writeErr(`${message}\n`);
+  if (ctx.global.json) {
+    const validation =
+      definitionSha256 === undefined ? {} : { valid: true, diagnostics: [], definitionSha256 };
+    writeRecordLines(ctx.io, [
+      { schemaVersion: 1, action, status: 'refused', reason, ...validation },
+    ]);
+  } else ctx.io.writeErr(`${message}\n`);
   return EXIT_CODES.invalidInvocation;
+}
+
+function registryFailure(
+  ctx: DispatchContext,
+  action: 'provider import' | 'provider explain',
+  reason: 'commit_failed' | 'registry_unavailable' | 'invalid_saved_draft',
+  definitionSha256?: string,
+): ExitCode {
+  if (ctx.global.json) {
+    writeRecordLines(ctx.io, [
+      {
+        schemaVersion: 1,
+        action,
+        status: 'failed',
+        reason,
+        ...(definitionSha256 === undefined
+          ? {}
+          : { valid: true, diagnostics: [], definitionSha256 }),
+      },
+    ]);
+  } else {
+    ctx.io.writeErr(
+      reason === 'invalid_saved_draft'
+        ? 'The saved provider draft failed integrity checks. Restore a verified local registry backup or use a different provider ID.\n'
+        : action === 'provider import'
+          ? 'Could not save the provider draft. Check access to the local registry and try again.\n'
+          : 'Could not read provider drafts. Check access to the local registry and try again.\n',
+    );
+  }
+  return EXIT_CODES.workflowFailed;
 }
 
 export async function providerImportCommand(
@@ -101,24 +145,46 @@ export async function providerImportCommand(
       action,
       'conflict',
       'Choose a custom provider ID. Built-in provider IDs are reserved.',
+      result.definitionSha256,
     );
   }
-  const [{ openLocalDb }, { createProviderDraftStore }, lifetime] = await Promise.all([
-    import('../db/open.js'),
-    import('@relavium/db/provider-drafts'),
-    import('../process/command-lifetime.js'),
-  ]);
+  const [{ openLocalDb }, { createProviderDraftStore, ProviderDraftStorageError }, lifetime] =
+    await Promise.all([
+      import('../db/open.js'),
+      import('@relavium/db/provider-drafts'),
+      import('../process/command-lifetime.js'),
+    ]);
   if (ctx.invocation?.registry.termination !== undefined) return EXIT_CODES.success;
   return lifetime.withCommandLifetime(ctx, (owned) => {
-    const opened = lifetime.acquireCommandResource(owned.commandLifetime, (capture) =>
-      openLocalDb(resolveHomeDir({}), undefined, capture, {
-        io: owned.io,
-        invocation: owned.invocation,
-      }),
-    );
+    let opened: ReturnType<typeof openLocalDb>;
+    try {
+      opened = lifetime.acquireCommandResource(owned.commandLifetime, (capture) =>
+        openLocalDb(resolveHomeDir({}), undefined, capture, {
+          io: owned.io,
+          invocation: owned.invocation,
+        }),
+      );
+    } catch (cause) {
+      if (owned.commandLifetime?.work.isStoppedFailure(cause) === true) throw cause;
+      return Promise.resolve(
+        registryFailure(owned, action, 'commit_failed', result.definitionSha256),
+      );
+    }
     try {
       owned.commandLifetime?.work.assertAdmitting();
-      const staged = createProviderDraftStore(opened.db).stage(result.definition);
+      let staged: StageProviderDraftResult;
+      try {
+        staged = createProviderDraftStore(opened.db).stage(result.definition);
+      } catch (cause) {
+        return Promise.resolve(
+          registryFailure(
+            owned,
+            action,
+            cause instanceof ProviderDraftStorageError ? 'invalid_saved_draft' : 'commit_failed',
+            result.definitionSha256,
+          ),
+        );
+      }
       switch (staged.kind) {
         case 'reserved_id':
           return Promise.resolve(
@@ -127,6 +193,7 @@ export async function providerImportCommand(
               action,
               'conflict',
               'Choose a custom provider ID. Built-in provider IDs are reserved.',
+              result.definitionSha256,
             ),
           );
         case 'legacy_provider':
@@ -136,6 +203,7 @@ export async function providerImportCommand(
               action,
               'conflict',
               'This ID belongs to a registered connection. Choose a different ID for the draft.',
+              result.definitionSha256,
             ),
           );
         case 'conflict':
@@ -145,6 +213,7 @@ export async function providerImportCommand(
               action,
               'conflict',
               'A different draft already uses this ID. Inspect it with relavium provider explain or choose a different ID.',
+              result.definitionSha256,
             ),
           );
         case 'invalid_definition':
@@ -183,40 +252,54 @@ export async function providerExplainDraftCommand(
   if (!identity.success)
     return refusal(ctx, action, 'invalid_definition', 'Choose a valid provider ID.');
   const path = join(globalConfigDir(resolveHomeDir({})), 'history.db');
-  if (!existsSync(path))
+  let entry: ReturnType<typeof lstatSync> | undefined;
+  try {
+    entry = lstatSync(path, { throwIfNoEntry: false });
+  } catch {
+    return registryFailure(ctx, action, 'registry_unavailable');
+  }
+  if (entry === undefined)
     return refusal(
       ctx,
       action,
-      'invalid_definition',
+      'draft_not_found',
       'No imported draft for this ID. Use relavium provider list for registered connections.',
     );
-  const [{ openReadOnlyClient }, { createProviderDraftStore }] = await Promise.all([
-    import('@relavium/db'),
-    import('@relavium/db/provider-drafts'),
-  ]);
+  if (!entry.isFile()) return registryFailure(ctx, action, 'registry_unavailable');
+  const [{ openReadOnlyClient }, { createProviderDraftStore, ProviderDraftStorageError }] =
+    await Promise.all([import('@relavium/db'), import('@relavium/db/provider-drafts')]);
   if (ctx.invocation?.registry.termination !== undefined) return EXIT_CODES.success;
-  const opened = openReadOnlyClient(path);
+  let draft: ProviderDraft | undefined;
   try {
-    const draft = createProviderDraftStore(opened.db).get(identity.data);
-    if (draft === undefined)
-      return refusal(
-        ctx,
-        action,
-        'invalid_definition',
-        'No imported draft for this ID. Use relavium provider list for registered connections.',
-      );
-    const summary = draftSummary(draft);
-    if (ctx.global.json)
-      writeRecordLines(ctx.io, [{ schemaVersion: 1, action, status: 'ok', ...summary }]);
-    else {
-      ctx.io.writeOut(`${summary.provider} · Draft · Revision ${summary.revision}\n`);
-      ctx.io.writeOut(
-        `${summary.protocol} · ${summary.routeCount} routes · ${summary.modelCount} models\n`,
-      );
-      ctx.io.writeOut(`Definition SHA-256 ${summary.definitionSha256}\nRoute approval required.\n`);
+    const opened = openReadOnlyClient(path);
+    try {
+      draft = createProviderDraftStore(opened.db).get(identity.data);
+    } finally {
+      opened.sqlite.close();
     }
-    return EXIT_CODES.success;
-  } finally {
-    opened.sqlite.close();
+  } catch (cause) {
+    return registryFailure(
+      ctx,
+      action,
+      cause instanceof ProviderDraftStorageError ? 'invalid_saved_draft' : 'registry_unavailable',
+    );
   }
+  if (draft === undefined)
+    return refusal(
+      ctx,
+      action,
+      'draft_not_found',
+      'No imported draft for this ID. Use relavium provider list for registered connections.',
+    );
+  const summary = draftSummary(draft);
+  if (ctx.global.json)
+    writeRecordLines(ctx.io, [{ schemaVersion: 1, action, status: 'ok', ...summary }]);
+  else {
+    ctx.io.writeOut(`${summary.provider} · Draft · Revision ${summary.revision}\n`);
+    ctx.io.writeOut(
+      `${summary.protocol} · ${summary.routeCount} routes · ${summary.modelCount} models\n`,
+    );
+    ctx.io.writeOut(`Definition SHA-256 ${summary.definitionSha256}\nRoute approval required.\n`);
+  }
+  return EXIT_CODES.success;
 }

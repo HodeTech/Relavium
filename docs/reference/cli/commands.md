@@ -1945,7 +1945,7 @@ will use after migration.
 |---|---|
 | `provider add <id>` | Stage a known catalog definition. Add `--base-url <url> --protocol <protocol> [--auth-mode <mode>]` to stage a custom definition. Bare custom input uses the selected protocol's safe default auth. A legacy custom route uses `provider claim-legacy <built-in-id> --as <new-id>` for the reviewed migration. |
 | `provider init <id> [--format toml\|yaml]` | Generate a secret-free scaffold. |
-| `provider validate <file>` | Available in the Step 2 increment. Check one explicitly selected TOML or YAML definition offline. Syntax diagnostics include source positions when available. Schema diagnostics identify the field to repair. |
+| `provider validate <file>` | Available in the Step 2 increment. Check one explicitly selected TOML or YAML definition offline. Syntax diagnostics include source positions when available. Schema diagnostics identify the field to repair. Successful validation reports separately whether the ID can be used for a custom local draft. |
 | `provider import <file>` | Validate and save a local draft. An identical import returns the saved revision. A conflicting definition or an existing registration keeps its current record. The draft requires explicit route approval before it becomes a connection. |
 | `provider export <id> [--format toml\|yaml]` | Export portable data. |
 | `provider list [--verify]` | Inspect registered connections or request explicit verification. |
@@ -2020,19 +2020,18 @@ command manifest.
   A rate override can become effective only for that approved deployment.
   It cannot change the billing class or authorize credit spending.
 
-An operator can validate and import a definition before providing a key.
-The following steps prepare a candidate without contacting the provider.
-The final explanation step gives the reviewed digests needed for a policy file.
+An operator can save either [working definition example](../shared-core/provider-and-model-resolution.md#working-definition-examples) as `example-ai.toml` or `example-ai.yaml` and use the
+current draft commands without contacting the provider.
 
 ```bash
-relavium provider init example-ai --output ./example-ai.toml
-# Fill in the provider's approved API base and any model ids.
 relavium provider validate ./example-ai.toml --json
 relavium provider import ./example-ai.toml
 relavium provider explain example-ai --json
 ```
 
-After admitting the route with
+This sequence returns a definition digest and draft state. In the full
+registry workflow, scaffold with `provider init example-ai --output ./example-ai.toml`
+and fill in the provider API base and model IDs before validation. After admitting the route with
 `provider rebind example-ai` in a TTY, use `provider set-key example-ai`
 for a keychain binding and `provider refresh example-ai` for an explicit
 account list. A headless operator supplies the reviewed policy to rebind.
@@ -2061,7 +2060,7 @@ and `manifestSha256`. No absent value stands in for free or verified.
 | Action family | Additional whitelisted result |
 |---|---|
 | Definition init/export | `format` and a portable normalized definition or the explicit output file outcome. Preserve exact bytes when exporting without `--json`. |
-| Definition validation/import/rebind | `valid`, bounded `diagnostics[]` from the definition schema, and the candidate's `routeKey` and `definitionSha256` when available. Import/rebind adds `state` (`draft`, `active`, `suspended`). |
+| Definition validation/import/rebind | `valid`, bounded `diagnostics[]` from the definition schema, and the candidate's `routeKey` and `definitionSha256` when available. Successful validation adds `localImportIdAllowed`, which checks reserved IDs without reading the registry. Import/rebind adds `state` (`draft`, `active`, `suspended`) on success. |
 | Provider connection/test/probe/explain | `state` and typed evidence for authentication, discovery, compatibility and usage, when evaluated. Probe evidence reports each check's verdict and reason. It contains neither payload nor prompts. |
 | Model mutation/explain | `scope` when relevant, new preference state, or typed availability and price evidence with unit and provenance. |
 | Catalog operations | `installed`, `retained` or `pinned` generation as applicable. Status includes `ageSeconds`, `trustState` and last-attempt outcome. Diff includes bounded counts and typed change items; a truncated result gives a visible count. |
@@ -2080,7 +2079,8 @@ Stable reason families include `invalid_definition`, `ambiguous_model`,
 `discovery_incomplete`, `provider_rate_limited`, `unsupported_profile`,
 `price_unavailable`, `credit_cap_required`, `outcome_unknown`,
 `catalog_offline`, `catalog_stale`, `catalog_revoked`,
-`catalog_integrity_failed`, `conflict`, `cancelled` and `commit_failed`.
+`catalog_integrity_failed`, `conflict`, `cancelled`, `commit_failed`,
+`draft_not_found`, `registry_unavailable` and `invalid_saved_draft`.
 For an operational failure, prefer the narrow cause already known at the
 operation boundary. In-process UI actions use the same reasons and never
 derive eligibility from formatted stderr.

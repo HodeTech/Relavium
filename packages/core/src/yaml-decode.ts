@@ -1,5 +1,8 @@
 import { RelaviumError } from '@relavium/shared/relavium-error';
 import {
+  Composer,
+  CST,
+  Parser,
   type DocumentOptions,
   type LineCounter,
   type ParseOptions,
@@ -9,7 +12,6 @@ import {
   type YAMLError,
   YAMLParseError,
   isAlias,
-  isCollection,
   isScalar,
   parse as parseYaml,
   parseDocument,
@@ -132,23 +134,23 @@ export function decodeRestrictedYaml(
   }
   const check = duplicateKeyCheck();
   const options = profile(counter, check.ask);
-  const document = parseDocument(text, options);
+  const [document] = Array.from(
+    new Composer(options).compose(restrictedTokens(text, counter, maxDepth), true, text.length),
+  );
+  if (document === undefined) throw new YamlDecodeInvariantError();
   const [fault] = check.settle(document.errors);
   if (fault !== undefined) throw fault;
   if (document.directives.yaml.version !== '1.2' || document.warnings.length > 0) {
     throw new RestrictedYamlError('unsupported_syntax', document.warnings[0]?.pos[0]);
   }
   visit(document, {
-    Node(_key, node, path) {
+    Node(_key, node) {
       if (
         isAlias(node) ||
         node.tag !== undefined ||
         ('anchor' in node && node.anchor !== undefined)
       ) {
         throw new RestrictedYamlError('unsupported_syntax', node.range?.[0]);
-      }
-      if (isCollection(node) && path.filter(isCollection).length >= maxDepth) {
-        throw new RestrictedYamlError('nesting_limit', node.range?.[0]);
       }
     },
     Pair(_key, pair) {
@@ -161,6 +163,32 @@ export function decodeRestrictedYaml(
     },
   });
   return document.toJS(options);
+}
+
+/** Bound nested collections on the parser's concrete tokens before recursive composition. */
+function* restrictedTokens(
+  text: string,
+  counter: LineCounter,
+  maxDepth: number,
+): Generator<CST.Token> {
+  let hasDocument = false;
+  for (const token of new Parser(counter.addNewLine).parse(text)) {
+    if (token.type === 'document') {
+      if (hasDocument) throw new RestrictedYamlError('unsupported_syntax', token.offset);
+      hasDocument = true;
+      checkTokenNesting(token.value, maxDepth);
+    }
+    yield token;
+  }
+}
+
+function checkTokenNesting(token: CST.Token | null | undefined, remaining: number): void {
+  if (!CST.isCollection(token)) return;
+  if (remaining === 0) throw new RestrictedYamlError('nesting_limit', token.offset);
+  for (const item of token.items) {
+    checkTokenNesting(item.key, remaining - 1);
+    checkTokenNesting(item.value, remaining - 1);
+  }
 }
 
 /** The one decode profile; only the duplicate-key check differs between the two ways of running it. */

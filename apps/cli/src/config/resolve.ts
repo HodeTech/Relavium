@@ -14,7 +14,7 @@ import {
   type ReviewerSettings,
 } from '@relavium/shared';
 
-import { CliError } from '../process/errors.js';
+import { CliError } from '../process/cli-error.js';
 
 /**
  * The **pure** config-resolution merge — no file IO, so it is unit-testable in isolation. (It was

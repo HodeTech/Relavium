@@ -1,5 +1,6 @@
 /** Thin filesystem/exit adapter for the ADR-0111 emitted ESM graph guard of an ordinary build. */
 import { readFileSync } from 'node:fs';
+import { isBuiltin } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BundleClosureError, checkBundleClosure } from './closure.mjs';
@@ -7,15 +8,44 @@ import { MODE_EVIDENCE, emittedInventory } from './inventory.mjs';
 
 const packageDirectory = fileURLToPath(new URL('../../apps/cli/', import.meta.url));
 
+function checkProviderValidationImports(outputs) {
+  const entry = Object.entries(outputs).find(
+    ([, output]) => output.entryPoint === 'src/commands/provider-definition.ts',
+  )?.[0];
+  if (entry === undefined)
+    throw new BundleClosureError(
+      'PROVIDER_DEFINITION_ENTRY',
+      'portable commands need a lazy entry',
+    );
+  const allowedParsers = new Set(['yaml', 'smol-toml', 'zod', 'zod/v4']);
+  const pending = new Set([entry]);
+  for (const path of pending) {
+    for (const edge of outputs[path].imports) {
+      if (edge.kind !== 'import-statement') continue;
+      if (!edge.external) pending.add(edge.path);
+      else if (!isBuiltin(edge.path) && !allowedParsers.has(edge.path)) {
+        throw new BundleClosureError(
+          'PROVIDER_DEFINITION_IMPORT',
+          `offline provider validation loads ${edge.path}`,
+        );
+      }
+    }
+  }
+}
+
 try {
   // An ordinary build is map-free: its metafile is the only unpublished file it may leave in dist.
+  const metafile = JSON.parse(
+    readFileSync(join(packageDirectory, 'dist/metafile-esm.json'), 'utf8'),
+  );
   const report = checkBundleClosure({
-    metafile: JSON.parse(readFileSync(join(packageDirectory, 'dist/metafile-esm.json'), 'utf8')),
+    metafile,
     manifest: JSON.parse(readFileSync(join(packageDirectory, 'package.json'), 'utf8')),
     files: emittedInventory(packageDirectory, { privateFiles: ['metafile-esm.json'] }),
     modeEvidence: MODE_EVIDENCE,
     maps: 'none',
   });
+  checkProviderValidationImports(metafile.outputs);
   console.log(
     `✓ CLI finite ESM closure: ${report.outputs.length} output(s), ${report.inputs.length} input(s), ` +
       `${report.dependencies.length} declared external dependencies; engine inlined; map-free; ` +

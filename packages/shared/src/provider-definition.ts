@@ -52,8 +52,10 @@ const apiProtocol = z.enum(['openai-chat', 'openai-responses', 'anthropic-messag
 const auth = z.strictObject({
   mode: z.enum(['bearer', 'x-api-key', 'api-key', 'x-goog-api-key', 'none']),
 });
+// The URL format checker normalizes its output. Check the authored spelling separately.
+const urlSyntax = z.url();
 const baseUrl = z
-  .url()
+  .string()
   .max(2048)
   .refine((value) => {
     if (utf8ByteLength(value) > 2048 || /[\s\\?#]/u.test(value) || invisible.test(value))
@@ -64,24 +66,27 @@ const baseUrl = z
       authority !== null &&
       !authority.hasCredentials &&
       !unsafePath.test(path) &&
-      (authority.scheme === 'https' || (authority.scheme === 'http' && literalLoopback.test(value)))
+      (authority.scheme === 'https' ||
+        (authority.scheme === 'http' && literalLoopback.test(value))) &&
+      urlSyntax.safeParse(value).success
     );
-  }, 'Use an HTTPS API base or a literal loopback HTTP base without credentials, a query or a fragment.');
+  }, 'Use an HTTPS API base or a literal loopback HTTP base without credentials, a query or a fragment.')
+  .meta({ format: 'uri' });
 
 const publicLink = z
-  .url()
+  .string()
   .max(2048)
   .refine((value) => {
-    const authority = extractEgressAuthority(value);
-    return (
-      authority?.scheme === 'https' &&
-      !authority.hasCredentials &&
-      utf8ByteLength(value) <= 2048 &&
-      !/[\s\\]/u.test(value) &&
-      !invisible.test(value) &&
-      !isPrivateOrLocalHost(authority.host)
-    );
-  }, 'Use a public HTTPS link without credentials.');
+    if (utf8ByteLength(value) > 2048 || /[\s\\?#]/u.test(value) || invisible.test(value))
+      return false;
+    const authored = extractEgressAuthority(value);
+    if (authored?.scheme !== 'https' || authored.hasCredentials) return false;
+    const normalized = urlSyntax.safeParse(value);
+    if (!normalized.success) return false;
+    const authority = extractEgressAuthority(normalized.data);
+    return authority !== null && !isPrivateOrLocalHost(authority.host);
+  }, 'Use a public HTTPS link without credentials, a query or a fragment.')
+  .meta({ format: 'uri' });
 
 const preset = z.enum([
   'openai-chat-compatible-v1',
@@ -129,6 +134,14 @@ const compatibility = z.strictObject({
 });
 
 const positive = z.int().positive();
+function boundedArray<Item extends z.ZodType>(item: Item, limit: number) {
+  return z
+    .custom<unknown[]>((value) => Array.isArray(value) && value.length <= limit, {
+      message: `Use a list with at most ${limit} entries.`,
+    })
+    .pipe(z.array(item).max(limit));
+}
+
 const limits = z.strictObject({
   max_concurrency: positive.optional(),
   request_timeout_ms: positive.optional(),
@@ -201,7 +214,9 @@ const model = z.strictObject({
   capabilities: capabilities.optional(),
   reasoning: z
     .strictObject({
-      effortValues: z.array(utf8String(32)).min(1).max(16).optional(),
+      effortValues: boundedArray(utf8String(32), 16)
+        .refine((values) => values.length > 0, 'Provide at least one effort value.')
+        .optional(),
       budgetTokens: z
         .strictObject({ min: z.int().nonnegative(), max: positive.optional() })
         .optional(),
@@ -243,18 +258,15 @@ const definition = z.strictObject({
       data_use_note: utf8String(2048).optional(),
     })
     .optional(),
-  routes: z
-    .array(z.strictObject({ ...routeFields, id: routeId }))
-    .max(16)
-    .optional(),
-  models: z.array(model).max(500).optional(),
-  model_overrides: z
-    .array(z.strictObject({ model: UpstreamModelIdSchema, compat: compatibility }))
-    .max(64)
-    .optional(),
+  routes: boundedArray(z.strictObject({ ...routeFields, id: routeId }), 15).optional(),
+  models: boundedArray(model, 500).optional(),
+  model_overrides: boundedArray(
+    z.strictObject({ model: UpstreamModelIdSchema, compat: compatibility }),
+    64,
+  ).optional(),
   billing: z
     .strictObject({
-      class: z.enum(['metered', 'credits', 'plan', 'free', 'local', 'unknown']),
+      class: z.enum(['metered', 'credits', 'plan', 'free', 'local', 'unknown']).optional(),
       unit: utf8String(128).optional(),
       description: utf8String(2048).optional(),
     })
@@ -264,6 +276,20 @@ const definition = z.strictObject({
 export type ProviderDefinitionV1 = z.infer<typeof definition>;
 type Route = Pick<ProviderDefinitionV1, 'protocol' | 'base_url' | 'auth' | 'preset' | 'compat'>;
 type Issue = (path: (string | number)[], message: string) => void;
+
+const usageLayouts = {
+  'openai-chat': ['openai', 'deepseek', 'evren'],
+  'openai-responses': ['responses'],
+  'anthropic-messages': ['anthropic'],
+  gemini: ['gemini'],
+} satisfies Record<Route['protocol'], readonly string[]>;
+
+const reasoningControls = {
+  'openai-chat': ['openai-effort', 'deepseek-thinking', 'evren-thinking'],
+  'openai-responses': ['openai-effort'],
+  'anthropic-messages': ['anthropic-thinking'],
+  gemini: ['gemini-thinking'],
+} satisfies Record<Route['protocol'], readonly string[]>;
 
 function checkRoute(route: Route, path: (string | number)[], issue: Issue): void {
   if (route.auth.mode === 'none' && !literalLoopback.test(route.base_url)) {
@@ -297,6 +323,25 @@ function checkCompatibility(
   if (overlay.reasoning_continuation === 'responses-encrypted' && protocol !== 'openai-responses') {
     issue([...path, 'reasoning_continuation'], 'Encrypted continuation belongs to Responses.');
   }
+  const layouts: readonly string[] = usageLayouts[protocol];
+  if (overlay.usage_layout !== undefined && !layouts.includes(overlay.usage_layout)) {
+    issue([...path, 'usage_layout'], 'Choose a usage layout for this protocol.');
+  }
+  const controls: readonly string[] = reasoningControls[protocol];
+  if (
+    overlay.reasoning_control !== undefined &&
+    overlay.reasoning_control !== 'omit' &&
+    !controls.includes(overlay.reasoning_control)
+  ) {
+    issue([...path, 'reasoning_control'], 'Choose a reasoning control for this protocol.');
+  }
+  if (
+    overlay.error_profile !== undefined &&
+    overlay.error_profile !== 'standard' &&
+    protocol !== 'openai-chat'
+  ) {
+    issue([...path, 'error_profile'], 'This error profile belongs to Chat Completions.');
+  }
 }
 
 /** Decode definition data. The host still owns normalized deployment identity and approval. */
@@ -309,10 +354,10 @@ export const ProviderDefinitionV1Schema = definition.superRefine((value, context
     else routes.set(route.id, route);
     checkRoute(route, ['routes', index], issue);
   }
-  const models = new Map<string, Route>();
+  const modelProtocols = new Map<string, Set<Route['protocol']>>();
   const ids = new Set((value.models ?? []).map(({ id }) => id));
   const aliases = new Set<string>();
-  const seenIds = new Set<string>();
+  const deployments = new Set<string>();
   for (const [index, model] of (value.models ?? []).entries()) {
     const { context_tokens: contextTokens, max_output_tokens: maxOutputTokens } =
       model.limits ?? {};
@@ -331,13 +376,19 @@ export const ProviderDefinitionV1Schema = definition.superRefine((value, context
         ['models', index, 'reasoning', 'budgetTokens', 'max'],
         'Maximum must be at least the minimum.',
       );
-    if (seenIds.has(model.id))
-      issue(['models', index, 'id'], 'Use a unique model ID within this provider.');
-    seenIds.add(model.id);
-    const route = routes.get(model.route ?? 'default');
-    if (route === undefined)
+    const routeId = model.route ?? 'default';
+    const route = routes.get(routeId);
+    const deployment = JSON.stringify([routeId, model.id]);
+    if (deployments.has(deployment))
+      issue(['models', index, 'id'], 'Use a unique model ID within this route.');
+    deployments.add(deployment);
+    if (route === undefined) {
       issue(['models', index, 'route'], 'Choose a route declared by this provider.');
-    else models.set(model.id, route);
+    } else {
+      const protocols = modelProtocols.get(model.id) ?? new Set<Route['protocol']>();
+      protocols.add(route.protocol);
+      modelProtocols.set(model.id, protocols);
+    }
     if (model.alias !== undefined) {
       if (ids.has(model.alias) || aliases.has(model.alias))
         issue(['models', index, 'alias'], 'Choose a unique alias distinct from exact model IDs.');
@@ -349,12 +400,9 @@ export const ProviderDefinitionV1Schema = definition.superRefine((value, context
     if (overrides.has(override.model))
       issue(['model_overrides', index, 'model'], 'Use one override per exact model ID.');
     overrides.add(override.model);
-    checkCompatibility(
-      (models.get(override.model) ?? value).protocol,
-      override.compat,
-      ['model_overrides', index, 'compat'],
-      issue,
-    );
+    for (const protocol of modelProtocols.get(override.model) ?? [value.protocol]) {
+      checkCompatibility(protocol, override.compat, ['model_overrides', index, 'compat'], issue);
+    }
   }
 });
 

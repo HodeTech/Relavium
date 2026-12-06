@@ -50,6 +50,14 @@ combinations. Requests remain bound to approved routes, protected output
 caps, the host's auth and header ownership, the engine's deadlines and
 usage contract. Portable profiles contain only the specified data.
 
+Chat Completions accepts the `openai`, `deepseek` and `evren` usage
+layouts and the corresponding `openai-effort`, `deepseek-thinking` and
+`evren-thinking` controls. Responses accepts `responses` and
+`openai-effort`. Anthropic Messages and Gemini use their own layouts and
+thinking controls. All protocols accept `omit` for reasoning control.
+The named `deepseek` and `evren` error profiles apply to Chat Completions.
+An exact model override must fit every declared route for that model.
+
 ## Streaming and failure
 
 - Responses maps text, function-call arguments and item identities from typed

@@ -49,6 +49,90 @@ describe('portable provider definitions v1 (ADR-0186)', () => {
       );
   });
 
+  it('checks authored URL syntax before URL parsing and keeps the accepted spelling', () => {
+    const authored = 'https://API.example.com:443/v1/';
+    expect(ProviderDefinitionV1Schema.parse({ ...definition, base_url: authored }).base_url).toBe(
+      authored,
+    );
+    const route = (base_url: string) =>
+      ProviderDefinitionV1Schema.safeParse({ ...definition, base_url, auth: { mode: 'none' } });
+    expect(route('http://127.0.0.1:11434/v1').success).toBe(true);
+    expect(route('http://127.1:11434/v1').success).toBe(false);
+    for (const base_url of [
+      'https://api.example.com/a/../v1',
+      'https://api.example.com/a/%2e%2e/v1',
+      'https://api.example.com/a\\v1',
+      'https://api.example.com/\tv1',
+    ]) {
+      expect(ProviderDefinitionV1Schema.safeParse({ ...definition, base_url }).success).toBe(false);
+    }
+    for (const docs of [
+      'https://docs.example.com/signup?invite=test',
+      'https://docs.example.com/signup#test',
+      'https://１２７。０。０。１/signup',
+    ]) {
+      expect(ProviderDefinitionV1Schema.safeParse({ ...definition, links: { docs } }).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it('rejects over-limit arrays before validating their individual entries', () => {
+    const probe = ProviderDefinitionV1Schema.safeParse({
+      ...definition,
+      models: Array.from({ length: 501 }, () => ({})),
+      routes: Array.from({ length: 16 }, () => ({})),
+    });
+    if (probe.success) throw new Error('Expected bounds violations.');
+    expect(probe.error.issues.map(({ path }) => path).sort()).toEqual([['models'], ['routes']]);
+    expect(
+      ProviderDefinitionV1Schema.safeParse({ ...definition, billing: { description: 'Example' } })
+        .success,
+    ).toBe(true);
+  });
+
+  it('checks native compatibility field values on default, named and model-scoped profiles', () => {
+    const probe = ProviderDefinitionV1Schema.safeParse({
+      ...definition,
+      compat: { usage_layout: 'anthropic' },
+      routes: [
+        {
+          id: 'responses',
+          protocol: 'openai-responses',
+          base_url: definition.base_url,
+          auth: definition.auth,
+          compat: { error_profile: 'evren' },
+        },
+      ],
+      models: [{ id: 'Team/Model-1', route: 'responses' }],
+      model_overrides: [
+        { model: 'Team/Model-1', compat: { reasoning_control: 'gemini-thinking' } },
+      ],
+    });
+    if (probe.success) throw new Error('Expected incompatible profile settings.');
+    expect(probe.error.issues.map(({ path }) => path)).toEqual([
+      ['compat', 'usage_layout'],
+      ['routes', 0, 'compat', 'error_profile'],
+      ['model_overrides', 0, 'compat', 'reasoning_control'],
+    ]);
+  });
+
+  it('preserves an identical opaque model ID on distinct routes', () => {
+    const overlay = {
+      ...definition,
+      routes: [
+        {
+          id: 'other-region',
+          protocol: 'openai-chat',
+          base_url: 'https://another.example.com/v1',
+          auth: definition.auth,
+        },
+      ],
+      models: [{ id: 'Team/Model-1' }, { id: 'Team/Model-1', route: 'other-region' }],
+    };
+    expect(ProviderDefinitionV1Schema.parse(overlay)).toEqual(overlay);
+  });
+
   it('refuses ambiguous route, model and alias declarations with field-specific issues', () => {
     const result = ProviderDefinitionV1Schema.safeParse({
       ...definition,

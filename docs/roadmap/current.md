@@ -684,7 +684,10 @@ remains open and adds ADR-0195 admission/recovery as a prerequisite to ADR-0194 
 0a/0b and producer-specific gates before the first reviewed private/generated tool-free text/data workflow;
 0c (remaining profiles and producers, including media) remains owed independently. No marked production
 launch or general follow-up close-out is qualified yet.
-The implementation queue is **MVP-7 → MVP-9 → MVP-10**; MVP-9 has started on its isolated branch.
+The product delivery order remains **MVP-7 → MVP-9 → MVP-10**. The maintainer approved
+continuing the [MVP-9 provider and model foundation](phases/mvp-9.md#provider-draft-checkpoint--2026-12-07)
+on `development` after PR #105. The MVP-7 network-policy review still governs the
+MCP integration and product activation gates.
 
 **Owed before v0.2.0 (recorded rulings):** the liveness-1 ruling (a 0.1.x run settled by a newer reconcile, MVP-1
 1b); the superset-safe URL-password reading (A4); the ReDoS vector in a cloned repository's workflow defaults (M8);

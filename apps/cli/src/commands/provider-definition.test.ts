@@ -1,6 +1,15 @@
-import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createClient } from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { readProviderDefinition } from '../providers/definition-file.js';
@@ -90,6 +99,11 @@ describe('provider validate', () => {
     ],
     ['YAML tag', 'example.yaml', yaml.replace('name: Example AI', 'name: !!str Example AI')],
     ['second YAML document', 'example.yaml', yaml + '---\n{}\n'],
+    [
+      'excessive YAML nesting',
+      'example.yaml',
+      yaml + 'deep: ' + '['.repeat(40) + '1' + ']'.repeat(40),
+    ],
     ['TOML table depth', 'example.toml', toml + '[a.b.c.d.e.f.g.h.i.j.k.l.m]\ntest = 1\n'],
     ['non-data TOML timestamp', 'example.toml', 'description = 2026-12-01T00:00:00Z\n' + toml],
   ])('refuses %s before a provider can use it', async (_label, file, source) => {
@@ -139,6 +153,13 @@ describe('provider validate', () => {
       expect(result.out + result.err).not.toMatch(/SENTINEL|private/u);
     }
   });
+
+  it('suggests supported enum values without echoing the rejected value', async () => {
+    writeFileSync(join(cwd, 'bad.yaml'), yaml.replace('openai-chat', 'WRONG_PROTOCOL_SENTINEL'));
+    const output = await validate('bad.yaml', false);
+    expect(output.err).toContain('openai-chat, openai-responses, anthropic-messages, gemini');
+    expect(output.err).not.toContain('WRONG_PROTOCOL_SENTINEL');
+  });
 });
 
 describe('provider draft lifecycle', () => {
@@ -165,17 +186,104 @@ describe('provider draft lifecycle', () => {
       modelCount: 1,
     });
     writeFileSync(join(cwd, 'different.toml'), toml.replace('/v1', '/different'));
-    expect(await invoke('import', 'different.toml')).toMatchObject({
-      code: 2,
-      out: '{"schemaVersion":1,"action":"provider import","status":"refused","reason":"conflict"}\n',
+    const conflict = await invoke('import', 'different.toml');
+    expect(conflict).toMatchObject({ code: 2, err: '' });
+    expect(JSON.parse(conflict.out)).toEqual({
+      schemaVersion: 1,
+      action: 'provider import',
+      status: 'refused',
+      reason: 'conflict',
+      valid: true,
+      diagnostics: [],
+      definitionSha256: readProviderDefinitionDigest('different.toml'),
     });
     expect(await invoke('explain', 'example-ai')).toEqual(explained);
   });
 
   it('keeps an unopened home untouched for an invalid import or a missing draft', async () => {
     writeFileSync(join(cwd, 'reserved.toml'), toml.replace('example-ai', 'openai'));
+    expect(JSON.parse((await validate('reserved.toml')).out)).toMatchObject({
+      valid: true,
+      localImportIdAllowed: false,
+    });
     expect((await invoke('import', 'reserved.toml')).code).toBe(2);
-    expect((await invoke('explain', 'example-ai')).code).toBe(2);
+    const missing = await invoke('explain', 'example-ai');
+    expect(missing.code).toBe(2);
+    expect(JSON.parse(missing.out)).toMatchObject({ reason: 'draft_not_found' });
     expect(existsSync(join(cwd, '.relavium'))).toBe(false);
   });
+
+  it('emits controlled machine outcomes for an inaccessible registry on both entry points', async () => {
+    writeFileSync(join(cwd, 'example.toml'), toml);
+    mkdirSync(join(cwd, '.relavium', 'history.db'), { recursive: true });
+
+    const imported = await invoke('import', 'example.toml');
+    expect(imported).toMatchObject({ code: 1, err: '' });
+    expect(JSON.parse(imported.out)).toEqual({
+      schemaVersion: 1,
+      action: 'provider import',
+      status: 'failed',
+      reason: 'commit_failed',
+      valid: true,
+      diagnostics: [],
+      definitionSha256: readProviderDefinitionDigest('example.toml'),
+    });
+
+    const explained = await invoke('explain', 'example-ai');
+    expect(explained).toMatchObject({ code: 1, err: '' });
+    expect(JSON.parse(explained.out)).toEqual({
+      schemaVersion: 1,
+      action: 'provider explain',
+      status: 'failed',
+      reason: 'registry_unavailable',
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses a linked history path during inspection',
+    async () => {
+      writeFileSync(join(cwd, 'example.toml'), toml);
+      expect((await invoke('import', 'example.toml')).code).toBe(0);
+      const history = join(cwd, '.relavium', 'history.db');
+      const relocated = join(cwd, 'copied.db');
+      renameSync(history, relocated);
+      symlinkSync(relocated, history);
+
+      const explained = await invoke('explain', 'example-ai');
+      expect(explained.code).toBe(1);
+      expect(JSON.parse(explained.out)).toMatchObject({ reason: 'registry_unavailable' });
+    },
+  );
+
+  it('reports invalid saved drafts consistently and preserves the row for recovery', async () => {
+    writeFileSync(join(cwd, 'example.toml'), toml);
+    expect((await invoke('import', 'example.toml')).code).toBe(0);
+    const opened = createClient(join(cwd, '.relavium', 'history.db'));
+    const marker = '0'.repeat(64);
+    try {
+      opened.sqlite
+        .prepare('UPDATE provider_definition_drafts SET definition_sha256 = ?')
+        .run(marker);
+      const inspected = await invoke('explain', 'example-ai');
+      const repeated = await invoke('import', 'example.toml');
+      for (const result of [inspected, repeated]) {
+        expect(result).toMatchObject({ code: 1, err: '' });
+        expect(JSON.parse(result.out)).toMatchObject({
+          status: 'failed',
+          reason: 'invalid_saved_draft',
+        });
+      }
+      expect(
+        opened.sqlite.prepare('SELECT definition_sha256 FROM provider_definition_drafts').get(),
+      ).toEqual({ definition_sha256: marker });
+    } finally {
+      opened.sqlite.close();
+    }
+  });
 });
+
+function readProviderDefinitionDigest(file: string): string {
+  const parsed = readProviderDefinition(file, cwd);
+  if (!parsed.valid) throw new Error('Expected a valid test definition.');
+  return parsed.definitionSha256;
+}
