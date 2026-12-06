@@ -522,6 +522,17 @@ export class BudgetGovernor {
     this.#warningArmed = true;
   }
 
+  /**
+   * An owner wrote an externally-owned conservative commitment and its durable write rejected. The debit stays
+   * (the provider may already have billed it), but the conservative record is now known not to be durable: the
+   * sticky flag qualifies the surface and the next barrier surfaces the failure once.
+   */
+  noteExternalCommitmentFailure(cause: unknown): void {
+    this.#commitmentFailure ??= new CommitmentDurabilityError(cause);
+    this.#durabilityBroken = true;
+    this.#warningArmed = true;
+  }
+
   /** Trusted engine ownership activation; Step 10 supplies this only after observed authorization ACK. */
   activateDispatchAllowance(params: {
     readonly nodeId: string;
