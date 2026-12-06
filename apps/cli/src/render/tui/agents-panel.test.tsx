@@ -53,6 +53,7 @@ describe('the delegated-agents dock', () => {
       worker({ id: 'two', name: 'tester', status: 'completed', endedAt: now }),
     ];
     expect(agentsPanelHeight({ open: false, selected: 0 }, workers.length)).toBe(1);
+    expect(agentsPanelHeight({ open: false, selected: 0 }, 0, 2)).toBe(1);
     expect(agentsPanelHeight({ open: true, selected: 0 }, 8)).toBe(8);
 
     const collapsed = render(
@@ -65,7 +66,7 @@ describe('the delegated-agents dock', () => {
     );
     await new Promise((resolve) => setImmediate(resolve));
     expect(collapsed.lastFrame()).toContain('Agents · 1 working · 1 settled');
-    expect(collapsed.lastFrame()).toContain('↓ details');
+    expect(collapsed.lastFrame()).toContain('↓ open');
     expect(collapsed.lastFrame()).not.toContain('tester');
 
     const open = render(
@@ -126,6 +127,21 @@ describe('the delegated-agents dock', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(open.lastFrame()).toContain('3 more · /activity');
     expect(open.lastFrame()).not.toContain('worker 6');
+  });
+
+  it('draws a workflow-only work status beside the agents line', async () => {
+    const onlyWorkflows = render(
+      createElement(AgentsPanel, {
+        workers: [],
+        workflows: 2,
+        state: { open: false, selected: 0 },
+        nowMs: 1,
+        color: false,
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(onlyWorkflows.lastFrame()).toContain('Workflows · 2 workflows');
+    expect(onlyWorkflows.lastFrame()).toContain('↓ open');
   });
 
   it('draws nothing when no worker is live or recent', () => {

@@ -546,6 +546,8 @@ interface ChatViewProps {
    * {@link ChatStoreSnapshot.agentsPanel}, so both chat hosts share one key model.
    */
   readonly workers?: readonly DelegationSnapshot[] | undefined;
+  /** This chat's report ports, so the one-line work dock can count its inline workflows. */
+  readonly reports?: ReportsPort | undefined;
   readonly agentsPanel?: AgentsPanelState | undefined;
   /** When the `/` palette is open it owns the bottom of the view, so the idle prompt + footer are suppressed (2.5.C S3b). */
   readonly paletteOpen?: boolean;
@@ -1168,13 +1170,18 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   const workers = props.workers ?? [];
   const agentsPanel = props.agentsPanel ?? { open: false, selected: 0 };
   const visibleWorkers = visibleAgents(workers, props.nowMs);
+  const activityPort = props.reports?.activity;
+  const hosted = activityPort?.snapshot();
+  const workflowCount =
+    (activityPort?.inline?.list().length ?? 0) +
+    (hosted?.active !== undefined || hosted?.last !== undefined ? 1 : 0);
   const agentPanelRows =
     props.cardDocked === true ||
     props.hidden === true ||
     props.displaySuspended === true ||
     props.paletteOpen === true
       ? 0
-      : agentsPanelHeight(agentsPanel, visibleWorkers.length);
+      : agentsPanelHeight(agentsPanel, visibleWorkers.length, workflowCount);
   // The chat's grid (unit 9, `chat-grid.ts`): a margin the host owns and a content column that holds every word a person or a model wrote. Computed
   // ONCE here and read by every part of the frame, so the transcript, the live region and the prompt block cannot disagree about where the content is.
   // `grid` is the width as the host reports it (a suspended terminal, whose width is not a number, has no grid and so no transcript rows); `chromeGrid`
@@ -1564,15 +1571,16 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
         />
       )}
 
-      {/* The delegated-agents dock (Phase 2.6.N): a one-line status at rest, expanded by `Down` on an empty composer.
-          It sits between the conversation and the prompt block so it reads as part of the composer, and it is drawn
-          even while a turn runs: watching delegated work is the reason it exists. */}
+      {/* The work dock (Phase 2.6.N): a one-line status, opened by `Down` on an empty composer into the same
+          agents/workflows sheet `/activity` uses. It sits between the conversation and the prompt block so it
+          reads as part of the composer, and it is drawn even while a turn runs: watching work is why it exists. */}
       {props.cardDocked !== true &&
         props.hidden !== true &&
         props.displaySuspended !== true &&
         props.paletteOpen !== true && (
           <AgentsPanel
             workers={workers}
+            workflows={workflowCount}
             state={agentsPanel}
             nowMs={props.nowMs}
             color={color}
@@ -3227,61 +3235,36 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     }
     // A pending approval OWNS the keyboard (never opens the palette): the card has taken every key before this point.
     const approvalPending = props.store.getSnapshot().approval !== undefined;
-    // The delegated-agents dock (Phase 2.6.N). `Down` on an empty composer opens it — the key OpenCode and the
-    // comparable agent TUIs use for their bottom sheet — and the dock then owns the arrows while it is expanded.
-    // `Esc` is deliberately NOT its close key while a turn runs: mid-turn Esc is the abort, and a dock must not
-    // take that away. At an idle prompt `Esc` closes it; at the last row `Down` closes it in either state.
+    // The work sheet (agents and workflows). `Down` on an empty composer opens the same bottom sheet `/activity`
+    // uses — the key OpenCode and the comparable agent TUIs use — and the sheet owns the arrows while it is open.
+    // It is offered when this chat has any work, so an ordinary empty composer still keeps `Down` for history
+    // recall. The sheet is an inspection: it opens through a running turn, and its stop/watch actions keep the
+    // turn gate.
     const dockWorkers =
       props.delegationHost === undefined
         ? []
         : visibleAgents(props.delegationHost.list(), Date.now());
+    const activityPort = props.reports?.activity;
+    const hosted = activityPort?.snapshot();
+    const hasWork =
+      dockWorkers.length > 0 ||
+      (activityPort?.inline?.list().length ?? 0) > 0 ||
+      hosted?.active !== undefined ||
+      hosted?.last !== undefined;
     if (
       !approvalPending &&
-      dockWorkers.length > 0 &&
+      popups !== undefined &&
+      activityPort !== undefined &&
+      hasWork &&
       editorRef.current.text === '' &&
-      attachmentsRef.current.length === 0
+      attachmentsRef.current.length === 0 &&
+      key.downArrow === true &&
+      key.ctrl !== true &&
+      key.meta !== true &&
+      key.shift !== true
     ) {
-      const current = props.store.getSnapshot().agentsPanel;
-      const selected = Math.max(0, Math.min(current.selected, dockWorkers.length - 1));
-      const plain = key.ctrl !== true && key.meta !== true && key.shift !== true;
-      if (!current.open && key.downArrow === true && plain) {
-        props.store.setAgentsPanel(true, selected, dockWorkers.length);
-        return;
-      }
-      if (current.open) {
-        if (key.upArrow === true && plain) {
-          props.store.setAgentsPanel(true, Math.max(0, selected - 1), dockWorkers.length);
-          return;
-        }
-        if (key.downArrow === true && plain) {
-          if (selected >= dockWorkers.length - 1)
-            props.store.setAgentsPanel(false, selected, dockWorkers.length);
-          else props.store.setAgentsPanel(true, selected + 1, dockWorkers.length);
-          return;
-        }
-        if (key.escape === true && !isRunning) {
-          props.store.setAgentsPanel(false, selected, dockWorkers.length);
-          return;
-        }
-        if (char === 's' && plain) {
-          const worker = dockWorkers[selected];
-          if (worker !== undefined) {
-            const stopped = props.delegationHost?.stop(worker.id) === true;
-            props.store.note(
-              stopped
-                ? `Stop requested for ${worker.name} · its recorded result is retained.`
-                : `${worker.name} had already settled; nothing was stopped.`,
-            );
-          }
-          return;
-        }
-        if (key.return === true && plain) {
-          if (popups !== undefined && props.reports?.activity !== undefined)
-            openPopupRoute(popups, { kind: 'report', line: { kind: 'activity' } });
-          else props.store.note('Worker details are unavailable in this chat.');
-          return;
-        }
-      }
+      openPopupRoute(popups, { kind: 'report', line: { kind: 'activity' } });
+      return;
     }
     // Open the palette on a literal '/' at an idle, EMPTY prompt — the discovery entry point (never mid-approval).
     if (
@@ -3710,6 +3693,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             composerCursor={drawing === undefined}
             surface="standalone-chat"
             provider={props.provider}
+            reports={props.reports}
             running={chatIsBusy({
               turnRunning: running,
               shellBusy,

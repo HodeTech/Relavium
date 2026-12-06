@@ -1272,7 +1272,8 @@ function stepItems(
 ): LegendItem[] {
   const items: LegendItem[] = [];
   if (state.content.kind === 'list') {
-    if (state.content.tabs !== undefined) items.push({ keys: POPUP_KEYS.adjust, verb: 'list' });
+    if (state.content.tabs !== undefined)
+      items.push({ keys: POPUP_KEYS.adjust, verb: state.content.tabs.verb ?? 'list' });
     items.push(...listItems(state, page()));
   }
   if (spec.integerEntry === true) {

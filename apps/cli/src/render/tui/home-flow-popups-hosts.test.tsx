@@ -451,7 +451,86 @@ describe.each(VARIANTS)('/export in a chat, $renderer at 80×24', (variant) => {
   );
 });
 
+describe.each(VARIANTS)('/activity in the standalone chat, $renderer at 80×24', (variant) => {
+  it(
+    'opens the same work sheet with Down on an empty composer',
+    async () => {
+      const run = {
+        id: 'run-1',
+        workflowId: 'inline-review',
+        status: 'completed' as const,
+        startedAt: 1,
+        endedAt: 2,
+        elapsedMs: 1,
+        costMicrocents: 12,
+        tokens: { input: 10, output: 4 },
+        summary: [{ nodeId: 'start', status: 'completed' as const }],
+      };
+      const m = mountStandaloneChat(variant, {
+        reports: {
+          surface: 'standalone-chat',
+          activity: {
+            snapshot: () => ({ active: undefined, launching: false, last: undefined }),
+            watch: () => Promise.resolve(),
+            stop: () => Promise.resolve(),
+            inline: { list: () => [run], detail: () => run, stop: () => true },
+          },
+        },
+      });
+      try {
+        await m.settle();
+        m.key(KEYS.down);
+        await m.until(() => m.text().includes('Workflows 1'), 5000);
+        expect(m.text()).toContain('inline-review');
+        expect(m.text()).toContain('Agents 0');
+      } finally {
+        m.unmount();
+      }
+    },
+    JOURNEY_TIMEOUT_MS,
+  );
+});
+
 describe.each(VARIANTS)('/activity in the Home chat, $renderer at 80×24', (variant) => {
+  it(
+    'opens the work sheet with Down on an empty composer and shows inline workflows',
+    async () => {
+      const run = {
+        id: 'run-1',
+        workflowId: 'inline-review',
+        status: 'completed' as const,
+        startedAt: 1,
+        endedAt: 2,
+        elapsedMs: 1,
+        costMicrocents: 12,
+        tokens: { input: 10, output: 4 },
+        summary: [{ nodeId: 'start', status: 'completed' as const }],
+      };
+      const m = await mountHostedChat(variant, {
+        reports: {
+          surface: 'home-chat',
+          activity: {
+            snapshot: () => ({ active: undefined, launching: false, last: undefined }),
+            watch: () => Promise.resolve(),
+            stop: () => Promise.resolve(),
+            inline: { list: () => [run], detail: () => run, stop: () => true },
+          },
+        },
+      });
+      try {
+        await m.settle();
+        m.key(KEYS.down);
+        await m.until(() => m.text().includes('Workflows 1'), 5000);
+        expect(m.text()).toContain('inline-review');
+        expect(m.text()).toContain('Agents 0');
+        expect(m.text()).not.toContain('No background work');
+      } finally {
+        m.unmount();
+      }
+    },
+    JOURNEY_TIMEOUT_MS,
+  );
+
   it(
     'opens an operator-only view and returns to the unchanged chat',
     async () => {
@@ -475,8 +554,8 @@ describe.each(VARIANTS)('/activity in the Home chat, $renderer at 80×24', (vari
         await m.settle();
         const before = JSON.stringify(m.store.getSnapshot().state.transcript);
         await m.typeLine('/activity');
-        await m.until(() => m.text().includes('Watch workflow'), 5000);
-        expect(m.text()).toContain('Stop workflow');
+        await m.until(() => m.text().includes('Saved workflow · running'), 5000);
+        expect(m.text()).toContain('Stop saved workflow');
         expect(m.text()).toContain('sample-workflow');
         expect(m.submitted).toEqual([]);
         await pause(PAST_THE_LOCKOUT_MS);
@@ -487,7 +566,7 @@ describe.each(VARIANTS)('/activity in the Home chat, $renderer at 80×24', (vari
         expect(JSON.stringify(m.store.getSnapshot().state.transcript)).toBe(before);
 
         await m.typeLine('/activity');
-        await m.until(() => m.text().includes('Watch workflow'), 5000);
+        await m.until(() => m.text().includes('Saved workflow · running'), 5000);
         await pause(PAST_THE_LOCKOUT_MS);
         m.key(KEYS.enter);
         await m.until(() => watch.mock.calls.length === 1, 2000);

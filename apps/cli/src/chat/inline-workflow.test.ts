@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { scriptedResolver, stop, textTurn } from './test-support.js';
 import { runInlineWorkflow } from './inline-workflow.js';
+import type { InlineWorkflowDefinition } from './inline-activity.js';
 
 const roots: string[] = [];
 
@@ -44,6 +45,7 @@ describe('an inline generated workflow', () => {
     const { cwd, home } = root();
     const nodes: string[] = [];
     const started: string[] = [];
+    let definition: InlineWorkflowDefinition | undefined;
     const result = await runInlineWorkflow({
       yaml: WORKFLOW,
       providers: scriptedResolver([textTurn('the inline answer')]),
@@ -51,7 +53,10 @@ describe('an inline generated workflow', () => {
       fsScopeTier: 'sandboxed',
       homeDir: home,
       parentSpentMicrocents: () => 0,
-      onStart: (workflowId) => started.push(workflowId),
+      onStart: (workflowId, value) => {
+        started.push(workflowId);
+        definition = value;
+      },
       onNode: (nodeId) => nodes.push(nodeId),
     });
     expect(result.status).toBe('completed');
@@ -59,6 +64,16 @@ describe('an inline generated workflow', () => {
     expect(started).toEqual(['inline-review']);
     expect(nodes).toEqual(expect.arrayContaining(['start', 'review', 'result']));
     expect(result.workflowId).toBe('inline-review');
+    expect(definition?.agents).toEqual([
+      {
+        id: 'reviewer',
+        provider: 'anthropic',
+        model: 'claude-sonnet-4-6',
+        tools: [],
+      },
+    ]);
+    expect(definition?.nodes.map((node) => node.id)).toEqual(['start', 'review', 'result']);
+    expect(definition?.edgeCount).toBe(2);
     expect(result.summary).toEqual(
       expect.arrayContaining([
         { nodeId: 'start', status: 'completed' },

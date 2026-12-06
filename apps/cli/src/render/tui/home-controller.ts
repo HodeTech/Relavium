@@ -5068,60 +5068,33 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return;
     }
     const approvalPending = active.store.getSnapshot().approval !== undefined;
-    // The delegated-agents dock (Phase 2.6.N): `Down` on an empty composer opens it, the arrows move the selection,
-    // `s` stops the selected worker and `Enter` opens `/activity`. The keys never take `Esc` while a turn runs: that
-    // is the abort, exactly as in the stand-alone chat.
+    // The work sheet (agents and workflows): `Down` on an empty composer opens the same bottom sheet `/activity`
+    // uses. Offered when this chat has work, so an ordinary empty composer keeps `Down` for history recall; the
+    // sheet is an inspection through a running turn, while its stop/watch actions keep the turn gate.
     const dockWorkers =
       active.delegationHost === undefined
         ? []
         : visibleAgents(active.delegationHost.list(), Date.now());
+    const activityPort = active.reports?.activity;
+    const hosted = activityPort?.snapshot();
+    const hasWork =
+      dockWorkers.length > 0 ||
+      (activityPort?.inline?.list().length ?? 0) > 0 ||
+      hosted?.active !== undefined ||
+      hosted?.last !== undefined;
     if (
       !approvalPending &&
-      dockWorkers.length > 0 &&
+      activityPort !== undefined &&
+      hasWork &&
       state.input.text === '' &&
-      state.attachments.length === 0
+      state.attachments.length === 0 &&
+      key.downArrow === true &&
+      key.ctrl !== true &&
+      key.meta !== true &&
+      key.shift !== true
     ) {
-      const current = active.store.getSnapshot().agentsPanel;
-      const selected = Math.max(0, Math.min(current.selected, dockWorkers.length - 1));
-      const plain = key.ctrl !== true && key.meta !== true && key.shift !== true;
-      if (!current.open && key.downArrow === true && plain) {
-        active.store.setAgentsPanel(true, selected, dockWorkers.length);
-        return;
-      }
-      if (current.open) {
-        if (key.upArrow === true && plain) {
-          active.store.setAgentsPanel(true, Math.max(0, selected - 1), dockWorkers.length);
-          return;
-        }
-        if (key.downArrow === true && plain) {
-          if (selected >= dockWorkers.length - 1)
-            active.store.setAgentsPanel(false, selected, dockWorkers.length);
-          else active.store.setAgentsPanel(true, selected + 1, dockWorkers.length);
-          return;
-        }
-        if (key.escape === true && !running) {
-          active.store.setAgentsPanel(false, selected, dockWorkers.length);
-          return;
-        }
-        if (input === 's' && plain) {
-          const worker = dockWorkers[selected];
-          if (worker !== undefined) {
-            const stopped = active.delegationHost?.stop(worker.id) === true;
-            active.store.note(
-              stopped
-                ? `Stop requested for ${worker.name} · its recorded result is retained.`
-                : `${worker.name} had already settled; nothing was stopped.`,
-            );
-          }
-          return;
-        }
-        if (key.return === true && plain) {
-          if (active.reports?.activity !== undefined)
-            openPopupOverChat(active, { kind: 'report', line: { kind: 'activity' } });
-          else active.store.note('Worker details are unavailable in this chat.');
-          return;
-        }
-      }
+      openPopupOverChat(active, { kind: 'report', line: { kind: 'activity' } });
+      return;
     }
     if (tryOpenOverlay(active, input, key, running, approvalPending)) return;
     // Esc at an IDLE prompt with pending `@`/`!` attachments discards them (a clean cancel affordance — otherwise

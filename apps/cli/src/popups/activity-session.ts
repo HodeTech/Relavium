@@ -4,7 +4,7 @@ import type { HostedActivityPort, HostedActivitySelection } from '../home/hosted
 import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
 import { flowText } from '../render/tui/flow-text.js';
 import { formatElapsed, formatUsd } from '../render/notation.js';
-import { wrapRows } from './frame-model.js';
+import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { copyControlsFor, copyReport } from './popup-copy.js';
 import type { PopupSpec, PopupStep } from './popup-reducer.js';
@@ -26,6 +26,26 @@ function statusRole(worker: DelegationSnapshot): StatusGlyphRole {
       return 'cancelled';
     case 'idle':
       return 'pending';
+  }
+}
+
+function hostedRole(
+  disposition: import('../home/hosted-run-terminal.js').HostedRunDisposition,
+): StatusGlyphRole {
+  switch (disposition) {
+    case 'failed':
+      return 'failed';
+    case 'cancelled':
+      return 'cancelled';
+    case 'paused':
+      return 'paused';
+    case 'uncertain':
+      return 'warning';
+    case 'taken_over':
+      return 'ended';
+    case 'completed':
+    case 'settled':
+      return 'completed';
   }
 }
 
@@ -121,6 +141,28 @@ function inlineReport(run: InlineWorkflowSnapshot): readonly string[] {
   const boundedOutputs =
     rawOutputs.length <= 24_000 ? rawOutputs : `${rawOutputs.slice(0, 23_999)}…`;
   const outputs = run.outputs === undefined ? [] : ['', 'Outputs:', ...boundedOutputs.split('\n')];
+  const definition =
+    run.definition === undefined
+      ? []
+      : [
+          '',
+          'Definition:',
+          'Agents:',
+          ...(run.definition.agents.length === 0
+            ? ['  none']
+            : run.definition.agents.map(
+                (agent) =>
+                  `  ${agent.id} · ${agent.provider}/${agent.model}${agent.tools.length === 0 ? ' · no tools' : ` · ${agent.tools.join(', ')}`}`,
+              )),
+          'Nodes:',
+          ...(run.definition.nodes.length === 0
+            ? ['  none']
+            : run.definition.nodes.map(
+                (node) =>
+                  `  ${node.id} · ${node.type}${node.agentRef === undefined ? '' : ` · ${node.agentRef}`}`,
+              )),
+          `Edges: ${String(run.definition.edgeCount)}`,
+        ];
   const lines = [
     `Workflow: ${run.workflowId}`,
     `Id: ${run.id}`,
@@ -128,8 +170,9 @@ function inlineReport(run: InlineWorkflowSnapshot): readonly string[] {
     `Elapsed: ${formatElapsed(run.elapsedMs)}`,
     `Spend: ${formatUsd(run.costMicrocents)} · ${String(run.tokens.input)} input tokens · ${String(run.tokens.output)} output tokens`,
     ...(run.reason === undefined ? [] : ['Reason:', run.reason]),
+    ...definition,
     '',
-    'Nodes:',
+    'Node status:',
     ...(run.summary.length === 0
       ? ['No node has reported yet.']
       : run.summary.map(
@@ -389,76 +432,245 @@ function openWorker(
   });
 }
 
-/** Operator-only view of the Home's hosted workflow and this chat's delegated workers. Neither function starts work. */
+type ActivityTab = 0 | 1;
+const AGENTS_TAB: ActivityTab = 0;
+const WORKFLOWS_TAB: ActivityTab = 1;
+
+/** One operator-only view of this chat's work: its delegated agents and its workflows, as two tabs of a sheet. */
 export function openHostedActivityPopup(
   request: ReportOpenRequest,
   port: HostedActivityPort,
 ): PopupOpenResult {
-  const state = port.snapshot();
-  const workers = port.delegations?.list() ?? [];
-  const inlineRuns = port.inline?.list() ?? [];
-  const shown = state.active ?? (state.launching ? undefined : state.last);
-  const selection: HostedActivitySelection | undefined =
-    shown?.runId === undefined ? undefined : { runId: shown.runId, leg: shown.leg };
-  const running = state.active !== undefined;
-  const rows = [
-    ...workers.map((worker) => ({
+  let state = port.snapshot();
+  let workers = port.delegations?.list() ?? [];
+  let inlineRuns = port.inline?.list() ?? [];
+  // Open on the tab that has work; an empty chat opens on Agents, where the empty state explains how to start.
+  let tab: ActivityTab = workers.length > 0 ? AGENTS_TAB : WORKFLOWS_TAB;
+  if (workers.length === 0 && inlineRuns.length === 0 && state.active === undefined)
+    tab = AGENTS_TAB;
+  const positions = new Map<ActivityTab, string | undefined>();
+
+  const selectionOf = (): HostedActivitySelection | undefined => {
+    const shown = state.active ?? (state.launching ? undefined : state.last);
+    return shown?.runId === undefined ? undefined : { runId: shown.runId, leg: shown.leg };
+  };
+  const running = (): boolean => state.active !== undefined;
+  const workflowCount = (): number =>
+    inlineRuns.length + (selectionOf() === undefined && !state.launching ? 0 : 1);
+
+  const selectable = (rows: readonly PopupListRow[]): boolean =>
+    rows.some((row) => row.section !== true && row.enabled !== false);
+
+  const emptyRow = (id: string, label: string, detail: string): PopupListRow => ({
+    id,
+    label,
+    detail,
+    section: true,
+    enabled: false,
+  });
+
+  const agentRows = (): PopupListRow[] => {
+    const ordered = [...workers].sort((left, right) => {
+      const live = (worker: DelegationSnapshot): number =>
+        worker.status === 'running' || worker.status === 'starting' ? 0 : 1;
+      return live(left) - live(right) || right.startedAt - left.startedAt;
+    });
+    const rows: PopupListRow[] = ordered.map((worker) => ({
       id: `delegate:${worker.id}`,
       label: `${worker.name} · ${statusWord(worker)}${worker.question === undefined ? '' : ' · waiting'}`,
       detail: worker.question ?? worker.task,
       tail: {
         status: statusRole(worker),
         words: worker.question === undefined ? statusWord(worker) : 'waiting',
-        after: formatElapsed(worker.elapsedMs),
+        after:
+          worker.costMicrocents > 0
+            ? `${formatElapsed(worker.elapsedMs)} · ${formatUsd(worker.costMicrocents)}`
+            : formatElapsed(worker.elapsedMs),
       },
-    })),
-    ...inlineRuns.map((run) => ({
-      id: `inline:${run.id}`,
-      label: `${run.workflowId} · ${inlineStatusWord(run)}`,
-      detail: inlineDetail(run),
-      tail: {
-        status: inlineRole(run),
-        words: inlineStatusWord(run),
-        after: formatElapsed(run.elapsedMs),
+      enterVerb: 'open',
+      ...(worker.status === 'running' || worker.status === 'starting'
+        ? { controls: [{ key: 's', verb: 'stop' }] }
+        : {}),
+    }));
+    if (rows.length === 0)
+      rows.push(
+        emptyRow(
+          'empty-agents',
+          'No delegated workers in this chat.',
+          request.turnInFlight()
+            ? 'This turn is running in the foreground; it has not delegated a worker.'
+            : 'The model can start one with delegate_task or invoke_agent.',
+        ),
+      );
+    rows.push({ id: 'close', label: 'Close', enterVerb: 'close' });
+    return rows;
+  };
+
+  const workflowRows = (): PopupListRow[] => {
+    const rows: PopupListRow[] = [];
+    const selection = selectionOf();
+    if (state.launching) {
+      rows.push({
+        id: 'workflow-launching',
+        label: 'Saved workflow · starting',
+        detail: 'The launch is being prepared; reopen when it names the run.',
+        tail: { status: 'starting', words: 'starting' },
+        enabled: false,
+      });
+    }
+    if (selection !== undefined) {
+      const disposition = state.last?.terminal.disposition ?? 'settled';
+      const status = running()
+        ? state.active?.cancelling === true
+          ? 'cancelling'
+          : 'running'
+        : disposition.replaceAll('_', ' ');
+      rows.push({
+        id: 'workflow-watch',
+        label: `Saved workflow · ${status}`,
+        detail: `workflow ${flowText(selection.runId)} · ${running() ? 'closing this view leaves it running' : 'read its recorded outcome'}`,
+        tail: { status: running() ? 'running' : hostedRole(disposition), words: status },
+        enterVerb: running() ? 'watch' : 'read',
+        ...(running() && state.active?.cancelling !== true
+          ? { controls: [{ key: 's', verb: 'stop' }] }
+          : {}),
+      });
+      if (running() && state.active?.cancelling !== true)
+        rows.push({
+          id: 'workflow-stop',
+          label: 'Stop saved workflow',
+          detail: 'Review the confirmation before cancelling.',
+          tail: { status: 'cancelled', words: 'stop' },
+          enterVerb: 'review',
+        });
+    }
+    const inline = [...inlineRuns].sort((left, right) => right.startedAt - left.startedAt);
+    for (const run of inline) {
+      const done = run.summary.filter((node) => node.status === 'completed').length;
+      rows.push({
+        id: `inline:${run.id}`,
+        label: `${run.workflowId} · ${inlineStatusWord(run)}`,
+        detail: `${String(done)}/${String(run.summary.length)} nodes${
+          run.costMicrocents > 0 ? ` · ${formatUsd(run.costMicrocents)}` : ''
+        }`,
+        tail: {
+          status: inlineRole(run),
+          words: inlineStatusWord(run),
+          after: formatElapsed(run.elapsedMs),
+        },
+        enterVerb: 'details',
+        ...(run.status === 'running' ? { controls: [{ key: 's', verb: 'stop' }] } : {}),
+      });
+    }
+    if (rows.length === 0)
+      rows.push(
+        emptyRow(
+          'empty-workflows',
+          'No workflows in this chat.',
+          request.turnInFlight()
+            ? 'This turn is running; an inline workflow will appear here when it starts.'
+            : 'Ask the model to create and run one, or open /workflows to launch a saved workflow.',
+        ),
+      );
+    rows.push({ id: 'close', label: 'Close', enterVerb: 'close' });
+    return rows;
+  };
+
+  const rowsFor = (which: ActivityTab): PopupListRow[] =>
+    which === AGENTS_TAB ? agentRows() : workflowRows();
+
+  const leadFor = (which: ActivityTab): string => {
+    if (which === AGENTS_TAB) {
+      if (workers.length === 0)
+        return request.turnInFlight()
+          ? 'This turn is running in the foreground; no delegated workers.'
+          : 'This chat · no delegated workers.';
+      const live = workers.filter(
+        (worker) => worker.status === 'running' || worker.status === 'starting',
+      ).length;
+      const waiting = workers.filter((worker) => worker.question !== undefined).length;
+      return `This chat · ${String(live)} live · ${String(waiting)} waiting · ${String(workers.length - live)} settled`;
+    }
+    if (workflowCount() === 0) return 'This chat · no workflows.';
+    const saved = workflowCount() - inlineRuns.length;
+    const savedStatus =
+      selectionOf() !== undefined
+        ? running()
+          ? state.active?.cancelling === true
+            ? 'Cancelling'
+            : 'Running'
+          : (state.last?.terminal.disposition ?? 'Not started')
+        : state.launching
+          ? 'Starting'
+          : undefined;
+    const inlineWord = inlineRuns.length === 1 ? 'inline workflow' : 'inline workflows';
+    const savedWord = saved === 1 ? 'saved workflow' : 'saved workflows';
+    return `This chat · ${String(inlineRuns.length)} ${inlineWord} · ${String(saved)} ${savedWord}${savedStatus === undefined ? '' : ` · ${savedStatus}`}`;
+  };
+
+  const contentFor = (which: ActivityTab): PopupContent => {
+    const rows = rowsFor(which);
+    const remembered = positions.get(which);
+    return {
+      kind: 'list',
+      tabs: {
+        labels: [`Agents ${String(workers.length)}`, `Workflows ${String(workflowCount())}`],
+        selected: which,
+        verb: 'tabs',
       },
-    })),
-    ...(selection === undefined
-      ? []
-      : [
-          {
-            id: 'workflow-watch',
-            label: running ? 'Watch workflow' : 'Read outcome',
-            detail: running
-              ? 'Closing the view leaves the workflow running.'
-              : 'Read the recorded outcome.',
-          },
-          ...(running && state.active?.cancelling !== true
-            ? [{ id: 'workflow-stop', label: 'Stop workflow', detail: 'Review before cancelling.' }]
-            : []),
-        ]),
-    { id: 'close', label: 'Close' },
-  ];
-  let status: string = state.last?.terminal.disposition ?? 'Not started';
-  if (running) status = state.active?.cancelling === true ? 'Cancelling' : 'Running';
-  const pieces: string[] = [];
-  if (workers.length > 0)
-    pieces.push(`${workers.length} delegated worker${workers.length === 1 ? '' : 's'}`);
-  if (inlineRuns.length > 0)
-    pieces.push(`${inlineRuns.length} inline workflow${inlineRuns.length === 1 ? '' : 's'}`);
-  if (selection !== undefined) pieces.push(`workflow ${flowText(selection.runId)} · ${status}`);
-  const lead =
-    pieces.length > 0
-      ? pieces.join(' · ')
-      : state.launching
-        ? 'Workflow is starting. Reopen /activity when it starts.'
-        : request.turnInFlight()
-          ? 'This turn is running in the foreground; no background workers.'
-          : 'No background work in this chat.';
+      lead: leadFor(which),
+      rows,
+      ...(remembered === undefined ? {} : { initialRow: remembered }),
+    };
+  };
+
+  const refresh = (context: PopupContext): void => {
+    state = port.snapshot();
+    workers = port.delegations?.list() ?? [];
+    inlineRuns = port.inline?.list() ?? [];
+    context.setContent(
+      0,
+      contentFor(tab),
+      [{ key: 'r', verb: 'refresh' }],
+      selectable(rowsFor(tab)) ? 'details' : false,
+    );
+  };
+
   const selectedWorkerId = (rowId: string): string | undefined =>
     rowId.startsWith('delegate:') ? rowId.slice('delegate:'.length) : undefined;
   const selectedInlineId = (rowId: string): string | undefined =>
     rowId.startsWith('inline:') ? rowId.slice('inline:'.length) : undefined;
-  return request.host.openForUser(
+
+  const stopRow = (context: PopupContext, rowId: string): boolean => {
+    const workerId = selectedWorkerId(rowId);
+    if (workerId !== undefined) {
+      const worker = workers.find((candidate) => candidate.id === workerId);
+      if (worker === undefined) return false;
+      const stopped = port.delegations?.stop(workerId) === true;
+      context.notify(
+        stopped
+          ? `Stop requested for ${worker.name} · its recorded result is retained.`
+          : `${worker.name} had already settled; nothing was stopped.`,
+      );
+      refresh(context);
+      return true;
+    }
+    const inlineId = selectedInlineId(rowId);
+    if (inlineId !== undefined) {
+      const run = inlineRuns.find((candidate) => candidate.id === inlineId);
+      const stopped = port.inline?.stop(inlineId) === true;
+      context.notify(
+        stopped
+          ? `Stop requested for ${run?.workflowId ?? 'the inline workflow'} · its recorded result is retained.`
+          : 'The inline workflow had already settled; nothing was stopped.',
+      );
+      refresh(context);
+      return true;
+    }
+    return false;
+  };
+
+  const result = request.host.openForUser(
     {
       id: 'activity',
       title: '/activity',
@@ -467,40 +679,72 @@ export function openHostedActivityPopup(
       // conversation visible above it instead of covering it with a centred box.
       presentation: 'bottom',
       steps: [
-        { name: 'Background work', content: { kind: 'list', lead, rows }, enter: 'continue' },
+        {
+          name: 'Work',
+          content: contentFor(tab),
+          controls: [{ key: 'r', verb: 'refresh' }],
+          enter: selectable(rowsFor(tab)) ? 'details' : undefined,
+        },
       ],
     },
     {
+      switchList: (context, direction, row) => {
+        if (row !== undefined) positions.set(tab, row.id);
+        const raw = tab + direction;
+        if (raw < AGENTS_TAB || raw > WORKFLOWS_TAB) return;
+        const next: ActivityTab = raw === AGENTS_TAB ? AGENTS_TAB : WORKFLOWS_TAB;
+        if (next === tab) return;
+        tab = next;
+        refresh(context);
+      },
+      control: (context, key, row) => {
+        if (key === 'r') {
+          refresh(context);
+          return;
+        }
+        if (key === 's' && row !== undefined) {
+          if (row.id === 'workflow-stop' || row.id === 'workflow-watch') {
+            const selection = selectionOf();
+            if (selection === undefined || request.turnInFlight()) return;
+            context.close();
+            startPopupWork(
+              request.port.workOwner,
+              () => port.stop(selection),
+              (cause) => request.port.workOwner?.failure(cause),
+            );
+            return;
+          }
+          stopRow(context, row.id);
+        }
+      },
       enter: (context, row) => {
-        if (row?.id === 'close') return context.close();
-        const workerId = selectedWorkerId(row?.id ?? '');
+        if (row === undefined || row.id === 'close') return context.close();
+        const workerId = selectedWorkerId(row.id);
         if (workerId !== undefined) {
           const worker = workers.find((candidate) => candidate.id === workerId);
           if (worker !== undefined) openWorker(request, context, port, worker);
+          else context.notify('The worker is no longer available.');
           return;
         }
-        const inlineId = selectedInlineId(row?.id ?? '');
+        const inlineId = selectedInlineId(row.id);
         if (inlineId !== undefined) {
           const run = inlineRuns.find((candidate) => candidate.id === inlineId);
           if (run !== undefined) openInline(request, context, port, run);
+          else context.notify('The inline workflow is no longer available.');
           return;
         }
+        if (row.id !== 'workflow-watch' && row.id !== 'workflow-stop') return;
+        const selection = selectionOf();
         if (selection === undefined || request.turnInFlight()) return;
-        const action =
-          row?.id === 'workflow-watch'
-            ? port.watch
-            : row?.id === 'workflow-stop'
-              ? port.stop
-              : undefined;
-        if (action === undefined) return;
         context.close();
         startPopupWork(
           request.port.workOwner,
-          () => action(selection),
+          () => (row.id === 'workflow-watch' ? port.watch(selection) : port.stop(selection)),
           (cause) => request.port.workOwner?.failure(cause),
         );
       },
     },
     { allowTurn: true },
   );
+  return result;
 }

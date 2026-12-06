@@ -69,7 +69,11 @@ import {
   createWorkflowRunQueue,
   type WorkflowRunQueue,
 } from '../authoring/workflow-tool.js';
-import { createInlineWorkflowActivity, type InlineWorkflowActivity } from './inline-activity.js';
+import {
+  createInlineWorkflowActivity,
+  type InlineWorkflowActivity,
+  type InlineWorkflowDefinition,
+} from './inline-activity.js';
 import { runInlineWorkflow, type InlineWorkflowCost } from './inline-workflow.js';
 import type { ResolvedChatConfig } from '../config/resolve.js';
 import { sessionAgentPricing } from '../engine/pricing-overlay.js';
@@ -1917,7 +1921,7 @@ function workflowRuntime(
     },
     signal: AbortSignalLike | undefined,
     hooks: {
-      readonly onStart: (workflowId: string) => void;
+      readonly onStart: (workflowId: string, definition: InlineWorkflowDefinition) => void;
       readonly onNode: (nodeId: string, status: 'completed' | 'failed' | 'skipped') => void;
     },
   ) => Promise<import('@relavium/core').RunWorkflowResult>,
@@ -1952,12 +1956,13 @@ function workflowRuntime(
         let started = false;
         try {
           const result = await inline(request, controller.signal, {
-            onStart: (workflowId) => {
+            onStart: (workflowId, definition) => {
               started = true;
               inlineActivity.start({
                 id,
                 workflowId,
                 startedAt: opts.now(),
+                definition,
                 stop: () => controller.abort(),
               });
             },
@@ -2015,7 +2020,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     },
     signal: AbortSignalLike | undefined,
     hooks: {
-      readonly onStart: (workflowId: string) => void;
+      readonly onStart: (workflowId: string, definition: InlineWorkflowDefinition) => void;
       readonly onNode: (nodeId: string, status: 'completed' | 'failed' | 'skipped') => void;
     },
   ) => {
@@ -2554,7 +2559,7 @@ export async function buildResumedChatSession(
     },
     signal: AbortSignalLike | undefined,
     hooks: {
-      readonly onStart: (workflowId: string) => void;
+      readonly onStart: (workflowId: string, definition: InlineWorkflowDefinition) => void;
       readonly onNode: (nodeId: string, status: 'completed' | 'failed' | 'skipped') => void;
     },
   ) => {

@@ -187,8 +187,13 @@ describe('filterPaletteEntries ranks a typed query (ADR-0145 §7.6)', () => {
       'library',
       'init',
     ]);
-    // In a chat `agent` is a name, and `/workflows` and `/create` match by description.
-    expect(names(filterPaletteEntries(chat, 'agent'))).toEqual(['agent', 'workflows', 'create']);
+    // In a chat `agent` is a name, and `/workflows`, `/activity` and `/create` match by description.
+    expect(names(filterPaletteEntries(chat, 'agent'))).toEqual([
+      'agent',
+      'workflows',
+      'activity',
+      'create',
+    ]);
     expect(names(filterPaletteEntries(chat, 'copy'))[0]).toBe('copy');
     expect(names(filterPaletteEntries(chat, 'MODE'))[0], 'case-insensitive').toBe('mode');
     expect(names(filterPaletteEntries(chat, '  mode '))[0], 'whitespace around it is ignored').toBe(

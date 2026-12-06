@@ -17,14 +17,17 @@ export interface HostedActivityDelegations {
   readonly list: () => readonly DelegationSnapshot[];
   readonly result: (id: string) => DelegationResult;
   /** The worker's bounded, operator-only chat flow. Absent ⇒ the popup says it is unavailable. */
-  readonly transcript?: (id: string) => readonly import('@relavium/shared').DelegationTranscriptEntry[];
+  readonly transcript?: (
+    id: string,
+  ) => readonly import('@relavium/shared').DelegationTranscriptEntry[];
   readonly stop: (id: string) => boolean;
 }
 
 /**
- * The one `/activity` view of a chat. The workflow half is present only on the Home, which owns a hosted run; a
- * stand-alone chat wires only {@link delegations}, over the empty snapshot {@link createDelegationsActivityPort}
- * builds, so the same popup serves both surfaces and never claims a run the chat does not have.
+ * The one `/activity` view of a chat. The saved-workflow half is present only on the Home, which owns a hosted run;
+ * a stand-alone chat wires {@link delegations} and its inline runs over the empty snapshot
+ * {@link createDelegationsActivityPort} builds, so the same popup serves both surfaces and never claims a saved run
+ * the chat does not have.
  */
 export interface HostedActivityPort {
   readonly snapshot: () => RunHostSnapshot;
@@ -35,7 +38,7 @@ export interface HostedActivityPort {
   readonly inline?: InlineWorkflowActivityView;
 }
 
-/** The `/activity` port of a chat with no hosted run: delegated workers only, and no workflow action can appear. */
+/** The `/activity` port of a chat with no hosted run: delegated workers and inline runs, and no saved-run action. */
 export function createDelegationsActivityPort(
   delegations: HostedActivityDelegations,
   inline?: InlineWorkflowActivityView,
@@ -63,11 +66,14 @@ export function createHostedActivityPort(input: {
   readonly flow: NativePromptFlow & NativeChordPort;
   readonly assertAdmitting: () => void;
   readonly notice: (message: string) => void;
+  /** The chat's own delegated workers and inline runs; the Home owns a run, the chat owns these. */
+  readonly delegations?: HostedActivityDelegations;
   readonly inline?: InlineWorkflowActivityView;
 }): HostedActivityPort {
-  const { host, db, flow, assertAdmitting, notice, inline } = input;
+  const { host, db, flow, assertAdmitting, notice, delegations, inline } = input;
   return {
     snapshot: () => host.snapshot(),
+    ...(delegations === undefined ? {} : { delegations }),
     ...(inline === undefined ? {} : { inline }),
     watch: async (selection) => {
       assertAdmitting();

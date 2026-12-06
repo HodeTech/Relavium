@@ -6,6 +6,22 @@ export interface InlineWorkflowNode {
   readonly status: 'completed' | 'failed' | 'skipped';
 }
 
+/** What the generated document contained, bounded and operator-facing. */
+export interface InlineWorkflowDefinition {
+  readonly agents: readonly {
+    readonly id: string;
+    readonly provider: string;
+    readonly model: string;
+    readonly tools: readonly string[];
+  }[];
+  readonly nodes: readonly {
+    readonly id: string;
+    readonly type: string;
+    readonly agentRef?: string | undefined;
+  }[];
+  readonly edgeCount: number;
+}
+
 /**
  * One model-authored workflow that ran inside a turn. It is a foreground run (it blocks the parent turn while it
  * works), so it is shown separately from delegated background workers; the store is process-local and bounded.
@@ -20,6 +36,7 @@ export interface InlineWorkflowSnapshot {
   readonly costMicrocents: number;
   readonly tokens: { readonly input: number; readonly output: number };
   readonly summary: readonly InlineWorkflowNode[];
+  readonly definition?: InlineWorkflowDefinition;
   readonly outputs?: Readonly<Record<string, unknown>>;
   readonly reason?: string;
 }
@@ -37,6 +54,7 @@ export interface InlineWorkflowActivity extends InlineWorkflowActivityView {
     readonly workflowId: string;
     readonly startedAt: number;
     readonly stop: () => void;
+    readonly definition?: InlineWorkflowDefinition | undefined;
   }) => void;
   readonly node: (id: string, nodeId: string, status: InlineWorkflowNode['status']) => void;
   readonly finish: (id: string, result: RunWorkflowResult) => void;
@@ -52,6 +70,7 @@ interface RunRecord {
   tokens: { input: number; output: number };
   summary: Map<string, InlineWorkflowNode['status']>;
   outputs?: Readonly<Record<string, unknown>>;
+  definition?: InlineWorkflowDefinition;
   reason?: string;
   readonly stop: () => void;
 }
@@ -80,6 +99,7 @@ export function createInlineWorkflowActivity(input: {
       costMicrocents: run.costMicrocents,
       tokens: { ...run.tokens },
       summary: [...run.summary].map(([nodeId, status]) => ({ nodeId, status })),
+      ...(run.definition === undefined ? {} : { definition: run.definition }),
       ...(run.outputs === undefined ? {} : { outputs: run.outputs }),
       ...(run.reason === undefined ? {} : { reason: run.reason }),
     };
@@ -99,6 +119,7 @@ export function createInlineWorkflowActivity(input: {
         costMicrocents: 0,
         tokens: { input: 0, output: 0 },
         summary: new Map(),
+        ...(started.definition === undefined ? {} : { definition: started.definition }),
         stop: started.stop,
       });
     },

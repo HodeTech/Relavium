@@ -64,11 +64,19 @@ export function visibleAgents(
 }
 
 /** The number of rows the dock would occupy, for the prompt's own row budget. */
-export function agentsPanelHeight(state: AgentsPanelState, visibleCount: number): number {
-  if (visibleCount === 0) return 0;
-  if (!state.open) return 1;
+export function agentsPanelHeight(
+  state: AgentsPanelState,
+  visibleCount: number,
+  workflows = 0,
+): number {
+  if (visibleCount === 0 && workflows === 0) return 0;
+  if (!state.open || visibleCount === 0) return 1;
   // The header, up to six worker rows, and the one "N more" row when the list overflows.
-  return 1 + Math.min(visibleCount, AGENTS_PANEL_MAX_ROWS) + (visibleCount > AGENTS_PANEL_MAX_ROWS ? 1 : 0);
+  return (
+    1 +
+    Math.min(visibleCount, AGENTS_PANEL_MAX_ROWS) +
+    (visibleCount > AGENTS_PANEL_MAX_ROWS ? 1 : 0)
+  );
 }
 
 function countWords(working: number, waiting: number, settled: number): string {
@@ -120,6 +128,8 @@ function WorkerRow(
 export function AgentsPanel(
   props: Readonly<{
     workers: readonly DelegationSnapshot[];
+    /** Inline workflow runs and the hosted saved run this chat holds, for the one-line work status. */
+    workflows?: number | undefined;
     state: AgentsPanelState;
     nowMs: number;
     color: boolean;
@@ -128,13 +138,20 @@ export function AgentsPanel(
   }>,
 ): ReactElement | undefined {
   const visible = visibleAgents(props.workers, props.nowMs);
-  if (visible.length === 0) return undefined;
+  const workflows = props.workflows ?? 0;
+  if (visible.length === 0 && workflows === 0) return undefined;
   const active = visible.filter(isLive);
   const waiting = active.filter((worker) => worker.question !== undefined).length;
   const working = active.length - waiting;
   const settled = visible.length - active.length;
-  const selected = Math.max(0, Math.min(props.state.selected, visible.length - 1));
-  const header = `Agents · ${countWords(working, waiting, settled)}`;
+  const selected = Math.max(0, Math.min(props.state.selected, Math.max(visible.length - 1, 0)));
+  const workflowWords = `${String(workflows)} workflow${workflows === 1 ? '' : 's'}`;
+  const header =
+    visible.length === 0
+      ? `Workflows · ${workflowWords}`
+      : workflows === 0
+        ? `Agents · ${countWords(working, waiting, settled)}`
+        : `Agents · ${countWords(working, waiting, settled)} · ${workflowWords}`;
   const hint = props.state.open
     ? legendItems([
         { keys: '↑/↓', verb: 'select' },
@@ -142,7 +159,7 @@ export function AgentsPanel(
         { keys: 'Enter', verb: 'details' },
         { keys: 'Esc', verb: props.running === true ? 'stops the turn' : 'close' },
       ]).text
-    : legendItems([{ keys: '↓', verb: 'details' }]).text;
+    : legendItems([{ keys: '↓', verb: 'open' }]).text;
   return (
     <Box flexDirection="column" paddingLeft={1} paddingRight={1}>
       <Box>

@@ -454,20 +454,20 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
   },
   {
     name: 'activity',
-    label: 'Background work',
+    label: 'Work',
     effect: 'write',
     opener: 'home',
     placements: {
       'home-chat': {
         group: 'inspect',
         rank: 45,
-        description: 'Watch, read or stop hosted work and delegated workers.',
+        description: 'Open this chat’s work: agents and workflows, with their live detail.',
         surface: 'popup',
       },
       'standalone-chat': {
         group: 'inspect',
         rank: 45,
-        description: 'Read or stop this chat’s delegated workers.',
+        description: 'Open this chat’s work: delegated agents and inline workflows.',
         surface: 'popup',
       },
     },

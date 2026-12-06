@@ -6,7 +6,9 @@ import type {
   WorkflowDefinition,
 } from '@relavium/core';
 import type { AbortSignalLike, RunEvent } from '@relavium/shared';
+import type { InlineWorkflowDefinition } from './inline-activity.js';
 
+import { workflowIssueText } from '../authoring/issue-text.js';
 import { withAuthoringFacts } from '../authoring/preflight.js';
 import { buildEngine } from '../engine/build-engine.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
@@ -30,7 +32,7 @@ export interface InlineWorkflowInput {
   readonly onListenerError?: ((note: string) => void) | undefined;
   readonly signal?: AbortSignalLike | undefined;
   /** Called after the generated policy accepted the document, before the engine starts. */
-  readonly onStart?: (workflowId: string) => void;
+  readonly onStart?: (workflowId: string, definition: InlineWorkflowDefinition) => void;
   readonly onNode?: (nodeId: string, status: 'completed' | 'failed' | 'skipped') => void;
   /** Each billed egress of the inline run, in order, for the parent session's durable ledger. */
   readonly onCost?: (cost: InlineWorkflowCost) => void | Promise<void>;
@@ -67,7 +69,9 @@ const MAX_INLINE_PARALLEL = 4;
 const MAX_REASON_CHARS = 1_000;
 
 function reasonOf(cause: unknown): string {
-  const text = cause instanceof AuthoringError || cause instanceof Error ? cause.message : '';
+  const text =
+    workflowIssueText(cause) ??
+    (cause instanceof AuthoringError || cause instanceof Error ? cause.message : '');
   return sanitizeUntrusted(text).slice(0, MAX_REASON_CHARS) || 'The workflow could not be run.';
 }
 
@@ -123,6 +127,29 @@ function refusedToolOutsideParent(
     : `The inline workflow asks for '${outside}', which this chat does not offer.`;
 }
 
+function inlineDefinition(workflow: WorkflowDefinition): InlineWorkflowDefinition {
+  return {
+    agents: (workflow.workflow.agents ?? []).flatMap((agent) =>
+      '$ref' in agent
+        ? []
+        : [
+            {
+              id: agent.id,
+              provider: agent.provider,
+              model: agent.model,
+              tools: agent.tools ?? [],
+            },
+          ],
+    ),
+    nodes: workflow.workflow.nodes.map((node) => ({
+      id: node.id,
+      type: node.type,
+      ...(node.type === 'agent' ? { agentRef: node.agent_ref } : {}),
+    })),
+    edgeCount: workflow.workflow.edges.length,
+  };
+}
+
 export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<RunWorkflowResult> {
   const isAborted = (): boolean => input.signal?.aborted === true;
   if (isAborted())
@@ -166,7 +193,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       ...(budget === undefined ? {} : { budget }),
     },
   };
-  input.onStart?.(workflow.workflow.id);
+  input.onStart?.(workflow.workflow.id, inlineDefinition(workflow));
   let engine: Awaited<ReturnType<typeof buildEngine>>;
   try {
     engine = await buildEngine({
@@ -312,7 +339,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       costMicrocents: completed.totalCostMicrocents,
       tokens: completed.totalTokensUsed,
       durationMs: completed.durationMs,
-      note: `Inline workflow ${workflow.workflow.id} completed. Its output nodes are above; the run used read-only project tools.${departureFault === undefined ? '' : ` Cleanup could not be confirmed: ${departureFault}`}`,
+      note: `Inline workflow ${workflow.workflow.id} completed. Its output nodes are in this result; the run used read-only project tools and is inspectable in /activity → Workflows.${departureFault === undefined ? '' : ` Cleanup could not be confirmed: ${departureFault}`}`,
     };
   if (aborted || isAborted())
     return {

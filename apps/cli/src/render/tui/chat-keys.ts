@@ -80,7 +80,7 @@ export const CHAT_KEYS = {
   },
   history: {
     keys: '↑/↓',
-    verb: 'recall what you sent before, from the first or the last line of the prompt',
+    verb: 'recall what you sent before, from the first or the last line of the prompt; when this chat has work, ↓ on an empty prompt opens its work sheet',
     presses: [
       { input: '', key: { upArrow: true } },
       { input: '', key: { downArrow: true } },

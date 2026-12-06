@@ -73,6 +73,61 @@ const key: Key = {
 };
 
 describe('operator workflow activity controls', () => {
+  it('forwards the chat’s delegated workers and inline runs beside the hosted workflow', () => {
+    const client = createClient(':memory:');
+    runMigrations(client.db);
+    const channel = createNativePromptChannel({ now: () => 0 });
+    const worker = {
+      id: 'work-1',
+      name: 'reviewer',
+      agentId: 'reviewer',
+      source: 'catalog' as const,
+      status: 'completed' as const,
+      task: 'review',
+      startedAt: 1,
+      elapsedMs: 2,
+      costMicrocents: 3,
+      tokens: { input: 4, output: 5 },
+      pendingMessages: 0,
+      resultAvailable: true,
+    };
+    const run = {
+      id: 'run-1',
+      workflowId: 'inline-review',
+      status: 'completed' as const,
+      startedAt: 1,
+      endedAt: 2,
+      elapsedMs: 1,
+      costMicrocents: 6,
+      tokens: { input: 7, output: 8 },
+      summary: [],
+    };
+    try {
+      const port = createHostedActivityPort({
+        host: {
+          snapshot: () => ({ launching: false, active: undefined, last: undefined }),
+          cancel: () => true,
+          notices: new RunNotices(),
+        },
+        db: client.db,
+        flow: channel.flow,
+        assertAdmitting: () => undefined,
+        notice: () => undefined,
+        delegations: {
+          list: () => [worker],
+          result: () => ({ status: 'ok', worker, result: 'done' }),
+          stop: () => true,
+        },
+        inline: { list: () => [run], detail: () => run, stop: () => true },
+      });
+      expect(port.delegations?.list()).toEqual([worker]);
+      expect(port.inline?.list()).toEqual([run]);
+    } finally {
+      channel.ui.dispose();
+      client.sqlite.close();
+    }
+  });
+
   it('stops only after the painted native chord confirms the running workflow', async () => {
     const f = fixture();
     try {

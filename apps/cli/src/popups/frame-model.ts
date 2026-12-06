@@ -239,7 +239,14 @@ export type PopupContent =
       readonly rows: readonly PopupListRow[];
       /** One line above the rows that says what they add up to (`⚠ doctor: 1 warning`), its glyph by role and its word beside it. */
       readonly heading?: PopupHeading | undefined;
-      readonly tabs?: { readonly labels: readonly string[]; readonly selected: number } | undefined;
+      readonly tabs?:
+        | {
+            readonly labels: readonly string[];
+            readonly selected: number;
+            /** What `←/→` does, as the legend names it (`tabs` on a work sheet; `list` unless said). */
+            readonly verb?: string | undefined;
+          }
+        | undefined;
       readonly lead?: string | undefined;
       /**
        * The row the highlight goes to when these rows land on a step that showed none before (a list read in the popup's own work, `/workflows`

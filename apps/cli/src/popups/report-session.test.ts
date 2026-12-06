@@ -6,6 +6,8 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
+import type { DelegationSnapshot } from '@relavium/shared';
+
 import { boundAgentView } from '../chat/bound-agent-view.js';
 import { openReportPopup } from './report-session.js';
 import type { ReportKind, ReportsPort } from './report-port.js';
@@ -72,6 +74,22 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
       costMicrocents: 12,
       tokens: { input: 10, output: 4 },
       summary: [{ nodeId: 'start', status: 'completed' as const }],
+      definition: {
+        agents: [
+          {
+            id: 'reviewer',
+            provider: 'anthropic',
+            model: 'claude-sonnet-4-6',
+            tools: [] as const,
+          },
+        ],
+        nodes: [
+          { id: 'start', type: 'input' },
+          { id: 'review', type: 'agent', agentRef: 'reviewer' },
+          { id: 'result', type: 'output' },
+        ],
+        edgeCount: 2,
+      },
     };
     const opened = r.open(
       {
@@ -104,6 +122,8 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     r.clock.advance(600);
     expect(r.host.getSnapshot().frame?.spec.id).toBe('activity-inline-run-1');
     expect(r.words()).toContain('Workflow: inline-review');
+    expect(r.words()).toContain('reviewer · anthropic/claude-sonnet-4-6 · no tools');
+    expect(r.words()).toContain('Edges: 2');
     expect(r.words()).toContain('+ start');
     // Esc goes to the inline menu, where the stop action is offered.
     r.press('', { escape: true });
@@ -214,6 +234,82 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     // The live read has settled, so the offered actions come from it, not from the running list row.
     expect(content.rows.map((row) => row.id)).not.toContain('stop');
     expect(content.rows.map((row) => row.id)).toContain('read');
+  });
+
+  it('puts agents and workflows in tabs, switches them and refreshes the live lists', async () => {
+    const r = reportRig();
+    const worker = {
+      id: 'work-1',
+      name: 'PR reviewer',
+      agentId: 'reviewer',
+      source: 'catalog' as const,
+      status: 'running' as const,
+      task: 'Review the diff',
+      startedAt: 1,
+      elapsedMs: 1_000,
+      costMicrocents: 12,
+      tokens: { input: 10, output: 4 },
+      pendingMessages: 0,
+      resultAvailable: false,
+    };
+    let workers: DelegationSnapshot[] = [worker];
+    let inlineRuns = [
+      {
+        id: 'run-1',
+        workflowId: 'inline-review',
+        status: 'completed' as const,
+        startedAt: 1,
+        endedAt: 2,
+        elapsedMs: 1_000,
+        costMicrocents: 12,
+        tokens: { input: 10, output: 4 },
+        summary: [{ nodeId: 'start', status: 'completed' as const }],
+      },
+    ];
+    r.open(
+      {
+        activity: {
+          snapshot: () => ({ launching: false, active: undefined, last: undefined }),
+          watch: () => Promise.resolve(),
+          stop: () => Promise.resolve(),
+          delegations: {
+            list: () => workers,
+            result: () => ({ status: 'ok', worker }),
+            stop: () => true,
+          },
+          inline: { list: () => inlineRuns, detail: () => inlineRuns[0], stop: () => true },
+        },
+      },
+      { kind: 'activity' },
+    );
+    const first = r.content(0);
+    expect(first.kind).toBe('list');
+    if (first.kind !== 'list') return;
+    expect(first.tabs?.labels).toEqual(['Agents 1', 'Workflows 1']);
+    expect(first.tabs?.selected).toBe(0);
+    expect(first.rows.map((row) => row.id)).toContain('delegate:work-1');
+    expect(first.rows.map((row) => row.id)).not.toContain('inline:run-1');
+
+    r.show();
+    await settleWork();
+    r.clock.advance(600);
+    r.press('', { rightArrow: true });
+    const second = r.content(0);
+    expect(second.kind).toBe('list');
+    if (second.kind !== 'list') return;
+    expect(second.tabs?.selected).toBe(1);
+    expect(second.tabs?.labels).toEqual(['Agents 1', 'Workflows 1']);
+    expect(second.rows.map((row) => row.id)).toContain('inline:run-1');
+    expect(second.rows.map((row) => row.id)).not.toContain('delegate:work-1');
+
+    workers = [{ ...worker, status: 'completed' as const, resultAvailable: true }];
+    inlineRuns = [];
+    r.press('r');
+    const refreshed = r.content(0);
+    expect(refreshed.kind).toBe('list');
+    if (refreshed.kind !== 'list') return;
+    expect(refreshed.tabs?.labels).toEqual(['Agents 1', 'Workflows 0']);
+    expect(refreshed.rows.map((row) => row.id)).toContain('empty-workflows');
   });
 
   it('says a foreground turn is running when no background work exists', () => {
