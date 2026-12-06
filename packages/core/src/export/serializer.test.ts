@@ -227,6 +227,23 @@ describe('sessionToWorkflow (1.Z) — linear-chain scaffold', () => {
     expect(def.workflow.nodes[1]).toMatchObject({ tools: [] });
   });
 
+  it('does not advertise chat delegation or workflow tools in an exported workflow node', () => {
+    const def = sessionToWorkflow(session(), [
+      msg(0, 'user', [{ type: 'text', text: 'delegate this' }]),
+      msg(1, 'assistant', [
+        { type: 'tool_call', id: 'session-tool:1:0', name: 'delegate_task', argsBytes: 40 },
+        { type: 'tool_call', id: 'session-tool:1:1', name: 'run_workflow', argsBytes: 40 },
+      ]),
+      msg(2, 'tool', [
+        { type: 'tool_result', toolCallId: 'session-tool:1:0', resultBytes: 10, outcome: 'ok' },
+        { type: 'tool_result', toolCallId: 'session-tool:1:1', resultBytes: 10, outcome: 'ok' },
+      ]),
+      msg(3, 'assistant', [{ type: 'text', text: 'Report' }]),
+    ]);
+    expect(def.workflow.nodes[1]).toMatchObject({ tools: [] });
+    expect(JSON.stringify(def.workflow.nodes[1])).not.toMatch(/delegate_task|run_workflow/u);
+  });
+
   it('omits ask_user from a node’s tools: a workflow node cannot ask a question (ADR-0132 §1)', () => {
     const def = sessionToWorkflow(session(), [
       msg(0, 'user', [{ type: 'text', text: 'which one' }]),
@@ -274,7 +291,8 @@ describe('sessionToWorkflow (1.Z) — linear-chain scaffold', () => {
       msg(7, 'assistant', [{ type: 'text', text: 'ok' }]),
     ]);
     expect(def.workflow.nodes[1]).toMatchObject({ tools: ['read_file'] });
-    expect(def.workflow.nodes[2]).not.toHaveProperty('tools');
+    // The interactive-only call leaves an explicitly empty grant, never an inert tool name.
+    expect(def.workflow.nodes[2]).toMatchObject({ tools: [] });
     expect(JSON.stringify(def.workflow.nodes)).not.toContain('ask_user');
     expect(JSON.stringify(def)).not.toContain('NOT-EXPORTED');
     expect(JSON.stringify(def)).toContain(`media://sha256-${'a'.repeat(64)}`);
