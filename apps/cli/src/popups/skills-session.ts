@@ -55,7 +55,7 @@ function words(
 
 function listDetail(entry: SkillPopupRow): string | undefined {
   const facts: string[] = [];
-  if ('scope' in entry) facts.push(entry.scope);
+  if ('scope' in entry && entry.scope !== 'builtin') facts.push(entry.scope);
   if ('manifest' in entry) facts.push(instructionDisplayText(entry.header.description));
   if ('file' in entry && entry.header.mode === 'scoped')
     facts.push('Matches ' + entry.header.paths.map(instructionDisplayText).join(', '));

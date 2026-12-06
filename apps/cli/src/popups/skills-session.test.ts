@@ -95,7 +95,9 @@ describe('Skills popup on the real host', () => {
       rig.press('', { rightArrow: true });
     }
     await vi.waitFor(() => expect(rig.words()).toContain('workflow-authoring'));
-    expect(rig.words()).toContain('builtin');
+    const builtin = rig.content(0);
+    if (builtin.kind !== 'list') throw new Error('Expected the built-in list.');
+    expect(builtin.tabs?.labels).toContain('Built-in 1');
     rig.show();
     rig.clock.advance(650);
     rig.press('', { return: true });
