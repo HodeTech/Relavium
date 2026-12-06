@@ -200,6 +200,49 @@ describe.skipIf(process.platform === 'win32')('custom provider key custody', () 
     expect(remove).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps old custody dormant when the operator replaces the approved definition', async () => {
+    await invoke('provider.import', 'provider.toml');
+    await approve();
+    await setKey();
+    const before = readProviderDefinition('provider.toml', workspace);
+    if (!before.valid) throw new Error('Expected the original provider draft.');
+    const fixture = join(workspace, 'provider.toml');
+    writeFileSync(
+      fixture,
+      readFileSync(fixture, 'utf8').replace('region.example.com', 'alternate.example.com'),
+    );
+    expect(
+      await invoke('provider.import', 'provider.toml', { replace: '1:' + before.definitionSha256 }),
+    ).toMatchObject({ code: 0, outcome: { revision: 2 } });
+    const current = await invoke('provider.explain', provider, { route: 'adopted' });
+    expect(current.outcome).not.toHaveProperty('keyCustody');
+    expect(current.outcome).not.toHaveProperty('routeApproval');
+    expect(await setKey()).toMatchObject({ code: 2, outcome: { reason: 'route_review_required' } });
+    expect([...stored.values()]).toEqual([firstKey]);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('allows explicit key removal after the route is deleted from a revised draft', async () => {
+    await invoke('provider.import', 'provider.toml');
+    await approve();
+    await setKey();
+    const before = readProviderDefinition('provider.toml', workspace);
+    if (!before.valid) throw new Error('Expected the original provider draft.');
+    const fixture = join(workspace, 'provider.toml');
+    const content = readFileSync(fixture, 'utf8');
+    writeFileSync(fixture, content.slice(0, content.indexOf('[[routes]]')));
+    expect(
+      await invoke('provider.import', 'provider.toml', { replace: '1:' + before.definitionSha256 }),
+    ).toMatchObject({ code: 0, outcome: { revision: 2, removedRoutes: ['adopted'] } });
+    expect(await setKey()).toMatchObject({ code: 2, outcome: { reason: 'route_not_found' } });
+    expect(stored.size).toBe(1);
+    expect(
+      await invoke('provider.remove-key', provider, { route: 'adopted', force: true }),
+    ).toMatchObject({ code: 0, outcome: { credentialState: 'removed' } });
+    expect(stored.size).toBe(0);
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
   it('reports an expired policy in terminal and JSON with a recorded key', async () => {
     await invoke('provider.import', 'provider.toml');
     await approve();

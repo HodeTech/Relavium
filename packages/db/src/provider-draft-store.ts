@@ -3,6 +3,7 @@ import { canonicalJson, isPrivateOrLocalHost } from '@relavium/shared';
 import {
   CustomProviderIdentitySchema,
   ProviderDefinitionV1Schema,
+  ProviderDigestSchema,
   ProviderRouteApprovalAuthoritySchema,
   ProviderRouteApprovalInputSchema,
   providerRouteCoordinates,
@@ -34,9 +35,26 @@ export interface ProviderDraft {
   readonly createdAt: string;
 }
 
+export interface ProviderDraftVersion {
+  readonly revision: number;
+  readonly definitionSha256: string;
+}
+
 export type StageProviderDraftResult =
   | { readonly kind: 'created' | 'unchanged'; readonly draft: ProviderDraft }
-  | { readonly kind: 'reserved_id' | 'legacy_provider' | 'conflict' | 'invalid_definition' };
+  | {
+      readonly kind: 'updated';
+      readonly draft: ProviderDraft;
+      readonly removedRoutes: readonly string[];
+    }
+  | {
+      readonly kind:
+        | 'reserved_id'
+        | 'legacy_provider'
+        | 'draft_not_found'
+        | 'conflict'
+        | 'invalid_definition';
+    };
 
 export interface ProviderRouteApproval {
   readonly revision: number;
@@ -381,7 +399,14 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
     get(providerId: string): ProviderDraft | undefined {
       return owned(() => currentDraft(db, providerId));
     },
-    stage(input: unknown): StageProviderDraftResult {
+    stage(input: unknown, expected?: ProviderDraftVersion): StageProviderDraftResult {
+      if (
+        expected !== undefined &&
+        (!Number.isSafeInteger(expected.revision) ||
+          expected.revision < 1 ||
+          !ProviderDigestSchema.safeParse(expected.definitionSha256).success)
+      )
+        return { kind: 'invalid_definition' };
       const definition = ProviderDefinitionV1Schema.safeParse(input);
       if (!definition.success) return { kind: 'invalid_definition' };
       const providerId = definition.data.id;
@@ -409,10 +434,29 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
                 .get();
               if (existing !== undefined) {
                 const draft = readDraft(existing);
-                return existing.definitionJson === definitionJson
-                  ? { kind: 'unchanged', draft }
-                  : { kind: 'conflict' };
+                if (
+                  expected !== undefined &&
+                  (expected.revision !== draft.revision ||
+                    expected.definitionSha256 !== draft.definitionSha256)
+                )
+                  return { kind: 'conflict' };
+                if (existing.definitionJson === definitionJson) return { kind: 'unchanged', draft };
+                if (expected === undefined) return { kind: 'conflict' };
+                const revision = draft.revision + 1;
+                const settings = { revision, definitionJson, definitionSha256 };
+                const updated = readDraft({ ...existing, ...settings });
+                tx.update(providerDefinitionDrafts)
+                  .set(settings)
+                  .where(eq(providerDefinitionDrafts.providerId, providerId))
+                  .run();
+                const configured = new Set(updated.definition.routes?.map(({ id }) => id));
+                const removedRoutes = (draft.definition.routes ?? [])
+                  .map(({ id }) => id)
+                  .filter((id) => !configured.has(id))
+                  .sort();
+                return { kind: 'updated', draft: updated, removedRoutes };
               }
+              if (expected !== undefined) return { kind: 'draft_not_found' };
               const row = {
                 providerId,
                 schemaVersion: definition.data.schema_version,

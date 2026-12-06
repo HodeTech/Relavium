@@ -48,6 +48,23 @@ export const QualifiedModelReferenceSchema = z.strictObject({
   model: UpstreamModelIdSchema,
 });
 
+export type QualifiedModelReference = z.infer<typeof QualifiedModelReferenceSchema>;
+
+/** Only use implicit splitting in a grammar position that expects a qualified reference. */
+export function parseQualifiedModelReference(
+  text: string,
+  explicitProvider?: string,
+): QualifiedModelReference | undefined {
+  if (text.length > (explicitProvider === undefined ? 545 : 512)) return undefined;
+  const separator = explicitProvider === undefined ? text.indexOf('/') : -1;
+  if (explicitProvider === undefined && separator < 1) return undefined;
+  const parsed = QualifiedModelReferenceSchema.safeParse({
+    provider: explicitProvider ?? text.slice(0, separator),
+    model: text.slice(separator + 1),
+  });
+  return parsed.success ? parsed.data : undefined;
+}
+
 const apiProtocol = z.enum(['openai-chat', 'openai-responses', 'anthropic-messages', 'gemini']);
 const auth = z.strictObject({
   mode: z.enum(['bearer', 'x-api-key', 'api-key', 'x-goog-api-key', 'none']),
@@ -322,7 +339,7 @@ export function providerRouteIdentity(route: ProviderRouteCoordinates) {
   ] as const;
 }
 
-const sha256 = z.string().regex(/^[a-f0-9]{64}$/u);
+export const ProviderDigestSchema = z.string().regex(/^[a-f0-9]{64}$/u);
 const credentialSource = z.enum(['keychain', 'environment', 'none']);
 const bindingOperations = z
   .array(z.enum(['bind', 'discover', 'probe', 'generate']))
@@ -336,8 +353,8 @@ export const ProviderBindingPolicyV1Schema = z.strictObject({
     z.strictObject({
       provider: CustomProviderIdentitySchema,
       route: ProviderRouteIdSchema,
-      route_key: sha256,
-      definition_sha256: sha256,
+      route_key: ProviderDigestSchema,
+      definition_sha256: ProviderDigestSchema,
       credential_source: credentialSource,
       expires_at: z.iso
         .datetime({ offset: true })
@@ -358,7 +375,7 @@ export const ProviderRouteApprovalAuthoritySchema = z.discriminatedUnion('kind',
   z.strictObject({
     kind: z.literal('policy'),
     credentialSource,
-    policySha256: sha256,
+    policySha256: ProviderDigestSchema,
     expiresAt: z.int().positive(),
     operations: bindingOperations.refine((operations) => operations.includes('bind')),
   }),
@@ -369,8 +386,8 @@ export type ProviderRouteApprovalAuthority = z.infer<typeof ProviderRouteApprova
 export const ProviderRouteApprovalInputSchema = z.strictObject({
   provider: CustomProviderIdentitySchema,
   route: ProviderRouteIdSchema,
-  routeKey: sha256,
-  definitionSha256: sha256,
+  routeKey: ProviderDigestSchema,
+  definitionSha256: ProviderDigestSchema,
   draftRevision: z.int().positive(),
   expectedApprovalRevision: z.int().positive().nullable(),
   authority: ProviderRouteApprovalAuthoritySchema,

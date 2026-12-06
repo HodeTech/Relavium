@@ -1031,6 +1031,13 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
   ['logs', executeLogs],
   ['status', executeStatus],
   ['models', executeModels],
+  [
+    'models.explain',
+    async (input, ctx) => {
+      const { modelExplainCommand } = await import('./model-explain.js');
+      return modelExplainCommand(input, ctx);
+    },
+  ],
   ['models.refresh', executeModelsRefresh],
   ['models.pricing', executeModelsPricing],
   ['provider.list', providerExecutor(buildProviderListArgs)],

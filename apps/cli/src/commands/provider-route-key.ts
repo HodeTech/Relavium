@@ -398,7 +398,7 @@ export async function providerRouteKeyCommand(
         const { approval, draft } = snapshot;
         if (containsProviderCredentialText(draft.definition)) return refuse('invalid_saved_draft');
         const preview = prepareProviderRouteReview(draft.definition, subject.route);
-        if (preview === undefined) return refuse('route_not_found');
+
         const targetVersion = {
           ...subject,
           expectedBindingRevision: binding?.revision ?? null,
@@ -422,6 +422,9 @@ export async function providerRouteKeyCommand(
               }),
         };
         if (action === 'provider remove-key') {
+          // Former routes remain addressable solely for revocation and cleanup.
+          if (preview === undefined && approval === undefined && latestRevision === 0)
+            return refuse('route_not_found');
           if (input.options['force'] !== true) {
             const confirmed = await confirmRemoval(owned, subject);
             if (confirmed !== 'confirmed') return refuse(confirmed);
@@ -446,6 +449,7 @@ export async function providerRouteKeyCommand(
           );
         }
 
+        if (preview === undefined) return refuse('route_not_found');
         if (
           approval === undefined ||
           approval.draftRevision !== draft.revision ||

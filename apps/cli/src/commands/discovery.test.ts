@@ -36,6 +36,7 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
       'budget',
       'budget resume',
       'models',
+      'models explain',
       'models refresh',
       'models pricing',
       'provider',
@@ -70,7 +71,7 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
       executorId: 'init',
       effect: 'write',
     });
-    expect(dto.commands.filter((entry) => entry.executorId !== undefined)).toHaveLength(33);
+    expect(dto.commands.filter((entry) => entry.executorId !== undefined)).toHaveLength(34);
     for (const path of ['chat', 'gate', 'models'])
       expect(dto.commands.find((entry) => entry.path.join(' ') === path)?.executorId).toBe(path);
     expect(dto.commands.find((entry) => entry.path.join(' ') === 'agent')).not.toHaveProperty(
@@ -82,7 +83,7 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
 
   it.each([
     [['chat'], ['chat', 'chat resume', 'chat list', 'chat export']],
-    [['models'], ['models', 'models refresh', 'models pricing']],
+    [['models'], ['models', 'models explain', 'models refresh', 'models pricing']],
     [
       ['provider'],
       [

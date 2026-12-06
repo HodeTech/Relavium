@@ -38,7 +38,11 @@ byte counts, reserved identifiers and cross-field relationships with
 the decoder. The exported schema describes the portable shape.
 Successful local validation produces a SHA-256 digest of the canonical
 decoded definition. This digest identifies the proposal for later
-review. Route normalization and approval belong to the host.
+review. An operator can replace a saved draft by supplying its current
+revision and digest together. The compare and update are one registry
+transaction. Restoring identical content does not revive older revisions. An identical
+definition keeps its revision. A new revision needs its own route review
+before activation. Route normalization and approval belong to the host.
 
 ### File and field representation
 

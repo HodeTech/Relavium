@@ -1,6 +1,11 @@
-import type { ProviderDraft, StageProviderDraftResult } from '@relavium/db/provider-drafts';
+import type {
+  ProviderDraft,
+  ProviderDraftVersion,
+  StageProviderDraftResult,
+} from '@relavium/db/provider-drafts';
 import {
   CustomProviderIdentitySchema,
+  ProviderDigestSchema,
   ProviderIdentitySchema,
 } from '@relavium/shared/provider-definition';
 
@@ -92,6 +97,7 @@ function draftSummary(draft: ProviderDraft) {
     state: 'draft',
     definitionSha256: draft.definitionSha256,
     revision: draft.revision,
+    replaceVersion: [draft.revision, draft.definitionSha256].join(':'),
     createdAt: draft.createdAt,
     protocol: draft.definition.protocol,
     routeCount: 1 + (draft.definition.routes?.length ?? 0),
@@ -143,11 +149,36 @@ function registryFailure(
   return EXIT_CODES.workflowFailed;
 }
 
+function parseDraftVersion(input: unknown): ProviderDraftVersion | undefined {
+  if (typeof input !== 'string' || input.length > 81) return undefined;
+  const [revisionText, digest, extra] = input.split(':');
+  if (
+    revisionText === undefined ||
+    !/^[1-9][0-9]{0,15}$/u.test(revisionText) ||
+    extra !== undefined
+  )
+    return undefined;
+  const revision = Number(revisionText);
+  const checked = ProviderDigestSchema.safeParse(digest);
+  return Number.isSafeInteger(revision) && checked.success
+    ? { revision, definitionSha256: checked.data }
+    : undefined;
+}
+
 export async function providerImportCommand(
   input: CommandInput,
   ctx: DispatchContext,
 ): Promise<ExitCode> {
   const action = 'provider import';
+  const rawReplacement = input.options['replace'];
+  const expected = parseDraftVersion(rawReplacement);
+  if (rawReplacement !== undefined && expected === undefined)
+    return refusal(
+      ctx,
+      action,
+      'invalid_definition',
+      'Pass the revision and SHA-256 shown by provider explain to --replace.',
+    );
   const result = readProviderDefinition(input.positionals[0] ?? '', ctx.global.cwd);
   if (!result.valid) return refusedDefinition(ctx, action, result.diagnostics);
   const evidence = definitionEvidence(result);
@@ -179,6 +210,16 @@ export async function providerImportCommand(
     if (previous.kind === 'unavailable') {
       return Promise.resolve(registryFailure(owned, action, 'commit_failed', evidence));
     }
+    if (previous.kind === 'missing' && expected !== undefined)
+      return Promise.resolve(
+        refusal(
+          owned,
+          action,
+          'draft_not_found',
+          'Import the provider before replacing its draft.',
+          evidence,
+        ),
+      );
     let opened: ReturnType<typeof openLocalDb>;
     try {
       opened = lifetime.acquireCommandResource(owned.commandLifetime, (capture) =>
@@ -204,7 +245,7 @@ export async function providerImportCommand(
       }
       let staged: StageProviderDraftResult;
       try {
-        staged = createProviderDraftStore(opened.db).stage(result.definition);
+        staged = createProviderDraftStore(opened.db).stage(result.definition, expected);
       } catch (cause) {
         if (!(cause instanceof ProviderDraftStorageError) && !isOwnedStorageFailure(cause))
           throw cause;
@@ -238,19 +279,32 @@ export async function providerImportCommand(
               evidence,
             ),
           );
+        case 'draft_not_found':
+          return Promise.resolve(
+            refusal(
+              owned,
+              action,
+              'draft_not_found',
+              'Import the provider before replacing its draft.',
+              evidence,
+            ),
+          );
         case 'conflict':
           return Promise.resolve(
             refusal(
               owned,
               action,
               'conflict',
-              'A different draft already uses this ID. Inspect it with relavium provider explain or choose a different ID.',
+              expected === undefined
+                ? 'A different draft already uses this ID. Use relavium provider explain to review its current revision.'
+                : 'The draft changed since inspection. Use relavium provider explain to review the latest revision.',
               evidence,
             ),
           );
         case 'invalid_definition':
           return Promise.resolve(refusedDefinition(owned, action, []));
         case 'created':
+        case 'updated':
         case 'unchanged':
           if (owned.global.json) {
             writeRecordLines(owned.io, [
@@ -261,6 +315,7 @@ export async function providerImportCommand(
                 valid: true,
                 diagnostics: [],
                 ...draftSummary(staged.draft),
+                ...(staged.kind === 'updated' ? { removedRoutes: staged.removedRoutes } : {}),
                 ...evidence,
               },
             ]);
@@ -269,8 +324,17 @@ export async function providerImportCommand(
             owned.io.writeOut(
               staged.kind === 'created'
                 ? `Saved draft ${id}. Route approval required.\n`
-                : `Draft already saved for ${id}. Use relavium provider explain ${id} to inspect its routes.\n`,
+                : staged.kind === 'updated'
+                  ? `Saved revision ${staged.draft.revision} of ${id}. Review its routes before use.\n`
+                  : `Draft already saved for ${id}. Use relavium provider explain ${id} to inspect its routes.\n`,
             );
+            if (staged.kind === 'updated') {
+              for (const route of staged.removedRoutes) {
+                owned.io.writeOut(
+                  `Removed route ${route}. To delete its saved key, run relavium provider remove-key ${id} --route ${route}.\n`,
+                );
+              }
+            }
           }
           return Promise.resolve(EXIT_CODES.success);
       }
@@ -358,6 +422,7 @@ async function readProviderDraftCommand(
     );
     ctx.io.writeOut(`Route SHA-256 ${preview.routeKey}\n`);
     ctx.io.writeOut(`Definition SHA-256 ${summary.definitionSha256}\n`);
+    ctx.io.writeOut(`Replace version ${summary.replaceVersion}\n`);
     if (matchingApproval?.state === 'expired') {
       ctx.io.writeOut('Route policy expired. Renew it and review the route again.\n');
     } else if (matchingApproval?.state === 'approved') {

@@ -104,8 +104,8 @@ describe('finite lazy route boundary (ADR-0111)', () => {
     const advertised = COMMAND_DESCRIPTORS.flatMap((descriptor) =>
       descriptor.executorId === undefined ? [] : [descriptor.executorId],
     );
-    expect(LAZY_COMMAND_IDS).toHaveLength(33);
-    expect(new Set(LAZY_COMMAND_IDS).size).toBe(33);
+    expect(LAZY_COMMAND_IDS).toHaveLength(34);
+    expect(new Set(LAZY_COMMAND_IDS).size).toBe(34);
     expect([...LAZY_COMMAND_IDS].sort()).toEqual([...advertised].sort());
     expect([...LAZY_COMMAND_IDS].sort()).toEqual(
       [
@@ -114,6 +114,7 @@ describe('finite lazy route boundary (ADR-0111)', () => {
         'media.prune-temporaries',
         'permissions.list',
         'permissions.revoke',
+        'models.explain',
         'provider.validate',
         'provider.import',
         'provider.explain',

@@ -166,6 +166,31 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
         ],
         effect: 'write',
       },
+      {
+        id: 'models.explain',
+        label: 'Inspect model',
+        description:
+          'Inspect an exact provider and model in the local catalog or an imported draft.',
+        args: [
+          {
+            name: 'model',
+            type: 'string',
+            required: true,
+            description: 'provider/model, or the exact upstream ID with --provider',
+          },
+          {
+            name: 'provider',
+            type: 'string',
+            description: 'use the model argument as the upstream ID for this provider',
+          },
+          {
+            name: 'route',
+            type: 'string',
+            description: 'select a route when the draft lists the model on several routes',
+          },
+        ],
+        effect: 'read',
+      },
     ];
     expect(legacyManifestEntries().slice(0, 24)).toEqual(revisedLegacy);
     expect(legacyManifestEntries()).toEqual(expected);
@@ -193,7 +218,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
     const ids = COMMAND_DESCRIPTORS.flatMap((entry) =>
       entry.executorId === undefined ? [] : [entry.executorId],
     );
-    expect(ids).toHaveLength(33);
+    expect(ids).toHaveLength(34);
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual([...DISPATCHABLE_COMMAND_IDS].sort());
     expect(

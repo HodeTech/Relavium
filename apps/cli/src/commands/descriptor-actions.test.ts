@@ -233,6 +233,12 @@ const cases: readonly Case[] = [
   { id: 'status', argv: ['status', 'r1'], positionals: ['r1'], options: {} },
   { id: 'models', argv: ['models'], positionals: [], options: {} },
   {
+    id: 'models.explain',
+    argv: ['models', 'explain', 'Team/Model-1', '--provider', 'example-ai', '--route', 'local'],
+    positionals: ['Team/Model-1'],
+    options: { provider: 'example-ai', route: 'local' },
+  },
+  {
     id: 'models.refresh',
     argv: ['models', 'refresh', '--providers', '--catalog'],
     positionals: [],
@@ -352,6 +358,12 @@ const cases: readonly Case[] = [
     argv: ['provider', 'import', 'example.toml'],
     positionals: ['example.toml'],
     options: {},
+  },
+  {
+    id: 'provider.import',
+    argv: ['provider', 'import', 'example.toml', '--replace', '1:' + 'a'.repeat(64)],
+    positionals: ['example.toml'],
+    options: { replace: '1:' + 'a'.repeat(64) },
   },
   {
     id: 'provider.explain',
@@ -483,6 +495,7 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
             logs: 'runId',
             status: 'runId',
             'models.pricing': 'model',
+            'models.explain': 'model',
             'provider.add': 'name',
             'provider.set-key': 'name',
             'provider.remove-key': 'name',

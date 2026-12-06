@@ -58,6 +58,11 @@ routes.set('permissions.list', async (_id, _input, ctx) => {
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return permissionsListCommand(ctx);
 });
+routes.set('models.explain', async (_id, input, ctx) => {
+  const { modelExplainCommand } = await import('./model-explain.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return modelExplainCommand(input, ctx);
+});
 routes.set('provider.validate', async (_id, input, ctx) => {
   const { providerValidateCommand } = await import('./provider-definition.js');
   if (ctx.invocation?.registry.termination !== undefined) return 0;

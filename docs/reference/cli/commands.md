@@ -1948,7 +1948,7 @@ will use after migration.
 | `provider add <id>` | Stage a known catalog definition. Add `--base-url <url> --protocol <protocol> [--auth-mode <mode>]` to stage a custom definition. Bare custom input uses the selected protocol's safe default auth. To use a legacy custom endpoint in the new registry, import a separate provider ID and supply its credential through the reviewed source. |
 | `provider init <id> [--format toml\|yaml] [--output <file>]` | Generate an editable scaffold with a documentation-only example API base. |
 | `provider validate <file>` | Available in the Step 2 increment. Check one explicitly selected TOML or YAML definition offline. Syntax diagnostics include source positions when available. Schema diagnostics identify the field to repair. Successful validation reports separately whether the ID can be used for a custom local draft. |
-| `provider import <file>` | Validate and save a local draft. An identical import returns the saved revision. A conflicting definition or an existing registration keeps its current record. The draft requires explicit route approval before it becomes a connection. |
+| `provider import <file> [--replace <revision:sha256>]` | Validate and save a local draft. An identical import returns the saved revision. A conflicting definition or an existing registration keeps its current record. The draft requires explicit route approval before it becomes a connection. |
 | `provider export <id> [--format toml\|yaml] [--output <file>]` | Export the saved portable definition of an imported draft. |
 | `provider list [--verify]` | Inspect registered connections or request explicit verification. |
 | `provider explain <id> [--route <route>]` | Read an imported draft's state, revision, definition digest and counts from the operator database. Inspect the default or named route's protocol and fingerprint. Each route remains a proposal until the operator approves it. |
@@ -1960,7 +1960,8 @@ will use after migration.
 | `models`, `models refresh [--providers] [--catalog]` | Keep the existing output families and two refresh axes under migration. Background catalog checks follow operator policy. `catalog update` is the explicit verification/install entry with its own result. |
 | `models add <qualified-model>`, `models hide <qualified-model>`, `models show <qualified-model>` | Declare a manual model or change local visibility. These commands do not change catalog or provider availability. |
 | `models alias <qualified-model> <alias>`, `models favorite <qualified-model> [--remove]`, `models default <qualified-model> [--scope user\|project]` | Manage local labels, favorites and explicit defaults. Scope changes follow operator config admission. |
-| `models pricing <model> --provider <id> …`, `models explain <qualified-model>` | Keep USD override flags, adding `--route <route>` when deployment affects the rate. `--rate-file <file>` proposes a dated rate schedule in its explicit unit. Show the effective rate and divergence. |
+| `models explain <qualified-model> [--route <id>]` | Read an exact local draft model or an entry from the shipped built-in catalog offline. Alternatively pass the upstream model ID and `--provider <id>`. A draft that lists the model on multiple routes returns those routes and asks for an explicit choice. Missing token limits are unknown. |
+| `models pricing <model> --provider <id> …` | Keep USD override flags, adding `--route <route>` when deployment affects the rate. `--rate-file <file>` proposes a dated rate schedule in its explicit unit. Show the effective rate and divergence. |
 | `catalog status`, `catalog diff [<generation>]`, `catalog verify` | Read locally by default. Report the active and seed generations, age, pending/rejected changes and the current trust state. |
 | `catalog update`, `catalog import <bundle>`, `catalog export <file>` | Verify and install, import or export a portable signed bundle. Catalog fetch has no provider credentials. A configurable mirror comes from operator/organization policy. |
 | `catalog pin <generation>`, `catalog unpin` | Activate or leave an explicit pin to a verified, locally available generation. A repo can carry a suggested lock for operator/CI admission. It cannot make an untrusted policy authoritative. |
@@ -2043,6 +2044,15 @@ the draft state. To inspect a named route in a multi-route definition, pass
 its declared ID to `provider explain <id> --route <route>`. In a terminal,
 `provider rebind example-ai` records an approval and its credential source.
 For a pipe or `--json`, pass `--binding-policy <file>` with the exact digests.
+To save an edit to an imported draft, copy its current
+`replaceVersion` from `provider explain --json` or the **Replace version**
+line in the terminal and run `provider import <file> --replace <revision:sha256>`.
+The registry compares the revision and digest together before saving the edit.
+Review the new revision before using any of its routes. An identical re-import
+keeps the existing revision. When a revised draft removes a route, its earlier
+key remains dormant. Run `provider remove-key <id> --route <route>` to
+delete it after reviewing the confirmation.
+
 Long API paths are shown over review pages that keep the origin in view.
 Run the review again if the terminal changes size before confirmation.
 Re-import an existing definition if the registry reports

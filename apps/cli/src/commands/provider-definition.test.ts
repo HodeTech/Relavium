@@ -206,6 +206,142 @@ describe('provider validate', () => {
   );
 });
 
+describe('provider draft updates', () => {
+  it('compares the current definition and preserves read-only inspection on updater conflicts', async () => {
+    writeFileSync(join(cwd, 'original.toml'), toml);
+    writeFileSync(join(cwd, 'revised.toml'), toml.replace('/v1', '/v2'));
+    const original = readProviderDefinition('original.toml', cwd);
+    const revised = readProviderDefinition('revised.toml', cwd);
+    if (!original.valid || !revised.valid) throw new Error('Expected valid draft fixtures.');
+    const replace = '1:' + original.definitionSha256;
+    const nonexistent = await invoke('import', 'revised.toml', true, { replace });
+    expect(JSON.parse(nonexistent.out)).toMatchObject({ reason: 'draft_not_found' });
+    expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+
+    expect((await invoke('import', 'original.toml')).code).toBe(0);
+    expect(JSON.parse((await invoke('import', 'revised.toml')).out)).toMatchObject({
+      reason: 'conflict',
+    });
+    const saved = await invoke('import', 'revised.toml', true, { replace });
+    expect(saved.code).toBe(0);
+    expect(JSON.parse(saved.out)).toMatchObject({
+      revision: 2,
+      definitionSha256: revised.definitionSha256,
+      state: 'draft',
+    });
+    expect(
+      JSON.parse((await invoke('import', 'original.toml', true, { replace })).out),
+    ).toMatchObject({ reason: 'conflict' });
+    const repeated = await invoke('import', 'revised.toml', true, {
+      replace: '2:' + revised.definitionSha256,
+    });
+    expect(JSON.parse(repeated.out)).toMatchObject({ revision: 2 });
+    const explained = await invoke('explain', 'example-ai');
+    expect(JSON.parse(explained.out)).toMatchObject({
+      revision: 2,
+      definitionSha256: revised.definitionSha256,
+      replaceVersion: '2:' + revised.definitionSha256,
+    });
+    expect(
+      JSON.parse(
+        (
+          await invoke('import', 'original.toml', true, {
+            replace: '2:' + revised.definitionSha256,
+          })
+        ).out,
+      ),
+    ).toMatchObject({ revision: 3, definitionSha256: original.definitionSha256 });
+    expect(
+      JSON.parse((await invoke('import', 'revised.toml', true, { replace })).out),
+    ).toMatchObject({ reason: 'conflict' });
+  });
+});
+
+describe('qualified model inspection', () => {
+  async function explain(model: string, options: CommandInput['options'] = {}, json = true) {
+    const output = captureIo();
+    const code = await executeLazyCommand(
+      'models.explain',
+      { positionals: [model], options },
+      {
+        io: output.io,
+        global: { cwd, json, color: false, configPath: undefined, verbosity: 'normal' },
+      },
+    );
+    return { code, out: output.out(), err: output.err() };
+  }
+
+  it('keeps route-specific limits separate and preserves the exact opaque model ID', async () => {
+    writeFileSync(
+      join(cwd, 'provider.yaml'),
+      yaml +
+        `    limits: { context_tokens: 32768 }
+  - id: Team/Model-1
+    route: local
+    limits: { max_output_tokens: 2048 }
+routes:
+  - id: local
+    protocol: openai-chat
+    base_url: http://127.0.0.1:11434/v1
+    auth: { mode: none }
+`,
+    );
+    expect((await invoke('import', 'provider.yaml')).code).toBe(0);
+    const qualified = 'example-ai/Team/Model-1';
+    const ambiguous = await explain(qualified);
+    expect(ambiguous.code).toBe(2);
+    expect(JSON.parse(ambiguous.out)).toMatchObject({
+      reason: 'ambiguous_route',
+      routes: ['default', 'local'],
+    });
+    const local = await explain('Team/Model-1', { provider: 'example-ai', route: 'local' });
+    expect(local.code).toBe(0);
+    expect(local).toEqual(await explain(qualified, { route: 'local' }));
+    const entry: unknown = JSON.parse(local.out);
+    expect(entry).toMatchObject({
+      source: 'operator-draft',
+      revision: 1,
+      route: 'local',
+      reference: { provider: 'example-ai', model: 'Team/Model-1' },
+      maxOutputTokens: 2048,
+    });
+    expect(entry).not.toHaveProperty('contextTokens');
+    expect(JSON.parse((await explain(qualified, { route: 'default' })).out)).toMatchObject({
+      contextTokens: 32768,
+    });
+    expect(JSON.parse((await explain('example-ai/team/model-1')).out)).toMatchObject({
+      reason: 'model_not_found',
+    });
+    expect((await explain(qualified, { route: 'local' }, false)).out).toContain(
+      'Context window  Unknown',
+    );
+  });
+
+  it('does not borrow shipped metadata from another provider or create a local registry', async () => {
+    expect(JSON.parse((await explain('openai/gpt-5.5')).out)).toMatchObject({
+      source: 'builtin-catalog',
+      route: 'default',
+    });
+    expect(JSON.parse((await explain('anthropic/gpt-5.5')).out)).toMatchObject({
+      reason: 'model_not_found',
+    });
+    expect(JSON.parse((await explain('openai/constructor')).out)).toMatchObject({
+      reason: 'model_not_found',
+    });
+    expect(JSON.parse((await explain('openai/a/%2f/b')).out)).toMatchObject({
+      reason: 'invalid_model_reference',
+    });
+    expect(JSON.parse((await explain('new-host/gpt-5.5')).out)).toMatchObject({
+      reason: 'draft_not_found',
+    });
+    const pasted = 'sk-' + 'fixtureonly1234567890';
+    const missing = await explain('openai/' + pasted);
+    expect(missing.out).not.toContain(pasted);
+    expect(missing.err).not.toContain(pasted);
+    expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+  });
+});
+
 describe('provider scaffold and export', () => {
   it('scaffolds YAML, imports a draft and exports portable TOML without overwriting', async () => {
     const init = await invoke('init', 'example-ai', true, { output: 'example.yaml' });
