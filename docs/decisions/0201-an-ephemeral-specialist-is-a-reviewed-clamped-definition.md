@@ -66,3 +66,10 @@ the project (rejected: an unattended catalog write is a change the person did no
 - The structured spec is less expressive than YAML, and the parent's route/tool offer bounds what a worker can
   do. A task that needs a grant the parent does not hold is refused or narrowed, not escalated.
 - The personal library's tool-free ceiling means most useful specialists can only be saved to the project.
+
+### Review correction — 2026-12-06
+
+The destination-only ordinary write approval cannot establish that an operator saw a specialist's complete
+definition. Until there is a separate operator-owned definition review, the model's persistent-save tool
+requires a human gate (not furnished by chat) and declares a tier-3 effect. An acting mode or an earlier
+model reply does not authorize persistence. See [delegation-io.md](../reference/contracts/delegation-io.md#saving-a-specialist).

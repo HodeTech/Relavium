@@ -1470,9 +1470,7 @@ const invokeAgentTool = defineBuiltin({
   id: 'invoke_agent',
   description:
     'Dispatch a catalog agent (chat delegation) or an agent node (orchestration) by id with explicit input. In chat, nodeId is a catalog agent id and input is a task string or a { task, context?, files? } object; the launch returns a receipt immediately and the result is delivered to you when it settles.',
-  args: z
-    .object({ nodeId: z.string().min(1).max(64), input: z.unknown().optional() })
-    .strict(),
+  args: z.object({ nodeId: z.string().min(1).max(64), input: z.unknown().optional() }).strict(),
   llmVisibleParams: {
     type: 'object',
     properties: {
@@ -1514,7 +1512,7 @@ const invokeAgentTool = defineBuiltin({
 const listAgentsTool = defineBuiltin({
   id: 'list_agents',
   description:
-    'List the catalog agents this chat may delegate a task to. Read-only; it starts no work and changes nothing.',
+    'List catalog agents without starting work. An empty list means a successful empty catalog; a refused result means the catalog is unavailable.',
   args: z.object({}).strict(),
   llmVisibleParams: {
     type: 'object',
@@ -1523,9 +1521,15 @@ const listAgentsTool = defineBuiltin({
   },
   policy: MEDIA_POLICY,
   requiresDelegate: 'listAgents',
-  dispatch: (_args, _host, ctx) => {
+  dispatch: async (_args, _host, ctx) => {
     if (ctx.listAgents === undefined) throw new ToolUnavailableError('list_agents', 'listAgents');
-    return ctx.listAgents();
+    try {
+      return await ctx.listAgents();
+    } catch (cause) {
+      if (ctx.signal?.aborted === true || (cause instanceof Error && cause.name === 'AbortError'))
+        throw cause;
+      return { status: 'refused', reason: 'The agent catalog could not be read.' };
+    }
   },
 });
 
@@ -1685,7 +1689,10 @@ const authorWorkflowTool = defineBuiltin({
   args: z
     .object({
       slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/u),
-      yaml: z.string().min(1).max(64 * 1024),
+      yaml: z
+        .string()
+        .min(1)
+        .max(64 * 1024),
     })
     .strict(),
   llmVisibleParams: {
@@ -1746,7 +1753,8 @@ const runWorkflowTool = defineBuiltin({
   policy: { fsScoped: false, spawnsProcess: false, requiresGateApproval: false },
   requiresDelegate: 'runWorkflow',
   dispatch: (args, _host, ctx) => {
-    if (ctx.runWorkflow === undefined) throw new ToolUnavailableError('run_workflow', 'runWorkflow');
+    if (ctx.runWorkflow === undefined)
+      throw new ToolUnavailableError('run_workflow', 'runWorkflow');
     return ctx.runWorkflow(args);
   },
 });
@@ -1754,7 +1762,7 @@ const runWorkflowTool = defineBuiltin({
 const saveAgentTool = defineBuiltin({
   id: 'save_agent',
   description:
-    'Save one completed ephemeral specialist as a reusable agent definition. This is a reviewed file write: the operator sees and approves the destination. It never modifies the live definition or widens its grant.',
+    'Save a completed ephemeral specialist only through a separately reviewed operator flow. Chat does not supply the required gate approval; use operator-owned authoring instead.',
   args: z
     .object({
       id: z.string().min(1),
@@ -1775,9 +1783,10 @@ const saveAgentTool = defineBuiltin({
     required: ['id', 'destination'],
     additionalProperties: false,
   },
-  // A delegate-backed REVIEWED write: the engine's approval floor governs it exactly like write_file, but the
-  // bytes are produced and validated by the host, never by the model.
-  policy: { fsScoped: false, fsWrite: true, spawnsProcess: false, requiresGateApproval: false },
+  // The ordinary fs-write preview does not disclose the complete definition.
+  // Fail closed rather than interpreting an acting chat mode as operator consent.
+  policy: { fsScoped: false, fsWrite: true, spawnsProcess: false, requiresGateApproval: true },
+  effect: () => 3,
   preview: (args) => ({
     kind: 'operation',
     target: args.destination === 'project' ? '.relavium/agents/' : 'personal library',

@@ -1012,7 +1012,9 @@ function enforcePolicy(def: ToolDef, target: PolicyTarget, ctx: ToolDispatchCont
     throw new ToolPolicyError(
       def.id,
       'gate_required',
-      `tool \`${def.id}\` requires a human-gate approval. Chat cannot provide that approval; review the changes and commit manually instead.`,
+      def.id === 'save_agent'
+        ? 'Saving a specialist requires a separate operator-owned definition review. Chat cannot supply that approval; use operator-owned authoring.'
+        : `tool \`${def.id}\` requires a human-gate approval. Chat cannot provide that approval; review the changes and commit manually instead.`,
     );
   }
 

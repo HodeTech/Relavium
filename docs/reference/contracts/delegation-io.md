@@ -123,8 +123,8 @@ Result:
 - A worker that failed or was stopped is delivered with its disposition and recorded error; the model must not
   invent a result.
 - If the model already read the result through `delegation_status`, the host does not deliver it again.
-- A one-off specialist's frame also asks the model to offer a save; the save itself is a separately approved
-  `save_agent` call.
+- A one-off specialist's frame directs reuse requests to a separately reviewed
+  operator-owned authoring flow. Model-driven saves are refused without a separate gate.
 - The delivery turn is decided as **`ask`** when the chat is in `auto` or `accept-edits`, even though the chat's
   footer does not change: a worker result is host-authored text derived from a child's output, and it must not
   ride an acting mode into an unasked write or command. The card is the evidence.
@@ -204,13 +204,11 @@ documented in [config-spec.md](config-spec.md#delegation-and-budgets--phase-26n)
 - **Personal library** accepts only a tool-free, canonical generated agent, revalidated through
   `preparePrivateDraft` and the library's own ceilings. A specialist with tools can be saved to the project
   only.
-- The call is `fs_write`-governed: the operator sees and approves the write. The tool is never offered to a
-  worker.
+- The tool requires a separate human gate and declares a tier-3 effect. Chat cannot supply that gate: its ordinary write card does not show the full definition. Model-driven saves therefore fail closed in every chat mode. The tool is never offered to a worker.
 - One worker is one save. A second request for the other destination is refused, not relabelled with the first
   path.
 
-The model is instructed to ask the user whether to save after a one-off specialist completes. The approval
-card is the authority; a model reply is never consent.
+A persistent definition must be reviewed through operator-owned authoring. A model reply, an acting mode or an ordinary destination-only write card is not consent to save a definition.
 
 ## Security posture
 

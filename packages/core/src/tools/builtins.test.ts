@@ -237,6 +237,28 @@ describe('built-in dispatch', () => {
     expect(err).toBeInstanceOf(ToolUnavailableError);
   });
 
+  it('distinguishes an unreadable catalog from a successful empty catalog', async () => {
+    const target = tool('list_agents');
+    const empty = await target.dispatch(
+      target.parseArgs({}),
+      {},
+      {
+        ...ctx,
+        listAgents: () => Promise.resolve([]),
+      },
+    );
+    expect(empty).toEqual([]);
+    const refused = await target.dispatch(
+      target.parseArgs({}),
+      {},
+      {
+        ...ctx,
+        listAgents: () => Promise.reject(new Error('PRIVATE catalog error')),
+      },
+    );
+    expect(refused).toEqual({ status: 'refused', reason: 'The agent catalog could not be read.' });
+  });
+
   it('delegate_task forwards the bounded spec and fails typed without a delegate', async () => {
     const target = tool('delegate_task');
     const spec = { name: 'Reviewer', task: 'Review the diff' };
@@ -343,11 +365,15 @@ describe('built-in dispatch', () => {
 
   it('run_workflow forwards only the slug and fails typed without a delegate', async () => {
     const target = tool('run_workflow');
-    const out = await target.dispatch(target.parseArgs({ workflow: 'review' }), {}, {
-      ...ctx,
-      runWorkflow: (request) =>
-        Promise.resolve({ status: 'queued', workflow: request.workflow, note: 'Queued.' }),
-    });
+    const out = await target.dispatch(
+      target.parseArgs({ workflow: 'review' }),
+      {},
+      {
+        ...ctx,
+        runWorkflow: (request) =>
+          Promise.resolve({ status: 'queued', workflow: request.workflow, note: 'Queued.' }),
+      },
+    );
     expect(out).toEqual({ status: 'queued', workflow: 'review', note: 'Queued.' });
     const err = await rejection(() =>
       target.dispatch(target.parseArgs({ workflow: 'review' }), {}, ctx),

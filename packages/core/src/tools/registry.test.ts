@@ -515,6 +515,26 @@ describe('ToolRegistry — http_request egress policy', () => {
 
 /* --- git_commit gate --- */
 
+describe('persistent specialist saves', () => {
+  it('refuses model-driven save before any delegate or journal preparation without a separate gate', async () => {
+    const context = ctx({ gateApproved: false });
+    const saveAgent = vi.fn<NonNullable<ToolDispatchContext['saveAgent']>>();
+    const prepare = vi.fn(context.effects.prepare);
+    const error: unknown = await registry()
+      .dispatch(call('save_agent', { id: 'worker', destination: 'project' }), {
+        ...context,
+        effects: { ...context.effects, prepare },
+        saveAgent,
+      })
+      .catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(ToolPolicyError);
+    if (!(error instanceof ToolPolicyError)) throw new Error('missing gate refusal');
+    expect(error.reason).toBe('gate_required');
+    expect(saveAgent).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+  });
+});
+
 describe('ToolRegistry — git_commit human-gate', () => {
   it('blocks git_commit without a gate approval', async () => {
     const spawn = vi.fn<NonNullable<ToolHost['process']>['spawn']>(() =>

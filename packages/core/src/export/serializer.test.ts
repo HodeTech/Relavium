@@ -648,7 +648,7 @@ it('exports the materialized authored session prompt without invocation context 
   const exported = sessionToWorkflow(record, []);
   const yaml = serializeWorkflow(exported);
   expect(parseWorkflow(yaml).workflow.agents).toEqual([
-    { ...AGENT, system_prompt: 'Focus on {{ctx.another}}.' },
+    { ...AGENT, system_prompt: 'Focus on { {ctx.another}}.' },
   ]);
   expect(yaml).not.toContain('session_context');
   expect(yaml).not.toContain('historical-marker');
@@ -660,11 +660,11 @@ it('exports a literal secret-reference example from session context without admi
     agentSnapshot: AgentSchema.parse({
       ...AGENT,
       system_prompt: 'Explain {{ctx.focus}}.',
-      session_context: { focus: '{{secrets.example}}' },
+      session_context: { focus: '{{secrets.example}} and {{input.topic}}' },
     }),
   });
   const yaml = serializeWorkflow(sessionToWorkflow(record, []));
   expect(parseWorkflow(yaml).workflow.agents).toEqual([
-    { ...AGENT, system_prompt: 'Explain { {secrets.example}}.' },
+    { ...AGENT, system_prompt: 'Explain { {secrets.example}} and { {input.topic}}.' },
   ]);
 });

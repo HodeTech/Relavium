@@ -262,11 +262,8 @@ export function sessionToWorkflow(
       ? snapshot
       : (() => {
           // The expanded session prompt is literal. Keep the workflow secret checker
-          // intact and render literal secret-reference examples as inert text.
-          const prompt = materializeSessionPrompt(snapshot).replace(
-            /\{\{(?=\s*secrets\.)/gu,
-            '{ {',
-          );
+          // intact and render all literal interpolation examples as inert text.
+          const prompt = neutralizeInterpolation(materializeSessionPrompt(snapshot));
           const agent = { ...snapshot, system_prompt: prompt };
           delete agent.session_context;
           return agent;
