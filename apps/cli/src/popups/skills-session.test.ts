@@ -80,6 +80,29 @@ describe('Skills popup on the real host', () => {
     expect(rig.words()).toContain('.relavium/rules');
   });
 
+  it('lists the product-owned workflow-authoring skill in the Built-in tab', async () => {
+    const rig = reportRig();
+    openSkillsPopup({
+      host: rig.host,
+      origin: 'home',
+      skills: { read: inventory },
+      turnInFlight: () => false,
+    });
+    await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
+    for (let tab = 0; tab < 2; tab += 1) {
+      rig.show();
+      rig.clock.advance(650);
+      rig.press('', { rightArrow: true });
+    }
+    await vi.waitFor(() => expect(rig.words()).toContain('workflow-authoring'));
+    expect(rig.words()).toContain('builtin');
+    rig.show();
+    rig.clock.advance(650);
+    rig.press('', { return: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('Built-in · Relavium'));
+    expect(rig.words()).toContain('reference.md');
+  });
+
   it.each(['Enter', 'Ctrl+C', 'interrupted copy'])(
     'refreshes the reviewed imports on %s',
     async (exit) => {
@@ -147,6 +170,9 @@ describe('Skills popup on the real host', () => {
         turnInFlight: () => false,
       });
       await vi.waitFor(() => expect(rig.words()).toContain('Installed version.'));
+      rig.show();
+      rig.clock.advance(650);
+      rig.press('', { rightArrow: true });
       rig.show();
       rig.clock.advance(650);
       rig.press('', { rightArrow: true });
@@ -262,7 +288,7 @@ describe('Skills popup on the real host', () => {
       turnInFlight: () => false,
     });
     await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
-    for (let tab = 0; tab < 2; tab += 1) {
+    for (let tab = 0; tab < 3; tab += 1) {
       rig.show();
       rig.clock.advance(650);
       rig.press('', { rightArrow: true });
@@ -316,7 +342,7 @@ describe('Skills popup on the real host', () => {
         turnInFlight: () => false,
       });
       await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
-      for (let tab = 0; tab < 2; tab += 1) {
+      for (let tab = 0; tab < 3; tab += 1) {
         rig.show();
         rig.clock.advance(650);
         rig.press('', { rightArrow: true });
@@ -374,6 +400,7 @@ describe('Skills popup on the real host', () => {
     };
     press({ rightArrow: true });
     press({ rightArrow: true });
+    press({ rightArrow: true });
     await vi.waitFor(() => expect(rig.words()).toContain('release'));
     press({}, 'x');
     press({ leftArrow: true });
@@ -424,7 +451,7 @@ describe('Skills popup on the real host', () => {
         turnInFlight: () => false,
       });
       await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
-      for (let tab = 0; tab < 2; tab += 1) {
+      for (let tab = 0; tab < 3; tab += 1) {
         rig.show();
         rig.clock.advance(650);
         rig.press('', { rightArrow: true });

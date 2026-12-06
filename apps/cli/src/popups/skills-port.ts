@@ -2,6 +2,7 @@ import { isBuiltInSlashName } from '../commands/repl-commands.js';
 import { resolveWorkRoot } from '../config/work-root.js';
 import type { InstructionConsentDelegate } from '../instructions/loader.js';
 import type {
+  BuiltinSkillEntry,
   SkillInventoryEntry,
   RuleInventoryEntry,
   SkillsInventory,
@@ -15,7 +16,7 @@ import type { PopupOrigin } from './frame-model.js';
 import type { PopupHost } from './popup-host.js';
 import type { PopupPortBase } from './popup-work.js';
 
-export type SkillPopupRow = SkillInventoryEntry | RuleInventoryEntry;
+export type SkillPopupRow = SkillInventoryEntry | RuleInventoryEntry | BuiltinSkillEntry;
 
 export interface SkillInvocation {
   readonly name: string;
@@ -28,7 +29,7 @@ export function parseSkillInvocation(input: string): SkillInvocation | undefined
   return name === undefined ? undefined : { name, input };
 }
 
-export function visibleSkill(entry: SkillInventoryEntry): boolean {
+export function visibleSkill(entry: SkillInventoryEntry | BuiltinSkillEntry): boolean {
   return entry.status === 'available' || entry.status === 'not_approved';
 }
 
@@ -43,7 +44,10 @@ export function skillInvocationFromLine(
   if (parsed === undefined) return;
   if (explicit !== undefined) return parsed;
   if (isBuiltInSlashName(parsed.name)) return;
-  if (skills?.skills.some((entry) => entry.name === parsed.name && visibleSkill(entry)) !== true)
+  if (
+    skills?.skills.some((entry) => entry.name === parsed.name && visibleSkill(entry)) !== true &&
+    skills?.builtins.some((entry) => entry.name === parsed.name && visibleSkill(entry)) !== true
+  )
     return;
   return { ...parsed, display: slash };
 }

@@ -5,6 +5,7 @@ import type { SessionActiveContextItem } from '@relavium/db';
 import { clipInstructionText } from '../instructions/budget.js';
 import type { InstructionSource, InstructionSubject } from '../instructions/discover.js';
 
+import type { BuiltinSkillEntry } from './inventory.js';
 import type { CheckedRuleEntry, CheckedSkillEntry } from './files.js';
 
 export type ActiveKind = SessionActiveContextItem['kind'];
@@ -40,20 +41,22 @@ export function activeKey(item: Pick<ActiveSource, 'relPath' | 'kind'>): string 
 }
 
 export function activeSource(
-  entry: CheckedSkillEntry | CheckedRuleEntry | InstructionSource,
+  entry: CheckedSkillEntry | BuiltinSkillEntry | CheckedRuleEntry | InstructionSource,
 ): ActiveSource {
   return {
     kind: 'manifest' in entry ? 'skill' : 'file' in entry ? 'rule' : 'nested_instruction',
     label: 'name' in entry ? entry.name : 'modelLabel' in entry ? entry.modelLabel : entry.path,
     path: entry.path,
     layer:
-      'layer' in entry
-        ? entry.layer
-        : 'scope' in entry
-          ? entry.scope === 'global'
-            ? 'global'
-            : 'skill'
-          : 'rule',
+      'builtin' in entry
+        ? 'global'
+        : 'layer' in entry
+          ? entry.layer
+          : 'scope' in entry
+            ? entry.scope === 'global'
+              ? 'global'
+              : 'skill'
+            : 'rule',
     ledgerPath: entry.ledgerPath,
     relPath: entry.ledgerPath,
     rootKey: entry.rootKey,

@@ -1628,7 +1628,7 @@ describe('chatCommand', () => {
     // The zero-config model is the starter table's Anthropic entry since MVP-11 unit 6 (ADR-0146 §6, ruled: Haiku 5.5).
     expect(out).toMatch(new RegExp(`Model\\s+${DEFAULT_CHAT_MODEL}`, 'u'));
     // A headless chat has no question card, so the grant's `ask_user` is not offered and the notice says so (the count leads).
-    expect(out).toMatch(/Tools\s+8 of 25 offered:/u);
+    expect(out).toMatch(/Tools\s+10 of 25 offered:/u);
     expect(out).toContain(`ask_user ${NOT_WIRED_MARK}`);
     expect(out).toContain(`propose_note ${NOT_WIRED_MARK}`);
     expect(out).toContain(`recall_note ${NOT_WIRED_MARK}`);
@@ -3630,8 +3630,10 @@ describe('chatCommand', () => {
     const request = requests[0];
     if (request === undefined) throw new Error('Expected the default chat to prepare a request');
     expect(request.system).not.toContain('origin="host environment"');
-    const opening = request.messages[0]?.content[0];
-    expect(opening?.type === 'text' ? opening.text : '').toContain('origin="host environment"');
+    const opening = (request.messages[0]?.content ?? [])
+      .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+      .join('\n');
+    expect(opening).toContain('origin="host environment"');
     expect(JSON.stringify(request.messages)).toContain('Mode: ask.');
     const regionReport = process.env['RELAVIUM_DEFAULT_CHAT_REPORT'];
     if (regionReport !== undefined && regionReport !== '') {
