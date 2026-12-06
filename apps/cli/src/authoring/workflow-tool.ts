@@ -1,8 +1,4 @@
-import {
-  AuthoringError,
-  detectAndParse,
-  type ParsedAuthored,
-} from '@relavium/authoring';
+import { AuthoringError, detectAndParse, type ParsedAuthored } from '@relavium/authoring';
 import type {
   AuthorWorkflowRequest,
   AuthorWorkflowResult,
@@ -11,6 +7,7 @@ import type {
 } from '@relavium/core';
 
 import { CliError } from '../process/errors.js';
+import { workflowIssueText } from './issue-text.js';
 import {
   draftDestination,
   draftFromParsed,
@@ -29,8 +26,9 @@ import {
 export type WorkflowAuthoringSignal = import('@relavium/shared').AbortSignalLike | undefined;
 
 function reasonOf(cause: unknown): string {
+  const issues = workflowIssueText(cause);
+  if (issues !== undefined) return issues;
   if (cause instanceof AuthoringError || cause instanceof CliError) return cause.message;
-  if (cause instanceof Error && cause.name === 'WorkflowParseError') return cause.message;
   if (cause instanceof Error && cause.name === 'AbortError') return 'The write was stopped.';
   return 'The workflow could not be saved.';
 }
@@ -49,17 +47,16 @@ function abortFor(signal: WorkflowAuthoringSignal): AbortSignal {
 
 export function createWorkflowAuthorDelegate(
   options: DraftHostOptions,
-): (request: AuthorWorkflowRequest, signal?: WorkflowAuthoringSignal) => Promise<AuthorWorkflowResult> {
+): (
+  request: AuthorWorkflowRequest,
+  signal?: WorkflowAuthoringSignal,
+) => Promise<AuthorWorkflowResult> {
   return async (request, signal) => {
     if (options.canSave?.() === false)
       return refused('Switch out of Plan mode to save a workflow.');
     let parsed: ParsedAuthored;
     try {
-      parsed = detectAndParse(
-        request.yaml,
-        '<author_workflow>',
-        `${request.slug}.relavium.yaml`,
-      );
+      parsed = detectAndParse(request.yaml, '<author_workflow>', `${request.slug}.relavium.yaml`);
     } catch (cause) {
       return refused(reasonOf(cause));
     }

@@ -73,6 +73,22 @@ describe('the model-facing workflow author', () => {
     expect(existsSync(join(cwd, '.relavium'))).toBe(false);
   });
 
+  it('keeps the field-named graph reason for a node grant that widens the agent', async () => {
+    const { cwd, home } = project();
+    const author = createWorkflowAuthorDelegate({ cwd, home });
+    const widened = VALID.replace(
+      '    - { id: review, type: agent, agent_ref: reviewer }',
+      '    - { id: review, type: agent, agent_ref: reviewer, tools: [list_directory] }',
+    );
+    const result = await author({ slug: 'review-pr', yaml: widened });
+    expect(result.status).toBe('refused');
+    if (result.status !== 'refused') return;
+    expect(result.reason).toContain('tools');
+    expect(result.reason).toContain('narrow');
+    expect(result.reason).not.toBe('The workflow could not be saved.');
+    expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+  });
+
   it('a Plan-mode save refusal writes nothing', async () => {
     const { cwd, home } = project();
     const author = createWorkflowAuthorDelegate({ cwd, home, canSave: () => false });
