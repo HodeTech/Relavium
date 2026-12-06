@@ -1198,11 +1198,13 @@ describe('gateCommand', () => {
     }
   });
 
-  it('re-runs the D15 catalog load-check on resume: a node incapable in the current catalog rejects (exit 2)', async () => {
-    // A workflow whose downstream agent (model `chat-text`) authored output_modalities [text, image] the model
-    // can't produce. The gate is BEFORE the agent, so the paused snapshot never ran it; on resume the gate path
-    // runs the SAME catalog check `run` does — and rejects (exit 2), consistently with a fresh run.
-    const incapableGated = `schema_version: '1.0'
+  it.each([false, true])(
+    're-runs the route-aware D15 catalog load-check on resume (custom: %s)',
+    async (custom) => {
+      // A workflow whose downstream agent (model `chat-text`) authored output_modalities [text, image] the model
+      // can't produce. The gate is BEFORE the agent, so the paused snapshot never ran it; on resume the gate path
+      // runs the SAME catalog check `run` does — and rejects (exit 2), consistently with a fresh run.
+      const incapableGated = `schema_version: '1.0'
 workflow:
   id: gate-incapable
   agents:
@@ -1217,35 +1219,56 @@ workflow:
     - { from: g, to: a }
     - { from: a, to: out }
 `;
-    const dbDeps = { uuid: () => randomUUID(), now: () => Date.now() };
-    const providerId = createProviderStore(db, dbDeps).upsert({
-      name: 'openai',
-      displayName: 'OpenAI',
-      baseUrl: 'https://api.openai.com/v1',
-    }).id;
-    createModelCatalogStore(db, dbDeps).upsert({
-      providerId,
-      modelId: 'chat-text',
-      displayName: 'Chat Text',
-      contextWindowTokens: 4096,
-      maxOutputTokens: 4096,
-      mediaSurface: 'chat',
-      capabilities: CHAT_TEXT_CAPABILITY_FLAGS,
-    });
-    const { runId } = await setupPausedRun(incapableGated, {});
-    const { io } = captureIo();
-    let caught: unknown;
-    try {
-      await gateCommand({ runId, approve: true }, deps(io));
-    } catch (err) {
-      caught = err;
-    }
-    expect(isCliError(caught)).toBe(true);
-    if (isCliError(caught)) {
-      expect(caught.code).toBe('invalid_invocation');
-      expect(caught.message).toContain('chat-text'); // the catalog check rejected it, not a generic fault
-    }
-  });
+      const dbDeps = { uuid: () => randomUUID(), now: () => Date.now() };
+      const providerId = createProviderStore(db, dbDeps).upsert({
+        name: 'openai',
+        displayName: 'OpenAI',
+        baseUrl: 'https://api.openai.com/v1',
+      }).id;
+      createModelCatalogStore(db, dbDeps).upsert({
+        providerId,
+        modelId: 'chat-text',
+        displayName: 'Chat Text',
+        contextWindowTokens: 4096,
+        maxOutputTokens: 4096,
+        mediaSurface: 'chat',
+        capabilities: CHAT_TEXT_CAPABILITY_FLAGS,
+      });
+      const { runId } = await setupPausedRun(incapableGated, {});
+      const { io } = captureIo();
+      // Custom routes defer official model metadata, but the actual chat adapter
+      // cannot produce text+image either. Neither route should enter the engine.
+      const resume = vi.fn(() => Promise.resolve(emptyHandle(runId)));
+      const resumeDeps = custom
+        ? {
+            ...deps(io),
+            providers: {
+              endpointKind: () => 'custom' as const,
+              resolveProvider: () => undefined,
+              keyFor: () => {
+                throw new Error('not used');
+              },
+            },
+            buildEngine: () => Promise.resolve(stubEngine(resume)),
+          }
+        : deps(io);
+      let caught: unknown;
+      try {
+        await gateCommand({ runId, approve: true }, resumeDeps);
+      } catch (err) {
+        caught = err;
+      }
+      expect(resume).not.toHaveBeenCalled();
+      expect(isCliError(caught)).toBe(true);
+      if (isCliError(caught)) {
+        expect(caught.code).toBe('invalid_invocation');
+        expect(caught.message).toContain(
+          'node `a`.output_modalities: the model does not support the output-modality combination [text, image]',
+        );
+        expect(caught.message).not.toContain('chat-text'); // the field and fixed reason, never unbound model text
+      }
+    },
+  );
 
   it('resumes a paused run on --approve, drives it to completion (exit 0), and persists the decision', async () => {
     const { runId } = await setupPausedRun();

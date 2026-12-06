@@ -4129,9 +4129,8 @@ describe.each(['chat', 'home'] as const)(
       });
     });
 
-    // ADR-0134 §3: the body is padded to its full height, so a short document does not pull the legends up the screen: the frame is
-    // always rows-1 lines tall and the status rule sits where it sits for a tall document of the same shape.
-    describe('a short document keeps the frame and the status rule where a tall one has them', () => {
+    // Approval frame geometry stays fixed. Read-only details may fit short content.
+    describe('approval geometry and adaptive read-only details', () => {
       const openDetailsOf = async (summary: string): Promise<Fixture> => {
         const f = fixture(host, true, false);
         await f.ready();
@@ -4164,17 +4163,16 @@ describe.each(['chat', 'home'] as const)(
         expect(short.rows.at(-1)).toBe(FULL_NOTE);
       });
 
-      it('details: a call with a one-line summary has the same frame height and status-rule row as one with a long summary', async () => {
+      it('details: a short result fits its content while a long result keeps the paged frame', async () => {
         const short = details(await openDetailsOf('Clean worktree'));
         const tall = details(await openDetailsOf('a long result '.repeat(140)));
         if (tall === undefined || short === undefined) throw new Error('no details');
-        expect(short.rows).toHaveLength(framedRows(24));
+        expect(short.rows.length).toBeLessThan(framedRows(24));
         expect(tall.rows).toHaveLength(framedRows(24));
-        expect(short.rule).toBe(tall.rule);
-        expect(short.note).toBe(tall.note);
-        expect(short.rows.slice(short.rule + 1).join('\n')).toBe(
-          tall.rows.slice(tall.rule + 1).join('\n'),
-        );
+        expect(short.rule).toBeLessThan(tall.rule);
+        expect(short.rows[short.note]).toBe(tall.rows[tall.note]);
+        expect(short.rows.join('\n')).not.toContain('PgUp/PgDn page');
+        expect(tall.rows.join('\n')).toContain('PgUp/PgDn page');
       });
 
       // A call's fields are a name with the value indented under it, and the legend offers only what applies to a call with no preview.
@@ -4190,9 +4188,9 @@ describe.each(['chat', 'home'] as const)(
         expect(screen.rows[screen.rows.indexOf('Preview unavailable') + 1]).toBe(
           '  Not retained for this call.',
         );
-        expect(screen.rows[screen.rule + 2]).toBe('↑/↓ scroll · PgUp/PgDn page · Home/End top/end');
+        expect(screen.rows.join('\n')).not.toContain('PgUp/PgDn page');
         expect(
-          screen.rows[screen.rule + 3],
+          screen.rows[screen.rule + 2],
           'no [r], no [c]: nothing is masked and no clipboard is bound',
         ).toBe('[/] search · [p] Unicode codes');
       });

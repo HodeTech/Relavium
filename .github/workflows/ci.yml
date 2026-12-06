@@ -10,7 +10,7 @@
 # job (`ci-work`: lint, typecheck, test, build, smokes) and the wire, usage, filesystem, secrets, packed CLI and
 # product map control jobs feed it through an explicit success-only aggregation; they cannot silently skip or
 # fail while `ci` stays green. The other jobs self-label `(advisory)` — `floor-check` and
-# `peer-dep-gate`.
+# `peer-dep-gate`; the complete Node 22 suite lives in the separate `node-floor-full` workflow.
 #
 # `coverage` enforces the testing.md >=90% line+branch floor for `@relavium/llm` and `@relavium/mcp` only.
 # `packages/core` is measured and printed by the same run but does not fail it: its branch margin is +0.83
@@ -536,11 +536,12 @@ jobs:
   # promote once confirmed stable.
   floor-check:
     needs: native-fs-assets
-    name: node 22-line floor (22.13.0) · typecheck · test · build (advisory)
+    name: node 22 compatibility (22.13.0) · typecheck · targeted tests · build (advisory)
     runs-on: ubuntu-latest
-    # Run 47054043234 reached 45 minutes during the serialized compatibility suite.
-    # Budget time for the full suite and subsequent build at the exact Node floor.
-    timeout-minutes: 55
+    # The complete Node 22 suite is 32k+ tests and no longer fits a per-commit job. This leg keeps the
+    # exact-floor typecheck/build and a targeted runtime-sensitive slice; the separate
+    # `.github/workflows/node-floor-full.yml` runs the complete suite nightly and on demand.
+    timeout-minutes: 20
     # Fully isolate this job from the shared Turbo remote cache. Turbo's task hash does NOT include the
     # runtime Node version, so floor-check (Node 22) and the required workspace job `ci-work` (Node 24) share a hash —
     # either could replay the other's cached result and mask a version-specific failure. `--force` (below)
@@ -569,18 +570,17 @@ jobs:
         run: node tools/native-fs/artifact.mjs select '${{ runner.temp }}/native-fs-assets' x86_64-unknown-linux-gnu
       - name: Install (frozen lockfile — better-sqlite3 must resolve a prebuild, not source-build)
         run: pnpm install --frozen-lockfile
-      - name: Typecheck, test, build on the exact floor
+      - name: Typecheck, targeted compatibility tests, build on the exact floor
         # `--force` = no cache READ (genuine Node-22 run, not a Node-24 replay); the job-level blanked
         # TURBO_TOKEN/TURBO_TEAM above = no cache WRITE (so `ci` never replays this Node-22 result). Both are
         # needed — see the job-level comment.
-        # In this compatibility job, serialize file workers as well as workspaces
-        # so unrelated files cannot consume the admitted-size cases' unchanged elapsed-time budget.
-        # Every case still runs, including its explicit native concurrency. Required CI retains its
-        # ordinary file workers; this job verifies the exact older runtime rather than cross-file load.
+        # The targeted slice runs with one file worker so unrelated files cannot consume the
+        # admitted-size cases' unchanged elapsed-time budget. The complete suite (with the same one-worker
+        # isolation per shard) runs in `node-floor-full` nightly and on demand.
         run: |
           pnpm turbo run typecheck --force
-          pnpm turbo run test --concurrency=1 --force -- --maxWorkers=1
           pnpm turbo run build --force
+          pnpm test:node-floor
 
   # CI-only strict peer-dependency gate (.npmrc keeps this OFF for local installs so fresh
   # checkouts resolve while the surface packages' peers are not all in the tree yet). Catch

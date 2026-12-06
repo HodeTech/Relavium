@@ -136,9 +136,9 @@ describe('built-in catalog', () => {
     expect(compiled.schema.safeParse(valid).success).toBe(true);
     expect(compiled.schema.safeParse(empty).success).toBe(false);
   });
-  it('registers 25 unique built-ins, all sourced "builtin"', () => {
-    expect(BUILTIN_TOOLS).toHaveLength(25);
-    expect(new Set(BUILTIN_TOOL_IDS).size).toBe(25);
+  it('registers 33 unique built-ins, all sourced "builtin"', () => {
+    expect(BUILTIN_TOOLS).toHaveLength(33);
+    expect(new Set(BUILTIN_TOOL_IDS).size).toBe(33);
     expect(BUILTIN_TOOLS.every((candidate) => candidate.source === 'builtin')).toBe(true);
   });
 
@@ -219,6 +219,199 @@ describe('built-in dispatch', () => {
     expect(out).toEqual({ ranNode: 'n2' });
     const err = await rejection(() => target.dispatch(target.parseArgs({ nodeId: 'n2' }), {}, ctx));
     expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('list_agents delegates to ctx.listAgents and fails typed without it', async () => {
+    const target = tool('list_agents');
+    const out = await target.dispatch(
+      target.parseArgs({}),
+      {},
+      {
+        ...ctx,
+        listAgents: () =>
+          Promise.resolve([{ id: 'reviewer', name: 'Reviewer', tools: ['read_file'] }]),
+      },
+    );
+    expect(out).toEqual([{ id: 'reviewer', name: 'Reviewer', tools: ['read_file'] }]);
+    const err = await rejection(() => target.dispatch(target.parseArgs({}), {}, ctx));
+    expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('distinguishes an unreadable catalog from a successful empty catalog', async () => {
+    const target = tool('list_agents');
+    const empty = await target.dispatch(
+      target.parseArgs({}),
+      {},
+      {
+        ...ctx,
+        listAgents: () => Promise.resolve([]),
+      },
+    );
+    expect(empty).toEqual([]);
+    const refused = await target.dispatch(
+      target.parseArgs({}),
+      {},
+      {
+        ...ctx,
+        listAgents: () => Promise.reject(new Error('PRIVATE catalog error')),
+      },
+    );
+    expect(refused).toEqual({ status: 'refused', reason: 'The agent catalog could not be read.' });
+  });
+
+  it('delegate_task forwards the bounded spec and fails typed without a delegate', async () => {
+    const target = tool('delegate_task');
+    const spec = { name: 'Reviewer', task: 'Review the diff' };
+    const out = await target.dispatch(
+      target.parseArgs(spec),
+      {},
+      {
+        ...ctx,
+        delegateTask: (input) => Promise.resolve({ status: 'refused', reason: input.name }),
+      },
+    );
+    expect(out).toEqual({ status: 'refused', reason: 'Reviewer' });
+    const err = await rejection(() => target.dispatch(target.parseArgs(spec), {}, ctx));
+    expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('delegation_status forwards ids and a bounded wait, and fails typed without a delegate', async () => {
+    const target = tool('delegation_status');
+    const out = await target.dispatch(
+      target.parseArgs({ ids: ['w1'], wait_ms: 10 }),
+      {},
+      {
+        ...ctx,
+        delegationStatus: (ids, waitMs) =>
+          Promise.resolve([{ status: 'refused', reason: `${ids?.join(',')}:${String(waitMs)}` }]),
+      },
+    );
+    expect(out).toEqual([{ status: 'refused', reason: 'w1:10' }]);
+    const err = await rejection(() => target.dispatch(target.parseArgs({}), {}, ctx));
+    expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('delegation_control forwards a follow-up or stop, and fails typed without a delegate', async () => {
+    const target = tool('delegation_control');
+    const out = await target.dispatch(
+      target.parseArgs({ action: 'stop', id: 'w1' }),
+      {},
+      {
+        ...ctx,
+        delegationControl: (control) =>
+          Promise.resolve({ status: 'refused', reason: control.action }),
+      },
+    );
+    expect(out).toEqual({ status: 'refused', reason: 'stop' });
+    const err = await rejection(() =>
+      target.dispatch(target.parseArgs({ action: 'stop', id: 'w1' }), {}, ctx),
+    );
+    expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('save_agent forwards an explicit destination and fails typed without a delegate', async () => {
+    const target = tool('save_agent');
+    const out = await target.dispatch(
+      target.parseArgs({ id: 'w1', destination: 'project' }),
+      {},
+      {
+        ...ctx,
+        saveAgent: (id, destination) =>
+          Promise.resolve({ status: 'saved', destination, path: `${id}.agent.yaml` }),
+      },
+    );
+    expect(out).toEqual({
+      status: 'saved',
+      destination: 'project',
+      path: 'w1.agent.yaml',
+    });
+    const err = await rejection(() =>
+      target.dispatch(target.parseArgs({ id: 'w1', destination: 'project' }), {}, ctx),
+    );
+    expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('author_workflow forwards its YAML, signal and slug and fails typed without a delegate', async () => {
+    const target = tool('author_workflow');
+    const args = target.parseArgs({ slug: 'review', yaml: 'schema_version: "1.0"\n' });
+    // The protected destination and the native-write effect tier must be on the tool itself; the approval
+    // classifier reads the target, and the effect journal reads the tier.
+    expect(target.policyTarget?.(args)).toEqual({
+      path: '.relavium/workflows/review.relavium.yaml',
+    });
+    expect(target.effect?.(args)).toBe(3);
+    const seen: unknown[] = [];
+    const out = await target.dispatch(
+      target.parseArgs({ slug: 'review', yaml: 'schema_version: "1.0"\n' }),
+      {},
+      {
+        ...ctx,
+        authorWorkflow: (request, signal) => {
+          seen.push(request, signal);
+          return Promise.resolve({
+            status: 'saved',
+            slug: request.slug,
+            path: '.relavium/workflows/review.relavium.yaml',
+            display: '.relavium/workflows/review.relavium.yaml',
+            note: 'Saved.',
+          });
+        },
+      },
+    );
+    expect(out).toMatchObject({ status: 'saved', slug: 'review' });
+    expect(seen[0]).toEqual({ slug: 'review', yaml: 'schema_version: "1.0"\n' });
+    const err = await rejection(() =>
+      target.dispatch(
+        target.parseArgs({ slug: 'review', yaml: 'schema_version: "1.0"\n' }),
+        {},
+        ctx,
+      ),
+    );
+    expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('run_workflow forwards only the slug and fails typed without a delegate', async () => {
+    const target = tool('run_workflow');
+    const out = await target.dispatch(
+      target.parseArgs({ workflow: 'review' }),
+      {},
+      {
+        ...ctx,
+        runWorkflow: (request) => {
+          if (!('workflow' in request)) throw new Error('expected a saved request');
+          return Promise.resolve({
+            status: 'queued',
+            workflow: request.workflow,
+            note: 'Queued.',
+          });
+        },
+      },
+    );
+    expect(out).toEqual({ status: 'queued', workflow: 'review', note: 'Queued.' });
+    const err = await rejection(() =>
+      target.dispatch(target.parseArgs({ workflow: 'review' }), {}, ctx),
+    );
+    expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('run_workflow forwards inline YAML and inputs, and refuses both or neither', async () => {
+    const target = tool('run_workflow');
+    const seen: unknown[] = [];
+    const out = await target.dispatch(
+      target.parseArgs({ yaml: 'schema_version: "1.0"\n', inputs: { topic: 'x' } }),
+      {},
+      {
+        ...ctx,
+        runWorkflow: (request) => {
+          seen.push(request);
+          return Promise.resolve({ status: 'refused', reason: 'test' });
+        },
+      },
+    );
+    expect(out).toEqual({ status: 'refused', reason: 'test' });
+    expect(seen[0]).toEqual({ yaml: 'schema_version: "1.0"\n', inputs: { topic: 'x' } });
+    expect(() => target.parseArgs({ yaml: 'x', workflow: 'review' })).toThrow();
+    expect(() => target.parseArgs({})).toThrow();
   });
 
   it('notify acknowledges delivery', async () => {

@@ -74,11 +74,14 @@ function oldWrite(id = 's1'): void {
 }
 
 describe('ADR-0104 session coverage foundations', () => {
-  it('installs twelve triggers; migration 0018 does not rebuild an existing table', () => {
+  it('installs twelve session coverage triggers; migration 0018 does not rebuild an existing table', () => {
     const triggers = client.db
       .all<{
         name: string;
-      }>(sql`SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name`)
+      }>(
+        sql`SELECT name FROM sqlite_master WHERE type = 'trigger'
+        AND tbl_name IN ('agent_sessions', 'session_messages', 'session_costs') ORDER BY name`,
+      )
       .map((row) => row.name);
     expect(triggers).toEqual([
       'session_costs_usage_delete',

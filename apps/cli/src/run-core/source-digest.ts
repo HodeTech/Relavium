@@ -14,8 +14,7 @@ export const WORKFLOW_SOURCE_CHANGED =
  * is about to parse. It is over the decoded text (UTF-8, as the file was read), never over a different view of the bytes, a trimmed
  * copy or a parsed definition.
  *
- * **It binds the workflow file only.** What it does NOT bind: a file the workflow merely names (the CLI reads no external agent file
- * while it prepares a run; an `agent_ref` not declared inline is left to run time); the project files `.relavium/project.toml` and
+ * This digest binds workflow text. A separate reference digest binds the resolved agent contents and identities. Neither binds the project files `.relavium/project.toml` and
  * `.relavium/workspace.toml`, which are read after the confirmation and can set `[defaults].fs_scope` and add `mcp_servers`
  * registrations; the global configuration; the consent grant log; the keychain; the pricing and catalog rows; and the MCP tool lists
  * discovered at connect time. A changed MCP command still meets the consent gate, because consent is fingerprinted on the declaration.

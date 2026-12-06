@@ -120,8 +120,8 @@ async function intoChat(m: Mounted): Promise<void> {
 describe('every command the registry places on the Home is handled by the Home’s dispatch', () => {
   const HOME_COMMANDS = commandDefinitionsOf('home').map((definition) => definition.name);
 
-  it('has the eighteen of the Home’s order', () => {
-    expect(HOME_COMMANDS).toHaveLength(18);
+  it('has the twenty-one commands of the Home’s order', () => {
+    expect(HOME_COMMANDS).toHaveLength(21);
   });
 
   /**
@@ -149,6 +149,9 @@ describe('every command the registry places on the Home is handled by the Home�
     pricing: { notice: 'Model pricing is not available here.' },
     init: { notice: 'Project initialization is unavailable in this session.' },
     import: { notice: 'Import is unavailable in this session.' },
+    create: { notice: 'Create is unavailable in this session.' },
+    author: { notice: 'Authoring is unavailable in this session.' },
+    library: { notice: 'The library is unavailable in this session.' },
     // A popup that `driveHome` always wires: a Home without one says so in one line, as the other words with no port do.
     doctor: { notice: 'Doctor is not available here.' },
     // A popup `driveHome` always wires: a Home without its host's adapter says so in one line (MVP-11 unit 8).
@@ -218,7 +221,7 @@ describe('every command the registry places on the Home is handled by the Home�
     });
   });
 
-  it('every command of the chat the Home hosts is the chat’s own dispatch or the Home’s /resume', () => {
+  it('every command of the chat the Home hosts is the chat’s own dispatch or a Home-hosted action', () => {
     const homeHandled = commandDefinitionsOf('home-chat')
       .map((definition) => definition.name)
       .filter((name) => !REPL_COMMANDS_BY_NAME.has(name));
@@ -259,6 +262,9 @@ describe('a word of the Home, with an argument, is refused with its own sentence
     pricing: '/pricing accepts no arguments.',
     init: '/init accepts no arguments.',
     import: '/import accepts no arguments. It asks for the path.',
+    create: '/create accepts no arguments. Choose a wizard or starter.',
+    author: '/author accepts no arguments. Describe your workflow in the popup.',
+    library: '/library accepts no arguments. Choose a template source.',
     doctor: '/doctor accepts no arguments here. Start a chat to use them.',
     help: '/help accepts no arguments.',
     clear: '/clear accepts no arguments here. Start a chat to use them.',
@@ -314,7 +320,7 @@ describe('a word that is a chat’s is not the Home’s (the table has no entry 
   it('has chat-only commands to check', () => {
     expect(CHAT_ONLY).toContain('cost');
     expect(CHAT_ONLY).toContain('effort');
-    expect(CHAT_ONLY.every((name) => REPL_COMMANDS_BY_NAME.has(name))).toBe(true);
+    expect(CHAT_ONLY.filter((name) => !REPL_COMMANDS_BY_NAME.has(name))).toEqual([]);
   });
 
   it.each(CHAT_ONLY)('/%s at the landing says it works in a chat, and opens nothing', (name) => {

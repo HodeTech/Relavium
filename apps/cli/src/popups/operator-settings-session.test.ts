@@ -345,6 +345,27 @@ describe('operator Settings', () => {
     expect(test.stored()?.preferences?.max_turns).toBeUndefined();
   });
 
+  it('edits the delegation ceiling and a USD/token budget from one section', () => {
+    const test = rig('delegation');
+    expect(test.rows().all[0]).toBe('Live workers 20');
+    expect(test.rows().all[3]).toContain('Chat token budget Off');
+    test.key('', DOWN);
+    test.key('', DOWN);
+    expect(test.rows().highlighted).toBe('preferences.chat_max_cost_microcents');
+    test.key('', ENTER);
+    expect(test.step().state.filter).toBe('0');
+    test.host.paste('1.50');
+    test.key('', ENTER);
+    expect(test.stored()?.preferences?.chat_max_cost_microcents).toBe(150_000_000);
+    test.key('', DOWN);
+    expect(test.rows().highlighted).toBe('preferences.chat_max_total_tokens');
+    test.key('', ENTER);
+    expect(test.step().state.filter).toBe('0');
+    test.host.paste('2000');
+    test.key('', ENTER);
+    expect(test.stored()?.preferences?.chat_max_total_tokens).toBe(2_000);
+  });
+
   it('shows why a saved Skills preference is paused when instructions are off', () => {
     const configPath = join(home, 'config.toml');
     writeFileSync(configPath, '[instructions]\nenabled = false\n[skills]\nenabled = true\n');

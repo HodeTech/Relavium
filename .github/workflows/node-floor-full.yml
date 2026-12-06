@@ -1,0 +1,66 @@
+# The complete Node 22.13.0 compatibility suite, split into four Vitest shards. This is the full
+# proof ADR-0206 moves off the per-commit path: the CI workflow's `floor-check` runs a targeted
+# runtime-sensitive slice every push, while this workflow keeps the complete suite on a cadence.
+#
+# Each shard keeps `--maxWorkers=1` so the admitted-size and native-concurrency cases retain their
+# unchanged elapsed-time budgets. No test, threshold or case is removed; the four shards together
+# are the complete suite. The Node 22 cache is isolated from Node 24 exactly as in `floor-check`.
+name: Node 22 full compatibility
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: node-floor-full-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  native-fs-assets:
+    uses: ./.github/workflows/native-fs.yml
+    permissions:
+      contents: read
+
+  floor-full:
+    needs: native-fs-assets
+    name: node 22 full compatibility (shard ${{ matrix.shard }}/4) (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      TURBO_TOKEN: ''
+      TURBO_TEAM: ''
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - name: Set up Node (the lowest 22.x the workspace installs on)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.13.0
+          cache: pnpm
+      - name: Download the verified current-host native component for source tests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: native-fs-${{ github.run_id }}-*
+          path: ${{ runner.temp }}/native-fs-assets
+          merge-multiple: false
+      - name: Select the newest verified own-run native component
+        run: node tools/native-fs/artifact.mjs select '${{ runner.temp }}/native-fs-assets' x86_64-unknown-linux-gnu
+      - name: Install (frozen lockfile — better-sqlite3 must resolve a prebuild, not source-build)
+        # The repository allowlists only better-sqlite3 and esbuild in pnpm.onlyBuiltDependencies; --ignore-scripts
+        # would break both native builds. The lifecycle-script warning is a deliberate false positive here.
+        run: pnpm install --frozen-lockfile # NOSONAR
+      - name: Full compatibility suite on the exact floor (shard ${{ matrix.shard }}/4)
+        run: |
+          pnpm turbo run typecheck --force
+          pnpm turbo run test --concurrency=1 --force -- --maxWorkers=1 --shard=${{ matrix.shard }}/4
+          pnpm turbo run build --force

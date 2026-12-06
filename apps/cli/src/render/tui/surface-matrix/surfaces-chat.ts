@@ -100,6 +100,7 @@ export function chatSurfaces(definitions: readonly ChatSurfaceDefinition[]): Cha
         knownFailure: asList(definition.knownFailure?.[host]),
         notes: definition.notes,
         popup: definition.popup,
+        inspectionOverlay: definition.inspectionOverlay,
         setup: definition.setup,
         open: definition.open,
       }),
@@ -740,6 +741,7 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
   },
   {
     name: 'details-list',
+    inspectionOverlay: true,
     title: 'The /details list of the tool calls',
     exitKey: 'Esc',
     landmark: 'edit_file',
@@ -752,6 +754,7 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
   },
   {
     name: 'details-view',
+    inspectionOverlay: true,
     title: 'One tool call in the details view (Enter on the list)',
     exitKey: 'Esc',
     landmark: 'Edited src/app.ts',

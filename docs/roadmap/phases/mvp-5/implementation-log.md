@@ -3774,7 +3774,11 @@ showed eight causal-control jobs stopping at their shared acceptance-tool check.
 The GitHub aggregate then failed. Workspace checks, coverage, Windows smoke,
 all eight native builds and the four installed CLI checks passed. The advisory
 Node 22 floor job was cancelled at its 55-minute limit during the serialized
-CLI test run. The permanent usage cohort now collects 598
+CLI test run. **2026-12-06:** [ADR-0206](../../../decisions/0206-node-22-compatibility-is-verified-in-two-tiers.md)
+retires that per-commit full-suite model: the commit leg now runs typecheck, a targeted
+runtime-sensitive slice and build, while the complete Node 22 suite runs sharded nightly and on a
+manual `node-floor-full` dispatch. The floor and the Node 22.0.0 installed-CLI check are unchanged.
+The permanent usage cohort now collects 598
 cases and the two secrets controls covering `commands/chat.test.ts` expect 198.
 The local acceptance-tool run passed all 1,194 tests with these exact counts.
 

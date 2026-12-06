@@ -16,6 +16,7 @@ import { MAX_PROJECT_ROOT_CHARS, scrubbedBounded, shortRunId } from './run-detai
  * | `hosted` | the leg this Home executes | yes: reopen its view |
  * | `other-running` | another process's `pending` or `running` run | no: read-only, no cross-process cancel |
  * | `other-paused-here` | a run paused at a gate, started in THIS project | yes: open the gate card |
+ * | `other-paused-admission` | a protected admission pause, regardless of original project | yes: review no-dispatch closure |
  * | `other-paused-media` | a run paused only on a media job, in this project | yes when its jobs are known to be in flight: `Enter` asks whether to continue it here; else no |
  * | `paused-gate-unknown` | paused in this project, and the caller did not say whether it holds a gate | no |
  * | `other-paused-elsewhere` | a paused run started in another project | no: ADR-0139 §7 |
@@ -43,13 +44,19 @@ export type ActiveClass =
   | 'hosted'
   | 'other-running'
   | 'other-paused-here'
+  | 'other-paused-admission'
   | 'other-paused-media'
   | 'paused-gate-unknown'
   | 'other-paused-elsewhere'
   | 'held';
 
 /** What `Enter` does on a row. Nothing here cancels, retries or edits a run; `continue-media` asks first (a Yes/No whose default is No). */
-export type ActiveEnter = 'reopen-view' | 'open-gate-card' | 'continue-media' | 'inspect';
+export type ActiveEnter =
+  | 'reopen-view'
+  | 'open-gate-card'
+  | 'continue-media'
+  | 'review-admission'
+  | 'inspect';
 
 export const STALLED_REASON = 'settled by the next start';
 
@@ -81,7 +88,7 @@ export interface ActiveRow {
   readonly projectRoot?: string;
   /**
    * Present (`true`) when the run was NOT started in this directory: its recorded root is not this directory's canonical root (`isProjectRootHere`), or
-   * none was recorded. The Runs screen lists this directory's runs by default (MVP-11 unit 8, OD-24 D4) and these only under `[a] all`, read-only.
+   * none was recorded. The Runs screen lists this directory's runs by default (MVP-11 unit 8, OD-24 D4) and these only under `[a] all`, with no-dispatch admission closure as the sole cross-project action.
    */
   readonly elsewhere?: true;
 }
@@ -102,6 +109,7 @@ export interface ClassifyActiveInput {
   readonly pendingGateCounts?: ReadonlyMap<string, number>;
   /** Run id to the number of media jobs its log has in flight (see the module note). Absent entries are unknown, and unknown is read-only. */
   readonly pendingMediaJobCounts?: ReadonlyMap<string, number>;
+  readonly dispatchHeldRunIds?: ReadonlySet<string>;
   /** Workflow id to slug (`loadWorkflowSlugs`). */
   readonly workflowLabels?: ReadonlyMap<string, string>;
   /** What a run's project root is shortened against (the Home's directory and the operator's home); absent, the root is shown as stored. */
@@ -138,6 +146,14 @@ function verdictFor(run: RunSummaryRecord, input: ClassifyActiveInput): Verdict 
   if (run.status !== 'paused') {
     return READ_ONLY('other-running', 'running in another process');
   }
+  if (input.dispatchHeldRunIds?.has(run.id) === true) {
+    return {
+      class: 'other-paused-admission',
+      actionable: true,
+      enter: 'review-admission',
+      reason: 'model admission needs review',
+    };
+  }
   // A paused run is this Home's to answer only when its recorded root is this directory's canonical root (`isProjectRootHere`); a stored
   // root that is not an absolute path (`.`, written before roots were canonical) is unrecorded, never "another project" that has a place.
   if (!isProjectRootHere(run.projectRoot, input.currentProjectRoot)) {
@@ -171,6 +187,7 @@ function groupRank(cls: ActiveClass): number {
     case 'hosted':
       return 0;
     case 'other-paused-here':
+    case 'other-paused-admission':
     case 'other-paused-media':
     case 'paused-gate-unknown':
       return 1;

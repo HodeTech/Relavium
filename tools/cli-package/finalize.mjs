@@ -55,7 +55,7 @@ import {
 export const CANDIDATE_STAGING_ENV = 'RELAVIUM_CLI_CANDIDATE_STAGING';
 
 /** The inlined engine packages, in their dependency build order. */
-export const ENGINE_PACKAGES = Object.freeze(['shared', 'llm', 'core', 'db', 'mcp']);
+export const ENGINE_PACKAGES = Object.freeze(['shared', 'llm', 'core', 'authoring', 'db', 'mcp']);
 const LIMITS = Object.freeze({
   metafileBytes: 4 * 1024 * 1024,
   jsBytes: 8 * 1024 * 1024,

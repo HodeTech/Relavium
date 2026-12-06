@@ -229,6 +229,13 @@ How a workflow run is initiated. Full spec in
 - **McpServerPool** — the engine's pool of live MCP server connections,
   started on demand and kept alive for the session.
 
+### Relavium Catalog
+
+Versioned, signed public metadata for the built-in and qualified provider
+deployments. A verified copy ships with the CLI as its offline seed. Operator
+settings and account observations retain their local authority. See the
+[catalog contract](reference/shared-core/signed-model-catalog.md).
+
 ## Deployment & Customer Segments
 
 - **Deployment model** — the combination of **execution mode** + **licensing tier**

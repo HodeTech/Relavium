@@ -1,11 +1,13 @@
 # ADR-0072: Model metadata in the DB behind the offline snapshot floor
 
-- **Status**: Accepted
+- **Status**: Accepted (partially superseded by ADR-0187 at the MVP-9 cutover)
 - **Date**: 2026-07-14
 - **Supersedes (partial)**: [ADR-0064](0064-live-model-catalog.md) §4's "registry pricing is never seeded into the DB" prohibition — a models.dev **mirror** in a new table is now permitted, but its *reason* (no second drift-prone pricing **authority**) is preserved: the mirror is inert for shipped ids and `model_catalog`'s cost columns stay reserved for `source='user'`.
 - **Amends**: [ADR-0071](0071-models-dev-as-the-model-metadata-source.md) §3 ("the floor" — redefined as a generated artifact *under* a DB that replaces the file cache), §4 ("additive-only" — extended to the DB write boundary via the shared admission gate), §9 ("the money guards" — the CI human gate stays at snapshot-regen; DB writes are additive-only by construction).
 - **Related**: [ADR-0065](0065-provider-economics-and-extensibility.md) (the `source='user'` pricing tier + custom `base_url` id-reuse this must not disturb) · [ADR-0028](0028-workflow-resource-governance.md) (the cost cap the offline floor exists to keep working) · [ADR-0066](0066-normalized-reasoning-effort-control.md) (the per-model reasoning *capability* whose tier/effort data this stores) · [ADR-0070](0070-durable-per-model-session-cost-attribution.md) (`session_costs`, the sixth `model_catalog.id` FK referrer) · [ADR-0050](0050-cli-history-db-at-rest-posture.md) (the `history.db` the new table joins) · [ADR-0006](0006-os-keychain-for-api-keys.md) (keys stay in the keychain; a model list is non-secret). Framed by [architectural-principles.md §3](../standards/architectural-principles.md) (local-first — LLM calls go from the user's machine straight to the provider) and [ADR-0071](0071-models-dev-as-the-model-metadata-source.md) §4 (third-party catalog egress is **default-OFF**, opt-in by explicit consent).
 - **Canonical homes**: the `model_metadata` / `catalog_meta` DDL → [database-schema.md](../reference/shared-core/database-schema.md); the seam signature → [llm-provider-seam.md](../reference/shared-core/llm-provider-seam.md); the commands → [commands.md](../reference/cli/commands.md); versions → [tech-stack.md](../tech-stack.md).
+
+> **Partially superseded 2026-12-06 by [ADR-0187](0187-model-catalog-is-independently-published-and-verified.md).** Its public metadata authority, seed and refresh clauses are superseded at the MVP-9 cutover. The decision table retains its offline pricing floor, visibility, compatible legacy reads and fail-closed pricing invariants.
 
 ## Context
 

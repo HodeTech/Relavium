@@ -475,3 +475,19 @@ describe('the outputs reach every human run surface (MVP-A1)', () => {
     });
   });
 });
+
+it('applies a supplied leaf redactor to output names, nested keys, and array values', () => {
+  const lines = formatRunOutputs(
+    { 'private-marker-title': { 'private-marker-key': ['private-marker-value', 'ordinary'] } },
+    '',
+    'run-fixture',
+    (text) => text.replaceAll('private-marker', '[masked]'),
+  ).join('\n');
+  expect(lines).not.toContain('private-marker');
+  expect(lines).toContain('[masked]-title');
+  expect(lines).toContain('[masked]-key');
+  expect(lines).toContain('[masked]-value');
+  expect(lines).toContain('ordinary');
+  expect(lines).toContain('outputs masked');
+  expect(lines).toContain('relavium logs run-fixture --json');
+});

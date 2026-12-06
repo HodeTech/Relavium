@@ -230,7 +230,7 @@ describe('ToolRegistry — happy path and outcome shape', () => {
     expect(reg.has('read_file')).toBe(true);
     expect(reg.has('nope')).toBe(false);
     expect(reg.list()).toEqual(BUILTIN_TOOL_IDS);
-    expect(reg.list()).toHaveLength(25);
+    expect(reg.list()).toHaveLength(33);
   });
 
   it('keeps the names, paths and result of both skill tools out of observers', async () => {
@@ -515,6 +515,26 @@ describe('ToolRegistry — http_request egress policy', () => {
 
 /* --- git_commit gate --- */
 
+describe('persistent specialist saves', () => {
+  it('refuses model-driven save before any delegate or journal preparation without a separate gate', async () => {
+    const context = ctx({ gateApproved: false });
+    const saveAgent = vi.fn<NonNullable<ToolDispatchContext['saveAgent']>>();
+    const prepare = vi.fn(context.effects.prepare);
+    const error: unknown = await registry()
+      .dispatch(call('save_agent', { id: 'worker', destination: 'project' }), {
+        ...context,
+        effects: { ...context.effects, prepare },
+        saveAgent,
+      })
+      .catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(ToolPolicyError);
+    if (!(error instanceof ToolPolicyError)) throw new Error('missing gate refusal');
+    expect(error.reason).toBe('gate_required');
+    expect(saveAgent).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+  });
+});
+
 describe('ToolRegistry — git_commit human-gate', () => {
   it('blocks git_commit without a gate approval', async () => {
     const spawn = vi.fn<NonNullable<ToolHost['process']>['spawn']>(() =>
@@ -619,6 +639,8 @@ describe('governedAction — the authoritative engine confirm-floor classifier (
       mcp_call: 'egress',
       read_clipboard: 'os',
       notify: 'os',
+      save_agent: 'fs_write',
+      author_workflow: 'fs_write',
     });
     // git_commit is NOT engine-governed here: its requiresGateApproval is enforced by the human-gate floor
     // (enforcePolicy), NOT confirmAction — the exact distinction from the CLI advertise-filter's governedToolIds

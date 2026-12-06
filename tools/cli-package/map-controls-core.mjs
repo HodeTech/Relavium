@@ -14,6 +14,7 @@
  * raw child output.
  */
 import assert from 'node:assert/strict';
+import ts from 'typescript';
 import { Buffer } from 'node:buffer';
 import {
   chmodSync,
@@ -135,11 +136,66 @@ export function shiftLines(text) {
   return `${text.slice(0, end + 1)}\n${text.slice(end + 1)}`;
 }
 
-/** The JS one column right: a space before every line but a hashbang line. */
+/**
+ * The raw-text ranges of string and template literal tokens. A space inside one would change the
+ * literal's value, not just its generated columns: the minifier turns an escaped newline into a
+ * physical one, so `line === '---\n'` can become a template literal whose closing backtick is on the
+ * next line. A continuation line is therefore left byte-identical up to the token's end; any CODE
+ * after that end on the same line is still shifted, so an anchor there moves.
+ * @param {string} text @returns {{start: number, end: number}[]}
+ */
+function literalTokenRanges(text) {
+  const source = ts.createSourceFile(
+    'chunk.js',
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.JS,
+  );
+  const ranges = [];
+  const visit = (node) => {
+    if (
+      ts.isStringLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddle(node) ||
+      ts.isTemplateTail(node)
+    ) {
+      ranges.push({ start: node.getStart(source), end: node.end });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  // Outer tokens first; the last containing range is the innermost literal on a nested line.
+  return ranges.sort((left, right) => left.start - right.start || right.end - left.end);
+}
+
+/**
+ * The JS one column right: a space before every code line. A hashbang line is untouched. On a line
+ * that starts inside a string or template literal's raw text, the space goes immediately AFTER the
+ * innermost literal token when code follows it on that line, so the literal keeps its bytes and the
+ * code after it still changes column; a line entirely inside the literal stays byte-identical.
+ */
 export function shiftColumns(text) {
+  const ranges = literalTokenRanges(text);
+  let offset = 0;
   return text
     .split('\n')
-    .map((line, index) => (index === 0 && line.startsWith('#!') ? line : ` ${line}`))
+    .map((line, index) => {
+      const start = offset;
+      const end = start + line.length;
+      offset = end + 1;
+      if (index === 0 && line.startsWith('#!')) return line;
+      let containing;
+      for (const range of ranges) {
+        if (range.start < start && range.end > start) containing = range;
+        else if (range.start >= start) break;
+      }
+      if (containing === undefined) return ` ${line}`;
+      if (containing.end >= end) return line;
+      const at = containing.end - start;
+      return `${line.slice(0, at)} ${line.slice(at)}`;
+    })
     .join('\n');
 }
 

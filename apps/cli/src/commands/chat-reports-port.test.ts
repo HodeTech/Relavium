@@ -136,7 +136,7 @@ describe('the report port a chat driver is handed', () => {
         'Enter',
         '↑',
         'Ctrl+X then q',
-        'Ctrl+J',
+        'Shift+Enter / Ctrl+J',
         '↑/↓',
         'Ctrl+A/Ctrl+E',
         'Home/End',

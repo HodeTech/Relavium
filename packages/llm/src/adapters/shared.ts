@@ -1,6 +1,10 @@
 import type { AbortSignalLike } from '@relavium/shared';
 
-import { assertModelAcceptsAttachments, mediaSupportReason } from '../capabilities.js';
+import {
+  assertModelAcceptsAttachments,
+  mediaSupportReason,
+  type CatalogAuthority,
+} from '../capabilities.js';
 import { UnsupportedCapabilityError } from '../errors.js';
 import { LlmProviderError, makeLlmError, retryAfterMsFromHeaders } from '../llm-error.js';
 import { catalogModel } from '../catalog/lookup.js';
@@ -79,6 +83,7 @@ export function assertMediaCapabilities(
   provider: ProviderId,
   supports: CapabilityFlags,
   req: LlmRequest,
+  catalog: CatalogAuthority = {},
 ): void {
   for (const message of req.messages) {
     LlmMessageSchema.parse(message);
@@ -88,7 +93,7 @@ export function assertMediaCapabilities(
   // an unknown MIME or an over-ceiling inline payload as a capability refusal instead of the `ZodError` this
   // function's contract promises. It precedes the per-modality provider gate because "this model takes no
   // attachments at all" is the more specific answer.
-  assertModelAcceptsAttachments(provider, req);
+  assertModelAcceptsAttachments(provider, req, catalog);
   const reason = mediaSupportReason(supports, req);
   if (reason !== null) {
     throw new UnsupportedCapabilityError(provider, 'media', reason);

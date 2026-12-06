@@ -64,6 +64,30 @@ ${OUTPUT}`,
     expect(neededProviderIds(def)).toEqual(['anthropic']);
   });
 
+  it.each(['official', 'custom'] as const)(
+    'preflights a dispatchable unknown text model on %s routes',
+    (endpoint) => {
+      const def = parse(
+        `  agents:
+    - { id: summary, model: unlisted-text-model, provider: anthropic, system_prompt: summarize }`,
+        `${INPUT}
+    - { id: a, type: agent, agent_ref: summary }
+${OUTPUT}`,
+        `    - { from: start, to: a }
+    - { from: a, to: out }`,
+      );
+      const resolver = {
+        keyFor: vi.fn(),
+        endpointKind: () => endpoint,
+        resolveProvider: () => fakeProvider(vi.fn()),
+      };
+      expect(neededProviderIds(def, def, resolver)).toEqual(['anthropic']);
+      expect(
+        neededProviderIds(def, def, { ...resolver, resolveProvider: () => undefined }),
+      ).toEqual([]);
+    },
+  );
+
   it('excludes a fallback_chain provider (its key is conditional — surfaces at runtime)', () => {
     // `auth` is not retryable, so a missing PRIMARY key is fatal at attempt 1 and the chain never
     // fails over; a fallback key is only needed if the chain reaches it. Pre-flighting it would
@@ -128,6 +152,41 @@ ${OUTPUT}`,
     - { from: a, to: out }`,
     );
     expect(neededProviderIds(def)).toEqual([]); // skipped — its key surfaces at runtime, not pre-flight
+  });
+
+  it('preflights unconditional agents and defers only condition-dependent branches', () => {
+    const def = parse(
+      `  agents:
+    - { id: required, model: claude-sonnet-4-6, provider: anthropic, system_prompt: go }
+    - { id: optional, model: gpt-5.4, provider: openai, system_prompt: go }
+    - { id: after, model: gemini-2.5-flash, provider: gemini, system_prompt: go }`,
+      `${INPUT}
+    - { id: always, type: agent, agent_ref: required }
+    - { id: choose, type: condition, expression: 'true', branches: [{ when: true, target_node: maybe }, { when: false, target_node: out }] }
+    - { id: maybe, type: agent, agent_ref: optional }
+    - { id: joined, type: agent, agent_ref: after }
+${OUTPUT}`,
+      `    - { from: start, to: always }
+    - { from: always, to: choose }
+    - { from: always, to: joined }
+    - { from: maybe, to: joined }
+    - { from: joined, to: out }`,
+    );
+    expect(neededProviderIds(def)).toEqual(['anthropic', 'gemini']);
+  });
+
+  it('preflights the target selected by every condition branch and its explicit default', () => {
+    const def = parse(
+      `  agents:
+    - { id: summary, model: claude-sonnet-4-6, provider: anthropic, system_prompt: Summarize }`,
+      `${INPUT}
+    - { id: choose, type: condition, expression: 'true', branches: [{ when: true, target_node: a }, { when: false, target_node: a }], default: a }
+    - { id: a, type: agent, agent_ref: summary }
+${OUTPUT}`,
+      `    - { from: start, to: choose }
+    - { from: a, to: out }`,
+    );
+    expect(neededProviderIds(def)).toEqual(['anthropic']);
   });
 
   it('returns no providers for a workflow with no agent nodes', () => {
@@ -471,6 +530,22 @@ describe('createProviderResolver custom endpoints (2.5.G S9 / ADR-0065 §3–4)'
       updatedAt: '2026-01-01T00:00:00.000Z',
     };
   }
+
+  it('captures the exact normalized official API base, not just the host', () => {
+    const make = (baseUrl: string) =>
+      createProviderResolver({}, undefined, {
+        providerStore: { list: () => [row('openai', baseUrl)] },
+      });
+    expect(make('https://api.openai.com/v1/').endpointBaseIdentity?.('openai')).toBe(
+      'https://api.openai.com/v1',
+    );
+    expect(
+      make('https://api.openai.com/another-api').endpointBaseIdentity?.('openai'),
+    ).toBeUndefined();
+    expect(make('https://example.test/v1').endpointBaseIdentity?.('openai')).toBeUndefined();
+    expect(make('https://api.openai.com/v1?').endpointBaseIdentity?.('openai')).toBeUndefined();
+    expect(make('https://api.openai.com/v1#').endpointBaseIdentity?.('openai')).toBeUndefined();
+  });
 
   /** A fake validated fetch that records the request URLs + returns a valid OpenAI models-list payload. */
   function recordingFetch(): { fetch: FetchLike; urls: string[] } {

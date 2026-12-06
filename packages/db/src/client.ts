@@ -95,6 +95,43 @@ export class DbOpenError extends RelaviumError {
   }
 }
 
+/** Open an existing database for short catalog reads without creation or migrations. */
+export function openReadOnlyClient(path: string): DbClient {
+  if (path.startsWith('file:') || path === ':memory:') {
+    throw new DbOpenError(
+      'uri_unsupported',
+      'A catalog reader requires an existing database file.',
+      path,
+    );
+  }
+  let opened: Database.Database | undefined;
+  try {
+    opened = withOwnedSqlite(
+      () => new Database(path, { readonly: true, fileMustExist: true, timeout: 250 }),
+    );
+    const db = drizzle(opened, { schema });
+    rememberOwnedClient(db, opened);
+    return { db, sqlite: opened, path };
+  } catch (cause) {
+    let cleanupFailure: { readonly cause: unknown } | undefined;
+    try {
+      if (opened?.open === true) opened.close();
+    } catch (error) {
+      cleanupFailure = { cause: error };
+    }
+    const failure = new DbOpenError('open_failed', 'The local catalog could not be read.', path, {
+      cause:
+        cleanupFailure === undefined
+          ? cause
+          : new AggregateError([cause, cleanupFailure.cause], 'SQLite catalog cleanup failed.', {
+              cause,
+            }),
+    });
+    if (cleanupFailure === undefined) transferStorageFailure(failure, cause);
+    throw failure;
+  }
+}
+
 /**
  * Open a SQLite database and return a schema-bound Drizzle client. `path` defaults to a
  * private in-memory database; pass a filesystem path for a persistent local store.

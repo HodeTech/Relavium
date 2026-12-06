@@ -425,6 +425,77 @@ const dchunk = (delta: unknown, finish: string | null = null): Record<string, un
   choices: [{ index: 0, delta, finish_reason: finish }],
 });
 
+describe('endpoint-qualified model capability gates', () => {
+  afterEach(clearCatalogRefresh);
+  it.each(['generate', 'stream'] as const)(
+    'uses the official catalog only on official routes (%s)',
+    async (method) => {
+      const model = 'fixture-endpoint-authority';
+      installCatalogRefresh({
+        [model]: catModel({
+          modelId: model,
+          requestCapabilities: { toolCall: false, attachment: false },
+        }),
+      });
+      const text: LlmRequest['messages'] = [
+        { role: 'user', content: [{ type: 'text', text: 'Summarize.' }] },
+      ];
+      const tools: LlmRequest = {
+        model,
+        messages: text,
+        tools: [{ name: 'describe', parameters: { type: 'object' } }],
+      };
+      const image: LlmRequest = {
+        model,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'media',
+                mimeType: 'image/png',
+                source: { kind: 'base64', data: 'cGljdHVyZQ==' },
+              },
+            ],
+          },
+        ],
+      };
+      const seen: Record<string, unknown>[] = [];
+      const fetch = (_input: unknown, init?: RequestInit): Promise<Response> => {
+        seen.push(parseJsonBody(init));
+        return Promise.resolve(
+          method === 'generate' ? okResponse() : sse([dchunk({ content: 'ok' }, 'stop')]),
+        );
+      };
+      const official = createOpenAiAdapter({ baseURL: 'https://api.openai.com/v1/', fetch });
+      const custom = createOpenAiAdapter({ baseURL: 'https://example.com/v1', fetch });
+      const call = async (adapter: LlmProvider, request: LlmRequest): Promise<unknown> =>
+        method === 'generate'
+          ? adapter.generate(request, 'fixture')
+          : collect(adapter.stream(request, 'fixture'));
+      await expect(call(official, tools)).rejects.toBeInstanceOf(UnsupportedCapabilityError);
+      await expect(call(official, image)).rejects.toBeInstanceOf(UnsupportedCapabilityError);
+      expect(seen).toHaveLength(0);
+      await call(custom, tools);
+      await call(custom, image);
+      expect(seen).toHaveLength(2);
+      expect(seen[0]?.['tools']).toEqual(
+        expect.arrayContaining([expect.objectContaining({ type: 'function' })]),
+      );
+      expect(JSON.stringify(seen[1])).toContain('image_url');
+      // Foreign catalog metadata is deferred, but the adapter still enforces its
+      // actual provider-wide modality matrix.
+      const unsupported = createOpenAiAdapter({
+        providerId: 'deepseek',
+        baseURL: 'https://example.com/v1',
+        fetch,
+      });
+      await expect(call(unsupported, image)).rejects.toBeInstanceOf(UnsupportedCapabilityError);
+      expect(seen).toHaveLength(2);
+    },
+  );
+});
+
 describe('OpenAI-compatible adapter', () => {
   it('exposes openai + deepseek ids with their capability surfaces', () => {
     expect(openaiAdapter.id).toBe('openai');
@@ -1259,6 +1330,48 @@ describe('OpenAI-compatible adapter', () => {
       image_url: { url: 'data:image/png;base64,aW1hZ2U=' },
     });
   });
+
+  it.each(['generate', 'stream'] as const)(
+    'refuses tool-result attachments before %s starts network work',
+    async (method) => {
+      let calls = 0;
+      const adapter = createOpenAiAdapter({
+        baseURL: 'https://example.test/v1',
+        fetch: () => {
+          calls += 1;
+          return Promise.resolve(okResponse());
+        },
+      });
+      const request: LlmRequest = {
+        model: 'custom-model',
+        messages: [
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool_result',
+                toolCallId: 'c1',
+                result: 'done',
+                media: [
+                  {
+                    type: 'media',
+                    mimeType: 'image/png',
+                    source: { kind: 'handle', ref: `media://sha256-${'a'.repeat(64)}` },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      };
+      await expect(async () =>
+        method === 'generate'
+          ? adapter.generate(request, 'k')
+          : collect(adapter.stream(request, 'k')),
+      ).rejects.toThrow(/tool-result media is not supported/);
+      expect(calls).toBe(0);
+    },
+  );
 
   it('rejects an unsupported audio subtype rather than mislabeling it as wav (audio/ogg — M4)', async () => {
     const adapter = createOpenAiAdapter({

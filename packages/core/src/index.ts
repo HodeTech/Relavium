@@ -15,6 +15,11 @@ export { countYamlTokens, MAX_YAML_TOKENS } from './yaml-decode.js';
 
 // Agent parser — the `.agent.yaml` sibling of parseWorkflow (CLI catalog scan 2.I, authoring 2.J).
 export { parseAgent, AgentParseError } from './agent-parser.js';
+export {
+  admitInvocationInputs,
+  validateSessionAgentPrompt,
+  SessionContextError,
+} from './engine/session-context.js';
 export type { AgentDefinition, ParseAgentOptions } from './agent-parser.js';
 
 // Catalog-aware load-check (1.AF/D15) — validates each agent node's `output_modalities` against its
@@ -22,6 +27,7 @@ export type { AgentDefinition, ParseAgentOptions } from './agent-parser.js';
 export {
   validateWorkflowToolArms,
   validateWorkflowWithCatalog,
+  type CatalogValidateOptions,
   type ToolHostArm,
   type WorkflowModelCatalog,
 } from './validate-catalog.js';
@@ -85,7 +91,12 @@ export type {
 // ordered plan; the run loop (1.N) and AgentRunner (1.O) consume it.
 // ADR-0086's ceilings, exported so a host can READ the number it will be judged against — a surface that
 // shows an author "the limit is 500" before they hit it beats one that only reports the rejection. §9.3.
-export { ABSOLUTE_TOOL_ROUNDS, ADMISSION_CEILINGS, DEFAULT_MAX_PARALLEL } from './limits.js';
+export {
+  ABSOLUTE_TOOL_ROUNDS,
+  ADMISSION_CEILINGS,
+  DEFAULT_MAX_PARALLEL,
+  collectAgentCeilingIssues,
+} from './limits.js';
 export { buildRunPlan } from './dag.js';
 export type { BuildRunPlanOptions } from './dag.js';
 export type {
@@ -421,6 +432,8 @@ export type {
   AskUserRequest,
 } from './tools/ask-user.js';
 export { DEFAULT_TOOL_RESULT_LIMITS } from './tools/types.js';
+export { TEXT_PERSPECTIVE_MAX_INPUT_BYTES } from './tools/text-perspectives.js';
+export type { TextPerspectiveTurnOptions } from './tools/text-perspectives.js';
 export { markUntrusted, unwrapUntrusted, isUntrusted } from './tools/untrusted.js';
 export {
   noRequestContext,
@@ -515,6 +528,11 @@ export type {
   ToolResultEventData,
   ToolResultLimits,
   FsScopeTier,
+  AuthorWorkflowRequest,
+  AuthorWorkflowResult,
+  RunWorkflowRequest,
+  RunWorkflowResult,
+  InlineWorkflowNodeStatus,
 } from './tools/types.js';
 
 export {
@@ -595,3 +613,5 @@ export {
 
 // The reviewer's pure modules (ADR-0158 section 11): the gate, the fit grammar, the frame, the parser and the request parameters.
 export * from './reviewer/index.js';
+
+export { AUTHORING_EXAMPLE } from './engine/authoring-guide.js';

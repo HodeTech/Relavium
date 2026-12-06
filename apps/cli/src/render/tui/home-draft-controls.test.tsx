@@ -14,7 +14,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { HomeSessionRow, HomeSnapshot } from '../../home/home-store.js';
-import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
+import { eligibleNoteSegments, type SubmittedNoteSource } from '../../notes/quote-sources.js';
+import { buildDefaultChatAgent } from '../../chat/default-agent.js';
+import { createProviderResolver } from '../../engine/providers.js';
+import { textPerspectiveTurnOptions } from '../../chat/text-perspective-turn.js';
 import {
   DRAFT_CONTROL_RANGES,
   draftText,
@@ -299,6 +302,49 @@ describe.each([
       { message: 'redlabels', source: undefined },
       { message: 'yellow labels', source: { text: 'yellow labels', fileMarkers: [] } },
     ]);
+  });
+
+  it('retains literal perspective provenance for a clean pasted plan without making it Notes evidence', async () => {
+    const received: { message: string; source: SubmittedNoteSource | undefined }[] = [];
+    const submit = (message: string, _display?: string, source?: SubmittedNoteSource) => {
+      received.push({ message, source });
+      return Promise.resolve();
+    };
+    const chat =
+      host === 'hosted'
+        ? await mountHostedChat(variant, { hosted: { session: { processLine: submit } } })
+        : mountStandaloneChat(variant, { standalone: { onSubmit: submit } });
+    mounted.push(chat);
+    received.length = 0;
+    const plan =
+      'Review this garden plan. ' + 'Volunteers plant flowers on Saturday. '.repeat(8).trim();
+    chat.key(bracketed(plan));
+    await chat.settle();
+    chat.key(KEYS.enter);
+    await chat.settle();
+    const entry = received[0];
+    expect(entry?.message).toBe(plan);
+    expect(entry?.source).toMatchObject({
+      noteEligible: false,
+      reviewerEligible: false,
+      literalEligible: true,
+    });
+    if (entry?.source === undefined) throw new Error('Expected literal provenance.');
+    expect(eligibleNoteSegments(entry.source)).toEqual([]);
+    expect(
+      textPerspectiveTurnOptions({
+        interactive: true,
+        mode: 'auto',
+        agent: buildDefaultChatAgent('claude-haiku-5-5', undefined, 'anthropic'),
+        line: plan,
+        display: plan,
+        source: entry.source,
+        queued: false,
+        skill: false,
+        providers: createProviderResolver({}),
+        notice: () => undefined,
+      }),
+    ).toBeDefined();
   });
 
   it('a bracketed paste is sent without its escape sequences and controls, its newlines kept', async () => {

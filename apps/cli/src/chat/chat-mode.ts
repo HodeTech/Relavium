@@ -409,6 +409,13 @@ export interface TurnPolicyDeps {
    */
   readonly canAsk?: boolean;
   /**
+   * A host-owned turn whose user message includes untrusted output (ADR-0200's delegated-result delivery) must not ride
+   * a standing grant made before that output existed: no `always` tool grant is honoured, no exact-argv or verify-kind
+   * command grant is honoured, and this turn's cards offer neither a session answer nor the verify kind. Once still
+   * works; a deliberate session grant must come from the person's own turn. Absent ⇒ ordinary behaviour.
+   */
+  readonly ignoreStandingGrants?: boolean;
+  /**
    * A one-shot run started with `--mode auto` (ADR-0174 §3.5): no person can answer ({@link TurnPolicyDeps.canAsk} is `false`), yet the mode is
    * `auto` by the run's own argument and the acceptance. `auto` then acts on its own and advertises every granted tool, and each action that would
    * have reached a card (a hard stop, a protected path, an instruction file) is refused as `unavailable` with its fixed words, never asked.
@@ -574,11 +581,13 @@ async function askPerson(
 ): Promise<ToolApprovalDecision> {
   const why = basicWhy(trace, deps, request, live);
   const cacheable =
+    deps.ignoreStandingGrants !== true &&
     request.action !== 'process' &&
     why !== 'saved_result' &&
     why !== 'protected_path' &&
     !isBlankPreview(request.preview);
   if (
+    deps.ignoreStandingGrants !== true &&
     request.action !== 'process' &&
     why !== 'saved_result' &&
     why !== 'protected_path' &&
@@ -947,7 +956,7 @@ async function askAboutCommand(
   }
   if (asked.kind === 'approve') return { outcome: 'approve' };
   const prior =
-    actsOnItsOwn || savedResult || instructionPath
+    actsOnItsOwn || savedResult || instructionPath || deps.ignoreStandingGrants === true
       ? undefined
       : personCommandApproval(classification, argv, deps);
   if (prior !== undefined) {
@@ -963,7 +972,11 @@ async function askAboutCommand(
     cwd,
     ...(deps.commandPaths === undefined ? {} : { paths: deps.commandPaths }),
     sessionOffered:
-      !actsOnItsOwn && !instructionPath && deps.commandSessionGrants === true && shown,
+      !actsOnItsOwn &&
+      !instructionPath &&
+      deps.ignoreStandingGrants !== true &&
+      deps.commandSessionGrants === true &&
+      shown,
   });
   const why = instructionPath
     ? 'instruction_file'
@@ -997,7 +1010,8 @@ async function askAboutCommand(
   }
   const scope = answer.scope;
   if (scope === 'kind') {
-    if (facts.offers.kind !== 'verify') return { outcome: 'approve' };
+    if (facts.offers.kind !== 'verify' || deps.ignoreStandingGrants === true)
+      return { outcome: 'approve' };
     const epoch = deps.cache.writeEpoch;
     trace.scope = 'kind';
     return {

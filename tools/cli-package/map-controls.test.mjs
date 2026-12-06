@@ -122,6 +122,30 @@ test('the JS moves one line or one column, keeping a hashbang on the first line'
   assert.equal(shiftColumns('#!/usr/bin/env node\na();'), '#!/usr/bin/env node\n a();');
 });
 
+test('a column shift keeps a literal continuation’s raw text and still shifts the code after it', () => {
+  // The minifier can turn an escaped newline into a physical one: a leading space would then change
+  // the value (the frontmatter parser compares against '---\n', not '---\n ').
+  const template = 'const a = `---\nname`;\nconst b = 1;';
+  const shiftedTemplate = shiftColumns(template);
+  assert.equal(shiftedTemplate, ' const a = `---\nname` ;\n const b = 1;');
+  const read = new Function(`${shiftedTemplate}\nreturn a;`);
+  assert.equal(read(), '---\nname');
+
+  const string = "const a = '---\\\nname';\nconst b = 1;";
+  assert.equal(shiftColumns(string), " const a = '---\\\nname' ;\n const b = 1;");
+  assert.equal(new Function(`${shiftColumns(string)}\nreturn a;`)(), '---name');
+
+  // A nested interpolation ends the raw text; code after it is shifted again.
+  const nested = 'const a = `x${`y\nz`}w`;\nconst b = 1;';
+  assert.equal(shiftColumns(nested), ' const a = `x${`y\nz` }w`;\n const b = 1;');
+  assert.equal(new Function(`${shiftColumns(nested)}\nreturn a;`)(), 'xy\nzw');
+
+  // Code after a literal on a continuation line still moves, so its source-map anchor cannot stay valid.
+  const after = 'const a = `x\ny`; const b = 2;';
+  assert.equal(shiftColumns(after), ' const a = `x\ny` ; const b = 2;');
+  assert.equal(new Function(`${shiftColumns(after)}\nreturn a;`)(), 'x\ny');
+});
+
 test('a value cut after its first continuation digit never ends', () => {
   const mappings = encodeMappings(sample());
   const cut = cutInsideValue(mappings);

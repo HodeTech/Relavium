@@ -35,9 +35,9 @@ import {
   permanentWorkload,
 } from './workload.mjs';
 
-test('supported shared, llm and core exports map to exact owned sources, with unknown aliases refused', () => {
+test('supported shared, llm, core and authoring exports map to exact owned sources, with unknown aliases refused', () => {
   const repository = fileURLToPath(new URL('../../', import.meta.url));
-  for (const name of ['shared', 'llm', 'core']) {
+  for (const name of ['shared', 'llm', 'core', 'authoring']) {
     const info = JSON.parse(
       readFileSync(join(repository, `packages/${name}/package.json`), 'utf8'),
     );

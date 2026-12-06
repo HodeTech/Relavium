@@ -214,7 +214,8 @@ test('required and local CI share all workspace tasks and uncached per-invocatio
     rmSync(temporary, { recursive: true, force: true });
   }
   const floor = workflow.jobs['floor-check'];
-  assert.equal(floor['timeout-minutes'], 55);
+  assert.equal(floor['timeout-minutes'], 20);
+  assert.equal(packageJson.scripts['test:node-floor'], 'node tools/ci/node-floor-tests.mjs');
   assert.equal(workflow.jobs.coverage['timeout-minutes'], 45);
   assert.equal(
     workflow.jobs.coverage.steps.find((step) => step.run === 'pnpm coverage:enforced')?.name,
@@ -222,14 +223,54 @@ test('required and local CI share all workspace tasks and uncached per-invocatio
   );
   assert.deepEqual(floor.env, { TURBO_TOKEN: '', TURBO_TEAM: '' });
   const floorCommand = floor.steps.find(
-    (step) => step.name === 'Typecheck, test, build on the exact floor',
+    (step) => step.name === 'Typecheck, targeted compatibility tests, build on the exact floor',
   );
   assert.deepEqual(floorCommand.run.trim().split('\n'), [
     'pnpm turbo run typecheck --force',
-    'pnpm turbo run test --concurrency=1 --force -- --maxWorkers=1',
     'pnpm turbo run build --force',
+    'pnpm test:node-floor',
   ]);
   assert.equal(floorCommand['continue-on-error'], undefined);
+});
+
+test('the nightly Node 22 workflow keeps the complete suite sharded and cache-isolated', () => {
+  const require = createRequire(new URL('apps/cli/package.json', root));
+  const { parse } = require('yaml');
+  const workflow = parse(
+    readFileSync(new URL('.github/workflows/node-floor-full.yml', root), 'utf8'),
+  );
+  assert.deepEqual(Object.keys(workflow.on).sort(), ['schedule', 'workflow_dispatch']);
+  assert.deepEqual(workflow.on.schedule, [{ cron: '0 3 * * *' }]);
+  const full = workflow.jobs['floor-full'];
+  assert.equal(full['timeout-minutes'], 30);
+  assert.deepEqual(full.strategy.matrix.shard, [1, 2, 3, 4]);
+  assert.deepEqual(full.env, { TURBO_TOKEN: '', TURBO_TEAM: '' });
+  const fullCommand = full.steps.find((step) =>
+    step.name?.startsWith('Full compatibility suite on the exact floor'),
+  );
+  assert.deepEqual(fullCommand.run.trim().split('\n'), [
+    'pnpm turbo run typecheck --force',
+    'pnpm turbo run test --concurrency=1 --force -- --maxWorkers=1 --shard=${{ matrix.shard }}/4',
+    'pnpm turbo run build --force',
+  ]);
+  assert.equal(fullCommand['continue-on-error'], undefined);
+});
+
+test('the per-commit Node 22 slice keeps the runtime-sensitive areas', () => {
+  const script = readFileSync(new URL('tools/ci/node-floor-tests.mjs', root), 'utf8');
+  for (const file of [
+    'src/render/tui/viewport.test.ts',
+    'src/render/tui/selection.test.ts',
+    'src/process/native-process-owner.test.ts',
+    'src/engine/tool-host/fs.test.ts',
+    'src/chat/persister.test.ts',
+    'src/chat/session-resume-coverage.test.ts',
+    'src/session-store.test.ts',
+    'src/engine/engine.test.ts',
+    'src/adapters/openai.test.ts',
+    'src/terminal-safe-leaf.test.ts',
+  ])
+    assert.ok(script.includes(file), `missing Node 22 compatibility file: ${file}`);
 });
 
 const nativeGuard = {

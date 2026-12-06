@@ -1066,6 +1066,22 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
     expect(made.lines).toEqual(['hello']); // the first turn streams in the chat region
   });
 
+  it('passes the literal first authoring description to the chat while keeping the loading preview compact', async () => {
+    const made = makeSession();
+    const c = createHomeController({
+      startChat: () => Promise.resolve(made.session),
+      homeStore,
+      onExit: vi.fn(),
+      onError: vi.fn(),
+    });
+    const literal = '  PR açıklamalarını inceleyen bir workflow oluştur.  ';
+    type(c, literal);
+    c.handleKey('', ENTER);
+    expect(c.getSnapshot().pendingMessage).toBe(literal.trim());
+    await flush();
+    expect(made.lines).toEqual([literal]);
+  });
+
   it('an empty / whitespace submit stays on the Home and never builds a chat', () => {
     const startChat = vi.fn();
     const c = createHomeController({
@@ -1096,6 +1112,34 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
     expect(c.getSnapshot().notice).toBe('Couldn’t start the chat: no API key for provider');
     expect(c.getSnapshot().input.text, 'the draft is back in the prompt (G6)').toBe('hi');
     expect(c.getSnapshot().session).toBeUndefined();
+  });
+
+  it('restores literal provenance when a clean large paste retries after a failed chat build', async () => {
+    const made = makeSession();
+    const processLine = vi.fn(made.session.processLine);
+    const startChat = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('build failed'))
+      .mockResolvedValueOnce({ ...made.session, processLine });
+    const c = createHomeController({ startChat, homeStore, onExit: vi.fn(), onError: vi.fn() });
+    const plan =
+      'Review this garden plan. ' + 'Volunteers plant flowers on Saturday. '.repeat(8).trim();
+    c.handlePaste(plan);
+    c.handleKey('', ENTER);
+    await flush();
+    expect(c.getSnapshot().input.text).toBe(plan);
+    c.handleKey('', ENTER);
+    await flush();
+    expect(processLine).toHaveBeenCalledWith(
+      plan,
+      expect.anything(),
+      expect.objectContaining({
+        text: plan,
+        noteEligible: false,
+        reviewerEligible: false,
+        literalEligible: true,
+      }),
+    );
   });
 
   it('a turn that throws tears the session down BEFORE propagating onError (never orphans it)', async () => {
@@ -2014,10 +2058,11 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       d.handleKey('/', {});
       for (let step = 0; step < 30; step += 1) d.handleKey('', DOWN); // far past the end: it stops on the last row, never wraps
       expect(walked).not.toHaveBeenCalled(); // the highlight alone runs nothing
-      expect(
-        d.getSnapshot().palette?.state.index,
-        '/exit is the last row; /clear above it is dim',
-      ).toBe(17);
+      const palette = d.getSnapshot().palette;
+      expect(palette?.list.rows.at(-1)?.command.name).toBe('exit');
+      expect(palette?.state.index, '/exit is the last row; /clear above it is dim').toBe(
+        (palette?.list.rows.length ?? 0) - 1,
+      );
       d.handleKey('', ENTER);
       expect(walked).toHaveBeenCalledTimes(1);
     });
@@ -2649,9 +2694,41 @@ describe('the lines the controller writes into a chat itself follow `plainGlyphs
   };
   const homeStore: HomeStore = { read: () => EMPTY_HOME };
 
+  it('a confirmed authored launch in chat keeps the composer and announces the existing background leg', async () => {
+    const { session, store } = makeSession();
+    const note = vi.spyOn(store, 'note');
+    const before: RunHostSnapshot = { active: undefined, launching: false, last: undefined };
+    let run = before;
+    const c = createHomeController({
+      startChat: () => Promise.resolve(session),
+      homeStore,
+      hostedRuns: { snapshot: () => run, cancel: () => true, close: () => Promise.resolve() },
+      onExit: vi.fn(),
+      onError: vi.fn(),
+    });
+    type(c, 'hi');
+    c.handleKey('', ENTER);
+    await flush();
+    type(c, 'next message');
+    const draft = c.getSnapshot().input.text;
+    run = {
+      active: { leg: 'start', runId: RUN, cancelling: false },
+      launching: false,
+      last: undefined,
+    };
+    c.afterAuthoredLaunch(before);
+    expect(c.getSnapshot().mode).toBe('chat');
+    expect(c.getSnapshot().input.text).toBe(draft);
+    expect(note).toHaveBeenCalledWith(
+      'Workflow started in background · /activity to watch or stop it.',
+      'session',
+    );
+    await c.teardownActive();
+  });
+
   it.each([
-    { plain: false, line: '✓ run 3f2a9c1e completed. Leave this chat to see it on the Home.' },
-    { plain: true, line: 'ok run 3f2a9c1e completed. Leave this chat to see it on the Home.' },
+    { plain: false, line: '✓ run 3f2a9c1e completed. Read /activity or Home for the result.' },
+    { plain: true, line: 'ok run 3f2a9c1e completed. Read /activity or Home for the result.' },
   ])(
     'a leg that ends behind the chat is announced in the form of the colour setting (plainGlyphs $plain)',
     async ({ plain, line }) => {

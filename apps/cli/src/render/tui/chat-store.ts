@@ -182,6 +182,13 @@ export interface ChatStoreSnapshot {
    *  flipped by `/thinking` + `Ctrl+T`. Independent of whether the turn actually streamed reasoning (the panel is
    *  only rendered when `state.liveReasoning` is non-empty); this is purely the show/hide preference. */
   readonly reasoningVisible: boolean;
+  /**
+   * The delegated-agents panel's own display state (Phase 2.6.N): whether the dock is expanded and which row is
+   * selected. A UI-only toggle — the workers themselves are read live from the delegation host. The dock is shown
+   * whenever a worker exists; `open` only says how much of it is drawn, so a worker that starts while the panel is
+   * collapsed still makes the dock appear without a keypress.
+   */
+  readonly agentsPanel: { readonly open: boolean; readonly selected: number };
   /** The in-flight approval prompt, if a governed tool dispatch is awaiting the user's decision. */
   readonly approval: PendingApproval | undefined;
   readonly review: ToolReviewState | undefined;
@@ -255,7 +262,7 @@ export interface ChatStoreController extends ChatStore {
   /** A command ran without a card because the reviewer approved it: its row says so (`· reviewed`). */
   markReviewed: (callId: string) => void;
   sealToolPreviews: () => void;
-  openDetails: () => void;
+  openDetails: (callId?: string) => void;
   closeDetails: () => void;
   invalidateToolReview: () => void;
   /**
@@ -325,6 +332,9 @@ export interface ChatStoreController extends ChatStore {
   /** Toggle the collapsible "thinking" panel's visibility (2.5.H — `/thinking` / `Ctrl+T`); flushes immediately (a
    *  toggle feels instant). A pure UI-view flip — no session/engine effect. */
   toggleReasoning: () => void;
+  /** Open, close or move the delegated-agents dock (Phase 2.6.N). `count` clamps the selected row and closes an empty
+   *  dock; the panel never starts, steers or stops work — the host does that from the selected snapshot. */
+  setAgentsPanel: (open: boolean, selected: number, count: number) => void;
   /** Idempotent command-finally fallback; every admitted compaction also has an engine terminal. */
   clearCompacting: () => void;
   /**
@@ -472,6 +482,12 @@ export function createChatStore(
   let mode: ChatMode = DEFAULT_CHAT_MODE;
   let reasoningEffort: ReasoningEffort | undefined;
   let reasoningVisible = false; // the "thinking" panel is collapsed by default (2.5.H); `/thinking` / Ctrl+T flips it
+  // The delegated-agents dock (Phase 2.6.N): a collapsed one-line status by default; `Down` on an empty composer
+  // expands it. `selected` is clamped to the live worker list on every key, because workers settle and leave.
+  let agentsPanel: { readonly open: boolean; readonly selected: number } = {
+    open: false,
+    selected: 0,
+  };
   let approval: PendingApproval | undefined;
   // The resolver for the in-flight approval promise (set while `approval` is published; cleared on settle).
   let settleApproval: ((answer: ApprovalAnswer) => void) | undefined;
@@ -589,6 +605,14 @@ export function createChatStore(
   let reviewVisible: (() => boolean) | undefined;
   let reviewClipboard: ((text: string) => Promise<boolean>) | undefined;
   let reviewPage: ReviewPage | undefined;
+  // A read-only inspection must never cover a newly arrived decision card.
+  const dismissDetails = (): boolean => {
+    if (review?.kind !== 'details') return false;
+    review = undefined;
+    acknowledgedReview = undefined;
+    reviewPage = undefined;
+    return true;
+  };
   let tickCount = 0;
   let dirty = false;
   let snapshot: ChatStoreSnapshot = {
@@ -600,6 +624,7 @@ export function createChatStore(
     mode,
     reasoningEffort,
     reasoningVisible,
+    agentsPanel,
     approval,
     review,
     alwaysConfirm: false,
@@ -645,6 +670,7 @@ export function createChatStore(
       mode,
       reasoningEffort,
       reasoningVisible,
+      agentsPanel,
       approval,
       review,
       alwaysConfirm: alwaysAsked(performance.now()),
@@ -1054,8 +1080,26 @@ export function createChatStore(
       if (pendingInstruction !== undefined) closeInstructionCard()?.reject(abortError());
       flush();
     },
-    openDetails: () => {
-      if (!sealed && approval === undefined && instructionConsent === undefined) {
+    openDetails: (callId) => {
+      if (
+        !sealed &&
+        approval === undefined &&
+        question === undefined &&
+        checkpoint === undefined &&
+        instructionConsent === undefined
+      ) {
+        if (callId !== undefined) {
+          const selected = toolDisplays.get(callId);
+          if (selected !== undefined) {
+            review = {
+              ...initialToolReview('details', selected.callId, detailsDocument(selected)),
+              detailsOrigin: 'transcript',
+              selected: Math.max(0, [...toolDisplays.keys()].indexOf(selected.callId)),
+            };
+            flush();
+          }
+          return;
+        }
         // The list opens on the newest call: the one the person has just seen happen is the one they are asking about.
         const ids = [...toolDisplays.keys()];
         review = {
@@ -1066,12 +1110,7 @@ export function createChatStore(
       }
     },
     closeDetails: () => {
-      if (review?.kind === 'details') {
-        review = undefined;
-        acknowledgedReview = undefined;
-        reviewPage = undefined;
-        flush();
-      }
+      if (dismissDetails()) flush();
     },
     invalidateToolReview: () => {
       invalidateQueueFrame();
@@ -1616,6 +1655,15 @@ export function createChatStore(
       reasoningVisible = !reasoningVisible;
       flush();
     },
+    setAgentsPanel: (open, selected, count) => {
+      const next =
+        count <= 0
+          ? { open: false, selected: 0 }
+          : { open, selected: Math.max(0, Math.min(Math.trunc(selected), count - 1)) };
+      if (next.open === agentsPanel.open && next.selected === agentsPanel.selected) return;
+      agentsPanel = next;
+      flush();
+    },
     clearCompacting: () => {
       if (!state.compacting) return; // idempotent — only repaint if the moment was actually latched
       state = { ...state, compacting: false };
@@ -1758,6 +1806,7 @@ export function createChatStore(
             reject(reason);
           },
         };
+        dismissDetails();
         question = initialQuestionCard(request);
         questionTypingUntil = keyHistory.lastForeignKeyAt + approvalGuard.typeaheadMs;
         mintQuestionFrame();
@@ -1838,6 +1887,7 @@ export function createChatStore(
           state.turnStartedAtMs === undefined
             ? 0
             : Math.max(0, opened - state.turnStartedAtMs - state.approvalWaitMs);
+        dismissDetails();
         checkpoint = { rounds: info.rounds, interval: info.interval, elapsedMs };
         checkpointFrame = {};
         checkpointShownAt = undefined;
@@ -1874,7 +1924,7 @@ export function createChatStore(
             reject(cause);
           },
         };
-        if (review?.kind === 'details') review = undefined;
+        dismissDetails();
         instructionConsent = openInstructionCard(request);
         resetInstructionFrame();
         state = { ...approvalOpened(state, Date.now()), instructionsPending: true };
@@ -2032,23 +2082,24 @@ function updateToolDisplay(
   return next;
 }
 function detailsDocument(selected: ToolDisplay) {
-  const preview = selected.document?.preview;
+  const preview = selected.document?.valid === true ? selected.document.preview : undefined;
   // Nothing to add to what the call already retained: it is the same document, not a second projection of it.
   // (An invalid one retains no preview, and its details are rebuilt from the empty one it carries.)
   if (selected.document?.valid === true && selected.summary === undefined) return selected.document;
-  return createReviewDocument(
+  const combined = createReviewDocument(
     {
       ...(preview ?? { kind: 'operation', fields: [] }),
       fields: [
+        ...(selected.summary === undefined
+          ? []
+          : [{ name: 'Result summary', value: selected.summary }]),
         ...(preview?.fields ?? []),
         ...(preview === undefined
           ? [{ name: 'Preview unavailable', value: 'Not retained for this call.' }]
           : []),
-        ...(selected.summary === undefined
-          ? []
-          : [{ name: 'Result summary', value: selected.summary }]),
       ],
     },
     { command: selected.toolId === 'run_command' },
   );
+  return !combined.valid && selected.document?.valid === true ? selected.document : combined;
 }

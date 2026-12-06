@@ -305,6 +305,10 @@ export const runs = sqliteTable(
     projectRoot: text('project_root'),
     // The frozen graph that actually ran — for replay/resume after the YAML changes.
     workflowDefinitionSnapshot: jsonText('workflow_definition_snapshot').notNull(),
+    // Host-owned admission contract; NULL identifies historical runs, not a current default.
+    catalogAdmissionVersion: integer('catalog_admission_version'),
+    // Persisted-only authority ceiling for private/generated runs; never a grant by itself.
+    privateAuthorityBindingJson: jsonText('private_authority_binding_json'),
     status: text('status').$type<RunStatus>().notNull().default('pending'),
     executionMode: text('execution_mode').$type<ExecutionMode>().notNull().default('local'),
     // trigger_type carries NO strict CHECK (database-schema.md) — webhook/schedule are
@@ -462,6 +466,15 @@ export const runEvents = sqliteTable(
     index('idx_run_events_run_type').on(t.runId, t.eventType, t.ts),
   ],
 );
+
+/**
+ * ADR-0196: current-writer witness for an active marked run. A row exists
+ * only inside one guarded write transaction and is removed before commit.
+ * No FK: marked creation inserts the witness before its starter row.
+ */
+export const runAdmissionWrites = sqliteTable('run_admission_writes', {
+  runId: text('run_id').primaryKey(),
+});
 
 // --- 9. run_costs (-> runs CASCADE, model_catalog) ---
 
@@ -651,6 +664,32 @@ export const sessionMessages = sqliteTable(
       'session_messages_record_shape_check',
       sql`(${t.recordKind} is null and ${t.recordFrom} is null and ${t.recordTo} is null and ${t.recordMicrocents} is null) or (${t.recordKind} is not null and ${t.role} = 'system' and ${t.compactionDroppedThroughSequence} is null and ${t.interruptionReason} is null and ${t.interruptionCode} is null and (${t.contentParts} is null or ${t.contentParts} = '[]') and ((${t.recordKind} = 'mode_change' and ${t.recordFrom} is not null and ${t.recordTo} is not null and ${t.recordFrom} <> ${t.recordTo} and ${t.recordMicrocents} is null) or (${t.recordKind} = 'cost_release' and ${t.recordMicrocents} is not null and ${t.recordFrom} is null and ${t.recordTo} is null)))`,
     ),
+  ],
+);
+
+// --- 11a. session_activity (bounded operator-facing history of delegated workers and inline runs) ---
+// The live delegation host and inline activity store are process-local. This table keeps the small, bounded
+// summary each settled item needs so `/activity` can still name it after `chat resume`. It is deliberately NOT a
+// child transcript: no messages, tool arguments or raw outputs beyond the same bounded result the activity view
+// already shows. `payload_json` is parsed and validated by the CLI; a damaged row is skipped, never trusted.
+export const sessionActivity = sqliteTable(
+  'session_activity',
+  {
+    id: uuidPk(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<'worker' | 'inline_workflow'>().notNull(),
+    refId: text('ref_id').notNull(),
+    status: text('status').notNull(),
+    payloadJson: jsonText('payload_json').notNull(),
+    createdAt: epochMs('created_at').notNull(),
+    updatedAt: epochMs('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('idx_session_activity_ref').on(t.sessionId, t.kind, t.refId),
+    index('idx_session_activity_session').on(t.sessionId, desc(t.createdAt)),
+    check('session_activity_kind_check', sql`${t.kind} in ('worker', 'inline_workflow')`),
   ],
 );
 

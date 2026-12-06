@@ -358,6 +358,10 @@ export const DETAILS_CLOSE_LEGEND: LegendRender = exitRow(
   [{ keys: 'b', verb: 'back to the list' }, { text: 'viewing never executes a tool' }],
   exitKey.step(),
 );
+const TRANSCRIPT_DETAILS_CLOSE_LEGEND: LegendRender = exitRow(
+  [{ keys: 'b', verb: 'all calls' }, { text: 'read-only details' }],
+  exitKey.close(),
+);
 export const DETAILS_CLOSE_NOTE = DETAILS_CLOSE_LEGEND.text;
 
 export interface FullChromeInput {
@@ -375,6 +379,7 @@ export interface FullChromeInput {
   /** The card's key input, for an approval; absent for a details screen. */
   readonly keys: CardKeyInput | undefined;
   readonly searching: boolean;
+  readonly transcriptDetails?: boolean;
   /** A command's facts (ADR-0118 §1); absent for any other call. */
   readonly commandFacts?: CommandCardFacts | undefined;
   readonly approvalNotes?: readonly string[] | undefined;
@@ -407,8 +412,17 @@ function fullAnswers(keys: CardKeyInput | undefined, searching: boolean): readon
 }
 
 /** The closing note of the full view: a details screen's, a command's, or the protected-path sentence of any other approval. */
-function fullNote(kind: ScreenKind, commandFacts: CommandCardFacts | undefined): LegendRender {
-  if (kind !== 'approval') return DETAILS_CLOSE_LEGEND;
+function fullNote(
+  kind: ScreenKind,
+  commandFacts: CommandCardFacts | undefined,
+  transcriptDetails = false,
+  searching = false,
+): LegendRender {
+  if (kind !== 'approval') {
+    if (transcriptDetails && searching)
+      return exitRow([{ text: 'read-only details' }], exitKey.close('Esc', 'close search'));
+    return transcriptDetails ? TRANSCRIPT_DETAILS_CLOSE_LEGEND : DETAILS_CLOSE_LEGEND;
+  }
   return sentenceRow(commandFacts === undefined ? FULL_PROTECTED_NOTE : FULL_COMMAND_NOTE);
 }
 
@@ -431,9 +445,12 @@ export function fullChrome(input: FullChromeInput): FullChrome {
     }),
     ...(input.approvalNotes ?? []),
   ];
-  const nav = fullNavRows({ ...input.nav, columns: input.columns });
+  const nav =
+    input.kind === 'details' && input.transcriptDetails === true && input.searching
+      ? []
+      : fullNavRows({ ...input.nav, columns: input.columns });
   const answers = fullAnswers(input.keys, input.searching);
-  const note = fullNote(input.kind, input.commandFacts);
+  const note = fullNote(input.kind, input.commandFacts, input.transcriptDetails, input.searching);
   const rows =
     header.length +
     (input.hasTarget ? 1 : 0) +
@@ -468,7 +485,7 @@ export const INSPECTION_EDGE_ROWS = 2;
 
 /** The sizes the inspection popup is drawn at and its page is projected for: one source for the frame, the page, the target and the copy. */
 export interface InspectionGeometry {
-  /** The popup's box (`popupGeometry`, kind `inspection`): `columns − 2` by `rows − 1`, 78 × 23 at 80×24. */
+  /** Approval keeps the full inspection geometry; read-only inspection leaves a visible backdrop. */
   readonly box: { readonly width: number; readonly height: number; readonly left: number };
   /**
    * The size every page computation is given in place of the terminal's: the terminal's columns, so a row of the screen is the box's width
@@ -483,21 +500,28 @@ export interface InspectionGeometry {
  * required-target and identity computations and the copy"), or `undefined` below the popup's floor. The page is projected from `page`, so a page
  * fitted to one geometry is never drawn in another.
  */
-export function inspectionGeometry(size: {
-  readonly cols: number;
-  readonly rows: number;
-}): InspectionGeometry | undefined {
+export function inspectionGeometry(
+  size: {
+    readonly cols: number;
+    readonly rows: number;
+  },
+  readOnly = false,
+  minimumColumns = 112,
+): InspectionGeometry | undefined {
   const box = popupGeometry({
-    columns: size.cols,
+    columns: readOnly ? Math.min(size.cols, Math.max(112, minimumColumns)) : size.cols,
     rows: size.rows,
     kind: 'inspection',
     placement: 'overlay',
     rail: false,
   });
   if (!box.fits) return undefined;
+  // Keep the established 80×24 page budget. Larger terminals preserve a
+  // visible backdrop around the read-only frame, even for long results.
+  const height = readOnly ? Math.max(23, box.height - 6) : box.height;
   return {
-    box: { width: box.width, height: box.height, left: box.left },
-    page: { cols: box.width + 2, rows: box.height - INSPECTION_EDGE_ROWS + FULL_SPARE_ROWS },
+    box: { width: box.width, height, left: Math.max(0, Math.floor((size.cols - box.width) / 2)) },
+    page: { cols: box.width + 2, rows: height - INSPECTION_EDGE_ROWS + FULL_SPARE_ROWS },
   };
 }
 

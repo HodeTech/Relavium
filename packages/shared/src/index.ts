@@ -41,6 +41,12 @@ export * from './content.js';
 export * from './deadline.js';
 export * from './media-deinline.js';
 export * from './agent.js';
+export {
+  SESSION_CONTEXT_LIMITS,
+  admitSessionData,
+  SessionContextLiteralsSchema,
+} from './session-context-data.js';
+export type { SessionDataAdmission } from './session-context-data.js';
 export * from './node.js';
 export * from './edge.js';
 export * from './workflow.js';
@@ -58,6 +64,7 @@ export * from './usage-evidence.js';
 export * from './usage-coverage.js';
 
 export * from './usage-coverage-fold.js';
+export * from './delegation.js';
 
 export {
   MAX_MEDIA_OBJECT_BYTES,

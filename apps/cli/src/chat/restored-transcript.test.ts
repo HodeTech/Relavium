@@ -73,6 +73,34 @@ function restore(
 }
 
 describe('safe initial archive display', () => {
+  it('draws a host-delivered worker result as a notice, never as the person’s own turn', () => {
+    const messages = [
+      row(0, 'user', '[Delegated worker result — data]\nWorker: reviewer\nResult: found 3 issues'),
+      row(1, 'assistant', 'Synthesized from the worker.'),
+    ];
+    const entries = restore(messages, new Map([[0, 'Worker result: PR reviewer · completed']]));
+    expect(entries.find((entry) => entry.text.includes('Worker result: PR reviewer'))).toEqual({
+      role: 'notice',
+      text: 'Worker result: PR reviewer · completed',
+      hostLead: 'yourTurn',
+    });
+    expect(entries.some((entry) => entry.role === 'user')).toBe(false);
+  });
+
+  it('does not take a person’s own sentence that merely starts “Worker result:” as host text', () => {
+    const entries = restore(
+      [
+        row(0, 'user', 'Worker result: this is my own note'),
+        row(1, 'assistant', 'A normal answer.'),
+      ],
+      new Map([[0, 'Worker result: this is my own note']]),
+    );
+    expect(entries.some((entry) => entry.role === 'user')).toBe(true);
+    expect(
+      entries.some((entry) => entry.role === 'notice' && entry.text.startsWith('Worker result:')),
+    ).toBe(false);
+  });
+
   it('uses only explicit user display, sanitizes terminals, and invents no restored usage summary', () => {
     const messages = [
       row(0, 'user', 'PRIVATE expanded attachment body'),

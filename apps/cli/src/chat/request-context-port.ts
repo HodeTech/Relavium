@@ -22,6 +22,7 @@ import type { ChatNotes } from '../notes/port.js';
 import { NOTES_ADVISORY, type NotesSection } from '../notes/projection.js';
 import { redactSourceExcerpt } from '../render/sanitize.js';
 import { activeKey, type ActiveBody } from '../skills/active.js';
+import { BUILTIN_SKILL_ROOT } from '../skills/builtin.js';
 import type { ChatSkills } from '../skills/session.js';
 
 export const REQUEST_CONTEXT_FAULT_NOTICE =
@@ -744,9 +745,17 @@ export function createChatRequestContext(
           skills?.inventory?.skillsLimited === true || skills?.inventory?.rulesLimited === true,
       };
       const selected = new Set(stable.sections);
+      // Product-owned built-ins are public product guidance, not private project context: a built-in-only catalog
+      // must not turn every provider error into the generic "could not complete" sentence.
+      const privateCatalog = (skills?.inventory?.skills ?? []).some(
+        (entry) => entry.status === 'available',
+      );
+      const privateActive = (skills?.projection() ?? []).some(
+        (body) => body.rootKey !== BUILTIN_SKILL_ROOT,
+      );
       privateSkillContext =
-        catalogFrameTokens > 0 ||
-        skillFacts.active > activeOmitted.size ||
+        privateCatalog ||
+        privateActive ||
         projectedSections.some(
           (section) =>
             (section.origin === 'rules' ||

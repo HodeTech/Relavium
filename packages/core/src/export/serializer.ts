@@ -28,6 +28,7 @@ import {
 } from '@relavium/shared';
 import { stringify as stringifyYaml } from 'yaml';
 
+import { materializeSessionPrompt } from '../engine/session-context.js';
 import { completedSessionTurns } from '../engine/session-resume.js';
 
 import type { AgentDefinition } from '../agent-parser.js';
@@ -69,10 +70,25 @@ function textOf(content: readonly SessionContentPart[]): string {
 }
 
 /**
- * The tool names invoked in a turn — the `tool_call` parts of an assistant message's content. `ask_user` is left out:
- * a workflow node cannot ask a question (its counterpart is `human_gate`), so naming it in a node's `tools:` would be
- * an inert grant that claims a capability the exported workflow does not have (ADR-0132 §1).
+ * Interactive-only tools a workflow node does not have. `ask_user` is the clearest case: its workflow
+ * counterpart is `human_gate` (ADR-0132 §1). The text-perspective capability is current-turn only (ADR-0199),
+ * and the delegation/workflow tools are chat-host delegates that a workflow runner does not wire. Naming any
+ * of them in a node's `tools:` would be an inert grant that claims a capability the exported workflow lacks.
  */
+const SESSION_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  'ask_user',
+  'text_perspectives',
+  'list_agents',
+  'invoke_agent',
+  'delegate_task',
+  'delegation_status',
+  'delegation_control',
+  'save_agent',
+  'author_workflow',
+  'run_workflow',
+]);
+
+/** The tool names invoked in a turn — the `tool_call` parts of an assistant message's content. */
 function toolsUsedIn(content: readonly SessionContentPart[]): string[] {
   return content
     .filter(
@@ -81,7 +97,8 @@ function toolsUsedIn(content: readonly SessionContentPart[]): string[] {
     )
     .map((part) => part.name)
     .filter(
-      (name) => name !== 'unknown_tool' && name !== 'ask_user' && !isPrivateContextTool(name),
+      (name) =>
+        name !== 'unknown_tool' && !SESSION_ONLY_TOOLS.has(name) && !isPrivateContextTool(name),
     );
 }
 
@@ -216,12 +233,18 @@ export function sessionToWorkflow(
         .join('\n\n'),
     );
     const tools = [...new Set(turn.messages.flatMap((message) => toolsUsedIn(message.content)))]; // dedupe across the turn, first-seen order (determinism-safe)
+    const usedSessionOnly = turn.messages.some((message) =>
+      message.content.some(
+        (part) => part.type === 'tool_call' && SESSION_ONLY_TOOLS.has(part.name),
+      ),
+    );
     const node: AgentNode = {
       id: nodeId,
       type: 'agent',
       agent_ref: record.agentSlug,
       ...(prompt.length > 0 ? { prompt_template: prompt } : {}),
-      ...(tools.length > 0 ? { tools } : {}),
+      // An interactive-only call leaves an explicitly empty grant, never an inert tool name.
+      ...(tools.length > 0 || usedSessionOnly ? { tools } : {}),
     };
     carriedPrefix = [];
     nodes.push(node);
@@ -245,10 +268,22 @@ export function sessionToWorkflow(
     },
   };
 
+  const snapshot = record.agentSnapshot;
+  const exportedAgent =
+    snapshot?.session_context === undefined
+      ? snapshot
+      : (() => {
+          // The expanded session prompt is literal. Keep the workflow secret checker
+          // intact and render all literal interpolation examples as inert text.
+          const prompt = neutralizeInterpolation(materializeSessionPrompt(snapshot));
+          const agent = { ...snapshot, system_prompt: prompt };
+          delete agent.session_context;
+          return agent;
+        })();
   const spec: WorkflowSpec = {
     id: workflowIdFor(record),
     ...(record.title === undefined ? {} : { name: record.title }),
-    ...(record.agentSnapshot === undefined ? {} : { agents: [record.agentSnapshot] }),
+    ...(exportedAgent === undefined ? {} : { agents: [exportedAgent] }),
     nodes,
     edges,
     metadata,

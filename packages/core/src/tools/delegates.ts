@@ -10,9 +10,17 @@ import type { ToolDef, ToolDispatchContext } from './types.js';
 export type ToolDelegates = Pick<
   ToolDispatchContext,
   | 'invokeAgent'
+  | 'listAgents'
+  | 'delegateTask'
+  | 'delegationStatus'
+  | 'delegationControl'
+  | 'saveAgent'
+  | 'authorWorkflow'
+  | 'runWorkflow'
   | 'mediaRead'
   | 'askUser'
   | 'askUserTurn'
+  | 'textPerspectives'
   | 'noteProposal'
   | 'noteRecall'
   | 'useSkill'
@@ -43,6 +51,20 @@ export function delegateAvailable(def: ToolDef, ctx: ToolDelegates): boolean {
     case 'invokeAgent':
       // ADR-0151: child instructions are off. This delegate receives only the explicit tool input.
       return ctx.invokeAgent !== undefined;
+    case 'listAgents':
+      return ctx.listAgents !== undefined;
+    case 'delegateTask':
+      return ctx.delegateTask !== undefined;
+    case 'delegationStatus':
+      return ctx.delegationStatus !== undefined;
+    case 'delegationControl':
+      return ctx.delegationControl !== undefined;
+    case 'saveAgent':
+      return ctx.saveAgent !== undefined;
+    case 'authorWorkflow':
+      return ctx.authorWorkflow !== undefined;
+    case 'runWorkflow':
+      return ctx.runWorkflow !== undefined;
     case 'mediaRead':
       return ctx.mediaRead !== undefined;
     case 'noteProposal':
@@ -53,6 +75,8 @@ export function delegateAvailable(def: ToolDef, ctx: ToolDelegates): boolean {
       return ctx.useSkill !== undefined;
     case 'readSkillFile':
       return ctx.readSkillFile !== undefined;
+    case 'textPerspectives':
+      return ctx.textPerspectives !== undefined;
     case 'askUser':
       // The tool needs BOTH: the delegate decides whether anyone can answer, and the per-turn state is what enforces
       // "a skip closes questions". A surface that wires only one would be offered a tool whose every call is a wiring fault (`CR-73`).

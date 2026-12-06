@@ -10,6 +10,7 @@ import {
   POPUP_STANDARD_MAX_ROWS,
   popupGeometry,
   popupMargin,
+  popupPlacementFor,
   type PopupBoxGeometry,
   type PopupGeometryInput,
 } from './geometry.js';
@@ -159,5 +160,47 @@ describe('a block in the flow (the inline renderer)', () => {
         }),
       ).height,
     ).toBe(23);
+  });
+});
+
+describe('a bottom sheet', () => {
+  it('is full width, anchored to the bottom edge, and takes at most half the terminal', () => {
+    const small = box(
+      popupGeometry({ columns: 80, rows: 24, kind: 'standard', placement: 'bottom', rail: false }),
+    );
+    expect(small.width).toBe(68);
+    expect(small.innerWidth).toBe(66);
+    expect(small.height).toBe(20);
+    expect(small.top).toBe(3);
+    expect(small.left).toBe(6);
+    const tall = box(
+      popupGeometry({ columns: 120, rows: 40, kind: 'standard', placement: 'bottom', rail: true }),
+    );
+    expect(tall.width).toBe(76);
+    expect(tall.left).toBe(22);
+    expect(tall.top + tall.height).toBe(39);
+    expect(tall.height).toBe(21);
+    expect(tall.railRows).toBe(1);
+  });
+
+  it('takes only the body rows it asks for and stays on the bottom edge', () => {
+    const short = box(
+      popupGeometry({
+        columns: 80,
+        rows: 24,
+        kind: 'standard',
+        placement: 'bottom',
+        rail: false,
+        bodyRows: 4,
+      }),
+    );
+    expect(short.height).toBe(POPUP_FRAME_ROWS + 4);
+    expect(short.top).toBe(24 - short.height - 1);
+  });
+
+  it('only an overlay host may present bottom; inline keeps its replacing block', () => {
+    expect(popupPlacementFor('overlay', 'bottom')).toBe('bottom');
+    expect(popupPlacementFor('overlay', undefined)).toBe('overlay');
+    expect(popupPlacementFor('replace', 'bottom')).toBe('replace');
   });
 });

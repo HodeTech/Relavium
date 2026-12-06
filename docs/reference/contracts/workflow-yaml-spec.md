@@ -192,9 +192,38 @@ receives, rejecting `"3"` for a `number`. That split is what makes two surfaces 
 > The separate [tool provenance boundary](../shared-core/tool-registry.md#secret-argument-provenance)
 > does not claim a live authored tool-input mapping producer.
 
+## Authored workflow pre-flight
+
+The CLI uses the pure `@relavium/authoring` validator in artifact creation,
+import, export and fresh run preparation under
+[ADR-0058](../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md).
+It checks the effective DAG, known model capabilities and wired tool grants.
+An authored maximum above a known route ceiling is an advisory; runtime
+clamping remains per route. Unknown catalog data is deferred to runtime.
+The current local catalog is read without creating a database or resolving credentials.
+A legacy catalog missing capability fields defers those checks without migration.
+Capabilities and media routing use the same provider-qualified model row.
+Generative primaries use their own modality contract without fallbacks; chat nodes
+consider chat routes. Reusable standalone agents do not declare node-only fields.
+A resumed workflow retains the explicit-node modality admission of its durable
+snapshot rather than imposing the fresh-run pre-flight retroactively.
+
+An explicit `agents: [{ $ref: ../agents/summary.agent.yaml }]` entry resolves relative
+to the declaring workflow's directory within its admitted project root. Both
+`.agent.yaml` and `.agent.yml` are accepted. Only regular files are admitted,
+using the project catalog's identity, confidentiality and cumulative byte/token
+checks and the 64-reference ceiling. The project's agent catalog is the
+narrow host-owned exception to the protected `.relavium` path. External
+absolute paths and remote references are refused. A reference-bearing workflow
+must name its own declaring file (not a final-component file alias). Duplicate resolved ids are
+invalid. The effective inline definitions undergo the same static and graph
+checks, including for referenced agent prompts and grants. Import and artifact
+export embed those definitions. A fresh run stores its effective definition;
+resume retains the snapshot rather than rereading the referenced files.
+
 ## Context and interpolation
 
-`system_prompt_append` is literal authored system text, appended after the agent system prompt with a blank line. Braces remain literal; this does not activate Proposed ADR-0060. Existing reference/dependency and secret-taint scans remain in force.
+`system_prompt_append` is literal authored system text, appended after the agent system prompt with a blank line. Braces remain literal; the session-only ADR-0060 design leaves this behavior intact. Existing reference/dependency and secret-taint scans remain in force.
 
 `context` declares named values available throughout the workflow as `{{ctx.key}}`. `{{ ... }}` interpolation is for **template fields only** — `context` values, agent `prompt_template`, and human-gate `assignee` / `message_template`. An **`inputs` default is NOT a template field** ([ADR-0083](../../decisions/0083-input-admission-and-a-resume-that-verifies-its-own-identity.md) §3): it is resolved at admission, before a run exists, so `inputs`, `ctx` and `secrets` are all unavailable to it — a `{{ }}` there is an authoring error. It never resolved before either; the engine applied no defaults at all, so what changes is that the mistake is now loud. The **expression fields** are **bare sandboxed JavaScript** ([ADR-0027](../../decisions/0027-expression-sandbox.md)), *not* interpolation: they read the same run scope directly as `run.outputs["x"]` / `inputs.y` / `ctx.z` with no `{{ }}` wrapper. The three sandboxed kinds (the 1.AB `ExpressionKind`) are a `condition` node's `expression`, a `transform`, and a `merge_fn` — each `js` (a `condition`/`transform` carries `expression_type: js`; `jmespath`/`jsonlogic` are reserved and rejected at parse; a `merge_fn` is always `js`). An **edge `condition` is REJECTED at parse in v1.0** ([ADR-0093](../../decisions/0093-an-expression-sees-only-what-it-is-ordered-after.md)): the field was accepted by the schema, described as gating its edge here (twice) and in [node-types.md](../shared-core/node-types.md#edges), and **read by nothing** — so an author could write it and it silently did nothing. Branch on a `condition` NODE instead. *(This sentence described the field as "evaluated by the run loop (1.N)" until 2026-09-02; it never was.)* A context `key`, like an input `name`, must be a referenceable identifier (`[A-Za-z0-9_-]+`).
 
@@ -206,7 +235,7 @@ context:
     value: '{{inputs.file_path | read_file}}'   # pipe filters are supported
 ```
 
-A direct `{{secrets.<name>}}` reference in a workflow `context` value is refused at parse time, even when no later field reads it: that namespace has no workflow-context resolver. This does not activate Proposed [ADR-0060](../../decisions/0060-session-ctx-prompt-interpolation.md). A declared caller-supplied `secret` input may still propagate during trusted raw context resolution;
+A direct `{{secrets.<name>}}` reference in a workflow `context` value is refused at parse time, even when no later field reads it: that namespace has no workflow-context resolver. The session-only design in [ADR-0060](../../decisions/0060-session-ctx-prompt-interpolation.md) leaves this refusal intact. A declared caller-supplied `secret` input may still propagate during trusted raw context resolution;
 the engine qualifies that result before execution or budget preparation. Only clean strings and
 denied-key metadata enter the public context projection. Parser and runtime public-template
 consumers refuse model/human text reads, while bare expressions use the

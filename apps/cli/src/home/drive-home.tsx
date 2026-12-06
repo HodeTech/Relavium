@@ -1,3 +1,8 @@
+import { CHAT_KEYBOARD_OPTIONS } from '../render/tui/composer-keyboard.js';
+import { createAuthoringPort, runAuthoringFlow } from '../authoring/flow.js';
+import type { SavedDraft } from '../authoring/draft.js';
+import type { WorkflowRunRequest } from '../authoring/workflow-tool.js';
+import { resolveChatAgent } from '../chat/agent-source.js';
 import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { createSessionConfinement } from '../engine/tool-host/confinement/provider.js';
 import type { NotesExportAttention } from '../notes/notices.js';
@@ -79,6 +84,8 @@ import {
   type BuiltChatSession,
   type ChatBudgetWarning,
 } from '../chat/session-host.js';
+import { createDelegationPort, type DelegationPort } from '../delegation/port.js';
+import { createDelegationSessionFactory } from '../delegation/session.js';
 import { type ChatRequestContext } from '../chat/request-context-port.js';
 import type { ChatUndo } from '../undo/session.js';
 import { assembleDoctorProbes } from '../chat/doctor-host.js';
@@ -210,7 +217,11 @@ import { createHomeStore } from './home-store.js';
 import type { HomeStatusReader } from './home-status-facts.js';
 import { nextChatFacts, nextChatSettings, statusDirectory } from './next-chat-facts.js';
 import { RunHost } from './run-host.js';
+import { createHostedActivityPort } from './hosted-activity.js';
+import { activityWithHistory } from './activity-history.js';
+import { loadSessionActivitySafe } from '../chat/session-activity.js';
 import { runMediaContinue } from './media-continue.js';
+import { reviewDispatchAbandon } from './dispatch-abandon.js';
 import { readRunGates } from './run-gates.js';
 import { createNativeConsentPrompter } from './consent-card.js';
 import { resolveHomeChatAgent, type HomeAgentRequest, type HomeChatAgent } from './agent-start.js';
@@ -422,6 +433,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   // One chord history for every card the Home shows (ADR-0139 §4): the MCP consent card (this channel), the gate and budget cards and the
   // exit guard (the controller). What one answered, the next is locked against, so a key held through an answer cannot answer the next card.
   const chordHistory = createChordHistory();
+  let launchAuthored: ((draft: SavedDraft) => Promise<string>) | undefined;
+  let launchWorkflowImpl: ((request: WorkflowRunRequest) => Promise<string>) | undefined;
   const nativePrompt = createNativePromptChannel({ history: chordHistory });
   // The Home's one notification channel and its popup host (ADR-0148 §2): the popup host is built once the renderer is known (a popup is an
   // overlay in the alternate screen and a block in the flow inline), on the SAME chord history, which the chat stores share too, so a key
@@ -1055,7 +1068,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     const wireHomeChatSession = async (
       built: BuiltChatSession,
       store: ChatStoreController,
-      opts: { readonly open: boolean; readonly initialSequenceNumber?: number },
+      opts: {
+        readonly open: boolean;
+        readonly initialSequenceNumber?: number;
+        /** The port whose delegates the build already captured (a restore); absent ⇒ this call creates and binds one. */
+        readonly delegationPort?: DelegationPort;
+      },
     ): Promise<HomeChatSession> => {
       let frame: ReturnType<typeof setInterval> | undefined;
       let unsubscribe: (() => void) | undefined;
@@ -1064,6 +1082,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       try {
         built.workOwner?.assertAdmitting();
         ownership?.surface.work.assertAdmitting();
+        const delegationPort = opts.delegationPort ?? createDelegationPort();
         // Surface any config-level MCP tools the build skipped through the chat's ⚠ warnings channel (NOT stderr,
         // which would corrupt the live TUI) — parity with `relavium chat`'s surfaceMcpSkipped. It holds for the whole session (the tool stays
         // skipped), so it is not consumed by the first message the way a turn's warning is.
@@ -1156,6 +1175,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           settings,
           setAnnouncer,
           resumeAfterFailedClear,
+          delegationHost,
         } = createChatLineHandler(
           {
             built,
@@ -1165,6 +1185,32 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             doctorProbes: chatDoctorProbes,
             startingModes,
             sendGuard,
+            authoringServices: { providers, mcpSecretResolver },
+            delegation: {
+              port: delegationPort,
+              buildSession: createDelegationSessionFactory({
+                buildSession: deps.buildSession ?? buildChatSession,
+                cwd: built.context.workingDir,
+                projectConfigDir: currentProjectConfigDir(),
+                homeDir,
+                providers,
+                chat: { ...config.chat, fsScope: built.context.fsScopeTier },
+                now,
+                uuid,
+                ...(built.fsPolicy === undefined ? {} : { fsPolicy: built.fsPolicy }),
+                ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
+                ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
+              }),
+              projectConfigDir: currentProjectConfigDir(),
+              homeDir,
+              providers,
+              parentMaxCostMicrocents: config.chat.maxCostMicrocents,
+              maxTotalTokens: config.chat.maxTotalTokens,
+              maxActive: config.chat.delegationMaxActive,
+              maxDepth: config.chat.delegationMaxDepth,
+              childMaxCostMicrocents: config.chat.delegationChildMaxCostMicrocents,
+              childMaxTotalTokens: config.chat.delegationChildMaxTotalTokens,
+            },
           },
           {
             ...deps,
@@ -1216,6 +1262,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               );
             },
             notesFlow: nativePrompt.flow,
+            launchAuthored,
+            launchWorkflow: async (request) => {
+              if (launchWorkflowImpl === undefined)
+                throw new CliError('invalid_invocation', 'Workflow launch is unavailable.');
+              return launchWorkflowImpl(request);
+            },
             onInterruptedNotesExport: recordEffectAttention,
             readStartupDefault: () => readStartupDefault(startingModes, built.context.workingDir),
           },
@@ -1283,6 +1335,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               };
         const finishTeardown = async (): Promise<void> => {
           setAnnouncer(undefined);
+          await (delegationHost?.close() ?? Promise.resolve());
           if (ownedTeardown !== undefined) return ownedTeardown();
           cancelOnce(); // the session's sole terminal — persister marks the row 'ended'
           closeQuietly(deps.io, 'tool previews', store.sealToolPreviews);
@@ -1313,6 +1366,18 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             });
           return teardownWork;
         };
+        const homeActivityHistory = activityWithHistory(
+          delegationHost === undefined
+            ? undefined
+            : {
+                list: () => delegationHost.list(),
+                result: (id: string) => delegationHost.result(id),
+                transcript: (id: string) => delegationHost.transcript(id),
+                stop: (id: string) => delegationHost.stop(id),
+              },
+          built.inlineWorkflows,
+          loadSessionActivitySafe(opened.db, built.sessionId),
+        );
         return {
           clear: () => startChat(built),
           resumeAfterFailedClear,
@@ -1387,6 +1452,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           onModeChange,
           // ADR-0066 §5: the in-Home `/models` effort sub-step + `/effort` push the SESSION override (no reseat).
           onSetEffort,
+          // Phase 2.6.N: the agents dock and its stop action read this chat's own host. Absent when this surface
+          // did not wire delegation, and the dock then draws nothing.
+          ...(delegationHost === undefined ? {} : { delegationHost }),
           // ADR-0148 §10: `/agent`, `/cost`, `/workflows` and `/help` open report popups over THIS session (a reseat or a `/clear` wires a
           // new chat, so a new port): its bound agent, its cost, its project's catalog and the keys of a chat.
           ...(reports === undefined
@@ -1395,6 +1463,22 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 reports: {
                   ...reports,
                   surface: 'home-chat' as const,
+                  activity: createHostedActivityPort({
+                    host: hostedRuns,
+                    db: opened.db,
+                    flow: nativePrompt.flow,
+                    assertAdmitting: assertHomeAdmitting,
+                    notice: (message) => notifications.notify(message, homeAnnouncements),
+                    ...(homeActivityHistory === undefined
+                      ? {}
+                      : {
+                          delegations: homeActivityHistory.delegations,
+                          ...(homeActivityHistory.inline === undefined
+                            ? {}
+                            : { inline: homeActivityHistory.inline }),
+                          history: homeActivityHistory.history,
+                        }),
+                  }),
                   ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
                   // `[c] copy` rides the Home's one clipboard closure, as `/copy` and the doctor's `[c]` do.
                   clipboard,
@@ -1506,6 +1590,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // The Home is always a terminal with a person at it: it can always ask (ADR-0132).
         const askPort = createAskUserPort();
         askPort.bind(store);
+        const delegationPort = createDelegationPort();
         // A `/clear` rebinds the agent the session already holds; `c` binds the definition the one read above produced. Neither reads a file, and
         // the file's path rides with the second so the consent prompt names it (ADR-0084 §7).
         const boundAgent = boundAgentOptions(bound, resolvedAgent);
@@ -1529,6 +1614,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             },
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
+            delegation: delegationPort.delegates,
             operatorHomeDir: homeDir,
             operatorConfigPath:
               deps.global.configPath === undefined ? undefined : start.loaded.globalConfigPath,
@@ -1609,7 +1695,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         ownership?.surface.work.assertAdmitting();
         if ((bound?.undo?.describe().files ?? 0) > 0)
           store.notice('Resume the previous chat and open /undo to see its covered changes.');
-        return wireHomeChatSession(built, store, { open: true });
+        return wireHomeChatSession(built, store, { open: true, delegationPort });
       });
 
     // Reseat the in-Home chat onto a NEW model (ADR-0059) — the counterpart of the standalone `chat` reseat. Reload
@@ -1689,6 +1775,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // store` and would TDZ-crash under the same condition it was protected against.
         const storeRef: { current?: ChatStoreController } = {};
         const askPort = createAskUserPort();
+        const delegationPort = createDelegationPort();
         const pendingNotes: string[] = [];
         const noteToStore = (text: string): undefined => {
           if (storeRef.current !== undefined) storeRef.current.notice(text);
@@ -1716,6 +1803,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             onRequestContextSent: noteToStore,
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
+            delegation: delegationPort.delegates,
             operatorHomeDir: homeDir,
             operatorConfigPath:
               deps.global.configPath === undefined ? undefined : start.loaded.globalConfigPath,
@@ -1826,6 +1914,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           return await wireHomeChatSession(built, store, {
             open: false,
             initialSequenceNumber: built.nextSequenceNumber,
+            delegationPort,
           });
         } catch (cause) {
           if (!transferred && host === undefined) await closeFailedUnownedBuild(built);
@@ -2158,6 +2247,77 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         catalog: launchCatalog,
         assertAdmitting: assertHomeAdmitting,
       });
+      launchAuthored = async (draft) => {
+        const fromChat = controller?.getSnapshot().mode === 'chat';
+        const before = hostedRuns.snapshot();
+        let newRunId: string | undefined;
+        const message = await runLaunch.open(draft.slug, draft.display, {
+          expectedSourceDigest: draft.digest,
+          expectedArtifactIdentity: draft.identity,
+          requireSandboxed: draft.generated,
+          leaveOnBack: true,
+          onStarted: (runId) => {
+            newRunId = runId;
+          },
+        });
+        if (fromChat && newRunId !== undefined) {
+          // The explicit launch has committed. Keep the Home's existing run
+          // owner, release the chat composer, and let /activity inspect it.
+          controller?.afterAuthoredLaunch(before);
+          return 'Workflow started · /activity to watch, read the result or stop it.';
+        }
+        if (newRunId !== undefined) controller?.afterAuthoredLaunch(before);
+        if (message !== '') notifications.notify(message, homeAnnouncements);
+        return message;
+      };
+      // A model-requested run (2.6.O safe precursor): the same launch machine, with the operator's confirmation
+      // and input form, and the same Home ownership hand-off as an authored launch. The model supplied only a
+      // catalog slug; no path, secret or input reaches this call.
+      launchWorkflowImpl = async (request: WorkflowRunRequest) => {
+        const fromChat = controller?.getSnapshot().mode === 'chat';
+        const before = hostedRuns.snapshot();
+        let newRunId: string | undefined;
+        const message = await runLaunch.open(request.workflow, undefined, {
+          leaveOnBack: true,
+          onStarted: (runId) => {
+            newRunId = runId;
+          },
+        });
+        if (newRunId !== undefined) controller?.afterAuthoredLaunch(before);
+        if (fromChat && newRunId !== undefined)
+          return 'Workflow started · /activity to watch, read the result or stop it.';
+        if (message !== '') notifications.notify(message, homeAnnouncements);
+        return message;
+      };
+      const homeAuthoring = createAuthoringPort(
+        {
+          providers,
+          cwd: deps.global.cwd,
+          home: homeDir,
+          configPath: deps.global.configPath,
+          route: () => {
+            const chat = readEffectiveChat();
+            const agent = resolveChatAgent(undefined, {
+              cwd: deps.global.cwd,
+              homeDir,
+              projectConfigDir: currentProjectConfigDir(),
+              defaultModel: chat.defaultModel,
+              ...(chat.defaultProvider === undefined
+                ? {}
+                : { defaultProvider: chat.defaultProvider }),
+              ...(chat.reasoningEffort === undefined
+                ? {}
+                : { reasoningEffort: chat.reasoningEffort }),
+              hasKey: (id) => providerHasKey(providers, id),
+            });
+            return { model: agent.model, provider: agent.provider };
+          },
+          assertAdmitting: assertHomeAdmitting,
+          processes: nativeProcesses,
+          launch: launchAuthored,
+        },
+        nativePrompt.flow,
+      );
       // The `/workflows` popup's catalogue (ADR-0140 §2, MVP-11 unit 8): the very catalog `/run` offers, and the project's workflow pins, read every time the
       // tab is entered. The pins are keyed by the project's real path; the project is found afresh, as the catalog's is.
       const definedPins = createRunPinStore(opened.db);
@@ -2502,6 +2662,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             }),
           );
         },
+        createArtifact: (choice) => runAuthoringFlow(homeAuthoring, 'home', false, choice),
         importDefined: () =>
           runImportCard({
             flow: promptFlow,
@@ -2528,6 +2689,18 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         },
         // A run parked on media jobs alone has no gate to answer: `Enter` on it asks whether to continue it here (default No), and a Yes is the
         // run host's media resume, on the same prompt channel and the same single flight as a gate answer (ADR-0139 §3, the 2026-11-23 note).
+        abandonDispatch: (runId, hold) =>
+          reviewDispatchAbandon(
+            opened.db,
+            promptFlow,
+            {
+              runId,
+              reviewedBlockedSequence: hold.sequenceNumber,
+              hold,
+            },
+            assertHomeAdmitting,
+            changeProbe.bump,
+          ),
         continueMedia: (runId) =>
           runMediaContinue(
             { host: hostedRuns, flow: promptFlow, assertAdmitting: assertHomeAdmitting },
@@ -2870,6 +3043,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               exitOnCtrlC: false, // the controller drives Ctrl-C, not ink's process.exit
               patchConsole: false,
               maxFps: Math.max(1, Math.round(1000 / FRAME_MS)),
+              ...(interactive ? { kittyKeyboard: CHAT_KEYBOARD_OPTIONS } : {}),
               // Share Relavium's output policy rather than Ink's different ambient CI predicate.
               // Noninteractive Ink buffers dynamic notices until unmount, too late for disclosure.
               interactive,

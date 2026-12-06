@@ -351,7 +351,7 @@ function coreProjectionControl(id, before, after, targets, marker = coreProjecti
   );
 }
 /** The complete registry test file the journal-identity control runs. */
-const REGISTRY_CASES = 131;
+const REGISTRY_CASES = 132;
 /** The complete scrubber test file every LLM diagnostic control runs. */
 const LLM_SCRUB_CASES = 224;
 function diagnosticControl(id, before, after, targets, marker = diagnosticMarker) {
@@ -710,7 +710,7 @@ export const mutations = [
     '    const mayPrompt = args.secretStdin !== true;',
     '    const mayPrompt = true;',
     ['apps/cli/src/commands/gate.test.ts'],
-    77,
+    78,
     'refuses unapproved stdio after a real read despite stale TTY, without prompting or writing a grant',
     'SECRETS_CAUSAL_RESUME_CONSUMED_STDIN_CONSENT',
   ),
@@ -816,7 +816,7 @@ export const mutations = [
     "    .normalize('NFKD')\n",
     '',
     ['packages/core/src/export/serializer.test.ts'],
-    28,
+    32,
     'normalizes supported Unicode title forms into deterministic ASCII IDs that round-trip',
     'WAVE2_EXPORT_ASCII_NORMALIZATION',
   ),
@@ -826,7 +826,7 @@ export const mutations = [
     '  return slug.length > 0 ? slug : fallbackWorkflowId(record.id);',
     "  return slug.length > 0 ? slug : 'exported-session';",
     ['packages/core/src/export/serializer.test.ts'],
-    28,
+    32,
     'uses exact session identity for absent or unusable titles and preserves production UUIDs',
     'WAVE2_EXPORT_IDENTITY_FALLBACK',
   ),
@@ -836,7 +836,7 @@ export const mutations = [
     '  return `${SESSION_ID_PREFIX}id-${encoded}`;',
     '  return `${SESSION_ID_PREFIX}${sessionId}`;',
     ['packages/core/src/export/serializer.test.ts'],
-    28,
+    32,
     'bounds odd external session identities with deterministic legal encoding and faithful metadata',
     'WAVE2_EXPORT_EXTERNAL_ID_FALLBACK',
   ),
@@ -863,7 +863,7 @@ export const mutations = [
     '        emitOutput(SESSION_EXPORT_REVIEW_NOTICE.trimEnd());\n',
     '',
     ['apps/cli/src/commands/chat.test.ts'],
-    198,
+    201,
     "reports fixed continuity and review notice on stderr after live 'human' /export",
     'W2_EXPORT_LIVE_NOTICE',
     [
@@ -883,7 +883,7 @@ export const mutations = [
     '        emitOutput(SESSION_EXPORT_REVIEW_NOTICE.trimEnd());\n',
     '        deps.io.writeErr(SESSION_EXPORT_REVIEW_NOTICE);\n',
     ['apps/cli/src/commands/chat.test.ts'],
-    198,
+    201,
     "renders the live export 'success' through the interactive transcript",
     'W2_EXPORT_LIVE_RENDERED_NOTICE',
   ),

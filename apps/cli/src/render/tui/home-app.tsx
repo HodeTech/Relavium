@@ -60,9 +60,20 @@ import {
   type TranscriptAcknowledgement,
 } from './transcript-acknowledgement.js';
 import type { EditorState } from './chat-input.js';
+import { useDragAutoScroll } from './selection-autoscroll.js';
 import { pressesOnly } from './chord-guard.js';
 import { isInterruptKey } from './interrupt-keymap.js';
-import { transcriptScrollGeometry, transcriptSelectionText } from './chat-projection.js';
+import {
+  groupToolCalls,
+  scrollToolDetails,
+  useToolGroups,
+  type ToolInteractionFrame,
+} from './tool-groups.js';
+import {
+  transcriptRows,
+  transcriptScrollGeometry,
+  transcriptSelectionText,
+} from './chat-projection.js';
 import { chatGrid } from './chat-grid.js';
 import { sanitizeInline } from '../sanitize.js';
 import type { ChatStoreController } from './chat-store.js';
@@ -88,6 +99,7 @@ import {
   type OverlayFlags,
 } from './overlay-flags.js';
 import { currentStep } from '../../popups/popup-reducer.js';
+import { wheelPopupReport } from '../../popups/popup-wheel.js';
 import type { GateCardFrame } from './gate-card-frame.js';
 import { ExitGuardCard, HomeView } from './home-view.js';
 import { exitKey, keyToken, legend } from './legend.js';
@@ -119,6 +131,7 @@ import {
   type SelectionRange,
   type SelectionState,
   routeMouseSelection,
+  dragScrollMotion,
 } from './selection.js';
 import {
   effectiveOffset,
@@ -194,6 +207,7 @@ function ChatRegion(
   props: Readonly<{
     store: ChatStoreController;
     reviewSize: { cols: number; rows: number };
+    inspectionOverlay: boolean;
     reviewCustody: () => boolean;
     reviewClipboard: ClipboardWriter | undefined;
     writeApprovalControl: ((sequence: string) => void | Promise<void>) | undefined;
@@ -220,6 +234,8 @@ function ChatRegion(
           readonly rows: number;
           readonly cols: number;
           readonly scroll: ScrollState;
+          readonly expandedToolGroups?: ReadonlySet<string>;
+          readonly onToolFrame?: (frame: ToolInteractionFrame) => void;
           /** The active mouse selection, document-ordered (2.6.F Step 6). */
           readonly selection?: SelectionRange | undefined;
           readonly onMeasure: (geom: ViewportGeometry) => void;
@@ -242,6 +258,10 @@ function ChatRegion(
     provider?: string | undefined;
     /** Whether the composer draws its cursor cell: `false` while a popup is drawn over the chat, whose keys they are (ADR-0148 §2). Absent ⇒ drawn. */
     composerCursor?: boolean | undefined;
+    /** The delegated workers this chat owns (Phase 2.6.N): the work dock reads its live snapshots. */
+    delegationHost?: import('../../delegation/port.js').DelegationHostHandle | undefined;
+    /** This chat's report ports, so the work dock can count its inline workflows. */
+    reports?: import('../../popups/report-port.js').ReportsPort | undefined;
   }>,
 ): ReactElement {
   // A reseat replaces the view store while preserving sessionId and RootApp. Reset Static's
@@ -260,6 +280,7 @@ function ChatRegion(
     mode,
     reasoningEffort,
     reasoningVisible,
+    agentsPanel,
     review,
     toolDisplays,
     markdown,
@@ -293,11 +314,11 @@ function ChatRegion(
       {...(boundedRows === undefined ? {} : { height: boundedRows, overflowY: 'hidden' })}
     >
       <ChatView
-        hidden={review !== undefined && review.screen !== 'card'}
+        hidden={!props.inspectionOverlay && review !== undefined && review.screen !== 'card'}
         toolDisplays={toolDisplays}
         markdown={markdown}
         displaySuspended={displaySuspended}
-        acknowledgement={props.acknowledgement}
+        acknowledgement={props.inspectionOverlay ? undefined : props.acknowledgement}
         key={transcriptOwner.generation}
         state={state}
         tick={tick}
@@ -320,6 +341,9 @@ function ChatRegion(
         mode={mode}
         reasoningEffort={reasoningEffort}
         reasoningVisible={reasoningVisible}
+        workers={props.delegationHost?.list() ?? []}
+        agentsPanel={agentsPanel}
+        reports={props.reports}
         attachments={props.attachments}
         queue={queue}
         queueControls={queueControls}
@@ -344,15 +368,17 @@ function ChatRegion(
         terminalRows={props.reviewSize.rows}
       />
       {/* The docked approval card (ADR-0129), below the live region like the other overlays. */}
-      <ToolReviewHost
-        store={props.store}
-        size={props.reviewSize}
-        hasCustody={props.reviewCustody}
-        clipboard={props.reviewClipboard}
-        writeControl={props.writeApprovalControl}
-        color={color}
-        waitClock={waitClock}
-      />
+      {!props.inspectionOverlay && (
+        <ToolReviewHost
+          store={props.store}
+          size={props.reviewSize}
+          hasCustody={props.reviewCustody}
+          clipboard={props.reviewClipboard}
+          writeControl={props.writeApprovalControl}
+          color={color}
+          waitClock={waitClock}
+        />
+      )}
       {/* The docked `ask_user` question card (ADR-0132) — where the approval card sits, never both at once. */}
       <QuestionCardHost
         store={props.store}
@@ -524,6 +550,12 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   );
   useEffect(() => () => nativeAcknowledgement?.dispose(), [nativeAcknowledgement]);
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  // Only the open/closed bit crosses into the root; normal streaming frames stay in ChatRegion.
+  const reviewStore = state.mode === 'chat' ? state.session?.store : undefined;
+  const detailsOpen = useSyncExternalStore(
+    reviewStore?.subscribe ?? noPopupSubscribe,
+    () => reviewStore?.getSnapshot().review?.kind === 'details',
+  );
   const prompt = useSyncExternalStore(
     props.nativePrompt?.subscribe ?? emptyPromptSubscribe,
     props.nativePrompt?.getSnapshot ?? emptyPromptSnapshot,
@@ -725,6 +757,27 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // The alt-screen transcript SCROLL state (2.6.F Step 4b-2) — RootApp-local (a pure-render concern, like `size`;
   // NOT session state), ref-shadowed for coalesced-chunk safety, and the viewport's live geometry lifted into
   // `scrollGeomRef` via `onMeasure` so a scroll key reduces against the SAME geometry the viewport windows with.
+  const liveToolFrameRef = useRef<(() => ToolInteractionFrame | undefined) | undefined>(undefined);
+  const groups = useToolGroups(state.session?.store, () => liveToolFrameRef.current?.());
+  liveToolFrameRef.current = () => {
+    const store = state.session?.store;
+    if (store === undefined) return undefined;
+    const snapshot = store.getSnapshot();
+    const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
+    const lines = transcriptRows(
+      transcript,
+      chatGrid(size.cols),
+      snapshot.color,
+      snapshot.toolDisplays,
+    );
+    return {
+      source: snapshot.state.transcript,
+      lines,
+      firstRow: 0,
+      endRow: lines.length,
+      measuredWidth: size.cols,
+    };
+  };
   const [scroll, setScroll] = useState<ScrollState>(INITIAL_SCROLL);
   const scrollRef = useRef<ScrollState>(INITIAL_SCROLL);
   // Survives an SGR mouse report SPLIT across two `useInput` calls (Step 6f). One reader per mount: it holds the
@@ -735,6 +788,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // Whether a left-button gesture is in flight — set by a press inside the viewport, cleared on release. Distinct from
   // a retained highlight, so a stray click after a copy cannot re-copy it (Step 6h review).
   const gestureActiveRef = useRef(false);
+  const dragAutoScroll = useDragAutoScroll();
   // The copy-on-select confirmation toast (2.6.F Step 6i) — same as `relavium chat`.
   const { copied, flashCopied } = useCopiedToast();
   // The mouse selection (2.6.F Step 6) — held exactly like `scroll`: state for the render, a ref so a coalesced drag
@@ -819,7 +873,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     return store === undefined
       ? scrollGeomRef.current
       : transcriptScrollGeometry(
-          store.getSnapshot().state.transcript,
+          groupToolCalls(store.getSnapshot().state.transcript, groups.currentExpanded()),
           chatGrid(size.cols), // the grid the hosted `ChatView` draws with: its viewport's columns are these
           scrollGeomRef.current.height,
           store.getSnapshot().color,
@@ -829,39 +883,84 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
 
   /** Reduce one non-wheel mouse report into the in-Home chat's selection (2.6.F Step 6) — the same reducer, the same
    *  viewport facts, and therefore the same behaviour as `relavium chat`. */
-  const routeSelection = (event: TerminalMouseEvent): void => {
-    routeMouseSelection(event, {
-      geometry: () => {
-        const measured = scrollGeomRef.current;
-        const live = liveGeom();
-        return {
-          top: measured.top,
-          left: measured.left,
-          height: live.height,
-          totalLines: live.totalLines,
-          offset: effectiveOffset(scrollRef.current, live),
-        };
+  const selectionGeometry = () => {
+    const measured = scrollGeomRef.current;
+    const live = liveGeom();
+    return {
+      top: measured.top,
+      left: measured.left,
+      height: live.height,
+      totalLines: live.totalLines,
+      offset: effectiveOffset(scrollRef.current, live),
+    };
+  };
+  const routeSelection = (event: TerminalMouseEvent, scrollAtEdge = true): void => {
+    routeMouseSelection(
+      event,
+      {
+        geometry: selectionGeometry,
+        current: () => selectionRef.current,
+        setSelection: applySelection,
+        copy: copySelection,
+        scrollBy: (motion: 'line-up' | 'line-down') =>
+          applyScroll({ ...reduceScroll(scrollRef.current, motion, liveGeom()), following: false }),
+        pauseFollow: () => {
+          const scroll = scrollRef.current;
+          followedBeforeSelectionRef.current = scroll.following;
+          if (!scroll.following) return;
+          applyScroll({ offset: effectiveOffset(scroll, liveGeom()), following: false });
+        },
+        restoreFollow: () => {
+          if (!followedBeforeSelectionRef.current) return;
+          applyScroll({ ...scrollRef.current, following: true });
+        },
+        gestureActive: () => gestureActiveRef.current,
+        setGestureActive: (active: boolean) => {
+          gestureActiveRef.current = active;
+        },
       },
-      current: () => selectionRef.current,
-      setSelection: applySelection,
-      copy: copySelection,
-      scrollBy: (motion: 'line-up' | 'line-down') =>
-        applyScroll(reduceScroll(scrollRef.current, motion, liveGeom())),
-      pauseFollow: () => {
-        const scroll = scrollRef.current;
-        followedBeforeSelectionRef.current = scroll.following;
-        if (!scroll.following) return;
-        applyScroll({ offset: effectiveOffset(scroll, liveGeom()), following: false });
+      scrollAtEdge,
+    );
+  };
+
+  const cancelSelectionDrag = (): void => {
+    dragAutoScroll.reset();
+    groups.cancelClick();
+    if (!gestureActiveRef.current) return;
+    gestureActiveRef.current = false;
+    applySelection(undefined);
+    if (followedBeforeSelectionRef.current) applyScroll({ ...scrollRef.current, following: true });
+  };
+
+  const observeSelectionDrag = (mouse: TerminalMouseEvent): void => {
+    const canDrag = () =>
+      gestureActiveRef.current &&
+      selectionRef.current !== undefined &&
+      props.inputEnabled?.() !== false &&
+      props.suspendPort?.isSuspended() !== true &&
+      controller.getSnapshot().mode === 'chat' &&
+      controller.getSnapshot().session?.store === state.session?.store &&
+      !pointerBlocked(liveOverlays());
+    dragAutoScroll.observe(
+      mouse,
+      canDrag(),
+      mouse.kind === 'drag' && dragScrollMotion(mouse.row, selectionGeometry()) !== undefined,
+      {
+        step: (event) => {
+          if (!canDrag()) {
+            cancelSelectionDrag();
+            return false;
+          }
+          if (dragScrollMotion(event.row, selectionGeometry()) === undefined) return false;
+          const before = selectionGeometry().offset;
+          routeSelection(event);
+          return selectionGeometry().offset !== before;
+        },
+        wheel: (event) => {
+          if (canDrag()) routeSelection(event, false);
+        },
       },
-      restoreFollow: () => {
-        if (!followedBeforeSelectionRef.current) return;
-        applyScroll({ ...scrollRef.current, following: true });
-      },
-      gestureActive: () => gestureActiveRef.current,
-      setGestureActive: (active: boolean) => {
-        gestureActiveRef.current = active;
-      },
-    });
+    );
   };
 
   /** Copy on release. SILENT on success: a notice would append a transcript entry and shift the very lines the user
@@ -880,12 +979,22 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     )
       return;
     // The content a person sees, without the margin (OQ9): the one copy path of both chat hosts.
+    const snapshot = store.getSnapshot();
+    const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
+    const grid = chatGrid(size.cols);
+    const rows = transcriptRows(transcript, grid, snapshot.color, snapshot.toolDisplays);
+    const range = normalizeSelection(state_);
+    if (!groups.canCopySelection(range.start.line, range.end.line, rows)) {
+      applySelection(undefined);
+      store.note('Selection changed while the transcript updated; select it again.');
+      return;
+    }
     const selected = transcriptSelectionText(
-      store.getSnapshot().state.transcript,
-      chatGrid(size.cols),
+      transcript,
+      grid,
       normalizeSelection(state_),
-      store.getSnapshot().color,
-      store.getSnapshot().toolDisplays,
+      snapshot.color,
+      snapshot.toolDisplays,
     );
     void attemptClipboardWrite(clipboard, selected)
       .then((outcome) => {
@@ -916,8 +1025,17 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // A resize re-wraps the transcript, and a session swap (`/clear`, a reseat) replaces it — either way every
   // display-line index the selection holds moves. Drop it rather than highlight, and copy, the wrong text.
   useEffect(() => {
+    cancelSelectionDrag();
     applySelection(undefined);
-  }, [size.cols, state.session]);
+  }, [size.cols, size.rows, state.session, dragAutoScroll]);
+
+  const dragBlocked = pointerBlocked(flags);
+  useEffect(() => {
+    if (dragBlocked) cancelSelectionDrag();
+    return state.session?.store.subscribe(() => {
+      if (gestureActiveRef.current && pointerBlocked(liveOverlays())) cancelSelectionDrag();
+    });
+  }, [dragBlocked, state.session?.store, dragAutoScroll]);
 
   /** One wheel notch. Kept beside `routeSelection` so the two mouse verbs read alike. */
   const routeWheel = (direction: 'up' | 'down'): void => {
@@ -925,7 +1043,8 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     const motion = direction === 'up' ? 'line-up' : 'line-down';
     let next = scrollRef.current;
     for (let i = 0; i < WHEEL_LINES; i += 1) next = reduceScroll(next, motion, geom);
-    applyScroll(next);
+    applyScroll(gestureActiveRef.current ? { ...next, following: false } : next);
+    dragAutoScroll.wheel();
   };
 
   /**
@@ -933,13 +1052,46 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
    * report's raw bytes must never reach the Home prompt, the `/` palette filter, or a card. That is
    * true in EVERY mode and behind EVERY overlay; only the ROUTING is gated on the chat owning the screen.
    */
+  const wheelOverPopup = (mouse: TerminalMouseEvent | undefined): boolean => {
+    if (
+      mouse?.kind !== 'wheel' ||
+      props.popups?.getSnapshot().open !== true ||
+      props.nativePrompt?.getSnapshot().active === true
+    )
+      return false;
+    wheelPopupReport(props.popups, mouse.direction);
+    cancelSelectionDrag();
+    return true;
+  };
+
+  const wheelToolDetails = (
+    mouse: TerminalMouseEvent | undefined,
+    latest: HomeControllerState,
+  ): boolean => {
+    if (
+      mouse?.kind !== 'wheel' ||
+      latest.mode !== 'chat' ||
+      props.nativePrompt?.getSnapshot().active === true ||
+      props.popups?.getSnapshot().open === true ||
+      !scrollToolDetails(latest.session?.store, mouse.direction)
+    )
+      return false;
+    cancelSelectionDrag();
+    return true;
+  };
+
   const consumeMouseReport = (input: string): boolean => {
     if (props.alternateScreen !== true) return false;
     const read = mouseReaderRef.current.read(input);
     if (read.kind === 'none') return false;
+    if (read.kind === 'partial') return true;
     const mouse = read.kind === 'event' ? read.event : undefined;
+    const latest = controller.getSnapshot();
+    if (wheelOverPopup(mouse)) return true;
+    if (wheelToolDetails(mouse, latest)) return true;
     if (
       mouse !== undefined &&
+      controller.getSnapshot().session?.store === state.session?.store &&
       altChat && // the submodes, as of the last render
       // The prompt and the cards are read NOW, so a report that arrives in the chunk that opened one is not routed under it.
       !pointerBlocked({
@@ -949,8 +1101,20 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         popup: props.popups?.getSnapshot().open === true,
       })
     ) {
-      if (mouse.kind === 'wheel') routeWheel(mouse.direction);
-      else routeSelection(mouse);
+      if (mouse.kind === 'wheel') {
+        groups.cancelClick();
+        routeWheel(mouse.direction);
+      } else {
+        routeSelection(mouse);
+        observeSelectionDrag(mouse);
+        const anchor = groups.routeClick(mouse, scrollGeomRef.current);
+        if (anchor !== undefined) {
+          applySelection(undefined);
+          applyScroll({ offset: anchor, following: false });
+        }
+      }
+    } else {
+      cancelSelectionDrag();
     }
     return true;
   };
@@ -1038,6 +1202,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   const readHomeKey = (input: string, key: Key): void => {
     const chatStore = controller.getSnapshot().session?.store;
     if (props.inputEnabled?.() === false) {
+      cancelSelectionDrag();
       chatStore?.noteForeignInput();
       return;
     }
@@ -1052,10 +1217,12 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       homeFrame.invalidate();
       cardFrame.invalidate();
       popupAcknowledgement?.invalidate();
+      cancelSelectionDrag();
       props.onSuspend?.();
       return;
     }
     if (props.nativePrompt?.getSnapshot().active === true) {
+      cancelSelectionDrag();
       if (consumeMouseReport(input)) return;
       if (chatStore?.consumeHeldQueueInput(input, key) === true) return;
       if (nativeAcknowledgement?.inputVisible(input, key) !== true) {
@@ -1091,6 +1258,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       return;
     }
     if (consumeMouseReport(input)) return;
+    cancelSelectionDrag();
     if (routeKeyThroughCards(controller, chatStore, input, key)) return;
     if (routeHomeInput(input, key)) return;
     if (altChat) {
@@ -1162,6 +1330,10 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   }, [flushVisible, props.onRendererReady]);
 
   // The one overlay slot (ADR-0148 §2): the LAST child of the root in every branch, and the only absolutely positioned node of the CLI.
+  const reviewCustody = () =>
+    props.inputEnabled?.() !== false &&
+    props.suspendPort?.isSuspended() !== true &&
+    holdsCustody(liveOverlays());
   const slotProps: PopupSlotProps = {
     host: props.popups,
     acknowledgement: popupAcknowledgement,
@@ -1170,6 +1342,19 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         ? undefined
         : { snapshot: prompt, acknowledgement: nativeAcknowledgement },
     placement,
+    inspection:
+      placement === 'overlay' && detailsOpen && reviewStore !== undefined ? (
+        <ToolReviewHost
+          store={reviewStore}
+          size={size}
+          hasCustody={reviewCustody}
+          clipboard={props.reviewClipboard}
+          writeControl={props.writeApprovalControl}
+          color={reviewStore.getSnapshot().color}
+          waitClock="ticking"
+          overlay
+        />
+      ) : undefined,
     size,
     color,
     flush: () => app.waitUntilRenderFlush(),
@@ -1182,6 +1367,10 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // The same predicate takes the cursor out of the composer and the notification off the hint row while a popup is drawn.
   const drawing = slotDrawing(slotProps, popupSnapshot);
   const dimmed = dimsBackdrop(drawing, color);
+  const inspectionOverlay = drawing?.source === 'inspection';
+  useLayoutEffect(() => {
+    if (inspectionOverlay) acknowledgement.clearViewport();
+  }, [inspectionOverlay, acknowledgement]);
   const composer = composerEditor(state.input, drawing);
   const hintNotification = hintRowNotification(notification.current?.text, drawing);
   // In the overlay the root must be as tall as the screen less a row, so the absolutely positioned popup lies inside it.
@@ -1195,16 +1384,15 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             acknowledgement={acknowledgement}
             store={state.session.store}
             reviewSize={size}
-            reviewCustody={() =>
-              props.inputEnabled?.() !== false &&
-              props.suspendPort?.isSuspended() !== true &&
-              holdsCustody(liveOverlays())
-            }
+            inspectionOverlay={inspectionOverlay}
+            reviewCustody={reviewCustody}
             reviewClipboard={props.reviewClipboard}
             writeApprovalControl={props.writeApprovalControl}
             editor={state.input}
             composerCursor={drawing === undefined}
             provider={state.session.provider}
+            delegationHost={state.session.delegationHost}
+            reports={state.session.reports}
             overlays={flags}
             palette={state.palette}
             search={state.search}
@@ -1219,6 +1407,8 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
                     rows: chatViewportRows(flags, prompt, size),
                     cols: size.cols,
                     scroll,
+                    expandedToolGroups: groups.expanded,
+                    onToolFrame: groups.onFrame,
                     // Document-ordered here, once: the viewport draws it, `copySelection` re-derives it for the clipboard.
                     ...(selection === undefined
                       ? {}

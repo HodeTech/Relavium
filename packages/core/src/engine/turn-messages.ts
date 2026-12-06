@@ -29,6 +29,7 @@ import { renderReceiptNotice, renderTurnBlock } from './turn-receipts.js';
 export interface RequestMessageDecoration {
   readonly region?: { readonly parts: readonly Untrusted<string>[]; readonly markIndex?: number };
   readonly pendingSuffix?: readonly string[];
+  readonly invocationData?: Untrusted<string>;
   readonly markPendingText?: boolean;
 }
 
@@ -87,10 +88,14 @@ export function buildTurnMessages(
   const allowedSummary = memory?.type === 'none' || memory?.type === 'window' ? undefined : summary;
   const notice = renderReceiptNotice(selectedSpans.map((span) => span.receipts));
   const decoration = projection?.decorate?.(selected) ?? projection;
-  const withPending =
-    memory?.type === 'none'
-      ? selected
-      : appendPendingProjection(selected, projection?.pendingUser, decoration);
+  let pendingDecoration = decoration;
+  if (memory?.type === 'none') {
+    pendingDecoration =
+      decoration?.invocationData === undefined
+        ? undefined
+        : { invocationData: decoration.invocationData };
+  }
+  const withPending = appendPendingProjection(selected, projection?.pendingUser, pendingDecoration);
   const region = memory?.type === 'none' ? undefined : decoration?.region;
   return foldAdjacent(placeHead(allowedSummary, notice, withPending, region));
 }
@@ -102,7 +107,12 @@ function appendPendingProjection(
 ): readonly LlmMessage[] {
   if (pending === undefined || projection === undefined) return messages;
   const suffix = projection.pendingSuffix ?? [];
-  if (suffix.length === 0 && projection.markPendingText !== true) return messages;
+  if (
+    suffix.length === 0 &&
+    projection.markPendingText !== true &&
+    projection.invocationData === undefined
+  )
+    return messages;
   const index =
     projection.markPendingText === true
       ? pending.content.findLastIndex((part) => part.type === 'text' && part.text.length > 0)
@@ -110,6 +120,8 @@ function appendPendingProjection(
   const content: ContentPart[] = pending.content.map((part, indexInPending) =>
     indexInPending === index && part.type === 'text' ? { ...part, cacheBreakpoint: true } : part,
   );
+  if (projection.invocationData !== undefined)
+    content.push({ type: 'text', text: unwrapUntrusted(projection.invocationData) });
   for (const text of suffix) content.push({ type: 'text', text });
   return messages.map((message) => (message === pending ? { ...pending, content } : message));
 }

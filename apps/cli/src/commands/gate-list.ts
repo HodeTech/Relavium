@@ -3,7 +3,7 @@ import { acquireCommandResource, type CommandLifetime } from '../process/command
 import type { Db, RunHistoryReader } from '@relavium/db';
 
 import { loadResolvedConfig } from '../config/load.js';
-import { pendingHumanGates, type PendingGate } from '../gate/pending.js';
+import { pendingParkDisplays, type PendingGate } from '../gate/pending.js';
 import { CliError } from '../process/errors.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
@@ -41,12 +41,13 @@ export interface GateListCommandDeps {
  * The `relavium gate list [<runId>]` core (**2.I**) — list the pending human gates across all paused runs, or
  * of one run, so an operator can pick the `gateId` to pass to `relavium gate <runId> --gate <gateId>` (the
  * multi-gate discovery surface the 2.G `gate` command's `--gate` requirement points at). It rests on the SAME
- * `pendingHumanGates` reconstruction the resume path uses, so the two cannot disagree on the FOLD (they deliberately differ on the READ — ADR-0075 makes the resume refuse a log a display still shows, so a discovery surface may list a gate `relavium gate` will decline); budget gates are
+ * `pendingParkDisplays` reconstruction the resume path uses, so the two cannot disagree on the FOLD (they deliberately differ on the READ — ADR-0075 makes the resume refuse a log a display still shows, so a discovery surface may list a gate `relavium gate` will decline); budget gates are
  * excluded (that is `relavium budget resume`). An unknown `runId` is an invalid invocation (exit `2`).
+ * Admission-held runs retain their gates, but those gates are not available to answer while the hold remains.
  *
  * `--json` is one record per line (ADR-0049). Two shapes share that stream: a pending-gate row
  * (`{ runId, gateId, nodeId, gateType, message, expiresAt? }`) and, for a run whose event log could not be
- * read, a marker (`{ runId, unavailable: 'corrupt_event_log' }`) — no `gateId`, so a consumer selecting gates
+ * read or is held, a marker (`{ runId, unavailable: 'corrupt_event_log' | 'dispatch_held' }`) — no `gateId`, so a consumer selecting gates
  * is unaffected while a careful one can tell "damaged" from "none" (#W15-15).
  */
 export function gateListCommand(args: GateListCommandArgs, deps: GateListCommandDeps): ExitCode {
@@ -70,21 +71,29 @@ export function gateListCommand(args: GateListCommandArgs, deps: GateListCommand
     const batched = args.runId === undefined ? batchedStateEvents(reader, runIds) : undefined;
     const rows: GateRow[] = [];
     const unreadableRunIds: string[] = [];
+    const heldRunIds: string[] = [];
+    const gather = (runId: string, pending: ReturnType<typeof pendingParkDisplays>): void => {
+      if (pending.dispatchHold !== undefined) heldRunIds.push(runId);
+      else rows.push(...pending.pendingGates.map((gate): GateRow => ({ runId, ...gate })));
+    };
     for (const runId of runIds) {
-      const read = (): readonly PendingGate[] => pendingHumanGates(reader.loadRunEvents(runId));
+      const read = () => pendingParkDisplays(reader.loadRunEvents(runId));
       if (args.runId !== undefined) {
-        rows.push(...read().map((gate): GateRow => ({ runId, ...gate })));
+        gather(runId, read());
         continue;
       }
       const healthy = batched?.get(runId);
-      const result =
-        healthy !== undefined && 'events' in healthy
-          ? { value: pendingHumanGates(healthy.events), degraded: false }
-          : readPerRunOrDegrade<readonly PendingGate[]>([], read);
+      const result = readPerRunOrDegrade<ReturnType<typeof pendingParkDisplays> | undefined>(
+        undefined,
+        () =>
+          healthy !== undefined && 'events' in healthy
+            ? pendingParkDisplays(healthy.events)
+            : read(),
+      );
       // #W15-15: a degraded run used to contribute nothing and say nothing, so "No pending human gates."
       // covered a run whose gates had been LOST. Both output modes now name it.
       if (result.degraded) unreadableRunIds.push(runId);
-      rows.push(...result.value.map((gate): GateRow => ({ runId, ...gate })));
+      if (result.value !== undefined) gather(runId, result.value);
     }
 
     if (deps.global.json) {
@@ -95,11 +104,16 @@ export function gateListCommand(args: GateListCommandArgs, deps: GateListCommand
       writeRecordLines(deps.io, [
         ...rows,
         ...unreadableRunIds.map((runId) => ({ runId, unavailable: 'corrupt_event_log' })),
+        ...heldRunIds.map((runId) => ({ runId, unavailable: 'dispatch_held' })),
       ]);
       return EXIT_CODES.success;
     }
     renderUnreadableRuns(deps.io, unreadableRunIds);
-    renderGateRows(deps.io, rows, args.runId);
+    for (const runId of heldRunIds)
+      deps.io.writeOut(
+        `Run ${sanitizeInline(runId)} is paused for model admission review; pending gates are not available to answer. Review closure in Home, Runs > Active (a: all).\n`,
+      );
+    if (rows.length > 0 || heldRunIds.length === 0) renderGateRows(deps.io, rows, args.runId);
     return EXIT_CODES.success;
   } finally {
     if (deps.commandLifetime === undefined) close();

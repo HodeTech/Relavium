@@ -329,6 +329,20 @@ describe('what a key does', () => {
     expect(r.press('', ENTER)).toMatchObject({ kind: 'open-gate', runId: IDS.gate });
   });
 
+  it('labels a protected pause distinctly and requests a reviewed closure, even with other pending work', () => {
+    const rows = classify([run('protected', 'paused', { projectRoot: THERE })], {
+      pendingGateCounts: new Map([['protected', 1]]),
+      pendingMediaJobCounts: new Map([['protected', 1]]),
+      dispatchHeldRunIds: new Set(['protected']),
+    });
+    const r = rig(read(rows));
+    expect(rows[0]).toMatchObject({ class: 'other-paused-admission', enter: 'review-admission' });
+    const drawn = textOf(r.state).join('\n');
+    expect(drawn).toContain('model admission needs review');
+    expect(drawn).not.toContain('waiting for a media job');
+    expect(r.press('', ENTER)).toMatchObject({ kind: 'open-admission', runId: 'protected' });
+  });
+
   describe('a media park whose log shows a job in flight', () => {
     const continuable = (): ActiveRow[] =>
       classify([run(IDS.media, 'paused')], {

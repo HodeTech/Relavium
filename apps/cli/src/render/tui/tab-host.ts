@@ -384,6 +384,7 @@ export type TabHostStep =
     }
   | { readonly kind: 'open-view'; readonly runId: string; readonly state: TabHostState }
   | { readonly kind: 'open-gate'; readonly runId: string; readonly state: TabHostState }
+  | { readonly kind: 'open-admission'; readonly runId: string; readonly state: TabHostState }
   | { readonly kind: 'open-detail'; readonly runId: string; readonly state: TabHostState };
 
 /**

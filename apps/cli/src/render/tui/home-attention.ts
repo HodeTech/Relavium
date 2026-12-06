@@ -67,6 +67,7 @@ export type ParkedRunKind =
   | 'budget'
   | 'several'
   | 'media'
+  | 'admission'
   | 'none';
 
 export interface ParkedRunRow {
@@ -86,6 +87,7 @@ export interface ParkedRunRow {
 }
 
 function kindOf(run: ProjectRunGates['runs'][number]): ParkedRunKind {
+  if (run.dispatchHold !== undefined) return 'admission';
   const open = run.gates.length + run.budgetGates.length;
   if (open === 0) return isMediaOnlyPark(run) ? 'media' : 'none';
   if (open > 1) return 'several';
@@ -273,6 +275,8 @@ function parkedKindWords(row: Pick<ParkedRunRow, 'kind' | 'gates'>): string {
       return row.kind;
     case 'several':
       return `${String(row.gates)} open gates`;
+    case 'admission':
+      return 'model admission needs review';
     case 'media':
       return 'waiting for media';
     case 'none':
@@ -421,6 +425,8 @@ function parkedHeadWords(row: ParkedRunRow): string {
       return 'hit a budget limit';
     case 'several':
       return `has ${String(row.gates)} open gates`;
+    case 'admission':
+      return 'needs model admission review';
     case 'media':
       return 'is waiting for media';
     case 'none':
@@ -578,9 +584,9 @@ export function hostedEndNotice(
     case 'paused':
       return `${glyph('paused')} ${name} ${pausedWords(parked?.kind)} on the Home.`;
     case 'completed':
-      return `${glyph('completed')} ${name} completed. Leave this chat to see it on the Home.`;
+      return `${glyph('completed')} ${name} completed. Read /activity or Home for the result.`;
     case 'failed':
-      return `${glyph('failed')} ${name} failed. Leave this chat to see it on the Home.`;
+      return `${glyph('failed')} ${name} failed. Read /activity or Home for details.`;
     default:
       return undefined;
   }
@@ -589,6 +595,8 @@ export function hostedEndNotice(
 /** What a parked run waits on and what to do about it, in the words of {@link hostedEndNotice}; the row may not be read yet (`undefined`). */
 function pausedWords(kind: ParkedRunKind | undefined): string {
   switch (kind) {
+    case 'admission':
+      return 'is waiting for model admission. Leave this chat to review it';
     case 'media':
       return 'is waiting for media jobs. Leave this chat to continue it';
     case 'none':

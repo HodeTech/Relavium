@@ -1235,11 +1235,12 @@ export class InstructionLoader {
         ? inventory
         : {
             ...inventory,
-            skills: inventory.skills.map((entry) =>
-              'manifest' in entry && entry === onDemand
+            skills: inventory.skills.map((entry) => {
+              if ('builtin' in entry) return entry;
+              return 'manifest' in entry && entry === onDemand
                 ? { ...entry, status: 'not_approved' as const }
-                : entry,
-            ),
+                : entry;
+            }),
             rules: inventory.rules.map((entry) =>
               'file' in entry && entry === onDemand
                 ? { ...entry, status: 'not_approved' as const }

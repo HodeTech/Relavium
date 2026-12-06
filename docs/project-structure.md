@@ -22,6 +22,7 @@ flowchart TD
         shared["packages/shared<br/>Zod schemas + types"]
         llm["packages/llm<br/>provider adapters"]
         core["packages/core<br/>workflow engine"]
+        authoring["packages/authoring<br/>authored document validation"]
         db["packages/db<br/>Drizzle schema"]
         mcp["packages/mcp<br/>inbound MCP client"]
         ui["packages/ui<br/>ReactFlow nodes + shadcn"]
@@ -36,6 +37,9 @@ flowchart TD
 
     shared --> llm --> core
     shared --> core
+    core --> authoring
+    shared --> authoring
+    authoring --> cli
     core --> desktop
     core --> vscode
     core --> cli
@@ -64,6 +68,7 @@ flowchart TD
 | Path | Role |
 |------|------|
 | `packages/core` | **`@relavium/core`** — the shared execution engine and the single most important package. Exports **two co-equal entry points** — `WorkflowEngine` (the workflow runner) and `AgentSession` (the conversational agent entry point) — plus `AgentRunner`, `WorkflowYAMLParser`, `ToolRegistry`, `RunEventBus` (the `ToolNormalizer` lives in `packages/llm`, behind the seam — see the row below). Both entries share the `ToolRegistry`, the `@relavium/llm` seam, and the event bus. **Zero platform-specific imports** — runs identically in the Tauri WebView, VS Code extension host, Node.js CLI, and Bun API. See [architecture/shared-core-engine.md](architecture/shared-core-engine.md) and the [AgentSession contract](reference/contracts/agent-session-spec.md). |
+| `packages/authoring` | **`@relavium/authoring`** — pure artifact construction and shared pre-flight, depending on shared/core. CLI hosts own filesystem and catalog reads. [ADR-0058](decisions/0058-relavium-authoring-package-and-conversational-authoring.md). |
 | `packages/shared` | **`@relavium/shared`** — Zod schemas, TypeScript types, constants used everywhere (`WorkflowSchema`, `AgentSchema`, `RunSchema`, `NodeSchema`, `EdgeSchema`, `RunEvent`, `CostEvent`, `HumanGateEvent`). No runtime deps except zod. |
 | `packages/llm` | **`@relavium/llm`** — provider adapters (`AnthropicAdapter`, `GeminiAdapter`, and a shared OpenAI-compatible adapter serving both OpenAI and DeepSeek via a custom `baseURL`) normalizing streaming, tool calls, and usage tokens to the canonical format. Houses `ToolNormalizer`, `CostTracker`, `FallbackChain`. Three adapters, per [tech-stack.md](tech-stack.md) and ADR-0011. |
 | `packages/db` | **`@relavium/db`** — Drizzle schema + migrations. Same table names and column types for SQLite (local) and Postgres (cloud), different driver. See [reference/shared-core/database-schema.md](reference/shared-core/database-schema.md). |

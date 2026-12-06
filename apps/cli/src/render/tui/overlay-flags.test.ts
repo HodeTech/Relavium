@@ -464,7 +464,8 @@ const CUSTODY_SITES: Readonly<Record<string, readonly ('record' | 'relay' | 'pop
     'record',
     'record',
     'popup-own',
-    'record',
+    'relay',
+    'relay',
   ],
   // the approval card, the question card, the checkpoint card; the popup's own
   'render/tui/chat-ink.tsx': ['popup-own', 'record', 'record', 'record', 'record'],
@@ -495,8 +496,8 @@ describe('every custody predicate of the hosts derives from the record (a list w
     );
     sites.forEach((site, index) => {
       if (expected[index] === 'relay')
-        expect(site, `${file} site ${String(index + 1)} relays the host's own custody`).toBe(
-          '{props.reviewCustody}',
+        expect(site, `${file} site ${String(index + 1)} relays the host's own custody`).toMatch(
+          /^\{props\.reviewCustody\}$|^\{reviewCustody\}$/u,
         );
       else if (expected[index] === 'record')
         expect(

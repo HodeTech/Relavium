@@ -105,6 +105,11 @@ own PR.) See [node-runtime-upgrade.md §5/§8](../roadmap/phases/node-runtime-up
 > LTS lines; **26 is a future line** that is not yet LTS. Read those passages as "the even (LTS-track) lines at or
 > above 22" — 26 joins the supported set once it ships and enters LTS.
 >
+> **Amended 2026-12-06 (verification cadence).** The Node 22.13.0 leg no longer runs the complete
+> workspace suite on every commit. [ADR-0206](0206-node-22-compatibility-is-verified-in-two-tiers.md)
+> defines the per-commit targeted compatibility slice and the nightly/on-demand four-shard full
+> suite. The floor itself, the Node 22.0.0 installed-CLI check and the cache isolation are unchanged.
+>
 > **(c) This note also supersedes two bullets in the Consequences below** (left verbatim — an ADR is append-only, so
 > its body is never rewritten):
 >

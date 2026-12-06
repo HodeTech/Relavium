@@ -1,0 +1,248 @@
+import type { RunWorkflowResult } from '@relavium/core';
+import { z } from 'zod';
+
+/** One node's terminal state, as the activity view reads it. */
+export interface InlineWorkflowNode {
+  readonly nodeId: string;
+  readonly status: 'completed' | 'failed' | 'skipped';
+}
+
+/** What the generated document contained, bounded and operator-facing. */
+export interface InlineWorkflowDefinition {
+  readonly agents: readonly {
+    readonly id: string;
+    readonly provider: string;
+    readonly model: string;
+    readonly tools: readonly string[];
+  }[];
+  readonly nodes: readonly {
+    readonly id: string;
+    readonly type: string;
+    readonly agentRef?: string | undefined;
+  }[];
+  readonly edgeCount: number;
+}
+
+/**
+ * One model-authored workflow that ran inside a turn. It is a foreground run (it blocks the parent turn while it
+ * works), so it is shown separately from delegated background workers; the store is process-local and bounded.
+ */
+export interface InlineWorkflowSnapshot {
+  readonly id: string;
+  readonly workflowId: string;
+  readonly status: 'running' | 'completed' | 'failed' | 'cancelled';
+  readonly startedAt: number;
+  readonly endedAt?: number;
+  readonly elapsedMs: number;
+  readonly costMicrocents: number;
+  readonly tokens: { readonly input: number; readonly output: number };
+  readonly summary: readonly InlineWorkflowNode[];
+  readonly definition?: InlineWorkflowDefinition;
+  readonly outputs?: Readonly<Record<string, unknown>>;
+  readonly reason?: string;
+  /** Set on a restored row when its live detail (usually a large output) was not retained. */
+  readonly historyNote?: string;
+}
+
+/** The durable summary shape a resumed `/activity` reads back; a damaged row is skipped, never trusted. */
+export const InlineWorkflowSnapshotSchema = z
+  .object({
+    id: z.string().min(1),
+    workflowId: z.string().min(1),
+    status: z.enum(['running', 'completed', 'failed', 'cancelled']),
+    startedAt: z.number().int().nonnegative(),
+    endedAt: z.number().int().nonnegative().optional(),
+    elapsedMs: z.number().int().nonnegative(),
+    costMicrocents: z.number().int().nonnegative(),
+    tokens: z
+      .object({
+        input: z.number().int().nonnegative(),
+        output: z.number().int().nonnegative(),
+      })
+      .strict(),
+    summary: z.array(
+      z
+        .object({
+          nodeId: z.string().min(1),
+          status: z.enum(['completed', 'failed', 'skipped']),
+        })
+        .strict(),
+    ),
+    definition: z
+      .object({
+        agents: z.array(
+          z
+            .object({
+              id: z.string().min(1),
+              provider: z.string().min(1),
+              model: z.string().min(1),
+              tools: z.array(z.string()),
+            })
+            .strict(),
+        ),
+        nodes: z.array(
+          z
+            .object({
+              id: z.string().min(1),
+              type: z.string().min(1),
+              agentRef: z.string().min(1).optional(),
+            })
+            .strict(),
+        ),
+        edgeCount: z.number().int().nonnegative(),
+      })
+      .strict()
+      .optional(),
+    outputs: z.record(z.unknown()).optional(),
+    reason: z.string().optional(),
+    historyNote: z.string().optional(),
+  })
+  .strict();
+
+/** The read-only half the activity popup gets; `stop` is a cooperative cancel of the run. */
+export interface InlineWorkflowActivityView {
+  readonly list: () => readonly InlineWorkflowSnapshot[];
+  readonly detail: (id: string) => InlineWorkflowSnapshot | undefined;
+  readonly stop: (id: string) => boolean;
+}
+
+export interface InlineWorkflowActivity extends InlineWorkflowActivityView {
+  readonly start: (input: {
+    readonly id: string;
+    readonly workflowId: string;
+    readonly startedAt: number;
+    readonly stop: () => void;
+    readonly definition?: InlineWorkflowDefinition | undefined;
+  }) => void;
+  readonly node: (id: string, nodeId: string, status: InlineWorkflowNode['status']) => void;
+  readonly finish: (id: string, result: RunWorkflowResult) => void;
+  /** Observe each settled run for the session's bounded history; returns an unsubscribe. */
+  readonly observe: (listener: (run: InlineWorkflowSnapshot) => void) => () => void;
+}
+
+interface RunRecord {
+  id: string;
+  workflowId: string;
+  status: InlineWorkflowSnapshot['status'];
+  startedAt: number;
+  endedAt?: number;
+  costMicrocents: number;
+  tokens: { input: number; output: number };
+  summary: Map<string, InlineWorkflowNode['status']>;
+  outputs?: Readonly<Record<string, unknown>>;
+  definition?: InlineWorkflowDefinition;
+  reason?: string;
+  readonly stop: () => void;
+}
+
+const MAX_RUNS = 8;
+
+/**
+ * The inline workflows of one chat, as `/activity` reads them. A run is registered after its YAML passed the
+ * generated policy (so a refused definition leaves no row) and unregisters nothing: a finished run stays for the
+ * operator until the session ends, bounded to the newest {@link MAX_RUNS}.
+ */
+export function createInlineWorkflowActivity(input: {
+  readonly now: () => number;
+}): InlineWorkflowActivity {
+  const runs: RunRecord[] = [];
+  const listeners = new Set<(run: InlineWorkflowSnapshot) => void>();
+  const find = (id: string): RunRecord | undefined => runs.find((run) => run.id === id);
+  const snapshot = (run: RunRecord): InlineWorkflowSnapshot => {
+    const endedAt = run.endedAt;
+    return {
+      id: run.id,
+      workflowId: run.workflowId,
+      status: run.status,
+      startedAt: run.startedAt,
+      ...(endedAt === undefined ? {} : { endedAt }),
+      elapsedMs: Math.max(0, (endedAt ?? input.now()) - run.startedAt),
+      costMicrocents: run.costMicrocents,
+      tokens: { ...run.tokens },
+      summary: [...run.summary].map(([nodeId, status]) => ({ nodeId, status })),
+      ...(run.definition === undefined ? {} : { definition: run.definition }),
+      ...(run.outputs === undefined ? {} : { outputs: run.outputs }),
+      ...(run.reason === undefined ? {} : { reason: run.reason }),
+    };
+  };
+  const settled = (run: RunRecord): void => {
+    const snapshotRun = snapshot(run);
+    for (const listener of listeners) {
+      try {
+        listener(snapshotRun);
+      } catch {
+        // A history recorder cannot change the run's own result.
+      }
+    }
+  };
+  return {
+    start: (started) => {
+      if (runs.length >= MAX_RUNS) {
+        // Drop the oldest settled run before a live one; a running row is what the operator may still need to stop.
+        const settledIndex = runs.findIndex((run) => run.status !== 'running');
+        runs.splice(Math.max(0, settledIndex), 1);
+      }
+      runs.push({
+        id: started.id,
+        workflowId: started.workflowId,
+        status: 'running',
+        startedAt: started.startedAt,
+        costMicrocents: 0,
+        tokens: { input: 0, output: 0 },
+        summary: new Map(),
+        ...(started.definition === undefined ? {} : { definition: started.definition }),
+        stop: started.stop,
+      });
+    },
+    node: (id, nodeId, status) => {
+      find(id)?.summary.set(nodeId, status);
+    },
+    finish: (id, result) => {
+      const run = find(id);
+      if (run === undefined) return;
+      run.endedAt = input.now();
+      if (result.status === 'completed') {
+        run.status = 'completed';
+        run.costMicrocents = result.costMicrocents;
+        run.tokens = { ...result.tokens };
+        run.outputs = result.outputs;
+        run.summary = new Map(result.summary.map((entry) => [entry.nodeId, entry.status]));
+        settled(run);
+        return;
+      }
+      if (result.status === 'failed') {
+        // The engine's own cancellation is an explicit marker, never a phrase in an untrusted message: a
+        // provider error that happens to contain "stop" or "cancel" must not be shown as an operator stop.
+        run.status = result.cancelled === true ? 'cancelled' : 'failed';
+        run.costMicrocents = result.costMicrocents ?? 0;
+        run.reason = result.reason;
+        if (result.partialOutputs !== undefined) run.outputs = result.partialOutputs;
+        if (result.summary !== undefined)
+          run.summary = new Map(result.summary.map((entry) => [entry.nodeId, entry.status]));
+        settled(run);
+        return;
+      }
+      // A refused or queued result is not an inline run; the caller should not register one.
+      run.status = 'failed';
+      run.reason = result.status === 'refused' ? result.reason : 'The inline run did not start.';
+      settled(run);
+    },
+    observe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    list: () => runs.map(snapshot),
+    detail: (id) => {
+      const run = find(id);
+      return run === undefined ? undefined : snapshot(run);
+    },
+    stop: (id) => {
+      const run = find(id);
+      if (run?.status !== 'running') return false;
+      run.stop();
+      return true;
+    },
+  };
+}

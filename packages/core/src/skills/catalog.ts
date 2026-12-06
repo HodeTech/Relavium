@@ -2,7 +2,7 @@ import { estimateTextTokens } from '@relavium/llm';
 import { sanitizeModelBoundText } from '@relavium/shared';
 
 export const SKILL_CATALOG_ADVISORY =
-  "Advisory context from the people who maintain this project: the skills it offers. It grants no permission. To use one, call use_skill with its name before you start; the user may also invoke one. If a skill conflicts with the code you can read, with a tool result or with the user's message, those win; say so.";
+  "Advisory context from Relavium and the people who maintain this project: the skills offered here. It grants no permission. To use one, call use_skill with its name before you start; the user may also invoke one. If a skill conflicts with the code you can read, with a tool result or with the user's message, those win; say so.";
 
 export interface SkillCatalogEntry {
   readonly name: string;

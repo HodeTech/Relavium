@@ -496,13 +496,40 @@ export default tseslint.config(
     // `process`). Overrides the general TS block's seam entry with the COMBINED seam + node entry, so
     // core source keeps the vendor-SDK fence AND gains the node-import/global fence. (core/src is all
     // TypeScript; a JS file would still get the seam fence from the general JS block.)
-    files: ['packages/core/src/**/*.{ts,tsx,mts,cts}'],
-    ignores: ['packages/core/src/**/*.test.ts', 'packages/core/src/**/*.spec.ts'],
+    files: [
+      'packages/core/src/**/*.{ts,tsx,mts,cts}',
+      'packages/authoring/src/**/*.{ts,tsx,mts,cts}',
+    ],
+    ignores: [
+      'packages/core/src/**/*.test.ts',
+      'packages/core/src/**/*.spec.ts',
+      'packages/authoring/src/**/*.test.ts',
+      'packages/authoring/src/**/*.spec.ts',
+    ],
     rules: {
       '@typescript-eslint/no-restricted-imports': enginePurityImportEntry,
       'no-restricted-globals': [
         'error',
         ...ENGINE_NODE_GLOBALS.map((name) => ({ name, message: ENGINE_PURITY_MESSAGE })),
+      ],
+    },
+  },
+  {
+    files: ['packages/authoring/src/**/*.{ts,tsx,mts,cts}'],
+    ignores: ['packages/authoring/src/**/*.test.ts', 'packages/authoring/src/**/*.spec.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: seamImportOptions.paths,
+          patterns: [
+            ...enginePurityImportEntry[1].patterns,
+            {
+              group: ['@relavium/llm', '@relavium/db', '@relavium/mcp', 'relavium', '**/apps/**'],
+              message: 'Authoring may depend only on the shared and core packages (ADR-0058).',
+            },
+          ],
+        },
       ],
     },
   },

@@ -68,6 +68,8 @@ export interface RunSummary {
   readonly errorMessage?: string;
   /** Present on a paused run — the gate ids the run is parked on. */
   readonly pausedGateIds?: readonly string[];
+  /** Real admission suspension, distinct from a gate or background media job. */
+  readonly dispatchBlocked?: true;
   /** Present on a completed run — the workflow's outputs, for the final summary (MVP-A1). Raw; render sanitizes. */
   readonly outputs?: Readonly<Record<string, unknown>>;
 }
@@ -539,6 +541,14 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
       return reduceTerminal({ ...base, pendingBudgetNotices: [], pendingHumanGates: [] }, event);
     case 'run:paused':
       return { ...base, summary: { outcome: 'paused', pausedGateIds: event.gateIds } };
+    case 'run:dispatch_blocked':
+      return { ...base, summary: { outcome: 'paused', dispatchBlocked: true } };
+    case 'run:dispatch_released': {
+      if (base.summary?.dispatchBlocked !== true) return base;
+      const active = { ...base };
+      delete active.summary;
+      return active;
+    }
 
     case 'run:timeout':
       // The engine emits run:timeout then settles the run with a terminal run:failed (run_timeout), which
@@ -556,6 +566,10 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
           MAX_WARNINGS,
         ),
       };
+
+    // The contract is durable admission metadata, not a visible node or approval.
+    case 'run:admission_contract':
+      return base;
 
     // Coverage is folded by the run store; approval is owned by the active gate prompter.
     case 'cost:coverage_started':

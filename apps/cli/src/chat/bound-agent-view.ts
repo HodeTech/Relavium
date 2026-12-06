@@ -70,6 +70,8 @@ export interface BoundAgentView {
    * ({@link AgentDetail.tools}); this only marks it.
    */
   readonly toolOffer: ToolOffer | undefined;
+  /** Conditional runtime capability, including older built-in snapshots. */
+  readonly textPerspectivesAvailable?: true;
   /** The catalog-relative label of the file the agent was read from, sanitized and bounded; `undefined` when there is no file to name. */
   readonly sourceLabel: string | undefined;
 }
@@ -102,6 +104,9 @@ export function boundAgentView(
     detail: agentDetailOf(agent),
     sessionEffort,
     toolOffer: facts.wiredTools === undefined ? undefined : toolOfferOf(agent, facts.wiredTools),
+    ...(facts.wiredTools?.includes('text_perspectives') === true
+      ? { textPerspectivesAvailable: true as const }
+      : {}),
     sourceLabel:
       facts.sourceLabel === undefined || facts.sourceLabel === ''
         ? undefined

@@ -110,7 +110,7 @@ export function resolveChatAgentSource(
     kind: 'agent',
     subdir: 'agents',
     projectConfigDir: opts.projectConfigDir,
-    idSuffixes: ['.agent.yaml', '.relavium.yaml', '.yaml'],
+    idSuffixes: ['.agent.yaml', '.agent.yml', '.relavium.yaml', '.yaml', '.yml'],
     homeDir: opts.homeDir,
   });
   // The source label rides into `AgentParseError.message`, which the CLI now promotes to the user

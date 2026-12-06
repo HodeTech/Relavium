@@ -68,8 +68,8 @@ export const SOURCES = {
     '}',
     '',
   ],
-  'apps/cli/src/authoring/authoring.ts': [
-    "import { parseWorkflow } from '../../../../packages/core/src/parser.js';",
+  'packages/authoring/src/document.ts': [
+    "import { parseWorkflow } from '../../core/src/parser.js';",
     '',
     'export function detectAndParse(text: string, fileName: string): { id: string } {',
     "  if (fileName.endsWith('.relavium.yaml')) {",
@@ -86,7 +86,7 @@ export const SOURCES = {
   'apps/cli/src/commands/import.ts': [
     "import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';",
     "import { basename, dirname, join, resolve } from 'node:path';",
-    "import { detectAndParse } from '../authoring/authoring.js';",
+    "import { detectAndParse } from '../../../../packages/authoring/src/document.js';",
     '',
     '// The real CLI walks up from its working directory to the first `.relavium/` (config/paths.ts).',
     'function projectConfigDir(cwd: string): string {',
@@ -116,6 +116,11 @@ export const SOURCES = {
     '}',
     '',
   ],
+  'apps/cli/src/commands/dispatch.ts': [
+    "import { importCommand } from './import.js';",
+    'export const executeImport = (path: string, cwd: string): string => importCommand(path, cwd);',
+    '',
+  ],
   'apps/cli/src/index.ts': [
     '#!/usr/bin/env node',
     "import { Entry } from '@napi-rs/keyring';",
@@ -126,8 +131,8 @@ export const SOURCES = {
     '}',
     'const [command, path, flag, cwd] = process.argv.slice(2);',
     "if (command === 'import' && path !== undefined) {",
-    "  const { importCommand } = await import('./commands/import.js');",
-    "  importCommand(path, flag === '--cwd' && cwd !== undefined ? cwd : process.cwd());",
+    "  const { executeImport } = await import('./commands/dispatch.js');",
+    "  executeImport(path, flag === '--cwd' && cwd !== undefined ? cwd : process.cwd());",
     '}',
     '',
   ],

@@ -34,11 +34,11 @@ import {
   type CheckedRuleEntry,
   type CheckedSkillEntry,
 } from './files.js';
-import type { SkillsInventory } from './inventory.js';
+import type { BuiltinSkillEntry, SkillsInventory } from './inventory.js';
 
 type ActiveStore = ReturnType<typeof createActiveContextStore>;
 type ActivateResult = 'active' | 'already_active' | 'not_approved' | 'unavailable' | 'limit';
-type CheckedEntry = CheckedSkillEntry | CheckedRuleEntry;
+type CheckedEntry = CheckedSkillEntry | BuiltinSkillEntry | CheckedRuleEntry;
 type ActiveIncludeProjector = (
   source: IncludeParent,
   body: string,
@@ -64,7 +64,7 @@ interface StagedBody {
 /** Holds checked bodies only in the current session. The database sees just the version rows. */
 export class ChatSkills implements SkillSessionPort {
   #inventory: SkillsInventory | undefined;
-  #skills = new Map<string, CheckedSkillEntry>();
+  #skills = new Map<string, CheckedSkillEntry | BuiltinSkillEntry>();
   #sources = new Map<string, CheckedEntry>();
   #rows: readonly SessionActiveContextItem[] = [];
   #bodies = new Map<string, ActiveBody>();
@@ -121,6 +121,10 @@ export class ChatSkills implements SkillSessionPort {
         this.#skills.set(entry.name, entry);
         this.#sources.set(activeKey(activeSource(entry)), entry);
       }
+    }
+    for (const entry of inventory?.builtins ?? []) {
+      this.#skills.set(entry.name, entry);
+      this.#sources.set(activeKey(activeSource(entry)), entry);
     }
     for (const entry of inventory?.rules ?? []) {
       if ('file' in entry) this.#sources.set(activeKey(activeSource(entry)), entry);
@@ -199,8 +203,10 @@ export class ChatSkills implements SkillSessionPort {
   #read(entry: CheckedEntry): ActiveBody | undefined {
     const body = 'manifest' in entry ? loadSkillBody(entry) : loadRuleBody(entry);
     const source = activeSource(entry);
+    const builtin = 'builtin' in entry;
+    const includeEntry = 'manifest' in entry && !builtin ? entry : undefined;
     const projection =
-      body === undefined || !body.includes('@include ')
+      body === undefined || !body.includes('@include ') || builtin
         ? undefined
         : this.#includeProjection?.(
             {
@@ -210,7 +216,7 @@ export class ChatSkills implements SkillSessionPort {
               depth: 0,
             },
             body,
-            'manifest' in entry ? entry : undefined,
+            includeEntry,
           );
     return body === undefined
       ? undefined
@@ -235,9 +241,13 @@ export class ChatSkills implements SkillSessionPort {
 
   catalog(window: number | undefined): SkillCatalog {
     if (this.#catalog !== undefined && this.#catalog.window === window) return this.#catalog.value;
-    const approved = [...this.#skills.values()].flatMap((entry) =>
-      entry.status === 'available' ? [entry.header] : [],
-    );
+    // Product-owned skills lead the catalog: its fitting drops from the END, so Relavium's own guidance survives
+    // a tight budget while the project's nearest-first skills follow.
+    const available = [...this.#skills.values()].filter((entry) => entry.status === 'available');
+    const approved = [
+      ...available.filter((entry) => 'builtin' in entry),
+      ...available.filter((entry) => !('builtin' in entry)),
+    ].map((entry) => entry.header);
     const value = buildSkillCatalog(approved, window, this.#catalogTokens);
     this.#catalog = { window, value };
     return value;

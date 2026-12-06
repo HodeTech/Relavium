@@ -129,6 +129,18 @@ describe('opening (ADR-0148 §2)', () => {
     expect(notifications.getSnapshot().queued).toBe(0);
   });
 
+  it('allows only the activity inspection through a running turn, never a card or a sheet refusal', () => {
+    const { host } = rig();
+    host.bindOpenGate(() => 'turn-running');
+    expect(host.openForUser(spec({ id: 'activity' }), {}, { allowTurn: true }).opened).toBe(true);
+    host.closeAll('escape');
+    host.bindOpenGate(() => 'card-open');
+    expect(host.openForUser(spec({ id: 'activity' }), {}, { allowTurn: true })).toEqual({
+      opened: false,
+      reason: 'card-open',
+    });
+  });
+
   it('a host that binds no gate refuses every open as closed and says so; bound, it gates as before; unbound again, it refuses again', () => {
     const time = timers();
     const notifications = createNotificationChannel({ schedule: time.schedule });

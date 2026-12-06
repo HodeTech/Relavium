@@ -95,12 +95,33 @@ On 2026-11-08 the maintainer made the full-screen Home the interactive product: 
 does everything there, and subcommands stay for scripting ([ADR-0122](docs/decisions/0122-the-home-is-the-interactive-product.md)).
 MVP-2 delivers readable replies, native provider setup, project initialization and safe session resume around it.
 
-MVP-5 is in progress on `development`. Units 1–7 and 10 passed local acceptance.
-[Unit 9](docs/roadmap/phases/mvp-5/unit-9-reviewer.md) completed implementation and
-independent review. Unit 8 implementation closed under
-[ADR-0168](docs/decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md).
-Platform qualification governs automatic confinement activation. See the
+MVP-5 is complete on `main` through [PR #104](https://github.com/HodeTech/Relavium/pull/104)
+(`670c2386`); platform qualification governs automatic confinement activation. See the
 [MVP-5 implementation record](docs/roadmap/phases/mvp-5/implementation-log.md).
+MVP-6 (conversational authoring, ADR-0058 and ADR-0060) has completed all three implementation
+steps and independent review rounds on `development`. Hosted acceptance and maintainer review
+remain in [PR #105](https://github.com/HodeTech/Relavium/pull/105); the [MVP-6 implementation record](docs/roadmap/phases/mvp-6/implementation-log.md)
+owns the evidence.
+On 2026-12-05 the first **2.6.N / 2.6.O delegation increment** landed: independent, read-only child
+`AgentSession`s (`invoke_agent` for a catalog agent, `delegate_task` for a structured ephemeral
+specialist), the standardized [delegation I/O contract](docs/reference/contracts/delegation-io.md),
+up to five parallel workers, automatic result delivery to the parent model, the Home `/activity`
+worker rows, and a reviewed project/library save ([ADR-0200](docs/decisions/0200-chat-delegation-runs-on-independent-read-only-child-sessions.md),
+[ADR-0201](docs/decisions/0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md)). On
+2026-12-06 the second increment added the agents dock (`Down` on an empty composer, usable while a
+turn runs and in both chat hosts), a stand-alone `/activity`, relayed child questions answered through
+the parent's `ask_user`, nested workers under a shared live-worker tree, and operator-editable limits
+and cost/token budgets with no budget by default ([ADR-0202](docs/decisions/0202-delegation-limits-and-budgets-are-operator-controls.md),
+[ADR-0203](docs/decisions/0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md)).
+Also on 2026-12-06 the main chat gained `author_workflow` (strict model-supplied YAML, validated as a
+read-only generated workflow and published through the reviewed no-overwrite write) and `run_workflow`, which
+runs generated YAML inside the turn on a read-only host and returns its outputs, or queues a saved catalog
+slug for the operator's launch confirmation; `/activity` and the dock's `Enter` may open during a running
+turn as a bottom sheet, and a clicked worker leads with its operator-only chat flow
+([ADR-0204](docs/decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md)).
+Child approvals, write/exec/egress workers, durable lineage/recovery, strict shared budgeting, cost
+roll-up, unconfirmed effectful generated execution and the `subworkflow` node / `schema_version` 1.1 remain owed
+in 2.6.N/O/P.
 
 Two rules shape every MVP increment. Step 9a.1's interim release guard (on `main` since PR #96) refuses any npm
 publication until the superseding pre-1.0 release ADR (D59) is Accepted. The acceptance bar is tiered (D64):

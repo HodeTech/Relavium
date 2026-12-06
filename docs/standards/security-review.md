@@ -172,7 +172,23 @@ A chat-only relaxation of any rule here is a security violation, not a feature �
 > moves it into the four below and **requires the SSRF primitive** — that is a mandatory-review change, not a
 > config tweak.
 
-There are **four** outbound-URL paths (the fourth — the multimodal media `url` carrier — is now wired
+<a id="signed-catalog-egress"></a>
+
+**ADR-0187 signed catalog (accepted design, activation pending).** The legacy
+catalog path above remains the deployed behavior until cutover. The new path
+uses the fixed Relavium origin and host-derived object paths. An operator- or
+organization-admitted mirror is a non-constant destination and uses the same
+SSRF primitive as the paths below. Workspace, model and feed data supply no
+catalog destinations. Requests use verified TLS, refuse redirects, carry no
+credentials, user data or telemetry, and read bounded authenticated data.
+The CLI host owns I/O. The verifier and core take typed data or host ports.
+First-use disclosure, mirror admission, redirect/DNS/TLS enforcement,
+revocation and generation install require a separate D64 security review.
+Activation requires proof of local offline pricing, rejection and recovery.
+See [ADR-0187](../decisions/0187-model-catalog-is-independently-published-and-verified.md) and the
+[catalog contract](../reference/shared-core/signed-model-catalog.md).
+
+There are **four** existing outbound-URL paths (the fourth — the multimodal media `url` carrier — is now wired
 host-side via [ADR-0043](../decisions/0043-media-egress-failover-rematerialization-ssrf.md)'s media egress —
 `streamMediaBytes` for a media body, `fetchMediaBytes` for the rest; see the last bullet), and they share
 **one** vetted SSRF range-primitive — never a second hand-rolled parser.

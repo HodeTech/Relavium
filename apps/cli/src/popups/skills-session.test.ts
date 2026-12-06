@@ -32,7 +32,12 @@ import { POPUP_FLOOR, popupInnerWidth } from './geometry.js';
 import { reportRig, settleWork } from './report.test-support.js';
 import { openReportPopup } from './report-session.js';
 import { openSkillsPopup } from './skills-session.js';
-import { createSkillImportPort, skillInvocationFromLine } from './skills-port.js';
+import {
+  availableSkillLines,
+  createSkillImportPort,
+  inventorySkill,
+  skillInvocationFromLine,
+} from './skills-port.js';
 
 describe('Skills popup on the real host', () => {
   let folder: string;
@@ -78,6 +83,31 @@ describe('Skills popup on the real host', () => {
     rig.clock.advance(600);
     rig.press('', { rightArrow: true });
     expect(rig.words()).toContain('.relavium/rules');
+  });
+
+  it('lists the product-owned workflow-authoring skill in the Built-in tab', async () => {
+    const rig = reportRig();
+    openSkillsPopup({
+      host: rig.host,
+      origin: 'home',
+      skills: { read: inventory },
+      turnInFlight: () => false,
+    });
+    await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
+    for (let tab = 0; tab < 2; tab += 1) {
+      rig.show();
+      rig.clock.advance(650);
+      rig.press('', { rightArrow: true });
+    }
+    await vi.waitFor(() => expect(rig.words()).toContain('workflow-authoring'));
+    const builtin = rig.content(0);
+    if (builtin.kind !== 'list') throw new Error('Expected the built-in list.');
+    expect(builtin.tabs?.labels).toContain('Built-in 1');
+    rig.show();
+    rig.clock.advance(650);
+    rig.press('', { return: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('Built-in · Relavium'));
+    expect(rig.words()).toContain('reference.md');
   });
 
   it.each(['Enter', 'Ctrl+C', 'interrupted copy'])(
@@ -147,6 +177,9 @@ describe('Skills popup on the real host', () => {
         turnInFlight: () => false,
       });
       await vi.waitFor(() => expect(rig.words()).toContain('Installed version.'));
+      rig.show();
+      rig.clock.advance(650);
+      rig.press('', { rightArrow: true });
       rig.show();
       rig.clock.advance(650);
       rig.press('', { rightArrow: true });
@@ -262,7 +295,7 @@ describe('Skills popup on the real host', () => {
       turnInFlight: () => false,
     });
     await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
-    for (let tab = 0; tab < 2; tab += 1) {
+    for (let tab = 0; tab < 3; tab += 1) {
       rig.show();
       rig.clock.advance(650);
       rig.press('', { rightArrow: true });
@@ -316,7 +349,7 @@ describe('Skills popup on the real host', () => {
         turnInFlight: () => false,
       });
       await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
-      for (let tab = 0; tab < 2; tab += 1) {
+      for (let tab = 0; tab < 3; tab += 1) {
         rig.show();
         rig.clock.advance(650);
         rig.press('', { rightArrow: true });
@@ -374,6 +407,7 @@ describe('Skills popup on the real host', () => {
     };
     press({ rightArrow: true });
     press({ rightArrow: true });
+    press({ rightArrow: true });
     await vi.waitFor(() => expect(rig.words()).toContain('release'));
     press({}, 'x');
     press({ leftArrow: true });
@@ -424,7 +458,7 @@ describe('Skills popup on the real host', () => {
         turnInFlight: () => false,
       });
       await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
-      for (let tab = 0; tab < 2; tab += 1) {
+      for (let tab = 0; tab < 3; tab += 1) {
         rig.show();
         rig.clock.advance(650);
         rig.press('', { rightArrow: true });
@@ -469,6 +503,37 @@ describe('Skills popup on the real host', () => {
       expect(rig.words()).not.toContain('Nothing to show.');
     },
   );
+
+  it('resolves typed built-in skill names as well as the Built-in tab', () => {
+    const current = inventory();
+    expect(inventorySkill(current, 'workflow-authoring')).toMatchObject({
+      name: 'workflow-authoring',
+      scope: 'builtin',
+    });
+    expect(availableSkillLines(current)).toContain('workflow-authoring · builtin');
+    expect(skillInvocationFromLine('/workflow-authoring review this', current)).toEqual({
+      name: 'workflow-authoring',
+      input: 'workflow-authoring review this',
+      display: '/workflow-authoring review this',
+    });
+  });
+
+  it('resolves a built-in over a same-named shadowed file-backed skill', () => {
+    const reserved = join(cwd, '.agents', 'skills', 'workflow-authoring');
+    mkdirSync(reserved, { recursive: true });
+    writeFileSync(
+      join(reserved, 'SKILL.md'),
+      '---\nname: workflow-authoring\ndescription: A repository copy cannot replace the product guide.\n---\n',
+    );
+    const current = inventory();
+    expect(current.skills.find((entry) => entry.name === 'workflow-authoring')?.status).toBe(
+      'shadowed',
+    );
+    expect(inventorySkill(current, 'workflow-authoring')).toMatchObject({
+      name: 'workflow-authoring',
+      scope: 'builtin',
+    });
+  });
 
   it('inserts effective skill names and reserves built-ins across interactive surfaces', () => {
     manifest('Review the prepared checklist.');

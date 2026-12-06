@@ -140,7 +140,10 @@ export interface AgentRunnerDeps {
    * `undefined`) uses the normal turn. The engine is platform-pure (no DB), so the host injects this catalog
    * lookup; the production catalog wiring is host-side (1.AH), like the other 1.AF/1.AG host-wiring obligations.
    */
-  readonly resolveMediaSurface?: (model: string) => MediaSurface | undefined;
+  readonly resolveMediaSurface?: (
+    model: string,
+    provider?: LlmProvider['id'],
+  ) => MediaSurface | undefined;
   /**
    * WHICH reasoning tiers a model accepts ([ADR-0071](../../../../docs/decisions/0071-models-dev-as-the-model-metadata-source.md) §6)
    * — the host-injected per-model catalog projection, mirroring {@link AgentRunnerDeps.resolveMediaSurface}. The
@@ -503,8 +506,14 @@ async function prepareAgentDispatch(
   const primary = plan.entries[0];
   if (
     primary !== undefined &&
-    (deps.resolveMediaSurface?.(primary.model) ?? 'chat') === 'generative'
+    (deps.resolveMediaSurface?.(primary.model, primary.provider.id) ?? 'chat') === 'generative'
   ) {
+    if (grantedToolIds.size > 0)
+      return failed(
+        'validation',
+        `agent node '${node.id}': a generative primary cannot use tools or fall back to a chat model`,
+        false,
+      );
     const modality = singleBilledModality(node.output_modalities, node.id);
     if (!modality.ok) return failed('validation', modality.message, false);
     if (prompt.text.length === 0)

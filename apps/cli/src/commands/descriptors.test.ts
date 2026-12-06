@@ -31,8 +31,25 @@ function expectDeepFrozen(value: unknown): void {
 describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () => {
   it('retains all 24 literal pre-refactor model entries, order, annotations and strict schemas (then init and the MVP-4 permissions entries)', () => {
     expect(legacyFixture).toHaveLength(24);
+    // Keep the historical fixture intact: ADR-0060 changes only the now-active named-input description.
+    const revisedLegacy = legacyFixture.map((entry) =>
+      entry.id !== 'agent.run' || entry.args === undefined
+        ? entry
+        : {
+            ...entry,
+            args: entry.args.map((arg) =>
+              arg.name === 'input'
+                ? {
+                    ...arg,
+                    description:
+                      'named plaintext sent with stdin to the model (repeatable; visible in process arguments, not for secrets)',
+                  }
+                : arg,
+            ),
+          },
+    );
     const expected = [
-      ...legacyFixture,
+      ...revisedLegacy,
       {
         id: 'init',
         label: 'Init',
@@ -67,7 +84,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
         effect: 'destructive',
       },
     ];
-    expect(legacyManifestEntries().slice(0, 24)).toEqual(legacyFixture);
+    expect(legacyManifestEntries().slice(0, 24)).toEqual(revisedLegacy);
     expect(legacyManifestEntries()).toEqual(expected);
     expect(COMMAND_MANIFEST).toEqual(expected);
     for (const entry of COMMAND_MANIFEST) {

@@ -118,7 +118,9 @@ describe('Enter on a typed message while keyless', () => {
     const state = f.c.getSnapshot();
     expect(state.nativeActionBusy).toBe(true);
     expect(state.mode, 'no loading echo, no chat').toBe('home');
-    expect(state.input.text, 'the draft is untouched, spaces and all').toBe('hello  there');
+    expect(state.input.text, 'the draft is untouched, with the deliberate double space').toBe(
+      'hello. there',
+    );
     expect(state.pendingMessage).toBe('');
   });
 
@@ -391,7 +393,7 @@ describe('a chat that fails to build for any other reason (G6)', () => {
     await flush();
     const state = f.c.getSnapshot();
     expect(state.mode).toBe('home');
-    expect(state.input.text, 'restored exactly as typed').toBe('hello  there');
+    expect(state.input.text, 'restored exactly as typed').toBe('hello. there');
     expect(state.notice, 'the whole message, not a one-row cut').toBe(
       `Couldn’t start the chat: ${LONG}`,
     );

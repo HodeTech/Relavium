@@ -38,22 +38,23 @@ A command declares a class on **every placement**: `SurfaceClass = 'popup' | 'sc
 
 ### 1.3 Where each command lives
 
-The table holds **33 definitions**, one per name. A name offered on several surfaces is one definition with a **placement** each (`home`, `standalone-chat`, `home-chat`), and the words may differ (`/exit` leaves Relavium, ends a chat or goes back to the Home).
+The table holds **38 definitions**, one per name. A name offered on several surfaces is one definition with a **placement** each (`home`, `standalone-chat`, `home-chat`), and the words may differ (`/exit` leaves Relavium, ends a chat or goes back to the Home).
 
 | Placement | Entries | Popup | Screen | Instant |
 | --- | --- | --- | --- | --- |
-| `home` (the bare Home) | 18 | 16 | 0 | 2 |
-| `standalone-chat` (`relavium chat`) | 24 | 14 | 0 | 10 |
-| `home-chat` (the chat the Home hosts) | 27 | 17 | 0 | 10 |
+| `home` (the bare Home) | 21 | 19 | 0 | 2 |
+| `standalone-chat` (`relavium chat`) | 30 | 19 | 0 | 11 |
+| `home-chat` (the chat the Home hosts) | 32 | 21 | 0 | 11 |
 
 | Class and where | Commands |
 | --- | --- |
-| Popup, on the Home and in both chats | `/help`, `/workflows`, `/doctor`, `/mode`, `/permissions`, `/models`, `/notes`, `/skills`, `/settings` |
+| Popup, on the Home and in both chats | `/help`, `/workflows`, `/doctor`, `/mode`, `/permissions`, `/models`, `/notes`, `/skills`, `/settings`, `/create`, `/author`, `/library` |
 | Popup, on the Home only | `/providers`, `/init`, `/import`, `/pricing`, `/run`, `/agents` |
 | Popup, on the Home and in the Home-hosted chat | `/resume` |
-| Popup, in both chats only | `/export`, `/agent`, `/cost`, `/effort`, `/details`, `/context` |
+| Popup, in both chats only | `/export`, `/agent`, `/cost`, `/effort`, `/details`, `/context`, `/undo` |
+| Popup, in the Home-hosted and stand-alone chat | `/activity` |
 | Instant, on the Home and in both chats | `/exit`, `/clear` |
-| Instant, in both chats only | `/cancel`, `/thinking`, `/compact`, `/trim`, `/scrollback`, `/edit`, `/copy`, `/remember` |
+| Instant, in both chats only | `/cancel`, `/thinking`, `/compact`, `/trim`, `/scrollback`, `/edit`, `/copy`, `/copy-last`, `/remember` |
 
 A command is either `opener: 'home'` (`/providers`, `/init`, `/import`, `/pricing`, `/resume`, `/run`, `/agents`: no handler in the registry) or has a `run` over a chat's capabilities. The Home controller opens its own words, those seven and its `/workflows`, `/permissions` and `/mode`, from one record, `homeWords` in [`home-controller.ts`](../../../apps/cli/src/render/tui/home-controller.ts), and answers `/help`, `/exit`, `/doctor`, `/clear` and `/models` beside it. What a typed word gets at the landing is [home.md](home.md#typed-slash-words-and-help-at-the-landing-mvp-8-step-5-2026-11-23)'s.
 
@@ -230,7 +231,7 @@ The slot is the last child of a host's root and the **only absolutely positioned
 
 ### 4.3 The inspection popup
 
-The approval's full view (`[v]`) and `/details` are one **large popup that belongs to the sheet**: `columns − 2` by `rows − 1` (78 × 23 at 80×24), drawn in the flow in the body's place. `Esc` and `[b]` step back and never reject; the approval stays pending underneath. Its pages, keys, locks and geometry are [chat-session.md](chat-session.md#the-full-view-and-the-tool-details)'s and [ADR-0148 §7](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md#7-the-inspection-popup-the-full-view-and-details)'s.
+The approval's full view (`[v]`) is a **large popup that belongs to the sheet**: `columns − 2` by `rows − 1` (78 × 23 at 80×24), drawn in the flow in the body's place. `Esc` and `[b]` step back and never reject; the approval stays pending underneath. Read-only `/details` and inspection from a transcript tool call instead use the shared centred overlay slot in the alternate screen, leaving the conversation visible behind them; inline they replace the live region. Their pages, keys, locks and geometry are [chat-session.md](chat-session.md#the-full-view-and-the-tool-details)'s and [ADR-0148 §7](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md#7-the-inspection-popup-the-full-view-and-details)'s.
 
 ### 4.4 The Runs screen
 
@@ -310,7 +311,7 @@ kinds of surface (popup and sheet) plus status segments and notifications, and e
 
 ### 1. The registry: counts and classes
 
-The table of [§1.3](#13-where-each-command-lives) holds **33 definitions** and **71 placements**. The registry rows, the three orders and the pinned counts are
+At the completion of MVP-11, the registry held **33 definitions** and **71 placements**. The current counts are in [§1.3](#13-where-each-command-lives). The registry rows, the three orders and the pinned counts are
 [commands.md](commands.md#the-orders-after-the-change); only the classes and counts are repeated here.
 
 | Placement | Entries | Popup | Screen | Instant |

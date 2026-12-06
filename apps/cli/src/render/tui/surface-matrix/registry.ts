@@ -84,6 +84,9 @@ export interface SurfaceBase {
    * check is then that the terminal shows exactly that frame, in its box, over an unchanged body. `locked` is the host's lock now
    * (`PopupHost.lock`): the slot draws a waiting legend part (`(wait)`) while it holds, and so does the expected box.
    */
+  /** Composed read-only inspection uses the same absolute slot, but has its own page model.
+   * Its opacity, backdrop and close behaviour are exercised in tool-groups.test.tsx. */
+  readonly inspectionOverlay?: boolean | undefined;
   readonly popup?:
     | ((variant: Variant, live?: PopupFrame, locked?: boolean) => PopupBox)
     | undefined;

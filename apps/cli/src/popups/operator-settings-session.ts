@@ -32,7 +32,7 @@ import {
 } from '../engine/tool-host/confinement/state.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { CliError } from '../process/cli-error.js';
-import { displayPath } from '../render/notation.js';
+import { displayPath, formatUsdExact, usdDecimal } from '../render/notation.js';
 import { displayRoots } from '../render/display-roots.js';
 import { resolveMouseMode, resolveRenderMode } from '../render/render-mode.js';
 import { flowLine } from '../render/tui/flow-text.js';
@@ -119,6 +119,7 @@ interface SectionSteps {
   readonly choice: number;
   readonly confirm: number;
   readonly path: number;
+  readonly money: number;
 }
 
 interface Draft {
@@ -143,6 +144,15 @@ function valueLabel(row: OperatorSetting, value: SettingValue | undefined): stri
   if (typeof value === 'boolean') return value ? 'On' : 'Off';
   if (row.kind === 'choice')
     return row.options.find((option) => option.value === value)?.label ?? 'Unavailable';
+  if (row.kind === 'money' && typeof value === 'number')
+    return value === 0 ? 'Off' : formatUsdExact(value);
+  if (
+    row.kind === 'count' &&
+    typeof value === 'number' &&
+    value === 0 &&
+    row.zeroLabel !== undefined
+  )
+    return row.zeroLabel;
   if (row.kind === 'count' && row.unit === 'percent' && typeof value === 'number')
     return value < 0.01
       ? '<1%'
@@ -235,6 +245,7 @@ export function openOperatorSettings(
       choice: list + 2,
       confirm: list + 3,
       path: list + 4,
+      money: list + 5,
     };
     sectionSteps.set(section.id, steps);
     specs.push(
@@ -267,6 +278,17 @@ export function openOperatorSettings(
         chord: { verb: 'save' },
       },
       { name: 'Config file', back: list, content: pathStep },
+      {
+        name: 'Edit amount',
+        back: list,
+        content: report([]),
+        filter: true,
+        textEntry: true,
+        deliberateEnter: true,
+        wholeReport: true,
+        enter: 'save',
+        closeGivesWay: true,
+      },
     );
   }
   // Reviewer models use the current provider's catalog. Both specialized editors return to safeguards.
@@ -1014,6 +1036,14 @@ export function openOperatorSettings(
       ...(error === undefined ? [] : [error]),
     ]);
 
+  const moneyBody = (row: Extract<OperatorSetting, { kind: 'money' }>, error?: string) =>
+    report([
+      row.label,
+      row.detail,
+      `Enter a USD amount, such as 1.50. 0 turns the budget off.${row.section === 'delegation' ? ` ${LOW_LIMIT}` : ''}`,
+      ...(error === undefined ? [] : [error]),
+    ]);
+
   const fail = (context: PopupContext, current: Draft, message: string): void => {
     result = message;
     const reloaded = read(context);
@@ -1021,6 +1051,10 @@ export function openOperatorSettings(
       if (reloaded) context.setContent(current.steps.number, numberBody(current.row, message));
       else context.setContent(current.steps.number, LOAD_ERROR, [REFRESH], false);
       context.goToStep(current.steps.number);
+    } else if (current.row.kind === 'money' && current.entry !== undefined) {
+      if (reloaded) context.setContent(current.steps.money, moneyBody(current.row, message));
+      else context.setContent(current.steps.money, LOAD_ERROR, [REFRESH], false);
+      context.goToStep(current.steps.money);
     } else context.goToStep(current.steps.list);
   };
 
@@ -1158,6 +1192,14 @@ export function openOperatorSettings(
           max: row.bounds.max,
         });
         context.goToStep(steps.number);
+        break;
+      }
+      case 'money': {
+        draft = current;
+        context.setContent(steps.money, moneyBody(row), [], 'save', {
+          value: usdDecimal(typeof value === 'number' ? value : 0),
+        });
+        context.goToStep(steps.money);
         break;
       }
       case 'model': {
@@ -1300,6 +1342,25 @@ export function openOperatorSettings(
           if (selected === undefined) return;
           const section = searchSections.get(selected.id);
           if (section !== undefined) openSection(context, section, selected.id);
+        } else if (
+          entry !== undefined &&
+          draft?.row.kind === 'money' &&
+          step === draft.steps.money
+        ) {
+          const text = entry.trim();
+          const dollars = /^[0-9]{1,10}(?:\.[0-9]{1,8})?$/u.test(text) ? Number(text) : Number.NaN;
+          const microcents = Math.round(dollars * 100_000_000);
+          if (
+            Number.isSafeInteger(microcents) &&
+            microcents >= draft.row.bounds.min &&
+            microcents <= draft.row.bounds.max
+          )
+            commit(context, { ...draft, entry }, microcents);
+          else
+            context.setContent(
+              draft.steps.money,
+              moneyBody(draft.row, 'Enter a USD amount such as 1.50, or 0 to turn the budget off.'),
+            );
         } else if (
           entry !== undefined &&
           draft?.row.kind === 'count' &&

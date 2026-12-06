@@ -68,6 +68,15 @@ describe('buildDefaultChatAgent', () => {
       'make_directory',
       'move_file',
       'delete_file',
+      'text_perspectives',
+      'list_agents',
+      'invoke_agent',
+      'delegate_task',
+      'delegation_status',
+      'delegation_control',
+      'save_agent',
+      'author_workflow',
+      'run_workflow',
     ]);
     expect(agent.system_prompt).toContain('same turn');
     // ADR-0132: the prompt prefers the question tool only where it exists, and never promises it.
@@ -209,10 +218,25 @@ describe('isBuiltInChatAgent: the whole definition is the built-in one, not a su
 });
 
 it('recognises all frozen prompts and grants alongside the current definition', () => {
-  const [latest, beforeAuto, skills, notes, git, foundation, legacy] =
-    RECOGNISED_BUILT_IN_DEFINITIONS;
+  const [
+    latest,
+    beforeSaveGate,
+    beforeWorkflow,
+    beforeDelegation,
+    beforePerspectives,
+    beforeAuto,
+    skills,
+    notes,
+    git,
+    foundation,
+    legacy,
+  ] = RECOGNISED_BUILT_IN_DEFINITIONS;
   if (
     latest === undefined ||
+    beforeSaveGate === undefined ||
+    beforeWorkflow === undefined ||
+    beforeDelegation === undefined ||
+    beforePerspectives === undefined ||
     beforeAuto === undefined ||
     skills === undefined ||
     notes === undefined ||
@@ -220,18 +244,55 @@ it('recognises all frozen prompts and grants alongside the current definition', 
     foundation === undefined ||
     legacy === undefined
   )
-    throw new Error('Expected seven built-in definitions');
+    throw new Error('Expected eleven built-in definitions');
   expect(createHash('sha256').update(legacy.systemPrompt).digest('hex')).toBe(
     '96d40ca32d8aed31878cf7b62e4e0a3b5f7ca8d760678826746f361e2dbf3e2c',
   );
   const current = buildDefaultChatAgent(DEFAULT_CHAT_MODEL);
   expect(current.system_prompt).toBe(latest.systemPrompt);
   expect(current.tools).toEqual(latest.tools);
-  // the previous release's definition (before `auto` acted on its own) is still the built-in one for a session saved with it
-  expect(beforeAuto.tools).toEqual(latest.tools);
+  expect(isBuiltInChatAgent({ ...current, system_prompt: beforeSaveGate.systemPrompt })).toBe(true);
+  expect(current.system_prompt).toContain('Chat does not supply the required save gate');
+  // The release before delegation is still the built-in one for a session saved with it; the current grant is
+  // that release plus the six delegation tools.
+  expect(beforeDelegation.tools).toEqual([...beforePerspectives.tools, 'text_perspectives']);
+  expect(latest.tools).toEqual([...beforeWorkflow.tools, 'author_workflow', 'run_workflow']);
+  expect(beforeWorkflow.tools).toEqual([
+    ...beforeDelegation.tools,
+    'list_agents',
+    'invoke_agent',
+    'delegate_task',
+    'delegation_status',
+    'delegation_control',
+    'save_agent',
+  ]);
+  expect(latest.systemPrompt).toContain('Delegation:');
+  expect(latest.systemPrompt).toContain('Workflows:');
+  expect(latest.systemPrompt).toContain('Inline workflows:');
+  expect(
+    isBuiltInChatAgent({
+      ...current,
+      system_prompt: beforeDelegation.systemPrompt,
+      tools: [...beforeDelegation.tools],
+    }),
+  ).toBe(true);
+  expect(
+    isBuiltInChatAgent({
+      ...current,
+      system_prompt: beforePerspectives.systemPrompt,
+      tools: [...beforePerspectives.tools],
+    }),
+  ).toBe(true);
+  expect(beforeAuto.tools).toEqual(beforePerspectives.tools);
   expect(beforeAuto.systemPrompt).not.toBe(latest.systemPrompt);
   expect(beforeAuto.systemPrompt).toContain('In ask mode each write needs the user');
-  expect(isBuiltInChatAgent({ ...current, system_prompt: beforeAuto.systemPrompt })).toBe(true);
+  expect(
+    isBuiltInChatAgent({
+      ...current,
+      system_prompt: beforeAuto.systemPrompt,
+      tools: [...beforeAuto.tools],
+    }),
+  ).toBe(true);
   expect(skills.tools).toEqual([...notes.tools, 'use_skill', 'read_skill_file']);
   const before = { ...current, system_prompt: beforeAuto.systemPrompt };
   expect(isBuiltInChatAgent({ ...before, tools: [...skills.tools] })).toBe(true);

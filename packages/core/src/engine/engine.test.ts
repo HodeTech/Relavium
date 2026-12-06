@@ -283,6 +283,1139 @@ function stubMediaStore(): {
   return { store, puts };
 }
 
+describe('WorkflowEngine — host admission barrier (ADR-0195)', () => {
+  it('awaits the first owned durable version 2 event before any node dispatch', async () => {
+    const version = 2 as const;
+    const store = new InMemoryRunStore();
+    const host = createInMemoryHost({ store });
+    let markerFenced = false;
+    let markerPersisted = false;
+    const dispatchSawMarker: boolean[] = [];
+    let release = () => {};
+    let entered = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const markerEntered = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const wrapped: RunStore = {
+      resolveWorkflowId: (slug) => store.resolveWorkflowId(slug),
+      listInterruptedRuns: () => store.listInterruptedRuns(),
+      readWorkflowSnapshot: (runId) => store.readWorkflowSnapshot(runId),
+      persistEvent: async (event, ctx) => {
+        if (event.type === 'run:admission_contract') {
+          markerFenced = ctx?.fence !== undefined;
+          expect(ctx?.expectedLastSequenceNumber).toBe(0);
+          entered();
+          await held;
+        }
+        await store.persistEvent(event, ctx);
+        if (event.type === 'run:admission_contract')
+          markerPersisted = store.eventsFor(event.runId).includes(event);
+      },
+    };
+    const handler = (): NodeOutcome => {
+      dispatchSawMarker.push(markerPersisted);
+      return { kind: 'completed', output: 'done' };
+    };
+    const engine = engineWith(
+      { start: handler, work: handler, done: handler },
+      { ...host, store: wrapped },
+    );
+    const handle = engine.start({
+      workflow: workflow(SEQUENTIAL),
+      catalogAdmissionVersion: version,
+    });
+    await markerEntered;
+    // The starter is durable and the marker is not yet acknowledged. This is
+    // not a gate/media checkpoint, so even a legacy reader cannot resume it.
+    const prefix = store.eventsFor(handle.runId);
+    expect(typesIn(prefix)).toEqual(['run:started']);
+    expect(await store.listInterruptedRuns()).toMatchObject([
+      { runId: handle.runId, resumable: false },
+    ]);
+    expect(dispatchSawMarker).toEqual([]);
+    release();
+    const events = await drain(handle);
+    expect(markerFenced).toBe(true);
+    expect(dispatchSawMarker).toEqual([true, true, true]);
+    expect(events[0]?.type).toBe('run:started');
+    expect(events[1]).toMatchObject({
+      type: 'run:admission_contract',
+      sequenceNumber: 1,
+      version,
+    });
+    expect(store.eventsFor(handle.runId)[1]).toEqual(events[1]);
+    expect(reconstructCheckpointState(store.eventsFor(handle.runId))?.catalogAdmissionVersion).toBe(
+      version,
+    );
+    expect(terminalsIn(events)[0]?.type).toBe('run:completed');
+  });
+
+  it('refuses a version 1 staging fresh start without creating a run', async () => {
+    const store = new InMemoryRunStore();
+    const engine = engineWith({}, createInMemoryHost({ store }));
+    expect(() =>
+      engine.start({
+        workflow: workflow(SEQUENTIAL),
+        catalogAdmissionVersion: 1,
+      }),
+    ).toThrow(EngineStateError);
+    expect(await store.listInterruptedRuns()).toEqual([]);
+  });
+
+  it.each([2] as const)(
+    'never dispatches or parks if admission version %s cannot be persisted',
+    async (version) => {
+      const store = new InMemoryRunStore();
+      const host = createInMemoryHost({ store });
+      let dispatches = 0;
+      const wrapped: RunStore = {
+        resolveWorkflowId: (slug) => store.resolveWorkflowId(slug),
+        listInterruptedRuns: () => store.listInterruptedRuns(),
+        readWorkflowSnapshot: (runId) => store.readWorkflowSnapshot(runId),
+        persistEvent: (event, ctx) =>
+          event.type === 'run:admission_contract'
+            ? Promise.reject(new Error('fixture unavailable'))
+            : store.persistEvent(event, ctx),
+      };
+      const count = (): NodeOutcome => {
+        dispatches++;
+        return { kind: 'completed', output: 'done' };
+      };
+      const engine = engineWith(
+        { start: count, work: count, done: count },
+        { ...host, store: wrapped },
+      );
+      const handle = engine.start({
+        workflow: workflow(SEQUENTIAL),
+        catalogAdmissionVersion: version,
+      });
+      const events = await drain(handle);
+      expect(dispatches).toBe(0);
+      expect(typesIn(events)).not.toContain('node:started');
+      expect(typesIn(events)).not.toContain('run:paused');
+      expect(terminalsIn(events)[0]?.type).toBe('run:failed');
+      expect(
+        store.eventsFor(handle.runId).some((event) => event.type === 'run:admission_contract'),
+      ).toBe(false);
+    },
+  );
+
+  it('does not add a barrier to a historical unmarked fresh start', async () => {
+    const events = await drain(engineWith().start({ workflow: workflow(SEQUENTIAL) }));
+    expect(typesIn(events)).not.toContain('run:admission_contract');
+    expect(events[1]?.type).toBe('cost:coverage_started');
+  });
+
+  it('refuses an unassigned writer version without creating a run', async () => {
+    const store = new InMemoryRunStore();
+    const engine = engineWith({}, createInMemoryHost({ store }));
+    expect(() =>
+      engine.start({
+        workflow: workflow(SEQUENTIAL),
+        // @ts-expect-error - exercise the runtime guard for an untyped host caller.
+        catalogAdmissionVersion: 3,
+      }),
+    ).toThrow(EngineStateError);
+    expect(await store.listInterruptedRuns()).toEqual([]);
+  });
+});
+
+describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196)', () => {
+  const AGENT = `  id: admitted-agent
+  agents:
+    - id: ag
+      model: claude-opus-4-8
+      provider: anthropic
+      system_prompt: hi
+  nodes:
+    - { id: start, type: input }
+    - { id: work, type: agent, agent_ref: ag, prompt_template: 'go' }
+    - { id: done, type: output }
+  edges:
+    - { from: start, to: work }
+    - { from: work, to: done }`;
+
+  async function untilHold(handle: RunHandle): Promise<RunEvent[]> {
+    const events: RunEvent[] = [];
+    for await (const event of handle.events) {
+      events.push(event);
+      if (event.type === 'run:dispatch_blocked') {
+        expect(() => handle.cancel()).not.toThrow();
+        expect(await handle.depart()).toMatchObject({
+          kind: 'detached',
+          moneyDurability: 'durable',
+        });
+        break;
+      }
+    }
+    return events;
+  }
+
+  it('requires the local mode before creating a text/data run', () => {
+    expect(() =>
+      engineWith().start({
+        workflow: workflow(AGENT),
+        catalogAdmissionVersion: 2,
+        executionMode: 'cloud',
+      }),
+    ).toThrow(EngineStateError);
+  });
+
+  it('accepts a host-reserved UUID only for v2 and never reuses an active identity', async () => {
+    const engine = engineWith();
+    const definition = workflow(SEQUENTIAL);
+    const admittedRunId = '11111111-2222-4333-8444-555555555555';
+    expect(() => engine.start({ workflow: definition, admittedRunId })).toThrow(EngineStateError);
+    expect(() =>
+      engine.start({ workflow: definition, admittedRunId, catalogAdmissionVersion: 1 }),
+    ).toThrow(EngineStateError);
+    expect(() =>
+      engine.start({
+        workflow: definition,
+        admittedRunId: 'not-a-uuid',
+        catalogAdmissionVersion: 2,
+      }),
+    ).toThrow(EngineStateError);
+    const handle = engine.start({
+      workflow: definition,
+      admittedRunId,
+      catalogAdmissionVersion: 2,
+    });
+    expect(handle.runId).toBe(admittedRunId);
+    expect(() =>
+      engine.start({ workflow: definition, admittedRunId, catalogAdmissionVersion: 2 }),
+    ).toThrow(EngineStateError);
+    expect((await drain(handle)).every((event) => event.runId === admittedRunId)).toBe(true);
+  });
+
+  it.each([1, 2, 3])(
+    'refuses ordinary gate continuation for marked contract %s',
+    async (version) => {
+      const definition = workflow(`  id: marked-gate
+  nodes:
+    - { id: start, type: input }
+    - { id: review, type: human_gate, gate_type: approval }
+    - { id: done, type: output }
+  edges:
+    - { from: start, to: review }
+    - { from: review, to: done }`);
+      const store = new InMemoryRunStore(JSON.stringify(definition));
+      const host = createInMemoryHost({ store });
+      const runId = '11111111-2222-4333-8444-555555555555';
+      const workflowId = await store.resolveWorkflowId(definition.workflow.id);
+      const timestamp = host.clock.now();
+      const prefix: RunEvent[] = [
+        {
+          type: 'run:started',
+          runId,
+          timestamp,
+          sequenceNumber: 0,
+          workflowId,
+          inputs: {},
+          executionMode: 'local',
+        },
+        { type: 'run:admission_contract', runId, timestamp, sequenceNumber: 1, version },
+        {
+          type: 'human_gate:paused',
+          runId,
+          timestamp,
+          sequenceNumber: 2,
+          nodeId: 'review',
+          gateId: 'review-id',
+          gateType: 'approval',
+          message: 'review',
+        },
+        {
+          type: 'run:paused',
+          runId,
+          timestamp,
+          sequenceNumber: 3,
+          gateIds: ['review-id'],
+          pendingGateCount: 1,
+        },
+      ];
+      for (const event of prefix) await store.persistEvent(event);
+      let dispatches = 0;
+      await expect(
+        engineWith(
+          {
+            done: () => {
+              dispatches++;
+              return { kind: 'completed', output: 'unexpected' };
+            },
+          },
+          host,
+        ).resumeFromCheckpoint({
+          runId,
+          workflow: definition,
+          gateId: 'review-id',
+          decision: { decision: 'approved', decidedBy: 'operator' },
+        }),
+      ).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+      expect(store.eventsFor(runId)).toEqual(prefix);
+      expect(dispatches).toBe(0);
+      expect(await host.runLeases.read(runId)).toBeUndefined();
+    },
+  );
+
+  it('retains non-dispatching budget rejection for a strictly replayed unfamiliar marker', async () => {
+    const definition = workflow(
+      AGENT + '\n  budget:\n    max_cost_microcents: 1000\n    on_exceed: pause_for_approval',
+    );
+    const store = new InMemoryRunStore(JSON.stringify(definition));
+    const host = createInMemoryHost({ store });
+    const runId = '11111111-2222-4333-8444-555555555555';
+    const workflowId = await store.resolveWorkflowId(definition.workflow.id);
+    const timestamp = host.clock.now();
+    const prefix: RunEvent[] = [
+      {
+        type: 'run:started',
+        runId,
+        timestamp,
+        sequenceNumber: 0,
+        workflowId,
+        inputs: {},
+        executionMode: 'local',
+      },
+      { type: 'run:admission_contract', runId, timestamp, sequenceNumber: 1, version: 3 },
+      {
+        type: 'budget:paused',
+        runId,
+        timestamp,
+        sequenceNumber: 2,
+        nodeId: 'work',
+        gateId: 'budget-id',
+        spentMicrocents: 900,
+        limitMicrocents: 1000,
+      },
+      {
+        type: 'run:paused',
+        runId,
+        timestamp,
+        sequenceNumber: 3,
+        gateIds: ['budget-id'],
+        pendingGateCount: 1,
+      },
+    ];
+    for (const event of prefix) await store.persistEvent(event);
+    let dispatches = 0;
+    const handle = await engineWith(
+      {
+        work: () => {
+          dispatches++;
+          return { kind: 'completed', output: 'unexpected' };
+        },
+      },
+      host,
+    ).resumeFromCheckpoint({
+      runId,
+      workflow: definition,
+      gateId: 'budget-id',
+      decision: { decision: 'rejected', decidedBy: 'operator' },
+    });
+    const events = await drain(handle);
+    expect(dispatches).toBe(0);
+    expect(typesIn(events)).not.toContain('node:started');
+    expect(terminalsIn(events)[0]).toMatchObject({
+      type: 'run:failed',
+      error: { code: 'budget_exceeded' },
+    });
+    expect(store.eventsFor(runId).slice(0, prefix.length)).toEqual(prefix);
+  });
+
+  it('parks clean runnable work when the host has not wired admission', async () => {
+    let calls = 0;
+    const store = new InMemoryRunStore();
+    const host = createInMemoryHost({ store });
+    const engine = engineWith(
+      {
+        work: () => {
+          calls++;
+          return { kind: 'completed', output: 'unexpected' };
+        },
+      },
+      host,
+    );
+    const handle = engine.start({ workflow: workflow(AGENT), catalogAdmissionVersion: 2 });
+    const events = await untilHold(handle);
+    expect(calls).toBe(0);
+    expect(events.at(-1)).toMatchObject({
+      type: 'run:dispatch_blocked',
+      reason: 'catalog_unavailable',
+      nodes: [{ nodeId: 'work', nextAttemptNumber: 1 }],
+    });
+    expect(events.some((event) => event.type === 'node:started' && event.nodeId === 'work')).toBe(
+      false,
+    );
+    expect(reconstructCheckpointState(store.eventsFor(handle.runId))?.pendingDispatchHold).toEqual(
+      events.at(-1),
+    );
+    expect(await host.runLeases.read(handle.runId)).toBeUndefined();
+    await expect(
+      engineWith(undefined, host).resumeFromCheckpoint({
+        workflow: workflow(AGENT),
+        runId: handle.runId,
+      }),
+    ).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+    expect(await host.runLeases.read(handle.runId)).toBeUndefined();
+  });
+
+  it('rechecks after consumer readiness rather than trusting the first synchronous claim', async () => {
+    let checks = 0;
+    let calls = 0;
+    const engine = engineWith(
+      {
+        work: () => {
+          calls++;
+          return { kind: 'completed', output: 'unexpected' };
+        },
+      },
+      undefined,
+      {
+        checkDispatchAdmission: (nodeId, config) => {
+          expect(nodeId).toBe('work');
+          expect(config.resolvedAgent?.model).toBe('claude-opus-4-8');
+          return ++checks === 1 ? true : 'route_changed';
+        },
+      },
+    );
+    const events = await untilHold(
+      engine.start({ workflow: workflow(AGENT), catalogAdmissionVersion: 2 }),
+    );
+    expect(checks).toBe(2);
+    expect(calls).toBe(0);
+    expect(events.at(-1)).toMatchObject({ type: 'run:dispatch_blocked', reason: 'route_changed' });
+  });
+
+  it('uses the durable marked start as the live and replayed workflow deadline basis', async () => {
+    const definition = workflow(AGENT.replace('  agents:', '  timeout_ms: 1000\n  agents:'));
+    const start = Date.parse('2026-01-01T00:00:00.000Z');
+    let now = start;
+    const store = new InMemoryRunStore(JSON.stringify(definition));
+    const delayedStore: RunStore = {
+      resolveWorkflowId: async (slug) => {
+        expect(host.armedCount()).toBe(0);
+        now += 500;
+        return store.resolveWorkflowId(slug);
+      },
+      listInterruptedRuns: () => store.listInterruptedRuns(),
+      readWorkflowSnapshot: (runId) => store.readWorkflowSnapshot(runId),
+      persistEvent: (event, ctx) => {
+        if (event.type === 'run:started') expect(host.armedCount()).toBe(1);
+        return store.persistEvent(event, ctx);
+      },
+    };
+    const host = {
+      ...createInMemoryHost({ store: delayedStore }),
+      clock: { now: () => new Date(now).toISOString() },
+    };
+    let checked = false;
+    let dispatches = 0;
+    const handle = engineWith(
+      {
+        work: () => {
+          dispatches++;
+          return { kind: 'completed', output: 'within original bound' };
+        },
+      },
+      host,
+      {
+        checkDispatchAdmission: () => {
+          if (!checked) {
+            checked = true;
+            now += 800;
+          }
+          return true;
+        },
+      },
+    ).start({ workflow: definition, catalogAdmissionVersion: 2 });
+    const events = await drain(handle);
+    expect(events[0]).toMatchObject({
+      type: 'run:started',
+      timestamp: new Date(start + 500).toISOString(),
+    });
+    expect(dispatches).toBe(1);
+    expect(terminalsIn(events)[0]?.type).toBe('run:completed');
+  });
+
+  it('expires the stamped marked deadline while the starter acknowledgement is pending', async () => {
+    const definition = workflow(AGENT.replace('  agents:', '  timeout_ms: 1000\n  agents:'));
+    const store = new InMemoryRunStore(JSON.stringify(definition));
+    const base = createInMemoryHost({ store });
+    let now = Date.parse('2026-01-01T00:00:00.000Z');
+    let started!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let acknowledge!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    const delayed: RunStore = {
+      resolveWorkflowId: (slug) => store.resolveWorkflowId(slug),
+      listInterruptedRuns: () => store.listInterruptedRuns(),
+      readWorkflowSnapshot: (runId) => store.readWorkflowSnapshot(runId),
+      persistEvent: async (event, ctx) => {
+        if (event.type === 'run:started') {
+          started();
+          await pending;
+        }
+        await store.persistEvent(event, ctx);
+      },
+    };
+    const host = { ...base, store: delayed, clock: { now: () => new Date(now).toISOString() } };
+    let dispatched = false;
+    const handle = engineWith(
+      {
+        work: () => {
+          dispatched = true;
+          return { kind: 'completed', output: 'unexpected' };
+        },
+      },
+      host,
+      { checkDispatchAdmission: () => true },
+    ).start({
+      workflow: definition,
+      catalogAdmissionVersion: 2,
+    });
+    await entered;
+    expect(base.armedCount()).toBe(1);
+    now += 1000;
+    base.fireTimers();
+    acknowledge();
+    const events = await drain(handle);
+    expect(dispatched).toBe(false);
+    expect(typesIn(events)).toEqual(['run:started', 'run:failed']);
+    expect(terminalsIn(events)[0]).toMatchObject({
+      type: 'run:failed',
+      error: { code: 'run_timeout' },
+    });
+    expect(store.eventsFor(handle.runId)).toEqual(events);
+  });
+
+  it('refuses new marked work when the clock moves behind its durable first-start basis', async () => {
+    const definition = workflow(AGENT);
+    const start = Date.parse('2026-01-01T00:00:00.000Z');
+    let now = start;
+    const store = new InMemoryRunStore(JSON.stringify(definition));
+    const clockFaultStore: RunStore = {
+      resolveWorkflowId: (slug) => store.resolveWorkflowId(slug),
+      listInterruptedRuns: () => store.listInterruptedRuns(),
+      readWorkflowSnapshot: (runId) => store.readWorkflowSnapshot(runId),
+      persistEvent: async (event, ctx) => {
+        const acknowledgement = await store.persistEvent(event, ctx);
+        if (event.type === 'node:started' && event.nodeId === 'work') now -= 100;
+        return acknowledgement;
+      },
+    };
+    const host = {
+      ...createInMemoryHost({ store: clockFaultStore }),
+      clock: { now: () => new Date(now).toISOString() },
+    };
+    let dispatched = false;
+    const events = await drain(
+      engineWith(
+        {
+          work: () => {
+            dispatched = true;
+            return { kind: 'completed', output: 'unexpected' };
+          },
+        },
+        host,
+        { checkDispatchAdmission: () => true },
+      ).start({ workflow: definition, catalogAdmissionVersion: 2 }),
+    );
+    expect(dispatched).toBe(false);
+    expect(terminalsIn(events)[0]).toMatchObject({
+      type: 'run:failed',
+      error: { code: 'run_timeout' },
+    });
+  });
+
+  it('continues only the exact frozen hold after confirming the acquired lease and current catalog', async () => {
+    const definition = workflow(AGENT);
+    const store = new InMemoryRunStore(JSON.stringify(definition));
+    const host = createInMemoryHost({ store });
+    const first = engineWith(undefined, host).start({
+      workflow: definition,
+      catalogAdmissionVersion: 2,
+    });
+    const initial = await untilHold(first);
+    const hold = initial.at(-1);
+    if (hold?.type !== 'run:dispatch_blocked') throw new Error('missing fixture hold');
+    const prefix = [...store.eventsFor(first.runId)];
+    let leaseConfirmed = false;
+    let dispatches = 0;
+    const resumedHost = {
+      ...host,
+      runLeases: {
+        ...host.runLeases,
+        heartbeat: async (...args: Parameters<ExecutionHost['runLeases']['heartbeat']>) => {
+          const confirmed = await host.runLeases.heartbeat(...args);
+          leaseConfirmed ||= confirmed;
+          return confirmed;
+        },
+      },
+    };
+    const engine = engineWith(
+      {
+        work: () => {
+          dispatches++;
+          return { kind: 'completed', output: 'resumed' };
+        },
+      },
+      resumedHost,
+      {
+        checkDispatchAdmission: () => {
+          expect(leaseConfirmed).toBe(true);
+          return true;
+        },
+      },
+    );
+    const request = {
+      runId: first.runId,
+      workflow: definition,
+      dispatchHoldSequenceNumber: hold.sequenceNumber,
+    };
+    await expect(
+      engine.resumeFromCheckpoint({
+        ...request,
+        dispatchHoldSequenceNumber: hold.sequenceNumber + 1,
+      }),
+    ).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+    await expect(
+      engineWith(undefined, resumedHost).resumeFromCheckpoint(request),
+    ).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+    await expect(
+      engine.resumeFromCheckpoint({
+        ...request,
+        workflow: workflow(AGENT.replace("prompt_template: 'go'", "prompt_template: 'different'")),
+      }),
+    ).rejects.toMatchObject({ code: 'workflow_content_mismatch' });
+    expect(store.eventsFor(first.runId)).toEqual(prefix);
+    expect(await host.runLeases.read(first.runId)).toBeUndefined();
+    expect(dispatches).toBe(0);
+    const resumed = await engine.resumeFromCheckpoint(request);
+    const events = await drain(resumed);
+    expect(events[0]).toMatchObject({
+      type: 'run:dispatch_released',
+      blockedSequenceNumber: hold.sequenceNumber,
+      disposition: 'continue',
+    });
+    expect(dispatches).toBe(1);
+    expect(terminalsIn(events)[0]?.type).toBe('run:completed');
+    expect(reconstructCheckpointState(store.eventsFor(first.runId))?.runStatus).toBe('completed');
+    expect(await resumed.depart()).toMatchObject({ kind: 'closed' });
+    await expect(
+      engineWith(undefined, resumedHost).resumeFromCheckpoint(request),
+    ).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+    expect(await host.runLeases.read(first.runId)).toBeUndefined();
+  });
+
+  it('refuses an unavailable current catalog without publishing a release or terminal', async () => {
+    const definition = workflow(AGENT);
+    const store = new InMemoryRunStore(JSON.stringify(definition));
+    const host = createInMemoryHost({ store });
+    const first = engineWith(undefined, host).start({
+      workflow: definition,
+      catalogAdmissionVersion: 2,
+    });
+    const events = await untilHold(first);
+    const hold = events.at(-1);
+    if (hold?.type !== 'run:dispatch_blocked') throw new Error('missing fixture hold');
+    const prefix = [...store.eventsFor(first.runId)];
+    let checks = 0;
+    const engine = engineWith(undefined, host, {
+      checkDispatchAdmission: () => {
+        checks++;
+        return 'route_changed';
+      },
+    });
+    const request = {
+      runId: first.runId,
+      workflow: definition,
+      dispatchHoldSequenceNumber: hold.sequenceNumber,
+    };
+    await expect(engine.resumeFromCheckpoint(request)).rejects.toMatchObject({
+      code: 'admission_record_unreadable',
+    });
+    expect(checks).toBe(1);
+    expect(store.eventsFor(first.runId)).toEqual(prefix);
+    expect(await host.runLeases.read(first.runId)).toBeUndefined();
+    await expect(
+      engine.resumeFromCheckpoint({ ...request, runId: 'not-a-run' }),
+    ).rejects.toMatchObject({ code: 'unknown_run' });
+    const faultingStore: RunStore = {
+      resolveWorkflowId: (slug) => store.resolveWorkflowId(slug),
+      listInterruptedRuns: () => store.listInterruptedRuns(),
+      readWorkflowSnapshot: (runId) => store.readWorkflowSnapshot(runId),
+      persistEvent: (event, ctx) =>
+        event.type === 'run:dispatch_released'
+          ? Promise.reject(new Error('fixture release write failed'))
+          : store.persistEvent(event, ctx),
+    };
+    await expect(
+      engineWith(
+        undefined,
+        { ...host, store: faultingStore },
+        { checkDispatchAdmission: () => true },
+      ).resumeFromCheckpoint(request),
+    ).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+    expect(store.eventsFor(first.runId)).toEqual(prefix);
+    expect(await host.runLeases.read(first.runId)).toBeUndefined();
+  });
+
+  it('checks the actual executor entry and refuses a late change without invoking it', async () => {
+    let checks = 0;
+    let calls = 0;
+    const engine = engineWith(
+      {
+        work: () => {
+          calls++;
+          return { kind: 'completed', output: 'unexpected' };
+        },
+      },
+      undefined,
+      {
+        checkDispatchAdmission: () => (++checks <= 2 ? true : 'authority_changed'),
+      },
+    );
+    const events = await drain(
+      engine.start({ workflow: workflow(AGENT), catalogAdmissionVersion: 2 }),
+    );
+    expect(checks).toBe(3);
+    expect(calls).toBe(0);
+    expect(events.some((event) => event.type === 'node:started' && event.nodeId === 'work')).toBe(
+      true,
+    );
+    expect(events.some((event) => event.type === 'run:dispatch_blocked')).toBe(false);
+    expect(terminalsIn(events)[0]?.type).toBe('run:failed');
+  });
+
+  it('rechecks the actual text route at the attempt-boundary hook even without a budget', async () => {
+    let becameUnavailable = false;
+    let sends = 0;
+    let observedCandidate: unknown;
+    const identity = {
+      provider: 'anthropic' as const,
+      model: 'claude-opus-4-8',
+      endpoint: 'official' as const,
+      maxTokens: 100,
+      providerOptions: undefined,
+    };
+    const engine = engineWith(
+      {
+        work: async (ctx) => {
+          becameUnavailable = true;
+          expect(ctx.preEgress).toBeTypeOf('function');
+          await ctx.preEgress?.({
+            ...identity,
+            route: 'text',
+            inputTokensEstimate: 10,
+            maxTokensEstimate: 100,
+            outputCapPlan: prepareOutputCapPlan(identity),
+          });
+          sends++;
+          return { kind: 'completed', output: 'unexpected' };
+        },
+      },
+      undefined,
+      {
+        checkDispatchAdmission: (_id, _config, candidate) => {
+          if (candidate !== undefined) observedCandidate = candidate;
+          return becameUnavailable ? 'catalog_unavailable' : true;
+        },
+      },
+    );
+    const events = await drain(
+      engine.start({ workflow: workflow(AGENT), catalogAdmissionVersion: 2 }),
+    );
+    expect(observedCandidate).toEqual({
+      provider: identity.provider,
+      model: identity.model,
+      endpoint: identity.endpoint,
+      route: 'text',
+    });
+    expect(sends).toBe(0);
+    expect(terminalsIn(events)[0]?.type).toBe('run:failed');
+  });
+
+  it('waits for entered siblings and retained receipt scopes before publishing a clean dispatch hold', async () => {
+    const plan = `  id: held-sibling
+  agents:
+    - id: ag
+      provider: anthropic
+      model: claude-opus-4-8
+      system_prompt: hi
+  nodes:
+    - { id: start, type: input }
+    - { id: slow, type: transform, transform: 'x' }
+    - { id: fast, type: transform, transform: 'x' }
+    - { id: work, type: agent, agent_ref: ag, prompt_template: 'go' }
+    - { id: done, type: output }
+  edges:
+    - { from: start, to: slow }
+    - { from: start, to: fast }
+    - { from: fast, to: work }
+    - { from: slow, to: done }
+    - { from: work, to: done }`;
+    let blocked!: () => void;
+    let finish!: () => void;
+    let finishReceipt!: () => void;
+    let siblingCompleted!: () => void;
+    const checkReached = new Promise<void>((resolve) => {
+      blocked = resolve;
+    });
+    const siblingHeld = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const receiptHeld = new Promise<void>((resolve) => {
+      finishReceipt = resolve;
+    });
+    const siblingOutcome = new Promise<void>((resolve) => {
+      siblingCompleted = resolve;
+    });
+    const store = new InMemoryRunStore();
+    const engine = engineWith(
+      {
+        slow: async (ctx) => {
+          if (ctx.continueReceipt === undefined) throw new Error('Missing fixture receipt scope');
+          void ctx.continueReceipt(() => receiptHeld);
+          await siblingHeld;
+          return { kind: 'completed', output: 'retained' };
+        },
+        work: () => {
+          throw new Error('This must never be invoked');
+        },
+      },
+      createInMemoryHost({ store }),
+      {
+        checkDispatchAdmission: () => {
+          blocked();
+          return 'catalog_unavailable';
+        },
+      },
+    );
+    const handle = engine.start({ workflow: workflow(plan), catalogAdmissionVersion: 2 });
+    const unsubscribe = handle.subscribe((event) => {
+      if (event.type === 'node:completed' && event.nodeId === 'slow') siblingCompleted();
+    });
+    const receiving = untilHold(handle);
+    await checkReached;
+    expect(typesIn(store.eventsFor(handle.runId))).not.toContain('run:dispatch_blocked');
+    finish();
+    await siblingOutcome;
+    expect(typesIn(store.eventsFor(handle.runId))).not.toContain('run:dispatch_blocked');
+    finishReceipt();
+    const events = await receiving;
+    unsubscribe();
+    expect(events.at(-2)).toMatchObject({
+      type: 'node:completed',
+      nodeId: 'slow',
+      output: 'retained',
+    });
+    expect(events.at(-1)).toMatchObject({
+      type: 'run:dispatch_blocked',
+      nodes: [{ nodeId: 'work', nextAttemptNumber: 1 }],
+    });
+  });
+
+  it('parks an unentered retry with its original absolute node deadline and next attempt', async () => {
+    const retry = AGENT.replace(
+      "prompt_template: 'go'",
+      "prompt_template: 'go', timeout_ms: 5000, retry: { max: 3, backoff: linear, backoff_ms: 100 }",
+    );
+    const baseMs = Date.parse('2026-01-01T00:00:00.000Z');
+    let now = baseMs;
+    let ready = true;
+    let calls = 0;
+    const definition = workflow(retry);
+    const store = new InMemoryRunStore(JSON.stringify(definition));
+    const timers = createInMemoryHost({ store });
+    const host = { ...timers, clock: { now: () => new Date(now).toISOString() } };
+    const engine = engineWith(
+      {
+        work: () => {
+          calls++;
+          return {
+            kind: 'failed',
+            error: { code: 'provider_unavailable', message: 'fixture', retryable: true },
+          };
+        },
+      },
+      host,
+      { checkDispatchAdmission: () => (ready ? true : 'catalog_unavailable') },
+    );
+    const handle = engine.start({ workflow: definition, catalogAdmissionVersion: 2 });
+    const events: RunEvent[] = [];
+    for await (const event of handle.events) {
+      events.push(event);
+      if (event.type === 'node:retrying') {
+        ready = false;
+        now += 100;
+        await fireBackoff(host);
+      }
+      if (event.type === 'run:dispatch_blocked') {
+        expect(await handle.depart()).toMatchObject({ kind: 'detached' });
+        break;
+      }
+    }
+    expect(calls).toBe(1);
+    expect(terminalsIn(events)).toEqual([]);
+    expect(events.at(-1)).toMatchObject({
+      type: 'run:dispatch_blocked',
+      nodes: [{ nodeId: 'work', nextAttemptNumber: 2, deadlineAt: '2026-01-01T00:00:05.000Z' }],
+    });
+    expect(
+      reconstructCheckpointState(store.eventsFor(handle.runId))?.nodeLifeClocks.get('work'),
+    ).toEqual({
+      kind: 'valid',
+      startedAtMs: baseMs,
+    });
+    expect(host.deadlineCount()).toBe(0);
+    expect(await host.runLeases.read(handle.runId)).toBeUndefined();
+    const held = events.at(-1);
+    if (held?.type !== 'run:dispatch_blocked') throw new Error('missing retry hold');
+    let rechecks = 0;
+    const readmission = engineWith(undefined, host, {
+      checkDispatchAdmission: () => (++rechecks === 1 ? true : 'catalog_unavailable'),
+    });
+    const reheld = await untilHold(
+      await readmission.resumeFromCheckpoint({
+        runId: handle.runId,
+        workflow: definition,
+        dispatchHoldSequenceNumber: held.sequenceNumber,
+      }),
+    );
+    const nextHold = reheld.at(-1);
+    expect(nextHold).toMatchObject({
+      type: 'run:dispatch_blocked',
+      nodes: held.nodes,
+    });
+    if (nextHold?.type !== 'run:dispatch_blocked') throw new Error('missing repeated retry hold');
+    now += 1000;
+    const deadlineDelays: number[] = [];
+    const timedHost = {
+      ...host,
+      setTimer: (...args: Parameters<ExecutionHost['setTimer']>) => {
+        if (args[2] === 'deadline') deadlineDelays.push(args[0]);
+        return host.setTimer(...args);
+      },
+    };
+    const continuation = engineWith(
+      {
+        work: (ctx) => {
+          expect(ctx.attemptNumber).toBe(2);
+          calls++;
+          return { kind: 'completed', output: 'recovered' };
+        },
+      },
+      timedHost,
+      { checkDispatchAdmission: () => true },
+    );
+    const recovered = await continuation.resumeFromCheckpoint({
+      runId: handle.runId,
+      workflow: definition,
+      dispatchHoldSequenceNumber: nextHold.sequenceNumber,
+    });
+    const recoveredEvents = await drain(recovered);
+    expect(recoveredEvents[0]).toMatchObject({
+      type: 'run:dispatch_released',
+      blockedSequenceNumber: nextHold.sequenceNumber,
+    });
+    expect(
+      recoveredEvents.find((event) => event.type === 'node:started' && event.nodeId === 'work'),
+    ).toMatchObject({
+      type: 'node:started',
+      attemptNumber: 2,
+    });
+    expect(deadlineDelays).toEqual([3900]);
+    expect(calls).toBe(2);
+    expect(terminalsIn(recoveredEvents)[0]?.type).toBe('run:completed');
+    expect(await recovered.depart()).toMatchObject({ kind: 'closed' });
+    expect(reconstructCheckpointState(store.eventsFor(handle.runId))?.runStatus).toBe('completed');
+  });
+
+  it('retains an expired retry hold for recovery without resetting the deadline or releasing it', async () => {
+    const definition = workflow(
+      AGENT.replace(
+        "prompt_template: 'go'",
+        "prompt_template: 'go', timeout_ms: 1000, retry: { max: 2, backoff: linear, backoff_ms: 100 }",
+      ),
+    );
+    const baseMs = Date.parse('2026-01-01T00:00:00.000Z');
+    let now = baseMs;
+    let ready = true;
+    const store = new InMemoryRunStore(JSON.stringify(definition));
+    const timers = createInMemoryHost({ store });
+    const host = { ...timers, clock: { now: () => new Date(now).toISOString() } };
+    const first = engineWith(
+      {
+        work: () => ({
+          kind: 'failed',
+          error: { code: 'provider_unavailable', message: 'fixture', retryable: true },
+        }),
+      },
+      host,
+      { checkDispatchAdmission: () => (ready ? true : 'catalog_unavailable') },
+    ).start({ workflow: definition, catalogAdmissionVersion: 2 });
+    let blockedSequence: number | undefined;
+    for await (const event of first.events) {
+      if (event.type === 'node:retrying') {
+        ready = false;
+        now += 100;
+        await fireBackoff(host);
+      }
+      if (event.type === 'run:dispatch_blocked') {
+        blockedSequence = event.sequenceNumber;
+        expect(await first.depart()).toMatchObject({ kind: 'detached' });
+        break;
+      }
+    }
+    if (blockedSequence === undefined) throw new Error('missing fixture hold');
+    const prefix = [...store.eventsFor(first.runId)];
+    now = baseMs + 1000;
+    let checks = 0;
+    const engine = engineWith(undefined, host, {
+      checkDispatchAdmission: () => {
+        checks++;
+        return true;
+      },
+    });
+    await expect(
+      engine.resumeFromCheckpoint({
+        runId: first.runId,
+        workflow: definition,
+        dispatchHoldSequenceNumber: blockedSequence,
+      }),
+    ).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+    expect(checks).toBe(0);
+    expect(store.eventsFor(first.runId)).toEqual(prefix);
+    expect(await host.runLeases.read(first.runId)).toBeUndefined();
+  });
+
+  it('retains a real sibling gate and refuses its decision while the admission hold is active', async () => {
+    const mixed = `  id: mixed-admission
+  agents:
+    - id: ag
+      provider: anthropic
+      model: claude-opus-4-8
+      system_prompt: hi
+  nodes:
+    - { id: start, type: input }
+    - { id: review, type: human_gate, gate_type: approval }
+    - { id: fast, type: transform, transform: 'x' }
+    - { id: work, type: agent, agent_ref: ag, prompt_template: 'go' }
+    - { id: done, type: output }
+  edges:
+    - { from: start, to: review }
+    - { from: start, to: fast }
+    - { from: fast, to: work }
+    - { from: review, to: done }
+    - { from: work, to: done }`;
+    const definition = workflow(mixed);
+    const store = new InMemoryRunStore(JSON.stringify(definition));
+    const host = createInMemoryHost({ store });
+    const engine = engineWith(
+      {
+        review: () => ({
+          kind: 'paused',
+          gate: {
+            gateType: 'approval',
+            message: 'review',
+            timeoutMs: 1000,
+            timeoutAction: 'reject',
+          },
+        }),
+      },
+      host,
+      { checkDispatchAdmission: () => 'catalog_unavailable' },
+    );
+    const handle = engine.start({ workflow: definition, catalogAdmissionVersion: 2 });
+    let originalGate: Extract<RunEvent, { type: 'human_gate:paused' }> | undefined;
+    for await (const event of handle.events) {
+      if (event.type === 'human_gate:paused') originalGate = event;
+      if (event.type === 'run:dispatch_blocked') {
+        if (originalGate === undefined) throw new Error('missing genuine gate');
+        expectThrowsCode(() => engine.cancel(handle.runId), 'invalid_decision');
+        await expect(
+          engine.resume(handle.runId, originalGate.gateId, {
+            decision: 'approved',
+            decidedBy: 'operator',
+          }),
+        ).rejects.toMatchObject({ code: 'invalid_decision' });
+        expect(await handle.depart()).toMatchObject({ kind: 'detached' });
+        break;
+      }
+      expect(TERMINALS.has(event.type)).toBe(false);
+    }
+    expect(originalGate).toBeDefined();
+    const events = store.eventsFor(handle.runId);
+    expect(events.at(-1)?.type).toBe('run:dispatch_blocked');
+    expect(reconstructCheckpointState(events)?.pendingGates).toMatchObject([
+      { gateId: originalGate?.gateId, nodeId: 'review', expiresAt: originalGate?.expiresAt },
+    ]);
+    expect(host.deadlineCount()).toBe(0);
+    expect(await host.runLeases.read(handle.runId)).toBeUndefined();
+    const hold = events.at(-1);
+    if (hold?.type !== 'run:dispatch_blocked') throw new Error('missing mixed hold');
+    const next = await engineWith(undefined, host, {
+      checkDispatchAdmission: () => true,
+    }).resumeFromCheckpoint({
+      runId: handle.runId,
+      workflow: definition,
+      dispatchHoldSequenceNumber: hold.sequenceNumber,
+    });
+    const resumedEvents: RunEvent[] = [];
+    for await (const event of next.events) {
+      resumedEvents.push(event);
+      if (event.type === 'run:paused') {
+        expect(await next.depart()).toMatchObject({ kind: 'detached' });
+        break;
+      }
+      expect(TERMINALS.has(event.type)).toBe(false);
+    }
+    expect(resumedEvents[0]).toMatchObject({
+      type: 'run:dispatch_released',
+      blockedSequenceNumber: hold.sequenceNumber,
+    });
+    expect(
+      resumedEvents.some((event) => event.type === 'node:completed' && event.nodeId === 'work'),
+    ).toBe(true);
+    expect(resumedEvents.at(-1)).toMatchObject({
+      type: 'run:paused',
+      gateIds: [originalGate?.gateId],
+    });
+    expect(reconstructCheckpointState(store.eventsFor(handle.runId))?.pendingGates).toMatchObject([
+      { gateId: originalGate?.gateId, nodeId: 'review', expiresAt: originalGate?.expiresAt },
+    ]);
+  });
+
+  it.each([undefined, 2] as const)(
+    'uses the host check only for v2 (version %s)',
+    async (version) => {
+      let checks = 0;
+      const engine = engineWith(undefined, undefined, {
+        checkDispatchAdmission: () => {
+          checks++;
+          return true;
+        },
+      });
+      const events = await drain(
+        engine.start({
+          workflow: workflow(AGENT),
+          ...(version === undefined ? {} : { catalogAdmissionVersion: version }),
+        }),
+      );
+      expect(checks).toBe(version === 2 ? 3 : 0);
+      expect(terminalsIn(events)[0]?.type).toBe('run:completed');
+    },
+  );
+});
+
 describe('WorkflowEngine — the event stream', () => {
   it('runs a sequential plan, streaming a gap-free, monotonic sequenceNumber and ending in run:completed', async () => {
     const engine = engineWith({

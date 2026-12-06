@@ -417,13 +417,13 @@ describe('the confirmation says what it would write, and where, before it asks',
       destination: `${'d/'.repeat(300)}file.yaml`,
       target: `${'d/'.repeat(300)}file.yaml`,
       bytes: 1234567,
-      warnings: ['w'.repeat(900), 'x', 'a third that is never drawn'],
+      warnings: ['w'.repeat(900), 'x', 'the remaining advisory'],
     });
     expect(text.details[2]).toBe('size        1,234,567 bytes');
     expect(text.message.length).toBeLessThan(120);
     expect(text.details[0]?.length).toBeLessThanOrEqual('from        '.length + 120);
     expect(text.details[1]?.length).toBeLessThanOrEqual('to          '.length + 160);
-    expect(text.details).toHaveLength(3 + 2 + 1);
+    expect(text.details).toHaveLength(3 + 3 + 1);
     expect(text.details[3]?.length).toBeLessThanOrEqual(320);
     expect(
       importCardText({

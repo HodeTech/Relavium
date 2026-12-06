@@ -207,8 +207,8 @@ export const SessionMessageMetaSchema = z
  * from the `AgentSession` engine **class** (1.V). `context` freezes the {@link SessionContext} the session
  * ran against; `agentSnapshot` freezes the agent config for reproducibility. `workingDir` / `gitRef` /
  * `fsScopeTier` live inside `context` (the `@relavium/db` mapper denormalizes them onto their own columns
- * for indexing). `context.variables` is plaintext supplied by the surface — it MUST NOT carry a secret
- * (agent-session-spec.md §"Tools, secrets, and security scope"); secrets ride the keychain, never a row.
+ * for indexing). Historical `context.variables` remains readable; fresh named data is transient and not
+ * included in new context rows (ADR-0060). Credentials ride the keychain, never a row.
  */
 export const AgentSessionSchema = z.object({
   id: nonEmptyString,
