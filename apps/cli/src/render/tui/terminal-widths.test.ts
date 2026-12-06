@@ -44,9 +44,8 @@ yieldBetweenTests();
  * segmenter too, so the sequence differential can differ at the edge on an older one: that is the floor job's to show, and it is advisory.
  */
 const PINNED_UNICODE_VERSION = 17;
-const itPinned = it.skipIf(
-  Number.parseFloat(process.versions['unicode'] ?? '0') < PINNED_UNICODE_VERSION,
-);
+const RUNTIME_UNICODE = Number.parseFloat(process.versions['unicode'] ?? '0');
+const itPinned = it.skipIf(RUNTIME_UNICODE < PINNED_UNICODE_VERSION);
 
 describe('the simulated terminal draws what tmux 3.7b drew', () => {
   it.each(TMUX_MEASUREMENTS.map(([name, codes, width]) => [name, codes, width] as const))(
@@ -200,18 +199,24 @@ describe('the SEQUENCE differential against tmux (review round 4, R4-S-1, item A
       // the layout never counts a row narrower than tmux draws it; the simulated terminal draws no less
       expect(displayWidth(text)).toBeGreaterThanOrEqual(width);
       // the simulated terminal models a conjunct and a Prepend cluster (not tmux's own rules for a run of Hangul vowel jamo, which the layout
-      // counts wider anyway)
-      if (JOINS_SPACING.test(text))
+      // counts wider anyway). It reads the runtime's segmenter: Unicode 16 joins some cluster-initial letters differently at the edge, so this
+      // test-support model is pinned to the Unicode 17 data it was built against; the product measure above is still held to tmux on every runtime.
+      if (JOINS_SPACING.test(text) && RUNTIME_UNICODE >= PINNED_UNICODE_VERSION)
         expect(terminalColumns(`A${text}`) - 1).toBeGreaterThanOrEqual(width);
     },
   );
 
-  it('the sample holds the undercounts it was taken for: string-width alone counts hundreds of them narrower than tmux drew', () => {
-    const under = TMUX_SEQUENCES.filter(
-      ([, codes, width]) => stringWidth(String.fromCodePoint(...codes)) < width,
-    );
-    expect(under.length).toBeGreaterThan(300);
-  });
+  // The count is Unicode 17's; an older runtime's `string-width` gives another number, and the committed tmux tables still check the measure
+  // there (see the file header). Pinning it keeps the sample's Unicode 17 strength without lowering the threshold.
+  itPinned(
+    'the sample holds the undercounts it was taken for: string-width alone counts hundreds of them narrower than tmux drew',
+    () => {
+      const under = TMUX_SEQUENCES.filter(
+        ([, codes, width]) => stringWidth(String.fromCodePoint(...codes)) < width,
+      );
+      expect(under.length).toBeGreaterThan(300);
+    },
+  );
 
   itPinned(
     'the linkers and Prepend letters the measure knows are the ones this runtime’s segmenter joins (re-derived)',
