@@ -1252,7 +1252,10 @@ The full task/result contract, the read-only floor, the limits and the security 
   (`Agents · … · N workflows · ↓ open`). `Down` on an empty composer opens the **work sheet**; it does not
   expand a second in-place list. The sheet's **Agents** tab lists the workers, and `Enter` opens a worker's
   **chat flow** (assistant text, tool calls and results, relayed questions and answers, host notices) before
-  its result; `[s]` stops a live worker and `[r]` refreshes. The **Workflows** tab lists the inline runs that
+  its result. The flow gives each entry its own block: assistant prose, a call's arguments as labelled rows
+  rather than raw JSON and a result's content as readable text, with a blank row between entries. The result
+  step repeats the worker's identity and state, then gives Task, Question, Error and Result their own sections;
+  `[s]` stops a live worker and `[r]` refreshes. The **Workflows** tab lists the inline runs that
   ran inside this chat and the Home's current/last saved run. An inline row opens its generated definition
   (agents, models, grants, nodes and edges), its node status, bounded output and spend; its spend appears when
   the run settles, because the final cost is known only after its egresses do. The sheet never says
