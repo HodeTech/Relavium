@@ -446,7 +446,13 @@ export function openHostedActivityPopup(
   let inlineRuns = port.inline?.list() ?? [];
   // Open on the tab that has work; an empty chat opens on Agents, where the empty state explains how to start.
   let tab: ActivityTab = workers.length > 0 ? AGENTS_TAB : WORKFLOWS_TAB;
-  if (workers.length === 0 && inlineRuns.length === 0 && state.active === undefined)
+  if (
+    workers.length === 0 &&
+    inlineRuns.length === 0 &&
+    state.active === undefined &&
+    state.last === undefined &&
+    !state.launching
+  )
     tab = AGENTS_TAB;
   const positions = new Map<ActivityTab, string | undefined>();
 
