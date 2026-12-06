@@ -2015,7 +2015,8 @@ function workflowRuntime(
       }),
       requestRun: async (request, signal) => {
         if (!('yaml' in request)) return queue.request(request);
-        const id = `${sessionId}-inline-${String((inlineSequence += 1))}`;
+        inlineSequence += 1;
+        const id = `${sessionId}-inline-${String(inlineSequence)}`;
         const controller = new AbortController();
         const onAbort = (): void => controller.abort();
         if (signal?.aborted === true) controller.abort();

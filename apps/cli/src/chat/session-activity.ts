@@ -4,7 +4,12 @@
  * activity sheet already shows, so `chat resume` can still name the work without retaining a child transcript,
  * tool arguments or raw output. It is a display record, never a model-facing context source.
  */
-import { listSessionActivity, recordSessionActivity, type Db } from '@relavium/db';
+import {
+  listSessionActivity,
+  recordSessionActivity,
+  type Db,
+  type SessionActivityRecord,
+} from '@relavium/db';
 import {
   DELEGATION_RESULT_MAX_CHARS,
   DelegationSnapshotSchema,
@@ -118,6 +123,61 @@ export function loadSessionActivitySafe(db: Db, sessionId: string): RestoredSess
   }
 }
 
+/** The persisted inline shape, normalized to the interface (Zod optional fields carry `| undefined`). */
+function normalizedInlineSnapshot(
+  run: z.infer<typeof InlineWorkflowSnapshotSchema>,
+): InlineWorkflowSnapshot {
+  return {
+    id: run.id,
+    workflowId: run.workflowId,
+    status: run.status,
+    startedAt: run.startedAt,
+    ...(run.endedAt === undefined ? {} : { endedAt: run.endedAt }),
+    elapsedMs: run.elapsedMs,
+    costMicrocents: run.costMicrocents,
+    tokens: run.tokens,
+    summary: run.summary,
+    ...(run.definition === undefined
+      ? {}
+      : {
+          definition: {
+            agents: run.definition.agents.map((agent) => ({
+              id: agent.id,
+              provider: agent.provider,
+              model: agent.model,
+              tools: agent.tools,
+            })),
+            nodes: run.definition.nodes.map((node) => ({
+              id: node.id,
+              type: node.type,
+              ...(node.agentRef === undefined ? {} : { agentRef: node.agentRef }),
+            })),
+            edgeCount: run.definition.edgeCount,
+          },
+        }),
+    ...(run.outputs === undefined ? {} : { outputs: run.outputs }),
+    ...(run.reason === undefined ? {} : { reason: run.reason }),
+    ...(run.historyNote === undefined ? {} : { historyNote: run.historyNote }),
+  };
+}
+
+/** One stored row, parsed and identity-checked; a damaged row throws to the caller's counter. */
+function parseActivityRow(row: SessionActivityRecord): {
+  readonly worker?: DelegationSnapshot;
+  readonly result?: string | undefined;
+  readonly inline?: InlineWorkflowSnapshot;
+} {
+  const payload: unknown = JSON.parse(row.payloadJson);
+  if (row.kind === 'worker') {
+    const parsed = WorkerPayloadSchema.parse(payload);
+    if (parsed.worker.id !== row.refId) throw new Error('activity identity mismatch');
+    return { worker: parsed.worker, result: parsed.result };
+  }
+  const parsed = InlinePayloadSchema.parse(payload);
+  if (parsed.run.id !== row.refId) throw new Error('activity identity mismatch');
+  return { inline: normalizedInlineSnapshot(parsed.run) };
+}
+
 /** Read the session's bounded activity journal. A damaged row is counted and skipped, never trusted. */
 export function loadSessionActivity(db: Db, sessionId: string): RestoredSessionActivity {
   const workers: DelegationSnapshot[] = [];
@@ -126,48 +186,12 @@ export function loadSessionActivity(db: Db, sessionId: string): RestoredSessionA
   let damaged = 0;
   for (const row of listSessionActivity(db, sessionId)) {
     try {
-      const payload: unknown = JSON.parse(row.payloadJson);
-      if (row.kind === 'worker') {
-        const parsed = WorkerPayloadSchema.parse(payload);
-        if (parsed.worker.id !== row.refId) throw new Error('activity identity mismatch');
+      const parsed = parseActivityRow(row);
+      if (parsed.worker !== undefined) {
         workers.push(parsed.worker);
         workerResults.set(parsed.worker.id, parsed.result);
-      } else {
-        const parsed = InlinePayloadSchema.parse(payload);
-        if (parsed.run.id !== row.refId) throw new Error('activity identity mismatch');
-        const run = parsed.run;
-        inline.push({
-          id: run.id,
-          workflowId: run.workflowId,
-          status: run.status,
-          startedAt: run.startedAt,
-          ...(run.endedAt === undefined ? {} : { endedAt: run.endedAt }),
-          elapsedMs: run.elapsedMs,
-          costMicrocents: run.costMicrocents,
-          tokens: run.tokens,
-          summary: run.summary,
-          ...(run.definition === undefined
-            ? {}
-            : {
-                definition: {
-                  agents: run.definition.agents.map((agent) => ({
-                    id: agent.id,
-                    provider: agent.provider,
-                    model: agent.model,
-                    tools: agent.tools,
-                  })),
-                  nodes: run.definition.nodes.map((node) => ({
-                    id: node.id,
-                    type: node.type,
-                    ...(node.agentRef === undefined ? {} : { agentRef: node.agentRef }),
-                  })),
-                  edgeCount: run.definition.edgeCount,
-                },
-              }),
-          ...(run.outputs === undefined ? {} : { outputs: run.outputs }),
-          ...(run.reason === undefined ? {} : { reason: run.reason }),
-          ...(run.historyNote === undefined ? {} : { historyNote: run.historyNote }),
-        });
+      } else if (parsed.inline !== undefined) {
+        inline.push(parsed.inline);
       }
     } catch {
       damaged += 1;
@@ -215,8 +239,11 @@ export function recordInlineActivity(db: Db, sessionId: string, run: InlineWorkf
   const safe = sanitizedInline(run);
   let stored = safe;
   if (JSON.stringify({ run: safe }).length > MAX_INLINE_PAYLOAD_CHARS) {
-    const { outputs, endedAt, ...summary } = safe;
-    void outputs;
+    const summary: { -readonly [K in keyof InlineWorkflowSnapshot]: InlineWorkflowSnapshot[K] } = {
+      ...safe,
+    };
+    delete summary.outputs;
+    const endedAt = summary.endedAt;
     stored = {
       ...summary,
       ...(endedAt === undefined ? {} : { endedAt }),

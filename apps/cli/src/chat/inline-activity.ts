@@ -180,7 +180,7 @@ export function createInlineWorkflowActivity(input: {
       if (runs.length >= MAX_RUNS) {
         // Drop the oldest settled run before a live one; a running row is what the operator may still need to stop.
         const settledIndex = runs.findIndex((run) => run.status !== 'running');
-        runs.splice(settledIndex >= 0 ? settledIndex : 0, 1);
+        runs.splice(Math.max(0, settledIndex), 1);
       }
       runs.push({
         id: started.id,
@@ -240,7 +240,7 @@ export function createInlineWorkflowActivity(input: {
     },
     stop: (id) => {
       const run = find(id);
-      if (run === undefined || run.status !== 'running') return false;
+      if (run?.status !== 'running') return false;
       run.stop();
       return true;
     },

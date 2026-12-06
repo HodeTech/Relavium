@@ -24,8 +24,18 @@ const TURKISH_CREATION =
  * Direct authoring starts a paid auxiliary request, so a person who says "not until I say go" must not be
  * given one; `/create` remains available when they explicitly choose it.
  */
-const HOLD_INSTRUCTION =
-  /(?:^|[.!?\n])\s*(?:do not\b|don't\b|don’t\b|never\b|wait\b|hold\b|stop\b|ask (?:me|for)\b|confirm\b|onay[\p{L}]*|bekle[\p{L}]*|durdur[\p{L}]*|başlama[\p{L}]*)|(?:^|\s)(?:do not|don't|don’t|never)\s+(?:start|run|create|write|execute|launch|prepare)\b|(?:^|\s)(?:onay[\p{L}]*|bekle[\p{L}]*|durdur[\p{L}]*|başlama[\p{L}]*)(?=\s|$|[.!?,;])/iu;
+const ENGLISH_HOLD =
+  /(?:^|[.!?\n])\s*(?:do not\b|don't\b|don’t\b|never\b|wait\b|hold\b|stop\b|ask (?:me|for)\b|confirm\b)/iu;
+const TURKISH_HOLD_START = /(?:^|[.!?\n])\s*(?:onay|bekle|durdur|başlama)\p{L}{0,16}/iu;
+const ENGLISH_HOLD_AFTER =
+  /(?:^|\s)(?:do not|don't|don’t|never)\s+(?:start|run|create|write|execute|launch|prepare)\b/iu;
+const TURKISH_HOLD_ANY = /(?:^|\s)(?:onay|bekle|durdur|başlama)\p{L}{0,16}(?=\s|$|[.!?,;])/iu;
+
+function holdInstruction(description: string): boolean {
+  return [ENGLISH_HOLD, TURKISH_HOLD_START, ENGLISH_HOLD_AFTER, TURKISH_HOLD_ANY].some((pattern) =>
+    pattern.test(description),
+  );
+}
 
 // A refusal continued with "ve" or "çünkü" is still a refusal.
 // Coordinated nominal phrases such as "hazırlama ve test adımlarını" remain descriptions.
@@ -58,7 +68,7 @@ function selectedCreation(
       description,
     ) ||
     turkishContinuedRefusal(description) ||
-    HOLD_INSTRUCTION.test(description) ||
+    holdInstruction(description) ||
     /(?:^|\s)(?:oluşturma|hazırlama|tasarlama)(?:\s+(?:henüz|şimdilik|lütfen|sadece|yalnızca))?(?:[.!?,;\n]|$)/iu.test(
       description,
     )

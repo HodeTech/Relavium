@@ -274,6 +274,15 @@ export interface StartInput {
   readonly planOptions?: BuildRunPlanOptions;
 }
 
+/** Version 1 is the unqualified staging contract; it must not start a run (ADR-0195/ADR-0196). */
+function assertStartableAdmission(version: CatalogAdmissionVersion | undefined): void {
+  if (version !== CATALOG_ADMISSION_VERSIONS.staging) return;
+  throw new EngineStateError(
+    'admission_record_unreadable',
+    'the staging admission contract cannot start a run; use the text/data contract',
+  );
+}
+
 function currentCatalogAdmissionVersion(version: unknown): CatalogAdmissionVersion | undefined {
   if (version === undefined || isWritableCatalogAdmissionVersion(version)) return version;
   throw new EngineStateError(
@@ -6682,13 +6691,7 @@ export class WorkflowEngine {
    */
   start(input: StartInput): RunHandle {
     const catalogAdmissionVersion = currentCatalogAdmissionVersion(input.catalogAdmissionVersion);
-    // Version 1 is the unqualified staging contract. It must not start a run at all, and it must not be
-    // silently reinterpreted as version 2 or as a historical unmarked run (ADR-0195/ADR-0196).
-    if (catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.staging)
-      throw new EngineStateError(
-        'admission_record_unreadable',
-        'the staging admission contract cannot start a run; use the text/data contract',
-      );
+    assertStartableAdmission(catalogAdmissionVersion);
     const admittedRunId = input.admittedRunId;
     if (
       admittedRunId !== undefined &&

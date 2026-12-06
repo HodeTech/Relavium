@@ -389,6 +389,8 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       }
     }
   }
+  const cleanupNote =
+    departureFault === undefined ? '' : ` Cleanup could not be confirmed: ${departureFault}`;
   if (costFailure !== undefined)
     return {
       status: 'failed',
@@ -410,12 +412,12 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       costMicrocents: completed.totalCostMicrocents,
       tokens: completed.totalTokensUsed,
       durationMs: completed.durationMs,
-      note: `Inline workflow ${workflow.workflow.id} completed. Its output nodes are in this result; the run used read-only project tools and is inspectable in /activity → Workflows.${departureFault === undefined ? '' : ` Cleanup could not be confirmed: ${departureFault}`}`,
+      note: `Inline workflow ${workflow.workflow.id} completed. Its output nodes are in this result; the run used read-only project tools and is inspectable in /activity → Workflows.${cleanupNote}`,
     };
   if (aborted || isAborted())
     return {
       status: 'failed',
-      reason: `The turn was stopped; the inline workflow was cancelled.${departureFault === undefined ? '' : ` Cleanup could not be confirmed: ${departureFault}`}`,
+      reason: `The turn was stopped; the inline workflow was cancelled.${cleanupNote}`,
       cancelled: true,
       summary: summaryOf(),
       costMicrocents: cancelled?.cumulativeCostMicrocents ?? terminalCostMicrocents,
@@ -434,19 +436,18 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       costMicrocents: terminalCostMicrocents,
       summary: summaryOf(),
     };
+  const failureCost =
+    failed?.cumulativeCostMicrocents ??
+    (terminalCostMicrocents > 0 ? terminalCostMicrocents : undefined);
   if (failed !== undefined)
     return {
       status: 'failed',
       reason: sanitizeUntrusted(
-        `${failed.error.code}: ${failed.error.message}${departureFault === undefined ? '' : ` Cleanup could not be confirmed: ${departureFault}`}`,
+        `${failed.error.code}: ${failed.error.message}${cleanupNote}`,
       ).slice(0, MAX_REASON_CHARS),
       partialOutputs: failed.partialOutputs,
       summary: summaryOf(),
-      ...(failed.cumulativeCostMicrocents === undefined
-        ? terminalCostMicrocents > 0
-          ? { costMicrocents: terminalCostMicrocents }
-          : {}
-        : { costMicrocents: failed.cumulativeCostMicrocents }),
+      ...(failureCost === undefined ? {} : { costMicrocents: failureCost }),
     };
   return {
     status: 'failed',

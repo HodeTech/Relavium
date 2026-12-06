@@ -336,6 +336,13 @@ export function workerSummaryLines(
   ];
 }
 
+/** The Tools row, or no row when the snapshot has no grant list. */
+function toolsField(tools: readonly string[] | undefined, width: number): string[] {
+  if (tools === undefined) return [];
+  const text = tools.length === 0 ? 'none' : tools.join(', ');
+  return field('Tools', text, '', width);
+}
+
 /**
  * The worker's recorded result as a short identity block, then Task, Question, Error and Result sections with the full,
  * wrapped words. The summary is `status · elapsed · spend · tokens` so the popup's own heading and this report agree.
@@ -351,9 +358,7 @@ export function workerReportLines(
     [
       ...field('Agent', `${worker.agentId} (${worker.source})`, '', width),
       ...field('Worker', worker.id, '', width),
-      ...(worker.tools === undefined
-        ? []
-        : field('Tools', worker.tools.length === 0 ? 'none' : worker.tools.join(', '), '', width)),
+      ...toolsField(worker.tools, width),
     ],
     ['Task', ...prose(worker.task, INDENT, width)],
     ...(worker.question === undefined

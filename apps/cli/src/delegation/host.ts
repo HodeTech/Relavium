@@ -831,28 +831,7 @@ export class DelegationHost {
       }
       worker.built = built;
       worker.unsubscribe = built.handle.subscribe((event) => this.#observe(worker, event));
-      if (childPort !== undefined) {
-        const nested = new DelegationHost({
-          ...this.#options,
-          depth: worker.depth,
-          maxDepth: this.#maxDepth,
-          tree: this.#tree,
-          parentAgent: worker.agent,
-          parentTools: built.wiredTools ?? worker.agent.tools ?? [],
-          parentCostMicrocents: () => worker.costMicrocents,
-          onSettled: (outcome) => {
-            if (nested.resultWasRead(outcome.worker.id)) return;
-            this.#postChildFrame(worker, renderNestedOutcome(outcome));
-          },
-          onQuestion: (question) => {
-            this.#postChildFrame(worker, renderNestedQuestion(question));
-          },
-          onStateChange: () => this.#wakeChild(worker),
-          onProgress: (notice) => this.#options.onProgress(`${worker.name}: ${notice}`),
-        });
-        childPort.bind(nested);
-        worker.nested = nested;
-      }
+      if (childPort !== undefined) this.#wireNested(worker, childPort, built);
       built.session.start();
       built.session.setTurnPolicy({ hostLabel: 'delegated', canAnswer: askUser !== undefined });
       await this.#runTurn(worker, renderDelegatedTask(task, worker.role));
@@ -867,6 +846,33 @@ export class DelegationHost {
       }
       this.#settle(worker);
     }
+  }
+
+  #wireNested(
+    worker: Worker,
+    childPort: ReturnType<typeof createDelegationPort>,
+    built: DelegatedChildSession,
+  ): void {
+    const nested = new DelegationHost({
+      ...this.#options,
+      depth: worker.depth,
+      maxDepth: this.#maxDepth,
+      tree: this.#tree,
+      parentAgent: worker.agent,
+      parentTools: built.wiredTools ?? worker.agent.tools ?? [],
+      parentCostMicrocents: () => worker.costMicrocents,
+      onSettled: (outcome) => {
+        if (nested.resultWasRead(outcome.worker.id)) return;
+        this.#postChildFrame(worker, renderNestedOutcome(outcome));
+      },
+      onQuestion: (question) => {
+        this.#postChildFrame(worker, renderNestedQuestion(question));
+      },
+      onStateChange: () => this.#wakeChild(worker),
+      onProgress: (notice) => this.#options.onProgress(`${worker.name}: ${notice}`),
+    });
+    childPort.bind(nested);
+    worker.nested = nested;
   }
 
   async #runTurn(worker: Worker, text: string): Promise<void> {
@@ -903,16 +909,7 @@ export class DelegationHost {
       // The turn completed, but the worker's own workers may still be running. Until the subtree settles the
       // worker is not a public terminal: it must stay stoppable, its stale result must not be readable, and a
       // follow-up must wait rather than start a second lifecycle.
-      if (worker.nested !== undefined) {
-        worker.settling = true;
-        try {
-          await this.#drainDescendants(worker);
-        } finally {
-          worker.settling = false;
-        }
-      } else {
-        await this.#drainDescendants(worker);
-      }
+      await this.#settleDescendants(worker);
     }
     if (!turnFailed && isCompleted(worker) && worker.pending.length > 0) {
       const next = worker.pending.shift();
@@ -922,6 +919,19 @@ export class DelegationHost {
       }
     }
     this.#settle(worker);
+  }
+
+  async #settleDescendants(worker: Worker): Promise<void> {
+    if (worker.nested === undefined) {
+      await this.#drainDescendants(worker);
+      return;
+    }
+    worker.settling = true;
+    try {
+      await this.#drainDescendants(worker);
+    } finally {
+      worker.settling = false;
+    }
   }
 
   /** The one turn-admission token check, shared by the first turn and every descendant-delivery turn. */
@@ -1106,6 +1116,14 @@ export class DelegationHost {
     this.#wakeChild(worker);
   }
 
+  #childLossNotice(dropped: number): string[] {
+    if (dropped === 0) return [];
+    const plural = dropped === 1 ? '' : 's';
+    return [
+      `[Host notice: ${String(dropped)} earlier descendant result or question frame${plural} could not be delivered because this worker's delivery queue was full. Their recorded results remain readable with delegation_status; do not assume they were included here.]`,
+    ];
+  }
+
   #wakeChild(worker: Worker): void {
     const wake = worker.childWake;
     if (wake === undefined) return;
@@ -1114,7 +1132,7 @@ export class DelegationHost {
   }
 
   #waitChild(worker: Worker): Promise<void> {
-    if (worker.childWake === undefined) worker.childWake = deferred();
+    worker.childWake ??= deferred();
     return worker.childWake.promise;
   }
 
@@ -1138,15 +1156,10 @@ export class DelegationHost {
       const dropped = worker.childFramesDropped;
       worker.childFramesDropped = 0;
       const frames = worker.childFrames.splice(0, 8);
-      const loss =
-        dropped === 0
-          ? []
-          : [
-              `[Host notice: ${String(dropped)} earlier descendant result or question frame${
-                dropped === 1 ? '' : 's'
-              } could not be delivered because this worker's delivery queue was full. Their recorded results remain readable with delegation_status; do not assume they were included here.]`,
-            ];
-      const ok = await this.#sendChildTurn(worker, [...loss, ...frames].join('\n\n'));
+      const ok = await this.#sendChildTurn(
+        worker,
+        [...this.#childLossNotice(dropped), ...frames].join('\n\n'),
+      );
       if (!ok) return;
     }
   }
@@ -1383,7 +1396,7 @@ export class DelegationHost {
       worker.resolveSettled();
       return;
     }
-    if (worker.endedAt === undefined) worker.endedAt = this.#options.now();
+    worker.endedAt ??= this.#options.now();
     worker.resolveSettled();
     const outcome = this.#outcome(worker);
     if (this.#depth === 0) this.#options.onSettledActivity?.(outcome);
@@ -1447,7 +1460,7 @@ export class DelegationHost {
   #snapshot(worker: Worker): DelegationSnapshot {
     const now = this.#options.now();
     const endedAt = worker.endedAt;
-    const elapsedMs = Math.max(0, (endedAt === undefined ? now : endedAt) - worker.startedAt);
+    const elapsedMs = Math.max(0, (endedAt ?? now) - worker.startedAt);
     const settling = worker.settling === true;
     return {
       id: worker.id,

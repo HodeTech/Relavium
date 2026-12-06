@@ -1,4 +1,4 @@
-import type { DelegationSnapshot } from '@relavium/shared';
+import type { DelegationSnapshot, DelegationTranscriptEntry } from '@relavium/shared';
 import type { StatusGlyphRole } from '../render/tui/glyphs.js';
 import type { HostedActivityPort, HostedActivitySelection } from '../home/hosted-activity.js';
 import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
@@ -194,74 +194,86 @@ function openInline(
   });
 }
 
-function openWorker(
-  request: ReportOpenRequest,
-  context: PopupContext,
-  port: HostedActivityPort,
-  worker: DelegationSnapshot,
-): PopupOpenResult {
-  const read = port.delegations?.result(worker.id);
-  // The list row that opened this popup was a snapshot; the read is newer. Render the read's worker so the
-  // report's status/spend/tokens and the actions' initial condition agree with the freshest disposition the
-  // host has. `stop` re-reads again below — an operator pressing it later must still see the LIVE row.
-  const shown = read?.status === 'ok' ? read.worker : worker;
-  const result = read?.status === 'ok' ? read.result : undefined;
-  const historical = port.history?.workers.has(worker.id) === true;
-  const report = workerReportLines(shown, result, statusWord(shown));
-  const reportLines = historical ? [WORKER_HISTORY_NOTE, '', ...report] : report;
-  const transcript = port.delegations?.transcript?.(worker.id);
-  const wrappedChat =
-    transcript === undefined
-      ? undefined
-      : [
-          ...workerSummaryLines(shown, statusWord(shown)),
-          '',
-          ...(transcript.length === 0
-            ? ['No messages recorded yet.']
-            : workerChatLines(transcript)),
-        ];
-  const hasChat = wrappedChat !== undefined;
-  const chatStep = hasChat ? 1 : undefined;
-  const resultStep = hasChat ? 2 : 1;
-  const rows = [
-    ...(wrappedChat === undefined
-      ? []
-      : [
-          {
-            id: 'chat',
-            label: 'Chat flow',
-            detail:
-              transcript?.length === 0
-                ? 'No messages recorded yet.'
-                : `${String(transcript?.length ?? 0)} recorded entries · assistant text, tool calls and results.`,
-          },
-        ]),
-    ...(result === undefined && shown.error === undefined && shown.question === undefined
-      ? []
-      : [
-          {
-            id: 'read',
-            label: result === undefined ? 'Read details' : 'Read result',
-            detail:
-              result === undefined
-                ? 'The worker’s recorded disposition, question or error.'
-                : 'The worker’s bounded, authorized output.',
-          },
-        ]),
-    ...(shown.status === 'running' || shown.status === 'starting'
-      ? [
-          {
-            id: 'stop',
-            label: 'Stop worker',
-            detail: 'Keep its recorded result in this chat.',
-          },
-        ]
-      : []),
-    { id: 'close', label: 'Close' },
+function agentRow(worker: DelegationSnapshot): PopupListRow {
+  const after =
+    worker.costMicrocents > 0
+      ? `${formatElapsed(worker.elapsedMs)} · ${formatUsd(worker.costMicrocents)}`
+      : formatElapsed(worker.elapsedMs);
+  return {
+    id: `delegate:${worker.id}`,
+    label: worker.name,
+    detail: worker.question ?? worker.task,
+    tail: {
+      status: statusRole(worker),
+      words: worker.question === undefined ? statusWord(worker) : 'waiting',
+      after,
+    },
+    enterVerb: 'open',
+    ...(worker.status === 'running' || worker.status === 'starting'
+      ? {
+          controls: [
+            { key: 'r', verb: 'refresh' },
+            { key: 's', verb: 'stop' },
+          ],
+        }
+      : {}),
+  };
+}
+
+function workerChat(
+  shown: DelegationSnapshot,
+  transcript: readonly DelegationTranscriptEntry[] | undefined,
+): string[] | undefined {
+  if (transcript === undefined) return undefined;
+  return [
+    ...workerSummaryLines(shown, statusWord(shown)),
+    '',
+    ...(transcript.length === 0 ? ['No messages recorded yet.'] : workerChatLines(transcript)),
   ];
-  // The child popup is one popup over the activity list (the host allows depth two). Its first step is the
-  // worker's identity and actions; a chat flow and a result are readable steps within the SAME child.
-  const steps: PopupStep[] = [
+}
+
+function workerActionRows(
+  shown: DelegationSnapshot,
+  result: string | undefined,
+  transcript: readonly DelegationTranscriptEntry[] | undefined,
+  wrappedChat: readonly string[] | undefined,
+): PopupListRow[] {
+  const rows: PopupListRow[] = [];
+  if (wrappedChat !== undefined) {
+    const detail =
+      transcript === undefined || transcript.length === 0
+        ? 'No messages recorded yet.'
+        : `${String(transcript.length)} recorded entries · assistant text, tool calls and results.`;
+    rows.push({ id: 'chat', label: 'Chat flow', detail });
+  }
+  const hasDetails =
+    result !== undefined || shown.error !== undefined || shown.question !== undefined;
+  if (hasDetails) {
+    const label = result === undefined ? 'Read details' : 'Read result';
+    const detail =
+      result === undefined
+        ? 'The worker’s recorded disposition, question or error.'
+        : 'The worker’s bounded, authorized output.';
+    rows.push({ id: 'read', label, detail });
+  }
+  if (shown.status === 'running' || shown.status === 'starting')
+    rows.push({
+      id: 'stop',
+      label: 'Stop worker',
+      detail: 'Keep its recorded result in this chat.',
+    });
+  rows.push({ id: 'close', label: 'Close' });
+  return rows;
+}
+
+function workerSteps(
+  shown: DelegationSnapshot,
+  wrappedChat: readonly string[] | undefined,
+  reportLines: readonly string[],
+  historical: boolean,
+  rows: readonly PopupListRow[],
+): PopupStep[] {
+  return [
     {
       name: 'Worker',
       content: {
@@ -270,11 +282,11 @@ function openWorker(
         heading: {
           status: statusRole(shown),
           statusWord: statusWord(shown),
-          text: worker.name,
+          text: shown.name,
         },
         rows,
       },
-      enter: 'continue' as const,
+      enter: 'continue',
     },
     ...(wrappedChat === undefined
       ? []
@@ -293,6 +305,32 @@ function openWorker(
       controls: copyControlsFor({ kind: 'report' }),
     },
   ];
+}
+
+function openWorker(
+  request: ReportOpenRequest,
+  context: PopupContext,
+  port: HostedActivityPort,
+  worker: DelegationSnapshot,
+): PopupOpenResult {
+  const read = port.delegations?.result(worker.id);
+  // The list row that opened this popup was a snapshot; the read is newer. Render the read's worker so the
+  // report's status/spend/tokens and the actions' initial condition agree with the freshest disposition the
+  // host has. `stop` re-reads again below — an operator pressing it later must still see the LIVE row.
+  const shown = read?.status === 'ok' ? read.worker : worker;
+  const result = read?.status === 'ok' ? read.result : undefined;
+  const historical = port.history?.workers.has(worker.id) === true;
+  const report = workerReportLines(shown, result, statusWord(shown));
+  const reportLines = historical ? [WORKER_HISTORY_NOTE, '', ...report] : report;
+  const transcript = port.delegations?.transcript?.(worker.id);
+  const wrappedChat = workerChat(shown, transcript);
+  const hasChat = wrappedChat !== undefined;
+  const chatStep = hasChat ? 1 : undefined;
+  const resultStep = hasChat ? 2 : 1;
+  const rows = workerActionRows(shown, result, transcript, wrappedChat);
+  // The child popup is one popup over the activity list (the host allows depth two). Its first step is the
+  // worker's identity and actions; a chat flow and a result are readable steps within the SAME child.
+  const steps = workerSteps(shown, wrappedChat, reportLines, historical, rows);
   const spec: PopupSpec = {
     id: `activity-worker-${worker.id}`,
     title: '/activity',
@@ -346,6 +384,33 @@ function openWorker(
         copyReport(child, request.port, 'Worker result', reportLines);
     },
   });
+}
+
+function inlineRow(run: InlineWorkflowSnapshot): PopupListRow {
+  const done = run.summary.filter((node) => node.status === 'completed').length;
+  const cost = run.costMicrocents > 0 ? ` · ${formatUsd(run.costMicrocents)}` : '';
+  return {
+    id: `inline:${run.id}`,
+    label: run.workflowId,
+    detail:
+      run.summary.length === 0
+        ? 'waiting for its first node'
+        : `${String(done)}/${String(run.summary.length)} nodes${cost}`,
+    tail: {
+      status: inlineRole(run),
+      words: inlineStatusWord(run),
+      after: formatElapsed(run.elapsedMs),
+    },
+    enterVerb: 'details',
+    ...(run.status === 'running'
+      ? {
+          controls: [
+            { key: 'r', verb: 'refresh' },
+            { key: 's', verb: 'stop' },
+          ],
+        }
+      : {}),
+  };
 }
 
 type ActivityTab = 0 | 1;
@@ -413,41 +478,15 @@ export function openHostedActivityPopup(
     const settled = current.filter(
       (worker) => worker.status !== 'running' && worker.status !== 'starting',
     );
-    const row = (worker: DelegationSnapshot): PopupListRow => ({
-      id: `delegate:${worker.id}`,
-      label: worker.name,
-      detail: worker.question ?? worker.task,
-      tail: {
-        status: statusRole(worker),
-        words: worker.question === undefined ? statusWord(worker) : 'waiting',
-        after:
-          worker.costMicrocents > 0
-            ? `${formatElapsed(worker.elapsedMs)} · ${formatUsd(worker.costMicrocents)}`
-            : formatElapsed(worker.elapsedMs),
-      },
-      enterVerb: 'open',
-      ...(worker.status === 'running' || worker.status === 'starting'
-        ? {
-            controls: [
-              { key: 'r', verb: 'refresh' },
-              { key: 's', verb: 'stop' },
-            ],
-          }
-        : {}),
-    });
     const rows: PopupListRow[] = [];
-    if (live.length > 0) {
-      rows.push(sectionRow('agents-live', 'Live'));
-      rows.push(...live.map(row));
-    }
-    if (settled.length > 0) {
-      rows.push(sectionRow('agents-settled', 'Settled'));
-      rows.push(...settled.map(row));
-    }
-    if (historical.length > 0) {
-      rows.push(sectionRow('agents-history', 'Earlier in this session'));
-      rows.push(...historical.map(row));
-    }
+    if (live.length > 0) rows.push(sectionRow('agents-live', 'Live'), ...live.map(agentRow));
+    if (settled.length > 0)
+      rows.push(sectionRow('agents-settled', 'Settled'), ...settled.map(agentRow));
+    if (historical.length > 0)
+      rows.push(
+        sectionRow('agents-history', 'Earlier in this session'),
+        ...historical.map(agentRow),
+      );
     if (rows.length === 0)
       rows.push(
         emptyRow(
@@ -462,7 +501,7 @@ export function openHostedActivityPopup(
     return rows;
   };
 
-  const workflowRows = (): PopupListRow[] => {
+  const savedWorkflowRows = (): PopupListRow[] => {
     const rows: PopupListRow[] = [];
     const selection = selectionOf();
     if (state.launching) {
@@ -478,11 +517,8 @@ export function openHostedActivityPopup(
     if (selection !== undefined) {
       if (!state.launching) rows.push(sectionRow('workflows-saved', 'Saved run'));
       const disposition = state.last?.terminal.disposition ?? 'settled';
-      const status = running()
-        ? state.active?.cancelling === true
-          ? 'cancelling'
-          : 'running'
-        : disposition.replaceAll('_', ' ');
+      const liveStatus = state.active?.cancelling === true ? 'cancelling' : 'running';
+      const status = running() ? liveStatus : disposition.replaceAll('_', ' ');
       rows.push({
         id: 'workflow-watch',
         label: `Saved workflow · ${status}`,
@@ -507,44 +543,21 @@ export function openHostedActivityPopup(
           enterVerb: 'review',
         });
     }
+    return rows;
+  };
+
+  const workflowRows = (): PopupListRow[] => {
+    const rows = savedWorkflowRows();
     const inline = [...inlineRuns].sort((left, right) => right.startedAt - left.startedAt);
     const inlineCurrent = inline.filter((run) => port.history?.inline.has(run.id) !== true);
     const inlineHistory = inline.filter((run) => port.history?.inline.has(run.id) === true);
-    const inlineRow = (run: InlineWorkflowSnapshot): PopupListRow => {
-      const done = run.summary.filter((node) => node.status === 'completed').length;
-      return {
-        id: `inline:${run.id}`,
-        label: run.workflowId,
-        detail:
-          run.summary.length === 0
-            ? 'waiting for its first node'
-            : `${String(done)}/${String(run.summary.length)} nodes${
-                run.costMicrocents > 0 ? ` · ${formatUsd(run.costMicrocents)}` : ''
-              }`,
-        tail: {
-          status: inlineRole(run),
-          words: inlineStatusWord(run),
-          after: formatElapsed(run.elapsedMs),
-        },
-        enterVerb: 'details',
-        ...(run.status === 'running'
-          ? {
-              controls: [
-                { key: 'r', verb: 'refresh' },
-                { key: 's', verb: 'stop' },
-              ],
-            }
-          : {}),
-      };
-    };
-    if (inlineCurrent.length > 0) {
-      rows.push(sectionRow('workflows-inline', 'Inline runs'));
-      rows.push(...inlineCurrent.map(inlineRow));
-    }
-    if (inlineHistory.length > 0) {
-      rows.push(sectionRow('workflows-history', 'Earlier in this session'));
-      rows.push(...inlineHistory.map(inlineRow));
-    }
+    if (inlineCurrent.length > 0)
+      rows.push(sectionRow('workflows-inline', 'Inline runs'), ...inlineCurrent.map(inlineRow));
+    if (inlineHistory.length > 0)
+      rows.push(
+        sectionRow('workflows-history', 'Earlier in this session'),
+        ...inlineHistory.map(inlineRow),
+      );
     if (rows.length === 0)
       rows.push(
         emptyRow(
@@ -562,41 +575,41 @@ export function openHostedActivityPopup(
   const rowsFor = (which: ActivityTab): PopupListRow[] =>
     which === AGENTS_TAB ? agentRows() : workflowRows();
 
-  const leadFor = (which: ActivityTab): string => {
-    if (which === AGENTS_TAB) {
-      if (workers.length === 0)
-        return request.turnInFlight()
-          ? 'This turn is running in the foreground; no delegated workers.'
-          : 'No delegated workers.';
-      const live = workers.filter(
-        (worker) => worker.status === 'running' || worker.status === 'starting',
-      ).length;
-      const waiting = workers.filter((worker) => worker.question !== undefined).length;
-      const earlier = workers.filter(
-        (worker) => port.history?.workers.has(worker.id) === true,
-      ).length;
-      const settled = workers.length - live - earlier;
-      return `${String(live)} live · ${String(waiting)} waiting · ${String(settled)} settled${
-        earlier === 0 ? '' : ` · ${String(earlier)} earlier`
-      }`;
-    }
+  const agentsLead = (): string => {
+    if (workers.length === 0)
+      return request.turnInFlight()
+        ? 'This turn is running in the foreground; no delegated workers.'
+        : 'No delegated workers.';
+    const live = workers.filter(
+      (worker) => worker.status === 'running' || worker.status === 'starting',
+    ).length;
+    const waiting = workers.filter((worker) => worker.question !== undefined).length;
+    const earlier = workers.filter(
+      (worker) => port.history?.workers.has(worker.id) === true,
+    ).length;
+    const settled = workers.length - live - earlier;
+    const earlierText = earlier === 0 ? '' : ` · ${String(earlier)} earlier`;
+    return `${String(live)} live · ${String(waiting)} waiting · ${String(settled)} settled${earlierText}`;
+  };
+
+  const workflowsLead = (): string => {
     if (workflowCount() === 0) return 'No workflows.';
     const saved = workflowCount() - inlineRuns.length;
-    const savedStatus =
-      selectionOf() !== undefined
-        ? running()
-          ? state.active?.cancelling === true
-            ? 'Cancelling'
-            : 'Running'
-          : (state.last?.terminal.disposition ?? 'Not started')
-        : state.launching
-          ? 'Starting'
-          : undefined;
+    let savedStatus: string | undefined;
+    if (selectionOf() !== undefined) {
+      if (running()) savedStatus = state.active?.cancelling === true ? 'Cancelling' : 'Running';
+      else savedStatus = state.last?.terminal.disposition ?? 'Not started';
+    } else if (state.launching) savedStatus = 'Starting';
     const inlineWord = inlineRuns.length === 1 ? 'inline workflow' : 'inline workflows';
     const savedWord = saved === 1 ? 'saved workflow' : 'saved workflows';
     const earlier = inlineRuns.filter((run) => port.history?.inline.has(run.id) === true).length;
-    return `${String(inlineRuns.length)} ${inlineWord}${earlier === 0 ? '' : ` (${String(earlier)} earlier)`} · ${String(saved)} ${savedWord}${savedStatus === undefined ? '' : ` · ${savedStatus}`}`;
+    const earlierText = earlier === 0 ? '' : ` (${String(earlier)} earlier)`;
+    const savedStatusText = savedStatus === undefined ? '' : ` · ${savedStatus}`;
+    return `${String(inlineRuns.length)} ${inlineWord}${earlierText} · ${String(saved)} ${savedWord}${savedStatusText}`;
   };
+
+  const leadFor = (which: ActivityTab): string =>
+    which === AGENTS_TAB ? agentsLead() : workflowsLead();
 
   const contentFor = (which: ActivityTab): PopupContent => {
     const rows = rowsFor(which);
