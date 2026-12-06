@@ -40,6 +40,10 @@ export function createModelCatalogPort(params: {
   const refreshService = createModelRefreshService({
     resolveProvider: params.providers.resolveProvider,
     keyFor: params.providers.keyFor,
+    ...(params.providers.discoveryBaseUrl === undefined
+      ? {}
+      : { discoveryBaseUrl: params.providers.discoveryBaseUrl }),
+    atomically: (write) => params.db.transaction(write, { behavior: 'immediate' }),
     providerStore,
     catalogStore,
     knownProviderIds: KNOWN_PROVIDER_IDS,

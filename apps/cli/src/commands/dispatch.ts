@@ -820,6 +820,10 @@ async function withModelsDepsOwned(
           }),
       resolveProvider: resolver.resolveProvider,
       keyFor: resolver.keyFor,
+      ...(resolver.discoveryBaseUrl === undefined
+        ? {}
+        : { discoveryBaseUrl: resolver.discoveryBaseUrl }),
+      atomically: (write) => db.transaction(write, { behavior: 'immediate' }),
       providerStore,
       catalogStore,
       knownProviderIds: KNOWN_PROVIDER_IDS,

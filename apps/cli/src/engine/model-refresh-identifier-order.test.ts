@@ -49,6 +49,7 @@ function fixture() {
       if (id === 'anthropic') throw new Error('synthetic key is absent');
       return KEY;
     },
+    atomically: (write) => client.db.transaction(write, { behavior: 'immediate' }),
     providerStore: createProviderStore(client.db, stores),
     catalogStore: createModelCatalogStore(client.db, stores),
     knownProviderIds: ['openai', 'gemini', 'anthropic', 'deepseek'],

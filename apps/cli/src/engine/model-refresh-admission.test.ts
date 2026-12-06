@@ -29,7 +29,7 @@ function fixture(fatal: boolean, clockFault = false) {
   });
   const get = vi.fn((id: string) => {
     entered.push({ kind: `store:${id}`, stopped: owner.signal.aborted });
-    return { id };
+    return undefined;
   });
   const resolveProvider = vi.fn(() => undefined);
   const service = createModelRefreshService({
@@ -40,6 +40,7 @@ function fixture(fatal: boolean, clockFault = false) {
     keyFor,
     now,
     resolveProvider,
+    atomically: (write) => write(),
     providerStore: { get, upsert: () => ({ id: 'synthetic' }) },
     catalogStore: {
       providerRefreshedAt: () => undefined,

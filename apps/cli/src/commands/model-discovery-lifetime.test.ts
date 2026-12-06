@@ -87,6 +87,7 @@ describe('actual SDK discovery original-owner integration', () => {
       onHostFailure: observed,
       resolveProvider: resolver.resolveProvider,
       keyFor: resolver.keyFor,
+      atomically: (write) => client.db.transaction(write, { behavior: 'immediate' }),
       providerStore: createProviderStore(client.db, storeDeps),
       catalogStore: createModelCatalogStore(client.db, storeDeps),
       knownProviderIds: ['openai'],

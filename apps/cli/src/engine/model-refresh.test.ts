@@ -80,15 +80,15 @@ describe('createModelRefreshService', () => {
   });
 
   function service(
-    resolver: Pick<ModelRefreshDeps, 'resolveProvider' | 'keyFor'>,
+    resolver: Pick<ModelRefreshDeps, 'resolveProvider' | 'keyFor' | 'discoveryBaseUrl'>,
     ids: ProviderId[],
   ) {
     const storeDeps = { uuid: () => randomUUID(), now: () => nowRef.value };
     const providerStore = createProviderStore(db, storeDeps);
     const catalogStore = createModelCatalogStore(db, storeDeps);
     const svc = createModelRefreshService({
-      resolveProvider: resolver.resolveProvider,
-      keyFor: resolver.keyFor,
+      ...resolver,
+      atomically: (write) => db.transaction(write, { behavior: 'immediate' }),
       providerStore,
       catalogStore,
       knownProviderIds: ids,
@@ -142,6 +142,99 @@ describe('createModelRefreshService', () => {
     const report = await svc.refresh();
     expect(report.providers).toEqual([{ provider: 'gemini', status: 'skipped-unsupported' }]);
     expect(catalogStore.listAll()).toEqual([]);
+  });
+
+  it('refreshes models on an existing connection without rewriting its registration', async () => {
+    const baseUrl = 'https://gateway.example/v1';
+    const { svc, providerStore, catalogStore } = service(
+      {
+        ...stubResolver({
+          adapters: { openai: stubProvider('openai', () => Promise.resolve([listing('model-a')])) },
+          keys: { openai: SECRET_KEY },
+        }),
+        discoveryBaseUrl: () => baseUrl,
+      },
+      ['openai'],
+    );
+    const saved = providerStore.upsert({ name: 'openai', displayName: 'Team gateway', baseUrl });
+    nowRef.value += 1_000;
+
+    expect(await svc.refresh()).toMatchObject({
+      providers: [{ provider: 'openai', status: 'refreshed', added: 1 }],
+    });
+    expect(providerStore.get('openai')).toEqual(saved);
+    expect(catalogStore.listByProvider(saved.id).map((model) => model.modelId)).toEqual([
+      'model-a',
+    ]);
+  });
+
+  it('keeps the previous list when a connection changes while its refresh is pending', async () => {
+    const baseUrl = 'https://gateway.example/v1';
+    let finishDiscovery: (models: ModelListing[]) => void = () => {};
+    const modelList = new Promise<ModelListing[]>((resolve) => {
+      finishDiscovery = resolve;
+    });
+    const { svc, providerStore, catalogStore } = service(
+      {
+        ...stubResolver({
+          adapters: { openai: stubProvider('openai', () => modelList) },
+          keys: { openai: SECRET_KEY },
+        }),
+        discoveryBaseUrl: () => baseUrl,
+      },
+      ['openai'],
+    );
+    const saved = providerStore.upsert({ name: 'openai', displayName: 'Gateway', baseUrl });
+    catalogStore.replaceProviderModels(
+      saved.id,
+      [{ modelId: 'prior', displayName: 'Prior' }],
+      nowRef.value,
+    );
+
+    const pending = svc.refresh();
+    const updated = providerStore.upsert({
+      name: 'openai',
+      displayName: 'New connection',
+      baseUrl: 'https://new-gateway.example/v1',
+    });
+    finishDiscovery([listing('new-listing')]);
+
+    expect(await pending).toMatchObject({
+      providers: [{ provider: 'openai', status: 'failed' }],
+    });
+    expect(providerStore.get('openai')).toEqual(updated);
+    expect(catalogStore.listByProvider(saved.id).map((model) => model.modelId)).toEqual(['prior']);
+  });
+
+  it('requires a reopened connection when the resolver still holds a previous address', async () => {
+    let listCalls = 0;
+    const { svc, providerStore } = service(
+      {
+        ...stubResolver({
+          adapters: {
+            openai: stubProvider('openai', () => {
+              listCalls += 1;
+              return Promise.resolve([]);
+            }),
+          },
+          keys: { openai: SECRET_KEY },
+        }),
+        discoveryBaseUrl: () => 'https://gateway.example/v1',
+      },
+      ['openai'],
+    );
+    providerStore.upsert({
+      name: 'openai',
+      displayName: 'Gateway',
+      baseUrl: 'https://replacement.example/v1',
+    });
+
+    expect(await svc.refresh()).toMatchObject({
+      providers: [
+        { provider: 'openai', status: 'failed', error: expect.stringContaining('Reopen') },
+      ],
+    });
+    expect(listCalls).toBe(0);
   });
 
   it('reports added / updated / deactivated across two refreshes', async () => {
@@ -326,6 +419,7 @@ describe('createModelRefreshService', () => {
     const svc = createModelRefreshService({
       resolveProvider: () => stubProvider('openai', () => Promise.resolve([])),
       keyFor: () => SECRET_KEY,
+      atomically: (write) => write(),
       providerStore: {
         upsert: () => ({ id: 'u' }),
         get: () => {
