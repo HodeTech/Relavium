@@ -269,6 +269,7 @@ describe('buildChatSession', () => {
       ]),
     );
     expect(withDelegation.workflows?.queue).toBeDefined();
+    expect(withDelegation.inlineWorkflows).toBeDefined();
   });
 
   const replayModes: readonly ChatMode[] = ['ask', 'plan', 'accept-edits', 'auto'];

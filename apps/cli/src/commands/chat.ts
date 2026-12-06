@@ -4215,12 +4215,15 @@ export function createChatLineHandler(
           ...(delegationHost === undefined
             ? {}
             : {
-                activity: createDelegationsActivityPort({
-                  list: () => delegationHost.list(),
-                  result: (id: string) => delegationHost.result(id),
-                  transcript: (id: string) => delegationHost.transcript(id),
-                  stop: (id: string) => delegationHost.stop(id),
-                }),
+                activity: createDelegationsActivityPort(
+                  {
+                    list: () => delegationHost.list(),
+                    result: (id: string) => delegationHost.result(id),
+                    transcript: (id: string) => delegationHost.transcript(id),
+                    stop: (id: string) => delegationHost.stop(id),
+                  },
+                  built.inlineWorkflows,
+                ),
               }),
           cost: {
             // One snapshot of the rows and the total they are printed under (a concurrent process's cost write cannot land between them), and

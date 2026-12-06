@@ -40,6 +40,8 @@ workflow:
 describe('an inline generated workflow', () => {
   it('runs inside the turn and returns its output and node summary', async () => {
     const { cwd, home } = root();
+    const nodes: string[] = [];
+    const started: string[] = [];
     const result = await runInlineWorkflow({
       yaml: WORKFLOW,
       providers: scriptedResolver([textTurn('the inline answer')]),
@@ -47,9 +49,13 @@ describe('an inline generated workflow', () => {
       fsScopeTier: 'sandboxed',
       homeDir: home,
       parentSpentMicrocents: () => 0,
+      onStart: (workflowId) => started.push(workflowId),
+      onNode: (nodeId) => nodes.push(nodeId),
     });
     expect(result.status).toBe('completed');
     if (result.status !== 'completed') return;
+    expect(started).toEqual(['inline-review']);
+    expect(nodes).toEqual(expect.arrayContaining(['start', 'review', 'result']));
     expect(result.workflowId).toBe('inline-review');
     expect(result.summary).toEqual(
       expect.arrayContaining([

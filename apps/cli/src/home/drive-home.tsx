@@ -1455,6 +1455,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                     flow: nativePrompt.flow,
                     assertAdmitting: assertHomeAdmitting,
                     notice: (message) => notifications.notify(message, homeAnnouncements),
+                    ...(built.inlineWorkflows === undefined
+                      ? {}
+                      : { inline: built.inlineWorkflows }),
                     ...(delegationHost === undefined
                       ? {}
                       : {

@@ -69,6 +69,10 @@ import {
   createWorkflowRunQueue,
   type WorkflowRunQueue,
 } from '../authoring/workflow-tool.js';
+import {
+  createInlineWorkflowActivity,
+  type InlineWorkflowActivity,
+} from './inline-activity.js';
 import { runInlineWorkflow } from './inline-workflow.js';
 import type { ResolvedChatConfig } from '../config/resolve.js';
 import { sessionAgentPricing } from '../engine/pricing-overlay.js';
@@ -417,6 +421,8 @@ export interface BuiltChatSession {
    * handler drains it after a turn and opens the ordinary launch view; nothing starts from the tool call itself.
    */
   readonly workflows?: { readonly queue: WorkflowRunQueue };
+  /** The inline workflows of this chat, for operator inspection; absent on a surface with no workflow tools. */
+  readonly inlineWorkflows?: InlineWorkflowActivity;
   readonly fsPolicy?: FsPathPolicy;
   /**
    * The bound agent — its `id` is the session's `agentRef`. This is the **ORIGINAL** resolved agent (it carries
@@ -1848,7 +1854,7 @@ function freshSessionFeatures(runtime: ReturnType<typeof buildSessionRuntime>) {
 function workflowRuntime(
   opts: Pick<
     BuildChatSessionOptions,
-    'delegation' | 'operatorHomeDir' | 'operatorConfigPath' | 'nativeProcesses' | 'providers'
+    'delegation' | 'operatorHomeDir' | 'operatorConfigPath' | 'nativeProcesses' | 'providers' | 'now'
   >,
   cwd: string,
   sessionId: string,
@@ -1859,15 +1865,23 @@ function workflowRuntime(
       readonly inputs?: Readonly<Record<string, unknown>> | undefined;
     },
     signal: AbortSignalLike | undefined,
+    hooks: {
+      readonly onStart: (workflowId: string) => void;
+      readonly onNode: (nodeId: string, status: 'completed' | 'failed' | 'skipped') => void;
+    },
   ) => Promise<import('@relavium/core').RunWorkflowResult>,
 ): {
   readonly wiring?: NonNullable<BuildChatSessionOptions['workflows']>;
   readonly queue?: WorkflowRunQueue;
+  readonly inlineActivity?: import('./inline-activity.js').InlineWorkflowActivity;
 } {
   if (opts.delegation === undefined) return {};
   const queue = createWorkflowRunQueue();
+  const inlineActivity = createInlineWorkflowActivity({ now: opts.now });
+  let inlineSequence = 0;
   return {
     queue,
+    inlineActivity,
     wiring: {
       author: createWorkflowAuthorDelegate({
         ownerSessionId: sessionId,
@@ -1877,8 +1891,36 @@ function workflowRuntime(
         providers,
         processes: opts.nativeProcesses,
       }),
-      requestRun: (request, signal) =>
-        'yaml' in request ? inline(request, signal) : queue.request(request),
+      requestRun: async (request, signal) => {
+        if (!('yaml' in request)) return queue.request(request);
+        const id = `${sessionId}-inline-${String((inlineSequence += 1))}`;
+        const controller = new AbortController();
+        const onAbort = (): void => controller.abort();
+        if (signal?.aborted === true) controller.abort();
+        else signal?.addEventListener('abort', onAbort);
+        let started = false;
+        try {
+          const result = await inline(request, controller.signal, {
+            onStart: (workflowId) => {
+              started = true;
+              inlineActivity.start({
+                id,
+                workflowId,
+                startedAt: opts.now(),
+                stop: () => controller.abort(),
+              });
+            },
+            onNode: (nodeId, status) => inlineActivity.node(id, nodeId, status),
+          });
+          if (started) inlineActivity.finish(id, result);
+          return result;
+        } catch (cause) {
+          if (started) inlineActivity.finish(id, { status: 'failed', reason: 'The inline workflow failed.' });
+          throw cause;
+        } finally {
+          signal?.removeEventListener('abort', onAbort);
+        }
+      },
     },
   };
 }
@@ -1917,9 +1959,14 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       readonly inputs?: Readonly<Record<string, unknown>> | undefined;
     },
     signal: AbortSignalLike | undefined,
+    hooks: {
+      readonly onStart: (workflowId: string) => void;
+      readonly onNode: (nodeId: string, status: 'completed' | 'failed' | 'skipped') => void;
+    },
   ) => {
     const result = await runInlineWorkflow({
       ...request,
+      ...hooks,
       providers,
       workspaceDir: context.workingDir,
       fsScopeTier: context.fsScopeTier,
@@ -2041,6 +2088,9 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       handle,
       sessionId,
       ...(workflow.queue === undefined ? {} : { workflows: { queue: workflow.queue } }),
+      ...(workflow.inlineActivity === undefined
+        ? {}
+        : { inlineWorkflows: workflow.inlineActivity }),
       agent,
       ...freshSessionFeatures(runtime),
       ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
@@ -2430,9 +2480,14 @@ export async function buildResumedChatSession(
       readonly inputs?: Readonly<Record<string, unknown>> | undefined;
     },
     signal: AbortSignalLike | undefined,
+    hooks: {
+      readonly onStart: (workflowId: string) => void;
+      readonly onNode: (nodeId: string, status: 'completed' | 'failed' | 'skipped') => void;
+    },
   ) => {
     const result = await runInlineWorkflow({
       ...request,
+      ...hooks,
       providers,
       workspaceDir: context.workingDir,
       fsScopeTier: context.fsScopeTier,
@@ -2565,6 +2620,9 @@ export async function buildResumedChatSession(
       handle,
       sessionId: record.id,
       ...(workflow.queue === undefined ? {} : { workflows: { queue: workflow.queue } }),
+      ...(workflow.inlineActivity === undefined
+        ? {}
+        : { inlineWorkflows: workflow.inlineActivity }),
       agent,
       ...(requestContextState === undefined ? {} : { requestContextState }),
       ...(projectConfinementObservation === undefined ? {} : { projectConfinementObservation }),

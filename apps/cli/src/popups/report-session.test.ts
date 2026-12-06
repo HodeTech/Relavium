@@ -60,6 +60,78 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     expect(content.rows.map((row) => row.id)).toContain('close');
   });
 
+  it('lists an inline workflow and opens its node detail', async () => {
+    const r = reportRig();
+    const stop = vi.fn(() => true);
+    const run = {
+      id: 'run-1',
+      workflowId: 'inline-review',
+      status: 'running' as const,
+      startedAt: 1,
+      elapsedMs: 1_000,
+      costMicrocents: 12,
+      tokens: { input: 10, output: 4 },
+      summary: [{ nodeId: 'start', status: 'completed' as const }],
+    };
+    const opened = r.open(
+      {
+        activity: {
+          snapshot: () => ({ launching: false, active: undefined, last: undefined }),
+          watch: () => Promise.resolve(),
+          stop: () => Promise.resolve(),
+          inline: {
+            list: () => [run],
+            detail: () => run,
+            stop,
+          },
+        },
+      },
+      { kind: 'activity' },
+    );
+    expect(opened.opened).toBe(true);
+    const content = r.content(0);
+    expect(content.kind).toBe('list');
+    if (content.kind !== 'list') return;
+    expect(content.lead).toContain('1 inline workflow');
+    expect(content.lead).not.toContain('No background work');
+    expect(content.rows.map((row) => row.id)).toContain('inline:run-1');
+    r.show();
+    await settleWork();
+    r.clock.advance(600);
+    r.press('', { return: true });
+    r.show();
+    await settleWork();
+    r.clock.advance(600);
+    expect(r.host.getSnapshot().frame?.spec.id).toBe('activity-inline-run-1');
+    expect(r.words()).toContain('Workflow: inline-review');
+    expect(r.words()).toContain('+ start');
+    // Esc goes to the inline menu, where the stop action is offered.
+    r.press('', { escape: true });
+    r.press('', { downArrow: true });
+    r.press('', { return: true });
+    expect(stop).toHaveBeenCalledExactlyOnceWith('run-1');
+  });
+
+  it('says a foreground turn is running when no background work exists', () => {
+    const r = reportRig({ turn: true });
+    const opened = r.open(
+      {
+        activity: {
+          snapshot: () => ({ launching: false, active: undefined, last: undefined }),
+          watch: () => Promise.resolve(),
+          stop: () => Promise.resolve(),
+        },
+      },
+      { kind: 'activity' },
+    );
+    expect(opened.opened).toBe(true);
+    const content = r.content(0);
+    expect(content.kind).toBe('list');
+    if (content.kind !== 'list') return;
+    expect(content.lead).toContain('foreground');
+    expect(content.lead).not.toContain('No background work');
+  });
+
   it('opens a worker and shows its bounded chat flow before its result', async () => {
     const r = reportRig();
     const worker = {

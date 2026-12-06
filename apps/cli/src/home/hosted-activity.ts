@@ -5,6 +5,7 @@ import type { NativePromptFlow, NativeChordPort } from '../render/tui/native-pro
 import { flowText } from '../render/tui/flow-text.js';
 import { waitAndShowHostedResult } from '../authoring/standalone-launch.js';
 import { framedFlow } from './framed-flow.js';
+import type { InlineWorkflowActivityView } from '../chat/inline-activity.js';
 
 export interface HostedActivitySelection {
   readonly runId: string;
@@ -30,17 +31,21 @@ export interface HostedActivityPort {
   readonly watch: (selection: HostedActivitySelection) => Promise<void>;
   readonly stop: (selection: HostedActivitySelection) => Promise<void>;
   readonly delegations?: HostedActivityDelegations;
+  /** Inline workflows that ran (or are running) inside this chat's turns; read-only, operator-facing. */
+  readonly inline?: InlineWorkflowActivityView;
 }
 
 /** The `/activity` port of a chat with no hosted run: delegated workers only, and no workflow action can appear. */
 export function createDelegationsActivityPort(
   delegations: HostedActivityDelegations,
+  inline?: InlineWorkflowActivityView,
 ): HostedActivityPort {
   return {
     snapshot: () => ({ launching: false, active: undefined, last: undefined }),
     watch: () => Promise.resolve(),
     stop: () => Promise.resolve(),
     delegations,
+    ...(inline === undefined ? {} : { inline }),
   };
 }
 
@@ -58,10 +63,12 @@ export function createHostedActivityPort(input: {
   readonly flow: NativePromptFlow & NativeChordPort;
   readonly assertAdmitting: () => void;
   readonly notice: (message: string) => void;
+  readonly inline?: InlineWorkflowActivityView;
 }): HostedActivityPort {
-  const { host, db, flow, assertAdmitting, notice } = input;
+  const { host, db, flow, assertAdmitting, notice, inline } = input;
   return {
     snapshot: () => host.snapshot(),
+    ...(inline === undefined ? {} : { inline }),
     watch: async (selection) => {
       assertAdmitting();
       const state = host.snapshot();

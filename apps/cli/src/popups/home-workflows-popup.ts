@@ -418,6 +418,8 @@ export function homeWorkflowsSpec(origin: PopupOrigin): PopupSpec {
     id: 'workflows',
     title: '/workflows',
     origin,
+    // A catalogue/detail browse surface: a bottom sheet keeps the Home visible above it.
+    presentation: 'bottom',
     steps: [
       {
         name: 'Workflows',

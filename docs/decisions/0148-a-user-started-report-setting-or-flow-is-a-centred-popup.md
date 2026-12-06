@@ -230,3 +230,10 @@ cannot overlay and keeps its replacing block. This is a read-only inspection pre
 placement: the approval card, the sheets and every write/consent flow keep their existing centred or flow placement.
 The pattern follows the bottom-anchored status/todo panels of Claude Code and the bottom status area of Codex, without
 copying either's internals.
+
+### 2026-12-06 — The management browsers share the sheet
+
+The same `presentation: 'bottom'` is used by `/agents` and `/workflows`, not only `/activity`: they are read-only
+management browsers, and the person can keep the Home visible while reading them. Their lists, details and action
+letters are unchanged. Only the presentation differs; every form, chord, secret, approval and write/consent flow
+still uses the centred or in-flow placement the earlier sections define.

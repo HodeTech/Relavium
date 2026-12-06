@@ -307,6 +307,13 @@ Then the engine re-reads the checkpoint under the lease: a gate already decided,
 
 ## The Home's management popups (MVP-11 unit 8, 2026-11-27)
 
+> **2026-12-06 — the browse popups are bottom sheets.** `/agents`, `/workflows` and `/activity` ask for the
+> popup host's `presentation: 'bottom'`: the same frame and keys, anchored to the terminal's bottom edge one row
+> above the Home's status row, leaving the conversation or landing visible above. This is for read-only browsing
+> only; the approval card, the sheets, every form and every write/consent flow keep their centred or flow
+> placement. The inline renderer cannot overlay and keeps its replacing block.
+
+
 **Built on `development`** ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §10 and its 2026-11-27 note, the maintainer's ruling OD-24; [ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md)). On the Home `/help`, `/agents`, `/workflows`, `/permissions` and `/mode` are **popups**: a command the person starts, opened over the landing, closed by `Esc`, leaving nothing behind. The rule that decides the class: *a popup is what you do in at most three keys and then return to what you were doing (pick, inspect, change one thing); a screen is what you browse and work in for a while.* Only the [Runs screen](#the-runs-screen-active-and-history-mvp-8-step-4-2026-11-23-narrowed-in-mvp-11-unit-8-2026-11-27) and the run view stay screens. The popup's frame, its opening and ownership rules, its states and its residue rule are [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §1 to §6's and are not restated here; what a Home popup does is:
 
 - **Keys.** `↑`/`↓` select and `PgUp`/`PgDn` page a windowed list (`▲ N more` and `▼ N more` stand for the rows it hides); `Enter` goes to a row's detail; `Esc` steps back and closes the popup on its first step (its legend ends with the way back, `Esc back to Home`); `Ctrl+C` closes the whole popup and arms no exit window; neither confirms anything. An action letter (`[r] [x] [p] [d] [c] [h]`) is bracketed in the legend and acts only where the legend names it. The popup's top edge names the command on the left and where it came from on the right (`from Home`).

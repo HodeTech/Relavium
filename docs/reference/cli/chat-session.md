@@ -1233,12 +1233,13 @@ The full task/result contract, the read-only floor, the limits and the security 
   `Down` on an empty composer. `↑/↓` selects, `s` stops the selected live worker, `Enter` opens `/activity`,
   and `Esc` closes the dock at an idle prompt (mid-turn `Esc` remains the abort). The dock works in the Home
   chat and a stand-alone `relavium chat`, and it is available while a turn runs.
-- `/activity` also opens in a stand-alone chat (the workflow half is absent there). It shows each worker's
-  state, elapsed time, spend, tools, a pending question and its authorized result, wraps the full result
-  instead of clipping one line, offers `[c] copy`, and can stop a worker without spending a parent turn. Opening a
-  worker now leads with its **chat flow** (assistant text, tool calls and results, relayed questions and answers,
-  host notices), then its result; the flow is bounded, process-local and operator-only, and is never part of
-  `delegation_status` or the parent model's context.
+- `/activity` also opens in a stand-alone chat (the workflow half is absent there). It lists delegated workers
+  **and** the inline workflows that ran inside this chat's turns. A running inline workflow shows its completed
+  nodes, elapsed time and spend; `Enter` opens its node summary, bounded output and a stop action. It never says
+  `No background work in this chat` while a turn is running with no background workers: it says the turn is in
+  the foreground instead. Each worker row opens on its **chat flow** (assistant text, tool calls and results,
+  relayed questions and answers, host notices), then its result; the flow is bounded, process-local and
+  operator-only, and is never part of `delegation_status` or the parent model's context.
 - A completed one-off specialist may be saved with `save_agent` after the model asks. The write is
   `fs_write`-governed, so the operator approves it: `.relavium/agents/<id>.agent.yaml` for the project, or
   a tool-free personal-library copy. A specialist with tools can be saved to the project only.

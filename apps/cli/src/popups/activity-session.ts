@@ -1,6 +1,7 @@
 import type { DelegationSnapshot } from '@relavium/shared';
 import type { StatusGlyphRole } from '../render/tui/glyphs.js';
 import type { HostedActivityPort, HostedActivitySelection } from '../home/hosted-activity.js';
+import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
 import { flowText } from '../render/tui/flow-text.js';
 import { formatElapsed, formatUsd } from '../render/notation.js';
 import { wrapRows } from './frame-model.js';
@@ -77,6 +78,136 @@ function workerReport(worker: DelegationSnapshot, result: string | undefined): r
     ...(result === undefined ? [] : ['', 'Result:', result]),
   ];
   return lines.flatMap((line) => wrapRows(line, SETTINGS_REPORT_WIDTH));
+}
+
+
+function inlineStatusWord(run: InlineWorkflowSnapshot): string {
+  switch (run.status) {
+    case 'running':
+      return 'running';
+    case 'completed':
+      return 'completed';
+    case 'failed':
+      return 'failed';
+    case 'cancelled':
+      return 'cancelled';
+  }
+}
+
+function inlineRole(run: InlineWorkflowSnapshot): StatusGlyphRole {
+  switch (run.status) {
+    case 'running':
+      return 'running';
+    case 'completed':
+      return 'completed';
+    case 'failed':
+      return 'failed';
+    case 'cancelled':
+      return 'cancelled';
+  }
+}
+
+function inlineDetail(run: InlineWorkflowSnapshot): string {
+  const done = run.summary.filter((node) => node.status === 'completed').length;
+  return [
+    inlineStatusWord(run),
+    `${String(done)}/${String(run.summary.length)} nodes`,
+    formatElapsed(run.elapsedMs),
+    formatUsd(run.costMicrocents),
+  ].join(' · ');
+}
+
+function inlineReport(run: InlineWorkflowSnapshot): readonly string[] {
+  const outputs =
+    run.outputs === undefined ? [] : ['', 'Outputs:', ...JSON.stringify(run.outputs, null, 2).split('\n')];
+  const lines = [
+    `Workflow: ${run.workflowId}`,
+    `Id: ${run.id}`,
+    `Status: ${inlineStatusWord(run)}`,
+    `Elapsed: ${formatElapsed(run.elapsedMs)}`,
+    `Spend: ${formatUsd(run.costMicrocents)} · ${String(run.tokens.input)} input tokens · ${String(run.tokens.output)} output tokens`,
+    ...(run.reason === undefined ? [] : ['Reason:', run.reason]),
+    '',
+    'Nodes:',
+    ...(run.summary.length === 0
+      ? ['No node has reported yet.']
+      : run.summary.map(
+          (node) =>
+            `${node.status === 'completed' ? '+' : node.status === 'failed' ? 'x' : '-'} ${node.nodeId}`,
+        )),
+    ...outputs,
+  ];
+  return lines.flatMap((line) => wrapRows(line, SETTINGS_REPORT_WIDTH));
+}
+
+function openInline(
+  request: ReportOpenRequest,
+  context: PopupContext,
+  port: HostedActivityPort,
+  run: InlineWorkflowSnapshot,
+): PopupOpenResult {
+  const lines = inlineReport(run);
+  const rows = [
+    { id: 'detail', label: 'Read detail', detail: 'Node summary, spend and bounded output.' },
+    ...(run.status === 'running'
+      ? [{ id: 'stop', label: 'Stop inline workflow', detail: 'Cancel the foreground run.' }]
+      : []),
+    { id: 'close', label: 'Close' },
+  ];
+  const spec: PopupSpec = {
+    id: `activity-inline-${run.id}`,
+    title: '/activity',
+    origin: request.origin,
+    initialStep: 1,
+    steps: [
+      {
+        name: 'Inline workflow',
+        content: {
+          kind: 'list',
+          lead: inlineDetail(run),
+          heading: {
+            status: inlineRole(run),
+            statusWord: inlineStatusWord(run),
+            text: run.workflowId,
+          },
+          rows,
+        },
+        enter: 'continue',
+      },
+      {
+        name: 'Detail',
+        content: { kind: 'report', lines, page: true },
+        back: 0,
+        controls: copyControlsFor({ kind: 'report' }),
+      },
+    ],
+  };
+  return context.openChild(spec, {
+    enter: (child, row) => {
+      if (child.stepIndex() === 1) {
+        child.close();
+        return;
+      }
+      if (row?.id === 'detail') {
+        child.goToStep(1);
+        return;
+      }
+      if (row?.id === 'stop') {
+        const stopped = port.inline?.stop(run.id) === true;
+        child.close(
+          stopped
+            ? 'Stop requested for the inline workflow.'
+            : 'The inline workflow had already settled; nothing was stopped.',
+        );
+        return;
+      }
+      child.close();
+    },
+    control: (child, key) => {
+      if (key !== 'c' || child.stepIndex() !== 1) return;
+      copyReport(child, request.port, 'Inline workflow', lines);
+    },
+  });
 }
 
 function openWorker(
@@ -252,6 +383,7 @@ export function openHostedActivityPopup(
 ): PopupOpenResult {
   const state = port.snapshot();
   const workers = port.delegations?.list() ?? [];
+  const inlineRuns = port.inline?.list() ?? [];
   const shown = state.active ?? (state.launching ? undefined : state.last);
   const selection: HostedActivitySelection | undefined =
     shown?.runId === undefined ? undefined : { runId: shown.runId, leg: shown.leg };
@@ -265,6 +397,16 @@ export function openHostedActivityPopup(
         status: statusRole(worker),
         words: worker.question === undefined ? statusWord(worker) : 'waiting',
         after: formatElapsed(worker.elapsedMs),
+      },
+    })),
+    ...inlineRuns.map((run) => ({
+      id: `inline:${run.id}`,
+      label: `${run.workflowId} · ${inlineStatusWord(run)}`,
+      detail: inlineDetail(run),
+      tail: {
+        status: inlineRole(run),
+        words: inlineStatusWord(run),
+        after: formatElapsed(run.elapsedMs),
       },
     })),
     ...(selection === undefined
@@ -288,15 +430,21 @@ export function openHostedActivityPopup(
   const pieces: string[] = [];
   if (workers.length > 0)
     pieces.push(`${workers.length} delegated worker${workers.length === 1 ? '' : 's'}`);
+  if (inlineRuns.length > 0)
+    pieces.push(`${inlineRuns.length} inline workflow${inlineRuns.length === 1 ? '' : 's'}`);
   if (selection !== undefined) pieces.push(`workflow ${flowText(selection.runId)} · ${status}`);
   const lead =
     pieces.length > 0
       ? pieces.join(' · ')
       : state.launching
         ? 'Workflow is starting. Reopen /activity when it starts.'
-        : 'No background work in this chat.';
+        : request.turnInFlight()
+          ? 'This turn is running in the foreground; no background workers.'
+          : 'No background work in this chat.';
   const selectedWorkerId = (rowId: string): string | undefined =>
     rowId.startsWith('delegate:') ? rowId.slice('delegate:'.length) : undefined;
+  const selectedInlineId = (rowId: string): string | undefined =>
+    rowId.startsWith('inline:') ? rowId.slice('inline:'.length) : undefined;
   return request.host.openForUser(
     {
       id: 'activity',
@@ -316,6 +464,12 @@ export function openHostedActivityPopup(
         if (workerId !== undefined) {
           const worker = workers.find((candidate) => candidate.id === workerId);
           if (worker !== undefined) openWorker(request, context, port, worker);
+          return;
+        }
+        const inlineId = selectedInlineId(row?.id ?? '');
+        if (inlineId !== undefined) {
+          const run = inlineRuns.find((candidate) => candidate.id === inlineId);
+          if (run !== undefined) openInline(request, context, port, run);
           return;
         }
         if (selection === undefined || request.turnInFlight()) return;

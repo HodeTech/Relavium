@@ -29,6 +29,12 @@ export interface InlineWorkflowInput {
   readonly parentCapMicrocents?: number | undefined;
   readonly parentSpentMicrocents: () => number;
   readonly signal?: AbortSignalLike | undefined;
+  /** Called after the generated policy accepted the document, before the engine starts. */
+  readonly onStart?: (workflowId: string) => void;
+  readonly onNode?: (
+    nodeId: string,
+    status: 'completed' | 'failed' | 'skipped',
+  ) => void;
 }
 
 /** A blocking inline run must end; a person can always stop the parent turn to cancel it earlier. */
@@ -113,6 +119,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       ...(budget === undefined ? {} : { budget }),
     },
   };
+  input.onStart?.(workflow.workflow.id);
   let engine: Awaited<ReturnType<typeof buildEngine>>;
   try {
     engine = await buildEngine({
@@ -160,12 +167,15 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       switch (event.type) {
         case 'node:completed':
           summary.set(event.nodeId, 'completed');
+          input.onNode?.(event.nodeId, 'completed');
           break;
         case 'node:failed':
           summary.set(event.nodeId, 'failed');
+          input.onNode?.(event.nodeId, 'failed');
           break;
         case 'node:skipped':
           summary.set(event.nodeId, 'skipped');
+          input.onNode?.(event.nodeId, 'skipped');
           break;
         case 'run:completed':
           completed = event;
