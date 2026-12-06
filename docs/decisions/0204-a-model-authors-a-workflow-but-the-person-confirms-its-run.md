@@ -41,16 +41,19 @@ workflow node):
   parent turn on a `chat-read-only` host (filesystem read/list and the pre-approved read-only `git_status`; no write,
   model command, egress or OS arm) and returns its output nodes, node summary, spend, tokens and duration to the
   model. A second run in the same turn is admitted against the parent's realized spend plus conservative
-  commitments. The form is a foreground action bounded by the run's wall clock (default 15 minutes, capped at 30)
-  and a `fail` budget derived from the workflow's own cap and the parent chat's remaining cap; an unpriced model is
-  refused rather than silently bypassing the cap, and a parent-turn abort cancels the engine.
+  commitments. The form is a foreground action bounded by the run's wall clock (default 15 minutes, capped at 30).
+  When a budget exists — the workflow declares a cap or the parent chat has a positive cap — it is a `fail` budget
+  derived from those caps, and an unpriced model is refused rather than silently bypassing it. With neither cap, no
+  budget is installed and the unpriced model is not refused; the wall clock still bounds the run. A parent-turn abort
+  cancels the engine.
 
 The model's tool result for the saved-slug form says the run is queued and that the launch view must confirm it; the
 assistant must not claim that workflow ran before that confirmation. The inline form needs no launch confirmation
 because it saves nothing and has no input/secret surface of its own: its safety is the generated read-only policy
 plus the read-only host, and its whole interaction is the model's tool call inside the turn. Its status, node
-summary and bounded output are operator-readable in `/activity` for the chat's lifetime; it creates no project file,
-catalog entry or durable run record beyond the parent session's cost ledger. The workflow tools are not part of the
+summary and bounded output are operator-readable in `/activity`; the store keeps the newest eight inline runs, so a
+ninth removes the oldest settled run's summary and output even while the chat remains open. It creates no project
+file, catalog entry or durable run record beyond the parent session's cost ledger. The workflow tools are not part of the
 delegated-worker grant, so nesting can never acquire authoring or launch authority.
 
 **Not decided here.** This ADR does not implement the `subworkflow` node, `schema_version` 1.1, dynamic
@@ -77,8 +80,8 @@ settled; this ADR fixes its current boundary, not a wider removal of confirmatio
   page, and it is why the saved-slug form keeps its independent launch confirmation.
 - A saved-slug run still needs the person's confirmation, so "the agent executed it" means "the agent prepared and
   requested it, and the person confirmed the launch". The tool result and the prompt say so.
-- An inline run has no durable run record of its own: its node summary and bounded output live in `/activity` for the
-  chat's lifetime, and its spend lives in the parent session's ledger.
+- An inline run has no durable run record of its own: `/activity` keeps its node summary and bounded output for the
+  newest eight runs (a ninth drops the oldest settled one), and its spend lives in the parent session's ledger.
 - A saved workflow is a project file, so deleting or changing it is an ordinary reviewed filesystem action; there is
   no private draft or one-off run artifact in this increment.
 
@@ -86,10 +89,11 @@ settled; this ADR fixes its current boundary, not a wider removal of confirmatio
 > guards: the policy refuses an effectful grant, secret, MCP server, output `save_to`, effectful `workflow.tools`
 > block and human gate; the host cannot write, run a model command, reach the network or the OS clipboard even if a
 > future policy gap allowed a grant. Its grants are also clamped to the read-only tools the parent chat itself offers.
-> The run has an absolute wall clock (default 15 minutes, capped at 30) and a `fail` budget derived from the
-> workflow's own cap and the parent chat's remaining cap; an unpriced model is refused rather than silently bypassing
-> the cap, and a parent-turn abort cancels the engine through the run handle. Its status, node summary and bounded
-> output are operator-readable in `/activity`; it has no separate transcript surface and is never part of
+> The run has an absolute wall clock (default 15 minutes, capped at 30). When a budget exists — the workflow declares
+> a cap or the parent chat has a positive cap — it is a `fail` budget derived from those caps, an unpriced model is
+> refused, and no budget is installed when neither cap is set, so the unpriced model is not refused then. A parent-turn
+> abort cancels the engine through the run handle. Its status, node summary and bounded output are operator-readable
+> in `/activity`, which keeps the newest eight inline runs; it has no separate transcript surface and is never part of
 > `delegation_status`. Realized spend is recorded per egress in the parent session's durable ledger and folded into
 > the parent governor; a conservative commitment is written through the parent's own ADR-0074 writer. The next parent
 > egress and a resume both see them. The independent 2.6.O security sitting remains owed.

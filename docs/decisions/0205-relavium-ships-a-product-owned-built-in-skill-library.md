@@ -3,7 +3,7 @@
 - **Status:** Accepted; amends [ADR-0152](0152-skills-are-a-catalog-the-model-and-the-user-can-open.md)
 - **Date:** 2026-12-06
 - **Deciders:** maintainer, implementation review
-- **Related:** [ADR-0149](0149-the-model-request-has-a-labelled-context-region.md), [ADR-0151](0151-instruction-like-sources-are-consented-by-content-hash.md), [ADR-0204](0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md)
+- **Related:** [ADR-0149](0149-the-model-request-has-a-labelled-context-region.md), [ADR-0151](0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md), [ADR-0204](0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md)
 
 ## Context
 

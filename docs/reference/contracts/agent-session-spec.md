@@ -1051,9 +1051,10 @@ of every later request.
 1. **Activation** is by `use_skill` (the model), `/skills <name>` (the person), a file-touching tool whose path matches a rule's globs, or a
    nested instruction file met under a touched directory. Rows are written in the activating turn's own transaction, so a rolled-back turn
    leaves none (decided by the drafting pass; **OD-SES5 is closed** by this sentence, and [database-schema.md](../shared-core/database-schema.md) OD-D5 says the same).
-2. **Re-projection is hash-verified.** At resume and at an explicit reload (`/context [r]`) the host re-reads each `rel_path`, hashes the bytes once and
-   projects the item only if the digest equals the recorded `sha256` **and** the consent ledger covers that digest. **`/clear` empties the active set**
-   (the rows go with it) and re-reads nothing. A changed, missing, unreadable or unconsented item is **dropped from the set** with one visible line
+2. **Re-projection is hash-verified.** At resume and at an explicit reload (`/context [r]`) the host re-reads each file-backed `rel_path`, hashes
+   the bytes once and projects the item only if the digest equals the recorded `sha256` **and** the consent ledger covers that digest. A built-in
+   skill has no file or consent entry: it is verified by its product identity and package digest instead. **`/clear` empties the active set**
+   (the rows go with it) and re-reads nothing. A changed, missing, unreadable or unconsented file-backed item is **dropped from the set** with one visible line
    (`<name> changed since it was activated · use it again to reload`), counted as skipped in `session:context_loaded` and listed by `/context`, and
    **its row is deleted at once**, so it does not come back by itself when the file returns to the recorded bytes: using it again activates it anew
    (a changed project file then needs consent as a new hash; [ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) owns the rule).

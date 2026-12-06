@@ -1142,16 +1142,17 @@ inline runs and the workflow already owned by the Home
 ([ADR-0139](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)).
 Open it by typing the word, using the palette's Inspect group, or pressing
 `Down` on an empty composer when this chat has work. It also opens **while a
-turn runs**: the view is a read-only inspection, and only the turn-gate refusal
-is bypassed for it (every other refusal — a card, a sheet, an armed step,
-another popup — still applies). In the alternate screen it is a **bottom
+turn runs** as an inspection; only the saved-workflow watch/stop action waits
+for the turn to end. Worker and inline stop requests are operator actions and
+remain available. Every other refusal — a card, a sheet, an armed step, another
+popup — still applies. In the alternate screen it is a **bottom
 sheet**: the same frame, its standard sheet width, anchored one row above the
 Home's status row, so the conversation stays visible above it; the inline
 renderer keeps its replacing block. `←/→` switch tabs, `↑/↓` select, `Enter`
 opens the selected item, `[r]` refreshes the live lists and `[s]` stops a live
-worker, inline run or hosted leg. Its workflow actions keep the turn-in-flight
-check, so a stop or watch is not started from a view opened during a running
-turn. The Workflows tab names the current run or the last settled leg; it is
+worker, inline run or hosted leg. Its saved-workflow watch/stop actions keep
+the turn-in-flight check, so a saved stop or watch is not started from a view
+opened during a running turn; worker and inline stop requests remain available. The Workflows tab names the current run or the last settled leg; it is
 not the full history browser. A launch still uses the normal reviewed
 definition, inputs and separate run confirmation.
 
@@ -1194,9 +1195,11 @@ causes before it writes.
   The generated policy forbids secrets, MCP, output writes and effect policies,
   and a `human_gate` is refused before the engine starts, so the run cannot
   pause or widen the parent's authority. Its grants are clamped to the read-only
-  tools this chat itself offers, a parent cost cap and the run's wall clock bound
-  it, and its spend is written to the parent session's durable ledger so the cap
-  and a resume both see it. The person can stop the parent turn to cancel it.
+  tools this chat itself offers. A configured parent cost cap, when set, and the
+  run's wall clock bound it; the inline runner has no independent default cost
+  cap. Its spend is written to the parent session's durable ledger regardless of
+  whether a cap exists, so the cap (when set) and a resume both see it. The
+  person can stop the parent turn to cancel it.
 - `run_workflow { workflow }` instead takes a **catalog slug**, never a path. It
   queues the request; after the turn the host opens the ordinary launch view,
   which shows the saved workflow, asks for declared inputs and secret slots,
