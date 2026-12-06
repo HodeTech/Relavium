@@ -98,8 +98,9 @@ export function assertReviewedRoute(
   // checks on top.
   if (
     facts.verifiedTextChatRoute?.(provider, model) !== true ||
-    (capability !== undefined &&
-      (capability.media.surface === 'generative' || (usesTools && !capability.tools)))
+    (capability === undefined
+      ? usesTools
+      : capability.media.surface === 'generative' || (usesTools && !capability.tools))
   )
     throw new GeneratedPolicyError(
       'model',

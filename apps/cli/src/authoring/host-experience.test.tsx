@@ -107,6 +107,7 @@ it.each(['home-chat', 'standalone'] as const)(
       action({
         unwired: [],
         maxOutputTokens: () => 4096,
+        verifiedTextChatRoute: () => true,
         catalog: () => CHAT_TEXT_CAPABILITY_FLAGS,
       }),
     );

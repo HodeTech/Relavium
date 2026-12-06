@@ -148,6 +148,7 @@ describe('authoring native review', () => {
       const facts = vi.spyOn(preflight, 'withAuthoringFacts').mockImplementation((_home, action) =>
         action({
           unwired: [],
+          verifiedTextChatRoute: () => true,
           catalog: (candidate, route) =>
             candidate === model && route === provider
               ? {

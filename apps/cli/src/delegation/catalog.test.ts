@@ -157,6 +157,7 @@ describe('the reviewed save', () => {
       action({
         unwired: [],
         maxOutputTokens: () => 1024,
+        verifiedTextChatRoute: () => true,
         catalog: (model, provider) =>
           provider === 'anthropic' && model === 'claude-sonnet-4-6'
             ? {

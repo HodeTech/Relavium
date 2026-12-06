@@ -25,6 +25,9 @@ describe('private draft preview', () => {
       action({
         unwired: [],
         maxOutputTokens: () => 1024,
+        verifiedTextChatRoute: (provider, model) =>
+          (provider === 'anthropic' && ['claude-sonnet-4-6', 'claude-haiku-4-5'].includes(model)) ||
+          (provider === 'openai' && model === 'gpt-4.1'),
         catalog: (model, provider) =>
           (provider === 'anthropic' && ['claude-sonnet-4-6', 'claude-haiku-4-5'].includes(model)) ||
           (provider === 'openai' && model === 'gpt-4.1')

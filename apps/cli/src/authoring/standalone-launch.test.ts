@@ -186,6 +186,7 @@ describe('standalone authoring uses the normal run launch', () => {
     const facts = vi.spyOn(preflight, 'withAuthoringFacts').mockImplementation((_home, action) =>
       action({
         unwired: [],
+        verifiedTextChatRoute: () => true,
         catalog: (candidate, provider) =>
           candidate === model && provider === 'anthropic' ? CHAT_TEXT_CAPABILITY_FLAGS : undefined,
       }),

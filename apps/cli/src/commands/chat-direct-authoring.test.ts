@@ -78,6 +78,8 @@ beforeEach(() => {
     action({
       unwired: [],
       maxOutputTokens: () => 4096,
+      verifiedTextChatRoute: (provider, model) =>
+        provider === 'anthropic' && model === DEFAULT_CHAT_MODEL,
       catalog: (model, provider) =>
         model === DEFAULT_CHAT_MODEL && provider === 'anthropic'
           ? CHAT_TEXT_CAPABILITY_FLAGS
