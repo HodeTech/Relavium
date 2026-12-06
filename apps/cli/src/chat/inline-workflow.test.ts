@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { LlmProvider, StreamChunk } from '@relavium/llm';
-import { afterEach, describe, expect, it } from 'vitest';
+import { ownUsageEvidence, type LlmProvider, type StreamChunk } from '@relavium/llm';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { scriptedResolver, stop, textTurn } from './test-support.js';
@@ -129,28 +129,39 @@ describe('an inline generated workflow', () => {
   });
 
   it('returns the cost already paid before a timeout, not zero', async () => {
-    const { cwd, home } = root();
-    let calls = 0;
-    const provider: LlmProvider = {
-      id: 'anthropic',
-      supports: CHAT_TEXT_CAPABILITY_FLAGS,
-      generate: () => {
-        throw new Error('the inline path streams');
-      },
-      stream: () => {
-        calls += 1;
-        return (async function* (): AsyncGenerator<StreamChunk> {
-          if (calls === 1) {
-            for (const chunk of textTurn('paid work')) yield chunk;
-            return;
-          }
-          yield { type: 'text_delta', text: 'still working' };
-          await new Promise((resolve) => setTimeout(resolve, 500));
-          yield stop('stop');
-        })();
-      },
-    };
-    const workflow = `schema_version: '1.0'
+    vi.useFakeTimers();
+    try {
+      const { cwd, home } = root();
+      let calls = 0;
+      let secondStarted: () => void = () => undefined;
+      const started = new Promise<void>((resolve) => {
+        secondStarted = resolve;
+      });
+      let releaseSecond: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        releaseSecond = resolve;
+      });
+      const provider: LlmProvider = {
+        id: 'anthropic',
+        supports: CHAT_TEXT_CAPABILITY_FLAGS,
+        generate: () => {
+          throw new Error('the inline path streams');
+        },
+        stream: () => {
+          calls += 1;
+          return (async function* (): AsyncGenerator<StreamChunk> {
+            if (calls === 1) {
+              for (const chunk of textTurn('paid work')) yield chunk;
+              return;
+            }
+            yield { type: 'text_delta', text: 'still working' };
+            secondStarted();
+            await gate;
+            yield stop('stop');
+          })();
+        },
+      };
+      const workflow = `schema_version: '1.0'
 workflow:
   id: inline-timeout
   timeout_ms: 100
@@ -170,21 +181,74 @@ workflow:
     - { from: first, to: second }
     - { from: second, to: result }
 `;
+      const pending = runInlineWorkflow({
+        yaml: workflow,
+        providers: {
+          resolveProvider: (requested) => (requested === 'anthropic' ? provider : undefined),
+          keyFor: () => 'test-key',
+        },
+        workspaceDir: cwd,
+        fsScopeTier: 'sandboxed',
+        homeDir: home,
+        parentSpentMicrocents: () => 0,
+      });
+      await started;
+      await vi.advanceTimersByTimeAsync(100);
+      releaseSecond();
+      const result = await pending;
+      expect(result.status).toBe('failed');
+      if (result.status !== 'failed') return;
+      expect(result.reason).toContain('time limit');
+      expect(result.costMicrocents).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not report a clean completion when the parent cost write rejects', async () => {
+    const { cwd, home } = root();
     const result = await runInlineWorkflow({
-      yaml: workflow,
-      providers: {
-        resolveProvider: (requested) => (requested === 'anthropic' ? provider : undefined),
-        keyFor: () => 'test-key',
-      },
+      yaml: WORKFLOW,
+      providers: scriptedResolver([textTurn('the inline answer')]),
       workspaceDir: cwd,
       fsScopeTier: 'sandboxed',
       homeDir: home,
       parentSpentMicrocents: () => 0,
+      onCost: () => Promise.reject(new Error('the ledger is unavailable')),
     });
     expect(result.status).toBe('failed');
     if (result.status !== 'failed') return;
-    expect(result.reason).toContain('time limit');
-    expect(result.costMicrocents).toBeGreaterThan(0);
+    expect(result.cancelled).toBeUndefined();
+    expect(result.reason).toContain('cost could not be recorded');
+  });
+
+  it('does not report a clean completion when a parent commitment write rejects', async () => {
+    const { cwd, home } = root();
+    const withBudget = WORKFLOW.replace(
+      '  agents:',
+      '  budget: { max_cost_microcents: 100000000, on_exceed: fail }\n  agents:',
+    );
+    const missingUsage: StreamChunk[] = [
+      { type: 'text_delta', text: 'no usage' },
+      {
+        type: 'stop',
+        stopReason: 'stop',
+        usage: ownUsageEvidence({ kind: 'missing', reason: 'not_reported' }),
+      },
+    ];
+    const result = await runInlineWorkflow({
+      yaml: withBudget,
+      providers: scriptedResolver([missingUsage]),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentSpentMicrocents: () => 0,
+      onCommitment: () => Promise.reject(new Error('the commitment ledger is unavailable')),
+    });
+    expect(result.status, result.status === 'refused' ? result.reason : '').toBe('failed');
+    if (result.status !== 'failed') return;
+    expect(result.cancelled).toBeUndefined();
+    expect(result.reason).toContain('cost could not be recorded');
   });
 
   it('refuses an effectful grant and a human gate before building an engine', async () => {

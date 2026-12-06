@@ -597,6 +597,14 @@ function buildSessionRuntime(
    * engine keeps its own cumulative, so `costMicrocents` is the per-egress increment the ledger expects.
    */
   recordInlineCost: (cost: import('./inline-workflow.js').InlineWorkflowCost) => Promise<void>;
+  /** Forward one inline attempt's pending usage receipt to a parent receipt. */
+  recordInlineUsagePending: (
+    pending: import('./inline-workflow.js').InlineWorkflowUsagePending,
+  ) => Promise<void>;
+  /** Forward one inline attempt's disposition to the parent receipt. */
+  recordInlineUsageDisposition: (
+    disposition: import('./inline-workflow.js').InlineWorkflowUsageDisposition,
+  ) => Promise<void>;
   requestContextState: ChatRequestContext | undefined;
   notes: ChatNotes | undefined;
   undo: ChatUndo | undefined;
@@ -1192,6 +1200,8 @@ function buildSessionRuntime(
   };
   let cumulativeCost = 0;
   let accountingSnapshot: SessionAccountingSnapshot | undefined;
+  /** Inline charges written since the last store snapshot; reset when the snapshot absorbs them. */
+  let inlineLedgerMicrocents = 0;
   let accountingFailure: { readonly cause: unknown } | undefined;
   let publicationFailure: Error | undefined;
   let publicationUncertain = false;
@@ -1211,6 +1221,8 @@ function buildSessionRuntime(
   };
   const refreshAccounting = (): void => {
     accountingSnapshot = usageWriter?.readSnapshot?.();
+    // The snapshot is the store's additive total, so it already includes every inline row written before it.
+    inlineLedgerMicrocents = 0;
     publicationUncertain = false;
   };
   const accountingFields = () => {
@@ -1296,19 +1308,58 @@ function buildSessionRuntime(
    * wants the per-egress increment. A failed write rejects to the inline runner, which stops the run; the cap
    * still counts the amount, because an unrecorded bill must not buy headroom.
    */
+  const inlineUsageReceipts = new Map<UsageInvocation, UsageInvocation>();
+  const inlineUsageByNode = new Map<string, UsageInvocation>();
+  const recordInlineUsagePending = async (
+    pending: import('./inline-workflow.js').InlineWorkflowUsagePending,
+  ): Promise<void> => {
+    if (usageWriter === undefined) return;
+    const parent = await moneyPort.beginUsageInvocation?.({
+      nodeId: `inline:${pending.nodeId}`,
+      model: pending.model,
+      round: 1,
+      chainAttempt: 1,
+    });
+    if (parent !== undefined) {
+      inlineUsageReceipts.set(pending.invocation, parent);
+      inlineUsageByNode.set(`inline:${pending.nodeId}`, parent);
+    }
+  };
+  const recordInlineUsageDisposition = async (
+    disposition: import('./inline-workflow.js').InlineWorkflowUsageDisposition,
+  ): Promise<void> => {
+    const parent =
+      inlineUsageReceipts.get(disposition.invocation) ??
+      inlineUsageByNode.get(`inline:${disposition.nodeId}`);
+    if (parent === undefined) return;
+    inlineUsageReceipts.delete(disposition.invocation);
+    inlineUsageByNode.delete(`inline:${disposition.nodeId}`);
+    await moneyPort.usageDisposition?.({
+      nodeId: `inline:${disposition.nodeId}`,
+      model: disposition.model,
+      invocation: parent,
+      disposition: disposition.disposition,
+      ...(disposition.receiptPending === true ? { receiptPending: true as const } : {}),
+    });
+  };
   const recordInlineCost = async (
     cost: import('./inline-workflow.js').InlineWorkflowCost,
   ): Promise<void> => {
     governor?.recordExternalCost(cost.costMicrocents);
     if (usageWriter === undefined) return;
-    const invocation = await observeAccounting(() =>
-      requiredUsageWriter().begin({
-        nodeId: `inline:${cost.nodeId}`,
-        model: cost.model,
-        round: 1,
-        chainAttempt: 1,
-      }),
-    );
+    const mapped =
+      (cost.invocation === undefined ? undefined : inlineUsageReceipts.get(cost.invocation)) ??
+      inlineUsageByNode.get(`inline:${cost.nodeId}`);
+    const invocation =
+      mapped ??
+      (await observeAccounting(() =>
+        requiredUsageWriter().begin({
+          nodeId: `inline:${cost.nodeId}`,
+          model: cost.model,
+          round: 1,
+          chainAttempt: 1,
+        }),
+      ));
     await observeAccounting(async () =>
       requiredUsageWriter().record(
         {
@@ -1642,6 +1693,8 @@ function buildSessionRuntime(
     host,
     governor,
     recordInlineCost,
+    recordInlineUsagePending,
+    recordInlineUsageDisposition,
     requestContextState,
     notes,
     undo,
@@ -2010,6 +2063,14 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   };
   let workflowGovernor: GovernorWiring | undefined;
   let recordInlineCost: ((cost: InlineWorkflowCost) => Promise<void>) | undefined;
+  let recordInlineUsagePending:
+    | ((pending: import('./inline-workflow.js').InlineWorkflowUsagePending) => Promise<void>)
+    | undefined;
+  let recordInlineUsageDisposition:
+    | ((
+        disposition: import('./inline-workflow.js').InlineWorkflowUsageDisposition,
+      ) => Promise<void>)
+    | undefined;
   // Late-bound after `narrowToWired`: the inline check runs during a turn, never before the builder returns.
   let parentOfferedTools: readonly string[] | undefined;
   let inlineWorkflowCost = 0;
@@ -2046,6 +2107,12 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       signal,
       onCost: async (cost) => {
         await recordInlineCost?.(cost);
+      },
+      onUsagePending: async (pending) => {
+        await recordInlineUsagePending?.(pending);
+      },
+      onUsageDisposition: async (disposition) => {
+        await recordInlineUsageDisposition?.(disposition);
       },
       onCommitment: async (commitment) => {
         await workflowGovernor?.recordExternalCommitment(commitment);
@@ -2090,6 +2157,8 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     );
     workflowGovernor = runtime.governor;
     recordInlineCost = runtime.recordInlineCost;
+    recordInlineUsagePending = runtime.recordInlineUsagePending;
+    recordInlineUsageDisposition = runtime.recordInlineUsageDisposition;
     const {
       attachUsageWriter,
       whenHostSafeToClose,
@@ -2549,6 +2618,14 @@ export async function buildResumedChatSession(
   delete context.variables; // Historical variables are never replayed.
   let workflowGovernor: GovernorWiring | undefined;
   let recordInlineCost: ((cost: InlineWorkflowCost) => Promise<void>) | undefined;
+  let recordInlineUsagePending:
+    | ((pending: import('./inline-workflow.js').InlineWorkflowUsagePending) => Promise<void>)
+    | undefined;
+  let recordInlineUsageDisposition:
+    | ((
+        disposition: import('./inline-workflow.js').InlineWorkflowUsageDisposition,
+      ) => Promise<void>)
+    | undefined;
   // Late-bound after `narrowToWired`: the inline check runs during a turn, never before the builder returns.
   let parentOfferedTools: readonly string[] | undefined;
   let inlineWorkflowCost = 0;
@@ -2583,6 +2660,12 @@ export async function buildResumedChatSession(
       signal,
       onCost: async (cost) => {
         await recordInlineCost?.(cost);
+      },
+      onUsagePending: async (pending) => {
+        await recordInlineUsagePending?.(pending);
+      },
+      onUsageDisposition: async (disposition) => {
+        await recordInlineUsageDisposition?.(disposition);
       },
       onCommitment: async (commitment) => {
         await workflowGovernor?.recordExternalCommitment(commitment);
@@ -2627,6 +2710,8 @@ export async function buildResumedChatSession(
       host,
       governor,
       recordInlineCost: recordInlineCostFn,
+      recordInlineUsagePending: recordInlineUsagePendingFn,
+      recordInlineUsageDisposition: recordInlineUsageDispositionFn,
       attachDurabilityProbe,
       attachEffectJournal,
       attachEffectTurnAllocator,
@@ -2655,6 +2740,8 @@ export async function buildResumedChatSession(
     );
     workflowGovernor = governor;
     recordInlineCost = recordInlineCostFn;
+    recordInlineUsagePending = recordInlineUsagePendingFn;
+    recordInlineUsageDisposition = recordInlineUsageDispositionFn;
     // The same late-bound producer-await slot as the fresh-session path (`CR-30`), declared again because
     // this is a separate function. A resumed session streams exactly like a new one, so leaving it out
     // would have shipped the bound on one of the two ways a chat starts.
@@ -2923,12 +3010,17 @@ export function buildGovernorWiring(
     recordExternalCommitment: async (commitment) => {
       // Count it in memory FIRST: a failed write must not reopen headroom for money already committed.
       governor.recordExternalConservativeCost(commitment.estimateMicrocents);
-      if (writeCommitment === undefined) {
-        throw new Error(
-          'a conservative commitment was made before the session persister was attached',
-        );
+      try {
+        if (writeCommitment === undefined) {
+          throw new Error(
+            'a conservative commitment was made before the session persister was attached',
+          );
+        }
+        await writeCommitment(commitment);
+      } catch (cause) {
+        governor.noteExternalCommitmentFailure(cause);
+        throw cause;
       }
-      await writeCommitment(commitment);
     },
     get realizedCostMicrocents() {
       return governor.realizedCostMicrocents;

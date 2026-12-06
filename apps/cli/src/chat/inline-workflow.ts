@@ -5,7 +5,12 @@ import type {
   RunWorkflowResult,
   WorkflowDefinition,
 } from '@relavium/core';
-import type { AbortSignalLike, RunEvent } from '@relavium/shared';
+import type {
+  AbortSignalLike,
+  RunEvent,
+  UsageDisposition,
+  UsageInvocation,
+} from '@relavium/shared';
 import type { InlineWorkflowDefinition } from './inline-activity.js';
 
 import { workflowIssueText } from '../authoring/issue-text.js';
@@ -36,6 +41,12 @@ export interface InlineWorkflowInput {
   readonly onNode?: (nodeId: string, status: 'completed' | 'failed' | 'skipped') => void;
   /** Each billed egress of the inline run, in order, for the parent session's durable ledger. */
   readonly onCost?: (cost: InlineWorkflowCost) => void | Promise<void>;
+  /** One attempt's pending usage receipt, forwarded to the parent session's own receipt. */
+  readonly onUsagePending?: (pending: InlineWorkflowUsagePending) => void | Promise<void>;
+  /** The attempt's disposition, including incomplete usage with no `cost:updated`. */
+  readonly onUsageDisposition?: (
+    disposition: InlineWorkflowUsageDisposition,
+  ) => void | Promise<void>;
   /**
    * Each conservative commitment of the inline run ([ADR-0074]): money an attempt may have billed but
    * supplied no trustworthy usage for. The parent cap must count it too, or the nested run leaves headroom
@@ -50,8 +61,25 @@ export interface InlineWorkflowCommitment {
   readonly estimateMicrocents: number;
 }
 
+/** One invoked attempt's pending usage receipt, before the parent allocates its own. */
+export interface InlineWorkflowUsagePending {
+  readonly invocation: UsageInvocation;
+  readonly nodeId: string;
+  readonly model: string;
+}
+
+/** One invoked attempt's usage disposition, preserving incomplete/refused vs realized. */
+export interface InlineWorkflowUsageDisposition {
+  readonly invocation: UsageInvocation;
+  readonly nodeId: string;
+  readonly model: string;
+  readonly disposition: UsageDisposition;
+  readonly receiptPending?: true | undefined;
+}
+
 /** One billed egress of an inline run, before the parent session's ledger folds it. */
 export interface InlineWorkflowCost {
+  readonly invocation?: UsageInvocation | undefined;
   readonly nodeId: string;
   readonly model: string;
   readonly inputTokens: number;
@@ -258,11 +286,42 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
           summary.set(event.nodeId, 'skipped');
           input.onNode?.(event.nodeId, 'skipped');
           break;
+        case 'cost:usage_pending':
+          if (input.onUsagePending !== undefined) {
+            try {
+              await input.onUsagePending({
+                invocation: event.invocation,
+                nodeId: event.nodeId,
+                model: event.model,
+              });
+            } catch (cause) {
+              costFailure = reasonOf(cause);
+              stop();
+            }
+          }
+          break;
+        case 'cost:usage_disposition':
+          if (input.onUsageDisposition !== undefined) {
+            try {
+              await input.onUsageDisposition({
+                invocation: event.invocation,
+                nodeId: event.nodeId,
+                model: event.model,
+                disposition: event.disposition,
+                ...(event.receiptPending === true ? { receiptPending: true as const } : {}),
+              });
+            } catch (cause) {
+              costFailure = reasonOf(cause);
+              stop();
+            }
+          }
+          break;
         case 'cost:updated':
           terminalCostMicrocents = event.cumulativeCostMicrocents;
           if (input.onCost !== undefined) {
             try {
               await input.onCost({
+                ...(event.invocation === undefined ? {} : { invocation: event.invocation }),
                 nodeId: event.nodeId,
                 model: event.model,
                 inputTokens: event.inputTokens,
@@ -330,6 +389,18 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       }
     }
   }
+  if (costFailure !== undefined)
+    return {
+      status: 'failed',
+      reason: `The inline workflow ${
+        completed === undefined
+          ? 'was stopped because its cost could not be recorded'
+          : 'completed, but its cost could not be recorded'
+      }: ${costFailure}`,
+      ...(completed?.outputs === undefined ? {} : { partialOutputs: completed.outputs }),
+      summary: summaryOf(),
+      costMicrocents: completed?.totalCostMicrocents ?? terminalCostMicrocents,
+    };
   if (completed !== undefined)
     return {
       status: 'completed',
