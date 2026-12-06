@@ -63,6 +63,12 @@ than the desktop keychain — see [commands.md](../reference/cli/commands.md) an
 [run-a-workflow-in-ci.md](../tutorials/cli/run-a-workflow-in-ci.md) tutorial. Never
 commit a key to the repo or print it in CI logs.
 
+For an imported custom provider in the CLI, review the exact destination with
+`provider rebind` and then enter a fresh key for that route. The
+[route-aware command reference](../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands-proposed)
+covers terminal entry, policy-bound automation, rotation and removal.
+Local custody records the credential source before runtime connection qualification.
+
 ## Safety checklist
 
 - [ ] Key entered only through the app's verify flow, never pasted into a workflow or

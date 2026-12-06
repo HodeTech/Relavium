@@ -640,7 +640,9 @@ only the keychain `account` ref; provider displays expose a hint, not the key va
 the credential into process memory for provider requests, including verification/model discovery;
 key custody does not mean the adapter can call a provider without reading its credential. See
 [the keychain/secret contract](../desktop/keychain-and-secrets.md).
-Known providers: `anthropic`, `openai`, `gemini`, `deepseek`.
+The commands below cover the built-in providers `anthropic`, `openai`,
+`gemini` and `deepseek`. For imported providers, use the
+[route-aware commands](#mvp-9-provider-model-and-catalog-commands-proposed).
 
 ```bash
 relavium provider list                                  # registered providers + whether a key is set

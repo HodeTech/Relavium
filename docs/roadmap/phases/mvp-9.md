@@ -1,6 +1,6 @@
 # MVP-9 — Provider, model and MCP management
 
-- **Status**: The offline publisher, provider discovery, draft and route approval checkpoints have landed. Step 2 continues on `development`.
+- **Status**: The offline publisher, discovery, provider draft, route approval and keychain custody checkpoints have landed. Step 2 continues on `development`.
 - **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
 - **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
 
@@ -275,9 +275,35 @@ revision, refusal for extended ACL grants and the distinction between a pending
 migration and damage to committed schema. The tests used synthetic
 definitions and operator homes.
 
-Step 2 continues with fresh route-bound credential custody and rotation,
-history and defaults, and the settled authoring facts port. Protocol qualification
-and the spend gates remain prerequisites for new provider traffic.
+#### Route-bound key custody checkpoint — 2026-12-07
+
+Custom `provider set-key` and `provider remove-key` reached the normal CLI
+entry points in `f4058763a`. The first review corrections are in
+`9080609a9`. The second review corrections are in `74637d0`.
+The [operator commands](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands-proposed),
+[credential lifecycle](../../reference/shared-core/provider-and-model-resolution.md#approval-and-credential-lifecycle)
+and [persistence contract](../../reference/shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed)
+own the implementation details.
+
+Two independent review rounds and a separate D64 sitting with targeted
+rechecks covered custody, admission, cleanup, CLI outcomes and input
+ownership. A real macOS PTY exercised mode verification with synthetic
+terminal replies, rejected multiline and oversized pastes, and kept input
+hidden until a split frame closed after cancellation. An isolated SQLite
+exercise with two processes verified the exclusive claim before and after
+owner termination on macOS. The installed SQLite driver also exercised
+that kernel claim on a Linux overlay filesystem.
+
+The exact candidate passed workspace lint, type checks, tests, build,
+bundle closure and migration synchronization (32,559 CLI tests and 83 skips). Tests exercised set, rotation,
+cleanup and abrupt-stop outcomes with a fake keychain. OS keychain behavior
+under power loss and the remaining platform qualification still need a
+controlled environment. Windows custom custody requires an admitted native
+ACL check. Stored keys retain draft status pending runtime qualification.
+
+Step 2 continues with provider and model identity, history and defaults, and
+the settled authoring facts port. Protocol qualification and spend admission
+still govern runtime enablement.
 
 ### Units and dependencies
 
