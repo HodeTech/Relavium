@@ -4,7 +4,8 @@
  * the sheets and the reports a command turns into a popup are driven without mounting ink. The popup host (`popup-host.ts`) owns the state and
  * calls this; the Home controller and the chat hosts only route keys to the host.
  *
- * The keys (§3): `↑/↓` select (they skip a row that cannot act, and stop at the ends); `PgUp/PgDn` page and `Home/End` jump; `Enter` answers
+ * The keys (§3): `↑/↓` select (they skip a row that cannot act, and stop at the ends); `PgUp/PgDn` page and `Home/End` jump; a mouse-wheel
+ * notch scrolls a report by three lines (a navigation key, never a choice); `Enter` answers
  * the step (the command decides what that is: the next step, an apply, a child popup); `Esc` clears a filter first, then goes back one step, and
  * closes on the first step; `Ctrl+C` closes the whole popup and arms no exit window. A letter is a control when the step lists it, typing into
  * the filter when the step has one, and otherwise nothing at all: typed text goes only into a text field. Neither `Esc` nor `Ctrl+C` ever answers.
@@ -23,6 +24,7 @@ import {
   type LegendExit,
   type LegendItem,
 } from '../render/tui/legend.js';
+import { WHEEL_LINES } from '../render/tui/scroll.js';
 import { displayWidth } from '../render/tui/viewport.js';
 import { POPUP_FLOOR, popupGeometry, popupInnerWidth, type PopupKind } from './geometry.js';
 import {
@@ -220,6 +222,9 @@ export interface PopupFrame {
 export interface PopupKey {
   readonly upArrow?: boolean;
   readonly downArrow?: boolean;
+  /** The wheel's own buttons, parsed by the host that owns the screen, never `ink` key flags. */
+  readonly wheelUp?: boolean;
+  readonly wheelDown?: boolean;
   readonly pageUp?: boolean;
   readonly pageDown?: boolean;
   readonly home?: boolean;
@@ -245,6 +250,8 @@ export type PopupKeyAction =
   | { readonly kind: 'move'; readonly delta: 1 | -1 }
   | { readonly kind: 'page'; readonly delta: 1 | -1 }
   | { readonly kind: 'jump'; readonly to: 'first' | 'last' }
+  /** One mouse-wheel notch: `delta` report lines in ONE frame (a wheel is not a held arrow and offers no settle). */
+  | { readonly kind: 'scroll'; readonly delta: number }
   /** `←` (`-1`) or `→` (`1`): a form's tabs move to the option before or after the chosen one, and stop at the ends. */
   | { readonly kind: 'adjust'; readonly delta: 1 | -1 }
   | { readonly kind: 'enter' }
@@ -554,6 +561,7 @@ function isInterrupt(input: string, key: PopupKey): boolean {
 
 /** A key that moves the highlight or scrolls: one of the navigation actions. */
 type NavigationAction = Extract<PopupKeyAction, { readonly kind: 'move' | 'page' | 'jump' }>;
+type ReportScrollAction = Extract<PopupKeyAction, { readonly kind: 'scroll' }>;
 
 /** The navigation keys, in the order they are read (the first flag that is set wins): one table for every step, a line's included. */
 const NAVIGATION: readonly (readonly [
@@ -601,6 +609,8 @@ function lineAnswerOf(
  * one.
  */
 function reduceChordStepKey(input: string, key: PopupKey, step: PopupStep): PopupKeyAction {
+  if (key.wheelUp === true || key.wheelDown === true)
+    return { kind: 'scroll', delta: key.wheelUp === true ? -WHEEL_LINES : WHEEL_LINES };
   const answered = lineAnswerOf(input, key, lineAnswerKeyOf(step) ?? 'ctrl-y');
   if (answered !== undefined)
     return answered === 'press' ? { kind: 'chord' } : { kind: 'chord', held: true };
@@ -635,6 +645,8 @@ export function reducePopupKey(input: string, key: PopupKey, step: PopupStep): P
   if (isInterrupt(input, key)) return { kind: 'close-all' };
   if (key.escape === true) return { kind: 'leave' };
   if (key.return === true) return plainEnter(key) ? { kind: 'enter' } : { kind: 'none' };
+  if (key.wheelUp === true || key.wheelDown === true)
+    return { kind: 'scroll', delta: key.wheelUp === true ? -WHEEL_LINES : WHEEL_LINES };
   const navigation = navigationOf(key);
   if (navigation !== undefined) return navigation;
   if (key.leftArrow === true) return { kind: 'adjust', delta: -1 };
@@ -673,6 +685,7 @@ export function openingKeyOf(action: PopupKeyAction): OpeningKey {
     case 'move':
     case 'page':
     case 'jump':
+    case 'scroll':
     case 'adjust':
       return 'navigate';
     case 'enter':
@@ -697,6 +710,7 @@ export function typingOf(action: PopupKeyAction): boolean | undefined {
     case 'move':
     case 'page':
     case 'jump':
+    case 'scroll':
     case 'adjust':
       return false;
     case 'enter':
@@ -777,7 +791,8 @@ function pageEnabled(
  * How far a report scrolls for one `move` or `page`: a line, or a page's step (`reportPageStep`: the rows between its marker rows, so that the
  * line under a marker of one page is drawn on the next and paging alone shows every line).
  */
-function scrollDelta(action: NavigationAction, pageRows: number): number {
+function scrollDelta(action: NavigationAction | ReportScrollAction, pageRows: number): number {
+  if (action.kind === 'scroll') return action.delta;
   if (action.kind === 'move') return action.delta;
   if (action.kind === 'page') return action.delta * reportPageStep(pageRows);
   return 0;
@@ -788,7 +803,7 @@ function moveInReport(
   frame: PopupFrame,
   state: PopupStepState,
   lines: number,
-  action: NavigationAction,
+  action: NavigationAction | ReportScrollAction,
   pageRows: number,
 ): PopupFold {
   const max = reportMaxOffset(lines, pageRows);
@@ -1025,6 +1040,10 @@ export function foldPopupAction(
       return spec.integerEntry === true
         ? adjustEntry(frame, state, action)
         : moveIn(frame, state, action, pageRows);
+    case 'scroll':
+      return state.content.kind === 'report'
+        ? moveInReport(frame, state, state.content.lines.length, action, pageRows)
+        : { kind: 'unchanged' };
     case 'adjust':
       return adjustIn(frame, state, action.delta);
     case 'none':

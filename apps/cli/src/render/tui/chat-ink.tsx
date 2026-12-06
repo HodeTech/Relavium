@@ -159,6 +159,7 @@ import {
   type PopupRefusal,
 } from '../../popups/popup-host.js';
 import { currentStep } from '../../popups/popup-reducer.js';
+import { wheelPopupReport } from '../../popups/popup-wheel.js';
 import {
   dimsBackdrop,
   PopupSlot,
@@ -3011,7 +3012,14 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       props.onSuspend?.();
       return;
     }
-    if (props.alternateScreen === true && mouseReaderRef.current.read(char).kind !== 'none') return;
+    if (props.alternateScreen === true) {
+      const read = mouseReaderRef.current.read(char);
+      if (read.kind !== 'none') {
+        if (read.kind === 'event' && read.event.kind === 'wheel')
+          wheelPopupReport(popups, read.event.direction);
+        return;
+      }
+    }
     if (props.store.consumeHeldQueueInput(char, key)) return;
     popups?.input(char, key);
     if (key.escape === true && popups?.getSnapshot().open !== true)

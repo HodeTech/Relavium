@@ -99,6 +99,7 @@ import {
   type OverlayFlags,
 } from './overlay-flags.js';
 import { currentStep } from '../../popups/popup-reducer.js';
+import { wheelPopupReport } from '../../popups/popup-wheel.js';
 import type { GateCardFrame } from './gate-card-frame.js';
 import { ExitGuardCard, HomeView } from './home-view.js';
 import { exitKey, keyToken, legend } from './legend.js';
@@ -1036,6 +1037,15 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     if (read.kind === 'partial') return true;
     const mouse = read.kind === 'event' ? read.event : undefined;
     const latest = controller.getSnapshot();
+    if (
+      mouse?.kind === 'wheel' &&
+      props.popups?.getSnapshot().open === true &&
+      props.nativePrompt?.getSnapshot().active !== true
+    ) {
+      wheelPopupReport(props.popups, mouse.direction);
+      cancelSelectionDrag();
+      return true;
+    }
     if (
       mouse?.kind === 'wheel' &&
       latest.mode === 'chat' &&
