@@ -1934,6 +1934,9 @@ The [provider and model experience](provider-and-model-management.md)
 owns the corresponding interactive flows. Existing command forms continue
 under their documented compatibility contract until the new implementation
 lands. The descriptor registry owns discovery and supplied-argument checks.
+The accepted [signed catalog publication contract](../shared-core/signed-model-catalog.md)
+defines the verification and install path that both catalog command forms
+will use after migration.
 
 | Proposed operation | TTY and headless behavior |
 |---|---|

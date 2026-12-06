@@ -106,6 +106,8 @@ everywhere else. The list of single-home artifacts:
 - JSON-Schema subset (what an `output_schema` / MCP `inputSchema` may contain) → `reference/shared-core/json-schema-subset.md`
 - Built-in tools → `reference/shared-core/built-in-tools.md`
 - MCP integration → `reference/shared-core/mcp-integration.md`
+- Signed model catalog → [signed-model-catalog.md](../reference/shared-core/signed-model-catalog.md)
+- Provider and model resolution → [provider-and-model-resolution.md](../reference/shared-core/provider-and-model-resolution.md)
 - Database schema (DDL) → `reference/shared-core/database-schema.md`
 - Keychain / secrets → `reference/desktop/keychain-and-secrets.md`
 - Tauri plugins → `reference/desktop/tauri-plugins.md`

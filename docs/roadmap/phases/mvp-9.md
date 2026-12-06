@@ -109,7 +109,7 @@ has settled. Use the corresponding accepted checkpoint as the integration base.
 Reserve shared CLI settings, Home, permissions, and MCP network activation
 until the responsible MVP-6/MVP-7 work and decisions are ready.
 
-The proposed first implementation step is an offline catalog tool and
+The first implementation step is an offline catalog tool and
 verifier test path. Its source, synthetic data and work files are separate
 from the CLI runtime, live user home and the MVP-6 change set. Start it only
 after the plan and catalog trust policy are approved. Published production
@@ -134,7 +134,7 @@ before its dependent step starts.
 
 | Step | Change and verified boundary | When it can start |
 |---|---|---|
-| **1. Offline catalog publisher and verifier fixtures** | V4 publisher foundation. Use a dedicated tool area under `tools/` and a private catalog wire verifier under `packages/llm/src/catalog/`. The publisher and tests use the same wire contract. Leave the public LLM exports and CLI runtime consumers for the integration step. Prove deterministic bundle bytes, crossed channels, root threshold, tampering, expiry, rollback, and offline exchange against fixed fixtures. Use synthetic provider records and defer their full semantic validation to the canonical shared provider schema in Step 2. | Approval of this plan and ADR-0187. Use synthetic data and fixture trust in parallel with MVP-6. No product authority is enabled in this step. |
+| **1. Offline catalog publisher and verifier fixtures** | V4 publisher foundation. Develop the offline publisher and fixture verifier in the separate catalog repository. The production CLI verification path retains its own integration gate and consumes the published contract fixtures. The publisher and tests use the same wire contract. Leave the public LLM exports and CLI runtime consumers for the integration step. Prove deterministic bundle bytes, crossed channels, root threshold, tampering, expiry, rollback, and offline exchange against fixed fixtures. Use synthetic provider records and defer their full semantic validation to the canonical shared provider schema in Step 2. | ADR-0187 and this isolated publisher step were approved on 2026-12-06. Use synthetic data and fixture trust while shared milestones proceed. No product authority is enabled in this step. |
 | **2. Identity, registry and route custody** | V1 and V2. Add compatible readers first, preserve history and defaults, and bind portable definitions, approved destinations and credentials through the real host operations. Use the settled authoring port for validation facts. Prove collision, migration, rotation, cancel and two-process edit scenarios. Preserve a guarded cutover for any new egress until its price and capability policy is exercised. | Stable MVP-6 authoring, agent, event and session contracts, the recorded product sequence, and ADR-0186. ADR-0188 applies to any spending change in this step. |
 | **3. Protocols, discovery and local providers** | V3. Preserve built-in wire goldens, add Responses and bounded data profiles, qualify each supported route class, and prove a local and custom account journey using controlled servers. Keep capability disclosure and probe limits on the actual adapter paths. | Step 2, and approved route and header policy. Exercise charged production requests only after the relevant admission controls are available. |
 | **4. Verified catalog install and auditable spending** | Remaining client-side V4 and V5. Install complete generations and effective price decisions atomically. Connect route, cap, quote, settlement and history through the execution paths. Rehearse revocation, pin, restart, rollback refusal, native credits and old resume compatibility. | Steps 1–3 and ADRs 0187/0188. Start authorized staging rehearsals as soon as the verifier and operator prerequisites are ready. |
@@ -153,6 +153,28 @@ changes the authority boundary so the final security-sensitive diff has
 the required clean evidence. Run the full installed-CLI and product
 acceptance at the milestone close, then open the `development` to `main` PR
 for the maintainer.
+
+#### Step 1 evidence — 2026-12-06
+
+The catalog repository's local `development` branch contains the offline
+fixture path in `1c8e623`, security and publisher corrections in `0c479dc`,
+and pre-parse resource bounds in `28c05de`. Build, pack and verify use a
+shared wire contract with independent signed fixture data and separately
+supplied public roots. The final fixture checks passed type checking, all
+21 tests, layout validation, exact record-count boundaries and repeated
+CLI pack/verify with identical output and no overwrite.
+
+Two independent review rounds and a separate security pass checked
+authentication, rollback, key separation, resource limits, reproducibility
+and atomic output. The final security follow-up confirmed the corrections.
+The main Relavium client still needs the versioned schema export, trusted
+checkpoint continuation, host verification and installation. Production
+publication and automatic refresh require the operational acceptance below.
+
+For the Relavium documentation change, lint, type checking and build passed
+in the isolated checkout. The full test gate remained red on CLI mouse
+selection in Chat and Home. The same two assertions failed in a clean
+`2c2cf0f9e` checkout without the catalog documentation changes.
 
 ### Units and dependencies
 
@@ -288,7 +310,7 @@ governing the existing runtime.
 | Decision | Proposed disposition and gate |
 |---|---|
 | Identity, route authorization, protocol breadth and local access | [ADR-0186](../../decisions/0186-provider-identities-resolve-to-approved-routes.md). Accept the provider/model identity change before V1 changes runtime admission or durable identities. Review route authorization, amendments to ADR-0011 and ADR-0064/0065, and header custody under ADR-0108 before V2/V3. |
-| Public catalog, trust and operating posture | [ADR-0187](../../decisions/0187-model-catalog-is-independently-published-and-verified.md). Accept the signed trust and client policy, including the interactive refresh default and the replacement of ADR-0071/0072 clauses, before V4 changes the catalog authority. Production origin, custody and live publisher qualification are V7 gates. |
+| Public catalog, trust and operating posture | [ADR-0187](../../decisions/0187-model-catalog-is-independently-published-and-verified.md). Accepted 2026-12-06. The ADR records refresh, the offline floor, operator authority and partial supersession. Verify trust, install and egress requirements before V4 changes catalog authority. Production origin, custody and live publisher qualification are V7 gates. |
 | Effective price, unknown cost and run pins | [ADR-0188](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md). Accept before V1's money cutover and V5. Decide the policy for missing prices and unsupported meters, the credit-cap contract, repricing at safe boundaries and history provenance. |
 | MCP management and built-in network access | [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md) records the proposed management and typed configuration-write decision required by [Phase 2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home). It proposes a scoped network tool grant with explicit unattended-use permission for the built-in agent. Reconcile the [D90 policy](../current.md#wave-gating-decisions) with MVP-7 before network MCP activation. |
 | Evidence of current price defects | Exercise the custom-route estimate locally, including a collision, and verify the DeepSeek multiplier against eligible original evidence. Close both within V1/V5 with fixtures and compare the first catalog seed against an explicit list of approved corrections. |

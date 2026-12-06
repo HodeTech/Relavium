@@ -1011,7 +1011,7 @@ files may select models or propose a provider or catalog pin for review.
 
 | Preference | Proposed scope and behavior |
 |---|---|
-| `[catalog].refresh` | Operator or organization. `auto` follows the interactive policy, `off` suppresses automatic catalog network, and `always` allows it where explicitly selected. Explicit `auto_refresh = false` migrates to off, and an absent legacy setting gets the new surface default after disclosure. The two spellings cannot silently disagree. |
+| `[catalog].refresh` | Operator or organization. `auto` follows the interactive policy, `off` suppresses automatic catalog network, and `always` allows it where explicitly selected. Explicit `auto_refresh = false` migrates to off, and an absent legacy setting uses the qualified interactive `auto` default after disclosure. The two spellings cannot silently disagree. |
 | `[catalog].channel`, `mirror_url` | Operator or organization. Select a supported channel and optionally a mirror admitted by the host. Verification preserves the same root and channel. |
 | `[catalog].max_age_days` | Enforced age policy for capped work. The [signed catalog](../shared-core/signed-model-catalog.md#network-privacy-and-performance) owns stale/offline defaults and policy precedence. |
 | Catalog pin or lock | Authenticated generation identity with explicit operator or CI selection. A pin cannot re-enable a revoked generation. A repository link supplies a candidate only. |
@@ -1026,9 +1026,11 @@ listed in [MVP-9](../../roadmap/phases/mvp-9.md#decisions-and-release-gates).
 For the proposed MVP-9 rules, absent `catalog.refresh` and explicit legacy
 `auto_refresh = false` have distinct migrations. Migrate explicit `false`
 to `off` and explicit `true` to `auto` with a visible migration notice.
-`auto` checks in interactive sessions after disclosure; `off` suppresses
-automatic checks; `always` may extend checking to headless contexts when
-set by the operator. `RELAVIUM_OFFLINE=1` or an explicit
+Once stable activation qualifies under [ADR-0187](../../decisions/0187-model-catalog-is-independently-published-and-verified.md),
+`auto` checks and installs eligible generations in interactive sessions
+after acknowledged disclosure. `off` suppresses automatic checks.
+Explicit operator `always` may extend scheduling to headless runs. CI and
+headless start from local data by default. `RELAVIUM_OFFLINE=1` or an explicit
 `--catalog-offline` blocks catalog network commands and background checks
 for that invocation. Explicit local import/status are still available.
 Apply the stricter organization policy over explicit operator preferences

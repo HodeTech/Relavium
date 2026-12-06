@@ -1,22 +1,26 @@
 # Signed model catalog
 
-- **Status**: Proposed for [MVP-9](../../roadmap/phases/mvp-9.md).
+- **Status**: Publication and trust policy accepted in ADR-0187. MVP-9 integration and activation evidence pending. Runtime billing decisions follow ADR-0188.
 - **Related**: [Catalog publication decision](../../decisions/0187-model-catalog-is-independently-published-and-verified.md), [provider and model resolution](provider-and-model-resolution.md), [CLI experience](../cli/provider-and-model-management.md).
 
 ## Authority and publication
 
-The Relavium Catalog is the versioned source of the public provider list, models,
+The [Relavium Catalog](../../glossary.md#relavium-catalog) is the versioned source of the public provider list, models,
 lifecycle facts, limits, supported capabilities and dated rates for supported
 deployments including the four built-ins. The seed is a verified catalog
 generation bundled at client release, with its verified chain for cold offline
 startup. It is the first locally known generation. The last known good view is
-usable when the network is down, with the applicable age and current revocation
-rules. Operator data resolves under the [field authority table](provider-and-model-resolution.md#resolution-by-field).
+usable when the network is down, with applicable age and revocation rules.
+The seed covers every shipped model and applicable price for every shipped
+metered route. Fresh, offline, empty or torn homes and rejected candidates use
+the authorized seed. Missing or revoked required facts refuse fresh metered
+dispatch. Verify cold-start budget enforcement and preservation of operator
+overrides and history. Operator data resolves under the [field authority table](provider-and-model-resolution.md#resolution-by-field).
 
 The catalog repository owns human-readable provider definitions and model data
 with dated evidence. The Relavium repo owns the runtime schema and its versions.
-Publish a versioned schema artifact from the same authority or gate the copy by
-cross-validation fixtures. For every material fact retain the provider/deployment,
+The publisher consumes the Relavium-generated, versioned schema artifact.
+Run Relavium compatibility fixtures against the same version before signing. For every material fact retain the provider/deployment,
 source, observed date and effective date, unit and review method. A display label
 must attribute provider claims and distinguish domain control, adapter proof and
 publication source. Domain control does not certify how the operator uses data.
@@ -128,11 +132,16 @@ as SemVer on the client and refuse a generation requiring a newer build.
 Staging prerelease builds follow the staging channel's explicitly qualified
 compatibility matrix.
 
+Encode wire versions, epochs, sequences and byte counts as positive safe
+integers using decimal digits only. This also applies to the sequence floor
+and jump bound. Read the authenticated number tokens before floating-point
+conversion can change their interpretation.
+
 | Object | Required fields |
 |---|---|
 | DSSE envelope | `payloadType`, base64 `payload`, `signatures[]` of `sig` and optional `keyid`. Support DSSE's two base64 alphabets through strict bounded decoding. Signature is raw 64-byte Ed25519. The public key is the exact 32-byte Ed25519 key. `keyid` is a lookup hint derived from the public key digest and confers no authorization. |
-| Root-authorized key set | `schemaVersion`, `channel`, `keySetVersion`, `previousKeySetSha256` (null only for the bootstrap set), `epoch`, `minSequence`, `maxSequenceJump`, `issuedAt`, `expiresAt`, and `publishers[]`. Each publisher has `id`, `publicKey`, `validFrom`, `validUntil` and `status` (`active` or `revoked`). Revocation is sticky for a key id. |
-| Manifest | `schemaVersion`, `channel`, `keySetVersion`, `epoch`, `sequence`, `issuedAt`, `expiresAt`, `minClientVersion`, `bundle` and `revocations[]`. `bundle` carries `sha256`, `bytes`, `expandedBytes`, `compression` (`gzip` or `none`) and `payloadSchemaVersion`. Revocations have `kind` (`provider`, `route` or `model`), scoped `id` and closed `reason`. |
+| Root-authorized key set | `schemaVersion`, `channel`, `keySetVersion`, `previousKeySetSha256` (null only for the bootstrap set), `epoch`, `minSequence`, `maxSequenceJump`, `issuedAt`, `expiresAt`, and `publishers[]`. Each publisher has `id` (the lowercase SHA-256 of its raw public key), `publicKey`, `validFrom`, `validUntil` and `status` (`active` or `revoked`). Revocation is sticky for a key id. |
+| Manifest | `schemaVersion`, `channel`, `keySetVersion`, `epoch`, `sequence`, `issuedAt`, `expiresAt`, `minClientVersion`, `bundle` and `revocations[]`. `bundle` carries `sha256`, `bytes`, `expandedBytes`, `compression` (`gzip` or `none`) and `payloadSchemaVersion`. Revocations have `kind` (`provider`, `route` or `model`), scoped `id` and `reason` (`security`, `integrity` or `safety`). |
 | Bundle payload | `schemaVersion`, `channel`, `epoch`, `sequence`, `providers[]`, `prices[]`, `evidence[]` and `changes[]` (typed bounded descriptions). Bind its identity and exact compressed/uncompressed byte lengths to the verified manifest. Portable definitions and rates obey their canonical [model contracts](provider-and-model-resolution.md). |
 
 Use payload types `application/vnd.relavium.catalog.keys.v1+json` and
@@ -140,7 +149,8 @@ Use payload types `application/vnd.relavium.catalog.keys.v1+json` and
 in the signed payload and path. Apply DSSE PAE and the platform Ed25519
 verify operation. For key sets require valid signatures from two distinct
 pinned root keys. For manifests require a valid signature from an active
-authorized publisher for that channel. An author hint cannot satisfy a
+authorized publisher for that channel. A publisher key must differ from the
+channel's pinned roots. An author hint cannot satisfy a
 threshold. The test oracle signs fixed bytes with fixture keys and varies
 the authenticated payload bytes and signers separately. Keep one
 independently generated valid fixture and rejection cases for duplicated
@@ -149,8 +159,10 @@ escaped spellings that decode to the same JSON key. Check that reading
 the envelope cannot substitute a different payload after verification.
 [DSSE specification and verification vectors](https://github.com/dsse-lf/dsse/blob/master/protocol.md)
 
-Use these v1 ceilings on both publisher and client. Envelope 64 KiB,
-before and after bounded decode. Bundle transfer 8 MiB and expansion
+Use UTC wire timestamps with a `Z` suffix and an optional fractional part of
+one to three digits. Use these v1 ceilings on both publisher and client. Envelope
+64 KiB before and after bounded decode, at most eight signatures per envelope,
+and at most 64 publisher records per key set. Bundle transfer 8 MiB and expansion
 24 MiB. At most 512 provider entries, 25,000 model entries and 100,000
 qualified rates and evidence records combined. Each record must obey
 its schema's own cardinality and length limits. Cap chain recovery to
@@ -177,7 +189,8 @@ invalid schema or integrity failure rejects the whole candidate.
 - Offline exchange is one UTF-8 JSON object with `schemaVersion: 1`,
   `manifest` (DSSE envelope), `keySets` (DSSE envelopes in increasing
   version order), and `bundle` (base64 transfer bytes). Cap the entire
-  file at 16 MiB and each constituent at its ordinary online bound.
+  file at 16 MiB and each constituent at its ordinary online bound. Measure
+  the original UTF-8 bytes of embedded envelopes, including internal spacing.
   The installer unwraps these
   into the same verifier entry points. Reject destination or command fields.
   Export includes only verified public bytes and omits local overlay,
@@ -219,12 +232,12 @@ invalid schema or integrity failure rejects the whole candidate.
 
 ## Verification and recovery
 
-Use vetted platform signatures and hashes. The proposed format uses a
+Use vetted platform signatures and hashes. The wire format uses a
 [DSSE envelope](https://github.com/dsse-lf/dsse/blob/master/protocol.md) and
 Ed25519. Validate distinct signatures over only the authenticated payload bytes
 with exact type and channel context. The [TUF specification](https://theupdateframework.github.io/specification/latest/)
 informs update integrity, freshness and key lifecycle. Production establishes
-three offline root credentials with a proposed two-signature threshold. Feed
+three pinned offline root credentials with a two-signature threshold. Feed
 credentials are shorter-lived and authorized by those roots. Verify Ed25519
 support in the chosen signing store and host runtime before promoting it.
 Separate production and staging roots and signing environments. A one-person
@@ -335,9 +348,12 @@ defines the composition. Reject ambiguous overlaps at build time.
 ## Network, privacy and performance
 
 Network starts after first usable frame or by a deliberate operator action.
-The proposed production default is a background check in interactive contexts
-after a one-time disclosure, with explicit existing opt-out preserved.
-Headless, CI and offline policy use the local view by default. An explicit
+Once the stable channel qualifies under ADR-0187, the interactive default
+is `auto` after the persisted one-time Settings → Catalog acknowledgement.
+Background refresh verifies and installs complete eligible generations.
+Explicit `off` is preserved and scheduled checks wait for stable qualification.
+Headless, CI and offline policy use the local view by default. An operator's
+explicit `always` may extend scheduling to headless runs. An explicit
 update can run in CI. Support an explicit local pin and a verifiable bundle
 for reproducible and isolated use. Proposed strict headless age ceiling is
 90 days for metered egress unless an accepted operator policy is stricter.

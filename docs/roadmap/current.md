@@ -649,7 +649,9 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
    catalog publication, pricing, migration, diagnostics, recovery and operational acceptance.
    Phase 2.6.I keeps MCP servers on the default agent under ADR-0084 consent (MVP-A21),
    `/mcp`, shell management, MCP header auth and its lifecycle work. The provider flow includes
-   the masked `provider set-key` prompt (MVP-A20). The technical decisions are proposed.
+   the masked `provider set-key` prompt (MVP-A20). [ADR-0187](../decisions/0187-model-catalog-is-independently-published-and-verified.md)
+   was accepted on 2026-12-06. Its publisher can progress independently in
+   the catalog repository. The remaining decisions retain their own gates.
 10. **MVP-10 — Ship v0.2.0.** The D59 release path (superseding ADR, guard change, security sitting); the final
     `development`→`main` checkpoint; release prerequisites and checks (MVP-A22, MVP-A23); v0.2.0 closes 2.6.F's
     release clause and M2.6-1.

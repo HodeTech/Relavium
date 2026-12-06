@@ -2038,9 +2038,11 @@ absent without removing the old model row or breaking history.
    validation. Legacy read-only archive and explicit operator backup
    provide rollback evidence. Older writers use a pre-cutover copy per the
    existing forward-only migration policy.
-4. Until the new catalog is verified, legacy metadata may support the
-   documented baseline or display as legacy. The first admitted generation
-   becomes the single public metadata authority. Keep explicit operator
+4. Until the first verified signed generation is admitted, the
+   `model_metadata`, `catalog_meta` and file-cache reads use the legacy gates.
+   Signed generations and durable admission projections then own public
+   metadata under [ADR-0187](../../decisions/0187-model-catalog-is-independently-published-and-verified.md).
+   An empty or torn store uses the authorized embedded seed. Keep explicit operator
    prices and durable session/model preferences. Mark legacy refreshed
    rows superseded after import. They do not return as an independent
    pricing overlay.
