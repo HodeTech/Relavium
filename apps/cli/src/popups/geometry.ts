@@ -164,7 +164,7 @@ export function popupGeometry(input: PopupGeometryInput): PopupGeometry {
     kind === 'inspection'
       ? rows - 1
       : bottom
-        ? Math.min(POPUP_STANDARD_MAX_ROWS, Math.max(5, Math.floor((rows - 1) / 2)))
+        ? Math.min(POPUP_STANDARD_MAX_ROWS, Math.max(5, rows - 4))
         : POPUP_STANDARD_MAX_ROWS;
   // A block in the flow shares the live region with what else it draws, and the whole region stays at most `rows − 1` lines.
   const room =

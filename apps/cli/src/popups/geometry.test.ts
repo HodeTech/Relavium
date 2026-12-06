@@ -170,8 +170,8 @@ describe('a bottom sheet', () => {
     );
     expect(small.width).toBe(68);
     expect(small.innerWidth).toBe(66);
-    expect(small.height).toBe(11);
-    expect(small.top).toBe(12);
+    expect(small.height).toBe(20);
+    expect(small.top).toBe(3);
     expect(small.left).toBe(6);
     const tall = box(
       popupGeometry({ columns: 120, rows: 40, kind: 'standard', placement: 'bottom', rail: true }),
@@ -179,7 +179,7 @@ describe('a bottom sheet', () => {
     expect(tall.width).toBe(76);
     expect(tall.left).toBe(22);
     expect(tall.top + tall.height).toBe(39);
-    expect(tall.height).toBe(19);
+    expect(tall.height).toBe(21);
     expect(tall.railRows).toBe(1);
   });
 

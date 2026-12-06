@@ -290,7 +290,7 @@ export function checkLegendRow(
   // names every form it may draw: one of them must be on a row by itself, whole.
   const accepted = typeof row === 'string' ? [row] : row;
   const forms = accepted.map((form) => `"${form}"`).join(' or ');
-  if (box?.placement === 'overlay') {
+  if (box?.placement === 'overlay' || box?.placement === 'bottom') {
     const inBox = observation.lines
       .slice(box.top, box.top + box.height)
       .map((line) => columnsOf(line, box.left, box.width));
@@ -369,7 +369,7 @@ export function checkOverlayLayer(root: DOMElement | undefined, popup: boolean):
 
 /** Where a popup is drawn and what its rows are, from the one geometry function and the frame model. */
 export interface PopupBox {
-  readonly placement: 'overlay' | 'replace';
+  readonly placement: 'overlay' | 'bottom' | 'replace';
   readonly top: number;
   readonly left: number;
   readonly width: number;
@@ -501,7 +501,7 @@ function cellsOutside(
  */
 export function checkBackdropDim(observation: BackdropObservation): Violation[] {
   const { variant, before, now, box, bodyHasNoInverse } = observation;
-  if (variant.renderer !== 'alt' || box.placement !== 'overlay') return [];
+  if (variant.renderer !== 'alt' || box.placement === 'replace') return [];
   const problems: string[] = [];
   if (!variant.color) {
     const dimmer = cellsOutside(
