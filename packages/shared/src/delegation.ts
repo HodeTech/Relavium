@@ -22,6 +22,25 @@ export const DELEGATION_CONTEXT_MAX_CHARS = 8_000;
 /** A literal file reference, relative to the worker's workspace. Never an absolute host path. */
 export const DELEGATION_FILE_REF_MAX_CHARS = 4_096;
 
+/** Interpret references consistently on every host; a drive-relative path is not workspace-relative. */
+export function isWorkspaceRelativeDelegationFile(file: string): boolean {
+  const normalized = file.replaceAll('\\', '/');
+  return (
+    normalized.length > 0 &&
+    !normalized.startsWith('/') &&
+    !normalized.startsWith('~') &&
+    !/^[A-Za-z]:/u.test(normalized) &&
+    !normalized.includes('\0') &&
+    !normalized.split('/').includes('..')
+  );
+}
+
+const delegationFileReference = z
+  .string()
+  .min(1)
+  .max(DELEGATION_FILE_REF_MAX_CHARS)
+  .refine(isWorkspaceRelativeDelegationFile, 'Expected a workspace-relative file reference');
+
 /** At most this many file references travel with one task. */
 export const DELEGATION_MAX_FILE_REFS = 32;
 
@@ -80,10 +99,7 @@ export const DelegatedTaskInputSchema = z
      * Optional literal, workspace-relative paths the worker may need. The worker still reads each file through
      * its own fs jail; a reference grants no authority.
      */
-    files: z
-      .array(z.string().min(1).max(DELEGATION_FILE_REF_MAX_CHARS))
-      .max(DELEGATION_MAX_FILE_REFS)
-      .optional(),
+    files: z.array(delegationFileReference).max(DELEGATION_MAX_FILE_REFS).optional(),
   })
   .strict();
 export type DelegatedTaskInput = z.infer<typeof DelegatedTaskInputSchema>;
@@ -163,10 +179,7 @@ export const DelegatedTaskOutputSchema = z
     /** Bounded, provenance-labelled result text. */
     result: z.string().max(DELEGATION_RESULT_MAX_CHARS).optional(),
     /** Workspace-relative artifact references the parent may inspect; never a private host path. */
-    artifacts: z
-      .array(z.string().min(1).max(DELEGATION_FILE_REF_MAX_CHARS))
-      .max(DELEGATION_MAX_FILE_REFS)
-      .optional(),
+    artifacts: z.array(delegationFileReference).max(DELEGATION_MAX_FILE_REFS).optional(),
     error: z
       .object({
         code: z.string().min(1).max(64),
@@ -274,10 +287,7 @@ export const EphemeralAgentSpecSchema = z
     /** The literal job, following {@link DelegatedTaskInputSchema}. */
     task: z.string().min(1).max(DELEGATION_TASK_MAX_CHARS),
     context: z.string().max(DELEGATION_CONTEXT_MAX_CHARS).optional(),
-    files: z
-      .array(z.string().min(1).max(DELEGATION_FILE_REF_MAX_CHARS))
-      .max(DELEGATION_MAX_FILE_REFS)
-      .optional(),
+    files: z.array(delegationFileReference).max(DELEGATION_MAX_FILE_REFS).optional(),
     /** Requested tool ids; the host clamps them to the parent's grant and the read-only delegation floor. */
     tools: z.array(z.string().min(1).max(64)).max(32).optional(),
   })

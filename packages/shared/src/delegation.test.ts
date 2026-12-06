@@ -45,6 +45,24 @@ describe('the standardized delegation I/O contract', () => {
     });
   });
 
+  it.each([
+    '/tmp/a',
+    '\\\\server\\share',
+    'C:\\file',
+    'C:relative',
+    '../a',
+    'src/../a',
+    'src\\..\\a',
+    '~/a',
+  ])('refuses a non-workspace file reference on every platform: %s', (file) => {
+    expect(DelegatedTaskInputSchema.safeParse({ task: 'x', files: [file] }).success).toBe(false);
+    expect(
+      EphemeralAgentSpecSchema.safeParse({ name: 'worker', task: 'x', files: [file] }).success,
+    ).toBe(false);
+    expect(
+      DelegatedTaskOutputSchema.safeParse({ status: 'completed', artifacts: [file] }).success,
+    ).toBe(false);
+  });
   it('refuses an empty task, an unknown field and an oversized task', () => {
     expect(DelegatedTaskInputSchema.safeParse({ task: '' }).success).toBe(false);
     expect(DelegatedTaskInputSchema.safeParse({ task: 'x', surprise: 'not allowed' }).success).toBe(
