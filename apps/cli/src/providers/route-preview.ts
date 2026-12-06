@@ -15,6 +15,8 @@ export interface ProviderRoutePreview {
 
 export interface ProviderRouteReview extends ProviderRoutePreview {
   readonly target: string;
+  readonly origin: string;
+  readonly apiPath: string;
   readonly authMode: ProviderRouteCoordinates['authMode'];
   readonly destination: 'public' | 'loopback' | 'private';
 }
@@ -37,15 +39,67 @@ export function prepareProviderRouteReview(
   if (coordinates === undefined) return undefined;
   const { scheme, host, port, basePath, protocol, authMode, loopback } = coordinates;
   const authority = host.includes(':') ? `[${host}]` : host;
-  const target = `${scheme}://${authority}:${port}${basePath}`;
+  const origin = `${scheme}://${authority}:${port}`;
   return {
     route,
     routeKey: createHash('sha256')
       .update(JSON.stringify(providerRouteIdentity(coordinates)), 'utf8')
       .digest('hex'),
     protocol,
-    target,
+    origin,
+    target: origin + basePath,
+    apiPath: basePath,
     authMode,
     destination: loopback ? 'loopback' : isPrivateOrLocalHost(host) ? 'private' : 'public',
   };
+}
+
+/** Route review values are normalized ASCII, so each character occupies one terminal cell. */
+function wrapReviewLine(text: string, width: number): string[] {
+  const rows: string[] = [];
+  for (let cursor = 0; cursor < text.length; cursor += width)
+    rows.push(text.slice(cursor, cursor + width));
+  return rows;
+}
+
+export function routeReviewPages(
+  provider: string,
+  review: ProviderRouteReview,
+  columns: number,
+  rows: number,
+): readonly string[] | undefined {
+  if (!Number.isInteger(columns) || !Number.isInteger(rows) || columns < 40 || rows < 14)
+    return undefined;
+  const width = columns - 1;
+  // Reserve room for the bordered selector, its options and navigation hint.
+  const available = rows - 9;
+  const header = wrapReviewLine(`Route review for ${provider} / ${review.route}`, width);
+  const protocol = wrapReviewLine(
+    `Protocol ${review.protocol} · Authentication ${review.authMode}`,
+    width,
+  );
+  const target = wrapReviewLine(`Target ${review.target}`, width);
+  const notice = wrapReviewLine(
+    'Approval records your choice. Connection activation is pending.',
+    width,
+  );
+  const single = [...header, ...target, ...protocol, ...notice];
+  if (single.length <= available) return [single.join('\n') + '\n'];
+
+  const origin = wrapReviewLine(`Origin ${review.origin}`, width);
+  const path = wrapReviewLine(`API path ${review.apiPath || '/'}`, width);
+  const perPage = available - header.length - origin.length - protocol.length - 1;
+  if (perPage < 1) return undefined;
+  const pageCount = Math.ceil(path.length / perPage);
+  return Array.from(
+    { length: pageCount },
+    (_, index) =>
+      [
+        ...header,
+        ...origin,
+        ...protocol,
+        `API path review · page ${index + 1} of ${pageCount}`,
+        ...path.slice(index * perPage, (index + 1) * perPage),
+      ].join('\n') + '\n',
+  );
 }

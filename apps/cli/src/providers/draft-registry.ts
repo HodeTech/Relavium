@@ -91,8 +91,7 @@ export async function inspectProviderDraft(
       return { kind: 'registry_unavailable' };
     const store = createProviderDraftStore(opened.db);
     draft = store.get(provider);
-    if (draft !== undefined && route !== undefined)
-      approval = store.getRouteApproval(provider, route);
+    if (draft !== undefined && route !== undefined) approval = store.getRouteApproval(draft, route);
   } catch (cause) {
     if (cause instanceof ProviderDraftStorageError) return { kind: 'invalid_saved_draft' };
     if (isOwnedStorageFailure(cause)) return { kind: 'registry_unavailable' };

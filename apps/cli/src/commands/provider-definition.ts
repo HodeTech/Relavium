@@ -265,8 +265,12 @@ export async function providerImportCommand(
               },
             ]);
           } else {
-            const verb = staged.kind === 'created' ? 'Saved draft' : 'Draft already saved for';
-            owned.io.writeOut(`${verb} ${staged.draft.definition.id}. Route approval required.\n`);
+            const id = staged.draft.definition.id;
+            owned.io.writeOut(
+              staged.kind === 'created'
+                ? `Saved draft ${id}. Route approval required.\n`
+                : `Draft already saved for ${id}. Use relavium provider explain ${id} to inspect its routes.\n`,
+            );
           }
           return Promise.resolve(EXIT_CODES.success);
       }

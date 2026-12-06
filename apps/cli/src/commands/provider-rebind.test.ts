@@ -84,7 +84,7 @@ function savePolicy(path: string, text: string) {
   writeFileSync(path, text, { mode: 0o600 });
 }
 
-describe('provider rebind', () => {
+describe.skipIf(process.platform === 'win32')('provider rebind', () => {
   it('requires an explicit policy in a pipe and records a named local route idempotently', async () => {
     await run('provider.import', 'provider.toml');
     expect(await run('provider.rebind', 'example-ai')).toMatchObject({
@@ -129,12 +129,26 @@ describe('provider rebind', () => {
       result: { reason: 'binding_policy_expired' },
     });
     savePolicy(file, text.replace('"bind"', '"generate"'));
-    expect(await invoke()).toMatchObject({ result: { reason: 'binding_policy_mismatch' } });
+    expect(await invoke()).toMatchObject({
+      result: { reason: 'binding_policy_mismatch', valid: true, diagnostics: [], route: 'local' },
+    });
     savePolicy(file, policy('local', 'environment'));
-    expect(await invoke()).toMatchObject({ result: { reason: 'binding_policy_mismatch' } });
+    expect(await invoke()).toMatchObject({ result: { reason: 'credential_source_mismatch' } });
     expect(
       (await run('provider.explain', 'example-ai', { route: 'local' })).result,
     ).not.toHaveProperty('routeApproval');
+  });
+
+  it('requires UTC expiry with seconds and accepts the explicit zero offset', async () => {
+    await run('provider.import', 'provider.toml');
+    const file = join(home, 'binding.toml');
+    const text = policy('local');
+    const invoke = () =>
+      run('provider.rebind', 'example-ai', { route: 'local', bindingPolicy: file });
+    savePolicy(file, text.replace('T00:00:00Z', 'T00:00Z'));
+    expect(await invoke()).toMatchObject({ code: 2, result: { reason: 'binding_policy_invalid' } });
+    savePolicy(file, text.replace('T00:00:00Z', 'T00:00:00+00:00'));
+    expect(await invoke()).toMatchObject({ code: 0, result: { approvalRevision: 1 } });
   });
 
   it('refuses a policy from the workspace even when its exact bytes and permissions match', async () => {

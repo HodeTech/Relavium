@@ -1,7 +1,11 @@
 import { ProviderDefinitionV1Schema } from '@relavium/shared/provider-definition';
 import { describe, expect, it } from 'vitest';
 
-import { previewProviderRoute } from './route-preview.js';
+import {
+  prepareProviderRouteReview,
+  previewProviderRoute,
+  routeReviewPages,
+} from './route-preview.js';
 
 const declared = {
   schema_version: 1,
@@ -55,5 +59,29 @@ describe('portable provider route preview', () => {
     const basis = ProviderDefinitionV1Schema.parse(declared);
     const changed = ProviderDefinitionV1Schema.parse({ ...declared, ...variation });
     expect(previewProviderRoute(changed)?.routeKey).not.toBe(previewProviderRoute(basis)?.routeKey);
+  });
+
+  it('keeps the origin and all of a long API path readable at 80×24', () => {
+    const apiPath = `/v1/${'catalog-'.repeat(230)}`;
+    const definition = ProviderDefinitionV1Schema.parse({
+      ...declared,
+      base_url: 'https://api.example.com' + apiPath,
+    });
+    const review = prepareProviderRouteReview(definition, 'default');
+    if (review === undefined) throw new Error('Expected a reviewed route.');
+    const pages = routeReviewPages('example-ai', review, 80, 24);
+    if (pages === undefined) throw new Error('Expected a paginated review.');
+    expect(pages.length).toBeGreaterThan(1);
+    let reviewedPath = '';
+    for (const page of pages) {
+      const lines = page.trimEnd().split('\n');
+      expect(lines).toContain('Origin https://api.example.com:443');
+      expect(lines.length).toBeLessThanOrEqual(15);
+      expect(lines.every((line) => line.length < 80)).toBe(true);
+      const marker = lines.findIndex((line) => line.startsWith('API path review'));
+      expect(marker).toBeGreaterThanOrEqual(0);
+      reviewedPath += lines.slice(marker + 1).join('');
+    }
+    expect(reviewedPath).toBe('API path ' + apiPath);
   });
 });

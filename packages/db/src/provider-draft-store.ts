@@ -13,7 +13,7 @@ import {
 import { and, desc, eq, getTableColumns, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
-import { withBusyRetry } from './retry.js';
+import { withBusyRetry, withBusyRetryAsync, type AsyncBusyRetryOptions } from './retry.js';
 import { llmProviders, providerDefinitionDrafts, providerRouteApprovals } from './schema.js';
 import { hasOwnedClient, withOwnedSqlite } from './storage-failure-facts.js';
 import { epochMsToIso } from './time.js';
@@ -42,7 +42,16 @@ export type ApproveProviderRouteResult =
   | { readonly kind: 'approved' | 'unchanged'; readonly approval: ProviderRouteApproval }
   | { readonly kind: 'stale' }
   | { readonly kind: 'invalid_approval' }
-  | { readonly kind: 'policy_expired' };
+  | { readonly kind: 'policy_expired' }
+  | { readonly kind: 'registry_upgrade_required' };
+
+type PolicyAuthority = Extract<ProviderRouteApprovalAuthority, { kind: 'policy' }>;
+interface ApproveRouteGuards {
+  readonly assertAdmitting?: () => void;
+  readonly verifyRegistry?: () => boolean;
+  readonly verifyPolicy?: (authority: PolicyAuthority) => boolean;
+  readonly sleep?: AsyncBusyRetryOptions['sleep'];
+}
 
 export class ProviderDraftStorageError extends RelaviumError {
   readonly code = 'provider_draft_invalid';
@@ -59,6 +68,13 @@ const draftColumns = {
   definitionJson: sql<string | null>`
     CASE WHEN length(CAST(${providerDefinitionDrafts.definitionJson} AS BLOB)) <= ${MAX_DRAFT_JSON_BYTES}
     THEN ${providerDefinitionDrafts.definitionJson} ELSE NULL END
+  `,
+};
+const approvalColumns = {
+  ...getTableColumns(providerRouteApprovals),
+  authorityJson: sql<string | null>`
+    CASE WHEN length(CAST(${providerRouteApprovals.authorityJson} AS BLOB)) <= 1024
+    THEN ${providerRouteApprovals.authorityJson} ELSE NULL END
   `,
 };
 
@@ -104,7 +120,7 @@ function readDraft(row: DraftRow): ProviderDraft {
 
 function currentApproval(db: Db | TxDb, provider: string, route: string) {
   return db
-    .select()
+    .select(approvalColumns)
     .from(providerRouteApprovals)
     .where(
       and(
@@ -117,7 +133,12 @@ function currentApproval(db: Db | TxDb, provider: string, route: string) {
     .get();
 }
 
-function readApproval(row: typeof providerRouteApprovals.$inferSelect): ProviderRouteApproval {
+type ApprovalRow = Omit<typeof providerRouteApprovals.$inferSelect, 'authorityJson'> & {
+  readonly authorityJson: string | null;
+};
+
+function readApproval(row: ApprovalRow, draft?: ProviderDraft): ProviderRouteApproval {
+  if (row.authorityJson === null) throw new ProviderDraftStorageError();
   let data: unknown;
   try {
     data = JSON.parse(row.authorityJson);
@@ -136,7 +157,14 @@ function readApproval(row: typeof providerRouteApprovals.$inferSelect): Provider
     !/^[a-f0-9]{64}$/u.test(row.routeKey) ||
     !Number.isSafeInteger(row.approvedAt) ||
     row.approvedAt < 0 ||
-    row.approvedAt > 8_640_000_000_000_000
+    row.approvedAt > 8_640_000_000_000_000 ||
+    (authority.data.kind === 'policy' && authority.data.expiresAt <= row.approvedAt)
+  )
+    throw new ProviderDraftStorageError();
+  if (
+    draft?.revision === row.draftRevision &&
+    draft.definitionSha256 === row.definitionSha256 &&
+    !matchesRoute(draft, row.routeId, row.routeKey, authority.data.credentialSource)
   )
     throw new ProviderDraftStorageError();
   return {
@@ -149,13 +177,38 @@ function readApproval(row: typeof providerRouteApprovals.$inferSelect): Provider
   };
 }
 
+function matchesRoute(
+  draft: ProviderDraft,
+  routeId: string,
+  routeKey: string,
+  source: ProviderRouteApprovalAuthority['credentialSource'],
+): boolean {
+  const route = providerRouteCoordinates(draft.definition, routeId);
+  return (
+    route !== undefined &&
+    (route.loopback || !isPrivateOrLocalHost(route.host)) &&
+    (route.authMode === 'none') === (source === 'none') &&
+    sha256(JSON.stringify(providerRouteIdentity(route))) === routeKey
+  );
+}
+
+function hasApprovalTable(db: Db | TxDb): boolean {
+  return (
+    db.get(
+      sql`SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'provider_route_approvals'`,
+    ) !== undefined
+  );
+}
+
 function saveRouteApproval(
   tx: TxDb,
   input: ReturnType<typeof ProviderRouteApprovalInputSchema.parse>,
-  approvedAt: number,
+  now: () => number,
+  verifyPolicy?: (authority: PolicyAuthority) => boolean,
 ): ApproveProviderRouteResult {
-  if (input.authority.kind === 'policy' && input.authority.expiresAt <= approvedAt)
+  if (input.authority.kind === 'policy' && input.authority.expiresAt <= now())
     return { kind: 'policy_expired' };
+  if (!hasApprovalTable(tx)) return { kind: 'registry_upgrade_required' };
   const row = tx
     .select(draftColumns)
     .from(providerDefinitionDrafts)
@@ -165,20 +218,19 @@ function saveRouteApproval(
   const draft = readDraft(row);
   if (draft.definitionSha256 !== input.definitionSha256 || draft.revision !== input.draftRevision)
     return { kind: 'stale' };
-  const route = providerRouteCoordinates(draft.definition, input.route);
-  if (
-    route === undefined ||
-    (!route.loopback && isPrivateOrLocalHost(route.host)) ||
-    (route.authMode === 'none') !== (input.authority.credentialSource === 'none') ||
-    sha256(JSON.stringify(providerRouteIdentity(route))) !== input.routeKey
-  )
+  if (!matchesRoute(draft, input.route, input.routeKey, input.authority.credentialSource))
     return { kind: 'invalid_approval' };
 
   const current = currentApproval(tx, input.provider, input.route);
   if ((current?.revision ?? null) !== input.expectedApprovalRevision) return { kind: 'stale' };
+  const policyValid = input.authority.kind !== 'policy' || verifyPolicy?.(input.authority) === true;
+  const approvedAt = now();
+  if (input.authority.kind === 'policy' && input.authority.expiresAt <= approvedAt)
+    return { kind: 'policy_expired' };
+  if (!policyValid) return { kind: 'stale' };
   const authorityJson = canonicalJson(input.authority);
   if (current !== undefined) {
-    const previous = readApproval(current);
+    const previous = readApproval(current, draft);
     if (
       current.draftRevision === draft.revision &&
       current.definitionSha256 === draft.definitionSha256 &&
@@ -207,26 +259,38 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
   const owned = <Value>(operation: () => Value): Value =>
     hasOwnedClient(db) ? withOwnedSqlite(operation) : operation();
   return {
-    getRouteApproval(provider: string, route: string): ProviderRouteApproval | undefined {
+    getRouteApproval(draft: ProviderDraft, route: string): ProviderRouteApproval | undefined {
       return owned(() => {
-        if (
-          db.get(
-            sql`SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'provider_route_approvals'`,
-          ) === undefined
-        )
-          return undefined;
-        const row = currentApproval(db, provider, route);
-        return row === undefined ? undefined : readApproval(row);
+        if (!hasApprovalTable(db)) return undefined;
+        const row = currentApproval(db, draft.definition.id, route);
+        return row === undefined ? undefined : readApproval(row, draft);
       });
     },
-    approveRoute(input: unknown): ApproveProviderRouteResult {
+    async approveRoute(
+      input: unknown,
+      guards: ApproveRouteGuards = {},
+    ): Promise<ApproveProviderRouteResult> {
       const checked = ProviderRouteApprovalInputSchema.safeParse(input);
       if (!checked.success) return { kind: 'invalid_approval' };
       const data = checked.data;
-      return owned(() =>
-        withBusyRetry(() =>
-          db.transaction((tx) => saveRouteApproval(tx, data, now()), { behavior: 'immediate' }),
-        ),
+      return withBusyRetryAsync(
+        () => {
+          guards.assertAdmitting?.();
+          return owned(() =>
+            db.transaction(
+              (tx): ApproveProviderRouteResult =>
+                guards.verifyRegistry?.() === false
+                  ? { kind: 'stale' }
+                  : saveRouteApproval(tx, data, now, guards.verifyPolicy),
+              { behavior: 'immediate' },
+            ),
+          );
+        },
+        {
+          maxAttempts: 8,
+          baseDelayMs: 40,
+          ...(guards.sleep === undefined ? {} : { sleep: guards.sleep }),
+        },
       );
     },
     get(providerId: string): ProviderDraft | undefined {

@@ -339,7 +339,9 @@ export const ProviderBindingPolicyV1Schema = z.strictObject({
       route_key: sha256,
       definition_sha256: sha256,
       credential_source: credentialSource,
-      expires_at: z.iso.datetime(),
+      expires_at: z.iso
+        .datetime({ offset: true })
+        .refine((value) => /T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/u.test(value)),
       allow_operations: bindingOperations,
     }),
     64,

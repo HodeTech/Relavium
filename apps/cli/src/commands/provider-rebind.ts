@@ -1,5 +1,7 @@
+import { join } from 'node:path';
+import { setImmediate, setTimeout } from 'node:timers/promises';
 import { select } from '@clack/prompts';
-import { isOwnedStorageFailure } from '@relavium/db';
+import { isOwnedStorageFailure, openExistingRegistryWriter, type Db } from '@relavium/db';
 import { createProviderDraftStore, ProviderDraftStorageError } from '@relavium/db/provider-drafts';
 import {
   CustomProviderIdentitySchema,
@@ -10,11 +12,13 @@ import {
 import { runSessionPrompt } from '../chat/session-prompt.js';
 import { resolveHomeDir } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
-import { openLocalDb, type OpenedDb } from '../db/open.js';
-import { projectCliError } from '../process/cli-error.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
-import { inspectProviderBindingPolicy } from '../providers/binding-policy.js';
+import {
+  inspectProviderBindingPolicy,
+  type ExpectedPolicyBinding,
+} from '../providers/binding-policy.js';
 import { containsProviderCredentialText } from '../providers/definition-text-safety.js';
 import {
   draftRegistryState,
@@ -23,6 +27,7 @@ import {
 } from '../providers/draft-registry.js';
 import {
   prepareProviderRouteReview,
+  routeReviewPages,
   type ProviderRouteReview,
 } from '../providers/route-preview.js';
 import { writeRecordLines } from '../render/records.js';
@@ -42,23 +47,41 @@ const REPAIR = {
   binding_policy_mismatch:
     'Use the current definition digest and route fingerprint from provider explain, and authorize bind.',
   binding_policy_expired: 'Renew the operator policy and review the route again.',
+  binding_policy_unsupported:
+    'This platform cannot verify policy-file ownership. Review the route in an interactive terminal.',
+  credential_source_mismatch: 'Match the credential source to the route authentication mode.',
   conflict: 'The draft, active review or policy changed. Inspect the current draft and retry.',
   cancelled: 'Route review cancelled.',
+  terminal_changed: 'Use a terminal large enough to show the route review, then start again.',
   invalid_saved_draft: 'The saved provider draft or approval failed its integrity checks.',
   registry_unavailable: 'Could not open the local provider registry safely.',
+  registry_upgrade_required:
+    'Re-import the provider definition to initialize route approval storage, then review it again.',
   commit_failed: 'Could not save the route approval. Check the local registry and try again.',
 } as const;
 
 type RebindReason = keyof typeof REPAIR;
 
-function rebindOutcome(ctx: DispatchContext, reason: RebindReason): ExitCode {
+type ReviewEvidence = Partial<ExpectedPolicyBinding> & { readonly valid: boolean };
+
+function rebindOutcome(
+  ctx: DispatchContext,
+  reason: RebindReason,
+  evidence?: ReviewEvidence,
+): ExitCode {
   const failed =
     reason === 'registry_unavailable' ||
     reason === 'invalid_saved_draft' ||
     reason === 'commit_failed';
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [
-      { schemaVersion: 1, action: ACTION, status: failed ? 'failed' : 'refused', reason },
+      {
+        schemaVersion: 1,
+        action: ACTION,
+        status: failed ? 'failed' : 'refused',
+        reason,
+        ...(evidence === undefined ? {} : { diagnostics: [], ...evidence }),
+      },
     ]);
   } else ctx.io.writeErr(REPAIR[reason] + '\n');
   return failed ? EXIT_CODES.workflowFailed : EXIT_CODES.invalidInvocation;
@@ -83,15 +106,17 @@ async function reviewInteractively(
   ctx: DispatchContext,
   provider: string,
   review: ProviderRouteReview,
-): Promise<ProviderRouteApprovalAuthority | undefined> {
+): Promise<ProviderRouteApprovalAuthority | 'cancelled' | 'terminal_changed'> {
   const lifetime = ctx.commandLifetime;
-  if (lifetime === undefined) return undefined;
+  if (lifetime === undefined) return 'cancelled';
   const { terminalIo, work } = lifetime;
   const { nativeStdin: input, nativeStdout: output } = terminalIo;
-  if (input === undefined || output === undefined) return undefined;
-  const options: { label: string; value: 'cancel' | 'none' | 'keychain' | 'environment' }[] = [
-    { label: 'Cancel', value: 'cancel' },
-  ];
+  if (input === undefined || output === undefined) return 'cancelled';
+  const { columns, rows } = output;
+  const pages = routeReviewPages(provider, review, columns, rows);
+  if (pages === undefined) return 'terminal_changed';
+  const cancel = { label: 'Cancel', value: 'cancel' };
+  const options = [cancel];
   if (review.authMode === 'none')
     options.push({ label: 'Approve local route without a key', value: 'none' });
   else
@@ -99,32 +124,35 @@ async function reviewInteractively(
       { label: 'Approve with OS keychain', value: 'keychain' },
       { label: 'Approve with operator environment', value: 'environment' },
     );
-  await ctx.io.writeOutAcknowledged(
-    `Route review for ${provider} / ${review.route}\n` +
-      `Target ${review.target}\n` +
-      `Protocol ${review.protocol} · Authentication ${review.authMode}\n` +
-      'Approval records your choice. Connection activation is pending.\n',
-  );
-  const answer = await runSessionPrompt(
-    work.invocation,
-    terminalIo,
-    work.assertAdmitting,
-    work.failure,
-    (signal) =>
-      select({
-        message: 'Approve this destination?',
-        initialValue: 'cancel',
-        options,
-        input,
-        output,
-        signal,
-      }),
-    work.signal,
-  );
-  work.assertAdmitting();
-  return answer === 'none' || answer === 'keychain' || answer === 'environment'
-    ? { kind: 'interactive', credentialSource: answer }
-    : undefined;
+  for (const [index, page] of pages.entries()) {
+    if (output.columns !== columns || output.rows !== rows) return 'terminal_changed';
+    await ctx.io.writeOutAcknowledged(page);
+    if (output.columns !== columns || output.rows !== rows) return 'terminal_changed';
+    const last = index === pages.length - 1;
+    const answer = await runSessionPrompt(
+      work.invocation,
+      terminalIo,
+      work.assertAdmitting,
+      work.failure,
+      (signal) =>
+        select({
+          message: last ? 'Approve this destination?' : 'Continue reviewing the API path?',
+          initialValue: 'cancel',
+          options: last ? options : [cancel, { label: 'Continue review', value: 'continue' }],
+          input,
+          output,
+          signal,
+        }),
+      work.signal,
+    );
+    work.assertAdmitting();
+    if (output.columns !== columns || output.rows !== rows) return 'terminal_changed';
+    if (answer === 'continue' && !last) continue;
+    if (answer === 'none' || answer === 'keychain' || answer === 'environment')
+      return { kind: 'interactive', credentialSource: answer };
+    return 'cancelled';
+  }
+  return 'cancelled';
 }
 
 export async function providerRebindCommand(
@@ -133,7 +161,8 @@ export async function providerRebindCommand(
 ): Promise<ExitCode> {
   const provider = CustomProviderIdentitySchema.safeParse(input.positionals[0]);
   const route = ProviderRouteIdSchema.safeParse(input.options['route'] ?? 'default');
-  if (!provider.success || !route.success) return rebindOutcome(ctx, 'invalid_definition');
+  if (!provider.success || !route.success)
+    return rebindOutcome(ctx, 'invalid_definition', { valid: false });
   const policyFile = input.options['bindingPolicy'];
   if (policyFile !== undefined && (typeof policyFile !== 'string' || policyFile === ''))
     return rebindOutcome(ctx, 'binding_policy_invalid');
@@ -153,61 +182,99 @@ export async function providerRebindCommand(
     if (containsProviderCredentialText(draft.definition))
       return rebindOutcome(owned, 'invalid_saved_draft');
     const review = prepareProviderRouteReview(draft.definition, route.data);
-    if (review === undefined) return rebindOutcome(owned, 'route_not_found');
-    if (review.destination === 'private') return rebindOutcome(owned, 'unsupported_destination');
+    if (review === undefined)
+      return rebindOutcome(owned, 'route_not_found', {
+        valid: true,
+        provider: provider.data,
+        definitionSha256: draft.definitionSha256,
+      });
     const identity = {
       provider: provider.data,
       route: route.data,
       routeKey: review.routeKey,
       definitionSha256: draft.definitionSha256,
     };
+    const refuse = (reason: RebindReason) =>
+      rebindOutcome(owned, reason, { ...identity, valid: true });
+    if (review.destination === 'private') return refuse('unsupported_destination');
     const inspectPolicy = (file: string) =>
       inspectProviderBindingPolicy(home, owned.global.cwd, file, identity, Date.now());
 
     let authority: ProviderRouteApprovalAuthority;
     if (policyFile === undefined) {
       const confirmed = await reviewInteractively(owned, provider.data, review);
-      if (confirmed === undefined) return rebindOutcome(owned, 'cancelled');
+      if (typeof confirmed === 'string') return refuse(confirmed);
       authority = confirmed;
     } else {
+      if (process.platform === 'win32') return refuse('binding_policy_unsupported');
+      await preparePermissionState();
+      if (isStopping(owned)) return EXIT_CODES.success;
       const selected = inspectPolicy(policyFile);
-      if (selected.kind !== 'accepted') return rebindOutcome(owned, selected.kind);
+      if (selected.kind !== 'accepted') return refuse(selected.kind);
       authority = selected.authority;
       if ((review.authMode === 'none') !== (authority.credentialSource === 'none'))
-        return rebindOutcome(owned, 'binding_policy_mismatch');
+        return refuse('credential_source_mismatch');
     }
 
+    // A terminal answer and a signal can arrive in the same event-loop window.
+    await setImmediate();
     owned.commandLifetime?.work.assertAdmitting();
-    if (!sameRegistry(registry, draftRegistryState(directory)))
-      return rebindOutcome(owned, 'conflict');
-    let opened: OpenedDb;
+    if (!sameRegistry(registry, draftRegistryState(directory))) return refuse('conflict');
+    let opened: { db: Db; close: () => void };
     try {
-      opened = acquireCommandResource(owned.commandLifetime, (capture) =>
-        openLocalDb(home, undefined, capture, { io: owned.io, invocation: owned.invocation }),
-      );
+      opened = acquireCommandResource(owned.commandLifetime, (capture) => {
+        const client = openExistingRegistryWriter(join(directory, 'history.db'), capture);
+        return { db: client.db, close: () => client.sqlite.close() };
+      });
     } catch (cause) {
-      if (projectCliError(cause)?.code !== 'storage_unavailable') throw cause;
-      return rebindOutcome(owned, 'commit_failed');
+      if (!isOwnedStorageFailure(cause)) throw cause;
+      return refuse('commit_failed');
     }
     try {
       owned.commandLifetime?.work.assertAdmitting();
-      if (!sameRegistry(registry, draftRegistryState(directory)))
-        return rebindOutcome(owned, 'conflict');
-      if (policyFile !== undefined && authority.kind === 'policy') {
-        const verified = inspectPolicy(policyFile);
-        if (verified.kind !== 'accepted') return rebindOutcome(owned, verified.kind);
-        if (verified.authority.policySha256 !== authority.policySha256)
-          return rebindOutcome(owned, 'conflict');
-      }
-      const staged = createProviderDraftStore(opened.db).approveRoute({
-        ...identity,
-        draftRevision: draft.revision,
-        expectedApprovalRevision: approval?.revision ?? null,
-        authority,
-      });
-      if (staged.kind === 'stale') return rebindOutcome(owned, 'conflict');
-      if (staged.kind === 'policy_expired') return rebindOutcome(owned, 'binding_policy_expired');
-      if (staged.kind === 'invalid_approval') return rebindOutcome(owned, 'invalid_definition');
+      if (!sameRegistry(registry, draftRegistryState(directory))) return refuse('conflict');
+      const work = owned.commandLifetime?.work;
+      const staged = await createProviderDraftStore(opened.db).approveRoute(
+        {
+          ...identity,
+          draftRevision: draft.revision,
+          expectedApprovalRevision: approval?.revision ?? null,
+          authority,
+        },
+        {
+          ...(work === undefined
+            ? {}
+            : {
+                assertAdmitting: work.assertAdmitting,
+                sleep: async (ms: number) => {
+                  try {
+                    await setTimeout(ms, undefined, { signal: work.signal });
+                  } catch (cause) {
+                    work.signal.throwIfAborted();
+                    throw cause;
+                  }
+                },
+              }),
+          verifyRegistry: () => sameRegistry(registry, draftRegistryState(directory)),
+          ...(policyFile === undefined
+            ? {}
+            : {
+                verifyPolicy: (
+                  expected: Extract<ProviderRouteApprovalAuthority, { kind: 'policy' }>,
+                ) => {
+                  const verified = inspectPolicy(policyFile);
+                  return (
+                    verified.kind === 'accepted' &&
+                    verified.authority.policySha256 === expected.policySha256
+                  );
+                },
+              }),
+        },
+      );
+      if (staged.kind === 'stale') return refuse('conflict');
+      if (staged.kind === 'policy_expired') return refuse('binding_policy_expired');
+      if (staged.kind === 'invalid_approval') return refuse('invalid_definition');
+      if (staged.kind === 'registry_upgrade_required') return refuse('registry_upgrade_required');
       if (owned.global.json) {
         writeRecordLines(owned.io, [
           {
@@ -229,9 +296,8 @@ export async function providerRebindCommand(
       }
       return EXIT_CODES.success;
     } catch (cause) {
-      if (cause instanceof ProviderDraftStorageError)
-        return rebindOutcome(owned, 'invalid_saved_draft');
-      if (isOwnedStorageFailure(cause)) return rebindOutcome(owned, 'commit_failed');
+      if (cause instanceof ProviderDraftStorageError) return refuse('invalid_saved_draft');
+      if (isOwnedStorageFailure(cause)) return refuse('commit_failed');
       throw cause;
     } finally {
       if (owned.commandLifetime === undefined) opened.close();

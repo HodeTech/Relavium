@@ -22,16 +22,19 @@ const proposal = {
 };
 const now = () => Date.UTC(2026, 11, 6);
 
-function withRegistry<T>(
-  work: (first: ReturnType<typeof createClient>, second: ReturnType<typeof createClient>) => T,
-): T {
+async function withRegistry<T>(
+  work: (
+    first: ReturnType<typeof createClient>,
+    second: ReturnType<typeof createClient>,
+  ) => T | Promise<T>,
+): Promise<T> {
   const root = mkdtempSync(join(tmpdir(), 'relavium-drafts-'));
   const path = join(root, 'history.db');
   const first = createClient(path);
   const second = createClient(path);
   try {
     runMigrations(first.db);
-    return work(first, second);
+    return await work(first, second);
   } finally {
     first.sqlite.close();
     second.sqlite.close();
@@ -40,8 +43,8 @@ function withRegistry<T>(
 }
 
 describe('provider draft registry', () => {
-  it('keeps one canonical draft across two database connections without changing the active provider store', () => {
-    withRegistry((left, right) => {
+  it('keeps one canonical draft across two database connections without changing the active provider store', async () => {
+    await withRegistry((left, right) => {
       const first = createProviderDraftStore(left.db, now);
       const second = createProviderDraftStore(right.db, now);
       const registered = createProviderStore(right.db, { uuid: () => 'legacy-id', now });
@@ -59,8 +62,8 @@ describe('provider draft registry', () => {
     });
   });
 
-  it('reserves built-in and historical provider IDs and preserves legacy rows', () => {
-    withRegistry((left, right) => {
+  it('reserves built-in and historical provider IDs and preserves legacy rows', async () => {
+    await withRegistry((left, right) => {
       const registered = createProviderStore(left.db, { uuid: () => 'legacy-id', now });
       const legacy = registered.upsert({
         name: proposal.id,
@@ -79,8 +82,8 @@ describe('provider draft registry', () => {
     ['digest', { definitionSha256: '0'.repeat(64) }],
     ['timestamp', { createdAt: 8_640_000_000_000_001 }],
     ['definition size', { definitionJson: ' '.repeat(1024 * 1024 + 1) }],
-  ])('refuses a corrupt saved %s on both read and retry', (_field, damaged) => {
-    withRegistry((left, right) => {
+  ])('refuses a corrupt saved %s on both read and retry', async (_field, damaged) => {
+    await withRegistry((left, right) => {
       const first = createProviderDraftStore(left.db, now);
       first.stage(proposal);
       right.db.update(providerDefinitionDrafts).set(damaged).run();
@@ -89,8 +92,8 @@ describe('provider draft registry', () => {
     });
   });
 
-  it('binds an approval to the exact draft and prior route revision across two connections', () => {
-    withRegistry((left, right) => {
+  it('binds an approval to the exact draft and prior route revision across two connections', async () => {
+    await withRegistry(async (left, right) => {
       const first = createProviderDraftStore(left.db, now);
       const second = createProviderDraftStore(right.db, now);
       const staged = first.stage(proposal);
@@ -109,34 +112,96 @@ describe('provider draft registry', () => {
         expectedApprovalRevision: null,
         authority: { kind: 'interactive', credentialSource: 'keychain' },
       };
-      expect(first.approveRoute({ ...candidate, routeKey: 'a'.repeat(64) })).toEqual({
+      expect(await first.approveRoute({ ...candidate, routeKey: 'a'.repeat(64) })).toEqual({
         kind: 'invalid_approval',
       });
-      expect(first.approveRoute({ ...candidate, draftRevision: 2 })).toEqual({ kind: 'stale' });
-      expect(first.approveRoute(candidate)).toMatchObject({
+      expect(await first.approveRoute({ ...candidate, draftRevision: 2 })).toEqual({
+        kind: 'stale',
+      });
+      expect(await first.approveRoute(candidate)).toMatchObject({
         kind: 'approved',
         approval: { revision: 1 },
       });
-      expect(second.approveRoute(candidate)).toEqual({ kind: 'stale' });
-      expect(second.approveRoute({ ...candidate, expectedApprovalRevision: 1 })).toMatchObject({
+      expect(await second.approveRoute(candidate)).toEqual({ kind: 'stale' });
+      expect(
+        await second.approveRoute({ ...candidate, expectedApprovalRevision: 1 }),
+      ).toMatchObject({
         kind: 'unchanged',
         approval: { revision: 1 },
       });
       expect(
-        second.approveRoute({
+        await second.approveRoute({
           ...candidate,
           expectedApprovalRevision: 1,
           authority: { kind: 'interactive', credentialSource: 'environment' },
         }),
       ).toMatchObject({ kind: 'approved', approval: { revision: 2 } });
       expect(left.db.select().from(providerRouteApprovals).all()).toHaveLength(2);
-      expect(first.getRouteApproval(proposal.id, 'default')).toMatchObject({
+      expect(first.getRouteApproval(staged.draft, 'default')).toMatchObject({
         revision: 2,
         authority: { credentialSource: 'environment' },
       });
       expect(
         createProviderStore(left.db, { uuid: () => 'legacy-id', now }).get(proposal.id),
       ).toBeUndefined();
+      right.db
+        .update(providerRouteApprovals)
+        .set({ authorityJson: '{"credentialSource":"none","kind":"interactive"}' })
+        .run();
+      expect(() => first.getRouteApproval(staged.draft, 'default')).toThrow(
+        ProviderDraftStorageError,
+      );
+    });
+  });
+
+  it('checks the policy inside the admitted transaction after contention', async () => {
+    await withRegistry(async (left, right) => {
+      const store = createProviderDraftStore(left.db, now);
+      const staged = store.stage(proposal);
+      if (staged.kind !== 'created') throw new Error('Expected an imported draft.');
+      const coordinates = providerRouteCoordinates(staged.draft.definition, 'default');
+      if (coordinates === undefined) throw new Error('Expected a proposed route.');
+      const candidate = {
+        provider: proposal.id,
+        route: 'default',
+        routeKey: createHash('sha256')
+          .update(JSON.stringify(providerRouteIdentity(coordinates)))
+          .digest('hex'),
+        definitionSha256: staged.draft.definitionSha256,
+        draftRevision: 1,
+        expectedApprovalRevision: null,
+        authority: {
+          kind: 'policy',
+          credentialSource: 'keychain',
+          policySha256: 'a'.repeat(64),
+          operations: ['bind'],
+          expiresAt: now() + 10_000,
+        },
+      };
+      expect(await store.approveRoute(candidate)).toEqual({ kind: 'stale' });
+      left.sqlite.pragma('busy_timeout = 0');
+      right.sqlite.exec('BEGIN IMMEDIATE');
+      let policyCurrent = true;
+      let recertified = false;
+      try {
+        const result = await store.approveRoute(candidate, {
+          sleep: () => {
+            policyCurrent = false;
+            right.sqlite.exec('COMMIT');
+            return Promise.resolve();
+          },
+          verifyPolicy: () => {
+            expect(left.sqlite.inTransaction).toBe(true);
+            recertified = true;
+            return policyCurrent;
+          },
+        });
+        expect(recertified).toBe(true);
+        expect(result).toEqual({ kind: 'stale' });
+        expect(store.getRouteApproval(staged.draft, 'default')).toBeUndefined();
+      } finally {
+        if (right.sqlite.inTransaction) right.sqlite.exec('ROLLBACK');
+      }
     });
   });
 });

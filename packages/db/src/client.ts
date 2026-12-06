@@ -132,6 +132,34 @@ export function openReadOnlyClient(path: string): DbClient {
   }
 }
 
+/** Open an initialized operator registry with nonblocking SQLite lock admission. */
+export function openExistingRegistryWriter(
+  path: string,
+  captureClose?: (close: () => void) => void,
+): DbClient {
+  if (path.startsWith('file:') || path === ':memory:') {
+    throw new DbOpenError(
+      'uri_unsupported',
+      'The registry requires an existing database file.',
+      path,
+    );
+  }
+  const sqlite = withOwnedSqlite(() => new Database(path, { fileMustExist: true, timeout: 0 }));
+  const close = (): void => {
+    if (sqlite.open) sqlite.close();
+  };
+  try {
+    captureClose?.(close);
+    withOwnedSqlite(() => sqlite.pragma('foreign_keys = ON'));
+    const db = drizzle(sqlite, { schema });
+    rememberOwnedClient(db, sqlite);
+    return { db, sqlite, path };
+  } catch (cause) {
+    close();
+    throw cause;
+  }
+}
+
 /**
  * Open a SQLite database and return a schema-bound Drizzle client. `path` defaults to a
  * private in-memory database; pass a filesystem path for a persistent local store.

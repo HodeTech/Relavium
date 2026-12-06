@@ -8,9 +8,11 @@ import {
 import { parse } from 'smol-toml';
 
 import { isAtOrBelowPolicyRoot, resolveWorkRoot } from '../config/work-root.js';
+import { checkedPermissionStateSync } from '../engine/tool-host/fs-native-metadata.js';
 import {
   assertStateDirectory,
   readStateFile,
+  syncStateDirectory,
   withStateFile,
   type InstructionStateDirectory,
 } from '../instructions/owned-state.js';
@@ -22,7 +24,8 @@ export type BindingPolicyResult =
       readonly kind:
         | 'binding_policy_invalid'
         | 'binding_policy_mismatch'
-        | 'binding_policy_expired';
+        | 'binding_policy_expired'
+        | 'binding_policy_unsupported';
     };
 
 export interface ExpectedPolicyBinding {
@@ -63,16 +66,21 @@ function ownerPolicyBytes(home: string, cwd: string, filename: string): Uint8Arr
       allowReadable: true,
     }),
   );
-  for (const parent of opened) assertStateDirectory(parent);
+  const metadata = checkedPermissionStateSync();
+  const verify = (parent: InstructionStateDirectory): void => {
+    if (metadata === undefined) assertStateDirectory(parent);
+    else syncStateDirectory(parent, (fd, path) => metadata(fd, path, false));
+  };
+  for (const parent of opened) verify(parent);
   const folder = opened.at(-1);
   if (folder === undefined) return undefined;
-  const data = withStateFile(
-    folder,
-    basename(pathname),
-    'read',
-    (file) => readStateFile(file, 64 * 1024).bytes,
-  );
-  for (const parent of opened) assertStateDirectory(parent);
+  const data = withStateFile(folder, basename(pathname), 'read', (file) => {
+    metadata?.(file.fd, file.path, false);
+    const data = readStateFile(file, 64 * 1024).bytes;
+    metadata?.(file.fd, file.path, false);
+    return data;
+  });
+  for (const parent of opened) verify(parent);
   return data;
 }
 
@@ -84,6 +92,7 @@ export function inspectProviderBindingPolicy(
   expected: ExpectedPolicyBinding,
   now: number,
 ): BindingPolicyResult {
+  if (process.platform === 'win32') return { kind: 'binding_policy_unsupported' };
   let bytes: Uint8Array | undefined;
   let data: unknown;
   try {

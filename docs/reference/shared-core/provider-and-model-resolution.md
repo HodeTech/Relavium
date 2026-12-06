@@ -292,9 +292,11 @@ route policy containing the canonical deployment identity and allowed
 credential source before invoking Relavium. Use an owner-readable,
 owner-controlled regular TOML file in the operator home or an admitted
 administrator policy location outside the workspace. The CLI accepts
-operator-owned TOML under the operator home. It checks the directory chain,
-refuses linked files, and uses the existing owner-only file reader
-(`0600` on POSIX, profile ACL on Windows). Administrator policy locations
+operator-owned TOML under the operator home on Linux and macOS. It checks
+the directory chain, refuses linked files and requires `0600` on the file.
+On macOS, it also verifies effective access controls on the held file and
+each directory descriptor. Windows uses interactive route approval until
+headless policy ownership can be verified there. Administrator policy locations
 require a separate admitted policy root. Select the file explicitly with
 `--binding-policy <file>` when admitting the route. A checked-in file that
 copies these fields cannot activate itself.
@@ -302,11 +304,14 @@ copies these fields cannot activate itself.
 The file has `schema_version = 1` and one or more `[[bindings]]` entries.
 Each entry has `provider`, `route`, `route_key`, `definition_sha256`,
 `credential_source` (`keychain`, `environment` or `none`),
-`expires_at` (UTC RFC 3339) and `allow_operations` (a subset of
+`expires_at` (UTC timestamp with seconds and `Z` or `+00:00`) and
+`allow_operations` (a subset of
 `bind`, `discover`, `probe`, `generate`). Reject duplicate routes and
 unknown fields. Use the exact digests from a local preview. Route, definition
-and policy digests are bound on admission. Before the offline approval commit,
-the CLI reads the policy again and checks that its exact file digest matches.
+and policy digests are bound on admission. On each approval attempt, the CLI
+reads the policy and checks its exact digest after acquiring the SQLite write
+lock. Lock retries yield to cancellation. Approval uses an initialized registry
+so permission changes and migrations stay outside the approval transaction.
 The host rechecks operation, expiry and policy revision before dispatch.
 A missing or changed policy
 causes a local refusal until re-admitted. Interactive approvals and existing

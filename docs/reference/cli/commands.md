@@ -2040,7 +2040,10 @@ the draft state. To inspect a named route in a multi-route definition, pass
 its declared ID to `provider explain <id> --route <route>`. In a terminal,
 `provider rebind example-ai` records an approval and its credential source.
 For a pipe or `--json`, pass `--binding-policy <file>` with the exact digests.
-The credential binding and account checks follow in connection activation.
+Long API paths are shown over review pages that keep the origin in view.
+Re-import an existing definition if the registry reports
+`registry_upgrade_required`. The credential binding and account checks
+follow in connection activation.
 
 ### Machine outcomes and exits
 
@@ -2100,7 +2103,9 @@ Stable reason families include `invalid_definition`, `ambiguous_model`,
 `catalog_integrity_failed`, `conflict`, `cancelled`, `commit_failed`,
 `draft_not_found`, `route_not_found`, `registry_unavailable`,
 `invalid_saved_draft`, `unsupported_destination`, `binding_policy_invalid`,
-`binding_policy_mismatch` and `binding_policy_expired`.
+`binding_policy_mismatch`, `binding_policy_expired`,
+`binding_policy_unsupported`, `credential_source_mismatch`,
+`registry_upgrade_required` and `terminal_changed`.
 For an operational failure, prefer the narrow cause already known at the
 operation boundary. In-process UI actions use the same reasons and never
 derive eligibility from formatted stderr.
