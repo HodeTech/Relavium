@@ -142,8 +142,9 @@ before its dependent step starts.
 | **6. MCP experience and milestone integration** | MCP part of V6 and V7 integration. Land registration, credentials, cache, cancellation and attachment through Home, shell and permissions. Rehearse the complete production catalog and rollback/restore workflows and finish final-head acceptance, docs and operator handover. Start catalog operational qualification before this step once Step 4 and operating custody are ready. | ADR-0193, closed MVP-7/D90 network-policy review and Step 5. Product completion requires all V7 evidence. |
 
 Start each step from its recorded base, run the exact focused checks and the
-repository lint/typecheck/test/build gate on the candidate, update the
-affected reference in the owning commit, and commit on `development`.
+repository lint/typecheck/test/build gate on the candidate and update the
+affected reference in the owning commit. Use the maintainer-approved isolated
+MVP-9 branch based on local `development` while the MVP-6 pull request is open.
 Run two fresh independent review rounds. For each round, verify evidence
 against the pinned change range, fix confirmed findings and commit the
 fixes. Use reviewers covering correctness/compatibility and UX/performance
@@ -303,15 +304,15 @@ qualification and open restrictions before marking the milestone complete.
 
 ## Decisions and release gates
 
-The agreed scope is the maintainer's direction. The following technical policies
-are proposed. Their acceptance gates applied implementation, with current ADRs
-governing the existing runtime.
+The agreed scope is the maintainer's direction. The following technical
+policies govern the staged implementation. The current runtime retains its
+existing behavior until the corresponding cutover is qualified.
 
-| Decision | Proposed disposition and gate |
+| Decision | Disposition and gate |
 |---|---|
-| Identity, route authorization, protocol breadth and local access | [ADR-0186](../../decisions/0186-provider-identities-resolve-to-approved-routes.md). Accept the provider/model identity change before V1 changes runtime admission or durable identities. Review route authorization, amendments to ADR-0011 and ADR-0064/0065, and header custody under ADR-0108 before V2/V3. |
+| Identity, route authorization, protocol breadth and local access | [ADR-0186](../../decisions/0186-provider-identities-resolve-to-approved-routes.md). Accepted 2026-12-06. Qualify the provider registry, route authorization and migration before runtime cutover. Header custody remains subject to ADR-0108. |
 | Public catalog, trust and operating posture | [ADR-0187](../../decisions/0187-model-catalog-is-independently-published-and-verified.md). Accepted 2026-12-06. The ADR records refresh, the offline floor, operator authority and partial supersession. Verify trust, install and egress requirements before V4 changes catalog authority. Production origin, custody and live publisher qualification are V7 gates. |
-| Effective price, unknown cost and run pins | [ADR-0188](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md). Accept before V1's money cutover and V5. Decide the policy for missing prices and unsupported meters, the credit-cap contract, repricing at safe boundaries and history provenance. |
+| Effective price, unknown cost and run pins | [ADR-0188](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md). Accepted 2026-12-06. Prove unknown-price and credit-cap behavior, safe repricing, and historical provenance before the money cutover. |
 | MCP management and built-in network access | [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md) records the proposed management and typed configuration-write decision required by [Phase 2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home). It proposes a scoped network tool grant with explicit unattended-use permission for the built-in agent. Reconcile the [D90 policy](../current.md#wave-gating-decisions) with MVP-7 before network MCP activation. |
 | Evidence of current price defects | Exercise the custom-route estimate locally, including a collision, and verify the DeepSeek multiplier against eligible original evidence. Close both within V1/V5 with fixtures and compare the first catalog seed against an explicit list of approved corrections. |
 | Public operations | HodeTech selects a stable domain and publisher owners, confirms host access and retention, proves signer compatibility and chooses the licensed source policy before stable publication. The staging trial can use offline test roots and fixture data while those dependencies are resolved. |

@@ -86,7 +86,7 @@ The following are explicitly **not** part of the Phase 1 MVP:
 |--------------------|----------------------|
 | Multi-user / team features | Phase 2 (cloud + portal) |
 | Billing / subscription | Phase 2 — **metered managed-inference billing is the Phase-2 commercial centerpiece** (prepaid credits + hard included-usage cap + metered overage + cheap-default routing; BYOK stays unlimited). See [decisions/0014-managed-metering-quota-and-billing.md](decisions/0014-managed-metering-quota-and-billing.md). |
-| Ollama / local models | API-based providers only for MVP. [ADR-0186](decisions/0186-provider-identities-resolve-to-approved-routes.md) proposes qualified local API routes in MVP-9. |
+| Ollama / local models | API-based providers only for MVP. [ADR-0186](decisions/0186-provider-identities-resolve-to-approved-routes.md) sets the qualification policy for local API routes in MVP-9. |
 | Cloud execution queue | Phase 2 (BullMQ + Redis) |
 | Web portal | Phase 2 |
 | Automatic cloud firing of scheduled / webhook triggers | Phase 2 — auto-fire needs an always-on cloud listener; the trigger *types* are still declarable in Phase 1 (see note and [ideas/scheduled-and-webhook-triggers.md](ideas/scheduled-and-webhook-triggers.md)) |
