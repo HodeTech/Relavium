@@ -2,6 +2,7 @@ import { isBuiltInSlashName } from '../commands/repl-commands.js';
 import { resolveWorkRoot } from '../config/work-root.js';
 import type { InstructionConsentDelegate } from '../instructions/loader.js';
 import type {
+  BuiltinSkillEntry,
   SkillInventoryEntry,
   RuleInventoryEntry,
   SkillsInventory,
@@ -15,7 +16,7 @@ import type { PopupOrigin } from './frame-model.js';
 import type { PopupHost } from './popup-host.js';
 import type { PopupPortBase } from './popup-work.js';
 
-export type SkillPopupRow = SkillInventoryEntry | RuleInventoryEntry;
+export type SkillPopupRow = SkillInventoryEntry | RuleInventoryEntry | BuiltinSkillEntry;
 
 export interface SkillInvocation {
   readonly name: string;
@@ -28,8 +29,29 @@ export function parseSkillInvocation(input: string): SkillInvocation | undefined
   return name === undefined ? undefined : { name, input };
 }
 
-export function visibleSkill(entry: SkillInventoryEntry): boolean {
+export function visibleSkill(entry: SkillInventoryEntry | BuiltinSkillEntry): boolean {
   return entry.status === 'available' || entry.status === 'not_approved';
+}
+
+/** Resolve a typed skill name from the project/global scan or the product-owned built-ins. */
+export function inventorySkill(
+  inventory: SkillsInventory | undefined,
+  name: string,
+): SkillPopupRow | undefined {
+  return (
+    inventory?.skills.find((entry) => entry.name === name) ??
+    inventory?.builtins.find((entry) => entry.name === name)
+  );
+}
+
+/** The bare `/skills` list: visible file-backed skills followed by the built-in library. */
+export function availableSkillLines(inventory: SkillsInventory | undefined): string[] {
+  return [
+    ...(inventory?.skills ?? [])
+      .filter((entry) => entry.status === 'available')
+      .map((entry) => `${entry.name} · ${entry.scope}`),
+    ...(inventory?.builtins ?? []).map((entry) => `${entry.name} · builtin`),
+  ];
 }
 
 export function skillInvocationFromLine(
@@ -43,7 +65,10 @@ export function skillInvocationFromLine(
   if (parsed === undefined) return;
   if (explicit !== undefined) return parsed;
   if (isBuiltInSlashName(parsed.name)) return;
-  if (skills?.skills.some((entry) => entry.name === parsed.name && visibleSkill(entry)) !== true)
+  if (
+    skills?.skills.some((entry) => entry.name === parsed.name && visibleSkill(entry)) !== true &&
+    skills?.builtins.some((entry) => entry.name === parsed.name && visibleSkill(entry)) !== true
+  )
     return;
   return { ...parsed, display: slash };
 }

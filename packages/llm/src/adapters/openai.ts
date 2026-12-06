@@ -126,7 +126,10 @@ const OFFICIAL_HOSTS: Readonly<Record<OpenAiProviderId, string>> = {
  * An unparseable URL is treated as custom: the conservative side, and unreachable in practice (`assertHttpsBaseUrl`
  * has already parsed it by the time we get here). Belt only.
  */
-function endpointKindFor(providerId: OpenAiProviderId, baseURL: string | undefined): EndpointKind {
+export function endpointKindFor(
+  providerId: OpenAiProviderId,
+  baseURL: string | undefined,
+): EndpointKind {
   if (baseURL === undefined) return 'official'; // no override at all — our own default
   try {
     const host = new URL(baseURL).hostname.toLowerCase().replace(/\.$/, '');
@@ -778,6 +781,20 @@ function textOf(content: readonly ContentPart[]): string {
   return content.map((part) => (part.type === 'text' ? part.text : '')).join('');
 }
 
+/** Neither compatible chat protocol lowers tool-result attachments to wire content. */
+function assertToolResultMediaSupported(provider: ProviderId, req: LlmRequest): void {
+  if (
+    req.messages.some((message) =>
+      message.content.some((part) => part.type === 'tool_result' && (part.media?.length ?? 0) > 0),
+    )
+  )
+    throw new UnsupportedCapabilityError(
+      provider,
+      'media',
+      'tool-result media is not supported by this adapter',
+    );
+}
+
 /** Map one canonical message to one or more OpenAI message params (tool results split out). */
 function toOpenAiMessages(
   message: LlmMessage,
@@ -820,9 +837,8 @@ function toOpenAiMessages(
       return [msg];
     }
     case 'tool':
-      // Each tool_result rides in its own {role:'tool'} message keyed by the tool-call id. `part.media`
-      // (handle-only durable attachments) is intentionally not lowered here — deferred to 1.AF (resolve
-      // via EgressCapability before egress); it is gate-admitted on capable providers but not yet sent.
+      // Each tool_result rides in its own {role:'tool'} message keyed by the tool-call id.
+      // Nonempty attachments on the part were refused by the adapter-entry gate.
       return message.content
         .filter((part): part is ToolResultPart => part.type === 'tool_result')
         .map((part) => ({
@@ -1444,6 +1460,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
   // By HOST, not by "was a string passed": DeepSeek's own `api.deepseek.com` is official (it is our default), and
   // so is `https://api.openai.com/v1/` typed out by hand. See {@link endpointKindFor}.
   const endpoint: EndpointKind = endpointKindFor(providerId, deps.baseURL);
+  const catalogAuthority = { catalogAuthoritative: endpoint !== 'custom' };
   // Host-qualified so two custom gateways never share learned param rejections (see `endpointScope`).
   const rejectionScope = endpointScope(endpoint, deps.baseURL);
   const createClient = (
@@ -1480,8 +1497,9 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
     ): Promise<LlmResult> {
       const owned = prepareOwnedRequest(req, providerId, endpoint);
       req = owned.request;
-      assertSupported(providerId, supports, req); // fail fast, never silently drop an unsupported feature
-      assertMediaCapabilities(providerId, supports, req); // per-modality input/output gate (ADR-0031, 1.AE)
+      assertSupported(providerId, supports, req, catalogAuthority); // fail fast, never silently drop an unsupported feature
+      assertMediaCapabilities(providerId, supports, req, catalogAuthority); // per-modality input/output gate (ADR-0031, 1.AE)
+      assertToolResultMediaSupported(providerId, req);
       const work =
         options === undefined ? undefined : new ProviderInvocationWork(options, req.signal);
       let usage: UsageEvidence | undefined;
@@ -1600,9 +1618,10 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
         })();
       }
       req = owned.request;
-      assertSupported(providerId, supports, req); // fail fast on an unsupported feature or no streaming
+      assertSupported(providerId, supports, req, catalogAuthority); // fail fast on an unsupported feature or no streaming
       assertStreamable(providerId, supports);
-      assertMediaCapabilities(providerId, supports, req); // per-modality input/output gate (ADR-0031, 1.AE)
+      assertMediaCapabilities(providerId, supports, req, catalogAuthority); // per-modality input/output gate (ADR-0031, 1.AE)
+      assertToolResultMediaSupported(providerId, req);
       assertNoStreamingMediaOutput(providerId, req); // media-out is generate()-only; streaming triad deferred (ADR-0046 §4)
       if (options === undefined) {
         return streamChunks(createClient(key), req, providerId, owned.plan, rejectionScope, key);

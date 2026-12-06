@@ -1,3 +1,5 @@
+import { openAuthoringPopup } from './authoring-session.js';
+import { openHostedActivityPopup } from './activity-session.js';
 /**
  * The four report popups' opener ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §1,
  * §6, §10): given what the host asked for ({@link ReportOpenRequest}), it opens the popup the typed line names over the host's popup host.
@@ -156,6 +158,22 @@ const OPENERS: Readonly<Record<ReportKind, (request: ReportOpenRequest) => Popup
   undo: (request) =>
     request.port.undo === undefined ? MISSING : openUndoPopup(request, request.port.undo),
   export: openExport,
+  create: (request) =>
+    request.port.create === undefined
+      ? MISSING
+      : openAuthoringPopup(request, request.port.create, false),
+  author: (request) =>
+    request.port.author === undefined
+      ? MISSING
+      : openAuthoringPopup(request, request.port.author, true),
+  activity: (request) =>
+    request.port.activity === undefined
+      ? MISSING
+      : openHostedActivityPopup(request, request.port.activity),
+  library: (request) =>
+    request.port.library === undefined
+      ? MISSING
+      : openAuthoringPopup(request, request.port.library, true, true),
 };
 
 /** Open the report popup `request.line` names; see the module header. A refused open is said by the host in one notification. */

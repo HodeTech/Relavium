@@ -3,7 +3,12 @@ import {
   reconstructCheckpointState,
   type CheckpointState,
 } from '@relavium/core';
-import type { GateDecision, HumanGatePausedEvent, RunEvent } from '@relavium/shared';
+import type {
+  GateDecision,
+  HumanGatePausedEvent,
+  RunDispatchBlockedEvent,
+  RunEvent,
+} from '@relavium/shared';
 import { budgetPromptContext, resumeCommandBase, type BudgetPromptContext } from './budget.js';
 import { FLAG_FOR_DECISION } from './decision.js';
 
@@ -92,6 +97,11 @@ export function pendingGateDisplays(events: readonly RunEvent[]): {
   return { pendingGates, pendingBudgetGates };
 }
 
+export type DispatchHoldDisplay = Pick<
+  RunDispatchBlockedEvent,
+  'sequenceNumber' | 'reason' | 'nodes'
+>;
+
 /**
  * What a paused run waits on, in one fold of its log: its open human gates, its open budget gates and the nodes whose async media jobs are
  * still in flight (the same `pendingMediaJobs` the engine's media-only resume checks). The same read-only projection as
@@ -101,6 +111,7 @@ export function pendingParkDisplays(events: readonly RunEvent[]): {
   pendingGates: PendingGate[];
   pendingBudgetGates: PendingBudgetGate[];
   pendingMediaJobNodeIds: string[];
+  dispatchHold?: DispatchHoldDisplay;
 } {
   const checkpoint = reconstructCheckpointState(events);
   if (checkpoint === undefined)
@@ -116,6 +127,15 @@ export function pendingParkDisplays(events: readonly RunEvent[]): {
         ...(gate.expiresAt === undefined ? {} : { expiresAt: gate.expiresAt }),
       })),
     pendingMediaJobNodeIds: checkpoint.pendingMediaJobs.map((job) => job.nodeId),
+    ...(checkpoint.pendingDispatchHold === undefined
+      ? {}
+      : {
+          dispatchHold: {
+            sequenceNumber: checkpoint.pendingDispatchHold.sequenceNumber,
+            reason: checkpoint.pendingDispatchHold.reason,
+            nodes: checkpoint.pendingDispatchHold.nodes,
+          },
+        }),
   };
 }
 

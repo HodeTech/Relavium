@@ -223,10 +223,21 @@ export function restoreSessionTranscript(options: {
       previous = region;
     }
     const recorded = display.get(unit.user.sequenceNumber);
-    entries.push({
-      role: 'user',
-      text: recorded === undefined ? LEGACY_USER_DISPLAY : stripTerminalControls(recorded),
-    });
+    const restored = recorded === undefined ? undefined : stripTerminalControls(recorded);
+    // A host-authored delivery is not the person's turn. The live renderer already draws it as a notice; a resumed
+    // chat must not turn the model's worker result into a sentence the person appears to have written.
+    const canonical = textOf(unit.user);
+    if (
+      restored !== undefined &&
+      /^(?:Worker result|Worker question):/u.test(restored) &&
+      /^\[Delegated worker (?:result|question)\b/u.test(canonical)
+    )
+      entries.push({ role: 'notice', text: restored, hostLead: 'yourTurn' });
+    else
+      entries.push({
+        role: 'user',
+        text: restored ?? LEGACY_USER_DISPLAY,
+      });
     if ((unit.tools?.length ?? 0) > 0)
       entries.push({
         role: 'tools',

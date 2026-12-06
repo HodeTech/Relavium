@@ -4,13 +4,15 @@ import { join } from 'node:path';
 import type { WorkflowModelCatalog } from '@relavium/core';
 import {
   createModelCatalogStore,
+  llmProviders,
   ModelCatalogCapabilitiesError,
   type Db,
   type ModelCatalogRecord,
   type ModelCatalogStore,
 } from '@relavium/db';
+import { isNull } from 'drizzle-orm';
 import { CapabilityFlagsSchema } from '@relavium/llm';
-import type { MediaCostEstimate, MediaSurface } from '@relavium/shared';
+import type { Agent, MediaCostEstimate, MediaSurface } from '@relavium/shared';
 
 import { globalConfigDir } from '../config/paths.js';
 import type { ResolvedConfig } from '../config/resolve.js';
@@ -26,7 +28,10 @@ export interface MediaEngineWiring {
   /** The host media-port roots ({@link CliMediaOptions}) the command passes to `createCliHost`. */
   readonly media: CliMediaOptions;
   /** The `AgentRunnerDeps.resolveMediaSurface` projection over the `model_catalog` (ADR-0045 §1). */
-  readonly resolveMediaSurface: (model: string) => MediaSurface | undefined;
+  readonly resolveMediaSurface: (
+    model: string,
+    provider?: Agent['provider'],
+  ) => MediaSurface | undefined;
   /**
    * The `WorkflowModelCatalog` the D15 load-check reads — a model → `CapabilityFlags` lookup over the same
    * `model_catalog`. BOTH `run` (a fresh load) and `gate` (a resume — re-validated against the current catalog)
@@ -59,22 +64,34 @@ export interface MediaEngineWiring {
  * emits a secret-free, per-model-deduped line (model id + Zod issue messages — capability flags carry no secret),
  * so a future `CapabilityFlagsSchema` evolution that silently invalidates previously-valid rows is observable.
  */
-function createWorkflowModelCatalog(
+export function createWorkflowModelCatalog(
   catalog: ModelCatalogStore,
   warn?: (message: string) => void,
+  providerNames?: ReadonlyMap<string, string>,
 ): WorkflowModelCatalog {
   const warnedModels = new Set<string>();
-  return (modelId) => {
+  const ids =
+    providerNames === undefined
+      ? undefined
+      : new Map([...providerNames].map(([id, name]) => [name, id]));
+  return (modelId, provider) => {
+    const providerId = provider === undefined ? undefined : ids?.get(provider);
+    if (provider !== undefined && ids !== undefined && providerId === undefined) return undefined;
     let record: ModelCatalogRecord | undefined;
     try {
-      record = catalog.getByModelId(modelId);
+      record = catalog.getByModelId(modelId, providerId);
     } catch (err) {
       if (err instanceof ModelCatalogCapabilitiesError) {
         return undefined; // a corrupt-capabilities row — defer this one model
       }
       throw err; // a real store/DB fault is not a defer verdict — surface it
     }
-    if (record === undefined) {
+    if (
+      record === undefined ||
+      (provider !== undefined &&
+        providerNames !== undefined &&
+        providerNames.get(record.providerId) !== provider)
+    ) {
       return undefined;
     }
     const parsed = CapabilityFlagsSchema.safeParse(record.capabilities);
@@ -87,7 +104,7 @@ function createWorkflowModelCatalog(
       }
       return undefined;
     }
-    return parsed.data;
+    return { ...parsed.data, media: { ...parsed.data.media, surface: record.mediaSurface } };
   };
 }
 
@@ -104,16 +121,31 @@ export function buildMediaEngineWiring(
   cwd: string,
   config: ResolvedConfig,
   warn?: (message: string) => void,
+  endpointKind?: import('./providers.js').ProviderResolver['endpointKind'],
 ): MediaEngineWiring {
   const catalog = createModelCatalogStore(db, { uuid: () => randomUUID(), now: () => Date.now() });
+  const providerNames = new Map(
+    db
+      .select({ id: llmProviders.id, name: llmProviders.name })
+      .from(llmProviders)
+      .where(isNull(llmProviders.deletedAt))
+      .all()
+      .map(({ id, name }) => [id, name]),
+  );
   return {
     media: {
       casRoot: join(globalConfigDir(homeDir), 'media'),
       saveToRoot: join(cwd, '.relavium', 'runs'),
       referenceDb: db,
     },
-    resolveMediaSurface: catalog.resolveMediaSurface,
-    workflowModelCatalog: createWorkflowModelCatalog(catalog, warn),
+    resolveMediaSurface: (model, provider) => {
+      if (provider === undefined) return catalog.resolveMediaSurface(model);
+      // Official metadata does not establish a separate media endpoint for custom chat routes.
+      if (endpointKind?.(provider) === 'custom') return undefined;
+      const providerId = [...providerNames].find(([, name]) => name === provider)?.[0];
+      return providerId === undefined ? undefined : catalog.resolveMediaSurface(model, providerId);
+    },
+    workflowModelCatalog: createWorkflowModelCatalog(catalog, warn, providerNames),
     mediaCostEstimate: config.mediaCostEstimate,
     ...(config.maxTokensEstimate === undefined
       ? {}

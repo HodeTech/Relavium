@@ -7,7 +7,7 @@ import { markUntrusted } from '../tools/untrusted.js';
 import type { ToolDef } from '../tools/types.js';
 import { AgentSession, type SessionDeps, type SessionStreamEvent } from './agent-session.js';
 import { createAbortController } from './execution-host.js';
-import type { RequestContextSource } from './request-context.js';
+import { noRequestContext, type RequestContextSource } from './request-context.js';
 
 const contextCanary = 'synthetic workspace canary';
 const system = 'Synthetic authored system. '.repeat(400);
@@ -34,6 +34,8 @@ function fixture(
   requestContext: RequestContextSource,
   opts: {
     readonly memory?: Agent['memory'];
+    readonly systemPrompt?: string;
+    readonly invocationInputs?: Readonly<Record<string, string>>;
     readonly failNotice?: (kind: 'capture' | 'tail') => undefined;
     readonly failProvider?: true;
     readonly sentNotice?: (events: readonly SessionStreamEvent[]) => undefined;
@@ -107,7 +109,7 @@ function fixture(
     id: 'context-fixture',
     model: 'claude-haiku-4-5',
     provider: 'anthropic',
-    system_prompt: system,
+    system_prompt: opts.systemPrompt ?? system,
     ...(opts.requiresContext === true ? { max_tokens: 64 } : {}),
     ...(opts.tools === undefined ? {} : { tools: opts.tools.map(({ id }) => id) }),
     ...(opts.memory === undefined ? {} : { memory: opts.memory }),
@@ -120,6 +122,7 @@ function fixture(
     agentRef: agent.id,
     agent,
     context: { workingDir: '/fixture', fsScopeTier: 'sandboxed' },
+    ...(opts.invocationInputs === undefined ? {} : { invocationInputs: opts.invocationInputs }),
     deps: {
       requestContext,
       ...(opts.requiresContext === true ? { requiresRequestContext: () => true } : {}),
@@ -481,4 +484,23 @@ describe('session request context projection', () => {
     );
     expect(summariser).not.toHaveProperty('cache');
   });
+});
+
+it('ADR-0060 keeps the invocation frame after the pending-message cache floor', async () => {
+  const { session, requests } = fixture(noRequestContext, {
+    systemPrompt: 'Summarize.',
+    invocationInputs: {
+      first: 'a'.repeat(4096),
+      second: 'b'.repeat(4096),
+      third: 'c'.repeat(1024),
+    },
+  });
+  await session.sendMessage('short task');
+  expect(requests).toHaveLength(1);
+  const parts = requests[0]?.messages[0]?.content ?? [];
+  expect(parts).toHaveLength(2);
+  expect(parts[0]).toEqual({ type: 'text', text: 'short task' });
+  expect(parts[1]?.type).toBe('text');
+  expect(JSON.stringify(parts[1])).not.toContain('cacheBreakpoint');
+  expect(session.lastRequestComposition()?.totalTokens).toBeGreaterThan(2048);
 });

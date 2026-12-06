@@ -40,6 +40,7 @@ try {
         name: 'workspace-source',
         setup(build) {
           const sources = {
+            '@relavium/authoring': 'packages/authoring/src/index.ts',
             '@relavium/core': 'packages/core/src/index.ts',
             '@relavium/core/tool-dispatch-error': 'packages/core/src/tools/dispatch-error.ts',
             '@relavium/shared': 'packages/shared/src/index.ts',

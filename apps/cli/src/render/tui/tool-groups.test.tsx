@@ -1,0 +1,310 @@
+import './force-color.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { chatGrid } from './chat-grid.js';
+import { transcriptDocument, transcriptRows, transcriptScrollGeometry } from './chat-projection.js';
+import type { TranscriptEntry } from './session-view-model.js';
+import { groupToolCalls, NO_EXPANDED_GROUPS, sameSelectionAnchor } from './tool-groups.js';
+import {
+  mountHostedChat,
+  mountStandaloneChat,
+  type ChatMount,
+} from './surface-matrix/chat-host.js';
+import type { Variant } from './surface-matrix/variants.js';
+
+const tool = (id: number, success = true): TranscriptEntry => ({
+  role: 'tools',
+  text: '',
+  calls: [{ id: `call-${id}`, toolId: 'read_file', resolved: true, success }],
+});
+
+describe('tool-call presentation', () => {
+  it('collapses a contiguous block, preserves real notice identities, and keeps the original document intact', () => {
+    const notice: TranscriptEntry = { role: 'notice', text: 'Important host notice' };
+    const transcript = [
+      ...Array.from({ length: 25 }, (_, i) => tool(i, i !== 6)),
+      notice,
+      tool(25),
+      { role: 'assistant', text: 'Final answer' } satisfies TranscriptEntry,
+    ];
+    const grid = chatGrid(100);
+    const grouped = groupToolCalls(transcript, NO_EXPANDED_GROUPS);
+    expect(grouped[1]).toBe(notice);
+    const rows = transcriptRows(grouped, grid);
+    expect(rows[0]?.text).toContain('25 tool calls');
+    expect(rows[0]?.text).toContain('1 failed');
+    expect(rows.filter((row) => row.action?.kind === 'tool-group')).toHaveLength(1);
+    expect(rows.filter((row) => row.text.includes('read_file'))).toHaveLength(1);
+    expect(transcriptDocument(transcript).match(/read_file/gu)).toHaveLength(26);
+    const id = rows[0]?.action?.id;
+    if (id === undefined) throw new Error('Disclosure row not present');
+    const expanded = groupToolCalls(transcript, new Set([id]));
+    expect(
+      transcriptRows(expanded, grid).filter((row) => row.text.includes('read_file')),
+    ).toHaveLength(26);
+  });
+
+  it('keeps the whole wrapped disclosure clickable', () => {
+    const rows = transcriptRows(
+      groupToolCalls([tool(0), tool(1, false)], NO_EXPANDED_GROUPS),
+      chatGrid(26),
+    );
+    expect(rows.length).toBeGreaterThan(1);
+    expect(rows.every((row) => row.action?.kind === 'tool-group')).toBe(true);
+    expect(new Set(rows.map((row) => row.action?.id)).size).toBe(1);
+  });
+
+  it('refuses a drag anchor replaced by a newly collapsed tool group', () => {
+    const grid = chatGrid(100);
+    const before = transcriptRows(groupToolCalls([tool(0)], NO_EXPANDED_GROUPS), grid);
+    const after = transcriptRows(groupToolCalls([tool(0), tool(1)], NO_EXPANDED_GROUPS), grid);
+    expect(sameSelectionAnchor(before[0], after[0])).toBe(false);
+    expect(sameSelectionAnchor(after[0], after[0])).toBe(true);
+  });
+
+  it('does not rebuild wrapped history during repeated scrolling; invalidates on width or disclosure changes', () => {
+    const history = Array.from(
+      { length: 1000 },
+      (_, i): TranscriptEntry =>
+        i % 2 === 0
+          ? { role: 'assistant', text: `## Answer ${i}\nA descriptive paragraph.` }
+          : tool(i),
+    );
+    const presented = groupToolCalls(history, NO_EXPANDED_GROUPS);
+    const grid = chatGrid(100);
+    const rows = transcriptRows(presented, grid);
+    for (let i = 0; i < 100; i += 1) {
+      expect(groupToolCalls(history, NO_EXPANDED_GROUPS)).toBe(presented);
+      expect(transcriptScrollGeometry(presented, grid, 20).totalLines).toBe(rows.length);
+      expect(transcriptRows(presented, grid)).toBe(rows);
+    }
+    expect(transcriptRows(presented, chatGrid(80))).not.toBe(rows);
+  });
+});
+
+describe('interactive tool groups in both chat hosts', () => {
+  const variant: Variant = { renderer: 'alt', color: false, size: { cols: 100, rows: 30 } };
+  let chat: ChatMount | undefined;
+  afterEach(() => {
+    chat?.unmount();
+    chat = undefined;
+  });
+
+  it.each(['hosted', 'standalone'] as const)(
+    '%s: expand, inspect a specific call, then collapse',
+    async (host) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      chat = await mount(variant);
+      for (const [id, toolId] of [
+        ['one', 'read_file'],
+        ['two', 'list_directory'],
+      ] as const) {
+        chat.store.applyToolLiveEvent({ phase: 'started', callId: id, toolId });
+        chat.store.applyToolLiveEvent({
+          phase: 'completed',
+          callId: id,
+          toolId,
+          outcome: 'success',
+          summary: 'Completed check',
+        });
+      }
+      const click = async (label: string) => {
+        const active = chat;
+        if (active === undefined) throw new Error('Chat missing');
+        expect(await active.until(() => active.text().includes(label), 40), active.text()).toBe(
+          true,
+        );
+        const row = active.frame().findIndex((line) => line.includes(label)) + 1;
+        expect(row).toBeGreaterThan(0);
+        active.key(`\x1b[<0;10;${row}M`);
+        await active.settle();
+        active.key(`\x1b[<0;10;${row}m`);
+        await active.settle();
+      };
+      await chat.until(() => chat?.text().includes('2 tool calls') === true);
+      expect(chat.text()).not.toContain('list_directory');
+      await click('2 tool calls');
+      await chat.until(() => chat?.text().includes('list_directory') === true);
+      await click('list_directory');
+      await chat.until(() => chat?.store.getSnapshot().review?.callId === 'two');
+      expect(chat.store.getSnapshot().review?.screen).toBe('full');
+      await vi.waitFor(() => expect(chat?.text()).toContain('Tool details'));
+      expect(chat.text()).toContain('Result summary');
+      expect(chat.text()).toContain('Esc close');
+      const frame = chat.frame();
+      const heading = frame.findIndex((row) => row.includes('Tool details'));
+      const result = frame.findIndex((row) => row.includes('Result summary'));
+      const unavailable = frame.findIndex((row) => row.includes('Preview unavailable'));
+      const footer = frame.findIndex((row) => row.includes('Esc close'));
+      expect(heading).toBeGreaterThan(0);
+      expect(result).toBeGreaterThan(heading);
+      expect(unavailable).toBeGreaterThan(result);
+      expect(footer - heading).toBeLessThan(16);
+      chat.key('/');
+      await vi.waitFor(() => expect(chat?.text()).toContain('Esc close search'));
+      chat.key('\x1b');
+      await vi.waitFor(() => {
+        expect(chat?.store.getSnapshot().review?.screen).toBe('full');
+        expect(chat?.store.getSnapshot().review?.searching).toBe(false);
+      });
+      // A direct opening returns to the same expanded transcript, not via the global list.
+      chat.key('\x1b');
+      await vi.waitFor(() => expect(chat?.store.getSnapshot().review).toBeUndefined());
+      await chat.settle();
+      await click('2 tool calls');
+      await chat.until(() => chat?.text().includes('click to expand') === true);
+      expect(chat.text()).not.toContain('list_directory');
+    },
+  );
+
+  it.each([
+    ['hosted', true],
+    ['standalone', true],
+    ['hosted', false],
+    ['standalone', false],
+  ] as const)(
+    '%s: details overlay keeps the conversation visible (color %s)',
+    async (host, color) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      chat = await mount({ ...variant, color });
+      for (let i = 0; i < 15; i += 1) {
+        chat.store.notice('BACKGROUND ' + 'x'.repeat(56));
+      }
+      chat.store.applyToolLiveEvent({ phase: 'started', callId: 'inspect', toolId: 'read_file' });
+      chat.store.applyToolLiveEvent({
+        phase: 'completed',
+        callId: 'inspect',
+        toolId: 'read_file',
+        outcome: 'success',
+        summary: 'Inspection result',
+      });
+      await chat.settle();
+      const before = chat.frame();
+      expect(before.filter((row) => row.includes('BACKGROUND')).length).toBeGreaterThan(6);
+      chat.store.openDetails('inspect');
+      await vi.waitFor(() => expect(chat?.text()).toContain('Tool details'));
+      await chat.settle();
+      const frame = chat.frame();
+      const top = frame.findIndex((row) => row.includes('Tool details'));
+      const bottom = frame.findIndex(
+        (row, i) =>
+          i > top &&
+          /^\s*[-─]{20,}\s*$/u.test(row) &&
+          i > frame.findIndex((r) => r.includes('Esc close')),
+      );
+      expect(top).toBeGreaterThan(0);
+      expect(bottom).toBeGreaterThan(top);
+      expect(frame.slice(top, bottom + 1).join('\n')).not.toContain('BACKGROUND');
+      const backdrop = frame.findIndex(
+        (row, i) => (i < top || i > bottom) && row.includes('BACKGROUND'),
+      );
+      expect(backdrop, frame.join('\n')).toBeGreaterThanOrEqual(0);
+      const column = frame[backdrop]?.indexOf('BACKGROUND') ?? -1;
+      expect(chat.cells()[backdrop]?.[column]?.style.dim).toBe(color);
+      const titleCol = frame[top]?.indexOf('Tool details') ?? -1;
+      expect(chat.cells()[top]?.[titleCol]?.style.dim).toBe(false);
+      chat.key('\x1b');
+      await vi.waitFor(() => expect(chat?.store.getSnapshot().review).toBeUndefined());
+      await chat.settle();
+      expect(chat.frame()).toEqual(before);
+    },
+  );
+
+  it.each(['hosted', 'standalone'] as const)(
+    '%s: a decision card displaces the inspection popup',
+    async (host) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      chat = await mount(variant);
+      chat.store.openDetails();
+      await vi.waitFor(() => expect(chat?.text()).toContain('/details'));
+      const abort = new AbortController();
+      const decision = chat.store
+        .requestQuestion(
+          {
+            questions: [
+              {
+                header: 'Choice',
+                question: 'Which file should I change?',
+                multiSelect: false,
+                options: [
+                  { label: 'First', description: 'The first file' },
+                  { label: 'Second', description: 'The second file' },
+                ],
+              },
+            ],
+          },
+          abort.signal,
+        )
+        .catch(() => undefined);
+      try {
+        expect(chat.store.getSnapshot().review).toBeUndefined();
+        await vi.waitFor(() => expect(chat?.text()).toContain('Which file should I change?'));
+        expect(chat.text()).not.toContain('/details');
+        chat.store.openDetails();
+        expect(chat.store.getSnapshot().review).toBeUndefined();
+      } finally {
+        abort.abort();
+        await decision;
+      }
+    },
+  );
+  it.each(['hosted', 'standalone'] as const)(
+    '%s: a complete supported tool identity can grow past the preferred popup width',
+    async (host) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      chat = await mount({ ...variant, size: { cols: 150, rows: 30 } });
+      const toolId = 'tool_' + 'a'.repeat(123);
+      chat.store.applyToolLiveEvent({ phase: 'started', callId: 'wide', toolId });
+      chat.store.applyToolLiveEvent({
+        phase: 'completed',
+        callId: 'wide',
+        toolId,
+        outcome: 'success',
+        summary: 'Finished',
+      });
+      chat.store.openDetails('wide');
+      await vi.waitFor(() => expect(chat?.text()).toContain('Tool details'));
+      expect(chat.text()).toContain(toolId);
+      expect(chat.text()).toContain('outcome success');
+      expect(chat.text()).not.toContain('cannot be shown');
+    },
+  );
+  it('long read-only details scroll with wheel and b opens the call list', async () => {
+    chat = mountStandaloneChat(variant);
+    for (let i = 0; i < 15; i += 1) chat.store.notice('BACKGROUND ' + 'x'.repeat(56));
+    chat.store.applyToolLiveEvent({ phase: 'started', callId: 'long', toolId: 'read_file' });
+    chat.store.applyToolLiveEvent({
+      phase: 'preview',
+      callId: 'long',
+      toolId: 'read_file',
+      preview: {
+        kind: 'operation',
+        fields: Array.from({ length: 45 }, (_, i) => ({
+          name: `detail-row-${i}`,
+          value: 'Retained detail value',
+        })),
+      },
+    });
+    chat.store.applyToolLiveEvent({
+      phase: 'completed',
+      callId: 'long',
+      toolId: 'read_file',
+      outcome: 'success',
+      summary: 'Finished',
+    });
+    chat.store.openDetails('long');
+    await vi.waitFor(() => expect(chat?.text()).toContain('Tool details'));
+    expect(chat.frame().findIndex((row) => row.includes('Tool details'))).toBe(3);
+    expect(chat.text()).toContain('BACKGROUND');
+    const prior = chat.store.getSnapshot().review?.cursor;
+    await chat.settle();
+    chat.key('\x1b[<65;20;10M');
+    await vi.waitFor(() => expect(chat?.store.getSnapshot().review?.cursor).not.toEqual(prior));
+    chat.key('b');
+    await vi.waitFor(() => expect(chat?.store.getSnapshot().review?.screen).toBe('list'));
+    expect(chat.store.getSnapshot().review?.selected).toBe(0);
+    await vi.waitFor(() => expect(chat?.text()).toContain('/details'));
+    expect(chat.frame().findIndex((row) => row.includes('/details'))).toBe(3);
+    expect(chat.text()).toContain('BACKGROUND');
+  });
+});

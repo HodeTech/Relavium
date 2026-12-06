@@ -653,7 +653,7 @@ interface SessionContext {
   selection?: { file: string; startLine: number; endLine: number };
   gitRef?: string;           // current branch / commit, for provenance
   fsScopeTier: 'sandboxed' | 'project' | 'full';  // same tiers as workflows; default sandboxed
-  variables?: Record<string, string>;             // session-scoped {{ctx.*}} values — plaintext, NO secrets (§ Tools, secrets)
+  variables?: Record<string, string>;             // legacy plaintext surface data, never trusted system literals (§ Tools, secrets)
 }
 ```
 
@@ -665,6 +665,27 @@ and [workflow-yaml-spec.md](workflow-yaml-spec.md#tool-policy-spectools)); the c
 cap `max_cost_microcents` / `on_exceed` — the same [ADR-0028](../../decisions/0028-workflow-resource-governance.md)
 governor a workflow budget uses) live in the `[chat]` block of [config-spec.md](config-spec.md) and
 reference those canonical homes — they are not re-declared here.
+
+### Named invocation data (MVP-6 Step 3)
+
+[ADR-0060](../../decisions/0060-session-ctx-prompt-interpolation.md) defines the
+separation between authored system literals and fresh invocation data.
+
+System interpolation uses the [agent snapshot's authored literals](agent-yaml-spec.md#session-context-literals).
+A host can provide fresh plaintext invocation data, including legacy flat variables,
+through `AgentSessionParams.invocationInputs`. A fresh legacy `context.variables` mapping is admitted with it, not merged by precedence. The same name and size limits apply. Duplicate keys and
+collisions with authored literals are refused. These values have untrusted provenance,
+are owned by the engine for the current invocation and are projected in a labelled
+user-role frame accompanying the current request. They remain available to that turn's
+provider retries and tool rounds, including agents with `memory: none`. The data is discarded when that turn settles and is not attached to later turns.
+The projection is counted in context admission and stays out of the transcript,
+`session:started`, persistence and export. Historical session contexts that contain
+`variables` remain readable and their stored values do not supply new invocation data
+when resuming. There is no rewrite of historical rows.
+
+The project-context carrier introduced in MVP-5 remains disabled on the one-shot path.
+Only explicit invocation data is projected. The model may quote plaintext in its
+ordinary response. Managed credentials stay in their existing resolution boundary.
 
 ## Session messages
 
@@ -896,8 +917,10 @@ rewritten here.
 | `none` | **no** | **no** (no environment, no date, no mode) | an agent that asks to remember nothing is sent nothing about the project either |
 
 A workflow `agent` node (memory has no effect there, one turn) receives **no** default injection; an explicit field may be added later and is
-outside MVP-5. A child session started by `invoke_agent` is inert and **inherits nothing**: no region, no tail, no active set. `relavium agent
-run` sends no region either (its builder option is `'none'`). Each of those three call sites passes **`instructions: off` explicitly** to the
+outside MVP-5. A delegated child session (the read-only `invoke_agent`/`delegate_task` path of
+[delegation-io.md](delegation-io.md)) is built with instructions off and **inherits nothing**: no region, no tail, no active set, no notes,
+skills, undo, MCP or delegation delegates. `relavium agent
+run` sends no project-context region either (its builder option is `'none'`). Explicit invocation data follows the [MVP-6 contract](#named-invocation-data-mvp-6-step-3). Each of those three call sites passes **`instructions: off` explicitly** to the
 instruction loader, so a later change of a default cannot start injecting repository text into an unattended run.
 
 ### One capture per turn
@@ -1021,16 +1044,17 @@ of every later request.
 | Column | Meaning |
 |---|---|
 | `kind` | `skill`, `rule` or `nested_instruction` |
-| `rel_path` | the file's path relative to the work root; a leading `~/` means home-relative (a global skill) |
+| `rel_path` | the file's path relative to the work root; a leading `~/` means home-relative (a global skill); a built-in uses `relavium://skills/<name>/SKILL.md` and a product root, and resume re-reads the package body rather than a file |
 | `sha256` | the digest of the exact bytes the person consented to and the model was sent |
 | `activated_seq` | the session's next free `session_messages.sequence_number` when the item was activated; orders the section |
 
 1. **Activation** is by `use_skill` (the model), `/skills <name>` (the person), a file-touching tool whose path matches a rule's globs, or a
    nested instruction file met under a touched directory. Rows are written in the activating turn's own transaction, so a rolled-back turn
    leaves none (decided by the drafting pass; **OD-SES5 is closed** by this sentence, and [database-schema.md](../shared-core/database-schema.md) OD-D5 says the same).
-2. **Re-projection is hash-verified.** At resume and at an explicit reload (`/context [r]`) the host re-reads each `rel_path`, hashes the bytes once and
-   projects the item only if the digest equals the recorded `sha256` **and** the consent ledger covers that digest. **`/clear` empties the active set**
-   (the rows go with it) and re-reads nothing. A changed, missing, unreadable or unconsented item is **dropped from the set** with one visible line
+2. **Re-projection is hash-verified.** At resume and at an explicit reload (`/context [r]`) the host re-reads each file-backed `rel_path`, hashes
+   the bytes once and projects the item only if the digest equals the recorded `sha256` **and** the consent ledger covers that digest. A built-in
+   skill has no file or consent entry: it is verified by its product identity and package digest instead. **`/clear` empties the active set**
+   (the rows go with it) and re-reads nothing. A changed, missing, unreadable or unconsented file-backed item is **dropped from the set** with one visible line
    (`<name> changed since it was activated · use it again to reload`), counted as skipped in `session:context_loaded` and listed by `/context`, and
    **its row is deleted at once**, so it does not come back by itself when the file returns to the recorded bytes: using it again activates it anew
    (a changed project file then needs consent as a new hash; [ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) owns the rule).
@@ -1072,6 +1096,16 @@ After MVP-5 the unconditional default grant is twelve tools (`read_file`, `list_
 `write_file`, `edit_file`, `make_directory`, `move_file`, `delete_file`, `run_command`, `ask_user`) and at most four more are conditional. The
 tools' contracts are in [built-in-tools.md](../shared-core/built-in-tools.md); the approval classes are in
 [command permissions](../cli/command-permissions.md).
+
+ADR-0199 adds `text_perspectives` as a further conditional interactive-only
+capability (17 total declared built-in tools). The host supplies a fresh
+literal text-turn admission, verified route and content-free progress port.
+The core requires an active interactive Auto turn, a declared effective grant
+and a one-batch delegate. The delegate is absent from other turns and revoked
+at settlement; it issues only fixed, tool-free, budgeted auxiliary requests.
+See the [canonical chat behavior](../cli/chat-session.md#independent-text-perspectives-in-auto-chat).
+The workflow export omits the interactive-only grant; the structural tool
+history remains historical data.
 
 - **Conditional tools are unioned at build time, not frozen.** The recorded `agent_snapshot` of a built-in session holds the unconditional list;
   a conditional tool is added to the session's effective grant at every build (new, resume, reseat, `/clear`), the way the MCP grant is
@@ -1152,9 +1186,9 @@ mandatory guardrails (`run_command` allowlist; `git_commit` behind approval). Pe
 
 - a session inherits the agent's tools and may only **narrow** them, never escalate;
 - a `secret`-typed value is **never interpolated** into a prompt or tool text;
-- `context.variables` (the `{{ctx.*}}` map) is **plaintext supplied by the surface** that is echoed
-  **verbatim** in the `session:started` event payload and persisted in the session row — it **MUST NOT**
-  carry an API key or any secret. Provider keys and MCP named credentials use their keychain-backed
+- Legacy `context.variables` remains readable in stored records; fresh data follows
+  the [named-invocation contract](#named-invocation-data-mvp-6-step-3).
+  Both channels must carry plaintext only and exclude secret values. Provider keys and MCP named credentials use their keychain-backed
   resolvers. Workflow `secret` inputs have a separate [caller-supplied admission contract](workflow-yaml-spec.md#inputs);
   this does not authorise putting resolved credentials in session `context.variables`;
 - `http_request` / MCP egress is subject to the same SSRF policy as a workflow.
@@ -1234,7 +1268,9 @@ reproducible; snapshots satisfying current authored validation round-trip):
   and renameable, not guaranteed unique: normalisation and truncation can collide. Full original identity
   stays in metadata; the default export filename still uses the session id, not the generated workflow id.
 - **`agents`** — the session's frozen `agentSnapshot` (an inline `Agent`) is emitted as the sole `agents[]`
-  entry so `agent_ref` resolves. Historical snapshots retain their ordered fallback entries and attempt
+  entry so `agent_ref` resolves. For an opted-in session, the exporter materializes the authored
+  system prompt and removes `session_context`; it does not replay or copy named invocation data.
+  Historical snapshots retain their ordered fallback entries and attempt
   budgets even when current [authored admission](agent-yaml-spec.md#retry-vs-fallback) rejects them
   (for example, repeated model/provider tuples). Such a scaffold requires deliberate author repair
   before it parses/runs; export never silently deduplicates the frozen agent or rewrites history.

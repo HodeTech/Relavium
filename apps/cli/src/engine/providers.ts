@@ -1,9 +1,10 @@
-import type { WorkflowDefinition } from '@relavium/core';
+import { buildRunPlan, type WorkflowDefinition } from '@relavium/core';
 import type { EgressWorkOptions, ProviderStore } from '@relavium/db';
 import {
   createCustomOpenAiProvider,
   defaultProviders,
   InvalidBaseUrlError,
+  modelAccepts,
   isRetryable,
   type EndpointKind,
   LlmProviderError,
@@ -62,6 +63,8 @@ export interface ProviderResolver {
   readonly endpointKind?: (id: ProviderId) => EndpointKind;
   /** Safe destination captured with the actual adapter; absent only on injected resolver stubs. */
   readonly endpointContext?: (id: ProviderId) => string;
+  /** Normalized exact official API base captured with the adapter; no custom or credential data. */
+  readonly endpointBaseIdentity?: (id: ProviderId) => string | undefined;
   /**
    * The surface this resolver's diagnostics are written for, so a message built OUTSIDE the resolver (the session pre-flight) names the
    * same remedy `keyFor` does. Absent on a scripting path and on an injected stub, where the shell wording is the right one.
@@ -496,25 +499,89 @@ function classifyValidationFailure(err: unknown): Exclude<ValidationReason, 'ok'
  *   (a retryable primary failure). A run whose primary succeeds never needs it — so it is **excluded**
  *   here (demanding it would false-fail that run); a genuinely-missing fallback key surfaces at runtime.
  * - A **`$ref`** / registry agent is **skipped**: the CLI cannot resolve external `.agent.yaml` agents
- *   until 2.M–2.Q, so its key (like a fallback's) surfaces at runtime instead.
+ *   from the authored graph at this boundary; the resolved agent key surfaces at runtime instead.
+ * - A condition may bypass some nodes; only independently reachable nodes are checked before launch.
  */
-export function neededProviderIds(def: WorkflowDefinition): ProviderId[] {
-  const referencedRefs = new Set<string>();
-  for (const node of def.workflow.nodes) {
-    if (node.type === 'agent') {
-      referencedRefs.add(node.agent_ref);
-    }
-  }
+export function neededProviderIds(
+  def: WorkflowDefinition,
+  effective: WorkflowDefinition = def,
+  resolver?: ProviderResolver,
+): ProviderId[] {
+  // The caller's resolved definition supplies implicit dependency edges, but
+  // only authored inline agent bindings participate in credential preflight.
+  const guaranteed = def.workflow.nodes.some((node) => node.type === 'condition')
+    ? unconditionallyReachableNodes(effective)
+    : undefined;
   const inlineAgents = (def.workflow.agents ?? []).filter((agent): agent is Agent => 'id' in agent);
   const needed = new Set<ProviderId>();
-  for (const ref of referencedRefs) {
-    const agent = inlineAgents.find((candidate) => candidate.id === ref);
-    if (agent === undefined) {
-      continue; // a `$ref` / registry agent — not resolvable in the CLI yet; let it fall through to runtime
-    }
-    needed.add(agent.provider); // primary only — a fallback key is conditional (see the doc above)
+  for (const node of def.workflow.nodes) {
+    if (node.type !== 'agent' || (guaranteed !== undefined && !guaranteed.has(node.id))) continue;
+    const agent = inlineAgents.find((candidate) => candidate.id === node.agent_ref);
+    if (agent === undefined) continue;
+    // An incompatible primary may be skipped before credentials at runtime.
+    if (resolver !== undefined && !eligiblePrimaryForKeyProbe(agent, node, resolver)) continue;
+    needed.add(agent.provider);
   }
   return [...needed];
+}
+
+function eligiblePrimaryForKeyProbe(
+  agent: Agent,
+  node: Extract<WorkflowDefinition['workflow']['nodes'][number], { type: 'agent' }>,
+  resolver: ProviderResolver,
+): boolean {
+  const provider = resolver.resolveProvider(agent.provider);
+  if (provider === undefined) return false;
+  // The shared capability gate always admits text-only output. An unknown model
+  // or custom endpoint can still dispatch it and needs its primary credential.
+  const tools = node.tools ?? agent.tools ?? [];
+  if (
+    tools.length > 0 &&
+    (!provider.supports.tools ||
+      !modelAccepts(node.model ?? agent.model, 'toolCall', {
+        catalogAuthoritative: resolver.endpointKind?.(agent.provider) !== 'custom',
+      }))
+  )
+    return false;
+  // Output media capability is also evaluated by the runtime adapter and catalog.
+  // Defer a non-text request here rather than demanding the key for a skipped candidate.
+  if (node.output_modalities?.some((modality) => modality !== 'text') === true) return false;
+  return true;
+}
+
+/**
+ * A node is reachable independent of branch selection when it is a source or
+ * has a live incoming path independent of conditions. Use the compiled graph
+ * (including implicit parallel and data edges), not just authored edges.
+ */
+function unconditionallyReachableNodes(def: WorkflowDefinition): ReadonlySet<string> {
+  const plan = buildRunPlan(def);
+  const reachable = new Set<string>();
+  for (const id of plan.order) {
+    const vertex = plan.vertices.get(id);
+    if (vertex === undefined) continue;
+    if (
+      (vertex.dependencies.length === 0 &&
+        !(vertex.config.kind === 'agent' && vertex.config.resolvedAgent === undefined)) ||
+      vertex.dependencies.some(
+        (dependency) => reachable.has(dependency) && conditionAlwaysSelects(def, dependency, id),
+      )
+    )
+      reachable.add(id);
+  }
+  return reachable;
+}
+
+function conditionAlwaysSelects(
+  def: WorkflowDefinition,
+  dependency: string,
+  target: string,
+): boolean {
+  const node = def.workflow.nodes.find((candidate) => candidate.id === dependency);
+  return (
+    node?.type !== 'condition' ||
+    (node.default === target && node.branches.every((branch) => branch.target_node === target))
+  );
 }
 
 /** Options threading the provider registry (for custom endpoints) into the resolver — all optional so the pre-S9
@@ -549,7 +616,13 @@ export function createProviderResolver(
     deepseek: officialContext('deepseek'),
   };
   // Endpoint identity comes from the same adapter factory that lowers the wire cap (ADR-0101).
-  applyCustomEndpoints(adapters, options, endpointContexts);
+  const endpointBases: Record<ProviderId, string | undefined> = {
+    anthropic: KNOWN_PROVIDERS.anthropic.baseUrl,
+    openai: KNOWN_PROVIDERS.openai.baseUrl,
+    gemini: KNOWN_PROVIDERS.gemini.baseUrl,
+    deepseek: KNOWN_PROVIDERS.deepseek.baseUrl,
+  };
+  applyCustomEndpoints(adapters, options, endpointContexts, endpointBases);
   // A private key-bearing result never crosses the observation boundary. Every entry point uses the
   // same current-value resolution so consent cannot be bypassed by keyFor/hasKey or a replacement host.
   const resolveKey = (
@@ -617,6 +690,7 @@ export function createProviderResolver(
     resolveProvider: (id) => adapters[id],
     endpointKind: (id) => (adapters[id].customEndpoint === true ? 'custom' : 'official'),
     endpointContext: (id) => endpointContexts[id],
+    endpointBaseIdentity: (id) => endpointBases[id],
     keyFor: (id) => {
       const result = resolveKey(id);
       if (result.key === undefined) {
@@ -652,6 +726,7 @@ function applyCustomEndpoints(
   adapters: Record<ProviderId, LlmProvider>,
   options: ProviderResolverOptions,
   endpointContexts: Record<ProviderId, string>,
+  endpointBases: Record<ProviderId, string | undefined>,
 ): void {
   const store = options.providerStore;
   if (store === undefined) return; // no registry ⇒ default endpoints only (the pre-S9 behavior)
@@ -661,7 +736,7 @@ function applyCustomEndpoints(
   const getValidatedFetch = (): FetchLike =>
     (validatedFetch ??= options.validatedFetch ?? createValidatedFetch());
   for (const row of store.list()) {
-    applyCustomEndpointForRow(row, adapters, getValidatedFetch, endpointContexts);
+    applyCustomEndpointForRow(row, adapters, getValidatedFetch, endpointContexts, endpointBases);
   }
 }
 
@@ -671,6 +746,7 @@ function applyCustomEndpointForRow(
   adapters: Record<ProviderId, LlmProvider>,
   getValidatedFetch: () => FetchLike,
   endpointContexts: Record<ProviderId, string>,
+  endpointBases: Record<ProviderId, string | undefined>,
 ): void {
   const id = KNOWN_PROVIDER_IDS.find((known) => known === row.name);
   if (id === undefined) return; // a non-enum name (provider add enforces the closed enum) — ignore
@@ -683,6 +759,7 @@ function applyCustomEndpointForRow(
       baseURL,
       fetch: getValidatedFetch(),
     });
+    endpointBases[id] = officialBaseIdentity(id, baseURL);
     // Use the exact construction input, after the factory's admission/classification. Keeping this
     // private snapshot beside the adapter prevents a concurrent registry edit from changing its card.
     endpointContexts[id] =
@@ -701,7 +778,18 @@ function applyCustomEndpointForRow(
     if (!(err instanceof InvalidBaseUrlError)) throw err;
     adapters[id] = refusingProvider(id, adapters[id], err);
     endpointContexts[id] = 'Custom endpoint configuration is invalid.';
+    endpointBases[id] = undefined;
   }
+}
+
+/** Only an exact, credential-free official API base is a profile identity. */
+function officialBaseIdentity(id: ProviderId, effectiveBase: string): string | undefined {
+  if (/[?#]/u.test(effectiveBase)) return undefined;
+  const effective = new URL(effectiveBase);
+  if (effective.username || effective.password || effective.search || effective.hash)
+    return undefined;
+  const normalized = effective.origin + effective.pathname.replace(/\/$/u, '');
+  return normalized === KNOWN_PROVIDERS[id].baseUrl ? normalized : undefined;
 }
 
 /**

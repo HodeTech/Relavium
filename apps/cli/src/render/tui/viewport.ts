@@ -36,7 +36,13 @@ export type LineStyle = 'user' | 'assistant' | 'notice' | 'summary' | 'hint';
  * {@link LineStyle}. `text` (and `spans`) is the row's CONTENT only, already at most the content column wide: every word a person or a model
  * wrote, and never a marker.
  */
+export type TranscriptAction =
+  | { readonly kind: 'tool-group'; readonly id: string }
+  | { readonly kind: 'tool-detail'; readonly id: string };
+
 export interface DisplayLine {
+  /** Host-owned view affordance, never inferred from model text. */
+  readonly action?: TranscriptAction;
   readonly text: string;
   readonly style: LineStyle;
   readonly spans?: readonly MarkdownSpan[];

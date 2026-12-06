@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { parseWorkflow } from '@relavium/core';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -71,6 +72,47 @@ describe('exportCommand (2.J)', () => {
     expect(written).toContain('id: code-review');
     expect(written).toContain('schema_version'); // a valid, re-importable workflow
     expect(out()).toContain("Exported workflow 'code-review'");
+  });
+
+  it('exports a portable workflow with its admitted agent definition embedded', () => {
+    const ref = join(cwd, '.relavium', 'agents', 'writer.agent.yaml');
+    writeFileSync(
+      ref,
+      'id: writer\nprovider: anthropic\nmodel: fixture-model\nsystem_prompt: Summarize this.\n',
+    );
+    writeFileSync(
+      join(cwd, '.relavium', 'workflows', 'portable.relavium.yaml'),
+      `schema_version: '1.0'
+workflow:
+  id: portable
+  agents:
+    - $ref: ../agents/writer.agent.yaml
+  nodes:
+    - { id: main, type: agent, agent_ref: writer }
+  edges: []
+`,
+    );
+    const { d } = deps();
+    expect(exportCommand({ id: 'portable', force: false }, d)).toBe(EXIT_CODES.success);
+    rmSync(ref);
+    const def = parseWorkflow(readFileSync(join(cwd, 'portable.relavium.yaml'), 'utf8'));
+    expect(def.workflow.agents).toEqual([
+      expect.objectContaining({ id: 'writer', system_prompt: 'Summarize this.' }),
+    ]);
+    // Relocate to a fresh project; the original agent is no longer needed.
+    const relocated = join(cwd, 'relocated');
+    mkdirSync(join(relocated, '.relavium'), { recursive: true });
+    expect(
+      importCommand(
+        { path: join(cwd, 'portable.relavium.yaml'), force: false },
+        { ...d, global: { ...d.global, cwd: relocated } },
+      ),
+    ).toBe(EXIT_CODES.success);
+    expect(
+      parseWorkflow(
+        readFileSync(join(relocated, '.relavium', 'workflows', 'portable.relavium.yaml'), 'utf8'),
+      ),
+    ).toEqual(def);
   });
 
   it('exports an agent by id, dropping authored comments and KEEPING the {{secrets.*}} placeholder', () => {

@@ -214,6 +214,7 @@ export function createSessionPersister(
   const usageReceipts = new Map<UsageInvocation, SessionUsageReceipt>();
   let sequenceNumber = deps.initialSequenceNumber ?? 0;
   // Seeded from 0 for a fresh session; on resume start() hydrates these from the adopted row (see start()).
+  let persistenceContext = deps.context;
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
   let totalCostMicrocents = 0;
@@ -333,7 +334,7 @@ export function createSessionPersister(
     // as it drops `totalCostMicrocents` — `recordSessionConservativeCommitment` is its single writer, and letting
     // a turn flush SET it from this in-memory record would clobber a concurrent commitment.
     totalConservativeMicrocents: 0,
-    context: deps.context,
+    context: persistenceContext,
     status,
     totalInputTokens: staged.input ?? totalInputTokens,
     totalOutputTokens: staged.output ?? totalOutputTokens,
@@ -676,6 +677,10 @@ export function createSessionPersister(
         });
       } else {
         if (existing === undefined) throw new Error('session to adopt does not exist');
+        // Historical flat variables are stored evidence, not fresh invocation data.
+        // The engine receives the cleaned host context; preserve the existing row only here.
+        if (existing.context.variables !== undefined)
+          persistenceContext = { ...deps.context, variables: existing.context.variables };
         totalInputTokens = existing.totalInputTokens;
         totalOutputTokens = existing.totalOutputTokens;
         totalCostMicrocents = existing.totalCostMicrocents;

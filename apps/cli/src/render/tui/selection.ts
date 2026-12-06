@@ -173,9 +173,8 @@ export function containsRow(row: number, viewport: SelectionViewport): boolean {
  * dragging further down just re-selects the same last row. Dragging to the top or bottom EDGE now scrolls a line and
  * the focus is mapped against the new offset, exactly as a text editor does.
  *
- * KNOWN LIMIT, and it is the terminal's: DECSET 1002 reports motion only when the pointer enters a NEW CELL. Holding
- * the pointer still at the edge sends nothing, so the scroll advances per movement rather than on a timer. Moving the
- * pointer even one cell resumes it.
+ * DECSET 1002 only reports when the pointer moves into a new cell. The shared drag auto-scroller repeats the
+ * same reducer while a held pointer remains at the edge, with live ownership checks.
  */
 export function dragScrollMotion(
   row: number,
@@ -285,7 +284,11 @@ export interface SelectionRouterPorts {
  *    stop the transcript from following the stream, with nothing on screen to explain why. The `clear` a collapsed
  *    release produces restores exactly what the press paused.
  */
-export function routeMouseSelection(event: MouseEvent, ports: SelectionRouterPorts): void {
+export function routeMouseSelection(
+  event: MouseEvent,
+  ports: SelectionRouterPorts,
+  scrollAtEdge = true,
+): void {
   // A DRAG or RELEASE only acts while a gesture is in flight (a press that landed inside the viewport). Without this
   // gate a retained highlight — kept on screen after a copy — is re-copied by the release of a stray click on the
   // prompt or the status strip, and a drag whose press missed the viewport would resurrect it. A PRESS always runs:
@@ -293,7 +296,7 @@ export function routeMouseSelection(event: MouseEvent, ports: SelectionRouterPor
   if ((event.kind === 'drag' || event.kind === 'release') && !ports.gestureActive()) return;
 
   // The scroll must happen first: the focus is then mapped against the offset the user can actually see.
-  if (event.kind === 'drag' && event.button === 'left') {
+  if (scrollAtEdge && event.kind === 'drag' && event.button === 'left') {
     const motion = dragScrollMotion(event.row, ports.geometry());
     if (motion !== undefined) ports.scrollBy(motion);
   }

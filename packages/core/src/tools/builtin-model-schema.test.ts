@@ -58,6 +58,22 @@ const SHAPES: readonly Shape[] = [
   { id: 'notify', properties: ['title', 'body'], required: ['title', 'body'] },
   { id: 'read_media', properties: ['handle'], required: ['handle'] },
   { id: 'invoke_agent', properties: ['nodeId', 'input'], required: ['nodeId'] },
+  { id: 'list_agents', properties: [], required: [] },
+  {
+    id: 'delegate_task',
+    properties: ['name', 'role', 'task', 'context', 'files', 'tools'],
+    required: ['name', 'task'],
+  },
+  { id: 'delegation_status', properties: ['ids', 'wait_ms'], required: [] },
+  {
+    id: 'delegation_control',
+    properties: ['action', 'id', 'message'],
+    required: ['action', 'id'],
+  },
+  { id: 'save_agent', properties: ['id', 'destination'], required: ['id', 'destination'] },
+  { id: 'author_workflow', properties: ['slug', 'yaml'], required: ['slug', 'yaml'] },
+  { id: 'run_workflow', properties: ['workflow', 'yaml', 'inputs'], required: [] },
+  { id: 'text_perspectives', properties: ['perspectives'], required: ['perspectives'] },
   { id: 'ask_user', properties: ['questions'], required: ['questions'] },
   {
     id: 'propose_note',

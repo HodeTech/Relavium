@@ -1,6 +1,6 @@
 # Operate the model catalog
 
-- **Status**: Proposed operator runbook for [MVP-9](../roadmap/phases/mvp-9.md).
+- **Status**: Runbook for the accepted ADR-0187 design. Stable activation and operating evidence are pending under [MVP-9](../roadmap/phases/mvp-9.md).
 - **Related**: [Signed model catalog](../reference/shared-core/signed-model-catalog.md), [CLI catalog commands](../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands-proposed).
 
 Use staging and test trust roots until the stable environment passes the plan's

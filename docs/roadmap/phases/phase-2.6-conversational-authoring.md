@@ -155,8 +155,13 @@ Both stay tracked in their canonical [deferred-tasks.md](../deferred-tasks.md) e
 
 ### 2.6.A — `@relavium/authoring` package promotion + catalog-aware pre-flight
 
-Unchanged from the original plan. The authoring core exists in-tree (`apps/cli/src/authoring/authoring.ts`,
-landed with 2.J) and is promoted to a shared `@relavium/authoring` package so desktop
+The [MVP-6 plan](mvp-6.md) records the CLI implementation steps and source review for
+2.6.A, 2.6.B and 2.6.D. The revised [ADR-0058][] and [ADR-0060][] are Accepted (2026-12-05).
+The implementation and both review rounds for each workstream are complete on `development`;
+see the [MVP-6 implementation record](mvp-6/implementation-log.md) for close-out evidence.
+
+The authoring core that landed in-tree with 2.J has been promoted to a shared
+`@relavium/authoring` package so desktop
 ([phase-3-desktop.md](phase-3-desktop.md)) and VS Code ([phase-4-vscode.md](phase-4-vscode.md)) can consume
 the same core.
 
@@ -169,14 +174,14 @@ the same core.
   `findProjectConfigDir` CLI-side and pass the catalog **in**. Add an import-zone lint fence banning
   `packages/authoring → apps/cli`. Follow
   [.claude/skills/add-package/SKILL.md](../../../.claude/skills/add-package/SKILL.md).
-- Expose a single `validateAuthoredWorkflow(yaml, catalog)` = `parseWorkflow` **+**
-  `validateWorkflowWithCatalog`, and **back-port** it into `create`/`import`/`export` (today those are
-  parse-only; only the run path catalog-validates), so `create` can never accept a model/modality the run
-  path rejects. Confirmed as a live gap by the review — `create`/`import`/`export` still parse-only today.
-  Also expose the agent-shaped sibling **`validateAuthoredAgent(yaml, catalog, parentGrants?)`** =
-  `parseAgent` **+** model/catalog validation **+** tool-ID validity **+** a caller-supplied parent-grant
-  clamp. The authoring *commands* do not need it (they author for a human to review), but **2.6.O's
-  model-generated agents execute behind it** — parse success proves none of catalog compatibility, tool
+- Expose a single `validateAuthoredWorkflow(definition: WorkflowDefinition, facts?: AuthoringFacts)` after parsing
+  and resolving external references, using `validateWorkflowWithCatalog`, and **back-port** it into `create`/`import`/`export` (before MVP-6
+  these commands were parse-only). The shared admission uses the same known capability facts as run
+  preparation; runtime credentials, inputs, live providers and budgets retain their own checks.
+  Also expose the agent-shaped sibling **`validateAuthoredAgent(agent: AgentDefinition, facts?: AuthoringFacts, options?: { knownTools?: ReadonlySet<string>; parentGrants?: ReadonlySet<string> })`**
+  validates a parsed agent's model/catalog facts and tool IDs, with an optional caller-supplied parent-grant
+  clamp. The authoring commands now use this agent validator for standalone artifact admission;
+  **2.6.O's model-generated agents will execute behind it** — parse success proves none of catalog compatibility, tool
   validity, or permission containment, and 2.6.O's clamp cannot live only at spawn if the artifact is
   persisted. Unit-test its reject paths.
   *(L · `apps/cli/src/authoring/`; #2)*
@@ -190,8 +195,8 @@ the same core.
   *(M · `packages/core/src/validate-catalog.ts`; #88)*
   **Code check, 2026-12-04.** `56a315db` already fixed the inline-agent lookup. `candidateModels` uses
   the node override or the inline agent's model, then includes the agent's fallback models. Preserve
-  that behavior in the shared pre-flight. External `$ref` agents still need host resolution so the
-  pre-flight can see their models and grants. [Open `$ref` work](../deferred-tasks.md#phase-265-w6-residuals--cr-64-adr-0094-2026-09-02)
+  that behavior in the shared pre-flight. MVP-6 now resolves external `$ref` agents on the CLI path
+  before validation and freezes their definitions for new run snapshots. [CR-64 record](../deferred-tasks.md#phase-265-w6-residuals--cr-64-adr-0094-2026-09-02)
 - **Run-path tool pre-flight for the unwired egress/os arms:** `build-engine.ts` always assembles the tool
   host at `profile: 'workflow-read-write'`, and `assemble.ts`'s `wireEgressOs` only wires
   `host.egress`/`host.os` when `profile === 'chat-read-write'` — so a workflow agent node granted
@@ -203,18 +208,16 @@ the same core.
   these tools as unconditionally available. Does **not** wire the arms themselves — that stays out of
   scope per the recorded 2.5.E design boundary (Phase 3+). **Ruled 2026-11-05 (maintainer, MVP-1):** the
   pre-flight refuses such a workflow before the run starts (exit `2`), naming the tool; MCP-discovered tools are
-  exempt. Until MVP-6 back-ports `validateAuthoredWorkflow`, the check is `validateWorkflowToolArms`, beside
-  `validateWorkflowWithCatalog`, and `relavium run` calls it before any key is read. **Landed 2026-11-05 (MVP-1
+  exempt. Before MVP-6 back-ported `validateAuthoredWorkflow`, the check was `validateWorkflowToolArms`, beside
+  `validateWorkflowWithCatalog`, and `relavium run` called it before any key was read. **Landed 2026-11-05 (MVP-1
   1a)**; its limits ($ref grants, `mcp_call` without a server, resumes) are in
   [built-in-tools.md](../../reference/shared-core/built-in-tools.md#the-built-in-tools).
   *(M · `apps/cli/src/engine/build-engine.ts`, `apps/cli/src/engine/tool-host/assemble.ts`; #37, G29)*
 - **Catalog-aware `max_tokens` pre-flight** *(manual-test finding 2026-07-11):* extend
-  `validateWorkflowWithCatalog` so `create`/`import`/`export` reject-or-clamp a `max_tokens` that exceeds the
-  target model's known **output ceiling** (`MODEL_PRICING[model].maxOutputTokens` today; the live-catalog
-  `limit.output` once **2.6.Q** lands) — the authoring-surface complement to 2.6.Q's run-path clamp, since
-  today `max_tokens` is validated
-  only as a bare positive int and an over-ceiling value 400s opaquely at the wire. Leave an unknown-ceiling
-  model (custom `base_url`) as pass-through. No new ADR (rides ADR-0058).
+  the common pre-flight to surface a known output ceiling below the authored `max_tokens` on
+  `create`/`import`/`export`. The existing run path clamps each route independently.
+  Keep the authored maximum for fallback routes and leave an unknown capability unresolved.
+  See [ADR-0058][].
 - Add direct unit tests for `detectAndParse` / `buildAuthored` — today only their command wrappers are
   tested — and for the new `validateAuthoredWorkflow` this workstream introduces (it does not exist yet;
   only its `validateWorkflowWithCatalog` half ships today). Confirmed by the review as a real coverage gap
@@ -224,29 +227,27 @@ the same core.
 (lint-fence enforced); the CLI consumes it with `create`/`import`/`export` round-tripping **unchanged**
 (regression-tested); **all three of `create`, `import` and `export`** run the same run-equivalent catalog
 pre-flight (`validateAuthoredWorkflow`, defined in the task above) that `relavium run` uses, so no authoring
-entrypoint can accept a **workflow** the run path would reject; the core is directly unit-tested. (All three
-commands also accept `.agent.yaml` via `detectAndParse` → `parseAgent`; the authoring *commands* keep the
-workflow-shaped pre-flight, but the package also exports the agent-shaped `validateAuthoredAgent`,
-unit-tested on its reject paths — it is 2.6.O's execution gate, not a command-surface one.) **Required ADR:** [ADR-0058](../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md)
-(Proposed → Accepted when this workstream begins).
+entrypoint can skip the common static checks; the core is directly unit-tested. All three commands
+also accept `.agent.yaml` via `detectAndParse` → `parseAgent`, with `validateAuthoredAgent` for standalone
+artifact preflight. Historical transcript scaffolds retain the explicit compatibility exception in ADR-0058. **Required ADR:** [ADR-0058](../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md)
+(Accepted 2026-12-05).
 
 ### 2.6.B — Conversational + wizard authoring in the Home
 
 The original conversational-authoring workstream, plus the in-Home wizard surface and two absorbed
-deferred items.
+deferred items. Built in [MVP-6 Step 2](mvp-6/implementation-log.md) on `development`.
 
 **Tasks:**
 
-- **Conversational authoring** (unchanged): an authoring agent (an `--agent` profile or a `/author` mode)
+- **Conversational authoring** ([ADR-0058][]): an explicit `/author` flow
   whose system prompt references a **product-side knowledge pack derived — never restated** — from
   [node-types.md](../../reference/shared-core/node-types.md),
   [workflow-yaml-spec.md](../../reference/contracts/workflow-yaml-spec.md),
   [agent-yaml-spec.md](../../reference/contracts/agent-yaml-spec.md) and the Zod schemas (one minimal
   example per node type; a no-duplication check gates acceptance; never under `.claude/` — the product
   agent does not read repo-development skills). Self-correct loop: model → YAML → `detectAndParse` /
-  `validateAuthoredWorkflow` → field-named, secret-free error → model fixes. The artifact is written only
-  under accept-edits/auto with the scope-tiered host, then the surface offers *"Run it now?"* — closing
-  author → run on one screen.
+  `validateAuthoredWorkflow` → field-named, secret-free error → model fixes. The operator reviews the
+  exact YAML and decides whether to save. A saved file can open the existing confirmed run flow.
 - **In-Home authoring wizards**: bring `relavium create`'s wizard into the Home/chat palette (`/create` →
   an ink-native agent/workflow wizard over the same injectable prompter seam), so authoring starts from
   the Home, not only from a shell command.
@@ -307,7 +308,9 @@ The [child execution analysis](../../analysis/chat-child-execution-2026-12-04.md
 artifact retention options and records the scenarios for the 2.6.N and 2.6.O ADRs. Chat-initiated work
 uses the workflow host's admission and gate boundaries. Authored workflow nesting belongs to
 [2.6.P](#26p--workflow-composition-the-subworkflow-node--schema_version-11), and runtime selection from
-inside a workflow agent node follows [D57](../current.md#wave-gating-decisions).
+inside a workflow agent node follows [D57](../current.md#wave-gating-decisions). The
+[background work UI proposal](#background-work-in-chat-ui-proposal) covers how the originating chat
+shows and controls this work.
 
 ### 2.6.C — Mid-session model reseat — residual + transcript-carry fix — ✅ **Done (PR #75, merged 2026-07-13)**
 
@@ -394,19 +397,17 @@ step's central change — had **zero test coverage** at any layer. All folded, e
 
 ### 2.6.D — Session `{{ctx.*}}` prompt interpolation
 
-Unchanged in intent; one absorbed deferred item makes the security mandate explicit.
+Built in [MVP-6 Step 3](mvp-6/implementation-log.md) on `development`, with the adopted
+ADR-0060 provenance and lifetime rule.
 
-**Tasks:** resolve `{{ctx.*}}` in the session system prompt per
-[ADR-0060](../../decisions/0060-session-ctx-prompt-interpolation.md) — template substitution only, with the
-**per-variable provenance/taint marker** on `SessionContext` (`--input`-derived values are untrusted by
-provenance and never resolve in system position); unblock `agent run --input k=v`. *(Deferred pull-in:)*
-land the **parse-time gate on system-bound fields** — when trusted `{{inputs}}`/`{{ctx}}` are admitted into
-system positions, untrusted `run.outputs`/`read_file` references there are rejected at parse (the analyze/
-collect gate), preserving the existing secret-taint protection.
+**Tasks:** resolve opted-in `{{ctx.*}}` literals in the session system prompt per [ADR-0060][].
+Validate system template references at authored admission and preserve provenance at the engine's
+construction boundary. Carry `agent run --input k=v` in the labelled user-role context region.
+Workflow system fields retain their literal semantics and existing secret-text analysis.
 
 **Acceptance:** `{{ctx.*}}` resolves in a session prompt with the taint rule enforced and tested;
 `agent run --input` is accepted and reaches the prompt; the ADR-0060 mandatory security review passes.
-**Required ADR:** ADR-0060 (Proposed → Accepted).
+**Required ADR:** ADR-0060 (Accepted 2026-12-05).
 
 ### 2.6.E — Chat & input parity polish
 
@@ -1159,13 +1160,8 @@ before implementation.
   - **fs-floor prerequisite (L605; pulled forward 2026-10-12):** the [Wave 2 Step 2 acceptance](phase-2.5.5-hardening-and-remediation.md#step-2-acceptance--2026-10-12) records the exact host-issued private scratch descriptor/factory and removes automatic global tmp provisioning. It replaces the historical inert `FsHostConfig.tmpDir` prerequisite; no basename or general home-anchor exemption is granted. Lexical/canonical containment, pinned identities, POSIX private-directory checks and nested floors apply; Windows retains the owner-controlled profile/ACL assumption. Independent Step 2 review and platform gates are accepted. This supplies no ordinary-chat allocator or child lifecycle: production provisioning, per-parent isolation, join, cleanup and recovery remain 2.6.N obligations.
 
 - **Chat UX for sub-agent spawn (foundation)**:
-  - **Model-driven spawn**: the agent autonomously calls `invoke_agent` — the transcript shows an inline
-    status indicator: `→ delegated to "code-reviewer" · running… (12s)` then
-    `✓ code-reviewer · completed (23s, $0.04)` or `✗ code-reviewer · failed — type mismatch in output`.
-  - **User-driven spawn**: `/spawn <agent> <task>` — manually start a catalog sub-agent from the chat
-    prompt; its result returns as a notice in the transcript.
-  - **Child result panel**: the child's full output is available in a collapsible detail panel (the
-    `/details` toggle from 2.6.M's render v2); the parent transcript carries a one-line summary.
+  - **Model-driven or user-driven start.** `invoke_agent` and `/spawn <agent> <task>` lead to the same
+    host-owned activity and result projection. See the [background work UI proposal](#background-work-in-chat-ui-proposal).
   - **Permission model + hard guardrails (bind everything, incl. 2.6.O)**: bound a child's effective
     authority by the parent grant and the child's own host policy. The ADR must define any allowed
     grant reuse and respect scope and approval lifetimes. Route a child's information request or
@@ -1191,12 +1187,96 @@ child's result across reopen. Demonstrate eligible continuation after interrupti
 Keep durable lineage, cost roll-up, the host artifact boundary and the depth and concurrency ceilings.
 **Required ADR:** child-session foundation (extends ADR-0024 and ADR-0036).
 
+#### Background work in chat UI proposal
+
+**Surface increment, 2026-12-05.** The Home-hosted chat can return to its
+composer after an operator-confirmed authored workflow launch and inspect or
+stop the existing hosted run through
+[`/activity`](../../reference/cli/chat-session.md#hosted-workflow-activity-in-chat).
+This reuses the single Home workflow owner and does not activate child
+sessions, model-directed workflow launch or generation. Two independent
+review rounds checked the surface increment; the native confirmation and
+non-cancelling watch dismissal, actual completed run output, Home composer
+retention, and typed routing in both terminal renderers have focused local
+evidence. The last broad CLI run passed 32,270 tests (83 skipped); three
+assertion failures from the changing implementation/notice expectations
+were corrected and passed their final focused regression. CLI typecheck,
+changed-file lint and build passed. The proposal below remains the wider
+workstream scope.
+
+**Design proposal, 2026-12-05.** The existing plan proposes transcript status and child details.
+The Home can already show and inspect a hosted run. This proposal covers the user's complete loop in
+the originating chat. The [child execution analysis](../../analysis/chat-child-execution-2026-12-04.md)
+owns the lifecycle options. The N and O ADRs will settle the implementation and the key bindings.
+
+**Keep the composer in place.** Show one host-owned `Background work` row immediately above the
+composer while this chat has active work, unresolved requests or new results. Group by `running`,
+`needs you`, `can continue` and `new results`. At narrow widths keep the next actionable count and the
+entry point. The parent status identifies its own work or names the child it is explicitly waiting for.
+The user can still write. Launch, new requests and terminal outcomes get a short transcript marker
+with the work's name and an action where appropriate. Progress and logs stay in detail. A waiting
+clock never writes transcript history. A quiet chat omits the row when it has nothing actionable.
+
+**Use the existing surface language.** The compact row leads to a user-opened, centered work picker.
+`/activity` and `Ctrl+X` then `a` are candidate entry points. Verify them against the existing palette,
+input queue and terminal key behavior. The picker covers the originating conversation, groups items
+by next action, and keeps selection by work id as states change. Show kind, name, status and next
+action. Open one item's detail as a browsable screen. Reuse the workflow run view for workflow nodes,
+logs and gates. Show an agent's state, last safe progress, model, elapsed time, spend and authorized
+output in its detail. Leave `/details` scoped to tool calls and `/agent` scoped to the bound agent.
+Use one keyboard owner and the existing popup and sheet hosts. Entering the proposed work picker
+during a parent turn needs a narrow host review because current popups generally open between turns.
+The picker reads host state while the parent executes. It preserves the parent's draft, queue,
+attachments and scroll position. [CLI surface language](../../reference/cli/surface-language.md)
+
+| User goal | Proposed interaction |
+|---|---|
+| See what just started | Show a compact receipt with kind, name and starting state. If a workflow needs launch approval, show `needs approval` until the confirmed definition starts. Keep automatic scheduling delays separate from a required decision. |
+| Steer a running agent | Open `Send to <agent>` on that item's detail. Name its target in the input and acknowledge `Queued for <agent>`. Show a separate delivered state when the child consumes it. Preserve the main composer and the child draft separately. Workflow inputs stay at their authored entry or input gate. |
+| Resolve several simultaneous requests | Keep `needs you` visible, with the oldest pending requests first. Select a specific request to open its docked question or approval sheet. Show who asks, why, what scope will change and how long it has waited. Closing leaves it pending and restores the former focus. A newly arrived request never takes the keyboard from the composer or an open sheet. |
+| Read a finished result | Keep the terminal marker and authorized result reachable after reopen. Detail distinguishes `Ready for the parent` from `Delivered to the parent`. Reading the result is independent of the model consuming it. Saving a reusable workflow is an explicit reviewed action. |
+| Recover after a disconnect | Show why the item stopped and which progress was retained. Use `Continue from checkpoint` or `Continue from last saved turn` only when eligible. Show `Run again` as a separate confirmed action with a new linked run. An uncertain external effect receives its own attention reason. |
+| Stop or go back | Esc returns one level and preserves work and drafts. `Stop this work` identifies the selected child and uses the applicable confirmation. Stopping the parent turn keeps independent children available. A parent waiting for a result can leave that wait through its own scoped action. |
+
+**Approval and focus.** Opening an item inspects it. The operator intentionally opens a sheet for a
+particular request. The owning host enforces its existing keys, painted-frame acknowledgement and
+confirmation guards. A stale request or an item that settled elsewhere invalidates its controls.
+Existing workflow input, budget and human-gate behavior governs the answer. Fixture the case where
+an approval appears just after a queued prompt or while a different sheet owns the keyboard. For
+the web review preview, announce state changes without moving focus and restore focus when a dialog
+closes. [W3C status messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html) ·
+[W3C dialog focus](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)
+
+**Alternatives considered.** A persistent split pane keeps several jobs visible but costs transcript
+width and gives every result the weight of the main task. Inline-only branches keep eyes on the
+transcript but make a pending request hard to find after scrolling or reopening. The compact row and
+on-demand detail support both monitoring and deep inspection in the existing single-column chat.
+
+**Findings from the terminal UI comparison, 2026-12-05.** Keep a shared entry point for all work
+associated with this chat, with a direct jump from its transcript marker. After entering a child, make
+the input target explicit and provide a direct return to the parent with its draft intact. Fold repeated
+message and progress events in detail. Give workflows a run → node → detail path with counts when the
+denominator is known. Distinguish a child's idle report or partial result from work that has settled.
+Show pause reason, attempt and retained progress together so `Continue` and `Run again` describe
+different actions. List one-off and saved-workflow executions together for this chat, with their
+origin on the run detail. The project catalog lists saved definitions. Give one-off runs the same
+inspection and recovery entry points, and offer explicit save where the definition can be promoted.
+
+**Review evidence.** In both chat hosts and renderers, exercise a long draft while a child completes,
+navigation during an active parent turn, two simultaneous requests, a targeted child prompt, an
+interrupted child and a reopen with an undelivered result. At 80×24 with color off, preserve a usable
+draft, readable state, a reachable decision and visible escape keys. Test the terminal's narrower
+fallback, stale or repeated keys, preserved scroll, and focus recovery after a concurrent state change.
+2.6.N exercises catalog-agent flows first. 2.6.O adds generated work, sibling concurrency, and the
+workflow-detail and gate path under the existing workflow-host policy.
+
 ### 2.6.O — On-the-fly generation + parallel orchestration (highest-risk)
 
 2.6.O adds model-generated one-off agents and workflows and concurrent sibling execution. It builds on
 2.6.N's independent child lifecycle and 2.6.B's authoring loop. Generated execution requires a dedicated
 security review. The [child execution analysis](../../analysis/chat-child-execution-2026-12-04.md) records
-the background workflow, recovery and result-delivery cases for the ADR.
+the background workflow, recovery and result-delivery cases for the ADR. The
+[background work UI proposal](#background-work-in-chat-ui-proposal) covers the common chat projection.
 
 **Tasks:**
 
@@ -1231,6 +1311,74 @@ project catalog. Reject generated agent definitions with unknown tools, uncatalo
 values or grants wider than the parent's. Demonstrate sibling overlap and explicit dependency waits
 under the chosen error policy. **Required ADR.** On-the-fly generation and parallel orchestration,
 with the dedicated security review, tool-grant clamp, and ADR-0060 provenance boundary.
+
+#### First delegation increment — 2026-12-05
+
+The first vertical slice of 2.6.N (with 2.6.O's safe, read-only half) is implemented and on
+`development`: the delegation host, the standardized I/O contract, catalog and ephemeral read-only
+workers, five-worker fan-out, automatic result delivery, the Home `/activity` worker rows, and the
+reviewed project/library save. Decisions: [ADR-0200](../../decisions/0200-chat-delegation-runs-on-independent-read-only-child-sessions.md)
+and [ADR-0201](../../decisions/0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md);
+the canonical contract is [delegation-io.md](../../reference/contracts/delegation-io.md), and the chat
+behavior is in [chat-session.md](../../reference/cli/chat-session.md#delegated-work-in-chat).
+
+**Landed:** independent `AgentSession` children behind `invoke_agent` and `delegate_task`; the list/status/
+control/save tools; the read-only tool floor and parent-offer clamp; launch receipts and typed refusals;
+batched, deduplicated result delivery into the parent model; a per-child budget slice and launch refusal
+near the parent cap; `/activity` worker listing, detail/result and stop; a validated project save and a
+tool-free personal-library save; and the full test/doc set.
+
+**Still owed after the first increment:** child questions/approvals, write/exec workers, nested children,
+durable lineage/recovery and generated workflows.
+
+#### Second delegation increment — 2026-12-06
+
+The second slice adds the interactive observation surface and the two safe capabilities that do not need a
+child effect identity: a relayed `ask_user` and nested workers. Decisions:
+[ADR-0202](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md) and
+[ADR-0203](../../decisions/0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md); the
+canonical behavior is [delegation-io.md](../../reference/contracts/delegation-io.md).
+
+**Landed:** an agents dock in both chat hosts, opened by `Down` on an empty composer and usable while a turn
+runs; a stand-alone `/activity` with full result wrapping and `[c]` copy; a worker `ask_user` relay answered by
+the parent model through `ask_user` and `delegation_control {action:'answer'}`; nested `DelegationHost`s up to
+depth three under one shared `DelegationTree`; operator-editable `delegation_max_active` (default 20, `0`
+unlimited), `delegation_max_depth` (default 3), and optional per-chat/per-worker cost and token budgets (off by
+default) in `/settings` → **Agents & budgets**; a turn-boundary token cap; result delivery guarded as `ask`
+when the chat acts without cards; and the review corrections listed in the implementation log.
+
+**Still owed (2.6.N / 2.6.O):** child approvals; write/exec/egress/MCP workers behind a consent design and a
+durable child effect identity; durable child transcripts, lineage events (`childRunId`), recovery across a
+process restart, the private artifact store, strict shared budgeting and cost roll-up into `/cost`; and the
+model-facing researched workflow-generation path with its dedicated security review. The full 2.6.O ADR and
+security review remain the ship gate for generated execution.
+
+#### Model-authored workflow request — 2026-12-06
+
+The main interactive chat gained the narrow, safe half of the model-facing workflow path while 2.6.O's generated
+execution review remains open. Decision:
+[ADR-0204](../../decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md); the canonical
+behavior is [chat-session.md](../../reference/cli/chat-session.md#model-authored-workflows-in-chat) and the tool
+contract is [built-in-tools.md](../../reference/shared-core/built-in-tools.md).
+
+**Landed:** `author_workflow { slug, yaml }`, which parses strict YAML, validates it as a generated workflow
+(read-only project tools only, no secrets, no MCP, manual trigger, text only, sandboxed scope) and publishes it
+through the reviewed no-overwrite write behind the ordinary `fs_write` card; `run_workflow { yaml, inputs? }`, which
+runs the generated workflow inside the turn on a `chat-read-only` host and returns its output nodes, node summary,
+spend, tokens and duration, with a human gate, secret, output write, effectful grant or a tool outside the chat's
+own offer refused before the engine starts; `run_workflow { workflow }`, a catalog slug only, which queues the request and opens the ordinary launch view
+after the turn for the operator's confirmation, inputs and secret prompts; the tabbed **work sheet**
+(Agents/Workflows) opened by `Down`, each worker's operator-only chat flow, and an inline run's generated
+definition, node status and bounded output; the product-owned built-in `workflow-authoring` skill
+(ADR-0205) with its tool pointer; the field-named multi-issue authoring refusals; the workflow tools are absent
+on every delegated worker and every host that did not wire delegation; `/activity` (and the work sheet) now
+opens while a turn runs, with the stop/watch actions still turn-gated; the ADR-0148 dated note and the
+reference updates.
+
+**Still owed:** the 2.6.O generated-execution security review for **effectful** execution; unconfirmed effectful
+execution; durable child/workflow-run lineage; the `subworkflow` node + `schema_version` 1.1 (2.6.P); and dynamic
+`invoke_workflow` (D57 remains deferred). The inline read-only path's boundary and its remaining independent
+sitting are recorded in ADR-0204.
 
 ### 2.6.P — Workflow composition: the `subworkflow` node + `schema_version` 1.1
 
@@ -5376,10 +5524,10 @@ flowchart LR
 
 | # | ADR | Topic | Status | Workstream |
 |---|-----|-------|--------|------------|
-| 1 | [ADR-0058][] | `@relavium/authoring` + conversational authoring | Proposed | 2.6.A / 2.6.B |
+| 1 | [ADR-0058][] | `@relavium/authoring` + conversational authoring | Accepted | 2.6.A / 2.6.B |
 | 2 | [ADR-0059][] | Mid-session model reseat | **Accepted** (shipped 2.5.G) | 2.6.C (residual) |
 | 2b | [ADR-0070][] | Durable per-model session cost attribution | **Accepted** | 2.6.C |
-| 3 | [ADR-0060][] | Session `{{ctx.*}}` interpolation | Proposed | 2.6.D |
+| 3 | [ADR-0060][] | Session `{{ctx.*}}` interpolation | Accepted | 2.6.D |
 | 4 | [ADR-0067][] | Node supported-floor `>=22` (supersedes ADR-0021) | **Accepted** | 2.6.F |
 | 5 | [ADR-0068][] | Full-screen TUI renderer + component test harness | **Accepted** | 2.6.F |
 | 5b | [ADR-0069][] | `string-width` for the CLI renderer | **Accepted** | 2.6.F |

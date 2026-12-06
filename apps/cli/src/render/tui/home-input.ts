@@ -14,6 +14,8 @@ import { reduceEditorMotion, type EditorEditAction } from './chat-input.js';
 export interface HomeKey {
   readonly ctrl?: boolean;
   readonly meta?: boolean;
+  readonly super?: boolean;
+  readonly hyper?: boolean;
   readonly shift?: boolean;
   readonly return?: boolean;
   readonly backspace?: boolean;
@@ -36,7 +38,8 @@ export type HomeKeyAction =
 export function reduceHomeKey(char: string, key: HomeKey): HomeKeyAction {
   const edit = reduceEditorMotion(char, key);
   if (edit !== undefined) return edit;
-  if (key.return === true) return { kind: 'submit' };
+  if (key.return === true && !key.shift && !key.ctrl && !key.meta && !key.super && !key.hyper)
+    return { kind: 'submit' };
   return { kind: 'none' };
 }
 

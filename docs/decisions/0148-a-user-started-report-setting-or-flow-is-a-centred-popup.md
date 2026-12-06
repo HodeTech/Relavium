@@ -204,3 +204,36 @@ The unit 8 note above says of the inspection popup's body, "**Maintainer decisio
 ### MVP-5 Unit 9 implementation update
 
 **2026-12-04.** Entry to Auto requires the current versioned risk acceptance. The Auto mode chooser opens the risk disclosure and confirmation when needed. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
+
+### 2026-12-06 — Read-only inspection placement
+
+The maintainer requested tool details as a popup over the conversation rather than a separate page. Read-only inspection (the call list and individual call details) now uses the existing overlay slot in the alternate screen; inline still replaces the live region. The approval's full view and its measured-frame guards retain their original placement and geometry. The live behaviour is specified in [chat-session.md](../reference/cli/chat-session.md#the-full-view-and-the-tool-details).
+
+### 2026-12-06 — The activity inspection may open while a turn runs
+
+[ADR-0200](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md)'s delegated work and the Home's hosted
+run are inspected through `/activity`, which must stay reachable **while the parent turn streams**: the operator's
+reason to open it is often the work happening beside that turn. The host's open gate therefore takes an explicit
+`allowTurn` request, passed only by the activity opener, and only the `turn-running` refusal is bypassed. A card, a
+sheet, an armed two-step, another popup and a host with no gate still refuse it. The view is read-only except its
+existing stop/watch actions, and those keep the turn-in-flight check: a workflow action is not started from a view
+opened during a running turn. The exception applies in both hosts: the agents dock's `Enter` opens it while running,
+and typed `/activity` does the same.
+
+### 2026-12-06 — A read-only inspection may present as a bottom sheet
+
+The activity inspection may open while a turn runs (the note above), and it is most useful when the conversation stays
+visible above it. A popup spec may therefore ask for `presentation: 'bottom'`: the same frame, the same keys and the
+same measured-frame check, drawn as the content column's width anchored to the terminal's bottom edge, one row above
+the Home's hint/status row, with the body above it visible. The alternate screen honours it; the inline renderer
+cannot overlay and keeps its replacing block. This is a read-only inspection presentation, not a general modal
+placement: the approval card, the sheets and every write/consent flow keep their existing centred or flow placement.
+The pattern follows the bottom-anchored status/todo panels of Claude Code and the bottom status area of Codex, without
+copying either's internals.
+
+### 2026-12-06 — The management browsers share the sheet
+
+The same `presentation: 'bottom'` is used by `/agents` and `/workflows`, not only `/activity`: they are read-only
+management browsers, and the person can keep the Home visible while reading them. Their lists, details and action
+letters are unchanged. Only the presentation differs; every form, chord, secret, approval and write/consent flow
+still uses the centred or in-flow placement the earlier sections define.

@@ -2914,7 +2914,9 @@ async function discover(
   assertNotSensitiveReadPath(root, config.pathPolicy);
   stage.assertIdentity(await stat(root, { bigint: true }));
   if (!(await stat(root)).isDirectory())
-    throw new FsCapabilityError('discovery: the path is not a directory');
+    throw new FsCapabilityError(
+      'discovery: the path is not a directory; use its containing directory with a file glob, or read_file for a known file',
+    );
   const stats: {
     entriesVisited: number;
     filesScanned: number;

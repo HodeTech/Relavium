@@ -217,6 +217,8 @@ export function homeAgentsSpec(origin: PopupOrigin): PopupSpec {
     id: 'agents',
     title: '/agents',
     origin,
+    // A management browser the person reads while the Home stays visible: a bottom sheet, not a centred box.
+    presentation: 'bottom',
     steps: [
       {
         name: 'Agents',

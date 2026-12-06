@@ -15,6 +15,7 @@ import {
   type AuthoredKind,
   type ConfinedTarget,
 } from '../authoring/authoring.js';
+import { advisoryLines, prepareAuthoredDocument } from '../authoring/preflight.js';
 import { warnSnapshotLiterals } from '../authoring/snapshot-notice.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
@@ -86,7 +87,12 @@ export function prepareImport(args: ImportCommandArgs, deps: ImportPrepareDeps):
   const source = relative(cwd, absolute);
 
   const yaml = readAuthoredFile(absolute, source);
-  const parsed = detectAndParse(yaml, source, basename(args.path));
+  const prepared = prepareAuthoredDocument(
+    detectAndParse(yaml, source, basename(args.path)),
+    absolute,
+    home,
+  );
+  const parsed = prepared.parsed;
 
   const projectConfigDir = resolveProjectConfigDir(cwd, home);
   // Project-global id uniqueness (by the in-file id, even under a differently-named file): a same-kind collision
@@ -111,11 +117,14 @@ export function prepareImport(args: ImportCommandArgs, deps: ImportPrepareDeps):
   });
   const content = serializeAuthored(parsed);
   const warnings: string[] = [];
+  if (prepared.embeddedReferences === true)
+    warnings.push('Referenced agent definitions are embedded in this copy.\n');
   warnSnapshotLiterals(parsed.definition, {
     writeErr: (text) => {
       warnings.push(text);
     },
   });
+  warnings.push(...advisoryLines(prepared.advisories));
   return {
     kind: parsed.kind,
     slug: parsed.slug,

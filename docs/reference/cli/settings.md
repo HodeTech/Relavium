@@ -10,6 +10,7 @@ opens that section directly, for example `/settings limits`.
 | `models` | Open the existing model, mode, effort and permissions views. The Home sets startup effort through Models. |
 | `safeguards` | Review Auto consent, set up Confinement and configure the Reviewer. |
 | `limits` | Set session turns, tool rounds per task, the continue checkpoint, the separate no-progress correction count and the command time limit. |
+| `delegation` | Set the live-worker ceiling and delegation depth, and optional USD or token budgets for the chat and each delegated worker. |
 | `context` | Configure automatic compaction, instruction and rule loading, Skills, Notes capture, and Undo. |
 | `terminal` | Set the alternate screen, mouse reporting, copy on select, the Home banner and the attention bell. |
 | `requests` | Set prompt caching and automatic catalog refresh when listing models from the shell. |
@@ -42,6 +43,22 @@ driver to use updated turn limits. See
 [authored agent limits](../contracts/agent-yaml-spec.md#turn-limits).
 Terminal preferences marked for the next start use the invocation flags
 when Relavium next starts.
+
+## Agents & budgets
+
+**Live workers** is the most delegated workers that may run at once across a chat's whole delegation tree. The
+default is 20; `0` is unlimited. **Delegation depth** is 1 to 3: 1 means a chat and its workers, 2 lets a worker
+start its own worker, and 3 is the contract maximum.
+
+The four budget rows are independent. **Chat cost budget** and **Worker cost budget** are USD amounts entered in
+dollars and stored as exact integer micro-cents; **Chat token budget** and **Worker token budget** are whole token
+counts. `0` means Off. The chat cost cap is checked before each provider call; the chat token cap is checked before
+each new user turn. A worker's caps are checked before its next follow-up turn. No budget is set by default.
+
+A project or workspace `[chat]` value can only lower an operator value; a repository `0` does not erase a positive
+budget. New chats and reopened sessions read the values when they start. See
+[config precedence and budgets](../contracts/config-spec.md#delegation-and-budgets--phase-26n) and
+[delegation limits](../contracts/delegation-io.md#limits).
 
 In **Context & memory**, use **Automatic compaction** to enable or disable the
 operator default. **Automatic compaction threshold** takes a whole percentage

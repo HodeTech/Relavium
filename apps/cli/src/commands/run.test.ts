@@ -802,7 +802,10 @@ describe('runCommand', () => {
     expect(isCliError(caught)).toBe(true);
     if (isCliError(caught)) {
       expect(caught.code).toBe('invalid_invocation');
-      expect(caught.message).toContain('chat-text'); // the message names the offending model, secret-free
+      expect(caught.message).toContain(
+        'node `a`.output_modalities: the model does not support the output-modality combination [text, image]',
+      );
+      expect(caught.message).not.toContain('chat-text'); // the field and fixed reason, never unbound model text
     }
   });
 

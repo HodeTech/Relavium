@@ -1244,11 +1244,11 @@ describe('every key `/help` lists for a chat does what its verb says', () => {
         'Ctrl+X then q',
         'open the waiting message controls to remove the shown message',
       ],
-      ['newline', 'Ctrl+J', 'add a line to what you are typing'],
+      ['newline', 'Shift+Enter / Ctrl+J', 'add a line to what you are typing'],
       [
         'history',
         '↑/↓',
-        'recall what you sent before, from the first or the last line of the prompt',
+        'recall what you sent before, from the first or the last line of the prompt; when this chat has work, ↓ on an empty prompt opens its work sheet',
       ],
       ['lineEdges', 'Ctrl+A/Ctrl+E', 'move to the start or the end of the line'],
       ['lineEdgeKeys', 'Home/End', 'move to the start or the end of the line'],

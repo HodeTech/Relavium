@@ -61,7 +61,7 @@ export type EditorEditAction =
   /** Backspace — delete the code point BEFORE the cursor. Also covers the terminal `Delete` key: on Unix ink
    *  reports the physical Backspace (DEL, `\x7f`) as `key.delete`, indistinguishable from the forward-Delete key. */
   | { readonly kind: 'backspace' }
-  /** `Ctrl+J` (canonical) / `Shift+Enter` (best-effort) — insert a newline at the cursor, NOT submit. */
+  /** `Shift+Enter` (enhanced terminal input) / `Ctrl+J` (legacy fallback) — insert a newline at the cursor, NOT submit. */
   | { readonly kind: 'newline' }
   /** A cursor motion (no text change) — arrows / word / line-start / line-end. */
   | { readonly kind: 'move'; readonly motion: CursorMotion }
@@ -125,7 +125,10 @@ function reduceKill(char: string, key: ChatKey): EditorEditAction | undefined {
  */
 export function reduceEditorMotion(char: string, key: ChatKey): EditorEditAction | undefined {
   // Newline vs submit: Shift+Enter / Ctrl+J / a bare LF insert a newline; plain Return is surface-specific (submit).
-  if (key.return === true) return key.shift === true ? { kind: 'newline' } : undefined;
+  if (key.return === true)
+    return key.shift === true && !key.ctrl && !key.meta && !key.super && !key.hyper
+      ? { kind: 'newline' }
+      : undefined;
   if (char === '\n' || (key.ctrl === true && char === 'j')) return { kind: 'newline' }; // Ctrl+J (canonical)
   const motion = reduceCursorMotion(char, key);
   if (motion !== undefined) return motion;
@@ -234,6 +237,7 @@ export function reduceChatKey(
   if (edit !== undefined) return edit;
   if (
     key.return === true &&
+    key.shift !== true &&
     key.meta !== true &&
     key.ctrl !== true &&
     key.super !== true &&

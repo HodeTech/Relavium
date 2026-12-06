@@ -15,6 +15,8 @@ export const HINT_LITERAL_FILES: Readonly<Record<string, number>> = {
   // beside the legend (ADR-0145 §3: free text between the keys); the handler is the one `any other key` branch of the card it sits on.
   'render/tui/tool-review-card.ts': 2,
   'render/tui/tool-review-screen.ts': 2,
+  // The compact newline key label the legend builder receives, not a sentence of its own.
+  'render/tui/chat-ink.tsx': 1,
 };
 
 /**
@@ -30,10 +32,38 @@ export interface NotALegend {
 
 export const NOT_A_LEGEND: readonly NotALegend[] = [
   {
+    file: 'authoring/draft-sample.ts',
+    contains: 'Enter supplied sample text in 1–4,096 characters.',
+    reason: 'input validation prose; Enter is a verb, not a key',
+  },
+  {
+    file: 'authoring/flow.ts',
+    contains: 'Enter sample text in 1–4,096 characters.',
+    reason: 'input validation prose; Enter is a verb, not a key',
+  },
+  {
+    file: 'chat/text-perspective-turn.ts',
+    contains: 'current text only · Esc stop',
+    reason:
+      'content-free transcript progress/disclosure, not a key legend; the real chat cancellation callback is tested',
+  },
+  {
+    file: 'commands/chat.ts',
+    contains: 'draft… · Esc stop',
+    reason:
+      'foreground authoring progress notice, not a key legend; the mounted authoring flow tests Escape',
+  },
+  {
     file: 'render/tui/chat-keys.ts',
     contains: 'Ctrl+X then q',
     reason: 'the key sequence label in the /help table, with its description in the next column',
   },
+  {
+    file: 'render/tui/chat-keys.ts',
+    contains: 'Shift+Enter / Ctrl+J',
+    reason: 'the key sequence label in the /help table, with its description in the next column',
+  },
+
   {
     file: 'chat/auto-risks-text.ts',
     contains: 'Esc stops a turn at any time',

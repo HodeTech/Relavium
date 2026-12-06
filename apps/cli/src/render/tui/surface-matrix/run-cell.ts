@@ -135,7 +135,10 @@ export function observe(entry: SurfaceBase, mount: Observable): CellResult {
   // The overlay layer holds the popup's slot and nothing else, in every cell of every surface (ADR-0148 §2): a popup in the alternate screen
   // is the one absolutely positioned node (its notice too, below the floor); inline it is a block in the flow and nothing is absolute.
   violations.push(
-    ...checkOverlayLayer(mount.root?.(), entry.popup !== undefined && variant.renderer === 'alt'),
+    ...checkOverlayLayer(
+      mount.root?.(),
+      (entry.popup !== undefined || entry.inspectionOverlay === true) && variant.renderer === 'alt',
+    ),
   );
   // A declaration counts only with a reason: an empty or blank one is no declaration (`SurfaceBase.backdropHasNoInverse`).
   const declaredNoInverse = (entry.backdropHasNoInverse ?? '').trim().length > 0;

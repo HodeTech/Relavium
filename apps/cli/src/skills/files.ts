@@ -20,9 +20,12 @@ import {
   recheckSkillFolder,
 } from '../permissions/instruction-file-state.js';
 
-import type { RuleInventoryEntry, SkillInventoryEntry } from './inventory.js';
+import { builtinSkill } from './builtin.js';
+import type { BuiltinSkillEntry, RuleInventoryEntry, SkillInventoryEntry } from './inventory.js';
 
 export type CheckedSkillEntry = Extract<SkillInventoryEntry, { readonly manifest: string }>;
+/** A skill whose body/helpers can be opened: file-backed or product-owned. */
+export type SkillEntry = CheckedSkillEntry | BuiltinSkillEntry;
 export type CheckedRuleEntry = Extract<RuleInventoryEntry, { readonly file: string }>;
 
 const deviceName = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/u;
@@ -58,7 +61,13 @@ function isSkillFilePath(path: string): boolean {
 }
 
 /** Revalidate the admitted bytes, canonical routing and the checked directory before use. */
-export function loadSkillBody(entry: CheckedSkillEntry): string | undefined {
+export function loadSkillBody(entry: SkillEntry): string | undefined {
+  if ('builtin' in entry) {
+    const skill = builtinSkill(entry.name);
+    return skill === undefined || skill.sha256 !== entry.sha256
+      ? undefined
+      : normalizeInstructionText(skill.manifest.slice(skill.header.bodyOffset));
+  }
   if (entry.status !== 'available' || !recheckSkillFolder(entry.folder, entry.jail)) return;
   const route = inspectInstructionPath(entry.manifest, entry.jail);
   if (
@@ -115,7 +124,16 @@ function checkHelperRoute(entry: CheckedSkillEntry, path: string) {
   return route;
 }
 
-export function readSkillHelper(entry: CheckedSkillEntry, path: string): string {
+export function readSkillHelper(entry: SkillEntry, path: string): string {
+  if ('builtin' in entry) {
+    if (helperSegments(path) === undefined) return SKILL_FILE_UNAVAILABLE;
+    const skill = builtinSkill(entry.name);
+    const text =
+      skill !== undefined && Object.hasOwn(skill.helpers, path) ? skill.helpers[path] : undefined;
+    return text === undefined
+      ? SKILL_FILE_UNAVAILABLE
+      : sanitizeModelBoundText(normalizeInstructionText(text)).text;
+  }
   if (loadSkillBody(entry) === undefined) return SKILL_UNAVAILABLE;
   const route = checkHelperRoute(entry, path);
   if (route === undefined || !recheckSkillFolder(entry.folder, entry.jail))
@@ -131,10 +149,18 @@ export function readSkillHelper(entry: CheckedSkillEntry, path: string): string 
 }
 
 /** Discover helper labels on demand. A huge directory cannot turn an open into an unbounded walk. */
-export function listSkillFiles(entry: CheckedSkillEntry): readonly {
+export function listSkillFiles(entry: SkillEntry): readonly {
   readonly path: string;
   readonly script: boolean;
 }[] {
+  if ('builtin' in entry) {
+    const skill = builtinSkill(entry.name);
+    return skill === undefined
+      ? []
+      : Object.keys(skill.helpers)
+          .sort(byCodeUnit)
+          .map((path) => ({ path, script: false }));
+  }
   if (!recheckSkillFolder(entry.folder, entry.jail)) return [];
   const queue = [''];
   const files: { path: string; script: boolean }[] = [];

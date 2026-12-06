@@ -24,7 +24,8 @@ import { sanitizeInline, stripTerminalControls } from './sanitize.js';
  * Outputs are the run's deliverable, not a diagnostic, so they do NOT get `sanitizeUntrusted`'s whole-text
  * fallback, which blanks a diagnostic outright when its fragments join into a shape once whitespace is removed: on
  * ordinary prose (a bare `https://host` and a later `@handle`) that blanked the whole result. The shared scrubber's
- * own normalized views still apply. A value that was masked says so, with the same pointer to the exact record.
+ * own normalized views still apply. Callers displaying untrusted authored-run results may also supply a leaf redactor;
+ * it is applied to individual keys and values before assembly, not to the joined document. A value that was masked says so, with the same pointer to the exact record.
  *
  * **Bounded.** A value shows at most {@link MAX_VALUE_LINES} lines and {@link MAX_VALUE_CHARS} code points, and
  * the values of the whole block at most {@link MAX_TOTAL_CHARS} code points between them; what is cut is counted and
@@ -53,6 +54,7 @@ export function formatRunOutputs(
   outputs: Readonly<Record<string, unknown>>,
   indent: string,
   runId?: string,
+  leafRedactor?: (text: string) => string,
 ): string[] {
   const keys = Object.keys(outputs);
   if (keys.length === 0) return [];
@@ -61,13 +63,16 @@ export function formatRunOutputs(
   let truncated = false;
   let masked = false;
   for (const key of keys) {
-    const label = `${indent}  ${sanitizeInline(key)}:`;
+    // Labels are leaves too; keep the original display order and mask before joining.
+    const safeKey = leafRedactor === undefined ? key : leafRedactor(key);
+    if (safeKey !== key) masked = true;
+    const label = `${indent}  ${sanitizeInline(safeKey)}:`;
     if (budget <= 0) {
       lines.push(`${label} …`);
       truncated = true;
       continue;
     }
-    const output = renderOutput(key, outputs[key], label, indent, budget);
+    const output = renderOutput(key, outputs[key], label, indent, budget, leafRedactor);
     for (const line of output.lines) lines.push(line);
     budget -= output.chars;
     masked ||= output.masked;
@@ -97,8 +102,9 @@ function renderOutput(
   label: string,
   indent: string,
   budget: number,
+  leafRedactor?: (text: string) => string,
 ): RenderedOutput {
-  const display = displayValue(key, value);
+  const display = displayValue(key, value, leafRedactor);
   // A final newline ends the value; it is not an empty last row, and it does not count toward the line bound.
   const shown = clip(withoutFinalNewlines(display.text), Math.min(MAX_VALUE_CHARS, budget));
   const spent = { chars: shown.chars, truncated: shown.truncated, masked: display.masked };
@@ -137,12 +143,18 @@ function noteCause(truncated: boolean, masked: boolean): string {
 function displayValue(
   key: string,
   value: unknown,
+  leafRedactor?: (text: string) => string,
 ): { readonly text: string; readonly masked: boolean } {
   let masked = false;
   const onMask = (): void => {
     masked = true;
   };
-  const scrub = (text: string): string => maskText(text, onMask);
+  const scrub = (text: string): string => {
+    const maskedText = maskText(text, onMask);
+    const shown = leafRedactor?.(maskedText) ?? maskedText;
+    if (shown !== maskedText) onMask();
+    return shown;
+  };
   if (typeof value === 'string') {
     const shown = maskedAsMember(key, scrub(value), onMask);
     return { text: stripTerminalControls(typeof shown === 'string' ? shown : MEMBER_MASK), masked };

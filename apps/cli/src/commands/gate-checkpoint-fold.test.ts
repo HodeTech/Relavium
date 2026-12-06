@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
 import { parseWorkflow } from '@relavium/core';
-import { RunEventSchema, RunSuspensionCorruptionError } from '@relavium/shared';
+import {
+  CorruptRunEventError,
+  RunEventSchema,
+  RunSuspensionCorruptionError,
+} from '@relavium/shared';
 import { createHistoryCheckpointer } from '../engine/checkpointer.js';
 import {
   createClient,
@@ -102,8 +106,16 @@ describe('actual SQLite typed checkpoint fold corruption', () => {
         () => undefined,
         (cause: unknown) => cause,
       );
-    expect(foldFailure).toBeInstanceOf(RunSuspensionCorruptionError);
-    expect(foldFailure).toMatchObject({ code: 'gate_identity_conflict' });
+    expect(foldFailure).toBeInstanceOf(CorruptRunEventError);
+    if (!(foldFailure instanceof CorruptRunEventError)) throw foldFailure;
+    expect(foldFailure).toMatchObject({
+      code: 'corrupt_run_event',
+      runId: handle.runId,
+      sequenceNumber,
+      eventType: conflict.type,
+    });
+    expect(foldFailure.cause).toBeInstanceOf(RunSuspensionCorruptionError);
+    expect(foldFailure.cause).toMatchObject({ code: 'gate_identity_conflict' });
     const f = invocationFixture();
     const c = captureIo();
     const close = vi.fn(() => {

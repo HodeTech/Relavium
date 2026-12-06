@@ -2,8 +2,10 @@ import {
   closeSync,
   constants,
   fstatSync,
+  lstatSync,
   openSync,
   readSync,
+  realpathSync,
   statSync,
   type BigIntStats,
 } from 'node:fs';
@@ -14,6 +16,8 @@ import { MAX_SOURCE_CHARS } from '@relavium/core';
 import { CliError } from '../process/errors.js';
 import { sourceLabel } from '../process/source-label.js';
 import { assertProjectArtifactPath } from '../config/project-directory.js';
+import { canonicalProjectPath, globalConfigDir } from '../config/paths.js';
+import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
 
 /** UTF-8 uses at most four bytes per source character. Match the sibling catalog precheck;
  *  the pure parser remains authoritative for the character ceiling after decoding. */
@@ -48,7 +52,7 @@ export function resolveWorkflowSource(
     kind: 'workflow',
     subdir: 'workflows',
     projectConfigDir: opts.projectConfigDir,
-    idSuffixes: ['.relavium.yaml', '.yaml'],
+    idSuffixes: ['.relavium.yaml', '.yaml', '.relavium.yml', '.yml'],
     homeDir: opts.homeDir,
   });
 }
@@ -72,7 +76,8 @@ export function resolveYamlSource(
     /**
      * The operator home a bare id is admitted against. The key is required and never defaulted: a caller states the home it
      * already resolved, or `undefined` when it holds none (a hermetic embedding), in which case a bare id is refused rather than
-     * judged by the process's real home. An explicit file path is never admitted against the home, so it reads either way.
+     * judged by the process's real home. Explicit paths remain available with no home; when home is known,
+     * the private artifact custody namespace is not an ordinary source.
      */
     readonly homeDir: string | undefined;
   },
@@ -83,7 +88,7 @@ export function resolveYamlSource(
       if (opts.homeDir === undefined) throw new CliError('internal', BARE_ID_WITHOUT_HOME);
       assertProjectArtifactPath(candidate, opts.homeDir);
     }
-    const yaml = tryRead(candidate, opts.kind, opts.cwd);
+    const yaml = tryRead(candidate, opts.kind, opts.cwd, opts.homeDir);
     if (yaml !== undefined) {
       return { path: candidate, yaml };
     }
@@ -143,15 +148,23 @@ function explicitYamlPath(arg: string): boolean {
  * same file (device and inode) as the `stat`, its size is checked again, and the bytes are read in bounded chunks, so a file that grew is
  * refused as one that was over the cap. `kind` names the artifact in the diagnostic ('workflow' / 'agent').
  */
-function tryRead(path: string, kind: string, cwd: string): string | undefined {
+function tryRead(
+  path: string,
+  kind: string,
+  cwd: string,
+  home: string | undefined,
+): string | undefined {
   const label = sourceLabel(cwd, path);
   const faults = readFaults(kind, label);
+  const privateRoot = home === undefined ? undefined : join(globalConfigDir(home), 'artifacts-v1');
+  if (privateRoot !== undefined && isWithinFsRoot(privateRoot, path)) refusePrivateSource();
   const admitted = statCandidate(path, faults);
   if (admitted === undefined) return undefined; // this candidate does not exist — try the next
   if (!admitted.isFile()) {
     throw new CliError('invalid_invocation', `${kind} path '${label}' is not a regular file.`);
   }
   if (admitted.size > BigInt(MAX_YAML_SOURCE_BYTES)) throw faults.tooLarge();
+  if (privateRoot !== undefined) assertOutsidePrivateSource(path, privateRoot, admitted, faults);
   const bytes = readAdmittedBytes(path, admitted, faults);
   try {
     return STRICT_UTF8.decode(bytes);
@@ -159,6 +172,64 @@ function tryRead(path: string, kind: string, cwd: string): string | undefined {
     // A lenient decode turns each malformed sequence into U+FFFD, so the run would start on a prompt that is not the one in the file
     // (review P05-2; the catalog and the authoring read refuse the same bytes).
     throw new CliError('invalid_invocation', `${kind} file '${label}' is not valid UTF-8.`);
+  }
+}
+
+function refusePrivateSource(): never {
+  throw new CliError(
+    'invalid_invocation',
+    'Private artifacts are not ordinary workflow or agent sources. Use the reviewed private artifact action.',
+  );
+}
+
+function verifiedDanglingCustody(root: string): boolean {
+  try {
+    const before = lstatSync(root, { bigint: true });
+    if (!before.isSymbolicLink()) return false;
+    try {
+      realpathSync.native(root);
+      return false;
+    } catch (cause) {
+      if (errnoCode(cause) !== 'ENOENT') return false;
+    }
+    const after = lstatSync(root, { bigint: true });
+    return after.isSymbolicLink() && before.dev === after.dev && before.ino === after.ino;
+  } catch {
+    return false;
+  }
+}
+
+/** Bind the canonical membership observation to the exact admitted file, before the descriptor read. */
+function assertOutsidePrivateSource(
+  path: string,
+  root: string,
+  admitted: BigIntStats,
+  faults: ReadFaults,
+): void {
+  let target: string;
+  try {
+    target = realpathSync.native(path);
+  } catch {
+    throw faults.unreadable();
+  }
+  const privateRoot = canonicalProjectPath(root);
+  if (privateRoot === undefined && !verifiedDanglingCustody(root))
+    throw new CliError(
+      'invalid_invocation',
+      'The private artifact custody location could not be verified.',
+    );
+  // A verified dangling custody entry has no live canonical target.
+  if (
+    isWithinFsRoot(root, target) ||
+    (privateRoot !== undefined && isWithinFsRoot(privateRoot, target))
+  )
+    refusePrivateSource();
+  try {
+    const observed = lstatSync(target, { bigint: true });
+    if (!observed.isFile() || observed.dev !== admitted.dev || observed.ino !== admitted.ino)
+      throw faults.unreadable();
+  } catch {
+    throw faults.unreadable();
   }
 }
 

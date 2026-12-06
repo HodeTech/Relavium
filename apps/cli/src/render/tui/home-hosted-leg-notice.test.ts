@@ -169,7 +169,7 @@ describe('a leg that ends while a chat is in front', () => {
     home.host(settled(endOf('completed')));
     await home.advance(HOSTED_RUN_POLL_MS);
     expect(aboutRuns(home)).toEqual([
-      '✓ run 3f2a9c1e completed. Leave this chat to see it on the Home.',
+      '✓ run 3f2a9c1e completed. Read /activity or Home for the result.',
     ]);
     await home.controller.teardownActive();
   });
@@ -180,9 +180,7 @@ describe('a leg that ends while a chat is in front', () => {
     await home.startChat();
     home.host(settled(endOf('failed')));
     await home.advance(HOSTED_RUN_POLL_MS);
-    expect(aboutRuns(home)).toEqual([
-      '✗ run 3f2a9c1e failed. Leave this chat to see it on the Home.',
-    ]);
+    expect(aboutRuns(home)).toEqual(['✗ run 3f2a9c1e failed. Read /activity or Home for details.']);
     await home.controller.teardownActive();
   });
 

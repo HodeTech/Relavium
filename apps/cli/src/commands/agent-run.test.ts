@@ -610,7 +610,7 @@ describe('agentRunCommand (2.Q)', () => {
     },
   );
 
-  it('keeps piped stdin silent and rejects reserved input before emitting the TTY hint', async () => {
+  it('keeps piped stdin silent and rejects malformed named input before emitting the TTY hint', async () => {
     const piped = deps('prompt', { providers: scriptedResolver([textTurn('done')]) });
     expect(
       await agentRunCommand({ agent: agentPath(), input: [], allowMcpStdio: [] }, piped.d),
@@ -619,7 +619,7 @@ describe('agentRunCommand (2.Q)', () => {
     const tty = deps('prompt');
     await expect(
       agentRunCommand(
-        { agent: agentPath(), input: ['x=y'], allowMcpStdio: [] },
+        { agent: agentPath(), input: ['invalid-name-without-equals'], allowMcpStdio: [] },
         { ...tty.d, io: { ...tty.d.io, stdinIsTty: true } },
       ),
     ).rejects.toMatchObject({ code: 'invalid_invocation' });
@@ -1309,14 +1309,68 @@ describe('agentRunCommand (2.Q)', () => {
     await expect(flush?.()).resolves.toBeUndefined();
   });
 
-  it('rejects --input as not-yet-supported (session prompt interpolation is a pending engine change)', async () => {
-    // --input is RESERVED: a session does not interpolate {{ctx.*}} into the prompt yet, so exposing it as a
-    // working flag would mislead. It fails loud (exit 2) — before reading stdin — until interpolation lands.
-    const { d } = deps('hi', { providers: scriptedResolver([textTurn('x')]) });
-    await expect(
-      agentRunCommand({ agent: agentPath(), input: ['file=./x.ts'], allowMcpStdio: [] }, d),
-    ).rejects.toThrow(/`--input` is not supported yet/);
+  it('sends named plaintext with literal stdin in the user role and excludes it from NDJSON', async () => {
+    writeFileSync(
+      agentPath(),
+      AGENT_YAML.replace('You are a coder.', '"Summarize for {{ctx.focus}}"') +
+        '\nsession_context:\n  focus: accessibility\nmemory:\n  type: none\n',
+    );
+    const wire = captureAnthropicTextTurns(['reply']);
+    vi.stubGlobal('fetch', wire.fetch);
+    const { d, out, err } = deps('task {{ctx.topic}}', {
+      json: true,
+      providers: wire.resolver(),
+      onBuilt: (built) => expect(built.context.variables).toBeUndefined(),
+    });
+    try {
+      expect(
+        await agentRunCommand(
+          {
+            agent: agentPath(),
+            input: ['topic=invocation-marker=value', 'empty='],
+            allowMcpStdio: [],
+          },
+          d,
+        ),
+      ).toBe(EXIT_CODES.success);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(wire.requests).toHaveLength(1);
+    const request = wire.requests[0];
+    expect(request?.system).toBe('Summarize for accessibility');
+    expect(request?.messages[0]?.role).toBe('user');
+    expect(JSON.stringify(request?.messages)).toContain('task {{ctx.topic}}');
+    expect(JSON.stringify(request?.messages)).toContain('invocation-marker=value');
+    expect(out() + err()).not.toContain('invocation-marker');
+    expect(parseNdjson<{ type: string }>(out()).map((e) => e.type)).not.toContain(
+      'session:context_loaded',
+    );
   });
+
+  it.each([
+    ['x'],
+    ['bad.name=value'],
+    ['x=first', 'x=second'],
+    ['focus=private-marker'],
+    ['long=' + 'x'.repeat(4097)],
+  ])(
+    'refuses inadmissible named arguments before stdin or key resolution: %j',
+    async (...input) => {
+      writeFileSync(agentPath(), AGENT_YAML + '\nsession_context:\n  focus: accessibility\n');
+      const { d, err } = deps('hi');
+      const resolveKeys = vi.fn();
+      await expect(
+        agentRunCommand(
+          { agent: agentPath(), input, allowMcpStdio: [] },
+          { ...d, resolveKeys, io: { ...d.io, stdinIsTty: true } },
+        ),
+      ).rejects.toThrow();
+      expect(resolveKeys).not.toHaveBeenCalled();
+      expect(err()).not.toContain('finish with [Ctrl+D]');
+      expect(err()).not.toContain('private-marker');
+    },
+  );
 
   it('rejects an empty stdin prompt as a clean exit-2 fault', async () => {
     const { d } = deps('   ', { providers: scriptedResolver([]) });

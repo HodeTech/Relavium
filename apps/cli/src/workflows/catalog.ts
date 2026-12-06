@@ -2,13 +2,16 @@ import {
   closeSync,
   constants,
   fstatSync,
+  lstatSync,
   openSync,
   readSync,
   readdirSync,
   realpathSync,
   statSync,
+  type BigIntStats,
 } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join, relative, resolve, win32 } from 'node:path';
+import { createHash, type Hash } from 'node:crypto';
 import { byCodeUnit } from '@relavium/shared';
 
 import {
@@ -20,12 +23,15 @@ import {
   parseAgent,
   parseWorkflow,
   type AgentDefinition,
+  type WorkflowDefinition,
 } from '@relavium/core';
 
 import { CliError } from '../process/errors.js';
 import { sourceLabel } from '../process/source-label.js';
 import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
 import { assertProjectArtifactPath } from '../config/project-directory.js';
+import { resolveWorkRoot } from '../config/work-root.js';
+import { isProtectedPath } from '../engine/tool-host/fs.js';
 
 /**
  * Discover the workflow / agent YAML catalog under a project's `.relavium/` for `relavium list` (2.I). It is a
@@ -307,11 +313,75 @@ const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /** The hardened read of one catalog file: its text, or the `valid: false` entry that says why it was not read. */
 type CatalogText =
-  | { readonly ok: true; readonly yaml: string; readonly rel: string }
+  | {
+      readonly ok: true;
+      readonly yaml: string;
+      readonly rel: string;
+      readonly canonical: string;
+      readonly identity: string;
+    }
   | { readonly ok: false; readonly entry: CatalogEntry };
 
 function refused(path: string, rel: string, reason: string): CatalogText {
   return { ok: false, entry: invalidEntry(path, rel, reason) };
+}
+
+interface ReferenceDirectoryIdentity {
+  readonly path: string;
+  readonly dev: bigint;
+  readonly ino: bigint;
+}
+
+function referenceDirectoryIdentity(path: string): ReferenceDirectoryIdentity {
+  const info = lstatSync(path, { bigint: true });
+  if (!info.isDirectory() || realpathSync.native(path) !== path)
+    throw new Error('Reference directory changed.');
+  return { path, dev: info.dev, ino: info.ino };
+}
+
+function sameReferenceDirectory(
+  a: ReferenceDirectoryIdentity,
+  b: ReferenceDirectoryIdentity,
+): boolean {
+  return a.path === b.path && a.dev === b.dev && a.ino === b.ino;
+}
+
+function referenceDirectoryMatches(expected: ReferenceDirectoryIdentity): boolean {
+  try {
+    return sameReferenceDirectory(referenceDirectoryIdentity(expected.path), expected);
+  } catch {
+    return false;
+  }
+}
+
+/** Capture directory identities within the admitted root, then repeat the check around
+ * a descriptor read. A changed directory or link is a refusal, never accepted content. */
+function referenceDirectoryGuard(root: ReferenceDirectoryIdentity, target: string): () => boolean {
+  const directories: ReferenceDirectoryIdentity[] = [];
+  let path = dirname(target);
+  for (;;) {
+    if (!isWithinFsRoot(root.path, path)) throw new Error('Reference directory is outside root.');
+    const observed = referenceDirectoryIdentity(path);
+    if (path === root.path) {
+      if (!sameReferenceDirectory(observed, root)) throw new Error('Reference root changed.');
+      directories.push(root);
+      break;
+    }
+    directories.push(observed);
+    const parent = dirname(path);
+    if (parent === path) throw new Error('Reference root changed.');
+    path = parent;
+  }
+  return () => directories.every(referenceDirectoryMatches);
+}
+
+function admittedCatalogArtifact(canonical: string, homeDir: string): boolean {
+  try {
+    assertProjectArtifactPath(canonical, homeDir);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -331,23 +401,25 @@ function readCatalogText(
   root: string,
   budget: ScanBudget,
   homeDir: string,
+  referenceRoot?: ReferenceDirectoryIdentity,
 ): CatalogText {
   const rel = sourceLabel(cwd, path);
   if (budget.spent()) return refused(path, rel, budget.reason);
   try {
     const canonical = realpathSync.native(path);
-    try {
-      assertProjectArtifactPath(canonical, homeDir);
-    } catch {
+    if (!admittedCatalogArtifact(canonical, homeDir))
       return refused(path, rel, 'not an admitted project artifact; check global catalog links');
-    }
     if (!isWithinFsRoot(root, canonical)) return refused(path, rel, 'outside the project catalog');
+    if (referenceRoot !== undefined && !allowedReferencePath(referenceRoot.path, canonical))
+      return refused(path, rel, 'outside the admitted project catalog');
+    const verifyDirectories =
+      referenceRoot === undefined ? undefined : referenceDirectoryGuard(referenceRoot, canonical);
     const stats = statSync(canonical, { bigint: true });
     // statSync FOLLOWS a symlink, so a `.yaml` symlinked to a directory, FIFO, or character device (e.g.
     // /dev/zero) resolves here — and readFileSync on a FIFO/char-device BLOCKS INDEFINITELY (a local DoS via a
     // crafted symlink in the catalog dir). Reject anything that is not a regular file BEFORE reading; the size
     // check cannot guard it (a device reports stat.size 0, which passes).
-    if (!stats.isFile()) {
+    if (!stats.isFile() || (referenceRoot !== undefined && stats.nlink !== 1n)) {
       return refused(path, rel, 'not a regular file');
     }
     // The parser's authoritative cap is a CHARACTER count; `stat.size` is BYTES. UTF-8 encodes at most 4
@@ -359,19 +431,20 @@ function readCatalogText(
     }
     // The file will be read: charge it. A file the checks above refused cost nothing, so only bytes that are really read count.
     if (!budget.charge(Number(stats.size))) return refused(path, rel, budget.reason);
-    // Contained aliases are allowed; open their canonical target without following a newly planted final link.
-    const fd = openSync(
+    const read = readCatalogDescriptor(
       canonical,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      stats,
+      budget,
+      verifyDirectories,
+      referenceRoot !== undefined,
     );
-    let read: OpenedText;
-    try {
-      read = readOpenedText(fd, stats, budget);
-    } finally {
-      closeSync(fd);
-    }
     if ('reason' in read) return refused(path, rel, read.reason);
-    return { ok: true, yaml: read.yaml, rel };
+    if (
+      referenceRoot !== undefined &&
+      !referenceIdentityMatches(path, canonical, stats, verifyDirectories)
+    )
+      return refused(path, rel, 'file identity changed');
+    return { ok: true, yaml: read.yaml, rel, canonical, identity: `${stats.dev}:${stats.ino}` };
   } catch (err) {
     // Generic, path-free reason — never echo a raw fs `err.message` (it carries the absolute path) into the
     // catalog entry / `--json` `error` field (error-handling.md; same discipline as parseReason below).
@@ -381,6 +454,46 @@ function readCatalogText(
       errnoCode(err) === 'EACCES' ? 'permission denied' : 'could not read the file',
     );
   }
+}
+
+/** Contained aliases are allowed; open the canonical target without following a newly planted link. */
+function readCatalogDescriptor(
+  canonical: string,
+  stats: BigIntStats,
+  budget: ScanBudget,
+  verifyDirectories: (() => boolean) | undefined,
+  exact: boolean,
+): OpenedText {
+  const fd = openSync(canonical, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (verifyDirectories !== undefined && !verifyDirectories())
+      return { reason: 'reference directory changed' };
+    const read = readOpenedText(fd, stats, budget, exact);
+    if (verifyDirectories !== undefined && !verifyDirectories())
+      return { reason: 'reference directory changed' };
+    return read;
+  } finally {
+    closeSync(fd);
+  }
+}
+function referenceIdentityMatches(
+  path: string,
+  canonical: string,
+  stats: BigIntStats,
+  verifyDirectories: (() => boolean) | undefined,
+): boolean {
+  const final = lstatSync(canonical, { bigint: true });
+  return (
+    realpathSync.native(path) === canonical &&
+    final.isFile() &&
+    final.nlink === 1n &&
+    final.dev === stats.dev &&
+    final.ino === stats.ino &&
+    final.mtimeNs === stats.mtimeNs &&
+    final.ctimeNs === stats.ctimeNs &&
+    final.size === stats.size &&
+    verifyDirectories?.() === true
+  );
 }
 
 /** What reading one opened catalog file yields: its text, or the short, path-free reason it was refused. */
@@ -415,6 +528,7 @@ function readOpenedText(
   fd: number,
   stats: { readonly dev: bigint; readonly ino: bigint; readonly size: bigint },
   budget: ScanBudget,
+  requireSingleLink = false,
 ): OpenedText {
   // Exact bigint identities: Windows has no O_NOFOLLOW, so this is its only swap guard, and its
   // 64-bit file IDs exceed a Number's precision.
@@ -422,8 +536,22 @@ function readOpenedText(
   if (!opened.isFile() || opened.dev !== stats.dev || opened.ino !== stats.ino) {
     return { reason: 'not the admitted regular file' };
   }
+  if (requireSingleLink && opened.nlink !== 1n) {
+    return { reason: 'not the admitted regular file' };
+  }
   const read = readBounded(fd, MAX_SOURCE_CHARS * 4);
   if (read === undefined) return { reason: 'exceeds the size limit' };
+  if (requireSingleLink) {
+    const after = fstatSync(fd, { bigint: true });
+    if (
+      after.nlink !== 1n ||
+      after.size !== opened.size ||
+      after.mtimeNs !== opened.mtimeNs ||
+      after.ctimeNs !== opened.ctimeNs ||
+      read.total !== Number(opened.size)
+    )
+      return { reason: 'file changed while reading' };
+  }
   // A file that grew after its `stat` was charged for its old size: the bytes read beyond it are charged now, so the budget follows
   // what was really read. (Past the budget the file is refused, as a file that did not fit is.)
   const grown = read.total - Number(stats.size);
@@ -556,4 +684,155 @@ function errnoCode(err: unknown): string | undefined {
     return typeof code === 'string' ? code : undefined;
   }
   return undefined;
+}
+
+/** Only the project's actual agent catalog is an exception to the host-owned .relavium floor. */
+function allowedReferencePath(root: string, target: string): boolean {
+  if (!isWithinFsRoot(root, target) || !/\.agent\.ya?ml$/u.test(target)) return false;
+  if (!isProtectedPath(target)) return true;
+  const agents = join(root, '.relavium', 'agents');
+  return isWithinFsRoot(agents, target) && !isProtectedPath(join(root, relative(agents, target)));
+}
+
+export interface ResolvedWorkflowAgents {
+  readonly definition: WorkflowDefinition;
+  /** A digest of ordered reference identities and exactly the source text each parse consumed. */
+  readonly referenceDigest?: string | undefined;
+}
+
+function refuseReference(message: string): never {
+  throw new CliError('invalid_invocation', `workflow.agents: ${message}`);
+}
+function canonicalReferencePath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return refuseReference('a referenced agent or its directory could not be resolved.');
+  }
+}
+function referenceRoot(
+  sourcePath: string,
+  homeDir: string,
+): { sourceDirectory: string; root: ReferenceDirectoryIdentity } {
+  const sourceDirectory = canonicalReferencePath(dirname(sourcePath));
+  const canonical = canonicalReferencePath(sourcePath);
+  const expected = join(sourceDirectory, basename(sourcePath));
+  if (!isOwnWorkflowFile(expected, canonical))
+    refuseReference('a workflow with references must be read from its own file, not a file alias.');
+  const work = resolveWorkRoot(sourceDirectory, homeDir);
+  if (work.via === 'none') refuseReference('external agent references require a project root.');
+  const root = canonicalReferencePath(work.root);
+  assertProjectArtifactPath(root, homeDir);
+  try {
+    return { sourceDirectory, root: referenceDirectoryIdentity(root) };
+  } catch {
+    return refuseReference('the project root changed or is unavailable.');
+  }
+}
+
+/** Windows may return the on-disk spelling for a case-only path difference. Admit that
+ * spelling only for the same regular file, not a link or a different alias. */
+function isOwnWorkflowFile(expected: string, canonical: string): boolean {
+  if (
+    expected !== canonical &&
+    (process.platform !== 'win32' || expected.toLowerCase() !== canonical.toLowerCase())
+  )
+    return false;
+  try {
+    const lexical = lstatSync(expected, { bigint: true });
+    const physical = lstatSync(canonical, { bigint: true });
+    return (
+      lexical.isFile() &&
+      physical.isFile() &&
+      lexical.dev === physical.dev &&
+      lexical.ino === physical.ino
+    );
+  } catch {
+    return false;
+  }
+}
+
+interface ReferencePreparation {
+  readonly sourceDirectory: string;
+  readonly root: ReferenceDirectoryIdentity;
+  readonly budget: ScanBudget;
+  readonly homeDir: string;
+  readonly seenFiles: Set<string>;
+  readonly digest: Hash;
+}
+function parseReferencedAgent(yaml: string, field: string): AgentDefinition {
+  try {
+    return parseAgent(yaml, { source: field, context: 'workflow' });
+  } catch (error) {
+    if (error instanceof AgentParseError)
+      throw new CliError('invalid_invocation', error.message, { cause: error });
+    throw error;
+  }
+}
+function resolveExternalAgent(
+  reference: string,
+  index: number,
+  context: ReferencePreparation,
+): AgentDefinition {
+  const { sourceDirectory, root, budget, homeDir, seenFiles, digest } = context;
+  const field = `reference ${index + 1}`;
+  if (reference.length > 4096 || win32.isAbsolute(reference) || /[\\:\p{Cc}]/u.test(reference))
+    refuseReference(`${field} must be a relative agent YAML path.`);
+  const path = resolve(sourceDirectory, reference);
+  if (!allowedReferencePath(root.path, path))
+    refuseReference(`${field} is outside the admitted agent paths.`);
+  const canonical = canonicalReferencePath(path);
+  if (seenFiles.has(canonical)) refuseReference(`${field} names an agent already referenced.`);
+  const text = readCatalogText(path, root.path, root.path, budget, homeDir, root);
+  if (!text.ok)
+    refuseReference(`${field} could not be admitted within the project and reference budgets.`);
+  if (seenFiles.has(text.canonical)) refuseReference(`${field} names an agent already referenced.`);
+  seenFiles.add(text.canonical);
+  const resolved = parseReferencedAgent(text.yaml, field);
+  digest.update(JSON.stringify([index, text.canonical, text.identity, text.yaml]));
+  return resolved;
+}
+
+/**
+ * Host-owned admission of explicitly referenced files. Reads share the catalog's checked
+ * descriptor and its cumulative byte/token budgets. The effective graph owns the resolved
+ * values, so a run or relocated artifact has no dependency on later file reads.
+ */
+export function resolveWorkflowAgents(
+  definition: WorkflowDefinition,
+  sourcePath: string,
+  homeDir: string,
+): ResolvedWorkflowAgents {
+  const entries = definition.workflow.agents ?? [];
+  const refs = entries.filter((agent) => '$ref' in agent);
+  if (refs.length === 0) return { definition };
+  if (refs.length > 64) refuseReference('too many external agent references (maximum 64).');
+  const { sourceDirectory, root } = referenceRoot(sourcePath, homeDir);
+  const budget = newScanBudget('agents');
+  const ids = new Set<string>();
+  const seenFiles = new Set<string>();
+  const digest = createHash('sha256').update('relavium-workflow-references-v1\0');
+  const agents: AgentDefinition[] = [];
+  for (const [index, agent] of entries.entries()) {
+    const resolvedAgent =
+      '$ref' in agent
+        ? resolveExternalAgent(agent.$ref, index, {
+            sourceDirectory,
+            root,
+            budget,
+            homeDir,
+            seenFiles,
+            digest,
+          })
+        : agent;
+    if (ids.has(resolvedAgent.id)) refuseReference('duplicate resolved agent id.');
+    ids.add(resolvedAgent.id);
+    agents.push(resolvedAgent);
+  }
+  if (!referenceDirectoryMatches(root))
+    refuseReference('the project root changed or is unavailable.');
+  return {
+    definition: { ...definition, workflow: { ...definition.workflow, agents } },
+    referenceDigest: digest.digest('hex'),
+  };
 }

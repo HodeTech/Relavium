@@ -15,6 +15,7 @@ import {
   type ToolDef,
   type ToolHost,
   WorkflowEngine,
+  type WorkflowEngineDeps,
 } from '@relavium/core';
 import { effortTiersFor, type PricingOverlay } from '@relavium/llm';
 import type { MediaBilledModality, MediaCostEstimate, MediaSurface } from '@relavium/shared';
@@ -27,6 +28,14 @@ import { createProviderResolver, type ProviderResolver } from './providers.js';
 import { assembleToolEnv, type ToolEnvProfile } from './tool-host/assemble.js';
 
 interface BuildEngineBaseOptions {
+  /**
+   * The tool-host profile the run uses. `workflow-read-write` is the author-trusted shell/Home run; a model-authored
+   * inline workflow passes `chat-read-only`, so a generated definition can never reach fs-write or a model command.
+   * Absent ⇒ {@link RUN_TOOL_PROFILE}.
+   */
+  readonly toolProfile?: ToolEnvProfile | undefined;
+  /** Local-only v2 admission observation; never grants additional authority. */
+  readonly checkDispatchAdmission?: NonNullable<WorkflowEngineDeps['checkDispatchAdmission']>;
   /**
    * The durable effect journal factory (ADR-0080) — built per node from the run correlation the engine
    * supplies. Absent ⇒ a dispatch gets `unwiredEffectJournal()` and an effect is REFUSED rather than
@@ -50,7 +59,10 @@ interface BuildEngineBaseOptions {
    * `model_catalog` (`createModelCatalogStore(...).resolveMediaSurface`). Absent / `undefined` ⇒ every model
    * routes inline (`'chat'`), so no generative-surface model is reachable.
    */
-  readonly resolveMediaSurface?: (model: string) => MediaSurface | undefined;
+  readonly resolveMediaSurface?: (
+    model: string,
+    provider?: import('@relavium/llm').ProviderId,
+  ) => MediaSurface | undefined;
   /**
    * The `[defaults].media_cost_estimate` per-modality unit-count defaults (2.S/D17, ADR-0044 §3) the caller
    * resolves from config. Threads into the pre-egress media-cost governor; absent ⇒ the built-in default
@@ -154,7 +166,7 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
     options.toolEnv === undefined
       ? {}
       : assembleToolEnv({
-          profile: RUN_TOOL_PROFILE,
+          profile: options.toolProfile ?? RUN_TOOL_PROFILE,
           fsScopeTier: options.toolEnv.fsScopeTier,
           workspaceDir: options.toolEnv.workspaceDir,
           ...(options.toolEnv.operatorHomeDir === undefined
@@ -229,6 +241,9 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
       ? {}
       : { maxTokensEstimate: options.maxTokensEstimate }),
     executor: createStandardNodeExecutor({ sandbox, agent, humanGate: {} }),
+    ...(options.checkDispatchAdmission === undefined
+      ? {}
+      : { checkDispatchAdmission: options.checkDispatchAdmission }),
     // ADR-0080: forwarded, not defaulted. A caller that omits it gets a run whose effectful dispatches are
     // REFUSED — loudly — rather than one that silently dispatches unrecorded effects.
     ...(options.effectJournal === undefined ? {} : { effectJournal: options.effectJournal }),

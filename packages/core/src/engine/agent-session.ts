@@ -61,6 +61,7 @@ import {
 import { WorkflowGraphError, type GraphIssue } from '../errors.js';
 import { collectAgentCeilingIssues, collectTurnLimitIssues } from '../limits.js';
 import { markUntrusted, unwrapUntrusted, type Untrusted } from '../tools/untrusted.js';
+import { admitInvocationInputs, invocationFrame } from './session-context.js';
 import { authoredSystemPrompt, type AuthoredSystemPrompt } from './authored-system-prompt.js';
 import { buildTurnMessages, type RequestMessageDecoration } from './turn-messages.js';
 import {
@@ -107,6 +108,11 @@ import { modelVisibleDescription } from '../tools/types.js';
 import { newAskUserTurnState, type AskUserDelegate } from '../tools/ask-user.js';
 import type { NotesSessionPort } from '../notes/tools.js';
 import { READ_SKILL_FILE, USE_SKILL, type SkillSessionPort } from '../skills/tools.js';
+import {
+  createTextPerspectivesDelegate,
+  type TextPerspectiveTurnOptions,
+  type TextPerspectivesDelegate,
+} from '../tools/text-perspectives.js';
 import { delegateAvailable, type ToolDelegates } from '../tools/delegates.js';
 import {
   AgentTurnError,
@@ -193,12 +199,13 @@ export interface MemoryPolicyRefusal {
 }
 
 /**
- * One auxiliary request: a single, tool-less model call the HOST needs from the session's own accounted path while the session is busy (today only the
- * optional reviewer, [ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) section 10).
+ * One auxiliary request: a single, tool-less model call the HOST needs from the session's own accounted path.
+ * The reviewer may call while a turn is busy ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) section 10);
+ * draft sample evaluation is a separate foreground, idle-host operation on the bound model.
  * The prompt is named by identity, never passed as text (ADR-0081); `user` is the only dynamic input and rides a user message.
  */
 export interface AuxiliaryRequestInput {
-  readonly prompt: 'reviewer';
+  readonly prompt: 'reviewer' | 'authoring' | 'draft-sample' | 'text-perspective';
   /** The user message: framed data, never instruction. */
   readonly user: string;
   /** A model of the session's own provider. */
@@ -452,6 +459,21 @@ export interface SessionDeps {
    * surface (there is deliberately no count of cards per turn: the engine's tool-round and per-response ceilings bound it).
    */
   readonly askUser?: AskUserDelegate;
+  /**
+   * The host's delegation delegates (Phase 2.6.N): catalog discovery, catalog launch, ephemeral launch,
+   * status/wait, control and reviewed save. Each is optional and independently advertised; a surface that
+   * wires none never offers the matching tool (`CR-73`, the same contract as `askUser`). A delegated child
+   * session is built without these delegates, so depth is capped by construction.
+   */
+  readonly invokeAgent?: ToolDispatchContext['invokeAgent'];
+  readonly listAgents?: ToolDispatchContext['listAgents'];
+  readonly delegateTask?: ToolDispatchContext['delegateTask'];
+  readonly delegationStatus?: ToolDispatchContext['delegationStatus'];
+  readonly delegationControl?: ToolDispatchContext['delegationControl'];
+  readonly saveAgent?: ToolDispatchContext['saveAgent'];
+  /** Model-facing workflow authoring/run requests (2.6.O safe precursor); absent ⇒ neither tool is offered. */
+  readonly authorWorkflow?: ToolDispatchContext['authorWorkflow'];
+  readonly runWorkflow?: ToolDispatchContext['runWorkflow'];
   readonly notes?: NotesSessionPort;
   readonly skills?: SkillSessionPort;
   /** Whether this submission explicitly requires its selected host context at egress. */
@@ -557,8 +579,9 @@ export interface AgentSessionParams {
   readonly agentRef: string;
   /** The resolved agent config the session binds for its whole lifetime (no mid-session switching). */
   readonly agent: Agent;
-  /** The workspace situation the session runs against (fs-scope tier, working dir, ctx variables). */
+  /** The workspace situation the session runs against; legacy variables are transient on fresh sessions. */
   readonly context: SessionContext;
+  readonly invocationInputs?: Readonly<Record<string, string>>;
   readonly deps: SessionDeps;
 }
 
@@ -692,6 +715,9 @@ export class AgentSession {
 
   readonly #agentRef: string;
   readonly #agent: Agent;
+  readonly #authoredSystem: AuthoredSystemPrompt;
+  #nextInvocationData: Untrusted<string> | undefined;
+  #invocationData: Untrusted<string> | undefined;
   readonly #memory: Readonly<Memory> | undefined;
   readonly #automaticCompactionAllowed: boolean;
   readonly #context: SessionContext;
@@ -703,6 +729,7 @@ export class AgentSession {
   #messages: LlmMessage[] = [];
   #completedTurnSpans: CompletedTurnSpan[] = [];
   #pendingUser: LlmMessage | undefined;
+  #textPerspectiveTurn: TextPerspectivesDelegate | undefined;
   #requestContext: RequestContextCapture | undefined;
   #requestSuffix: readonly string[] = [];
   #cacheMarks: { readonly regionIndex?: number; readonly pending: boolean } | undefined;
@@ -825,12 +852,21 @@ export class AgentSession {
     this.sessionId = params.sessionId;
     this.#agentRef = params.agentRef;
     this.#agent = params.agent;
+    this.#authoredSystem = authoredSystemPrompt({ kind: 'session-agent', agent: params.agent });
+    const { variables, ...context } = params.context;
+    this.#nextInvocationData = invocationFrame(
+      admitInvocationInputs(
+        params.agent,
+        params.invocationInputs,
+        opts?.admit === false ? undefined : variables,
+      ),
+    );
     this.#memory =
       params.agent.memory === undefined ? undefined : Object.freeze({ ...params.agent.memory });
     this.#automaticCompactionAllowed =
       this.#memory?.type === 'summary' ||
       (this.#memory === undefined && params.deps.autoCompact !== false);
-    this.#context = params.context;
+    this.#context = context;
     this.#deps = params.deps;
     this.#maxTokensEstimate = params.deps.maxTokensEstimate;
     // The host-supplied turn limits are ADMITTED, never clamped (ADR-0136 §1): outside its published bound a value is a
@@ -1038,6 +1074,24 @@ export class AgentSession {
     }
   }
 
+  #prepareTextPerspectiveTurn(
+    text: string,
+    perspectives: TextPerspectiveTurnOptions | undefined,
+    turnPolicy: SessionTurnPolicy | undefined,
+  ): TextPerspectivesDelegate | undefined {
+    return perspectives !== undefined &&
+      turnPolicy?.hostLabel === 'auto' &&
+      turnPolicy.canAnswer === true &&
+      this.#agent.tools?.includes('text_perspectives') === true
+      ? createTextPerspectivesDelegate({
+          text,
+          model: this.#agent.model,
+          generate: (request) => this.runAuxiliaryRequest(request),
+          onProgress: perspectives.onProgress,
+        })
+      : undefined;
+  }
+
   /**
    * Run one user turn end to end: append the user message, drive the turn core (streaming + tool loop +
    * fallback), append the assistant reply, and emit `session:turn_started` → `session:turn_completed`.
@@ -1045,8 +1099,10 @@ export class AgentSession {
    * turn failure still **completes** — with `stopReason: 'error'` and the mapped error code. Resolves
    * when the turn settles; a cancel mid-turn resolves quietly (the terminal is `session:cancelled`).
    */
-  async sendMessage(text: string): Promise<void> {
+  async sendMessage(text: string, perspectives?: TextPerspectiveTurnOptions): Promise<void> {
     this.#assertSendable();
+    const invocationData = this.#nextInvocationData;
+    this.#nextInvocationData = undefined;
 
     // Clear any stale EA7 abort marker BEFORE arming the turn, so an `abort()` a prior turn's synchronous
     // turn_started-emit sink set (which then took a pre-`try` early return, bypassing the `finally` reset)
@@ -1077,11 +1133,13 @@ export class AgentSession {
     // blocked turn completes loudly with turn_limit and never calls a provider.
     if (this.#completeIfTurnCapReached()) return;
 
+    this.#invocationData = invocationData;
     this.#pendingUser = { role: 'user', content: [{ type: 'text', text }] };
     this.#messages.push(this.#pendingUser);
     // Snapshot the reseat-less mode policy for the whole turn (ADR-0057): a mid-turn setTurnPolicy applies
     // only on the NEXT turn, so the advertise-filter + approval regime stay consistent within this turn.
     const turnPolicy = this.#turnPolicy;
+    this.#textPerspectiveTurn = this.#prepareTextPerspectiveTurn(text, perspectives, turnPolicy);
     this.#failedTurnAccounting = undefined;
     this.#lastEngagedUsage = undefined;
     let lifecycleObserverFailure: { readonly error: unknown } | undefined;
@@ -1223,6 +1281,8 @@ export class AgentSession {
     } finally {
       this.#failedTurnAccounting = undefined;
       this.#pendingUser = undefined;
+      this.#textPerspectiveTurn = undefined;
+      this.#invocationData = undefined;
       this.#requestContext = undefined;
       this.#requestSuffix = [];
       this.#cacheMarks = undefined;
@@ -1453,6 +1513,7 @@ export class AgentSession {
   cancel(): void {
     if (this.#status === 'cancelled') return;
     this.#status = 'cancelled';
+    this.#nextInvocationData = undefined;
     this.#abort?.abort();
     this.#abort = undefined;
     this.#deps.emit({ type: 'session:cancelled' });
@@ -1504,6 +1565,11 @@ export class AgentSession {
       effectSlot: 0, // per-CALL; the dispatch sites override it with the tool call's ordinal
       nodeId: this.#agentRef,
       grantedToolIds,
+      ...(grantedToolIds.has('text_perspectives') &&
+      turnPolicy?.hostLabel === 'auto' &&
+      this.#textPerspectiveTurn !== undefined
+        ? { textPerspectives: this.#textPerspectiveTurn }
+        : {}),
       config: {}, // an agent-invoked tool carries no per-tool config block in v1.0
       toolPolicy: this.#deps.toolPolicy ?? {},
       fsScope: this.#context.fsScopeTier,
@@ -1516,6 +1582,23 @@ export class AgentSession {
       ...(this.#deps.askUser === undefined
         ? {}
         : { askUser: this.#deps.askUser, askUserTurn: newAskUserTurnState() }),
+      // Delegation delegates (2.6.N): the host decides whether the surface can start, inspect, steer,
+      // stop or save work. A child session is built without any of them, so the engine enforces depth 1
+      // even if a host forgets its own filter.
+      ...(this.#deps.invokeAgent === undefined ? {} : { invokeAgent: this.#deps.invokeAgent }),
+      ...(this.#deps.listAgents === undefined ? {} : { listAgents: this.#deps.listAgents }),
+      ...(this.#deps.delegateTask === undefined ? {} : { delegateTask: this.#deps.delegateTask }),
+      ...(this.#deps.delegationStatus === undefined
+        ? {}
+        : { delegationStatus: this.#deps.delegationStatus }),
+      ...(this.#deps.delegationControl === undefined
+        ? {}
+        : { delegationControl: this.#deps.delegationControl }),
+      ...(this.#deps.saveAgent === undefined ? {} : { saveAgent: this.#deps.saveAgent }),
+      ...(this.#deps.authorWorkflow === undefined
+        ? {}
+        : { authorWorkflow: this.#deps.authorWorkflow }),
+      ...(this.#deps.runWorkflow === undefined ? {} : { runWorkflow: this.#deps.runWorkflow }),
       // ADR-0057: a set mode policy ACTIVATES the interactive-approval regime — a governed (write/process/
       // egress) dispatch then requires the host's `confirm` decision, fail-closed when `confirm` is absent
       // (`approval: {}`). No policy ⇒ no `approval` key ⇒ the workflow author-trust floor, unchanged.
@@ -1653,7 +1736,7 @@ export class AgentSession {
   }
 
   /**
-   * The per-turn system prompt: the agent's authored `system_prompt`, and nothing else.
+   * The frozen session system prompt: authored text and its admitted literal substitutions only.
    *
    * It used to concatenate the compaction summary here, XML-wrapped
    * ([ADR-0062](../../../../docs/decisions/0062-context-compaction-and-cli-history-commands.md) §1). That is
@@ -1663,7 +1746,7 @@ export class AgentSession {
    * dynamic string from reaching this field again.
    */
   #systemPrompt(): AuthoredSystemPrompt {
-    return authoredSystemPrompt({ kind: 'agent', agent: this.#agent });
+    return this.#authoredSystem;
   }
 
   #captureRequestContext(
@@ -1749,9 +1832,15 @@ export class AgentSession {
         .slice(0, (marks.regionIndex ?? -1) + 1)
         .reduce((sum, count) => sum + count, 0) ?? 0;
     const regionIndex = fixedTokens + regionTokens >= 2_048 ? marks.regionIndex : undefined;
+    const invocationTokens =
+      this.#invocationData === undefined
+        ? 0
+        : estimateTextTokens(
+            JSON.stringify({ type: 'text', text: unwrapUntrusted(this.#invocationData) }),
+          );
     const suffixTokens = this.#requestSuffix.reduce(
       (sum, text) => sum + estimateTextTokens(JSON.stringify({ type: 'text', text })),
-      0,
+      invocationTokens,
     );
     const pending = prepared.inputTokensEstimate - suffixTokens >= 2_048;
     if (regionIndex === marks.regionIndex && pending === marks.pending) return prepared;
@@ -1787,6 +1876,9 @@ export class AgentSession {
 
   #decorateMessages(context: RequestContextCapture | undefined): RequestMessageDecoration {
     return {
+      ...(this.#pendingUser === undefined || this.#invocationData === undefined
+        ? {}
+        : { invocationData: this.#invocationData }),
       ...(context === undefined
         ? {}
         : {
@@ -1856,7 +1948,7 @@ export class AgentSession {
   }
 
   /**
-   * Make one auxiliary request ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
+   * Make one isolated auxiliary request for the reviewer or authoring ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
    * section 10). Unlike {@link compact} it is callable WHILE a tool dispatch awaits its hook: it does not assert an idle session and does not arm
    * the turn controller (the caller's signal is the only abort), and it never starts beside another auxiliary request of this session.
    *
@@ -1868,11 +1960,77 @@ export class AgentSession {
    * a ledger durability failure is NOT a reviewer failure and propagates (ADR-0074).
    */
   async runAuxiliaryRequest(input: AuxiliaryRequestInput): Promise<AuxiliaryRequestResult> {
+    const admission = this.#admitAuxiliaryRequest(input);
+    if (admission.kind !== 'admitted') return admission;
+    const params = this.#auxiliaryParams(input, admission.provider);
+    this.#auxiliaryInFlight = true;
+    try {
+      const outcome = await captureAgentTurnOutcome(params);
+      // What was billed is durable before the verdict is read, exactly as a primary call's (the shared money port; ADR-0074 section 2).
+      await this.#deps.money?.join();
+      await this.#deps.flushBudgetCommitments?.();
+      if (outcome.kind === 'succeeded') {
+        const { result } = outcome;
+        return {
+          kind: 'completed',
+          stopReason: result.stopReason,
+          content: result.content,
+          text: result.text,
+          usage: result.usage,
+        };
+      }
+      // The independent batch must never continue after an observer/ledger
+      // fault that was captured by the turn core (even if the final join
+      // itself succeeds). Provider refusals retain their classified result.
+      if (input.prompt === 'text-perspective' && outcome.failureOrigin === 'observer')
+        throw outcome.error;
+      const result = classifyAuxiliaryFailure(outcome.error, input.signal);
+      if (
+        (result.kind === 'failed' || result.kind === 'cancelled') &&
+        (outcome.usage.input > 0 || outcome.usage.output > 0)
+      )
+        return { ...result, usage: outcome.usage };
+      return result;
+    } finally {
+      this.#auxiliaryInFlight = false;
+    }
+  }
+
+  #admitAuxiliaryRequest(
+    input: AuxiliaryRequestInput,
+  ): AuxiliaryRequestResult | { readonly kind: 'admitted'; readonly provider: LlmProvider } {
     if (this.#statusIs('cancelled') || input.signal.aborted) return { kind: 'cancelled' };
     if (this.#auxiliaryInFlight) return { kind: 'busy' };
+    if (input.prompt === 'draft-sample') {
+      if (!this.#statusIs('idle')) return { kind: 'busy' };
+      if (input.model !== this.#agent.model)
+        return { kind: 'failed', message: 'sample evaluation requires the bound model' };
+    }
+    if (
+      input.prompt === 'text-perspective' &&
+      (!this.#statusIs('running') ||
+        this.#textPerspectiveTurn === undefined ||
+        input.model !== this.#agent.model)
+    )
+      return { kind: 'failed', message: 'text perspectives require the active bound turn' };
     const provider = this.#deps.resolveProvider(this.#agent.provider);
     if (provider === undefined)
       return { kind: 'failed', message: `no provider wired for '${this.#agent.provider}'` };
+    if (
+      (input.prompt === 'draft-sample' || input.prompt === 'text-perspective') &&
+      provider.customEndpoint === true
+    )
+      return {
+        kind: 'failed',
+        message:
+          input.prompt === 'draft-sample'
+            ? 'sample evaluation requires an official endpoint'
+            : 'text perspectives require an official endpoint',
+      };
+    return { kind: 'admitted', provider };
+  }
+
+  #auxiliaryParams(input: AuxiliaryRequestInput, provider: LlmProvider): AgentTurnParams {
     const deps = this.#deps;
     // The one-entry plan, one attempt: no fallback, no retry, no authentication-error callback, no per-attempt timeout of the chain (so this is
     // NOT `#chainCapabilities()`, which carries both).
@@ -1884,7 +2042,7 @@ export class AgentSession {
         ? {}
         : { newAbortController: deps.newAbortController, setTimer: deps.setTimer }),
     };
-    const params: AgentTurnParams = {
+    return {
       system: authoredSystemPrompt({ kind: 'engine', prompt: input.prompt }),
       messages: [{ role: 'user', content: [{ type: 'text', text: input.user }] }],
       planEntries: [{ provider, model: input.model, maxAttempts: 1 }],
@@ -1910,32 +2068,6 @@ export class AgentSession {
       ...(this.#deps.preEgress === undefined ? {} : { preEgress: this.#deps.preEgress }),
       ...(this.#deps.resolvePrice === undefined ? {} : { resolvePrice: this.#deps.resolvePrice }),
     };
-    this.#auxiliaryInFlight = true;
-    try {
-      const outcome = await captureAgentTurnOutcome(params);
-      // What was billed is durable before the verdict is read, exactly as a primary call's (the shared money port; ADR-0074 section 2).
-      await this.#deps.money?.join();
-      await this.#deps.flushBudgetCommitments?.();
-      if (outcome.kind === 'succeeded') {
-        const { result } = outcome;
-        return {
-          kind: 'completed',
-          stopReason: result.stopReason,
-          content: result.content,
-          text: result.text,
-          usage: result.usage,
-        };
-      }
-      const result = classifyAuxiliaryFailure(outcome.error, input.signal);
-      if (
-        (result.kind === 'failed' || result.kind === 'cancelled') &&
-        (outcome.usage.input > 0 || outcome.usage.output > 0)
-      )
-        return { ...result, usage: outcome.usage };
-      return result;
-    } finally {
-      this.#auxiliaryInFlight = false;
-    }
   }
 
   /** Keep the latest proven completed exchange, following legacy context and the explicit pending user. */
@@ -2513,7 +2645,9 @@ export class AgentSession {
     const params: AgentTurnParams = {
       ...initial,
       ...(tools === undefined ? {} : { tools }),
-      ...(this.#requestContext?.privateContext === true ? { privateContext: true } : {}),
+      ...(this.#requestContext?.privateContext === true || this.#invocationData !== undefined
+        ? { privateContext: true }
+        : {}),
       onRequestInvoked: ({ totalTokens, cacheEnabled }) => {
         // An adapter may settle after the turn ends. Its receipt belongs to its originating turn.
         if (this.#abort?.signal !== signal) return;

@@ -1,6 +1,6 @@
 # ADR-0071: models.dev as the model-metadata source; the hand-maintained registry is retired
 
-- **Status**: Accepted
+- **Status**: Accepted (partially superseded by ADR-0187 at the MVP-9 cutover)
 - **Date**: 2026-07-13
 - **Related**: [ADR-0064](0064-live-model-catalog.md) (**supersedes** two of its clauses — "pricing authority stays with the static registry" and "adds no new egress surface"; every other part of its architecture is kept) · [ADR-0065](0065-provider-economics-and-extensibility.md) (**narrows** its user-pricing precedence — see §5 — and its custom `base_url` is the *reason* for that narrowing) · [ADR-0066](0066-normalized-reasoning-effort-control.md) (**corrects a false premise in it**: it assumed one fixed reasoning-control shape per *adapter*; the shape is per *model*, and that assumption is a live bug — §Context/3) · [ADR-0070](0070-durable-per-model-session-cost-attribution.md) (which forward-named this ADR: *"2.6.Q's pricing-enrichment decision … will be **ADR-0071**"*; its `session_costs` invariant and `unpriced_calls` counter are what made the unpriced long tail *visible*) · [ADR-0028](0028-workflow-resource-governance.md) (the cost cap this turns into a real control) · [ADR-0062](0062-context-compaction-and-cli-history-commands.md) (its `contextWindowForModel` reads the retired table — §7) · [ADR-0068](0068-full-screen-tui-renderer-ink7-harness.md) (the default-OFF-then-flip rollout convention this follows for the new egress) · [ADR-0043](0043-media-egress-failover-rematerialization-ssrf.md) (the outbound-URL posture this extends). Canonical homes: the generated snapshot → `packages/llm/src/catalog/`; the outbound-path inventory → [security-review.md](../standards/security-review.md); adding a provider → [add-a-provider.md](../runbooks/add-a-provider.md).
 
@@ -21,6 +21,8 @@
 > escape hatch remain intact. A native cap is not catalog-clamped where lowering never clamped it;
 > reservation is distinct from mapped wire/thinking inputs, so existing thinking controls do not
 > change. Implementation is staged in W7. The historical body remains unchanged.
+
+> **Partially superseded 2026-12-06 by [ADR-0187](0187-model-catalog-is-independently-published-and-verified.md).** Its public catalog source, refresh and publication clauses are superseded at the MVP-9 cutover. The decision table identifies the affected sections and records the surviving pricing, conformance and egress requirements.
 
 ## Context
 

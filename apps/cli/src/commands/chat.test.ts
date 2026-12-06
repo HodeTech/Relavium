@@ -65,6 +65,7 @@ import {
 } from '../chat/test-support.js';
 import type { ResolvedChatConfig } from '../config/resolve.js';
 import { globalConfigDir } from '../config/paths.js';
+import { prepareOperatorSetting } from '../config/write.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
 import type { GlobalOptions } from '../process/options.js';
 import { ChatApp, selectChatDriver } from '../render/tui/chat-ink.js';
@@ -321,6 +322,41 @@ describe('chatCommand', () => {
     expect(full?.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
     expect(full?.messages[1]?.content[0]).toEqual({ type: 'text', text: 'hi there' });
   });
+
+  it.each([true, false])(
+    'offers the optional workflow-export hint once (preference %s)',
+    async (enabled) => {
+      prepareOperatorSetting('preferences.export_hint', enabled, { cwd, home }).publish();
+      const { d } = deps([], [textTurn('first answer'), textTurn('second answer')]);
+      const notices: string[] = [];
+      await chatCommand(
+        { agent: undefined },
+        {
+          ...d,
+          ...INERT_HOIST,
+          io: { ...d.io, stdinIsTty: true, stdoutIsTty: true },
+          drive: async (ctx) => {
+            const off = ctx.handle.subscribe((event) => ctx.store.apply(event));
+            ctx.setAnnouncer?.((text) => notices.push(text));
+            try {
+              ctx.startSession();
+              await ctx.onActivated?.(() => !ctx.shouldStop());
+              await ctx.processLine('first question');
+              await ctx.processLine('second question');
+              expect(notices.filter((text) => text.includes('Tip: /export'))).toHaveLength(
+                enabled ? 1 : 0,
+              );
+              await ctx.processLine('/exit');
+              return { kind: ctx.stopReason() };
+            } finally {
+              ctx.setAnnouncer?.(undefined);
+              off();
+            }
+          },
+        },
+      );
+    },
+  );
 
   it('prints one literal turn on a TTY, without reading an open stdin or mounting the REPL', async () => {
     const input = new PassThrough();
@@ -874,6 +910,11 @@ describe('chatCommand', () => {
   // still persists → 2 messages). One case per command; only that the session continued is asserted, not the content.
   it.each([
     { label: 'an unknown command', command: '/bogus', expectedErr: "unknown command '/bogus'" },
+    {
+      label: 'activity in standalone chat',
+      command: '/activity',
+      expectedErr: 'Activity is available in an interactive chat.',
+    },
     {
       label: '/cost (read-only, $0 spend)',
       command: '/cost',
@@ -1587,7 +1628,7 @@ describe('chatCommand', () => {
     // The zero-config model is the starter table's Anthropic entry since MVP-11 unit 6 (ADR-0146 §6, ruled: Haiku 5.5).
     expect(out).toMatch(new RegExp(`Model\\s+${DEFAULT_CHAT_MODEL}`, 'u'));
     // A headless chat has no question card, so the grant's `ask_user` is not offered and the notice says so (the count leads).
-    expect(out).toMatch(/Tools\s+8 of 16 offered:/u);
+    expect(out).toMatch(/Tools\s+10 of 25 offered:/u);
     expect(out).toContain(`ask_user ${NOT_WIRED_MARK}`);
     expect(out).toContain(`propose_note ${NOT_WIRED_MARK}`);
     expect(out).toContain(`recall_note ${NOT_WIRED_MARK}`);
@@ -1647,7 +1688,7 @@ describe('chatCommand', () => {
   });
 
   it('an interactive chat hands the driver a view that names the file and marks only what ITS host does not wire (a question card is wired there)', async () => {
-    const file = writeCatalogAgent(['read_file', 'ask_user', 'invoke_agent']);
+    const file = writeCatalogAgent(['read_file', 'ask_user', 'read_media']);
     const { d } = deps([], [textTurn('unused')]);
     const seen: { label: string | undefined; unwired: readonly boolean[] | undefined }[] = [];
     await chatCommand(
@@ -1666,7 +1707,7 @@ describe('chatCommand', () => {
         },
       },
     );
-    // `ask_user` is offered where a person can answer; `invoke_agent` is wired nowhere.
+    // `ask_user` is offered where a person can answer; `read_media` has no delegate here.
     expect(seen).toEqual([{ label: AGENT_LABEL, unwired: [false, false, true] }]);
   });
 
@@ -3589,8 +3630,10 @@ describe('chatCommand', () => {
     const request = requests[0];
     if (request === undefined) throw new Error('Expected the default chat to prepare a request');
     expect(request.system).not.toContain('origin="host environment"');
-    const opening = request.messages[0]?.content[0];
-    expect(opening?.type === 'text' ? opening.text : '').toContain('origin="host environment"');
+    const opening = (request.messages[0]?.content ?? [])
+      .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+      .join('\n');
+    expect(opening).toContain('origin="host environment"');
     expect(JSON.stringify(request.messages)).toContain('Mode: ask.');
     const regionReport = process.env['RELAVIUM_DEFAULT_CHAT_REPORT'];
     if (regionReport !== undefined && regionReport !== '') {

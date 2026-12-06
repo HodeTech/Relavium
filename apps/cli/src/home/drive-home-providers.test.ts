@@ -398,6 +398,46 @@ describe('driveHome native provider setup', () => {
         });
         rmSync(f.path);
         writeFileSync(f.path, baseline); // operator repairs the target before the next save
+        if (route === 'picker') {
+          // Both authoring starters must use the current invocation override, even
+          // when the persisted route now names a different model.
+          const starter = KNOWN_PROVIDERS.openai.starterModel;
+          const persisted = 'fixture-other-route';
+          writeFileSync(
+            f.path,
+            `${baseline}default_model = "${persisted}"\ndefault_provider = "openai"\n`,
+          );
+          for (const template of ['model-starter', 'agent-starter']) {
+            for (const char of '/create') p.controller.handleKey(char, {});
+            p.controller.handleKey('', { return: true });
+            await choose(ui, template);
+            // Closing the first review keeps its draft. Starting a different
+            // template now requires an explicit replacement choice.
+            if (template === 'agent-starter') await choose(ui, 'replace');
+            await choose(ui, 'details');
+            const shown: string[] = [];
+            for (let page = 0; page < 12; page++) {
+              await vi.waitFor(
+                () => expect(ui.getSnapshot().message).toContain('Destination and models'),
+                {
+                  timeout: STEP_WAIT_MS,
+                },
+              );
+              const snapshot = ui.getSnapshot();
+              shown.push(...snapshot.details);
+              if (!snapshot.options.some((option) => option.value === 'next')) break;
+              await choose(ui, 'next');
+            }
+            expect(shown.join(' ')).toContain(starter);
+            expect(shown.join(' ')).not.toContain(persisted);
+            await choose(ui, 'review');
+            await choose(ui, 'close');
+            await vi.waitFor(() => expect(ui.getSnapshot().active).toBe(false), {
+              timeout: STEP_WAIT_MS,
+            });
+          }
+          writeFileSync(f.path, baseline);
+        }
         let chosen: string;
         if (route === 'picker') {
           // The `/models` popup on the bare Home: another keyed OpenAI model, its form's `Enter` sets the default of new chats.

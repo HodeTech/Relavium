@@ -200,10 +200,15 @@ const STANDALONE_COMMANDS = [
   'agent',
   'skills',
   'workflows',
+  'activity',
   'doctor',
   'help',
   'copy',
+  'copy-last',
   'export',
+  'create',
+  'author',
+  'library',
   'edit',
   'scrollback',
   'clear',
@@ -283,10 +288,11 @@ describe('the layout of the two columns', () => {
       expect(lines[keys - 1]).toBe('');
       expect(lines[keys - 2]).not.toBe('');
       // The longest key is `Ctrl+A/Ctrl+E` (13).
-      const KEY_COLUMN = 2 + 13 + 2;
+      const keyWidth = Math.max(...KEYS.map((key) => key.keys.length));
+      const KEY_COLUMN = 2 + keyWidth + 2;
       const rows = lines.slice(keys + 1);
       for (const key of KEYS) {
-        const row = rows.find((line) => line.startsWith(`  ${key.keys.padEnd(13)}  `));
+        const row = rows.find((line) => line.startsWith(`  ${key.keys.padEnd(keyWidth)}  `));
         expect(row, key.keys).toBeDefined();
         expect(row?.charAt(KEY_COLUMN), key.keys).not.toBe(' ');
       }

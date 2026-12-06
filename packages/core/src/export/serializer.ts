@@ -28,6 +28,7 @@ import {
 } from '@relavium/shared';
 import { stringify as stringifyYaml } from 'yaml';
 
+import { materializeSessionPrompt } from '../engine/session-context.js';
 import { completedSessionTurns } from '../engine/session-resume.js';
 
 import type { AgentDefinition } from '../agent-parser.js';
@@ -72,6 +73,7 @@ function textOf(content: readonly SessionContentPart[]): string {
  * The tool names invoked in a turn — the `tool_call` parts of an assistant message's content. `ask_user` is left out:
  * a workflow node cannot ask a question (its counterpart is `human_gate`), so naming it in a node's `tools:` would be
  * an inert grant that claims a capability the exported workflow does not have (ADR-0132 §1).
+ * The current-turn text perspectives capability is likewise interactive-only (ADR-0199).
  */
 function toolsUsedIn(content: readonly SessionContentPart[]): string[] {
   return content
@@ -81,7 +83,11 @@ function toolsUsedIn(content: readonly SessionContentPart[]): string[] {
     )
     .map((part) => part.name)
     .filter(
-      (name) => name !== 'unknown_tool' && name !== 'ask_user' && !isPrivateContextTool(name),
+      (name) =>
+        name !== 'unknown_tool' &&
+        name !== 'ask_user' &&
+        name !== 'text_perspectives' &&
+        !isPrivateContextTool(name),
     );
 }
 
@@ -216,12 +222,17 @@ export function sessionToWorkflow(
         .join('\n\n'),
     );
     const tools = [...new Set(turn.messages.flatMap((message) => toolsUsedIn(message.content)))]; // dedupe across the turn, first-seen order (determinism-safe)
+    const usedPerspectives = turn.messages.some((message) =>
+      message.content.some(
+        (part) => part.type === 'tool_call' && part.name === 'text_perspectives',
+      ),
+    );
     const node: AgentNode = {
       id: nodeId,
       type: 'agent',
       agent_ref: record.agentSlug,
       ...(prompt.length > 0 ? { prompt_template: prompt } : {}),
-      ...(tools.length > 0 ? { tools } : {}),
+      ...(tools.length > 0 || usedPerspectives ? { tools } : {}),
     };
     carriedPrefix = [];
     nodes.push(node);
@@ -245,10 +256,22 @@ export function sessionToWorkflow(
     },
   };
 
+  const snapshot = record.agentSnapshot;
+  const exportedAgent =
+    snapshot?.session_context === undefined
+      ? snapshot
+      : (() => {
+          // The expanded session prompt is literal. Keep the workflow secret checker
+          // intact and render all literal interpolation examples as inert text.
+          const prompt = neutralizeInterpolation(materializeSessionPrompt(snapshot));
+          const agent = { ...snapshot, system_prompt: prompt };
+          delete agent.session_context;
+          return agent;
+        })();
   const spec: WorkflowSpec = {
     id: workflowIdFor(record),
     ...(record.title === undefined ? {} : { name: record.title }),
-    ...(record.agentSnapshot === undefined ? {} : { agents: [record.agentSnapshot] }),
+    ...(exportedAgent === undefined ? {} : { agents: [exportedAgent] }),
     nodes,
     edges,
     metadata,

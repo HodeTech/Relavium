@@ -17,8 +17,7 @@
  *   reaches the renderer's error path, which would end the Home (and cancel a hosted run with it).
  * - **One reader.** The slot reads no key: the host's root routes keys to the popup host (or the native channel), as it routes them to a card.
  *
- * Two body drivers share the one frame: the popup host's reducer (`HostPopup`) and the native prompt channel when a flow set its `popup`
- * descriptor (`NativePopup`).
+ * Three body drivers share the one placement: the popup host, a framed native prompt, and read-only tool inspection.
  */
 
 import { Box, Transform, type DOMElement } from 'ink';
@@ -49,6 +48,7 @@ import {
 import {
   INLINE_LIST_MAX_ROWS,
   popupGeometry,
+  popupPlacementFor,
   popupInnerWidth,
   type PopupBoxGeometry,
   type PopupGeometry,
@@ -96,12 +96,30 @@ export function expectedFrame(geometry: PopupBoxGeometry): ExpectedPopupFrame {
  * Where the frame is drawn: in the overlay, the one absolutely positioned box of the CLI at the geometry's place; in the flow, as it is.
  * This is the ONLY `position="absolute"` in `apps/cli/src` (pinned by `popup-absolute-only.test.ts`).
  */
-function Placed(
-  props: Readonly<{ placement: PopupPlacement; left: number; top: number; children: ReactNode }>,
+export function Placed(
+  props: Readonly<{
+    placement: PopupPlacement;
+    left: number;
+    top: number;
+    /** For composed inspection content, clear every cell before painting the measured frame. */
+    opaqueSize?: { readonly width: number; readonly height: number };
+    children: ReactNode;
+  }>,
 ): ReactElement {
   if (props.placement === 'replace') return <>{props.children}</>;
+  const opaque = props.opaqueSize;
   return (
     <Box position="absolute" marginTop={props.top} marginLeft={props.left} flexDirection="column">
+      {opaque !== undefined && (
+        // Ink paints siblings in order. Reserve no extra rows for the neutral
+        // spaces behind the inspection frame; unlike a background colour,
+        // this also works with light terminals and NO_COLOR.
+        <Box flexShrink={0} marginBottom={-opaque.height}>
+          <Text>
+            {Array.from({ length: opaque.height }, () => ' '.repeat(opaque.width)).join('\n')}
+          </Text>
+        </Box>
+      )}
       {props.children}
     </Box>
   );
@@ -226,6 +244,10 @@ function HostPopup(
   const locked = useSyncExternalStore(host.lock.subscribe, host.lock.read);
   const node = useRef<DOMElement | null>(null);
   const frame = snapshot.frame;
+  const placement =
+    frame === undefined
+      ? snapshot.placement
+      : popupPlacementFor(snapshot.placement, frame.spec.presentation);
   const geometry: PopupGeometry | undefined =
     frame === undefined
       ? undefined
@@ -238,13 +260,13 @@ function HostPopup(
             columns: size.cols,
             rows: size.rows,
             kind,
-            placement: snapshot.placement,
+            placement,
             rail: railOf(frame).names.length > 1,
             bodyRows: withGlyphForm(!color, () =>
               naturalBodyRows(
                 state.content,
                 { ...state, filter },
-                snapshot.placement === 'replace' ? INLINE_LIST_MAX_ROWS : undefined,
+                placement === 'replace' ? INLINE_LIST_MAX_ROWS : undefined,
                 popupInnerWidth(size.cols, kind),
               ),
             ),
@@ -277,7 +299,7 @@ function HostPopup(
       <PopupNotice
         reason={geometry.reason}
         color={color}
-        placement={snapshot.placement}
+        placement={placement}
         columns={size.cols}
         legend={withGlyphForm(!color, () => popupLegend(frame))}
       />
@@ -309,7 +331,7 @@ function HostPopup(
         },
         geometry,
         // Nothing ticks inline (the accessible mode, ADR-0148 §4).
-        snapshot.placement === 'overlay' ? elapsed : undefined,
+        placement !== 'replace' ? elapsed : undefined,
       ),
       geometry,
     ),
@@ -318,7 +340,7 @@ function HostPopup(
     <PopupFrameView
       lines={lines}
       color={color}
-      placement={snapshot.placement}
+      placement={placement}
       left={geometry.left}
       top={geometry.top}
       contentRef={(element) => {
@@ -584,6 +606,8 @@ export interface PopupSlotProps {
     | undefined;
   /** The renderer's placement: `overlay` in the alternate screen, `replace` inline. */
   readonly placement: PopupPlacement;
+  /** Read-only tool inspection, routed by the chat store rather than the popup reducer. */
+  readonly inspection?: ReactElement | undefined;
   readonly size: Size;
   readonly color: boolean;
   /** The renderer's flush: a frame counts only once it has been written to the terminal. */
@@ -599,20 +623,20 @@ const CLOSED_POPUPS: PopupHostSnapshot = {
 };
 const closedPopups = (): PopupHostSnapshot => CLOSED_POPUPS;
 
-/** What the slot is drawing, and where: the native channel's framed prompt, or the popup host's top popup. */
+/** What the slot is drawing, and where. */
 export interface SlotDrawing {
-  readonly source: 'native' | 'host';
+  readonly source: 'native' | 'host' | 'inspection';
   readonly placement: PopupPlacement;
 }
 
 /**
  * **The one predicate** of what the slot draws now: the native channel's prompt when a flow framed it (it wins, as it holds the keyboard
- * first), else the popup host's top popup when the host is wired and one is open, else nothing. The slot decides with it, and so do the
+ * first), else the popup host's top popup when the host is wired and one is open, else read-only inspection in the alternate screen. The slot decides with it, and so do the
  * hosts when they ask whether the body behind is dimmed ({@link dimsBackdrop}), so the two can never disagree about whether a popup is up.
  * `snapshot` is the host's popup snapshot, which the caller reads as it reads it for the slot.
  */
 export function slotDrawing(
-  props: Pick<PopupSlotProps, 'host' | 'acknowledgement' | 'native' | 'placement'>,
+  props: Pick<PopupSlotProps, 'host' | 'acknowledgement' | 'native' | 'placement' | 'inspection'>,
   snapshot: PopupHostSnapshot,
 ): SlotDrawing | undefined {
   if (props.native !== undefined && nativeFramed(props.native.snapshot))
@@ -623,7 +647,11 @@ export function slotDrawing(
     !snapshot.open ||
     snapshot.frame === undefined
   )
-    return undefined;
+    return props.inspection !== undefined &&
+      props.placement === 'overlay' &&
+      props.native?.snapshot.active !== true
+      ? { source: 'inspection', placement: 'overlay' }
+      : undefined;
   return { source: 'host', placement: snapshot.placement };
 }
 
@@ -654,7 +682,7 @@ export function PopupSlot(props: Readonly<PopupSlotProps>): ReactElement {
   );
 }
 
-/** What the slot draws: the native channel's framed prompt, or the popup host's top popup, or nothing. */
+/** Draw only the selected driver. */
 function SlotBody(props: Readonly<PopupSlotProps>): ReactElement | null {
   const snapshot = useSyncExternalStore(
     props.host?.subscribe ?? noSubscribe,
@@ -673,6 +701,7 @@ function SlotBody(props: Readonly<PopupSlotProps>): ReactElement | null {
         flush={props.flush}
       />
     );
+  if (drawing?.source === 'inspection') return props.inspection ?? null;
   const host = props.host;
   const acknowledgement = props.acknowledgement;
   if (

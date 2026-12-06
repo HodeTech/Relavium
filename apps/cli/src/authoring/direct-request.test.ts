@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest';
+import {
+  directAuthoringRequest,
+  explicitProjectArtifact,
+  directDraftSample,
+  explicitlyReplacesDraft,
+  reviewCurrentDraftRequest,
+} from './direct-request.js';
+
+describe('direct authoring request', () => {
+  it.each([
+    ['PR açıklamalarını inceleyen bir workflow oluştur. İki agent paralel çalışsın.', 'workflow'],
+    ['  Ürün hikayelerini inceleyen bir agent oluşturabilir misin?\nYalnızca metin.  ', 'agent'],
+    ['Create a workflow with one agent. Use my selected model.', 'workflow'],
+    ['Create a workflow that explains how to summarize meeting notes.', 'workflow'],
+    ['Create a workflow. Do not run it yet.', 'workflow'],
+    ["Create a workflow. Don't create files until I confirm.", 'workflow'],
+    ['Bir workflow oluşturur musun?', 'workflow'],
+    ['Bir agent hazırlar mısın?', 'agent'],
+    ['Bir workflow oluştur. Hazırlama adımlarını açıkla.', 'workflow'],
+    ['Bir workflow oluştur. Hazırlama ve test adımlarını açıkla.', 'workflow'],
+    ['Create an assistant-guided workflow.', 'workflow'],
+    ['Create a PR description review workflow.', 'workflow'],
+    ['Could you create a workflow for text summaries?', 'workflow'],
+    ['replace draft: Create a workflow.', 'workflow'],
+    ['Taslağı değiştir: Bir agent oluştur.', 'agent'],
+    ['Generate an agent to summarize a product description.', 'agent'],
+    ['Bir iş akışı hazırla.', 'workflow'],
+    ['Projeye bir agent oluştur.', 'agent'],
+    ['Create a project agent for summaries.', 'agent'],
+  ] as const)('recognizes a creation request without rewriting it: %s', (description, kind) => {
+    expect(directAuthoringRequest(description)).toEqual({ kind, description });
+  });
+  it.each([
+    'Workflow nasıl oluşturulur?',
+    'Explain how to create a workflow.',
+    'Do not create an agent.',
+    'Bu araç bir workflow oluşturur.',
+    'Bu araç bir workflow oluşturabilir.',
+    "Create a workflow. Don't create anything yet; just explain the options.",
+    'Don’t create a workflow.',
+    "Create a workflow. Don't create the new workflow yet.",
+    'Create a summary of this workflow.',
+    'Create a tutorial to build a workflow.',
+    'Create a workflow diagram.',
+    'Draft an agent comparison report.',
+    'Create documentation explaining a workflow.',
+    'Bir örnek cümle olarak “bir workflow oluştur.',
+    'Bir örnek cümle olarak bir workflow oluştur.',
+    'Create a workflow-related guide.',
+    'Draft a report about the agent.',
+    'My colleague asked me to create a workflow.',
+    'PR açıklaması: Bir workflow oluştur.',
+    'Birisi bana bir workflow oluştur dedi.',
+    "Create an agent's instructions as an explanation.",
+    'Bir agent oluşturma, yalnızca açıklama yap.',
+    'Bir workflow oluştur. Oluşturma ve sadece seçenekleri açıkla.',
+    'Bir workflow oluştur. Oluşturma ve bekle.',
+    'Bir workflow oluştur. Oluşturma çünkü henüz hazır değilim.',
+    'Run my existing workflow.',
+    'Here is a report. Create a workflow.',
+    '> Create a workflow.',
+    '/author',
+    'Create a workflow. ' + 'a'.repeat(4096),
+  ])('leaves an ambiguous or unsupported request to chat: %s', (description) => {
+    expect(directAuthoringRequest(description)).toBeUndefined();
+  });
+});
+
+it('chooses a project destination only from an explicit user request', () => {
+  expect(
+    explicitProjectArtifact({
+      kind: 'workflow',
+      description: 'Create a project workflow for a text summary.',
+    }),
+  ).toBe(true);
+  expect(
+    explicitProjectArtifact({ kind: 'workflow', description: 'Projeye bir workflow oluştur.' }),
+  ).toBe(true);
+  expect(
+    explicitProjectArtifact({
+      kind: 'workflow',
+      description: 'Create a workflow that summarizes project requirements.',
+    }),
+  ).toBe(false);
+  expect(
+    explicitProjectArtifact({ kind: 'agent', description: 'Create a project workflow.' }),
+  ).toBe(false);
+  expect(
+    explicitProjectArtifact({ kind: 'agent', description: 'Projeye bir agent oluştur.' }),
+  ).toBe(true);
+  expect(
+    explicitProjectArtifact({
+      kind: 'agent',
+      description: 'Create a project agent for supplied text.',
+    }),
+  ).toBe(true);
+  expect(
+    explicitProjectArtifact({
+      kind: 'agent',
+      description: 'Create an agent that explains a project.',
+    }),
+  ).toBe(false);
+});
+
+it('recognizes explicit replacement and review actions without matching a normal PR review', () => {
+  expect(explicitlyReplacesDraft('replace draft: Create a workflow.')).toBe(true);
+  expect(explicitlyReplacesDraft('Taslağı değiştir: Bir agent oluştur.')).toBe(true);
+  expect(explicitlyReplacesDraft('Create a workflow to replace draft text.')).toBe(false);
+  expect(reviewCurrentDraftRequest('taslağı incele')).toBe(true);
+  expect(reviewCurrentDraftRequest('review draft')).toBe(true);
+  expect(reviewCurrentDraftRequest('review a PR draft')).toBe(false);
+  expect(directAuthoringRequest('Bu PR’ı kapsamlı bir şekilde review et.')).toBeUndefined();
+});
+
+it('recognizes only literal sample commands and preserves multiline text data', () => {
+  expect(directDraftSample('taslağı dene: Birinci satır\nİkinci satır')).toBe(
+    'Birinci satır\nİkinci satır',
+  );
+  expect(directDraftSample('test draft:\nLine 1\nLine 2  ')).toBe('\nLine 1\nLine 2  ');
+  expect(directDraftSample('test draft:')).toBe('');
+  expect(directDraftSample('test draft:  indented')).toBe(' indented');
+  expect(directDraftSample('test draft:\t\tindented')).toBe('\tindented');
+  expect(directDraftSample('Please explain test draft: text')).toBeUndefined();
+  expect(directDraftSample('> test draft: text')).toBeUndefined();
+});
+
+it('binds the project destination to the first creation clause', () => {
+  const nested = 'Create a workflow that explains how to create a project workflow.';
+  const project = 'Create a project workflow from supplied notes.';
+  expect(explicitProjectArtifact({ kind: 'workflow', description: nested })).toBe(false);
+  expect(explicitProjectArtifact({ kind: 'workflow', description: project })).toBe(true);
+});

@@ -1132,7 +1132,7 @@ test('re-checks the finite closure and the migration copy on the finalized files
 
 test('ordinary engine package builds stay map-free', () => {
   const root = new URL('../../', import.meta.url);
-  for (const name of ['shared', 'llm', 'core', 'db', 'mcp']) {
+  for (const name of ['shared', 'llm', 'core', 'authoring', 'db', 'mcp']) {
     const path = fileURLToPath(new URL(`packages/${name}/tsconfig.build.json`, root));
     const read = ts.readConfigFile(path, ts.sys.readFile);
     assert.equal(read.error, undefined);

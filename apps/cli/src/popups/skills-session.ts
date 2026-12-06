@@ -25,7 +25,8 @@ const LIST = 0;
 const DETAIL = 1;
 const IMPORT_REVIEW = 2;
 const IMPORT_RESULT = 3;
-const IMPORT_TAB = 2;
+const BUILTIN_TAB = 2;
+const IMPORT_TAB = 3;
 const COPY = { key: 'c', verb: 'copy details' } as const;
 const VIEW = { key: 'v', verb: 'details' } as const;
 const LOADING = { kind: 'loading', what: 'Reading Skills and rules' } as const;
@@ -54,11 +55,16 @@ function words(
 
 function listDetail(entry: SkillPopupRow): string | undefined {
   const facts: string[] = [];
-  if ('scope' in entry) facts.push(entry.scope);
+  if ('scope' in entry && entry.scope !== 'builtin') facts.push(entry.scope);
   if ('manifest' in entry) facts.push(instructionDisplayText(entry.header.description));
   if ('file' in entry && entry.header.mode === 'scoped')
     facts.push('Matches ' + entry.header.paths.map(instructionDisplayText).join(', '));
-  if (entry.status === 'shadowed') facts.push('Uses ' + instructionDisplayPath(entry.nearer));
+  if (entry.status === 'shadowed')
+    facts.push(
+      entry.nearer === 'builtin'
+        ? 'Uses the built-in skill'
+        : 'Uses ' + instructionDisplayPath(entry.nearer),
+    );
   if (entry.status === 'skipped' && entry.fault !== undefined)
     facts.push(
       (typeof entry.fault === 'string' ? entry.fault : entry.fault.fault).replaceAll('_', ' '),
@@ -67,9 +73,18 @@ function listDetail(entry: SkillPopupRow): string | undefined {
 }
 
 function describe(entry: SkillPopupRow, status: string): string[] {
-  const lines = [instructionDisplayPath(entry.path), status];
+  const lines = [
+    'scope' in entry && entry.scope === 'builtin'
+      ? 'Built-in · Relavium'
+      : instructionDisplayPath(entry.path),
+    status,
+  ];
   if (entry.status === 'shadowed')
-    lines.push('Nearest source · ' + instructionDisplayPath(entry.nearer));
+    lines.push(
+      entry.nearer === 'builtin'
+        ? 'Nearest source · the built-in skill'
+        : 'Nearest source · ' + instructionDisplayPath(entry.nearer),
+    );
   if (entry.status === 'skipped' && entry.fault !== undefined) {
     const fault = typeof entry.fault === 'string' ? entry.fault : entry.fault.fault;
     lines.push('Header · ' + fault.replaceAll('_', ' '));
@@ -161,8 +176,15 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
   }
 
   function render(context: PopupContext): void {
-    if (tab === IMPORT_TAB && inventory === undefined) tab = 0;
-    visible = tab === 0 ? (inventory?.skills ?? []) : (inventory?.rules ?? []);
+    if ((tab === IMPORT_TAB || tab === BUILTIN_TAB) && inventory === undefined) tab = 0;
+    visible =
+      tab === 0
+        ? (inventory?.skills ?? [])
+        : tab === 1
+          ? (inventory?.rules ?? [])
+          : tab === BUILTIN_TAB
+            ? (inventory?.builtins ?? [])
+            : [];
     const rows: PopupListRow[] = visible.map((entry, index) => ({
       id: String(index),
       label: 'name' in entry ? entry.name : instructionDisplayPath(entry.path),
@@ -188,6 +210,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
     const labels = [
       `Skills ${inventory?.skills.length ?? 0}`,
       `Rules ${inventory?.rules.length ?? 0}`,
+      `Built-in ${inventory?.builtins.length ?? 0}`,
       ...(imports === undefined || inventory === undefined ? [] : ['Import']),
     ];
     if (tab === IMPORT_TAB) {
@@ -546,7 +569,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
     {
       switchList: (context, direction) => {
         if (working) return;
-        const last = imports === undefined || inventory === undefined ? 1 : IMPORT_TAB;
+        const last = imports === undefined || inventory === undefined ? BUILTIN_TAB : IMPORT_TAB;
         tab = Math.max(0, Math.min(last, tab + direction));
         if (tab !== IMPORT_TAB || imports === undefined) render(context);
         else work(context, () => readImportList(context));

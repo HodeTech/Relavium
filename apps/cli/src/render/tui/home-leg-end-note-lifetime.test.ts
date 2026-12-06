@@ -100,7 +100,9 @@ describe('the line about a leg that ended behind a chat outlives the next messag
   it.each(['paused', 'completed', 'failed'] as const)('%s', async (disposition) => {
     const { controller, store } = await chatWithALegThatEnds(disposition);
     const view = store.getSnapshot().state;
-    const line = view.warnings.find((warning) => warning.includes('Leave this chat'));
+    const line = view.warnings.find((warning) =>
+      warning.includes(disposition === 'paused' ? 'Leave this chat' : 'Read /activity or Home'),
+    );
     expect(line, 'the chat was told').toBeDefined();
     expect(view.stickyWarnings, 'kept for the session, not for one turn').toContain(line);
     await controller.teardownActive();

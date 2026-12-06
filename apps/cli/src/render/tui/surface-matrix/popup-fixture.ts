@@ -5,7 +5,12 @@ import {
   popupFrameLines,
   type PopupOrigin,
 } from '../../../popups/frame-model.js';
-import { INLINE_LIST_MAX_ROWS, popupGeometry, popupInnerWidth } from '../../../popups/geometry.js';
+import {
+  INLINE_LIST_MAX_ROWS,
+  popupGeometry,
+  popupInnerWidth,
+  popupPlacementFor,
+} from '../../../popups/geometry.js';
 import {
   currentStep,
   openFrame,
@@ -99,7 +104,8 @@ export function popupBoxOf(
   locked = false,
 ): PopupBox {
   if (frame === undefined) throw new Error('no popup is open in this cell');
-  const placement = variant.renderer === 'alt' ? 'overlay' : 'replace';
+  const hostPlacement = variant.renderer === 'alt' ? 'overlay' : 'replace';
+  const placement = popupPlacementFor(hostPlacement, frame.spec.presentation);
   const { spec: step, state: opened } = currentStep(frame);
   const state = { ...opened, filter: step.filter === true ? opened.filter : undefined };
   const rail = railOf(frame);

@@ -63,10 +63,11 @@ function linePageRows(placement: PopupPlacement): number {
 
 const LINE_PAGE_ROWS: Readonly<Record<PopupPlacement, number>> = {
   overlay: linePageRows('overlay'),
+  bottom: linePageRows('bottom'),
   replace: linePageRows('replace'),
 };
 
-/** The smaller of the two pages: the figure for a line whose placement is not known. */
+/** The smaller of the two pages a confirmation line is ever drawn in (a bottom sheet never holds one). */
 export const DOCTOR_LINE_ROWS: number = Math.min(LINE_PAGE_ROWS.overlay, LINE_PAGE_ROWS.replace);
 
 /** The rows a confirmation line may take where the popup is drawn in `placement`; without one, the smaller page. */

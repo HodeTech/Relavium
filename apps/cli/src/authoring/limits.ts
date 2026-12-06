@@ -1,0 +1,1 @@
+export const MAX_AUTHORING_REQUEST_CHARS = 4096;

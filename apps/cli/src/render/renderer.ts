@@ -182,6 +182,8 @@ function describe(event: RunEvent): string | undefined {
       return `done: run failed (${sanitizeInline(event.error.code)})`;
     case 'run:cancelled':
       return `done: run cancelled`;
+    case 'run:dispatch_blocked':
+      return 'paused: model admission needs review; work retained';
     default:
       return undefined; // tokens / cost / per-node detail — quiet in the minimal renderer
   }

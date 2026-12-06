@@ -210,6 +210,23 @@ describe('sessionToWorkflow (1.Z) — linear-chain scaffold', () => {
     expect(def.workflow.nodes[1]).toMatchObject({ tools: ['mcp_fs_read'] });
     expect(def.workflow.nodes[2]).not.toHaveProperty('tools');
   });
+  it('does not advertise interactive text perspectives in an exported workflow node', () => {
+    const def = sessionToWorkflow(
+      session({ agentSnapshot: { ...AGENT, tools: ['read_file', 'text_perspectives'] } }),
+      [
+        msg(0, 'user', [{ type: 'text', text: 'Review the supplied garden plan.' }]),
+        msg(1, 'assistant', [
+          { type: 'tool_call', id: 'session-tool:1:0', name: 'text_perspectives', argsBytes: 40 },
+        ]),
+        msg(2, 'tool', [
+          { type: 'tool_result', toolCallId: 'session-tool:1:0', resultBytes: 30, outcome: 'ok' },
+        ]),
+        msg(3, 'assistant', [{ type: 'text', text: 'Report' }]),
+      ],
+    );
+    expect(def.workflow.nodes[1]).toMatchObject({ tools: [] });
+  });
+
   it('omits ask_user from a node’s tools: a workflow node cannot ask a question (ADR-0132 §1)', () => {
     const def = sessionToWorkflow(session(), [
       msg(0, 'user', [{ type: 'text', text: 'which one' }]),
@@ -616,4 +633,38 @@ tools: [read_file]
     expect(yaml).toContain(literal);
     expect(parseAgent(yaml)).toEqual(agent);
   });
+});
+
+it('exports the materialized authored session prompt without invocation context or a second expansion', () => {
+  const agentSnapshot = AgentSchema.parse({
+    ...AGENT,
+    system_prompt: 'Focus on {{ctx.focus}}.',
+    session_context: { focus: '{{ctx.another}}' },
+  });
+  const record = session({
+    agentSnapshot,
+    context: { ...CTX, variables: { legacy: 'historical-marker' } },
+  });
+  const exported = sessionToWorkflow(record, []);
+  const yaml = serializeWorkflow(exported);
+  expect(parseWorkflow(yaml).workflow.agents).toEqual([
+    { ...AGENT, system_prompt: 'Focus on { {ctx.another}}.' },
+  ]);
+  expect(yaml).not.toContain('session_context');
+  expect(yaml).not.toContain('historical-marker');
+  expect(record.agentSnapshot?.session_context).toEqual({ focus: '{{ctx.another}}' });
+});
+
+it('exports a literal secret-reference example from session context without admitting a secret reference', () => {
+  const record = session({
+    agentSnapshot: AgentSchema.parse({
+      ...AGENT,
+      system_prompt: 'Explain {{ctx.focus}}.',
+      session_context: { focus: '{{secrets.example}} and {{input.topic}}' },
+    }),
+  });
+  const yaml = serializeWorkflow(sessionToWorkflow(record, []));
+  expect(parseWorkflow(yaml).workflow.agents).toEqual([
+    { ...AGENT, system_prompt: 'Explain { {secrets.example}} and { {input.topic}}.' },
+  ]);
 });

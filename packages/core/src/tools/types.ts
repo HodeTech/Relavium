@@ -24,12 +24,20 @@ import type {
   SessionAskRecord,
   ToolActionClass,
   ApprovalDenialClass,
+  DelegatedAgentSummary,
+  DelegationControl,
+  DelegationLaunch,
+  DelegationResult,
+  DelegationSaveDestination,
+  DelegationSaveResult,
+  EphemeralAgentSpec,
 } from '@relavium/shared';
 
 import type { NotesToolTurn } from '../notes/tools.js';
 import type { SkillToolTurn } from '../skills/tools.js';
 
 import type { AskUserDelegate, AskUserTurnState } from './ask-user.js';
+import type { TextPerspectivesDelegate } from './text-perspectives.js';
 import type { Untrusted } from './untrusted.js';
 
 // Re-export the canonical FS scope tier (`'sandboxed' | 'project' | 'full'`, constants.ts) rather than
@@ -745,6 +753,67 @@ export interface ToolApprovalContext {
   readonly emitApprovalRequested?: (request: ToolApprovalRequest) => void;
 }
 
+/**
+ * The model-facing workflow authoring contract (2.6.O safe precursor). The model supplies strict YAML; the host
+ * parses it as a generated workflow, clamps it to the read-only generated policy and writes it through the same
+ * reviewed, no-overwrite publication a draft uses. A refused result is a typed, secret-free reason.
+ */
+export interface AuthorWorkflowRequest {
+  readonly slug: string;
+  readonly yaml: string;
+}
+export type AuthorWorkflowResult =
+  | {
+      readonly status: 'saved';
+      readonly slug: string;
+      readonly path: string;
+      readonly display: string;
+      readonly note: string;
+    }
+  | { readonly status: 'refused'; readonly reason: string };
+
+/**
+ * A model-requested workflow run. With `yaml`, the host validates it as a GENERATED workflow (read-only project
+ * tools only, no secrets, no MCP, no gates) and runs it now, inside the turn, returning its outputs. With
+ * `workflow`, it names a SAVED project workflow by catalog slug and only queues it for the operator's ordinary
+ * confirmed launch. Never a path.
+ */
+export type RunWorkflowRequest =
+  | {
+      readonly yaml: string;
+      readonly inputs?: Readonly<Record<string, unknown>> | undefined;
+    }
+  | { readonly workflow: string };
+
+/** One node's terminal state in an inline run, in run order. */
+export interface InlineWorkflowNodeStatus {
+  readonly nodeId: string;
+  readonly status: 'completed' | 'failed' | 'skipped';
+}
+
+export type RunWorkflowResult =
+  | {
+      readonly status: 'completed';
+      readonly workflowId: string;
+      readonly outputs: Readonly<Record<string, unknown>>;
+      readonly summary: readonly InlineWorkflowNodeStatus[];
+      readonly costMicrocents: number;
+      readonly tokens: { readonly input: number; readonly output: number };
+      readonly durationMs: number;
+      readonly note: string;
+    }
+  | {
+      readonly status: 'failed';
+      readonly reason: string;
+      /** The turn's own abort or a cooperative cancellation, not a schema, execution or accounting failure. */
+      readonly cancelled?: true;
+      readonly partialOutputs?: Readonly<Record<string, unknown>>;
+      readonly summary?: readonly InlineWorkflowNodeStatus[];
+      readonly costMicrocents?: number;
+    }
+  | { readonly status: 'queued'; readonly workflow: string; readonly note: string }
+  | { readonly status: 'refused'; readonly reason: string };
+
 export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   readonly onToolLiveEvent?: ToolLiveObserver;
   /** Fresh per agent tool loop, released on every completion/failure; never persisted. */
@@ -779,6 +848,32 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   readonly secretArgKeys?: ReadonlySet<string>;
   /** Engine delegate for `invoke_agent` — pure orchestration, not a ToolHost I/O capability. */
   readonly invokeAgent?: (nodeId: string, input: unknown) => Promise<unknown>;
+  /** Engine delegate for `list_agents` — the catalog the main model may address. */
+  readonly listAgents?: () => Promise<readonly DelegatedAgentSummary[]>;
+  /** Engine delegate for `delegate_task` — start one ephemeral, clamped specialist. */
+  readonly delegateTask?: (spec: EphemeralAgentSpec) => Promise<DelegationLaunch>;
+  /** Engine delegate for `delegation_status` — inspect, and optionally wait for, delegated work. */
+  readonly delegationStatus?: (
+    ids: readonly string[] | undefined,
+    waitMs: number | undefined,
+  ) => Promise<readonly DelegationResult[]>;
+  /** Engine delegate for `delegation_control` — deliver a follow-up or stop one worker. */
+  readonly delegationControl?: (control: DelegationControl) => Promise<DelegationResult>;
+  /** Engine delegate for `save_agent` — a reviewed write of an ephemeral specialist. */
+  readonly saveAgent?: (
+    id: string,
+    destination: DelegationSaveDestination,
+  ) => Promise<DelegationSaveResult>;
+  /** Engine delegate for `author_workflow` — validate YAML as a generated workflow and publish it once. */
+  readonly authorWorkflow?: (
+    request: AuthorWorkflowRequest,
+    signal?: AbortSignalLike,
+  ) => Promise<AuthorWorkflowResult>;
+  /** Engine delegate for `run_workflow` — run generated YAML inline, or queue a saved workflow's launch. */
+  readonly runWorkflow?: (
+    request: RunWorkflowRequest,
+    signal?: AbortSignalLike,
+  ) => Promise<RunWorkflowResult>;
   /** The dispatching session's authz scope — `read_media` checks scope-set membership against it (1.AF/D12). */
   readonly requestingScope?: Scope;
   /** Engine delegate for `read_media` byte delivery (1.AF/D12) — reuses `ExecutionHost.mediaStore` + the
@@ -790,6 +885,8 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
    * {@link ToolHost} capability (mirrors {@link invokeAgent}). A delegated child agent never inherits it.
    */
   readonly askUser?: AskUserDelegate;
+  /** Fixed, turn-owned text evaluations; not a child-session or tool grant. */
+  readonly textPerspectives?: TextPerspectivesDelegate;
   /**
    * The per-turn state `ask_user` enforces "a skip closes questions" from (it keeps no count of cards). Built once per session turn
    * and carried by reference (a shallow copy of this context shares it), so it is turn-scoped, not module-scoped.
@@ -858,8 +955,16 @@ export function modelVisibleDescription(def: {
  */
 export type ToolDelegateName =
   | 'invokeAgent'
+  | 'listAgents'
+  | 'delegateTask'
+  | 'delegationStatus'
+  | 'delegationControl'
+  | 'saveAgent'
+  | 'authorWorkflow'
+  | 'runWorkflow'
   | 'mediaRead'
   | 'askUser'
+  | 'textPerspectives'
   | 'noteProposal'
   | 'noteRecall'
   | 'useSkill'

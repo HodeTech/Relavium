@@ -3,7 +3,7 @@ import { toUserFacing } from '../process/errors.js';
 import { openInEditor, type EditorOutcome, type OpenInEditorDeps } from './editor.js';
 import { dumpToScrollback, type DumpToScrollbackDeps } from './scrollback.js';
 import { createSuspendPort, suspendFullScreen, type SuspendPort } from './suspend.js';
-import { transcriptDocument } from './tui/chat-projection.js';
+import { lastAssistantAnswer, transcriptDocument } from './tui/chat-projection.js';
 import type { TranscriptEntry } from './tui/session-view-model.js';
 
 /**
@@ -142,6 +142,7 @@ export interface Hatches {
   readonly dumpScrollback: () => Promise<void>;
   readonly editTranscript: () => Promise<void>;
   readonly copyTranscript: () => Promise<void>;
+  readonly copyLastAnswer: () => Promise<void>;
 }
 
 /**
@@ -151,6 +152,38 @@ export interface Hatches {
  */
 export function createHatches(deps: HatchDeps): Hatches {
   let busy = false;
+
+  async function copyDocument(
+    command: string,
+    document: string,
+    emptyNotice: string,
+  ): Promise<void> {
+    if (document.length === 0) {
+      deps.note(`${command}: ${emptyNotice}`);
+      return;
+    }
+    const outcome = await attemptClipboardWrite(deps.clipboard, document);
+    switch (outcome.kind) {
+      case 'written':
+        // `'written'`, never `'copied'`: OSC 52 has no acknowledgement, so a terminal that drops it (VS Code Remote
+        // SSH) is indistinguishable from one that honoured it. Say what we did, not what we cannot know.
+        deps.note(
+          `${command}: sent ${String(outcome.characters)} characters to the terminal clipboard.`,
+        );
+        return;
+      case 'failed':
+        deps.note(`${command}: clipboard request failed locally — use /scrollback or /edit.`);
+        return;
+      case 'too-large':
+        deps.note(
+          `${command}: the ${command === '/copy' ? 'transcript' : 'answer'} is too large for the terminal's clipboard escape (${String(Math.ceil(outcome.base64Length / 1024))} KB) — use /scrollback or /edit.`,
+        );
+        return;
+      case 'empty':
+        deps.note(`${command}: ${emptyNotice}`);
+        return;
+    }
+  }
 
   /** Run `body` with the full-screen renderer suspended, funnelling every fault into a notice. */
   const withSuspension = async (label: string, body: () => Promise<void>): Promise<boolean> => {
@@ -238,32 +271,14 @@ export function createHatches(deps: HatchDeps): Hatches {
      */
     copyTranscript: async () => {
       const transcript = deps.transcript();
-      if (transcript.length === 0) {
-        deps.note(`/copy: ${EMPTY_TRANSCRIPT_NOTICE}`);
-        return;
-      }
-      const outcome = await attemptClipboardWrite(deps.clipboard, transcriptDocument(transcript));
-      switch (outcome.kind) {
-        case 'written':
-          // `'written'`, never `'copied'`: OSC 52 has no acknowledgement, so a terminal that drops it (VS Code Remote
-          // SSH) is indistinguishable from one that honoured it. Say what we did, not what we cannot know.
-          deps.note(
-            `/copy: sent ${String(outcome.characters)} characters to the terminal clipboard.`,
-          );
-          return;
-        case 'failed':
-          deps.note('/copy: clipboard request failed locally — use /scrollback or /edit.');
-          return;
-        case 'too-large':
-          deps.note(
-            `/copy: the transcript is too large for the terminal's clipboard escape (${String(Math.ceil(outcome.base64Length / 1024))} KB) — use /scrollback or /edit.`,
-          );
-          return;
-        case 'empty':
-          deps.note(`/copy: ${EMPTY_TRANSCRIPT_NOTICE}`);
-          return;
-      }
+      await copyDocument('/copy', transcriptDocument(transcript), EMPTY_TRANSCRIPT_NOTICE);
     },
+    copyLastAnswer: async () =>
+      copyDocument(
+        '/copy-last',
+        lastAssistantAnswer(deps.transcript()) ?? '',
+        'No assistant answer yet.',
+      ),
 
     editTranscript: async () => {
       const transcript = deps.transcript();

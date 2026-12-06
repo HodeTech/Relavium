@@ -207,6 +207,48 @@ describe.each(HOSTS)('the popup in the %s host', (host) => {
   });
 });
 
+describe.each(HOSTS)('the mouse wheel in the %s host', (host) => {
+  it('scrolls the open report by one notch, never a list', async () => {
+    const variant: Variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } };
+    const m = await mountIn(host, variant);
+    try {
+      const spec: PopupSpec = {
+        id: 'wheel-report',
+        title: 'Wheel report',
+        origin: originOf(host),
+        steps: [
+          {
+            name: 'Report',
+            content: {
+              kind: 'report',
+              page: true,
+              lines: Array.from({ length: 60 }, (_, index) => `line ${String(index)}`),
+            },
+          },
+        ],
+      };
+      expect(m.popups.openForUser(spec).opened).toBe(true);
+      await m.until(() => m.frame().join('\n').includes('Wheel report'));
+      await m.settle();
+      const offset = (): number => {
+        const frame = m.popups.getSnapshot().frame;
+        if (frame === undefined) throw new Error('no popup is open');
+        return currentStep(frame).state.offset;
+      };
+      expect(offset()).toBe(0);
+      m.key('\u001b[<65;10;5M'); // wheel down
+      await m.settle();
+      expect(offset()).toBe(3);
+      m.key('\u001b[<64;10;5M'); // wheel up
+      await m.settle();
+      expect(offset()).toBe(0);
+      await closeWithEsc(m);
+    } finally {
+      m.unmount();
+    }
+  });
+});
+
 describe('a refused open, in a real host', () => {
   it('says so in one notification on the hint row and opens nothing (a card is open in the chat)', async () => {
     const m = mountStandaloneChat({ renderer: 'alt', color: false, size: { cols: 80, rows: 24 } });

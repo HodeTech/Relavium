@@ -943,7 +943,7 @@ describe('createSessionPersister', () => {
       id: built.sessionId,
       agentSlug: built.agent.id,
       agentSnapshot: built.agent,
-      context: built.context,
+      context: { ...built.context, variables: { old: 'historical-marker' } },
       status: 'ended',
       totalInputTokens: 100,
       totalOutputTokens: 50,
@@ -961,6 +961,8 @@ describe('createSessionPersister', () => {
     // The scripted turn adds {input:10, output:5}; hydrated 100/50 ⇒ 110/55, NOT 10/5 (the un-hydrated regression).
     expect(full?.session.totalInputTokens).toBe(110);
     expect(full?.session.totalOutputTokens).toBe(55);
+    expect(full?.session.context.variables).toEqual({ old: 'historical-marker' });
+    expect(built.context.variables).toBeUndefined();
   });
 
   it('resumed persister carries the adopted-row cost through a zero-egress turn (no cost:updated ⇒ it survives)', async () => {

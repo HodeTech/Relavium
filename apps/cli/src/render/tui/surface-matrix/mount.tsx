@@ -1,4 +1,4 @@
-import { Box, render, type DOMElement, type Instance } from 'ink';
+import { Box, render, type DOMElement, type Instance, type KittyKeyboardOptions } from 'ink';
 import type { ReactElement } from 'react';
 
 import { settleFrames } from '../harness-util.js';
@@ -47,6 +47,7 @@ export interface InkMount {
 }
 
 export interface MountOptions {
+  readonly kittyKeyboard?: KittyKeyboardOptions;
   /** A test-only hook on every chunk the terminal receives (the mutation tests break a property with it). */
   readonly tamper?: ((chunk: string) => string) | undefined;
 }
@@ -105,6 +106,7 @@ export function mountInk(
     exitOnCtrlC: false,
     patchConsole: false,
     interactive: true,
+    ...(options.kittyKeyboard === undefined ? {} : { kittyKeyboard: options.kittyKeyboard }),
     alternateScreen: variant.renderer === 'alt',
     // The cadence is not what the matrix measures; the smallest throttle keeps a poll from waiting on a timer.
     maxFps: 1000,
@@ -124,6 +126,9 @@ export function mountInk(
     for (let i = 0; i < maxFlushes; i += 1) {
       if (predicate()) return true;
       await flush();
+      // A report may be waiting on a host macrotask with no Ink render
+      // scheduled yet. A microtask-only flush loop can starve that work.
+      await new Promise<void>((resolve) => setImmediate(resolve));
     }
     return predicate();
   };

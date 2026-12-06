@@ -137,8 +137,16 @@ export function toolsParts(view: BoundAgentView): ToolsParts {
     (name, index): ToolItem =>
       marks?.unwired[index] === true
         ? { text: `${name} ${NOT_WIRED_MARK}`, marked: true }
-        : { text: name, marked: false },
+        : {
+            text:
+              view.textPerspectivesAvailable === true && name === 'text_perspectives'
+                ? `${name} (Auto, supplied text only)`
+                : name,
+            marked: false,
+          },
   );
+  if (view.textPerspectivesAvailable === true && !detail.tools.includes('text_perspectives'))
+    names.push({ text: 'text_perspectives (runtime; Auto, supplied text only)', marked: false });
   return {
     lead:
       marks === undefined

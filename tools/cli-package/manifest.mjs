@@ -39,6 +39,7 @@ export const MANIFEST_INPUTS = Object.freeze([
     `packages/${name}/tsconfig.build.json`,
   ]),
   'packages/core/tsconfig.purity.json',
+  'packages/authoring/tsconfig.purity.json',
 ]);
 
 const SHA256 = /^[0-9a-f]{64}$/u;

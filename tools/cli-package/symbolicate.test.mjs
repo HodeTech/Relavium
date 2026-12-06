@@ -158,6 +158,8 @@ test('the anchors keep the coverage ruling and resolve in the real repository', 
   const cli = ANCHORS.filter((anchor) => anchor.source.startsWith('apps/cli/src/'));
   assert.ok(core.length >= 2, 'at least two core anchors');
   assert.ok(cli.length >= 3, 'at least three CLI anchors');
+  const authoring = ANCHORS.filter((anchor) => anchor.source.startsWith('packages/authoring/src/'));
+  assert.ok(authoring.length >= 2, 'both moved authoring anchors remain covered');
   assert.equal(Object.isFrozen(ANCHORS), true);
   for (const anchor of ANCHORS) {
     const text = readFileSync(join(repository, ...anchor.source.split('/')), 'utf8');
@@ -173,6 +175,8 @@ test('the anchors keep the coverage ruling and resolve in the real repository', 
     ANCHORS.slice(1),
     ANCHORS.slice(0, 4),
     ANCHORS.filter((anchor) => !anchor.source.startsWith('packages/core/')),
+    [...core, ...cli],
+    [...core, ...cli, authoring[0], authoring[0]],
     // A repeated entry is one call site.
     [ANCHORS[0], ANCHORS[0], ANCHORS[2], ANCHORS[2], ANCHORS[2]],
     [...ANCHORS.slice(1), ANCHORS[1]],

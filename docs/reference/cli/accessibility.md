@@ -27,7 +27,7 @@ transcript. The emulator then forwards clicks to Relavium instead of running its
 runs the selection itself (2.6.F Step 6): **drag to select, release to copy**. The highlight shows exactly
 what will be copied, and that is the content a person sees: the speaker marker in the margin and the
 text form's leading `> ` are not part of it, and a press in the margin starts at the first column of the
-text ([the transcript grid](chat-session.md#selection-copy-and-the-documents)). The selection extends past a screenful by auto-scrolling at the viewport's edges, and
+text ([the transcript grid](chat-session.md#selection-copy-and-the-documents)). The selection extends past a screenful by holding the pointer at the viewport's edge (continuous, accelerating scroll) or scrolling the wheel while holding the selection, and
 the copy goes to the system clipboard over **OSC 52**, which works over SSH and inside a container.
 
 Copy-on-select is on by default. Turn it off with **`[preferences].copy_on_select = false`** and the highlight
@@ -53,11 +53,11 @@ Even with mouse reporting on, the emulator's **bypass modifier** still reaches i
 **Shift** (xterm, GNOME Terminal, Konsole, Windows Terminal), **Option (⌥)** on iTerm2. Which modifier applies is
 a property of the terminal, not of Relavium.
 
-Three in-app **copy-and-search hatches** exist, in a live chat on either surface:
+Four in-app **copy-and-search hatches** exist, in a live chat on either surface:
 **`/scrollback`** prints the whole transcript to the primary buffer — where the emulator's own scrollback,
 search, selection and copy all work — and waits for Enter before repainting; **`/edit`** opens the transcript
-read-only in `$EDITOR`; **`/copy`** puts the whole transcript on the system clipboard over OSC 52 (the unwrapped
-document, unlike a mouse selection's visual rows). The three carry the transcript's text form: the person's turn
+read-only in `$EDITOR`; **`/copy-last`** copies just the latest nonempty assistant message; **`/copy`** puts the whole transcript on the system clipboard over OSC 52 (the unwrapped
+document, unlike a mouse selection's visual rows). The three whole-transcript hatches carry the transcript's text form: the person's turn
 starts with `> `, and there is no margin and no blank row between turns. None needs the mouse, and all restore every terminal mode on
 the way back.
 
@@ -163,7 +163,7 @@ shows as an escape or `(empty)` instead of nothing. The contract is
 - **A sheet's rule is told from a thin rule without colour.** The cards that ask for a decision (the approval, the agent's question, the checkpoint, and on the Home the gate and budget cards and the exit guard) open with a heavy rule, `━━ Approval needed ━━━ waiting 0:41 ━━`. With `NO_COLOR` or `--no-color` the heavy glyph is `=` and a thin rule is `-` (`== Approval needed ===== waiting 0:41 ==`), so the two stay apart by shape, and the label and the clock are words. The sides are open: no border glyph is read on every line.
 - **The wait clock is words, and it is still where the person reads.** In the full-screen renderer it reads `waiting 0:41`, then `waiting 2m`, `waiting 1h 07m` and `waiting 1d 03h`; **inline, the accessible mode, it is a static `waiting since 14:05`** (with the day, `Nov 25 14:05`, when the wait began on an earlier day) and **nothing repaints on a timer**, because a live region rewritten every second is hostile to assistive tools and costly over SSH. A locked key says `(wait)` in words, not only dim.
 - **A popup draws no more than the accessible mode can read.** Inline, a popup is a framed block that replaces the body, with rules and no side bars, no spinner and no ticking text, its lists windowed to ten rows or fewer, and never taller than `rows − 1` lines. With colour off its glyphs are their ASCII forms. The effect of a mode that approves without a card (`accept-edits`, `auto` in `/mode`) is amber, and where colour is off it leads with `! ` (the plain form of the warning glyph), so it reads as a warning before the key that applies it.
-- **The inspection popup names its keys and never answers by accident.** `[v]` and `/details` open one popup that fits the terminal's own size (`columns − 2` by `rows − 1`); `Esc` and `[b]` step back to the approval and never reject, a mashed `Esc` right after a step back is ignored for 400 ms, and the legend says `[Ctrl+C] stops the turn`. A page that did not fit its popup cannot be acknowledged, so Allow stays locked rather than unlock for content the person could not see.
+- **The inspection popup names its keys and never answers by accident.** `[v]` opens the approval inspection frame (`columns − 2` by `rows − 1`); read-only `/details` and transcript tool details open a centred, opaque popup over the chat in the alternate screen, dimmed behind with colour on, or replace the live region inline; `Esc` and `[b]` step back to the approval and never reject, a mashed `Esc` right after a step back is ignored for 400 ms, and the legend says `[Ctrl+C] stops the turn`. A page that did not fit its popup cannot be acknowledged, so Allow stays locked rather than unlock for content the person could not see.
 
 These properties do not add assistive-technology semantics to the full-screen renderer.
 
@@ -222,3 +222,23 @@ scrollback and screen-reader support apply; plain output (no TTY or `CI=true`), 
 - [config-spec.md](../contracts/config-spec.md) — `[preferences].alt_screen`.
 - [commands.md](commands.md#global-options) — `--no-alt-screen`, `--no-color`.
 - [ADR-0068](../../decisions/0068-full-screen-tui-renderer-ink7-harness.md) — the full-screen renderer decision.
+
+
+## Terminal keyboard compatibility
+
+Use **Shift+Enter** for a new line and **Enter** to send. Ink requests enhanced keyboard input on interactive terminals and restores the previous mode when it finishes. Capable terminals distinguish the modifier; legacy terminals keep their existing key encoding. A terminal that
+encodes both keys as carriage return cannot distinguish them; **Ctrl+J** always
+remains available. In VS Code, if Shift+Enter still sends, an optional terminal
+keybinding can emit the distinct Shift+Enter sequence instead:
+
+```json
+{
+  "key": "shift+enter",
+  "command": "workbench.action.terminal.sendSequence",
+  "args": { "text": "\u001b[13;2u" },
+  "when": "terminalFocus"
+}
+```
+
+This is an editor-level setting, not a Relavium permission or automation setting.
+See [VS Code terminal keybindings](https://code.visualstudio.com/docs/terminal/advanced#_custom-sequence-keyboard-shortcuts).

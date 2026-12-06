@@ -228,12 +228,18 @@ export function makeChatModeEnv(opts: MakeChatModeEnvOptions): ChatModeEnv {
  * so a governed dispatch always requires a `confirm` decision (fail-closed). Idempotent; call it on session
  * start (the initial mode) and on every mode change.
  */
+export interface ChatModePolicyOptions {
+  /** See {@link TurnPolicyDeps.ignoreStandingGrants}: one host-owned delivery turn ignores standing grants. */
+  readonly ignoreStandingGrants?: boolean;
+}
+
 export function applyChatMode(
   env: ChatModeEnv,
   requested: ChatMode,
   initial?: ChatModeSelection,
   /** What the caller has just read of the acceptance: it is not read a second time (the footer and the policy then cannot disagree on it). */
   acceptedNow?: boolean,
+  options?: ChatModePolicyOptions,
 ): void {
   const interactive = env.interactive && (env.startingModeAuthority?.interactive ?? true);
   // The one `auto` with no person: a one-shot `--mode auto` run, which the invocation's authority admitted (ADR-0174 §3.5). Every other
@@ -284,6 +290,7 @@ export function applyChatMode(
     ...(env.onAutoLost === undefined ? {} : { onAutoLost: env.onAutoLost }),
     canAsk: interactive, // no TTY / no approver ⇒ the governed tools are hidden, as in plan
     ...(unattended ? { unattendedAuto: true } : {}),
+    ...(options?.ignoreStandingGrants === true ? { ignoreStandingGrants: true } : {}),
   });
   if (selection !== undefined && policy.confirm !== undefined)
     bindStartingModePolicy(policy.confirm, selection);

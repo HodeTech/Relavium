@@ -12,7 +12,7 @@ vi.mock('better-sqlite3', async (original) => {
   }
   return { ...native, default: NativeConstructorFixture };
 });
-import { createClient, DbOpenError } from './client.js';
+import { createClient, DbOpenError, openReadOnlyClient } from './client.js';
 import { isOwnedStorageFailure } from './storage-failure-facts.js';
 afterEach(() => {
   faults.failure = undefined;
@@ -38,3 +38,19 @@ it.each(['ERR_DLOPEN_FAILED', 'MODULE_NOT_FOUND', 'ENOENT', 'EACCES'])(
     throw new Error('fixture did not fail');
   },
 );
+
+it('keeps read-only native infrastructure initialization distinct from an owned storage failure', () => {
+  const cause = Object.assign(new Error('Synthetic constructor fault'), {
+    code: 'ERR_DLOPEN_FAILED',
+  });
+  faults.failure = cause;
+  try {
+    openReadOnlyClient('fixture.db');
+    throw new Error('Expected read-only opener to refuse');
+  } catch (error) {
+    expect(error).toBeInstanceOf(DbOpenError);
+    if (!(error instanceof DbOpenError)) throw error;
+    expect(error.cause).toBe(cause);
+    expect(isOwnedStorageFailure(error)).toBe(false);
+  }
+});

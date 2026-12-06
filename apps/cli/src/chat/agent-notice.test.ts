@@ -22,7 +22,7 @@ import {
   wrappedTools,
 } from './agent-notice.js';
 import { boundAgentView, type BoundAgentView } from './bound-agent-view.js';
-import { buildDefaultChatAgent } from './default-agent.js';
+import { buildDefaultChatAgent, RECOGNISED_BUILT_IN_DEFINITIONS } from './default-agent.js';
 
 /**
  * The pure field formatting of the bound agent (ADR-0140 §3), what is left of the `/agent` sheet (MVP-11 step 4b retired the sheet; the popup
@@ -257,21 +257,47 @@ describe('the tools this chat does not offer, and the file the agent was read fr
           'make_directory',
           'move_file',
           'delete_file',
+          'text_perspectives',
+          'author_workflow',
+          'run_workflow',
         ].includes(tool),
     );
     const view = hostView(agent, wired);
-    expect(declared).toHaveLength(16);
+    expect(declared).toHaveLength(25);
     for (const [name, text] of [
       ['the sheet at 80×24', texts(fieldsAt(view, SIZES[0])).join('\n')],
       ['the notice', agentNotice(view)],
     ] as const) {
-      expect(text, name).toMatch(/Tools\s+7 of 16 offered:/u);
+      expect(text, name).toMatch(/Tools\s+13 of 25 offered:/u);
       expect(text, name).toContain(`run_command ${NOT_WIRED_MARK}`);
       expect(text, name).toContain(`ask_user ${NOT_WIRED_MARK}`);
       // The names that are offered are what a cut leaves out, shown by one `…`, and the order of what stays is the declared order.
       expect(text.indexOf('run_command'), name).toBeLessThan(text.indexOf('ask_user'));
     }
     expect(texts(fieldsAt(view, SIZES[0])).join('\n')).toContain('…');
+  });
+
+  it('labels the built-in text perspectives capability as conditional even when wired', () => {
+    const agent = buildDefaultChatAgent('claude-sonnet-4-6', undefined, 'anthropic');
+    const text = boundToolsText(hostView(agent, agent.tools ?? []));
+    expect(text).toContain('text_perspectives (Auto, supplied text only)');
+  });
+
+  it('discloses the verified runtime capability on a legacy built-in definition and refuses unsupported routes honestly', () => {
+    const agent = buildDefaultChatAgent('claude-sonnet-4-6', undefined, 'anthropic');
+    const legacy = RECOGNISED_BUILT_IN_DEFINITIONS.find(
+      (definition) => !definition.tools.includes('text_perspectives'),
+    );
+    if (legacy === undefined) throw new Error('missing legacy definition');
+    const older = { ...agent, system_prompt: legacy.systemPrompt, tools: [...legacy.tools] };
+    expect(boundToolsText(hostView(older, [...legacy.tools, 'text_perspectives']))).toContain(
+      'text_perspectives (runtime; Auto, supplied text only)',
+    );
+    expect(
+      boundToolsText(
+        hostView(agent, agent.tools?.filter((id) => id !== 'text_perspectives') ?? []),
+      ),
+    ).toContain(`text_perspectives ${NOT_WIRED_MARK}`);
   });
 
   it('never splits a mark over two lines, at any width a sheet is drawn at', () => {

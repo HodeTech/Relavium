@@ -35,6 +35,12 @@ export const SETTINGS_SECTIONS = [
     effect: 'Set when a chat, task or command pauses or stops.',
   },
   {
+    id: 'delegation',
+    label: 'Agents & budgets',
+    effect:
+      'Choose how many delegated workers may run at once, how deep they may delegate, and an optional cost or token budget for the chat and for each worker.',
+  },
+  {
     id: 'context',
     label: 'Context & memory',
     effect: 'Manage context compaction, instructions, skills, Notes and recovery for file edits.',
@@ -76,11 +82,18 @@ type EditableFields = {
     | 'mouse'
     | 'copy_on_select'
     | 'show_banner'
+    | 'export_hint'
     | 'attention_bell'
     | 'auto_compact'
     | 'compact_threshold'
     | 'node_test_confinement'
-    | 'prompt_cache';
+    | 'prompt_cache'
+    | 'chat_max_cost_microcents'
+    | 'chat_max_total_tokens'
+    | 'delegation_max_active'
+    | 'delegation_max_depth'
+    | 'delegation_child_max_cost_microcents'
+    | 'delegation_child_max_total_tokens';
   instructions: 'enabled' | 'load_global';
   notes: 'capture';
   skills: 'enabled';
@@ -117,6 +130,14 @@ export type OperatorSetting = SettingLocation &
         };
         readonly chatLimit?: ChatLimitKey;
         readonly unit?: 'percent';
+        /** What `0` reads as when it is a meaningful "off" rather than a number (`Off`, `Unlimited`). */
+        readonly zeroLabel?: string;
+      }
+    | {
+        /** A USD amount entered in dollars and stored as integer micro-cents. `0` is off. */
+        readonly kind: 'money';
+        readonly default: number;
+        readonly bounds: { readonly min: number; readonly max: number };
       }
     | {
         readonly kind: 'choice';
@@ -182,6 +203,81 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     timing: 'chat',
   },
   {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'delegation_max_active',
+    label: 'Live workers',
+    detail:
+      'The most delegated workers that may run at once across this chat’s tree. 0 is unlimited; a project can only lower this ceiling.',
+    kind: 'count',
+    default: 20,
+    bounds: { min: 0, max: 256, suggested: 20 },
+    zeroLabel: 'Unlimited',
+    timing: 'chat',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'delegation_max_depth',
+    label: 'Delegation depth',
+    detail:
+      'How far work may nest: 1 is a chat and its direct workers, 2 lets a worker start its own worker, and 3 allows one more level (the contract maximum).',
+    kind: 'count',
+    default: 3,
+    bounds: { min: 1, max: 3, suggested: 3 },
+    timing: 'chat',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'chat_max_cost_microcents',
+    label: 'Chat cost budget',
+    detail:
+      'A USD cap for the whole chat, checked before each provider call. Off means no cost cap; a project can only lower this amount.',
+    kind: 'money',
+    default: 0,
+    bounds: { min: 0, max: 900_000_000_000_000 },
+    timing: 'chat',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'chat_max_total_tokens',
+    label: 'Chat token budget',
+    detail:
+      'Stop new user turns once the chat’s recorded input and output tokens reach this number. Off means no token cap.',
+    kind: 'count',
+    default: 0,
+    bounds: { min: 0, max: 1_000_000_000_000, suggested: 1_000_000 },
+    zeroLabel: 'Off',
+    timing: 'chat',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'delegation_child_max_cost_microcents',
+    label: 'Worker cost budget',
+    detail:
+      'A USD cap for each delegated worker’s own session. Off means the worker has no separate cost slice.',
+    kind: 'money',
+    default: 0,
+    bounds: { min: 0, max: 900_000_000_000_000 },
+    timing: 'chat',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'delegation_child_max_total_tokens',
+    label: 'Worker token budget',
+    detail:
+      'Stop a delegated worker before its next turn once its recorded tokens reach this number. Off means no worker token cap.',
+    kind: 'count',
+    default: 0,
+    bounds: { min: 0, max: 1_000_000_000, suggested: 100_000 },
+    zeroLabel: 'Off',
+    timing: 'chat',
+  },
+  {
     section: 'terminal',
     table: 'preferences',
     name: 'alt_screen',
@@ -221,6 +317,16 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     kind: 'toggle',
     default: true,
     timing: 'restart',
+  },
+  {
+    section: 'terminal',
+    table: 'preferences',
+    name: 'export_hint',
+    label: 'Workflow export hint',
+    detail: 'Show a brief /export tip after the first successful exchange in a new chat.',
+    kind: 'toggle',
+    default: true,
+    timing: 'chat',
   },
   {
     section: 'terminal',
@@ -480,6 +586,13 @@ export function settingValueFits(row: OperatorSetting, value: SettingValue): boo
       return (
         typeof value === 'number' &&
         Number.isInteger(value) &&
+        value >= row.bounds.min &&
+        value <= row.bounds.max
+      );
+    case 'money':
+      return (
+        typeof value === 'number' &&
+        Number.isSafeInteger(value) &&
         value >= row.bounds.min &&
         value <= row.bounds.max
       );

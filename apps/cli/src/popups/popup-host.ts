@@ -331,8 +331,16 @@ export interface PopupHostSnapshot {
 export interface PopupHost {
   readonly subscribe: (listener: () => void) => () => void;
   readonly getSnapshot: () => PopupHostSnapshot;
-  /** Open a popup because the person asked for it (a command they typed or chose). The only way a popup opens. */
-  readonly openForUser: (spec: PopupSpec, handlers?: PopupHandlers) => PopupOpenResult;
+  /**
+   * Open a popup because the person asked for it (a command they typed or chose). The only way a popup opens.
+   * `allowTurn` is reserved for a read/stop inspection (the activity view) that must remain available while a
+   * turn streams; every other refusal (a card, a sheet, an armed key, another popup) still applies.
+   */
+  readonly openForUser: (
+    spec: PopupSpec,
+    handlers?: PopupHandlers,
+    options?: { readonly allowTurn?: boolean },
+  ) => PopupOpenResult;
   /** One key the host's reader routed here while a popup is open. `false` (and nothing happens) with none open. */
   readonly input: (input: string, key: PopupKey) => boolean;
   /** One bracketed paste. Typed text goes only into a text field, so it lands in a filter or nowhere. */
@@ -1050,7 +1058,11 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         if (live === undefined || stepIndex < 0 || stepIndex >= live.frame.steps.length)
           return false;
         live.frame = withContent(live.frame, stepIndex, content, controls, enter);
-        if (entry !== undefined && live.frame.spec.steps[stepIndex]?.integerEntry === true)
+        if (
+          entry !== undefined &&
+          (live.frame.spec.steps[stepIndex]?.integerEntry === true ||
+            live.frame.spec.steps[stepIndex]?.textEntry === true)
+        )
           live.frame = withEntry(live.frame, stepIndex, entry);
         if (stepIndex === live.frame.stepIndex)
           live.loadingSince = content.kind === 'loading' ? now() : undefined;
@@ -1325,7 +1337,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       return () => listeners.delete(listener);
     },
     getSnapshot: () => snapshot,
-    openForUser: (spec, handlers = {}) => {
+    openForUser: (spec, handlers = {}, options = {}) => {
       if (disposed) return { opened: false, reason: 'closed' };
       if (stack.length > 0) {
         notify(refusedOpenText(spec.title, 'popup-open'));
@@ -1333,7 +1345,8 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       }
       // No gate bound is no permission: a host that never said what may not open (or unbound it) opens nothing, as no visibility check sees nothing.
       const refusal = gate === undefined ? 'closed' : gate();
-      if (refusal !== undefined) {
+      // The activity view is an inspection surface: a running turn must not hide it. Every other reason still refuses.
+      if (refusal !== undefined && (refusal !== 'turn-running' || options.allowTurn !== true)) {
         notify(refusedOpenText(spec.title, refusal));
         return { opened: false, reason: refusal };
       }

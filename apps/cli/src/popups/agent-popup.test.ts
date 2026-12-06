@@ -5,7 +5,7 @@
 import type { Agent } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
-import { agentNotice, NOT_WIRED_MARK } from '../chat/agent-notice.js';
+import { agentNotice } from '../chat/agent-notice.js';
 import { boundAgentView, type BoundAgentView } from '../chat/bound-agent-view.js';
 import { buildDefaultChatAgent } from '../chat/default-agent.js';
 import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
@@ -118,9 +118,10 @@ describe('the fields', () => {
     expect(body).toMatch(/Name\s+Relavium chat · the built-in chat agent/u);
     expect(body).toMatch(/Temperature\s+not set/u);
     expect(body).toMatch(/Reasoning effort\s+not set/u);
-    expect(body).toContain(`1 of 16 offered: read_file,`);
-    // Fifteen tools are marked, and a mark is never split from its name over two lines.
-    expect(body.split(NOT_WIRED_MARK).length - 1).toBe(15);
+    expect(body).toContain(`1 of 25 offered: read_file,`);
+    // Twenty-two tools are marked, and a mark is never split from its name over two lines. The mark's own
+    // words may wrap, so the count is on its opening phrase.
+    expect(body.split('(not available').length - 1).toBe(24);
     expect(body).not.toMatch(/File\s/u);
   });
 

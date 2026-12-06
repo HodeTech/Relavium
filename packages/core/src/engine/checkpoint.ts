@@ -25,10 +25,13 @@ import type {
   LlmProviderId,
   MediaBilledModality,
   RunEvent,
+  RunDispatchBlockedEvent,
+  DispatchContinuationBasis,
   RunStatus,
 } from '@relavium/shared';
 
 import {
+  CorruptRunEventError,
   UsageCoverageFold,
   type UsageCoverageSnapshot,
   RunSuspensionReducer,
@@ -137,6 +140,12 @@ export interface CheckpointState {
    */
   readonly admittedInputs: Readonly<Record<string, unknown>>;
   readonly executionMode: ExecutionMode;
+  /** Durable admission event (ADR-0195); absent for historical unmarked runs. */
+  readonly catalogAdmissionVersion?: number;
+  /** Exact admission suspension, if still held; never a synthetic gate or job. */
+  readonly pendingDispatchHold?: RunDispatchBlockedEvent;
+  /** Continued dispatches not yet started/settled, with their original attempt and deadline. */
+  readonly releasedDispatchBasis?: readonly DispatchContinuationBasis[];
   /** Per-vertex settled/paused state; a vertex absent here is `pending` (never started, or running at crash). */
   readonly nodeStates: ReadonlyMap<string, CheckpointNodeState>;
   /** Convenience projection of the `completed` vertices (the engine derives `pending` from the plan). */
@@ -289,6 +298,18 @@ function applyRunEvent(acc: ReconAccumulator, event: RunEvent): void {
     acc.runStatus = 'running';
     return;
   }
+  if (event.type === 'run:dispatch_blocked') {
+    acc.runStatus = 'paused';
+    return;
+  }
+  if (event.type === 'run:dispatch_released' && event.disposition === 'continue') {
+    acc.runStatus =
+      acc.suspensions.pendingGates(event.runId).length > 0 ||
+      acc.suspensions.pendingMediaJobs(event.runId).length > 0
+        ? 'paused'
+        : 'running';
+    return;
+  }
   const status = RUN_STATUS_BY_EVENT[event.type];
   if (status !== undefined) {
     acc.runStatus = status;
@@ -418,6 +439,49 @@ export function reconstructCheckpointState(
   return reconstructor.finish();
 }
 
+/** Marked admission is a contiguous, single-run prefix. */
+function verifyReplayAdmissionEvent(
+  acc: ReconAccumulator,
+  event: RunEvent,
+  eventCount: number,
+  catalogAdmissionVersion: number | undefined,
+): number | undefined {
+  if (catalogAdmissionVersion !== undefined && event.runId !== acc.runId)
+    throw new CorruptRunEventError(
+      acc.runId,
+      event.sequenceNumber,
+      event.type,
+      new Error('a marked dispatch history cannot contain another run identity'),
+    );
+  if (event.type === 'run:admission_contract') {
+    if (
+      eventCount !== 1 ||
+      !acc.started ||
+      acc.runId !== event.runId ||
+      acc.lastSequenceNumber !== 0 ||
+      event.sequenceNumber !== 1 ||
+      !Number.isSafeInteger(event.version) ||
+      event.version < 1 ||
+      catalogAdmissionVersion !== undefined
+    )
+      throw new CorruptRunEventError(
+        event.runId,
+        event.sequenceNumber,
+        event.type,
+        new Error('the admission contract must be the contiguous event after the run start'),
+      );
+    return event.version;
+  } else if (event.type === 'run:started' && catalogAdmissionVersion !== undefined) {
+    throw new CorruptRunEventError(
+      event.runId,
+      event.sequenceNumber,
+      event.type,
+      new Error('the admission contract cannot be followed by a second run start'),
+    );
+  }
+  return catalogAdmissionVersion;
+}
+
 export function createCheckpointReconstructor(): {
   readonly apply: (event: RunEvent) => void;
   readonly finish: () => CheckpointState | undefined;
@@ -444,9 +508,18 @@ export function createCheckpointReconstructor(): {
     nodeLife: new NodeLifeClockReducer(),
   };
 
+  let catalogAdmissionVersion: number | undefined;
+  let eventCount = 0;
   let ledgerUnpricedCalls = 0;
   let snapshotUnpricedCalls = 0;
   const apply = (event: RunEvent): void => {
+    catalogAdmissionVersion = verifyReplayAdmissionEvent(
+      acc,
+      event,
+      eventCount,
+      catalogAdmissionVersion,
+    );
+    eventCount++;
     if (event.type === 'cost:attempt_settled' && event.priced === false) ledgerUnpricedCalls++;
     snapshotUnpricedCalls = Math.max(snapshotUnpricedCalls, event.cumulativeUnpricedCalls ?? 0);
     coverage.apply(event);
@@ -485,10 +558,28 @@ export function createCheckpointReconstructor(): {
         event.cumulativeCostMicrocents,
       );
     }
+    let transition: GateTransition | undefined;
+    try {
+      transition = acc.suspensions.apply(event);
+      if (event.type === 'run:dispatch_blocked') {
+        // A settled or separately paused node cannot be a newly runnable dispatch.
+        for (const node of event.nodes) {
+          if (acc.nodeStates.has(node.nodeId))
+            throw new RunSuspensionCorruptionError('dispatch_hold_conflict');
+        }
+      }
+    } catch (cause) {
+      if (!(cause instanceof RunSuspensionCorruptionError)) throw cause;
+      throw new CorruptRunEventError(
+        event.runId ?? acc.runId,
+        event.sequenceNumber,
+        event.type,
+        cause,
+      );
+    }
     applyRunEvent(acc, event);
     applyNodeEvent(acc, event);
     applyMediaJobEvent(acc, event);
-    const transition = acc.suspensions.apply(event);
     acc.nodeLife.apply(event, transition);
     applyGateEvent(acc, transition);
     if (event.type === 'budget:paused') {
@@ -505,6 +596,19 @@ export function createCheckpointReconstructor(): {
     if (!acc.started) {
       return undefined;
     }
+    try {
+      acc.suspensions.assertReplayComplete(acc.runId);
+    } catch (cause) {
+      if (!(cause instanceof RunSuspensionCorruptionError)) throw cause;
+      throw new CorruptRunEventError(
+        acc.runId,
+        acc.lastSequenceNumber,
+        'run:dispatch_released',
+        cause,
+      );
+    }
+    const pendingDispatchHold = acc.suspensions.pendingDispatchHold(acc.runId);
+    const releasedDispatchBasis = acc.suspensions.releasedDispatchBasis(acc.runId);
     const completedNodeIds = [...acc.nodeStates]
       .filter(([, s]) => s.status === 'completed')
       .map(([id]) => id);
@@ -519,6 +623,9 @@ export function createCheckpointReconstructor(): {
       startedAtMs: acc.startedAtMs,
       admittedInputs: acc.admittedInputs,
       executionMode: acc.executionMode,
+      ...(catalogAdmissionVersion === undefined ? {} : { catalogAdmissionVersion }),
+      ...(pendingDispatchHold === undefined ? {} : { pendingDispatchHold }),
+      ...(releasedDispatchBasis.length === 0 ? {} : { releasedDispatchBasis }),
       nodeStates: acc.nodeStates,
       completedNodeIds,
       pendingGates: acc.suspensions.pendingGates(acc.runId).map((gate) => ({

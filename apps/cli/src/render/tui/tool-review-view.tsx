@@ -1,3 +1,5 @@
+import { Placed } from '../../popups/popup-slot.js';
+import { topCursor } from './tool-review-scroll.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
 import { approvalReasonWords } from '../../chat/approval-why.js';
 import { armApprovalBell } from './approval-bell.js';
@@ -139,6 +141,8 @@ export function toolReviewIdentity(
 export function ToolReviewHost(
   props: Readonly<{
     store: ChatStoreController;
+    /** Only read-only inspection is placed over the conversation. Approval keeps its own frame. */
+    overlay?: boolean;
     size: { cols: number; rows: number };
     hasCustody: () => boolean;
     clipboard?: ClipboardWriter | undefined;
@@ -234,7 +238,7 @@ export function ToolReviewHost(
   }, [props.size.cols, props.size.rows, props.store, acknowledgement]);
   // The size the page is projected for: the terminal's for the card, the inspection popup's for the full view and the call list (ADR-0148 §7),
   // from the one geometry that also sizes the popup's frame below.
-  const pageSize = reviewPageSize(review, props.size);
+  const pageSize = reviewPageSize(snapshot, props.size);
   const identity = reviewIdentity(snapshot, pageSize.cols);
   // The rows the card is built from carry glyphs of the table: the plain forms when colour is explicitly off (an absent `color` is the Unicode
   // form, as a view mounted without the prop always drew), and none of them is wider than its Unicode glyph, so the measured frame is the same.
@@ -248,6 +252,7 @@ export function ToolReviewHost(
     if (review === undefined) acknowledgement.invalidate();
     if (
       review === undefined ||
+      (props.overlay === true && review.kind !== 'details') ||
       !reviewTerminalFits(props.size) ||
       blocked === review ||
       page?.valid === false ||
@@ -257,13 +262,22 @@ export function ToolReviewHost(
     if (!acknowledgement.commit(review, ref.current, () => app.waitUntilRenderFlush()))
       setBlocked(review);
   });
-  if (review === undefined) return null;
+  if (review === undefined || (props.overlay === true && review.kind !== 'details')) return null;
+  const overlay = props.overlay === true && review.kind === 'details';
   if (!reviewTerminalFits(props.size))
-    return <Text>{reviewExitHint(review, TERMINAL_TOO_SMALL_TEXT, props.size.cols)}</Text>;
+    return (
+      <InspectionNotice
+        overlay={overlay}
+        columns={props.size.cols}
+        text={reviewExitHint(review, TERMINAL_TOO_SMALL_TEXT, props.size.cols)}
+      />
+    );
   if (blocked === review || page?.valid === false || identity?.valid === false)
     return (
-      <Text>
-        {reviewExitHint(
+      <InspectionNotice
+        overlay={overlay}
+        columns={props.size.cols}
+        text={reviewExitHint(
           review,
           reviewUnavailableText({
             identityInvalid: identity?.valid === false,
@@ -272,7 +286,7 @@ export function ToolReviewHost(
           }),
           props.size.cols,
         )}
-      </Text>
+      />
     );
   if (review.screen === 'card') {
     // The docked card (ADR-0129): the conversation stays above it, so this root draws only the card.
@@ -295,11 +309,54 @@ export function ToolReviewHost(
   }
   // The full view and the call list: the large inspection popup the sheet owns (ADR-0148 §7), the page drawn inside its frame. The terminal
   // fits (checked above), so the popup's geometry exists.
+  const detail = review.kind === 'details' && review.screen === 'full';
+  const baseGeometry = inspectionGeometryForReview(snapshot, props.size);
+  const top = review.document === undefined ? undefined : topCursor(review.document);
+  const compact =
+    detail &&
+    page !== undefined &&
+    page.next === undefined &&
+    top !== undefined &&
+    review.cursor.line === top.line &&
+    review.cursor.offset === top.offset &&
+    chrome !== undefined;
+  // A short read-only page already shows everything. Do not advertise inert
+  // paging controls; the same full page geometry still drives copy/search.
+  const omitScrollLegend =
+    compact &&
+    (chrome?.legends.nav.length ?? 0) > 0 &&
+    (review.document?.changeStarts.length ?? 0) === 0;
+  const shownChrome =
+    chrome === undefined || !omitScrollLegend
+      ? chrome
+      : {
+          ...chrome,
+          nav: chrome.nav.slice(1),
+          legends: { ...chrome.legends, nav: chrome.legends.nav.slice(1) },
+          rows: chrome.rows - 1,
+        };
+  const geometry =
+    compact && baseGeometry !== undefined && shownChrome !== undefined
+      ? {
+          ...baseGeometry,
+          box: {
+            ...baseGeometry.box,
+            height: Math.min(baseGeometry.box.height, shownChrome.rows + page.rows.length + 2),
+          },
+        }
+      : baseGeometry;
   return (
     <InspectionFrame
-      geometry={inspectionGeometry(props.size)}
+      geometry={geometry}
+      overlay={overlay}
+      center={compact && props.waitClock === 'ticking'}
+      terminalRows={props.size.rows}
       columns={props.size.cols}
-      title={inspectionTitle(review.kind, review.facts !== undefined)}
+      title={
+        review.detailsOrigin === 'transcript'
+          ? 'Tool details'
+          : inspectionTitle(review.kind, review.facts !== undefined)
+      }
       origin={inspectionOrigin(review.kind)}
       color={props.color === true}
       plain={plain}
@@ -315,15 +372,16 @@ export function ToolReviewHost(
           plain={plain}
         />
       ) : (
-        chrome !== undefined && (
+        shownChrome !== undefined && (
           <ReviewScreen
             review={review}
             page={page}
-            chrome={chrome}
+            chrome={shownChrome}
             columns={pageSize.cols}
             rows={pageSize.rows}
             color={props.color === true}
             plain={plain}
+            compact={compact}
           />
         )
       )}
@@ -337,25 +395,46 @@ export function ToolReviewHost(
  * drawn in. Below the popup's floor the terminal's (nothing is drawn there but the refusal).
  */
 export function reviewPageSize(
-  review: ToolReviewState | undefined,
+  snapshot: ChatStoreSnapshot,
   size: { readonly cols: number; readonly rows: number },
 ): { readonly cols: number; readonly rows: number } {
-  if (review === undefined || review.screen === 'card') return size;
-  return inspectionGeometry(size)?.page ?? size;
+  if (snapshot.review === undefined || snapshot.review.screen === 'card') return size;
+  return inspectionGeometryForReview(snapshot, size)?.page ?? size;
+}
+
+// Grow a read-only frame only when the selected tool's complete identity needs
+// more than the preferred width. Approval keeps its original geometry.
+function inspectionGeometryForReview(
+  snapshot: ChatStoreSnapshot,
+  size: { readonly cols: number; readonly rows: number },
+): InspectionGeometry | undefined {
+  const review = snapshot.review;
+  const id =
+    review?.kind === 'details' && review.screen === 'full' && review.callId !== undefined
+      ? snapshot.toolDisplays.get(review.callId)?.toolId
+      : undefined;
+  return inspectionGeometry(
+    size,
+    review?.kind === 'details',
+    id === undefined ? 112 : displayWidth('tool ' + escaped(id)) + 2,
+  );
 }
 
 /**
  * The inspection popup's frame (ADR-0148 §7): a box of the popup's size, `columns − 2` by `rows − 1`, centred, with its top edge (the popup's
  * name and where it came from), the screen across the box's whole width, and its bottom edge. The measured-frame acknowledgement is handed the
  * CONTENT node (`contentRef`), which has no fixed size of its own: a row one cell too wide wraps and an extra row is an extra row, and either makes
- * it taller than the box, which the acknowledgement refuses (Allow stays locked). The box is in the flow, in the body's place (the chat is hidden
- * while it is open), in both renderers: it is as tall as the full screen it replaces was, so nothing can be drawn over it.
+ * it taller than the box, which the acknowledgement refuses (Allow stays locked). Approval stays in the flow; read-only inspection uses the
+ * shared overlay slot in the alternate screen. Inline always replaces the live body.
  */
 function InspectionFrame(
   props: Readonly<{
     /** Absent below the popup's floor, where the host has drawn the refusal already: nothing is drawn. */
     geometry: InspectionGeometry | undefined;
     columns: number;
+    overlay?: boolean;
+    center?: boolean;
+    terminalRows?: number;
     title: string;
     origin: string;
     color: boolean;
@@ -370,28 +449,58 @@ function InspectionFrame(
     inspectionTopEdge(props.title, props.origin, box.width),
   );
   const bottom = withGlyphForm(props.plain, () => inspectionBottomEdge(box.width));
+  const center = props.overlay === true || props.center === true;
+  const topOffset = center
+    ? Math.max(0, Math.floor(((props.terminalRows ?? box.height) - box.height - 1) / 2))
+    : 0;
+  const left = Math.max(0, Math.floor((props.columns - box.width) / 2));
   return (
-    <Box
-      width={box.width}
-      height={box.height}
-      marginLeft={Math.max(0, Math.floor((props.columns - box.width) / 2))}
-      flexDirection="column"
-      flexShrink={0}
+    <Placed
+      placement={props.overlay === true ? 'overlay' : 'replace'}
+      left={left}
+      top={topOffset}
+      {...(props.overlay === true ? { opaqueSize: box } : {})}
     >
-      <Box ref={props.contentRef} flexDirection="column" flexGrow={1} flexShrink={0}>
-        <Text wrap="truncate-end">
-          <Text {...dimProps(props.color)}>{top.lead}</Text>
-          <EmphText emphasis="bold">{top.title}</EmphText>
-          <Text {...dimProps(props.color)}>{top.rest}</Text>
-        </Text>
-        <Box flexDirection="column" flexGrow={1}>
-          {props.children}
+      <Box
+        width={box.width}
+        height={box.height}
+        marginTop={props.overlay === true ? 0 : topOffset}
+        marginLeft={props.overlay === true ? 0 : left}
+        flexDirection="column"
+        flexShrink={0}
+      >
+        <Box ref={props.contentRef} flexDirection="column" flexGrow={1} flexShrink={0}>
+          <Text wrap="truncate-end">
+            <Text {...dimProps(props.color)}>{top.lead}</Text>
+            <EmphText emphasis="bold">{top.title}</EmphText>
+            <Text {...dimProps(props.color)}>{top.rest}</Text>
+          </Text>
+          <Box flexDirection="column" flexGrow={1}>
+            {props.children}
+          </Box>
+          <Text {...dimProps(props.color)} wrap="truncate-end">
+            {bottom}
+          </Text>
         </Box>
-        <Text {...dimProps(props.color)} wrap="truncate-end">
-          {bottom}
-        </Text>
       </Box>
-    </Box>
+    </Placed>
+  );
+}
+
+/** A refusal stays dismissible even when the terminal cannot fit the inspection frame. */
+function InspectionNotice(
+  props: Readonly<{ overlay: boolean; columns: number; text: string }>,
+): ReactElement {
+  if (!props.overlay) return <Text>{props.text}</Text>;
+  return (
+    <Placed placement="overlay" left={0} top={0}>
+      <Text wrap="truncate-end">
+        {props.text
+          .split('\n')
+          .map((row) => row + ' '.repeat(Math.max(0, props.columns - displayWidth(row))))
+          .join('\n')}
+      </Text>
+    </Placed>
   );
 }
 
@@ -406,13 +515,13 @@ export function reviewScreen(
   canCopy: boolean,
   identity: Pick<ReviewPage, 'rows' | 'valid'> | undefined = reviewIdentity(
     snapshot,
-    reviewPageSize(snapshot.review, terminal).cols,
+    reviewPageSize(snapshot, terminal).cols,
   ),
   /** The answer lockout holds the grants now (the store's `answerLock`): the full view's grants row reads `(wait)`. */
   locked = false,
 ): { readonly page: ReviewPage | undefined; readonly chrome: FullChrome | undefined } {
   // The full view's page is projected for the inspection popup it is drawn in (ADR-0148 §7); the card's for the terminal.
-  const size = reviewPageSize(snapshot.review, terminal);
+  const size = reviewPageSize(snapshot, terminal);
   const review = snapshot.review;
   if (review === undefined) return { page: undefined, chrome: undefined };
   if (review.screen !== 'full')
@@ -465,6 +574,7 @@ function buildFullChrome(
   return fullChrome({
     kind: review.kind,
     title: reviewTitle(review),
+    transcriptDetails: review.detailsOrigin === 'transcript',
     columns,
     document,
     identity: identity?.rows ?? [],
@@ -1057,10 +1167,12 @@ function ReviewScreen({
   rows,
   color,
   plain,
+  compact = false,
 }: Readonly<{
   review: ToolReviewState;
   page: ReviewPage | undefined;
   chrome: FullChrome;
+  compact?: boolean;
   columns: number;
   rows: number;
   color: boolean;
@@ -1070,8 +1182,8 @@ function ReviewScreen({
   const document = review.document;
   const target = chrome.hasTarget ? toolReviewTarget(review, columns, rows) : undefined;
   const targetText = withoutLabel(target?.rows[0] ?? '', 'target');
-  const body = fullBodyRows(rows, chrome.rows);
   const drawn = page?.rows.length ?? 0;
+  const body = compact ? drawn : fullBodyRows(rows, chrome.rows);
   const targetEllipsis = target?.next !== undefined || (target?.rows.length ?? 0) > 1 ? ' …' : '';
   return (
     <>

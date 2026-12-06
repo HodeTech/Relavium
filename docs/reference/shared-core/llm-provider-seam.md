@@ -24,6 +24,8 @@ dry reference for the types and the normalization rules.
 
 The proposed MVP-9 [protocol profiles](provider-protocol-profiles.md) describe
 the new adapter mappings and qualification fixtures behind this same seam.
+The [signed catalog](signed-model-catalog.md) supplies portable metadata and
+route candidates to the proposed [provider resolution flow](provider-and-model-resolution.md).
 
 ## Request data ownership
 

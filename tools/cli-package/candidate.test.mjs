@@ -749,12 +749,12 @@ test('the candidate installs offline, frozen and without lifecycle scripts', asy
 function linkedCandidate() {
   const root = fresh('candidate');
   mkdirSync(join(root, 'node_modules'));
-  for (const name of ['shared', 'llm', 'core', 'db', 'mcp']) {
+  for (const name of ['shared', 'llm', 'core', 'authoring', 'db', 'mcp']) {
     mkdirSync(join(root, 'packages', name), { recursive: true });
   }
   const scope = join(root, 'apps', 'cli', 'node_modules', '@relavium');
   mkdirSync(scope, { recursive: true });
-  for (const name of ['shared', 'llm', 'core', 'db', 'mcp']) {
+  for (const name of ['shared', 'llm', 'core', 'authoring', 'db', 'mcp']) {
     symlinkSync(join(root, 'packages', name), join(scope, name), linkKind);
   }
   return root;
@@ -825,12 +825,14 @@ function preparation({
 } = {}) {
   const repository = fresh('source');
   write(join(repository, 'package.json'), '{}\n');
-  for (const name of ['shared', 'llm', 'core', 'db', 'mcp']) {
+  for (const name of ['shared', 'llm', 'core', 'authoring', 'db', 'mcp']) {
     write(join(repository, 'packages', name, 'package.json'), '{}\n');
   }
   const files = [
     'package.json',
-    ...['shared', 'llm', 'core', 'db', 'mcp'].map((name) => `packages/${name}/package.json`),
+    ...['shared', 'llm', 'core', 'authoring', 'db', 'mcp'].map(
+      (name) => `packages/${name}/package.json`,
+    ),
   ];
   const candidate = fresh('candidate');
   const store = fresh('store');
@@ -907,7 +909,7 @@ function preparation({
     else mkdirSync(join(candidate, 'node_modules'), { recursive: true });
     const scope = join(candidate, 'apps', 'cli', 'node_modules', '@relavium');
     mkdirSync(scope, { recursive: true });
-    for (const name of ['shared', 'llm', 'core', 'db', 'mcp']) {
+    for (const name of ['shared', 'llm', 'core', 'authoring', 'db', 'mcp']) {
       const owner = misLink === 'engine' && name === 'core' ? repository : candidate;
       symlinkSync(join(owner, 'packages', name), join(scope, name), linkKind);
     }
@@ -943,7 +945,7 @@ test('candidate preparation copies, re-checks identity, installs and verifies li
   });
   // The install runs in the isolated environment it was given, never the caller's own.
   assert.equal(ports.installOptions().env, env);
-  assert.deepEqual(identity, { source: SHA, dirty: false, files: 6 });
+  assert.deepEqual(identity, { source: SHA, dirty: false, files: 7 });
   assert.deepEqual(ports.events, [
     'git --no-replace-objects rev-parse HEAD',
     `git ${READ()}status --porcelain=v1 -z --untracked-files=all`,
@@ -956,6 +958,7 @@ test('candidate preparation copies, re-checks identity, installs and verifies li
     `git --no-replace-objects ls-tree -r -z --full-tree ${SHA}`,
     `git --no-replace-objects hash-object --no-filters -- ${[
       'package.json',
+      'authoring',
       'core',
       'db',
       'llm',
@@ -982,7 +985,9 @@ test('a copy that differs from the commit is dirty even when status reports the 
   // Whichever copied file differs.
   for (const convertedPath of [
     'package.json',
-    ...['shared', 'llm', 'core', 'db', 'mcp'].map((name) => `packages/${name}/package.json`),
+    ...['shared', 'llm', 'core', 'authoring', 'db', 'mcp'].map(
+      (name) => `packages/${name}/package.json`,
+    ),
   ]) {
     const ports = preparation({ convertedPath });
     const identity = await prepareCandidate({
@@ -994,7 +999,7 @@ test('a copy that differs from the commit is dirty even when status reports the 
       run: ports.run,
       pnpm: ports.pnpm,
     });
-    assert.deepEqual(identity, { source: SHA, dirty: true, files: 6 }, convertedPath);
+    assert.deepEqual(identity, { source: SHA, dirty: true, files: 7 }, convertedPath);
   }
   // An identity that status already calls dirty is not checked again.
   const dirty = preparation({ status: ' M package.json\0', statusAfterCopy: ' M package.json\0' });
@@ -1188,7 +1193,7 @@ test('a modified or unchecked source makes the prepared identity dirty', async (
       run: ports.run,
       pnpm: ports.pnpm,
     });
-    assert.deepEqual(identity, { source: SHA, dirty: true, files: 6 });
+    assert.deepEqual(identity, { source: SHA, dirty: true, files: 7 });
   }
 });
 
@@ -1251,7 +1256,7 @@ test("candidate preparation applies the developer's global excludes to every lis
     run: ports.run,
     pnpm: ports.pnpm,
   });
-  assert.deepEqual(identity, { source: SHA, dirty: false, files: 6 });
+  assert.deepEqual(identity, { source: SHA, dirty: false, files: 7 });
   assert.deepEqual(
     ports.events.filter((event) => event.includes('status') || event.includes('--cached')),
     [
@@ -1374,7 +1379,7 @@ test('the copy needs an absolute, empty destination', () => {
   );
 });
 
-test('only the five engine packages may be linked as @relavium workspace packages', () => {
+test('only the six inlined packages may be linked as @relavium workspace packages', () => {
   // A link to another workspace package, even one inside the candidate, refuses.
   for (const owner of [join('apps', 'cli'), join('packages', 'core')]) {
     const root = linkedCandidate();

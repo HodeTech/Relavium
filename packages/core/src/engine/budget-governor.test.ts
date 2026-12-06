@@ -321,6 +321,38 @@ describe('BudgetGovernor', () => {
     expect(verdict.error.spentMicrocents).toBe(1_000_001);
   });
 
+  it('enforces externally recorded nested-run spend and keeps it across later engine snapshots', () => {
+    const { governor } = makeGovernor({
+      budget: { max_cost_microcents: 1_000_000, on_exceed: 'fail' },
+    });
+    governor.updateCost(900_000);
+    governor.recordExternalCost(50_000);
+    expect(governor.realizedCostMicrocents).toBe(950_000);
+    // A later parent-engine snapshot carries only the parent's own total; the external offset must survive.
+    governor.updateCost(900_000);
+    expect(governor.realizedCostMicrocents).toBe(950_000);
+    governor.updateCost(980_000);
+    expect(governor.realizedCostMicrocents).toBe(1_030_000);
+    const verdict = governor.evaluatePreEgress(requestInfo(governor, 'claude-haiku-4-5', 1));
+    expect(verdict.kind).toBe('fail');
+    if (verdict.kind !== 'fail') throw new Error('expected cap refusal');
+    expect(verdict.error.spentMicrocents).toBe(1_030_000);
+  });
+
+  it('counts an externally recorded conservative commitment in the next projection', () => {
+    const { governor } = makeGovernor({
+      budget: { max_cost_microcents: 1_000_000, on_exceed: 'fail' },
+    });
+    governor.updateCost(900_000);
+    governor.recordExternalConservativeCost(50_000);
+    expect(governor.conservativeCostMicrocents).toBe(50_000);
+    const verdict = governor.evaluatePreEgress(requestInfo(governor, 'claude-haiku-4-5', 1_000));
+    expect(verdict.kind).toBe('fail');
+    // The commitment is additive: a later engine snapshot does not erase it.
+    governor.updateCost(950_000);
+    expect(governor.conservativeCostMicrocents).toBe(50_000);
+  });
+
   it('allows a call whose estimate stays within the cap', async () => {
     const { governor, warnings } = makeGovernor();
     governor.updateCost(0);

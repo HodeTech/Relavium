@@ -21,7 +21,7 @@ import {
   type RunLeaseSummary,
   type RunSummaryRecord,
 } from '@relavium/db';
-import type { RunStatus } from '@relavium/shared';
+import type { RunEvent, RunStatus } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { seedRun } from '../test-support.js';
@@ -241,16 +241,50 @@ describe('bounded at 200 runs a status', () => {
 });
 
 describe('a paused run’s gates', () => {
-  it('reads no gate for a Home with no paused run of its own project', () => {
+  it('reads other-project pauses for admission holds only; ordinary gates remain read-only', () => {
     const { read, stateReads } = scripted([
       summary('par', 0, 'paused', THERE),
       summary('run', 0, 'running'),
     ]);
     const result = readActive(input({ reader: read }));
-    expect(stateReads).toEqual([]);
+    expect(stateReads).toEqual(['par-00000']);
     expect(rowOf(result.rows, 'par-00000')).toMatchObject({
       class: 'other-paused-elsewhere',
       actionable: false,
+    });
+  });
+
+  it('discovers a durable admission hold when the original project is not this Home', () => {
+    const row = summary('protected', 0, 'paused', THERE);
+    const timestamp = row.createdAt;
+    const events: RunEvent[] = [
+      {
+        type: 'run:started',
+        runId: row.id,
+        workflowId: row.workflowId,
+        timestamp,
+        sequenceNumber: 0,
+        inputs: {},
+        executionMode: 'local',
+      },
+      { type: 'run:admission_contract', runId: row.id, timestamp, sequenceNumber: 1, version: 2 },
+      {
+        type: 'run:dispatch_blocked',
+        runId: row.id,
+        timestamp,
+        sequenceNumber: 2,
+        reason: 'route_changed',
+        nodes: [{ nodeId: 'summary', nextAttemptNumber: 1 }],
+      },
+    ];
+    const { read } = scripted([row]);
+    const readerWithHold = { ...read, loadRunStateEvents: () => events };
+    const result = readActive(input({ reader: readerWithHold }));
+    expect(rowOf(result.rows, row.id)).toMatchObject({
+      class: 'other-paused-admission',
+      actionable: true,
+      enter: 'review-admission',
+      elsewhere: true,
     });
   });
 

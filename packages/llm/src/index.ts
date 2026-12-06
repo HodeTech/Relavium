@@ -214,7 +214,12 @@ export type {
 // `resolveProvider` (ADR-0038); the key is injected per call via `keyFor`, never here (ADR-0011).
 // `providerKind` derives the ADR-0064 protocol `kind` from a provider id (used by the later merge/refresh steps).
 // `createCustomOpenAiProvider` builds a per-provider OpenAI-compatible adapter for a custom base_url (ADR-0065 §3, S9).
-export { createCustomOpenAiProvider, defaultProviders, providerKind } from './providers.js';
+export {
+  configuredEndpointKind,
+  createCustomOpenAiProvider,
+  defaultProviders,
+  providerKind,
+} from './providers.js';
 
 // --- The generated model catalog (ADR-0071) ------------------------------------------------
 // The reasoning CONTROL is per-model data now, not a per-adapter assumption. The host projects a model's

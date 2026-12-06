@@ -1,8 +1,14 @@
-import { isOutputCombinationSupported, modelAccepts, type CapabilityFlags } from '@relavium/llm';
+import {
+  defaultProviders,
+  isOutputCombinationSupported,
+  modelAccepts,
+  type CapabilityFlags,
+} from '@relavium/llm';
 import {
   MEDIA_BILLED_MODALITIES,
   type MediaBilledModality,
   type OutputModality,
+  type Agent,
 } from '@relavium/shared';
 
 import { WorkflowValidationError, type WorkflowIssue } from './errors.js';
@@ -22,7 +28,10 @@ function isBilledModality(modality: OutputModality): modality is MediaBilledModa
  * **defers** (no error): the model is unresolvable at load time, so the binding gate is the runtime
  * per-modality `FallbackChain` pre-skip — never a silent runtime drop.
  */
-export type WorkflowModelCatalog = (modelId: string) => CapabilityFlags | undefined;
+export type WorkflowModelCatalog = (
+  modelId: string,
+  provider?: Agent['provider'],
+) => CapabilityFlags | undefined;
 
 /**
  * Host-supplied facts the load-check cannot derive from the workflow alone.
@@ -33,6 +42,15 @@ export type WorkflowModelCatalog = (modelId: string) => CapabilityFlags | undefi
  */
 export interface CatalogValidateOptions {
   readonly customEndpoint?: (node: WorkflowDefinition['workflow']['nodes'][number]) => boolean;
+  readonly customRoute?: ((provider: Agent['provider']) => boolean) | undefined;
+  /** Resume keeps the original explicit-node modality contract of persisted runs. */
+  readonly legacyModalityAdmission?: boolean;
+  /** A reusable agent has no node-level output modality declaration. */
+  readonly agentArtifact?: boolean;
+  /** An accepted durable job is polled, not newly dispatched. */
+  readonly pollingMediaNodeIds?: ReadonlySet<string>;
+  /** A settled node is never newly dispatched during resume. */
+  readonly settledNodeIds?: ReadonlySet<string>;
 }
 
 type WorkflowNode = WorkflowDefinition['workflow']['nodes'][number];
@@ -87,12 +105,15 @@ function inlineAgent(node: WorkflowNode, workflow: WorkflowDefinition) {
  * plan at load would reject a workflow the engine would have run correctly, and would contradict the promise
  * the seam doc makes about that skip.
  */
-function candidateModels(node: WorkflowNode, workflow: WorkflowDefinition): readonly string[] {
+function candidateModels(
+  node: WorkflowNode,
+  workflow: WorkflowDefinition,
+): readonly { readonly model: string; readonly provider?: Agent['provider'] | undefined }[] {
   if (node.type !== 'agent') return [];
   const agent = inlineAgent(node, workflow);
   const primary = node.model ?? agent?.model;
   if (primary === undefined) return []; // a `$ref`'d agent with no node override — defer to runtime
-  return [primary, ...(agent?.fallback_chain?.map((fallback) => fallback.model) ?? [])];
+  return [{ model: primary, provider: agent?.provider }, ...(agent?.fallback_chain ?? [])];
 }
 
 /**
@@ -128,6 +149,11 @@ function grantedTools(node: WorkflowNode, workflow: WorkflowDefinition): readonl
  * so nothing at load time can know whether a turn will carry one. That half stays the runtime gate's, and the
  * asymmetry is the honest one rather than a forgotten case.
  */
+function acceptsTools(model: string): boolean {
+  // Match the runtime request gate for official routes, including a familiar id
+  // authored on a different provider. Explicit custom routes defer separately.
+  return modelAccepts(model, 'toolCall');
+}
 function toolCapabilityIssue(
   node: WorkflowNode,
   workflow: WorkflowDefinition,
@@ -141,13 +167,19 @@ function toolCapabilityIssue(
   // different service that merely shares the id, and refusing on its strength broke the custom-endpoint
   // feature outright. Absent ⇒ official, which is every host that does not configure one.
   if (opts?.customEndpoint?.(node) === true) return undefined;
-  if (candidates.some((model) => modelAccepts(model, 'toolCall'))) return undefined;
+  if (
+    candidates.some(
+      ({ model, provider }) =>
+        (provider !== undefined && opts?.customRoute?.(provider) === true) || acceptsTools(model),
+    )
+  )
+    return undefined;
   // Two phrasings, because "model 'x' does not accept…" is wrong for a multi-entry plan (each entry was
   // checked) and "no model in this node's plan…" is needlessly indirect when there is only one.
   const subject =
     candidates.length === 1
-      ? `model '${candidates[0]}' does not accept tool definitions`
-      : `no model in this node's plan (${candidates.join(', ')}) accepts tool definitions`;
+      ? 'the model does not accept tool definitions'
+      : "no model in this node's plan accepts tool definitions";
   return {
     field: `node \`${node.id}\`.model`,
     message: `${subject}, but this node grants tools — pick a tool-capable model, add a tool-capable fallback_chain entry, or remove the grant`,
@@ -166,34 +198,163 @@ function nodeCatalogIssue(
   workflow: WorkflowDefinition,
   opts: CatalogValidateOptions | undefined,
 ): WorkflowIssue | undefined {
-  if (node.type !== 'agent') {
-    return undefined; // not an agent — nothing to load-check
-  }
-  // FIRST, and before the `node.model` guard below: the tool check resolves its own effective model
-  // (`node.model ?? agent.model`) because the common authored shape declares the model on the AGENT and
-  // leaves the node's override absent. It is also independent of the host catalog — `modelAccepts` reads the
-  // shipped snapshot directly — so the verdict is available even when the host cannot resolve capabilities.
+  if (
+    node.type !== 'agent' ||
+    opts?.pollingMediaNodeIds?.has(node.id) === true ||
+    opts?.settledNodeIds?.has(node.id) === true
+  )
+    return undefined;
   const toolIssue = toolCapabilityIssue(node, workflow, opts);
   if (toolIssue !== undefined) return toolIssue;
-  if (node.model === undefined) {
-    return undefined; // the modality checks below need an explicit node model
+  if (opts?.agentArtifact === true) return undefined;
+  const candidates = candidateModels(node, workflow);
+  const primary = candidates[0];
+  if (primary === undefined) return undefined;
+  if (opts?.legacyModalityAdmission === true && !customCandidate(node, primary, opts, true))
+    return legacyRouteIssue(node, candidates, catalog, workflow, opts);
+
+  // The runner chooses the generative route solely from the primary. It never falls back.
+  const primaryCaps = routeCapabilities(node, primary, catalog, opts, true);
+  if (primaryCaps?.media.surface === 'generative')
+    return (
+      generativeToolIssue(node, workflow) ??
+      generativeModalityIssue(node.id, node.output_modalities)
+    );
+  return chatRouteIssue(node, candidates, primaryCaps, catalog, workflow, opts);
+}
+
+type Candidate = ReturnType<typeof candidateModels>[number];
+
+function customCandidate(
+  node: WorkflowNode,
+  candidate: Candidate,
+  opts: CatalogValidateOptions | undefined,
+  primary: boolean,
+): boolean {
+  return (
+    (primary && opts?.customEndpoint?.(node) === true) ||
+    (candidate.provider !== undefined && opts?.customRoute?.(candidate.provider) === true)
+  );
+}
+
+/** Custom routes defer per-model verdicts, but use the actual protocol's chat capability matrix. */
+function routeCapabilities(
+  node: WorkflowNode,
+  candidate: Candidate,
+  catalog: WorkflowModelCatalog,
+  opts: CatalogValidateOptions | undefined,
+  primary: boolean,
+): CapabilityFlags | undefined {
+  if (!customCandidate(node, candidate, opts, primary))
+    return catalog(candidate.model, candidate.provider);
+  // The CLI's custom endpoint factory reuses these exact adapter matrices.
+  return candidate.provider === undefined
+    ? undefined
+    : defaultProviders()[candidate.provider].supports;
+}
+
+/** Old snapshots retain explicit-node admission and only known compatible chat repairs. */
+function legacyRouteIssue(
+  node: Extract<WorkflowNode, { type: 'agent' }>,
+  candidates: readonly Candidate[],
+  catalog: WorkflowModelCatalog,
+  workflow: WorkflowDefinition,
+  opts: CatalogValidateOptions | undefined,
+): WorkflowIssue | undefined {
+  const primary = candidates[0];
+  if (primary === undefined || node.model === undefined) return undefined;
+  const caps = catalog(primary.model, primary.provider);
+  if (caps === undefined) return undefined;
+  if (caps.media.surface === 'generative')
+    return (
+      generativeToolIssue(node, workflow) ??
+      generativeModalityIssue(node.id, node.output_modalities)
+    );
+  const issue = modalityIssue(node, caps);
+  if (issue === undefined) return undefined;
+
+  const needsTools = grantedToolCount(node, workflow) > 0;
+  const compatibleFallback = candidates.slice(1).some((candidate) => {
+    // A custom adapter supplies no model-level proof for the legacy compatibility exception.
+    if (customCandidate(node, candidate, opts, false)) return false;
+    return knownCompatibleChatFallback(node, candidate, catalog, needsTools);
+  });
+  return compatibleFallback ? undefined : issue;
+}
+
+function knownCompatibleChatFallback(
+  node: Extract<WorkflowNode, { type: 'agent' }>,
+  candidate: Candidate,
+  catalog: WorkflowModelCatalog,
+  needsTools: boolean,
+): boolean {
+  const fallback = catalog(candidate.model, candidate.provider);
+  return (
+    fallback !== undefined &&
+    fallback.media.surface !== 'generative' &&
+    (!needsTools || (fallback.tools && acceptsTools(candidate.model))) &&
+    modalityIssue(node, fallback) === undefined
+  );
+}
+
+/** Generative submission takes no tool definitions and never reaches a fallback. */
+function generativeToolIssue(
+  node: WorkflowNode,
+  workflow: WorkflowDefinition,
+): WorkflowIssue | undefined {
+  if (grantedToolCount(node, workflow) === 0) return undefined;
+  return {
+    field: `node \`${node.id}\`.tools`,
+    message:
+      'A generative primary cannot use tools or fall back to a chat model — remove the grant or choose a chat primary.',
+  };
+}
+
+function chatRouteIssue(
+  node: Extract<WorkflowNode, { type: 'agent' }>,
+  candidates: ReturnType<typeof candidateModels>,
+  primaryCaps: CapabilityFlags | undefined,
+  catalog: WorkflowModelCatalog,
+  workflow: WorkflowDefinition,
+  opts: CatalogValidateOptions | undefined,
+): WorkflowIssue | undefined {
+  let firstIssue: WorkflowIssue | undefined;
+  for (const [index, candidate] of candidates.entries()) {
+    const custom = customCandidate(node, candidate, opts, index === 0);
+    if (!custom && grantedToolCount(node, workflow) > 0 && !acceptsTools(candidate.model)) continue;
+    const caps =
+      index === 0 ? primaryCaps : routeCapabilities(node, candidate, catalog, opts, false);
+    if (caps === undefined) return undefined;
+    // A generative fallback cannot serve the inline chat route.
+    if (caps.media.surface === 'generative') continue;
+    const issue = modalityIssue(node, caps);
+    if (issue === undefined) return undefined;
+    firstIssue ??= issue;
   }
-  const caps = catalog(node.model);
-  if (caps === undefined) {
-    return undefined; // unresolvable model — defer to the runtime FallbackChain pre-skip (never a silent drop)
-  }
+  return (
+    firstIssue ?? {
+      field: `node \`${node.id}\`.model`,
+      message: 'No candidate can serve this node on the chat route.',
+    }
+  );
+}
+
+function modalityIssue(
+  node: Extract<WorkflowNode, { type: 'agent' }>,
+  caps: CapabilityFlags,
+): WorkflowIssue | undefined {
   if (caps.media.surface === 'generative') {
     return generativeModalityIssue(node.id, node.output_modalities);
   }
-  if (node.output_modalities === undefined) {
-    return undefined; // non-generative model, text-only node — nothing to load-check
-  }
-  if (isOutputCombinationSupported(caps.media.outputCombinations, node.output_modalities)) {
+  if (
+    node.output_modalities === undefined ||
+    isOutputCombinationSupported(caps.media.outputCombinations, node.output_modalities)
+  ) {
     return undefined;
   }
   return {
     field: `node \`${node.id}\`.output_modalities`,
-    message: `model '${node.model}' does not support the output-modality combination [${node.output_modalities.join(', ')}]`,
+    message: `the model does not support the output-modality combination [${node.output_modalities.join(', ')}]`,
   };
 }
 

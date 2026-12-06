@@ -192,6 +192,7 @@ export const SessionContextSchema = z.object({
     .optional(),
   gitRef: nonEmptyString.optional(),
   fsScopeTier: z.enum(FS_SCOPE_TIERS),
+  // Legacy durable contexts remain readable; new invocation data is transient (ADR-0060).
   variables: z.record(z.string(), z.string()).optional(),
 });
 export type SessionContext = z.infer<typeof SessionContextSchema>;
@@ -208,6 +209,45 @@ export const RunStartedEventSchema = z.object({
   // keeps its raw value.
   inputs: preservingUnknownRecord,
   executionMode: z.enum(EXECUTION_MODES),
+});
+
+/**
+ * ADR-0195: the state-bearing downgrade barrier for a host-admitted execution
+ * contract. Current writers explicitly select a version (ADR-0196); readers
+ * retain the positive integer independently checked against the persisted
+ * host marker before continuation.
+ */
+export const RunAdmissionContractEventSchema = z.object({
+  type: z.literal('run:admission_contract'),
+  ...runBase,
+  version: positiveInt.max(Number.MAX_SAFE_INTEGER),
+});
+
+/** ADR-0196: durable suspension of genuinely runnable, unadmitted work. */
+export const RunDispatchBlockedEventSchema = z.object({
+  type: z.literal('run:dispatch_blocked'),
+  ...runBase,
+  reason: z.enum(['catalog_unavailable', 'route_changed', 'authority_changed']),
+  nodes: z
+    .array(
+      z
+        .object({
+          nodeId: nonEmptyString,
+          nextAttemptNumber: positiveInt.max(Number.MAX_SAFE_INTEGER),
+          /** Original absolute deadline, when an attempt has already consumed its start basis. */
+          deadlineAt: z.string().datetime({ offset: true }).optional(),
+        })
+        .strict(),
+    )
+    .min(1)
+    .max(512),
+});
+
+export const RunDispatchReleasedEventSchema = z.object({
+  type: z.literal('run:dispatch_released'),
+  ...runBase,
+  blockedSequenceNumber: nonNegativeInt.max(Number.MAX_SAFE_INTEGER),
+  disposition: z.enum(['continue', 'abandon']),
 });
 
 export const NodeStartedEventSchema = z.object({
@@ -915,6 +955,9 @@ export type CostUsageDispositionEvent = z.infer<typeof CostUsageDispositionEvent
 /** The run-event variants, discriminated on `type` (exposed via `RunEventSchema.innerType()`). */
 const RunEventUnionSchema = z.discriminatedUnion('type', [
   RunStartedEventSchema,
+  RunAdmissionContractEventSchema,
+  RunDispatchBlockedEventSchema,
+  RunDispatchReleasedEventSchema,
   NodeStartedEventSchema,
   AgentTokenEventSchema,
   AgentReasoningEventSchema,
@@ -1406,6 +1449,7 @@ export type RunOrSessionEvent = RunEvent | SessionEvent;
 // rest of the per-variant exports — a few (CostUpdatedEvent, the HumanGate* events, SessionContext)
 // are exported inline next to their schemas above; this trailing block is NOT the exhaustive set.
 export type RunStartedEvent = z.infer<typeof RunStartedEventSchema>;
+export type RunAdmissionContractEvent = z.infer<typeof RunAdmissionContractEventSchema>;
 export type NodeStartedEvent = z.infer<typeof NodeStartedEventSchema>;
 export type AgentTokenEvent = z.infer<typeof AgentTokenEventSchema>;
 export type AgentToolCallEvent = z.infer<typeof AgentToolCallEventSchema>;
@@ -1419,6 +1463,8 @@ export type RunCompletedEvent = z.infer<typeof RunCompletedEventSchema>;
 export type RunFailedEvent = z.infer<typeof RunFailedEventSchema>;
 export type RunCancelledEvent = z.infer<typeof RunCancelledEventSchema>;
 export type RunPausedEvent = z.infer<typeof RunPausedEventSchema>;
+export type RunDispatchBlockedEvent = z.infer<typeof RunDispatchBlockedEventSchema>;
+export type RunDispatchReleasedEvent = z.infer<typeof RunDispatchReleasedEventSchema>;
 export type RunTimeoutEvent = z.infer<typeof RunTimeoutEventSchema>;
 export type BudgetWarningEvent = z.infer<typeof BudgetWarningEventSchema>;
 export type BudgetPausedEvent = z.infer<typeof BudgetPausedEventSchema>;

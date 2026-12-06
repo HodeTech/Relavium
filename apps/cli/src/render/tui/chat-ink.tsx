@@ -75,6 +75,9 @@ import {
   reduceChatKey,
   type EditorState,
 } from './chat-input.js';
+import { useDragAutoScroll } from './selection-autoscroll.js';
+import { CHAT_KEYBOARD_OPTIONS } from './composer-keyboard.js';
+import { createDoubleSpacePeriod, plainTypedSpace } from './composer-typing.js';
 import { pressesOnly } from './chord-guard.js';
 import {
   discardQueuedDrafts,
@@ -156,6 +159,7 @@ import {
   type PopupRefusal,
 } from '../../popups/popup-host.js';
 import { currentStep } from '../../popups/popup-reducer.js';
+import { wheelPopupReport } from '../../popups/popup-wheel.js';
 import {
   dimsBackdrop,
   PopupSlot,
@@ -275,12 +279,19 @@ import {
 import { TranscriptViewport } from './transcript-viewport.js';
 import { clipLine } from './sheet-frame.js';
 import { displayWidth, wrapText, wrapWords } from './viewport.js';
+import {
+  groupToolCalls,
+  scrollToolDetails,
+  useToolGroups,
+  type ToolInteractionFrame,
+} from './tool-groups.js';
 import { createMouseReportReader, type MouseEvent as TerminalMouseEvent } from './mouse.js';
 import {
   normalizeSelection,
   type SelectionRange,
   type SelectionState,
   routeMouseSelection,
+  dragScrollMotion,
 } from './selection.js';
 import {
   effectiveOffset,
@@ -292,7 +303,13 @@ import {
   type ViewportGeometry,
   type ScrollState,
 } from './scroll.js';
-import type { ReasoningEffort } from '@relavium/shared';
+import type { DelegationSnapshot, ReasoningEffort } from '@relavium/shared';
+import {
+  AgentsPanel,
+  agentsPanelHeight,
+  visibleAgents,
+  type AgentsPanelState,
+} from './agents-panel.js';
 
 import { nextMode, type ChatMode } from '../../chat/chat-mode.js';
 import { attemptClipboardWrite, type ClipboardWriter } from '../clipboard.js';
@@ -397,6 +414,12 @@ interface ChatAppProps {
    * `ctx.reports`.
    */
   readonly reports?: ReportsPort | undefined;
+  /**
+   * The chat's delegation host (Phase 2.6.N): the live worker snapshots the agents dock draws, and the stop/result
+   * actions its keys use. Absent ⇒ no dock and no delegation keys; the tools themselves are already absent when the
+   * session did not wire the delegates.
+   */
+  readonly delegationHost?: ChatDriveContext['delegationHost'];
   /**
    * What this chat's settings popups read and apply ([ADR-0148](../../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
    * §3, §6; MVP-11 step 5): today `/effort`. A typed or palette-selected bare command whose member can open opens the popup instead of
@@ -518,6 +541,15 @@ interface ChatViewProps {
   /** Whether the collapsible "thinking" panel is EXPANDED (2.5.H — `/thinking` / Ctrl+T). Only affects the render
    *  when the turn streamed reasoning (`state.liveReasoning` non-empty). */
   readonly reasoningVisible: boolean;
+  /**
+   * The delegated workers this chat's host owns (Phase 2.6.N), read live on every frame: the agents dock above the
+   * composer is its one view. Absent or empty ⇒ no dock. The dock's own open/selected state is
+   * {@link ChatStoreSnapshot.agentsPanel}, so both chat hosts share one key model.
+   */
+  readonly workers?: readonly DelegationSnapshot[] | undefined;
+  /** This chat's report ports, so the one-line work dock can count its inline workflows. */
+  readonly reports?: ReportsPort | undefined;
+  readonly agentsPanel?: AgentsPanelState | undefined;
   /** When the `/` palette is open it owns the bottom of the view, so the idle prompt + footer are suppressed (2.5.C S3b). */
   readonly paletteOpen?: boolean;
   /** `true` for ~2s after a copy-on-select (2.6.F Step 6i) — renders a transient "Sent to terminal clipboard" toast above the footer,
@@ -568,6 +600,8 @@ interface ChatViewProps {
         readonly selection?: SelectionRange | undefined;
         readonly cols: number;
         readonly scroll: ScrollState;
+        readonly expandedToolGroups?: ReadonlySet<string>;
+        readonly onToolFrame?: (frame: ToolInteractionFrame) => void;
         readonly onMeasure: (geom: ViewportGeometry) => void;
       }
     | undefined;
@@ -638,6 +672,7 @@ export function idleHint(
   interruptArmed: boolean,
   emptyDraft: boolean,
   host: ChatHost = 'standalone-chat',
+  columns = 0,
 ): string {
   if (interruptArmed) return legend([], leavesAgain(host));
   return emptyDraft
@@ -651,7 +686,7 @@ export function idleHint(
     : legend(
         [
           { keys: 'Enter', verb: 'send' },
-          { keys: 'Ctrl+J', verb: 'newline' },
+          { keys: columns >= 76 ? 'Shift+Enter/Ctrl+J' : 'Ctrl+J', verb: 'newline' },
         ],
         // Not a leaving key: with a draft the first `Ctrl+C` only clears it, so this stays the `close` class (the legend needs an exit key).
         exitKey.close('Ctrl+C', 'clear the draft'),
@@ -1005,7 +1040,7 @@ function hintFor(props: PromptBlockProps): string {
       optional.push({ item: { keys: 'Ctrl+C', verb: 'pause' }, priority: 3 });
     return legend(fitLegend(required, optional, exit, props.grid.text, displayWidth), exit);
   }
-  return idleHint(props.interruptArmed, empty, props.host);
+  return idleHint(props.interruptArmed, empty, props.host, props.grid.text);
 }
 
 /**
@@ -1133,6 +1168,21 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     paletteOpen,
   } = props;
   const attachments = props.attachments ?? [];
+  const workers = props.workers ?? [];
+  const agentsPanel = props.agentsPanel ?? { open: false, selected: 0 };
+  const visibleWorkers = visibleAgents(workers, props.nowMs);
+  const activityPort = props.reports?.activity;
+  const hosted = activityPort?.snapshot();
+  const workflowCount =
+    (activityPort?.inline?.list().length ?? 0) +
+    (hosted?.active !== undefined || hosted?.last !== undefined ? 1 : 0);
+  const agentPanelRows =
+    props.cardDocked === true ||
+    props.hidden === true ||
+    props.displaySuspended === true ||
+    props.paletteOpen === true
+      ? 0
+      : agentsPanelHeight(agentsPanel, visibleWorkers.length, workflowCount);
   // The chat's grid (unit 9, `chat-grid.ts`): a margin the host owns and a content column that holds every word a person or a model wrote. Computed
   // ONCE here and read by every part of the frame, so the transcript, the live region and the prompt block cannot disagree about where the content is.
   // `grid` is the width as the host reports it (a suspended terminal, whose width is not a number, has no grid and so no transcript rows); `chromeGrid`
@@ -1204,7 +1254,9 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     [queueShown, queue, chromeGrid.content, queueCanRunUnasked, queueControls],
   );
   const baseEditorRows = chatEditorRows(props.viewport?.rows, props.terminalRows);
-  const promptExtra = queueRows.length + (attachments.length === 0 ? 0 : 1);
+  // The agents dock and the queue strip are both part of the prompt block's budget: a long draft yields rows to
+  // them rather than pushing the rule, status line and hint out of the frame.
+  const promptExtra = queueRows.length + (attachments.length === 0 ? 0 : 1) + agentPanelRows;
   const editorRows =
     baseEditorRows === undefined ? undefined : Math.max(1, baseEditorRows - promptExtra);
   const frameRows = liveRegionRows(props.viewport?.rows);
@@ -1400,11 +1452,15 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   // appended (immutable session-view-model), so the memo hits across ticks and busts on a real append or a resize.
   // The rows are the grid's (`transcriptRows`, at the content column's width): the scroll, the copy and the acknowledgement read the same rows.
   const fullScreen = viewport !== undefined;
+  const presentedTranscript =
+    viewport?.expandedToolGroups === undefined
+      ? state.transcript
+      : groupToolCalls(state.transcript, viewport.expandedToolGroups);
   const wrappedTranscript = useMemo(
     () =>
-      fullScreen ? transcriptRows(state.transcript, grid, color, props.toolDisplays) : undefined,
+      fullScreen ? transcriptRows(presentedTranscript, grid, color, props.toolDisplays) : undefined,
     // `grid` is rebuilt every render; its content width is what the rows depend on.
-    [fullScreen, grid.content, state.transcript, color, props.toolDisplays],
+    [fullScreen, grid.content, presentedTranscript, color, props.toolDisplays],
   );
   // Static advances its cursor even when a child paints no rows. Retain its
   // admitted prefix during width suspension, then deliver pending entries once
@@ -1496,18 +1552,42 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           selection={viewport.selection}
           onMeasure={viewport.onMeasure}
           terminalRows={viewport.rows}
-          onDisplay={(firstRow, endRow, measuredWidth) =>
+          onDisplay={(firstRow, endRow, measuredWidth) => {
+            viewport.onToolFrame?.({
+              source: state.transcript,
+              lines: wrappedTranscript,
+              firstRow,
+              endRow,
+              measuredWidth,
+            });
             props.acknowledgement?.viewport(
-              state.transcript,
+              presentedTranscript,
               viewport.cols,
               firstRow,
               endRow,
               measuredWidth,
               props.toolDisplays,
-            )
-          }
+            );
+          }}
         />
       )}
+
+      {/* The work dock (Phase 2.6.N): a one-line status, opened by `Down` on an empty composer into the same
+          agents/workflows sheet `/activity` uses. It sits between the conversation and the prompt block so it
+          reads as part of the composer, and it is drawn even while a turn runs: watching work is why it exists. */}
+      {props.cardDocked !== true &&
+        props.hidden !== true &&
+        props.displaySuspended !== true &&
+        props.paletteOpen !== true && (
+          <AgentsPanel
+            workers={workers}
+            workflows={workflowCount}
+            state={agentsPanel}
+            nowMs={props.nowMs}
+            color={color}
+            running={running}
+          />
+        )}
 
       {/* The prompt block (ADR-0146 §4): a blank row, the prompt, a thin rule, the status line, the hint. While a turn runs the in-flight turn
           stands where the prompt would (below), and the rule, the status line and the hint stay. A docked sheet takes the block's place
@@ -2010,6 +2090,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     mode,
     reasoningEffort,
     reasoningVisible,
+    agentsPanel,
     review,
     toolDisplays,
     markdown,
@@ -2024,16 +2105,23 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // shadows) and mirrors the result into React state for render, so a same-chunk edit→edit→Return reads the fully
   // folded buffer, never a stale capture.
   const editorRef = useRef<EditorState>(emptyEditor());
+  const [doubleSpace] = useState(createDoubleSpacePeriod);
   const noteEvidenceIneligible = useRef(false);
+  const literalEvidenceIneligible = useRef(false);
+  const invalidateNoteInput = () => {
+    noteEvidenceIneligible.current = true;
+    literalEvidenceIneligible.current = true;
+  };
   const reviewerBulkInput = useRef(false);
   const [noteMarkers] = useState(() => new NoteDraftMarkers());
   const applyEditor = (next: (current: EditorState) => EditorState): void => {
     const previous = editorRef.current;
     const value = next(previous);
     editorRef.current = value;
-    if (!noteMarkers.edit(previous, value)) noteEvidenceIneligible.current = true;
+    if (!noteMarkers.edit(previous, value)) invalidateNoteInput();
     if (value.text === '') {
       noteEvidenceIneligible.current = false;
+      literalEvidenceIneligible.current = false;
       reviewerBulkInput.current = false;
     }
     setEditor(value);
@@ -2077,6 +2165,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // controller), ref-shadowed like the editor so a coalesced stdin chunk reduces off the latest. The live geometry
   // (total wrapped lines + measured viewport rows) is lifted from `TranscriptViewport.onMeasure` into `scrollGeomRef`
   // so a scroll key reduces against the SAME geometry the viewport windows with. Inert in the inline renderer.
+  const groups = useToolGroups(props.store);
   const [scroll, setScroll] = useState<ScrollState>(INITIAL_SCROLL);
   const scrollRef = useRef<ScrollState>(INITIAL_SCROLL);
   // Survives an SGR mouse report SPLIT across two `useInput` calls (Step 6f). One reader per mount: it holds the
@@ -2087,6 +2176,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // Whether a left-button gesture is in flight — set by a press inside the viewport, cleared on release. Distinct from
   // a retained highlight, so a stray click after a copy cannot re-copy it (Step 6h review).
   const gestureActiveRef = useRef(false);
+  const dragAutoScroll = useDragAutoScroll();
   // The mouse selection (2.6.F Step 6), held exactly like `scroll`: React state for the render, a ref so a coalesced
   // stdin chunk (a drag burst arrives as several reports in ONE read) reduces off the latest, not the render closure.
   const [selection, setSelection] = useState<SelectionState | undefined>(undefined);
@@ -2297,7 +2387,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           !kept.some((candidate) => candidate.kind === 'file' && candidate.path === item.path),
       )
     )
-      noteEvidenceIneligible.current = true;
+      invalidateNoteInput();
     attachmentsRef.current = kept;
     setAttachments(kept);
   };
@@ -2357,8 +2447,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           historyRef.current = resetHistoryNav(historyRef.current); // a real edit ends history navigation
           return insertAtCursor(current, `${marker} `);
         });
-        if (!noteMarkers.add(editorRef.current.text, offset, marker))
-          noteEvidenceIneligible.current = true;
+        if (!noteMarkers.add(editorRef.current.text, offset, marker)) invalidateNoteInput();
         addAttachment({
           kind: 'file',
           path,
@@ -2633,6 +2722,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // in flight, no keyboard-owning overlay/submode, and NO pending approval (read FRESH from the store). This also
   // closes the standalone-chat paste gap — it never enabled DECSET 2004 before; usePaste enables it natively now.
   usePaste((text) => {
+    doubleSpace.reset();
     // A paste goes into a popup's text field or nowhere: never to the composer behind it.
     if (popupReads()) {
       popups?.paste(text);
@@ -2644,7 +2734,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (!activationReady.current) return;
     // Line breaks normalised and control characters dropped, as a typed chunk is (`draftText`, MVP-11 unit 7 round 2: F6).
     const pasted = draftText(text);
-    const ineligible = oversizedNotePaste(text) || hasLossyNoteInput(text, pasted);
+    const lossy = hasLossyNoteInput(text, pasted);
+    const ineligible = oversizedNotePaste(text) || lossy;
     if (text.length === 0) return;
     disarmInterrupt();
     pickEnter.typed(); // a paste is typing: the next `Enter` is the person's
@@ -2666,7 +2757,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       paletteOpen: path === undefined && overlayPaste.paletteOpen,
     });
     if (!editable) return;
-    if (ineligible) noteEvidenceIneligible.current = true;
+    if (lossy) invalidateNoteInput();
+    else if (ineligible) noteEvidenceIneligible.current = true;
     if (path !== undefined) {
       if (paletteRef.current?.state.unmarkedBulk === true) reviewerBulkInput.current = true;
       applyPalette(undefined);
@@ -2683,46 +2775,92 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
    */
   const chatLiveGeom = (): ScrollGeometry =>
     transcriptScrollGeometry(
-      props.store.getSnapshot().state.transcript,
+      groupToolCalls(props.store.getSnapshot().state.transcript, groups.currentExpanded()),
       chatGrid(windowSize.columns), // the grid `ChatView` draws with: its viewport's columns are these
       scrollGeomRef.current.height,
       props.store.getSnapshot().color,
       props.store.getSnapshot().toolDisplays,
     );
 
-  const routeSelection = (event: TerminalMouseEvent): void => {
-    routeMouseSelection(event, {
-      geometry: () => {
-        const measured = scrollGeomRef.current;
-        const live = chatLiveGeom();
-        return {
-          top: measured.top,
-          left: measured.left,
-          height: live.height,
-          totalLines: live.totalLines,
-          offset: effectiveOffset(scrollRef.current, live),
-        };
+  const selectionGeometry = () => {
+    const measured = scrollGeomRef.current;
+    const live = chatLiveGeom();
+    return {
+      top: measured.top,
+      left: measured.left,
+      height: live.height,
+      totalLines: live.totalLines,
+      offset: effectiveOffset(scrollRef.current, live),
+    };
+  };
+  const routeSelection = (event: TerminalMouseEvent, scrollAtEdge = true): void => {
+    routeMouseSelection(
+      event,
+      {
+        geometry: selectionGeometry,
+        current: () => selectionRef.current,
+        setSelection: applySelection,
+        copy: copySelection,
+        scrollBy: (motion: 'line-up' | 'line-down') =>
+          applyScroll({
+            ...reduceScroll(scrollRef.current, motion, chatLiveGeom()),
+            following: false,
+          }),
+        pauseFollow: () => {
+          const scroll = scrollRef.current;
+          followedBeforeSelectionRef.current = scroll.following;
+          if (!scroll.following) return;
+          applyScroll({ offset: effectiveOffset(scroll, chatLiveGeom()), following: false });
+        },
+        restoreFollow: () => {
+          if (!followedBeforeSelectionRef.current) return;
+          applyScroll({ ...scrollRef.current, following: true });
+        },
+        gestureActive: () => gestureActiveRef.current,
+        setGestureActive: (active: boolean) => {
+          gestureActiveRef.current = active;
+        },
       },
-      current: () => selectionRef.current,
-      setSelection: applySelection,
-      copy: copySelection,
-      scrollBy: (motion: 'line-up' | 'line-down') =>
-        applyScroll(reduceScroll(scrollRef.current, motion, chatLiveGeom())),
-      pauseFollow: () => {
-        const scroll = scrollRef.current;
-        followedBeforeSelectionRef.current = scroll.following;
-        if (!scroll.following) return;
-        applyScroll({ offset: effectiveOffset(scroll, chatLiveGeom()), following: false });
+      scrollAtEdge,
+    );
+  };
+
+  const cancelSelectionDrag = (): void => {
+    dragAutoScroll.reset();
+    groups.cancelClick();
+    if (!gestureActiveRef.current) return;
+    gestureActiveRef.current = false;
+    applySelection(undefined);
+    if (followedBeforeSelectionRef.current) applyScroll({ ...scrollRef.current, following: true });
+  };
+
+  const observeSelectionDrag = (mouse: TerminalMouseEvent): void => {
+    const canDrag = () =>
+      gestureActiveRef.current &&
+      selectionRef.current !== undefined &&
+      props.inputEnabled?.() !== false &&
+      props.suspendPort?.isSuspended() !== true &&
+      !pointerBlocked(liveOverlays());
+    dragAutoScroll.observe(
+      mouse,
+      canDrag(),
+      mouse.kind === 'drag' && dragScrollMotion(mouse.row, selectionGeometry()) !== undefined,
+      {
+        step: (event) => {
+          if (!canDrag()) {
+            cancelSelectionDrag();
+            return false;
+          }
+          if (dragScrollMotion(event.row, selectionGeometry()) === undefined) return false;
+          const before = selectionGeometry().offset;
+          routeSelection(event);
+          return selectionGeometry().offset !== before;
+        },
+        wheel: (event) => {
+          if (canDrag()) routeSelection(event, false);
+        },
       },
-      restoreFollow: () => {
-        if (!followedBeforeSelectionRef.current) return;
-        applyScroll({ ...scrollRef.current, following: true });
-      },
-      gestureActive: () => gestureActiveRef.current,
-      setGestureActive: (active: boolean) => {
-        gestureActiveRef.current = active;
-      },
-    });
+    );
   };
 
   /**
@@ -2734,12 +2872,20 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const clipboard = props.clipboard;
     if (clipboard === undefined) return;
     // The content a person sees, without the margin (OQ9): the one copy path of both chat hosts.
+    const snapshot = props.store.getSnapshot();
+    const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
+    const grid = chatGrid(windowSize.columns);
+    const rows = transcriptRows(transcript, grid, snapshot.color, snapshot.toolDisplays);
+    if (!groups.canCopyAnchor(state.anchor.line, rows, snapshot.state.transcript)) {
+      applySelection(undefined);
+      return;
+    }
     const selected = transcriptSelectionText(
-      props.store.getSnapshot().state.transcript,
-      chatGrid(windowSize.columns),
+      transcript,
+      grid,
       normalizeSelection(state),
-      props.store.getSnapshot().color,
-      props.store.getSnapshot().toolDisplays,
+      snapshot.color,
+      snapshot.toolDisplays,
     );
     const store = props.store;
     void attemptClipboardWrite(clipboard, selected)
@@ -2862,10 +3008,18 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       props.store.noteForeignInput();
       props.store.invalidateToolReview();
       popupAcknowledgement?.invalidate();
+      cancelSelectionDrag();
       props.onSuspend?.();
       return;
     }
-    if (props.alternateScreen === true && mouseReaderRef.current.read(char).kind !== 'none') return;
+    if (props.alternateScreen === true) {
+      const read = mouseReaderRef.current.read(char);
+      if (read.kind !== 'none') {
+        if (read.kind === 'event' && read.event.kind === 'wheel')
+          wheelPopupReport(popups, read.event.direction);
+        return;
+      }
+    }
     if (props.store.consumeHeldQueueInput(char, key)) return;
     popups?.input(char, key);
     if (key.escape === true && popups?.getSnapshot().open !== true)
@@ -2873,11 +3027,13 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   };
 
   const readChatKey = (char: string, key: Key): void => {
+    if (!plainTypedSpace(char, key) || overlayOwnsKeyboard(liveOverlays())) doubleSpace.reset();
     if (popupReads()) {
       routePopupKey(char, key);
       return;
     }
     if (!acceptsInput()) {
+      cancelSelectionDrag();
       if (props.inputEnabled?.() === false || props.modePrompt?.ui.getSnapshot().active !== true)
         props.store.noteForeignInput();
       return;
@@ -2887,6 +3043,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (char === '\x1a' || (key.ctrl === true && key.meta !== true && char.toLowerCase() === 'z')) {
       props.store.noteForeignInput();
       props.store.invalidateToolReview();
+      cancelSelectionDrag();
       props.onSuspend?.();
       return;
     }
@@ -2904,21 +3061,42 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (props.alternateScreen === true) {
       const read = mouseReaderRef.current.read(char);
       if (read.kind !== 'none') {
+        if (read.kind === 'partial') return;
         const mouse = read.kind === 'event' ? read.event : undefined;
+        if (
+          mouse?.kind === 'wheel' &&
+          !popupReads() &&
+          props.modePrompt?.ui.getSnapshot().active !== true &&
+          scrollToolDetails(props.store, mouse.direction)
+        ) {
+          cancelSelectionDrag();
+          return;
+        }
         if (mouse !== undefined && !pointerBlocked(liveOverlays())) {
           if (mouse.kind === 'wheel') {
+            groups.cancelClick();
             const geom = chatLiveGeom();
             const motion = mouse.direction === 'up' ? 'line-up' : 'line-down';
             let next = scrollRef.current;
             for (let i = 0; i < WHEEL_LINES; i += 1) next = reduceScroll(next, motion, geom);
-            applyScroll(next);
+            applyScroll(gestureActiveRef.current ? { ...next, following: false } : next);
+            dragAutoScroll.wheel();
           } else {
             routeSelection(mouse);
+            observeSelectionDrag(mouse);
+            const anchor = groups.routeClick(mouse, scrollGeomRef.current);
+            if (anchor !== undefined) {
+              applySelection(undefined);
+              applyScroll({ offset: anchor, following: false });
+            }
           }
+        } else {
+          cancelSelectionDrag();
         }
         return; // CONSUMED in every state — a mouse report's raw bytes must never type into the prompt
       }
     }
+    cancelSelectionDrag();
     if (!interrupt) disarmInterrupt();
     // Any key but `Enter` is the person typing: an `Enter` after it is theirs, never a repeat of the one that chose a file.
     if (!key.return) pickEnter.typed();
@@ -3010,7 +3188,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           // The accepted entry becomes the live buffer, NOT a history-nav result — reset nav (idempotent) so a
           // subsequent Down doesn't clobber it with the stale pre-search draft, and a subsequent Up saves it fresh.
           historyRef.current = resetHistoryNav(historyRef.current);
-          noteEvidenceIneligible.current = true;
+          invalidateNoteInput();
           applyAttachments(attachmentsRef.current.filter((item) => item.kind === 'command'));
           return editorFromText(step.text); // history never owns a picker selection
         });
@@ -3026,7 +3204,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       const step = foldPaletteKey(char, key, paletteNow);
       if (step.kind === 'draft') {
         const clean = draftText(step.text);
-        if (clean !== step.text) noteEvidenceIneligible.current = true;
+        if (clean !== step.text) invalidateNoteInput();
         if (step.unmarkedBulk === true) reviewerBulkInput.current = true;
         applyPalette(undefined);
         applyEditor(() => editorFromText(clean));
@@ -3065,6 +3243,37 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     }
     // A pending approval OWNS the keyboard (never opens the palette): the card has taken every key before this point.
     const approvalPending = props.store.getSnapshot().approval !== undefined;
+    // The work sheet (agents and workflows). `Down` on an empty composer opens the same bottom sheet `/activity`
+    // uses — the key OpenCode and the comparable agent TUIs use — and the sheet owns the arrows while it is open.
+    // It is offered when this chat has any work, so an ordinary empty composer still keeps `Down` for history
+    // recall. The sheet is an inspection: it opens through a running turn, and its stop/watch actions keep the
+    // turn gate.
+    const dockWorkers =
+      props.delegationHost === undefined
+        ? []
+        : visibleAgents(props.delegationHost.list(), Date.now());
+    const activityPort = props.reports?.activity;
+    const hosted = activityPort?.snapshot();
+    const hasWork =
+      dockWorkers.length > 0 ||
+      (activityPort?.inline?.list().length ?? 0) > 0 ||
+      hosted?.active !== undefined ||
+      hosted?.last !== undefined;
+    if (
+      !approvalPending &&
+      popups !== undefined &&
+      activityPort !== undefined &&
+      hasWork &&
+      editorRef.current.text === '' &&
+      attachmentsRef.current.length === 0 &&
+      key.downArrow === true &&
+      key.ctrl !== true &&
+      key.meta !== true &&
+      key.shift !== true
+    ) {
+      openPopupRoute(popups, { kind: 'report', line: { kind: 'activity' } });
+      return;
+    }
     // Open the palette on a literal '/' at an idle, EMPTY prompt — the discovery entry point (never mid-approval).
     if (
       !approvalPending &&
@@ -3161,6 +3370,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         applyEditor(() => editorFromText(item.text));
         applyAttachments(restoreQueuedAttachments(item.attachments));
         noteEvidenceIneligible.current = !item.noteEligible;
+        literalEvidenceIneligible.current = !item.noteEligible || item.reviewerEligible === false;
         reviewerBulkInput.current = item.reviewerEligible === false;
         return;
       }
@@ -3168,9 +3378,18 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const action = reduceChatKey(char, key, editorRef.current.text, isRunning);
     switch (action.kind) {
       case 'append':
-        if (hasLossyNoteInput(char, action.char)) noteEvidenceIneligible.current = true;
+        if (hasLossyNoteInput(char, action.char)) invalidateNoteInput();
         if (isUnmarkedBulkInput(char)) reviewerBulkInput.current = true;
-        applyEditor((current) => applyEditorAction(current, action));
+        if (plainTypedSpace(char, key)) {
+          const next = doubleSpace.append(
+            editorRef.current,
+            action.char,
+            char,
+            performance.now(),
+            (deleted) => applyEditor(() => deleted),
+          );
+          applyEditor(() => next);
+        } else applyEditor((current) => applyEditorAction(current, action));
         return;
       case 'backspace':
       case 'newline':
@@ -3199,7 +3418,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
               : historyNext(historyRef.current);
           if (recall === null) return current;
           historyRef.current = recall.history;
-          noteEvidenceIneligible.current = true;
+          invalidateNoteInput();
           applyAttachments(attachmentsRef.current.filter((item) => item.kind === 'command'));
           return editorFromText(recall.text);
         });
@@ -3239,15 +3458,21 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           runShell(parsed); // a `!command` → the shell escape (carried outputs stay pending; a file goes with the line)
           return;
         }
-        const source: SubmittedNoteSource | undefined = noteEvidenceIneligible.current
-          ? undefined
-          : {
-              text: action.line,
-              ...(reviewerBulkInput.current ? { reviewerEligible: false } : {}),
-              fileMarkers: attachmentsRef.current.flatMap((item) =>
-                item.kind === 'file' ? [mentionMarker(item.path)] : [],
-              ),
-            };
+        const cleanPaste =
+          noteEvidenceIneligible.current &&
+          !literalEvidenceIneligible.current &&
+          !reviewerBulkInput.current;
+        const source: SubmittedNoteSource | undefined =
+          noteEvidenceIneligible.current && !cleanPaste
+            ? undefined
+            : {
+                text: action.line,
+                ...(reviewerBulkInput.current || cleanPaste ? { reviewerEligible: false } : {}),
+                ...(cleanPaste ? { noteEligible: false, literalEligible: true } : {}),
+                fileMarkers: attachmentsRef.current.flatMap((item) =>
+                  item.kind === 'file' ? [mentionMarker(item.path)] : [],
+                ),
+              };
         if (isSlashCommandLine(trimmed) || attachmentsRef.current.length === 0) {
           // a slash command, or a plain message with no attachments — the simple path (message === display)
           historyRef.current = recordHistory(historyRef.current, action.line);
@@ -3352,8 +3577,13 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // A resize re-wraps the transcript, so every display-line index the live selection holds moves. Drop it rather than
   // highlight — and copy — the wrong text (2.6.F Step 6).
   useEffect(() => {
+    cancelSelectionDrag();
     applySelection(undefined);
-  }, [windowSize.columns]);
+  }, [windowSize.columns, windowSize.rows, props.store, dragAutoScroll]);
+  const dragBlocked = pointerBlocked(renderedOverlays);
+  useEffect(() => {
+    if (dragBlocked) cancelSelectionDrag();
+  }, [dragBlocked, dragAutoScroll]);
   // A resize voids the popup's measured frame, and below the floor a step that holds a chord or a secret closes unanswered (ADR-0148 §4): the
   // slot does both, from `slotProps.size`, BEFORE it commits the frame at the new size (a passive effect here ran after that commit, voided the
   // new frame's acknowledgement as it was made, and left every popup unanswerable until something re-rendered).
@@ -3386,6 +3616,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           rows: chatFrameRows(windowSize.rows),
           cols: windowSize.columns,
           scroll,
+          expandedToolGroups: groups.expanded,
+          onToolFrame: groups.onFrame,
           // Document-ordered here, once: the viewport draws it, `copySelection` re-derives it for the clipboard.
           ...(selection === undefined ? {} : { selection: normalizeSelection(selection) }),
           // Lift the viewport's live geometry into the ref the scroll keymap reduces against (no re-render).
@@ -3395,6 +3627,16 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         }
       : undefined;
 
+  const waitClock = waitClockForm(props.alternateScreen);
+  const reviewHost = {
+    store: props.store,
+    size: { cols: windowSize.columns, rows: windowSize.rows },
+    hasCustody: () => acceptsInput() && props.suspendPort?.isSuspended() !== true,
+    clipboard: props.reviewClipboard,
+    writeControl: props.writeApprovalControl,
+    color,
+    waitClock,
+  };
   const flushPopup = (): Promise<void> => app.waitUntilRenderFlush();
   const slotProps: PopupSlotProps = {
     host: popups,
@@ -3404,7 +3646,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         ? undefined
         : { snapshot: nativeSnapshot, acknowledgement: nativeAcknowledgement },
     placement,
-    size: { cols: windowSize.columns, rows: windowSize.rows },
+    inspection:
+      placement === 'overlay' && review?.kind === 'details' ? (
+        <ToolReviewHost {...reviewHost} overlay />
+      ) : undefined,
+    size: reviewHost.size,
     color,
     flush: flushPopup,
   };
@@ -3413,8 +3659,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // predicate takes the cursor out of the composer and the notification off the hint row while a popup is drawn.
   const drawing = slotDrawing(slotProps, popupSnapshot);
   const dimmed = dimsBackdrop(drawing, color);
-  // A sheet's wait clock ticks in the alternate screen and is the static `waiting since HH:MM` inline (ADR-0147 §2).
-  const waitClock = waitClockForm(props.alternateScreen);
+  const inspectionOverlay = drawing?.source === 'inspection';
+  useLayoutEffect(() => {
+    if (inspectionOverlay) acknowledgement.clearViewport();
+  }, [inspectionOverlay, acknowledgement]);
   return (
     <>
       <BackdropDim dimmed={dimmed}>
@@ -3439,11 +3687,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           {...(viewport === undefined ? {} : { height: viewport.rows })}
         >
           <ChatView
-            hidden={review !== undefined && review.screen !== 'card'}
+            hidden={!inspectionOverlay && review !== undefined && review.screen !== 'card'}
             toolDisplays={toolDisplays}
             markdown={markdown}
             displaySuspended={displaySuspended}
-            acknowledgement={acknowledgement}
+            acknowledgement={inspectionOverlay ? undefined : acknowledgement}
             printedAbove={props.introPrinted}
             state={state}
             tick={tick}
@@ -3453,6 +3701,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             composerCursor={drawing === undefined}
             surface="standalone-chat"
             provider={props.provider}
+            reports={props.reports}
             running={chatIsBusy({
               turnRunning: running,
               shellBusy,
@@ -3465,6 +3714,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             mode={mode}
             reasoningEffort={reasoningEffort}
             reasoningVisible={reasoningVisible}
+            workers={props.delegationHost?.list() ?? []}
+            agentsPanel={agentsPanel}
             attachments={attachments}
             queue={queue}
             queueControls={queueControls}
@@ -3489,17 +3740,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             cardDocked={dockedCardOpen(renderedOverlays)}
             terminalRows={windowSize.rows}
           />
-          {/* The docked approval card (ADR-0129) sits below the live region, where the other keyboard-owning
-            overlays do; its full view and call list take the screen instead (ChatView is hidden then). */}
-          <ToolReviewHost
-            store={props.store}
-            size={{ cols: windowSize.columns, rows: windowSize.rows }}
-            hasCustody={() => acceptsInput() && props.suspendPort?.isSuspended() !== true}
-            clipboard={props.reviewClipboard}
-            writeControl={props.writeApprovalControl}
-            color={color}
-            waitClock={waitClock}
-          />
+          {/* Approval remains docked or in-flow; read-only inspection is drawn only by the slot in the alternate screen. */}
+          {!inspectionOverlay && <ToolReviewHost {...reviewHost} />}
           {/* The docked `ask_user` question card (ADR-0132): where the approval card sits, and never both at once. */}
           <QuestionCardHost
             store={props.store}
@@ -3939,6 +4181,7 @@ export function driveInk(ctx: ChatDriveContext): Promise<ChatDriveOutcome> {
           // wired without it has no `/models` popup (the session's member is withdrawn: `bindModelSwitch`).
           onReseat: ctx.onReseat,
           reports: ctx.reports,
+          delegationHost: ctx.delegationHost,
           // The bound agent's provider id, first on the status line (ADR-0146 §2): read once per mount, from the same view `/agent` reads.
           provider: ctx.boundAgent?.().detail.provider,
           // The inline intro written above the live region before this mount (the first entry then has the blank row between turns above it).
@@ -3973,6 +4216,7 @@ export function driveInk(ctx: ChatDriveContext): Promise<ChatDriveOutcome> {
           exitOnCtrlC: false,
           patchConsole: false,
           maxFps: Math.max(1, Math.round(1000 / FRAME_MS)),
+          ...(outputMode === 'tui' ? { kittyKeyboard: CHAT_KEYBOARD_OPTIONS } : {}),
           // Ink's ambient CI predicate differs from ADR-0054. Own the selected mode so a flushed
           // dynamic disclosure is written before its evidence is swept, including CI='' opt-out.
           interactive: outputMode === 'tui',

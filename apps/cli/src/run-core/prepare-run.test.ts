@@ -7,19 +7,32 @@
  * that every one of those would be reached by a start that was not refused.
  */
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createInMemoryHost, type RunHandle } from '@relavium/core';
+import { detectAndParse, serializeAuthored } from '@relavium/authoring';
+import {
+  AUTHORING_EXAMPLE,
+  createInMemoryHost,
+  parseWorkflow,
+  type RunHandle,
+} from '@relavium/core';
 import { createClient, createRunHistoryStore, runMigrations, type DbClient } from '@relavium/db';
+import type { LlmRequest } from '@relavium/llm';
 import { startMcpClient as realStartMcpClient } from '@relavium/mcp';
+import type { RunEvent } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { PrivateRunSourceStore } from '../authoring/private-run-source.js';
+import type { PrivateDraftReceipt } from '../authoring/private-drafts.js';
+import * as preflight from '../authoring/preflight.js';
+import { prepareAuthoredWorkflow } from '../authoring/preflight.js';
 import { HostedRunLifetime } from '../home/hosted-run-lifetime.js';
 import { buildEngine } from '../engine/build-engine.js';
 import type { ResolvedStdioSpawn } from '../engine/mcp-consent.js';
-import { createProviderResolver } from '../engine/providers.js';
+import { createProviderResolver, type ProviderResolver } from '../engine/providers.js';
 import type { OpenedHistory } from '../history/open.js';
 import { CliError, isCliError } from '../process/errors.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
@@ -29,8 +42,10 @@ import {
   PREPARED_RUN_REUSED,
   prepareRun,
   type PreparedRun,
+  type PrivateTextRunPreparation,
   type PrepareRunRequest,
 } from './prepare-run.js';
+import { observePathIdentity } from './artifact-identity.js';
 import type { RunTerminalView } from './run-lifetime.js';
 import { RunResources } from './run-resources.js';
 import {
@@ -100,6 +115,7 @@ function openDurable(
     store: createRunHistoryStore(client.db, {
       uuid: () => randomUUID(),
       now: () => Date.now(),
+      projectRoot: realpathSync.native(root),
       workflow: {
         slug: workflow.workflow.id,
         name: workflow.workflow.id,
@@ -112,7 +128,7 @@ function openDurable(
   };
 }
 
-function rig() {
+function rig(privateProviders?: ProviderResolver) {
   const f = invocationFixture();
   const custody = new SignalCustody();
   custody.claim();
@@ -130,7 +146,11 @@ function rig() {
   const io = captureIo();
   const resources = new RunResources(lifetime, io.io);
   const services = {
-    buildEngine: vi.fn(() => buildEngine({ host: createInMemoryHost() })),
+    buildEngine: vi.fn<typeof buildEngine>((options) =>
+      privateProviders === undefined
+        ? buildEngine({ host: createInMemoryHost() })
+        : buildEngine(options),
+    ),
     resolveKeys: vi.fn(() => ({
       providers: createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'sk-ant-test' }),
       mcpSecretResolver: () => 'unused',
@@ -147,7 +167,10 @@ function rig() {
   };
   const adoptEngine = vi.spyOn(lifetime, 'adoptEngine');
   const adoptHandle = vi.spyOn(lifetime, 'adoptHandle');
-  const prepare = (request: PrepareRunRequest): Promise<PreparedRun> =>
+  const prepare = (
+    request: PrepareRunRequest,
+    privateText?: PrivateTextRunPreparation,
+  ): Promise<PreparedRun> =>
     prepareRun(
       request,
       {
@@ -156,10 +179,12 @@ function rig() {
         global: { cwd: root, configPath: undefined },
         home: root,
         ...services,
+        ...(privateProviders === undefined ? {} : { providers: privateProviders }),
       },
       ports,
       lifetime,
       resources,
+      privateText,
     );
   return {
     prepare,
@@ -192,6 +217,122 @@ async function refusalOf(call: () => Promise<unknown>): Promise<{ code: string; 
 }
 
 describe('a confirmed start runs the file that was confirmed (LAUNCH-5)', () => {
+  it.each([true, false])(
+    'refuses a changed referenced agent before asking for any run inputs (source bound: %s)',
+    async (bindSource) => {
+      const project = join(root, 'project');
+      mkdirSync(project);
+      mkdirSync(join(project, '.git'));
+      const path = join(project, 'example.relavium.yaml');
+      const referenced = join(project, 'summary.agent.yaml');
+      const yaml = `schema_version: '1.0'
+workflow:
+  id: summary-flow
+  agents:
+    - $ref: summary.agent.yaml
+  nodes:
+    - { id: summary, type: agent, agent_ref: summary }
+  edges: []
+`;
+      const agent =
+        'id: summary\nmodel: fixture-model\nprovider: anthropic\nsystem_prompt: Summarize.\n';
+      writeFileSync(path, yaml);
+      writeFileSync(referenced, agent);
+      const picked = prepareAuthoredWorkflow(parseWorkflow(yaml), path, root);
+      writeFileSync(referenced, agent.replace('Summarize.', 'Describe.'));
+      const r = rig();
+      try {
+        const refusal = await refusalOf(() =>
+          r.prepare({
+            workflow: path,
+            rawInputs: {},
+            ...(bindSource ? { expectedSourceDigest: workflowSourceDigest(yaml) } : {}),
+            expectedReferenceDigest: picked.referenceDigest,
+          }),
+        );
+        expect(refusal.message).toBe(
+          'A referenced agent changed after you confirmed. Open the list again.',
+        );
+        expect(r.ports.secretInputs).not.toHaveBeenCalled();
+        expect(r.services.resolveKeys).not.toHaveBeenCalled();
+        expect(r.services.openRunStore).not.toHaveBeenCalled();
+        expect(r.services.buildEngine).not.toHaveBeenCalled();
+      } finally {
+        await r.cleanup();
+      }
+    },
+  );
+
+  it.each(['both', 'reference', 'none', 'source'] as const)(
+    'admits the declared reference binding for a local workflow (%s)',
+    async (binding) => {
+      const project = join(root, 'project');
+      mkdirSync(project);
+      mkdirSync(join(project, '.git'));
+      const path = join(project, 'plain.relavium.yaml');
+      const yaml = PLAIN.replace('  nodes:', '  agents:\n    - $ref: summary.agent.yaml\n  nodes:');
+      writeFileSync(path, yaml);
+      writeFileSync(
+        join(project, 'summary.agent.yaml'),
+        'id: summary\nmodel: claude-opus-4-8\nprovider: anthropic\nsystem_prompt: Summarize.\n',
+      );
+      const picked = prepareAuthoredWorkflow(parseWorkflow(yaml), path, root);
+      expect(picked.referenceDigest).toBeDefined();
+      const request = {
+        workflow: path,
+        rawInputs: {},
+        ...(binding === 'both' || binding === 'source'
+          ? { expectedSourceDigest: workflowSourceDigest(yaml) }
+          : {}),
+        ...(binding === 'both' || binding === 'reference'
+          ? { expectedReferenceDigest: picked.referenceDigest }
+          : {}),
+      };
+      const r = rig();
+      try {
+        if (binding === 'source') {
+          const refusal = await refusalOf(() => r.prepare(request));
+          expect(refusal.code).toBe('invalid_invocation');
+          expect(r.ports.secretInputs).not.toHaveBeenCalled();
+          return;
+        }
+        const prepared = await r.prepare(request);
+        expect(r.services.buildEngine).toHaveBeenCalledTimes(1);
+        await drain(prepared.start());
+      } finally {
+        await r.cleanup();
+      }
+    },
+  );
+
+  it('defers a referenced agent key to dispatch instead of blocking preparation', async () => {
+    const project = join(root, 'project');
+    mkdirSync(project);
+    mkdirSync(join(project, '.git'));
+    const path = join(project, 'report.relavium.yaml');
+    const yaml = PLAIN.replace('  nodes:', '  agents:\n    - $ref: summary.agent.yaml\n  nodes:')
+      .replace(
+        '    - { id: out, type: output }',
+        '    - { id: a, type: agent, agent_ref: summary, prompt_template: summarize }\n    - { id: out, type: output }',
+      )
+      .replace(
+        '    - { from: start, to: out }',
+        '    - { from: start, to: a }\n    - { from: a, to: out }',
+      );
+    writeFileSync(path, yaml);
+    writeFileSync(
+      join(project, 'summary.agent.yaml'),
+      'id: summary\nmodel: fixture-model\nprovider: openai\nsystem_prompt: Summarize.\n',
+    );
+    const r = rig();
+    try {
+      await r.prepare({ workflow: path, rawInputs: {} });
+      expect(r.services.buildEngine).toHaveBeenCalledOnce();
+    } finally {
+      await r.cleanup();
+    }
+  });
+
   it('refuses a file that changed after the confirmation, with every service untouched', async () => {
     const path = writeWorkflow(CONFIRMED);
     const digest = workflowSourceDigest(CONFIRMED);
@@ -341,6 +482,29 @@ describe('a prepared run starts one run', () => {
     await r.cleanup();
   });
 
+  it('consumes a preparation when the reviewed artifact is no longer present', async () => {
+    const path = writeWorkflow(PLAIN);
+    const workspace = observePathIdentity(root, 'directory');
+    const r = rig();
+    const prepared = await r.prepare({
+      workflow: path,
+      rawInputs: {},
+      expectedArtifactIdentity: {
+        artifact: observePathIdentity(path, 'file'),
+        project: workspace,
+        workspace,
+      },
+    });
+    const engineStart = vi.spyOn(prepared.engine, 'start');
+    const moved = path + '.moved';
+    renameSync(path, moved);
+    expect(() => prepared.start()).toThrow(/identity changed/);
+    renameSync(moved, path);
+    expect(() => prepared.start()).toThrow(PREPARED_RUN_REUSED);
+    expect(engineStart).not.toHaveBeenCalled();
+    await r.cleanup();
+  });
+
   it('is single-use even when the first start threw: it is not retried into a second leg', async () => {
     const path = writeWorkflow(PLAIN);
     const r = rig();
@@ -353,5 +517,169 @@ describe('a prepared run starts one run', () => {
     expect(engineStart).toHaveBeenCalledTimes(1);
     expect(r.adoptHandle).not.toHaveBeenCalled();
     await r.cleanup();
+  });
+});
+
+describe('host-issued private text source admission', () => {
+  function setup() {
+    client.sqlite.close();
+    client = createClient(join(root, 'private-history.db'));
+    runMigrations(client.db);
+    vi.spyOn(preflight, 'withAuthoringFacts').mockImplementation((_home, action) =>
+      action({
+        unwired: [],
+        catalog: () => ({
+          tools: true,
+          streaming: true,
+          parallelToolCalls: true,
+          vision: false,
+          reasoning: false,
+          promptCache: false,
+          media: {
+            surface: 'chat',
+            input: { image: false, audio: false, video: false, document: false },
+            outputCombinations: [],
+          },
+        }),
+      }),
+    );
+    const content = serializeAuthored(
+      detectAndParse(AUTHORING_EXAMPLE, 'draft', 'draft.relavium.yaml'),
+    );
+    const receipt: PrivateDraftReceipt = {
+      id: randomUUID(),
+      digest: workflowSourceDigest(content),
+      draft: {
+        content,
+        kind: 'workflow',
+        slug: 'short-summary',
+        generated: true,
+        reviewOnly: true,
+        tools: [],
+        routes: [],
+        notices: [],
+      },
+    };
+    const requests: LlmRequest[] = [];
+    const providers = {
+      ...createProviderResolver({}),
+      ...scriptedResolver([textTurn('Improve the documentation.')], 'anthropic', (request) =>
+        requests.push(request),
+      ),
+    };
+    const launchPolicy = { allowed: true, workspace: root };
+    const store = new PrivateRunSourceStore({
+      home: root,
+      ownerSessionId: 'owner-private',
+      workspaceDir: () => launchPolicy.workspace,
+      currentDraft: () => receipt,
+      canPrepare: () => launchPolicy.allowed,
+      assertAdmitting: () => undefined,
+      providers: () => providers,
+    });
+    const confirmed = store.confirm({ kind: 'run-temporarily', review: store.review(receipt) });
+    const runId = randomUUID();
+    const source = store.associate(confirmed.artifactId, confirmed.digest, runId);
+    return {
+      privateText: { source, runId, store },
+      requests,
+      r: rig(providers),
+      confirmed,
+      launchPolicy,
+    };
+  }
+  const request: PrepareRunRequest = {
+    workflow: 'not-a-project-source',
+    rawInputs: { text: 'PR description: clarify the documentation.' },
+  };
+
+  it('runs the exact associated graph with the durable marked binding and no tool host', async () => {
+    const { privateText, requests, r } = setup();
+    try {
+      const prepared = await r.prepare(request, privateText);
+      expect(r.ports.secretInputs).not.toHaveBeenCalled();
+      expect(r.ports.consentGate).not.toHaveBeenCalled();
+      expect(r.services.resolveKeys).not.toHaveBeenCalled();
+      expect(r.services.startMcpClient).not.toHaveBeenCalled();
+      expect(r.services.buildEngine.mock.calls[0]?.[0]?.toolEnv).toBeUndefined();
+      const handle = prepared.start();
+      const events: RunEvent[] = [];
+      for await (const event of handle.events) events.push(event);
+      expect(events.some((event) => event.type === 'run:completed')).toBe(true);
+      expect(events[1]).toMatchObject({ type: 'run:admission_contract', version: 2 });
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.tools ?? []).toEqual([]);
+      expect(
+        client.sqlite
+          .prepare(
+            'SELECT id, catalog_admission_version, workflow_definition_snapshot, private_authority_binding_json FROM runs',
+          )
+          .all(),
+      ).toEqual([
+        {
+          id: privateText.runId,
+          catalog_admission_version: 2,
+          workflow_definition_snapshot: privateText.source.definitionJson,
+          private_authority_binding_json: JSON.stringify(privateText.source.binding),
+        },
+      ]);
+    } finally {
+      await r.cleanup();
+    }
+  });
+
+  it.each(['mode', 'workspace'] as const)(
+    'rechecks fresh %s authorization before preparation and start',
+    async (kind) => {
+      const { privateText, requests, r, launchPolicy } = setup();
+      const changed = join(root, 'another-workspace');
+      mkdirSync(changed);
+      const invalidate = () => {
+        if (kind === 'mode') launchPolicy.allowed = false;
+        else launchPolicy.workspace = changed;
+      };
+      try {
+        invalidate();
+        expect(await refusalOf(() => r.prepare(request, privateText))).toMatchObject({
+          code: 'invalid_invocation',
+        });
+        expect(r.services.openRunStore).not.toHaveBeenCalled();
+        launchPolicy.allowed = true;
+        launchPolicy.workspace = root;
+        const prepared = await r.prepare(request, privateText);
+        invalidate();
+        expect(() => prepared.start()).toThrow(CliError);
+        expect(r.adoptHandle).not.toHaveBeenCalled();
+        expect(requests).toEqual([]);
+        expect(client.sqlite.prepare('SELECT COUNT(*) AS n FROM runs').get()).toEqual({ n: 0 });
+      } finally {
+        await r.cleanup();
+      }
+    },
+  );
+
+  it('refuses a forged, unassociated or changed source before services', async () => {
+    const { privateText, requests, r, confirmed } = setup();
+    try {
+      for (const source of [{ ...privateText.source }, confirmed]) {
+        expect(await refusalOf(() => r.prepare(request, { ...privateText, source }))).toMatchObject(
+          {
+            code: 'invalid_invocation',
+            message: 'The private source has not been reviewed and associated.',
+          },
+        );
+      }
+      writeFileSync(privateText.source.binding.source.path, privateText.source.content + '\n');
+      expect(await refusalOf(() => r.prepare(request, privateText))).toMatchObject({
+        code: 'invalid_invocation',
+      });
+      expect(r.ports.secretInputs).not.toHaveBeenCalled();
+      expect(r.services.openRunStore).not.toHaveBeenCalled();
+      expect(r.services.buildEngine).not.toHaveBeenCalled();
+      expect(requests).toEqual([]);
+      expect(client.sqlite.prepare('SELECT COUNT(*) AS n FROM runs').get()).toEqual({ n: 0 });
+    } finally {
+      await r.cleanup();
+    }
   });
 });

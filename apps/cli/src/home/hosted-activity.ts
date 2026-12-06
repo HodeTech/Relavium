@@ -1,0 +1,125 @@
+import type { Db } from '@relavium/db';
+import type { DelegationResult, DelegationSnapshot } from '@relavium/shared';
+import type { RunHost, RunHostSnapshot } from './run-host.js';
+import type { NativePromptFlow, NativeChordPort } from '../render/tui/native-prompt-channel.js';
+import { flowText } from '../render/tui/flow-text.js';
+import { waitAndShowHostedResult } from '../authoring/standalone-launch.js';
+import { framedFlow } from './framed-flow.js';
+import type { InlineWorkflowActivityView } from '../chat/inline-activity.js';
+
+export interface HostedActivitySelection {
+  readonly runId: string;
+  readonly leg: NonNullable<RunHostSnapshot['active']>['leg'];
+}
+
+/** The delegated-worker half of `/activity` (Phase 2.6.N); read-only listing plus a bounded result and stop. */
+export interface HostedActivityDelegations {
+  readonly list: () => readonly DelegationSnapshot[];
+  readonly result: (id: string) => DelegationResult;
+  /** The worker's bounded, operator-only chat flow. Absent ⇒ the popup says it is unavailable. */
+  readonly transcript?: (
+    id: string,
+  ) => readonly import('@relavium/shared').DelegationTranscriptEntry[];
+  readonly stop: (id: string) => boolean;
+}
+
+/**
+ * The one `/activity` view of a chat. The saved-workflow half is present only on the Home, which owns a hosted run;
+ * a stand-alone chat wires {@link delegations} and its inline runs over the empty snapshot
+ * {@link createDelegationsActivityPort} builds, so the same popup serves both surfaces and never claims a saved run
+ * the chat does not have.
+ */
+export interface HostedActivityPort {
+  readonly snapshot: () => RunHostSnapshot;
+  readonly watch: (selection: HostedActivitySelection) => Promise<void>;
+  readonly stop: (selection: HostedActivitySelection) => Promise<void>;
+  readonly delegations?: HostedActivityDelegations;
+  /** Inline workflows that ran (or are running) inside this chat's turns; read-only, operator-facing. */
+  readonly inline?: InlineWorkflowActivityView;
+}
+
+/** The `/activity` port of a chat with no hosted run: delegated workers and inline runs, and no saved-run action. */
+export function createDelegationsActivityPort(
+  delegations: HostedActivityDelegations,
+  inline?: InlineWorkflowActivityView,
+): HostedActivityPort {
+  return {
+    snapshot: () => ({ launching: false, active: undefined, last: undefined }),
+    watch: () => Promise.resolve(),
+    stop: () => Promise.resolve(),
+    delegations,
+    ...(inline === undefined ? {} : { inline }),
+  };
+}
+
+function sameLeg(
+  actual: Pick<NonNullable<RunHostSnapshot['active']>, 'runId' | 'leg'> | undefined,
+  selection: HostedActivitySelection,
+): boolean {
+  return actual?.runId === selection.runId && actual.leg === selection.leg;
+}
+
+/** Operator-only view of the existing Home-owned run. Neither function can start a run. */
+export function createHostedActivityPort(input: {
+  readonly host: Pick<RunHost, 'snapshot' | 'cancel' | 'notices'>;
+  readonly db: Db;
+  readonly flow: NativePromptFlow & NativeChordPort;
+  readonly assertAdmitting: () => void;
+  readonly notice: (message: string) => void;
+  /** The chat's own delegated workers and inline runs; the Home owns a run, the chat owns these. */
+  readonly delegations?: HostedActivityDelegations;
+  readonly inline?: InlineWorkflowActivityView;
+}): HostedActivityPort {
+  const { host, db, flow, assertAdmitting, notice, delegations, inline } = input;
+  return {
+    snapshot: () => host.snapshot(),
+    ...(delegations === undefined ? {} : { delegations }),
+    ...(inline === undefined ? {} : { inline }),
+    watch: async (selection) => {
+      assertAdmitting();
+      const state = host.snapshot();
+      if (!sameLeg(state.active ?? (state.launching ? undefined : state.last), selection)) {
+        notice('The selected workflow is no longer available. Reopen /activity.');
+        return;
+      }
+      // Closing this inspection never cancels the independently owned run.
+      const message = await waitAndShowHostedResult(host, selection.runId, db, flow, false, false);
+      if (message !== '') notice(message);
+    },
+    stop: async (selection) => {
+      assertAdmitting();
+      const confirmation = framedFlow(flow, {
+        title: '/activity',
+        origin: 'chat',
+        stepNames: ['Stop'],
+        progress: 'manual',
+      });
+      const signal = confirmation.begin();
+      try {
+        const active = host.snapshot().active;
+        if (!sameLeg(active, selection) || active?.cancelling === true) {
+          notice('The selected workflow is no longer running. Reopen /activity.');
+          return;
+        }
+        const answer = await confirmation.at(0).chord({
+          message: `Stop workflow ${flowText(selection.runId)}?`,
+          details: ['Completed work and run history are retained.'],
+          allow: 'Stop workflow',
+          deny: 'Keep running',
+        });
+        if (answer !== 'allow' || signal.aborted) return;
+        assertAdmitting();
+        // An old confirmation must not cancel a different active leg.
+        const current = host.snapshot().active;
+        if (!sameLeg(current, selection) || current?.cancelling === true) {
+          notice('The selected workflow is no longer running. Nothing was stopped.');
+          return;
+        }
+        if (host.cancel()) notice('Workflow stop requested. Its history is retained.');
+        else notice('The selected workflow is no longer running. Nothing was stopped.');
+      } finally {
+        await confirmation.end();
+      }
+    },
+  };
+}

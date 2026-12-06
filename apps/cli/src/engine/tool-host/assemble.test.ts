@@ -401,6 +401,7 @@ describe('wiredToolIds (advertise-filter)', () => {
     expect(byId.get('invoke_agent')?.requiresDelegate).toBe('invokeAgent');
     expect(byId.get('read_media')?.requiresDelegate).toBe('mediaRead');
     expect(byId.get('ask_user')?.requiresDelegate).toBe('askUser');
+    expect(byId.get('text_perspectives')?.requiresDelegate).toBe('textPerspectives');
     expect(byId.get('propose_note')?.requiresDelegate).toBe('noteProposal');
     expect(byId.get('recall_note')?.requiresDelegate).toBe('noteRecall');
     expect(byId.get('use_skill')?.requiresDelegate).toBe('useSkill');
@@ -412,11 +413,19 @@ describe('wiredToolIds (advertise-filter)', () => {
         .sort(),
     ).toEqual([
       'ask_user',
+      'author_workflow',
+      'delegate_task',
+      'delegation_control',
+      'delegation_status',
       'invoke_agent',
+      'list_agents',
       'propose_note',
       'read_media',
       'read_skill_file',
       'recall_note',
+      'run_workflow',
+      'save_agent',
+      'text_perspectives',
       'use_skill',
     ]);
   });

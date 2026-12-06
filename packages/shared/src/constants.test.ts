@@ -1,11 +1,25 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  CATALOG_ADMISSION_VERSIONS,
+  isWritableCatalogAdmissionVersion,
   ERROR_CODES,
   MEDIA_SURFACES,
   RETRYABLE_ERROR_CODES,
   RUN_EVENT_TYPES,
 } from './constants.js';
+
+describe('admission contract writer identities', () => {
+  it('keeps staging and the reserved text/data marker distinct', () => {
+    expect(CATALOG_ADMISSION_VERSIONS).toEqual({ staging: 1, textData: 2 });
+    expect(isWritableCatalogAdmissionVersion(1)).toBe(true);
+    expect(isWritableCatalogAdmissionVersion(2)).toBe(true);
+  });
+
+  it.each([undefined, null, 0, 3, '2', 1.5])('refuses unassigned producer value %s', (value) => {
+    expect(isWritableCatalogAdmissionVersion(value)).toBe(false);
+  });
+});
 
 describe('error-code classification', () => {
   it('content_filter is a member of the closed ErrorCode union (1.AG/ADR-0045 §6)', () => {

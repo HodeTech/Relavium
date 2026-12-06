@@ -111,7 +111,7 @@ const ROLES: readonly MarginRole[] = ['yourTurn', 'toolCall', 'modelSwitch', 'ag
 /** What each mark may stand beside: the row's content (right of the margin, trailing blanks dropped). */
 const OWNERS: Readonly<Record<MarginRole, (content: string) => boolean>> = {
   yourTurn: (content) => /^(?:USER-|Asked: |h$)/u.test(content),
-  toolCall: (content) => content.startsWith('tool_'),
+  toolCall: (content) => content.startsWith('tool_') || /^\d+ tool calls · /u.test(content),
   modelSwitch: (content) => content.startsWith('model changed'),
   // the inline word of a reply's FIRST row (the replies of the corpus start with these, their glyphs blanked; with colour the heading is laid out
   // without its `#`), of the streamed answer's first row (review round 2, S2-3), and of a reply row that starts with a margin word (round 1, S-2)

@@ -119,6 +119,7 @@ export interface ReplCommandContext {
   /** `/copy` (2.6.F Step 6e) — put the WHOLE transcript on the system clipboard over OSC 52. The UNWRAPPED document,
    *  unlike a mouse selection's visual rows. Suspends nothing; a single control write. */
   readonly copyTranscript: () => void | Promise<void>;
+  readonly copyLastAnswer: () => void | Promise<void>;
 }
 
 /** A flag a {@link ReplCommand} accepts after its name (e.g. `/doctor --deep`). Flags only — the curated set has
@@ -380,6 +381,66 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     }),
   },
   {
+    name: 'create',
+    label: 'Create agent or workflow',
+    effect: 'write',
+    opener: 'home',
+    placements: {
+      home: {
+        group: 'work',
+        rank: 35,
+        description: 'Create an agent or workflow with a wizard, starter or model.',
+        surface: 'popup',
+      },
+      ...inChats({
+        group: 'takeaway',
+        rank: 21,
+        description: 'Create and review an agent or workflow.',
+        surface: 'popup',
+      }),
+    },
+  },
+  {
+    name: 'author',
+    label: 'Describe workflow',
+    effect: 'write',
+    opener: 'home',
+    placements: {
+      home: {
+        group: 'work',
+        rank: 36,
+        description: 'Describe a workflow, then review the YAML.',
+        surface: 'popup',
+      },
+      ...inChats({
+        group: 'takeaway',
+        rank: 22,
+        description: 'Draft a workflow with the current model; review before saving.',
+        surface: 'popup',
+      }),
+    },
+  },
+  {
+    name: 'library',
+    label: 'Agent and workflow library',
+    effect: 'write',
+    opener: 'home',
+    placements: {
+      home: {
+        group: 'work',
+        rank: 37,
+        description: 'Browse bundled and personal agent and workflow templates.',
+        surface: 'popup',
+      },
+      ...inChats({
+        group: 'takeaway',
+        rank: 23,
+        description: 'Browse and review bundled or personal templates.',
+        surface: 'popup',
+      }),
+    },
+  },
+  {
     name: 'export',
     label: 'Export session',
     effect: 'write',
@@ -390,6 +451,26 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       description: 'Scaffold the session so far to a .relavium.yaml.',
       surface: 'popup',
     }),
+  },
+  {
+    name: 'activity',
+    label: 'Work',
+    effect: 'write',
+    opener: 'home',
+    placements: {
+      'home-chat': {
+        group: 'inspect',
+        rank: 45,
+        description: 'Open this chat’s work: agents and workflows, with their live detail.',
+        surface: 'popup',
+      },
+      'standalone-chat': {
+        group: 'inspect',
+        rank: 45,
+        description: 'Open this chat’s work: delegated agents and inline workflows.',
+        surface: 'popup',
+      },
+    },
   },
   {
     name: 'agent',
@@ -779,6 +860,18 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       surface: 'instant',
     }),
   },
+  {
+    name: 'copy-last',
+    label: 'Copy last message',
+    effect: 'read',
+    run: (ctx) => ctx.copyLastAnswer(),
+    placements: inChats({
+      group: 'takeaway',
+      rank: 11,
+      description: 'Copy only the latest assistant message.',
+      surface: 'instant',
+    }),
+  },
   // ── The Home's own commands: the controller opens each from its table of words (`opener: 'home'`), so there is no `run` ─────
   {
     name: 'providers',
@@ -1038,7 +1131,11 @@ export function homeOnlyPointer(name: string, surface: PaletteSurface): string |
   if (surface === 'home') return undefined;
   const definition = COMMAND_DEFINITIONS_BY_NAME.get(name);
   if (definition === undefined || definition.placements[surface] !== undefined) return undefined;
-  if (definition.placements.home === undefined) return undefined;
+  if (definition.placements.home === undefined) {
+    return surface === 'standalone-chat' && definition.placements['home-chat'] !== undefined
+      ? `/${name} is available in a Home chat: start Relavium without arguments, then open a chat.`
+      : undefined;
+  }
   return surface === 'standalone-chat'
     ? `/${name} is available from the Home: start Relavium without arguments.`
     : `/${name} is available from the Home.`;

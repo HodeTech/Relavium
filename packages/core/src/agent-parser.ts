@@ -15,6 +15,7 @@ import type { ZodIssue } from 'zod';
 
 import { RelaviumError, AgentSchema, type Agent } from '@relavium/shared';
 
+import { materializeSessionPrompt, SessionContextError } from './engine/session-context.js';
 import { MAX_SOURCE_CHARS } from './parser.js';
 import { outputSchemaRefusals } from './output-schema.js';
 import { schemaIssueReason } from './schema-issue.js';
@@ -26,6 +27,8 @@ export type AgentDefinition = Agent;
 export interface ParseAgentOptions {
   /** A workspace-relative label for the source, used ONLY in the error message — never resolved or read from disk. */
   readonly source?: string;
+  /** Caller context remains accepted for compatibility. Session declarations are validated for either caller. */
+  readonly context?: 'session' | 'workflow';
 }
 
 /**
@@ -178,6 +181,14 @@ export function parseAgent(yamlText: string, opts?: ParseAgentOptions): AgentDef
       `invalid agent: ${describeRefusals(refusals)}`,
       refusals.map((r) => r.field),
     );
+  }
+  try {
+    materializeSessionPrompt(result.data);
+  } catch (cause) {
+    if (!(cause instanceof SessionContextError)) throw cause;
+    throw new AgentParseError('agent_validation', `invalid agent${label}: ${cause.message}`, [
+      cause.field,
+    ]);
   }
   return result.data;
 }

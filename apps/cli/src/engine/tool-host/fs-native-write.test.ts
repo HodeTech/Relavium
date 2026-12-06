@@ -69,6 +69,24 @@ describe('joined native stage failure presentation', () => {
     },
   );
 
+  it.each([false, true])(
+    'preserves a confirmed pre-publication refusal after staging (uncertain cleanup: %s)',
+    async (uncertain) => {
+      const f = fixture();
+      const refusal = new Error('Reviewed destination is no longer available.');
+      if (uncertain) f.adapter.releaseMetadataStage.mockRejectedValue(new Error(PRIVATE));
+      const result: unknown = await runNativeStage({
+        ...f.input,
+        beforePublish: () => Promise.reject(refusal),
+      }).catch((cause: unknown) => cause);
+      expect(f.adapter.stageNewMetadata).toHaveBeenCalledOnce();
+      expect(f.adapter.publishMetadata).not.toHaveBeenCalled();
+      expect(f.adapter.releaseMetadataStage).toHaveBeenCalledExactlyOnceWith(f.stage);
+      if (uncertain) expect(nativeWriteFailureFacts(result)?.cleanup).toBe('uncertain');
+      else expect(result).toBe(refusal);
+    },
+  );
+
   it('joins cleanup after cancellation and removes its abort listener', async () => {
     const f = fixture(),
       controller = new AbortController();

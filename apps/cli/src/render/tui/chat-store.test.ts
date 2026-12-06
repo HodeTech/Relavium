@@ -50,6 +50,18 @@ const toolResult = (seq: number, toolId: string): SessionStreamHandleEvent => ({
 });
 
 describe('createChatStore', () => {
+  it('clamps the agents dock selection to the live list and closes an empty dock', () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    store.setAgentsPanel(true, 9, 3);
+    expect(store.getSnapshot().agentsPanel).toEqual({ open: true, selected: 2 });
+    let notified = 0;
+    store.subscribe(() => (notified += 1));
+    store.setAgentsPanel(true, 0, 3);
+    expect(notified).toBe(1);
+    store.setAgentsPanel(true, 0, 0);
+    expect(store.getSnapshot().agentsPanel).toEqual({ open: false, selected: 0 });
+  });
+
   it('flushes a lifecycle event immediately (notifies subscribers, updates the snapshot)', () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     let notified = 0;
