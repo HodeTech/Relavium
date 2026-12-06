@@ -1944,12 +1944,12 @@ will use after migration.
 | Proposed operation | TTY and headless behavior |
 |---|---|
 | `provider add <id>` | Stage a known catalog definition. Add `--base-url <url> --protocol <protocol> [--auth-mode <mode>]` to stage a custom definition. Bare custom input uses the selected protocol's safe default auth. A legacy custom route uses `provider claim-legacy <built-in-id> --as <new-id>` for the reviewed migration. |
-| `provider init <id> [--format toml\|yaml]` | Generate a secret-free scaffold. |
+| `provider init <id> [--format toml\|yaml] [--output <file>]` | Generate an editable scaffold with a documentation-only example API base. |
 | `provider validate <file>` | Available in the Step 2 increment. Check one explicitly selected TOML or YAML definition offline. Syntax diagnostics include source positions when available. Schema diagnostics identify the field to repair. Successful validation reports separately whether the ID can be used for a custom local draft. |
 | `provider import <file>` | Validate and save a local draft. An identical import returns the saved revision. A conflicting definition or an existing registration keeps its current record. The draft requires explicit route approval before it becomes a connection. |
-| `provider export <id> [--format toml\|yaml]` | Export portable data. |
+| `provider export <id> [--format toml\|yaml] [--output <file>]` | Export the saved portable definition of an imported draft. |
 | `provider list [--verify]` | Inspect registered connections or request explicit verification. |
-| `provider explain <id>` | Read an imported draft's state, revision, digest, default protocol and counts from the operator database. Effective-route and model detail follow the registry cutover. |
+| `provider explain <id> [--route <route>]` | Read an imported draft's state, revision, definition digest and counts from the operator database. Inspect the default or named route's protocol and fingerprint. Each route remains a proposal until the operator approves it. |
 | `provider set-key <id>`, `provider remove-key <id>` | Use masked input on a TTY and the documented bounded stdin path for a pipe. Confirm removal under the existing force/TTY contract. The command publishes no credential in its output. |
 | `provider refresh <id> [--route <route>]`, `provider test <id> [--model <model>]`, `provider probe <id> [--model <model>] [--deep]` | Refresh one account's model list, do a minimal connection/model check, or do an explicitly bounded capability test. Network use follows the current approved route. Headless testing with possible charges requires an admitted operator policy and never prompts. |
 | `provider rebind <id> [--route <route>] [--binding-policy <file>]`, `provider enable <id>`, `provider disable <id>`, `provider remove <id>` | Review the exact destination or connection effect. Explicit confirmation is required for destructive actions. Re-enable revalidates the previous binding before it becomes usable. Headless rebind needs a valid operator policy for the exact new route. |
@@ -1997,7 +1997,10 @@ command manifest.
   operator file, and on charged headless probes selects or revalidates the
   applicable policy. Command-line arguments contain no credential values.
 - `provider init` and `provider export` write portable data to stdout or
-  to `--output <file>` through the safe writer. Refuse to overwrite a file.
+  to a new `--output <file>` in an existing directory. The file extension
+  selects the format unless a matching `--format` is supplied. Without a
+  file or format, use TOML. The writer publishes the complete file
+  exclusively and preserves any existing destination.
   `provider import` always creates a draft. `provider validate` and
   `provider explain` need no credential reads to report definition errors,
   route and definition digests, and known availability. Provider enable,
@@ -2020,22 +2023,26 @@ command manifest.
   A rate override can become effective only for that approved deployment.
   It cannot change the billing class or authorize credit spending.
 
-An operator can save either [working definition example](../shared-core/provider-and-model-resolution.md#working-definition-examples) as `example-ai.toml` or `example-ai.yaml` and use the
-current draft commands without contacting the provider.
+An operator can create an editable definition and use the draft commands
+without contacting the provider.
 
 ```bash
+relavium provider init example-ai --output ./example-ai.toml
+# Fill in the provider API base and model IDs before validation.
 relavium provider validate ./example-ai.toml --json
 relavium provider import ./example-ai.toml
 relavium provider explain example-ai --json
+relavium provider export example-ai --output ./example-ai.yaml
 ```
 
-This sequence returns a definition digest and draft state. In the full
-registry workflow, scaffold with `provider init example-ai --output ./example-ai.toml`
-and fill in the provider API base and model IDs before validation. After admitting the route with
-`provider rebind example-ai` in a TTY, use `provider set-key example-ai`
-for a keychain binding and `provider refresh example-ai` for an explicit
-account list. A headless operator supplies the reviewed policy to rebind.
-Provide the key through the bound source where required.
+This sequence returns a definition digest, the default route fingerprint and
+the draft state. To inspect a named route in a multi-route definition, pass
+its declared ID to `provider explain <id> --route <route>`. The planned
+registry workflow uses `provider rebind example-ai` for explicit route
+admission, `provider set-key example-ai` for its keychain binding and
+`provider refresh example-ai` for an explicit account list. A headless
+operator supplies the reviewed policy to rebind and provides the key
+through the bound source where required.
 
 ### Machine outcomes and exits
 
@@ -2059,11 +2066,20 @@ and `manifestSha256`. No absent value stands in for free or verified.
 
 | Action family | Additional whitelisted result |
 |---|---|
-| Definition init/export | `format` and a portable normalized definition or the explicit output file outcome. Preserve exact bytes when exporting without `--json`. |
+| Definition init/export | `format` (`toml` or `yaml`) and the normalized `definition` object, or `output: "written"` when publishing a selected file. Plain stdout contains the portable text with no status message. |
 | Definition validation/import/rebind | `valid`, bounded `diagnostics[]` from the definition schema, and the candidate's `routeKey` and `definitionSha256` when available. Successful validation adds `localImportIdAllowed`, which checks reserved IDs without reading the registry. Import/rebind adds `state` (`draft`, `active`, `suspended`) on success. |
 | Provider connection/test/probe/explain | `state` and typed evidence for authentication, discovery, compatibility and usage, when evaluated. Probe evidence reports each check's verdict and reason. It contains neither payload nor prompts. |
 | Model mutation/explain | `scope` when relevant, new preference state, or typed availability and price evidence with unit and provenance. |
 | Catalog operations | `installed`, `retained` or `pinned` generation as applicable. Status includes `ageSeconds`, `trustState` and last-attempt outcome. Diff includes bounded counts and typed change items; a truncated result gives a visible count. |
+
+Successful draft import and inspection return `provider` (the slug),
+`state: "draft"`, `revision` (positive integer), `createdAt` (ISO UTC),
+`definitionSha256` (hex SHA-256), `routeCount` (including the default)
+and `modelCount` (declared model entries, including distinct route memberships).
+Validation, import and inspection return `route`, `protocol` and `routeKey`
+for the proposed deployment when known. An accessible SQLite registry in
+an invalid format gets a storage or saved-draft reason. Unexpected driver
+or cleanup faults follow the existing infrastructure exit family.
 
 Use `0` for completed or useful partial read/check results, `2` for
 invalid invocation or an unmet local admission precondition, and `1` for
@@ -2080,7 +2096,7 @@ Stable reason families include `invalid_definition`, `ambiguous_model`,
 `price_unavailable`, `credit_cap_required`, `outcome_unknown`,
 `catalog_offline`, `catalog_stale`, `catalog_revoked`,
 `catalog_integrity_failed`, `conflict`, `cancelled`, `commit_failed`,
-`draft_not_found`, `registry_unavailable` and `invalid_saved_draft`.
+`draft_not_found`, `route_not_found`, `registry_unavailable` and `invalid_saved_draft`.
 For an operational failure, prefer the narrow cause already known at the
 operation boundary. In-process UI actions use the same reasons and never
 derive eligibility from formatted stderr.

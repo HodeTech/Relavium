@@ -1048,6 +1048,20 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
       return providerExplainDraftCommand(input, ctx);
     },
   ],
+  [
+    'provider.init',
+    async (input, ctx) => {
+      const { providerInitCommand } = await import('./provider-definition-files.js');
+      return providerInitCommand(input, ctx);
+    },
+  ],
+  [
+    'provider.export',
+    async (input, ctx) => {
+      const { providerExportDraftCommand } = await import('./provider-definition.js');
+      return providerExportDraftCommand(input, ctx);
+    },
+  ],
 ]);
 
 /** Every manifest-command id that {@link executeCommand} can dispatch (the drift guard ties this to the manifest). */

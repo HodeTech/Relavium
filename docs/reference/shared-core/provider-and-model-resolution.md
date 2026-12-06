@@ -134,8 +134,10 @@ A static-only definition can leave out discovery. The on-screen and machine
 validation result carries `schemaVersion`, `valid` and bounded diagnostics with
 `code`, `fieldPath`, `line`/`column` when known, and operator-facing
 repair guidance. Render only controlled text when the rejected value might
-contain a secret. Confirmation and export render the normalized projection,
-with no private grant, key reference, raw provider payload or captured key.
+contain a secret. Local validation and export also refuse recognized
+credential-shaped text in free-form fields. Confirmation and export
+render the portable projection, with no private grant, key reference,
+raw provider payload or captured key.
 
 ### Account discovery
 
@@ -224,7 +226,10 @@ digest also binds protocol profile and model-level overrides. A confirmation cha
 definition digest, expected prior revision and current prompt ownership.
 Any change to the compared revision, bytes or effective route invalidates
 the challenge. Availability and probe cache keys additionally carry the
-credential binding revision. Fingerprints carry no resolved secret.
+credential binding revision. Fingerprints carry no resolved secret. Draft
+inspection computes this tuple with `accountScope = null` and shows the
+proposed route fingerprint. A binding must use its own reviewed account
+scope and expected prior revision when it admits the route.
 
 Built-ins keep their existing standard environment consent and precedence
 on their official routes. For a custom binding select the source explicitly:

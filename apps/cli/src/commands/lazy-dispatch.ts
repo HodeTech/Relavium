@@ -73,6 +73,16 @@ routes.set('provider.explain', async (_id, input, ctx) => {
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return providerExplainDraftCommand(input, ctx);
 });
+routes.set('provider.init', async (_id, input, ctx) => {
+  const { providerInitCommand } = await import('./provider-definition-files.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return providerInitCommand(input, ctx);
+});
+routes.set('provider.export', async (_id, input, ctx) => {
+  const { providerExportDraftCommand } = await import('./provider-definition.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return providerExportDraftCommand(input, ctx);
+});
 routes.set('permissions.revoke', async (_id, input, ctx) => {
   const args = buildPermissionsRevokeArgs(input);
   const { permissionsRevokeCommand } = await import('./permissions.js');

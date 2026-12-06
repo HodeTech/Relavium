@@ -115,8 +115,37 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
         id: 'provider.explain',
         label: 'Inspect provider draft',
         description: 'Show the status and identity of an imported provider draft.',
-        args: [{ name: 'id', type: 'string', required: true, description: 'provider ID' }],
+        args: [
+          { name: 'id', type: 'string', required: true, description: 'provider ID' },
+          {
+            name: 'route',
+            type: 'string',
+            description: 'route ID to inspect (defaults to default)',
+          },
+        ],
         effect: 'read',
+      },
+      {
+        id: 'provider.init',
+        label: 'Scaffold provider definition',
+        description: 'Generate an editable TOML or YAML provider definition.',
+        args: [
+          { name: 'id', type: 'string', required: true, description: 'custom provider ID' },
+          { name: 'format', type: 'string', description: 'definition format (toml or yaml)' },
+          { name: 'output', type: 'string', description: 'new file to write (otherwise stdout)' },
+        ],
+        effect: 'write',
+      },
+      {
+        id: 'provider.export',
+        label: 'Export provider draft',
+        description: 'Export the portable definition of an imported provider draft.',
+        args: [
+          { name: 'id', type: 'string', required: true, description: 'provider ID' },
+          { name: 'format', type: 'string', description: 'definition format (toml or yaml)' },
+          { name: 'output', type: 'string', description: 'new file to write (otherwise stdout)' },
+        ],
+        effect: 'write',
       },
     ];
     expect(legacyManifestEntries().slice(0, 24)).toEqual(revisedLegacy);
@@ -145,7 +174,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
     const ids = COMMAND_DESCRIPTORS.flatMap((entry) =>
       entry.executorId === undefined ? [] : [entry.executorId],
     );
-    expect(ids).toHaveLength(30);
+    expect(ids).toHaveLength(32);
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual([...DISPATCHABLE_COMMAND_IDS].sort());
     expect(

@@ -8,17 +8,20 @@ import { MODE_EVIDENCE, emittedInventory } from './inventory.mjs';
 
 const packageDirectory = fileURLToPath(new URL('../../apps/cli/', import.meta.url));
 
-function checkProviderValidationImports(outputs) {
-  const entry = Object.entries(outputs).find(
-    ([, output]) => output.entryPoint === 'src/commands/provider-definition.ts',
-  )?.[0];
-  if (entry === undefined)
-    throw new BundleClosureError(
-      'PROVIDER_DEFINITION_ENTRY',
-      'portable commands need a lazy entry',
-    );
+function checkPortableProviderImports(outputs) {
+  const entries = ['provider-definition', 'provider-definition-files'].map((command) => {
+    const entry = Object.entries(outputs).find(
+      ([, output]) => output.entryPoint === `src/commands/${command}.ts`,
+    )?.[0];
+    if (entry === undefined)
+      throw new BundleClosureError(
+        'PROVIDER_DEFINITION_ENTRY',
+        'portable commands need a lazy entry',
+      );
+    return entry;
+  });
   const allowedParsers = new Set(['yaml', 'smol-toml', 'zod', 'zod/v4']);
-  const pending = new Set([entry]);
+  const pending = new Set(entries);
   for (const path of pending) {
     for (const edge of outputs[path].imports) {
       if (edge.kind !== 'import-statement') continue;
@@ -26,7 +29,7 @@ function checkProviderValidationImports(outputs) {
       else if (!isBuiltin(edge.path) && !allowedParsers.has(edge.path)) {
         throw new BundleClosureError(
           'PROVIDER_DEFINITION_IMPORT',
-          `offline provider validation loads ${edge.path}`,
+          `offline provider definition commands load ${edge.path}`,
         );
       }
     }
@@ -45,7 +48,7 @@ try {
     modeEvidence: MODE_EVIDENCE,
     maps: 'none',
   });
-  checkProviderValidationImports(metafile.outputs);
+  checkPortableProviderImports(metafile.outputs);
   console.log(
     `✓ CLI finite ESM closure: ${report.outputs.length} output(s), ${report.inputs.length} input(s), ` +
       `${report.dependencies.length} declared external dependencies; engine inlined; map-free; ` +

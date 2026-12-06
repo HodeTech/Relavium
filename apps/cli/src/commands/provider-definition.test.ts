@@ -1,8 +1,10 @@
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   renameSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -13,8 +15,10 @@ import { createClient } from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { readProviderDefinition } from '../providers/definition-file.js';
+import { previewProviderRoute } from '../providers/route-preview.js';
 import { captureIo } from '../test-support.js';
 import { executeLazyCommand } from './lazy-dispatch.js';
+import type { CommandInput } from './input.js';
 
 vi.mock('./dispatch.js', () => {
   throw new Error('Provider validation crossed the runtime boundary.');
@@ -52,11 +56,16 @@ afterEach(() => {
   rmSync(cwd, { recursive: true, force: true });
 });
 
-async function invoke(action: 'validate' | 'import' | 'explain', argument: string, json = true) {
+async function invoke(
+  action: 'validate' | 'import' | 'explain' | 'init' | 'export',
+  argument: string,
+  json = true,
+  options: CommandInput['options'] = {},
+) {
   const output = captureIo();
   const code = await executeLazyCommand(
     `provider.${action}`,
-    { positionals: [argument], options: {} },
+    { positionals: [argument], options },
     {
       io: output.io,
       global: { cwd, json, color: false, configPath: undefined, verbosity: 'normal' },
@@ -160,6 +169,111 @@ describe('provider validate', () => {
     expect(output.err).toContain('openai-chat, openai-responses, anthropic-messages, gemini');
     expect(output.err).not.toContain('WRONG_PROTOCOL_SENTINEL');
   });
+
+  it('admits the same large portable model list in both formats', async () => {
+    const ids = Array.from(
+      { length: 500 },
+      (_, index) => `Team/Model-${index}-${'-'.repeat(243)}x`,
+    );
+    writeFileSync(
+      join(cwd, 'many.toml'),
+      toml.slice(0, toml.indexOf('[[models]]')) +
+        ids.map((id) => `[[models]]\nid = "${id}"\n`).join(''),
+    );
+    writeFileSync(
+      join(cwd, 'many.yaml'),
+      yaml.slice(0, yaml.indexOf('models:')) +
+        'models:\n' +
+        ids.map((id) => `  - id: "${id}"\n`).join(''),
+    );
+    const fromToml = await validate('many.toml');
+    const fromYaml = await validate('many.yaml');
+    expect(fromToml.code).toBe(0);
+    expect(fromYaml).toEqual(fromToml);
+  });
+
+  it.each(['', '\n'])(
+    'rejects credential-shaped text in a portable note with separator %j',
+    async (separator) => {
+      const pasted = 'sk-' + 'fixture' + separator + 'only1234567890';
+      writeFileSync(join(cwd, 'example.yaml'), yaml + `description: ${JSON.stringify(pasted)}\n`);
+      const refused = await invoke('import', 'example.yaml');
+      expect(refused.code).toBe(2);
+      expect(refused.out).not.toContain(pasted);
+      expect(JSON.parse(refused.out)).toMatchObject({ valid: false, reason: 'invalid_definition' });
+      expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+    },
+  );
+});
+
+describe('provider scaffold and export', () => {
+  it('scaffolds YAML, imports a draft and exports portable TOML without overwriting', async () => {
+    const init = await invoke('init', 'example-ai', true, { output: 'example.yaml' });
+    expect(init.code).toBe(0);
+    expect(JSON.parse(init.out)).toMatchObject({ format: 'yaml', output: 'written' });
+    expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+    const scaffold = join(cwd, 'example.yaml');
+    writeFileSync(
+      scaffold,
+      readFileSync(scaffold, 'utf8') +
+        'routes:\n  - id: local\n    protocol: openai-chat\n    base_url: http://127.0.0.1:11434/v1\n    auth: { mode: none }\n',
+    );
+    const imported = await invoke('import', 'example.yaml');
+    expect(imported.code).toBe(0);
+    const exported = await invoke('export', 'example-ai', false, { output: 'copy.toml' });
+    expect(exported.code).toBe(0);
+    const bytes = readFileSync(join(cwd, 'copy.toml'), 'utf8');
+    const stdout = await invoke('export', 'example-ai', false);
+    expect(stdout).toMatchObject({ code: 0, out: bytes, err: '' });
+    expect(await invoke('import', 'copy.toml')).toEqual(imported);
+    const existing = await invoke('export', 'example-ai', true, { output: 'copy.toml' });
+    expect(existing.code).toBe(2);
+    expect(JSON.parse(existing.out)).toMatchObject({ reason: 'conflict' });
+    expect(readFileSync(join(cwd, 'copy.toml'), 'utf8')).toBe(bytes);
+  });
+
+  it('uses explicit formats for stdout and refuses a mismatched file suffix', async () => {
+    const refused = await invoke('init', 'example-ai', true, {
+      format: 'yaml',
+      output: 'bad.toml',
+    });
+    expect(refused.code).toBe(2);
+    expect(existsSync(join(cwd, 'bad.toml'))).toBe(false);
+    const directory = await invoke('init', 'example-ai', true, { output: 'directory.yaml/' });
+    expect(directory.code).toBe(2);
+    expect(existsSync(join(cwd, 'directory.yaml'))).toBe(false);
+    const result = await invoke('init', 'example-ai', true, { format: 'yaml' });
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.out)).toMatchObject({
+      format: 'yaml',
+      definition: { id: 'example-ai', schema_version: 1, auth: { mode: 'bearer' } },
+    });
+  });
+
+  it('exports a large normalized JSON result independently of file formatting limits', async () => {
+    const file = 'large.yaml';
+    writeFileSync(
+      join(cwd, file),
+      JSON.stringify({
+        schema_version: 1,
+        id: 'example-ai',
+        name: 'Example AI',
+        protocol: 'openai-chat',
+        base_url: 'https://api.example.com/v1',
+        auth: { mode: 'bearer' },
+        models: Array.from({ length: 500 }, (_, index) => ({
+          id: `Team/${'m'.repeat(425)}${index}`,
+          name: 'Sample',
+          limits: { context_tokens: 8192, max_output_tokens: 1024 },
+        })),
+      }),
+    );
+    expect((await invoke('import', file)).code).toBe(0);
+    expect((await invoke('export', 'example-ai', false)).code).toBe(2);
+    const json = await invoke('export', 'example-ai');
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.out)).toMatchObject({ status: 'ok', format: 'toml' });
+  });
 });
 
 describe('provider draft lifecycle', () => {
@@ -195,7 +309,7 @@ describe('provider draft lifecycle', () => {
       reason: 'conflict',
       valid: true,
       diagnostics: [],
-      definitionSha256: readProviderDefinitionDigest('different.toml'),
+      ...validationEvidence('different.toml'),
     });
     expect(await invoke('explain', 'example-ai')).toEqual(explained);
   });
@@ -213,6 +327,47 @@ describe('provider draft lifecycle', () => {
     expect(existsSync(join(cwd, '.relavium'))).toBe(false);
   });
 
+  it('reports the same default route identity from validation, import and inspection', async () => {
+    const name = 'named.yaml';
+    writeFileSync(
+      join(cwd, name),
+      yaml +
+        'routes:\n  - id: local\n    protocol: openai-chat\n    base_url: http://127.0.0.1:11434/v1\n    auth: { mode: none }\n',
+    );
+    const seen: string[] = [];
+    for (const [action, argument] of [
+      ['validate', name],
+      ['import', name],
+      ['explain', 'example-ai'],
+    ] as const) {
+      const result = await invoke(action, argument);
+      expect(result.code).toBe(0);
+      const record: unknown = JSON.parse(result.out);
+      expect(record).toMatchObject({ route: 'default' });
+      if (
+        typeof record !== 'object' ||
+        record === null ||
+        !('routeKey' in record) ||
+        typeof record.routeKey !== 'string'
+      )
+        throw new Error('Expected the route fingerprint.');
+      expect(record.routeKey).toMatch(/^[0-9a-f]{64}$/u);
+      seen.push(record.routeKey);
+    }
+    expect(new Set(seen).size).toBe(1);
+    const local = await invoke('explain', 'example-ai', true, { route: 'local' });
+    expect(local.code).toBe(0);
+    expect(JSON.parse(local.out)).toMatchObject({
+      route: 'local',
+      state: 'draft',
+      routeCount: 2,
+    });
+    expect(local.out).not.toContain(seen[0]);
+    const missing = await invoke('explain', 'example-ai', true, { route: 'absent' });
+    expect(missing.code).toBe(2);
+    expect(JSON.parse(missing.out)).toMatchObject({ reason: 'route_not_found' });
+  });
+
   it('emits controlled machine outcomes for an inaccessible registry on both entry points', async () => {
     writeFileSync(join(cwd, 'example.toml'), toml);
     mkdirSync(join(cwd, '.relavium', 'history.db'), { recursive: true });
@@ -226,7 +381,7 @@ describe('provider draft lifecycle', () => {
       reason: 'commit_failed',
       valid: true,
       diagnostics: [],
-      definitionSha256: readProviderDefinitionDigest('example.toml'),
+      ...validationEvidence('example.toml'),
     });
 
     const explained = await invoke('explain', 'example-ai');
@@ -239,21 +394,33 @@ describe('provider draft lifecycle', () => {
     });
   });
 
-  it.skipIf(process.platform === 'win32')(
-    'refuses a linked history path during inspection',
-    async () => {
-      writeFileSync(join(cwd, 'example.toml'), toml);
-      expect((await invoke('import', 'example.toml')).code).toBe(0);
-      const history = join(cwd, '.relavium', 'history.db');
-      const relocated = join(cwd, 'copied.db');
-      renameSync(history, relocated);
-      symlinkSync(relocated, history);
+  it.skipIf(process.platform === 'win32').each([
+    ['symbolic link', symlinkSync],
+    ['hard link', linkSync],
+  ])('refuses a history path with a %s during both import and inspection', async (_label, link) => {
+    writeFileSync(join(cwd, 'example.toml'), toml);
+    expect((await invoke('import', 'example.toml')).code).toBe(0);
+    const history = join(cwd, '.relavium', 'history.db');
+    const relocated = join(cwd, 'copied.db');
+    renameSync(history, relocated);
+    link(relocated, history);
 
-      const explained = await invoke('explain', 'example-ai');
-      expect(explained.code).toBe(1);
-      expect(JSON.parse(explained.out)).toMatchObject({ reason: 'registry_unavailable' });
-    },
-  );
+    const explained = await invoke('explain', 'example-ai');
+    expect(explained.code).toBe(1);
+    expect(JSON.parse(explained.out)).toMatchObject({ reason: 'registry_unavailable' });
+    writeFileSync(join(cwd, 'other.toml'), toml.replace('example-ai', 'other-ai'));
+    const imported = await invoke('import', 'other.toml');
+    expect(imported.code).toBe(1);
+    expect(JSON.parse(imported.out)).toMatchObject({ reason: 'commit_failed' });
+    const original = createClient(relocated);
+    try {
+      expect(
+        original.sqlite.prepare('SELECT provider_id FROM provider_definition_drafts').all(),
+      ).toEqual([{ provider_id: 'example-ai' }]);
+    } finally {
+      original.sqlite.close();
+    }
+  });
 
   it('reports invalid saved drafts consistently and preserves the row for recovery', async () => {
     writeFileSync(join(cwd, 'example.toml'), toml);
@@ -282,8 +449,8 @@ describe('provider draft lifecycle', () => {
   });
 });
 
-function readProviderDefinitionDigest(file: string): string {
+function validationEvidence(file: string) {
   const parsed = readProviderDefinition(file, cwd);
   if (!parsed.valid) throw new Error('Expected a valid test definition.');
-  return parsed.definitionSha256;
+  return { definitionSha256: parsed.definitionSha256, ...previewProviderRoute(parsed.definition) };
 }

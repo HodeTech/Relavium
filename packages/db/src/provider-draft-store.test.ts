@@ -70,15 +70,17 @@ describe('provider draft registry', () => {
     });
   });
 
-  it('refuses a corrupt saved digest without returning draft data', () => {
+  it.each([
+    ['digest', { definitionSha256: '0'.repeat(64) }],
+    ['timestamp', { createdAt: 8_640_000_000_000_001 }],
+    ['definition size', { definitionJson: ' '.repeat(1024 * 1024 + 1) }],
+  ])('refuses a corrupt saved %s on both read and retry', (_field, damaged) => {
     withRegistry((left, right) => {
       const first = createProviderDraftStore(left.db, now);
       first.stage(proposal);
-      right.db
-        .update(providerDefinitionDrafts)
-        .set({ definitionSha256: '0'.repeat(64) })
-        .run();
+      right.db.update(providerDefinitionDrafts).set(damaged).run();
       expect(() => first.get(proposal.id)).toThrow(ProviderDraftStorageError);
+      expect(() => first.stage(proposal)).toThrow(ProviderDraftStorageError);
     });
   });
 });

@@ -80,6 +80,35 @@ function freezeData<T>(value: T): T {
   return value;
 }
 
+const PORTABLE_PROVIDER_OUTPUT_OPTIONS: readonly AuthoredOption[] = [
+  {
+    binding: 'format',
+    spellings: ['--format'],
+    deprecatedSpellings: [],
+    arity: 'required',
+    type: 'string',
+    repetition: 'single',
+    negated: false,
+    required: false,
+    description: 'definition format (toml or yaml)',
+    conflicts: [],
+    placeholder: 'format',
+  },
+  {
+    binding: 'output',
+    spellings: ['--output'],
+    deprecatedSpellings: [],
+    arity: 'required',
+    type: 'string',
+    repetition: 'single',
+    negated: false,
+    required: false,
+    description: 'new file to write (otherwise stdout)',
+    conflicts: [],
+    placeholder: 'file',
+  },
+];
+
 const CHAT_INSTRUCTION_OPTIONS: readonly AuthoredOption[] = [
   {
     binding: 'instructions',
@@ -1230,9 +1259,65 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         description: 'provider ID',
       },
     ],
-    options: [],
+    options: [
+      {
+        binding: 'route',
+        spellings: ['--route'],
+        deprecatedSpellings: [],
+        arity: 'required',
+        type: 'string',
+        repetition: 'single',
+        negated: false,
+        required: false,
+        description: 'route ID to inspect (defaults to default)',
+        conflicts: [],
+        placeholder: 'id',
+      },
+    ],
     executorId: 'provider.explain',
     legacyModelOrder: 29,
+  },
+  {
+    path: ['provider', 'init'],
+    label: 'Scaffold provider definition',
+    description: 'Generate an editable TOML or YAML provider definition.',
+    effect: 'write',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [
+      {
+        name: 'id',
+        binding: 'id',
+        type: 'string',
+        required: true,
+        variadic: false,
+        description: 'custom provider ID',
+      },
+    ],
+    options: PORTABLE_PROVIDER_OUTPUT_OPTIONS,
+    executorId: 'provider.init',
+    legacyModelOrder: 30,
+  },
+  {
+    path: ['provider', 'export'],
+    label: 'Export provider draft',
+    description: 'Export the portable definition of an imported provider draft.',
+    effect: 'write',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [
+      {
+        name: 'id',
+        binding: 'id',
+        type: 'string',
+        required: true,
+        variadic: false,
+        description: 'provider ID',
+      },
+    ],
+    options: PORTABLE_PROVIDER_OUTPUT_OPTIONS,
+    executorId: 'provider.export',
+    legacyModelOrder: 31,
   },
   {
     path: ['media'],

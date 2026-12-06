@@ -1,0 +1,59 @@
+import { ProviderDefinitionV1Schema } from '@relavium/shared/provider-definition';
+import { describe, expect, it } from 'vitest';
+
+import { previewProviderRoute } from './route-preview.js';
+
+const declared = {
+  schema_version: 1,
+  id: 'example-ai',
+  name: 'Example AI',
+  protocol: 'openai-chat',
+  base_url: 'HTTPS://BÜCHER.EXAMPLE:443/v1/',
+  auth: { mode: 'bearer' },
+  routes: [
+    {
+      id: 'local',
+      protocol: 'openai-chat',
+      base_url: 'http://[::1]:11434/v1/',
+      auth: { mode: 'none' },
+    },
+  ],
+};
+
+describe('portable provider route preview', () => {
+  it('gives equivalent spellings the same expected deployment fingerprint', () => {
+    const recipe = ProviderDefinitionV1Schema.parse(declared);
+    const equivalent = ProviderDefinitionV1Schema.parse({
+      ...declared,
+      base_url: 'https://xn--bcher-kva.example/v1',
+    });
+    expect(previewProviderRoute(recipe)).toEqual({
+      route: 'default',
+      routeKey: '620eeca69d237a460eaf14208bafa53540980697be32e399055d2d3a90098044',
+      protocol: 'openai-chat',
+    });
+    expect(previewProviderRoute(recipe)).toEqual(previewProviderRoute(equivalent));
+  });
+
+  it('fingerprints a named loopback route by its exact port and auth mode', () => {
+    const recipe = ProviderDefinitionV1Schema.parse(declared);
+    expect(previewProviderRoute(recipe, 'local')).toEqual({
+      route: 'local',
+      routeKey: '912429c924fc50caf5a33211c7875c6c32467e0240b821e5b8a526135627e76f',
+      protocol: 'openai-chat',
+    });
+    expect(previewProviderRoute(recipe, 'absent')).toBeUndefined();
+  });
+
+  it.each([
+    { base_url: 'https://xn--bcher-kva.example:8443/v1' },
+    { base_url: 'https://xn--bcher-kva.example/v2' },
+    { auth: { mode: 'api-key' } },
+    { protocol: 'openai-responses' },
+    { id: 'another-ai' },
+  ])('changes the fingerprint when a deployment field changes', (variation) => {
+    const basis = ProviderDefinitionV1Schema.parse(declared);
+    const changed = ProviderDefinitionV1Schema.parse({ ...declared, ...variation });
+    expect(previewProviderRoute(changed)?.routeKey).not.toBe(previewProviderRoute(basis)?.routeKey);
+  });
+});

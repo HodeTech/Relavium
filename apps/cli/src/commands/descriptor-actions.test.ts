@@ -343,9 +343,21 @@ const cases: readonly Case[] = [
   },
   {
     id: 'provider.explain',
-    argv: ['provider', 'explain', 'example-ai'],
+    argv: ['provider', 'explain', 'example-ai', '--route', 'local'],
     positionals: ['example-ai'],
-    options: {},
+    options: { route: 'local' },
+  },
+  {
+    id: 'provider.init',
+    argv: ['provider', 'init', 'example-ai', '--format', 'yaml', '--output', 'example.yaml'],
+    positionals: ['example-ai'],
+    options: { format: 'yaml', output: 'example.yaml' },
+  },
+  {
+    id: 'provider.export',
+    argv: ['provider', 'export', 'example-ai', '--format', 'toml', '--output', 'example.toml'],
+    positionals: ['example-ai'],
+    options: { format: 'toml', output: 'example.toml' },
   },
 ];
 
@@ -452,6 +464,8 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
             'provider.validate': 'file',
             'provider.import': 'file',
             'provider.explain': 'id',
+            'provider.init': 'id',
+            'provider.export': 'id',
             'permissions.revoke': 'number',
           };
           expect(index).toBe(0);

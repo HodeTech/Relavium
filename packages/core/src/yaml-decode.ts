@@ -2,6 +2,7 @@ import { RelaviumError } from '@relavium/shared/relavium-error';
 import {
   Composer,
   CST,
+  Lexer,
   Parser,
   type DocumentOptions,
   type LineCounter,
@@ -129,9 +130,6 @@ export function decodeRestrictedYaml(
   counter: LineCounter,
   maxDepth: number,
 ): unknown {
-  if (countYamlTokens(text, MAX_YAML_TOKENS) > MAX_YAML_TOKENS) {
-    throw new YAMLParseError([-1, -1], 'RESOURCE_EXHAUSTION', TOO_LARGE);
-  }
   const check = duplicateKeyCheck();
   const options = profile(counter, check.ask);
   const [document] = Array.from(
@@ -172,7 +170,7 @@ function* restrictedTokens(
   maxDepth: number,
 ): Generator<CST.Token> {
   let hasDocument = false;
-  for (const token of new Parser(counter.addNewLine).parse(text)) {
+  for (const token of lexRestrictedYaml(text, counter, maxDepth)) {
     if (token.type === 'document') {
       if (hasDocument) throw new RestrictedYamlError('unsupported_syntax', token.offset);
       hasDocument = true;
@@ -182,9 +180,29 @@ function* restrictedTokens(
   }
 }
 
+function* lexRestrictedYaml(
+  text: string,
+  counter: LineCounter,
+  maxDepth: number,
+): Generator<CST.Token> {
+  const parser = new Parser(counter.addNewLine);
+  counter.addNewLine(0);
+  let count = 0;
+  for (const lexeme of new Lexer().lex(text)) {
+    if (++count > MAX_YAML_TOKENS) {
+      throw new YAMLParseError([-1, -1], 'RESOURCE_EXHAUSTION', TOO_LARGE);
+    }
+    yield* parser.next(lexeme);
+    if (parser.stack.length > maxDepth && parser.stack.filter(CST.isCollection).length > maxDepth) {
+      throw new RestrictedYamlError('nesting_limit', parser.offset);
+    }
+  }
+  yield* parser.end();
+}
+
 function checkTokenNesting(token: CST.Token | null | undefined, remaining: number): void {
   if (!CST.isCollection(token)) return;
-  if (remaining === 0) throw new RestrictedYamlError('nesting_limit', token.offset);
+  if (remaining <= 0) throw new RestrictedYamlError('nesting_limit', token.offset);
   for (const item of token.items) {
     checkTokenNesting(item.key, remaining - 1);
     checkTokenNesting(item.value, remaining - 1);

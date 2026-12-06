@@ -11,6 +11,7 @@ import { LineCounter, YAMLParseError } from 'yaml';
 import type { z } from 'zod/v4';
 
 import { readConfigRevision } from '../config/load.js';
+import { containsProviderCredentialText } from './definition-text-safety.js';
 
 const MAX_DEPTH = 12;
 const MAX_DIAGNOSTICS = 20;
@@ -99,6 +100,10 @@ function schemaGuidance(issue: z.core.$ZodIssue): string {
       return `Use one of: ${issue.values.map(String).join(', ')}.`;
     case 'invalid_type':
       return `Provide a value of type ${issue.expected}.`;
+    case 'invalid_format':
+      return issue.format === 'regex'
+        ? issue.message
+        : `Use the documented ${issue.format} format.`;
     case 'too_big':
       return `Use a value no greater than ${issue.maximum}.`;
     case 'too_small':
@@ -137,6 +142,9 @@ export function readProviderDefinition(file: string, cwd: string): ProviderDefin
       ? decodeRestrictedYaml(text, counter, MAX_DEPTH)
       : parseToml(text, { maxDepth: MAX_DEPTH });
   } catch (error) {
+    if (error instanceof YAMLParseError && error.code === 'RESOURCE_EXHAUSTION') {
+      return failure('data', 'Reduce the number of YAML items and fields, then try again.');
+    }
     const message =
       error instanceof RestrictedYamlError
         ? error.message
@@ -152,16 +160,18 @@ export function readProviderDefinition(file: string, cwd: string): ProviderDefin
     );
 
   const result = ProviderDefinitionV1Schema.safeParse(data);
-  return result.success
-    ? {
-        valid: true,
-        definition: result.data,
-        definitionSha256: createHash('sha256')
-          .update(canonicalJson(result.data), 'utf8')
-          .digest('hex'),
-      }
-    : {
-        valid: false,
-        diagnostics: result.error.issues.slice(0, MAX_DIAGNOSTICS).map(fieldDiagnostic),
-      };
+  if (!result.success) {
+    return {
+      valid: false,
+      diagnostics: result.error.issues.slice(0, MAX_DIAGNOSTICS).map(fieldDiagnostic),
+    };
+  }
+  if (containsProviderCredentialText(result.data))
+    return failure('data', 'Remove credential-shaped text from the portable definition.');
+  const canonical = canonicalJson(result.data);
+  return {
+    valid: true,
+    definition: result.data,
+    definitionSha256: createHash('sha256').update(canonical, 'utf8').digest('hex'),
+  };
 }
