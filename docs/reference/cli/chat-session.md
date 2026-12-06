@@ -1136,20 +1136,24 @@ export hint). It is a notification, not a transcript message.
 
 ## Hosted workflow activity in chat
 
-The Home-hosted chat's `/activity` popup inspects the workflow already owned
-by that Home ([ADR-0139](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)).
-Open it by typing the word or using the palette's Inspect group, or by pressing
-`Enter` on the expanded agents dock. It also opens **while a turn runs**: the
-view is a read-only inspection, and only the turn-gate refusal is bypassed for
-it (every other refusal — a card, a sheet, an armed step, another popup — still
-applies). In the alternate screen it is a **bottom sheet**: the same frame,
-full content-column width, anchored one row above the Home's status row, so
-the conversation stays visible above it; the inline renderer keeps its
-replacing block. Its workflow actions keep the turn-in-flight check, so a stop
-or watch is not started from a view opened during a running turn. It names the
-current run or the last settled leg; it is not the full history browser. A
-launch still uses the normal reviewed definition, inputs and separate run
-confirmation.
+The Home-hosted chat's `/activity` popup is the chat's **work sheet**: two tabs,
+**Agents** for the delegated workers this chat started and **Workflows** for its
+inline runs and the workflow already owned by the Home
+([ADR-0139](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)).
+Open it by typing the word, using the palette's Inspect group, or pressing
+`Down` on an empty composer when this chat has work. It also opens **while a
+turn runs**: the view is a read-only inspection, and only the turn-gate refusal
+is bypassed for it (every other refusal — a card, a sheet, an armed step,
+another popup — still applies). In the alternate screen it is a **bottom
+sheet**: the same frame, full content-column width, anchored one row above the
+Home's status row, so the conversation stays visible above it; the inline
+renderer keeps its replacing block. `←/→` switch tabs, `↑/↓` select, `Enter`
+opens the selected item, `[r]` refreshes the live lists and `[s]` stops a live
+worker, inline run or hosted leg. Its workflow actions keep the turn-in-flight
+check, so a stop or watch is not started from a view opened during a running
+turn. The Workflows tab names the current run or the last settled leg; it is
+not the full history browser. A launch still uses the normal reviewed
+definition, inputs and separate run confirmation.
 
 - **Watch workflow** opens the existing durable progress view. Escape closes
   the view without stopping the run; the chat can continue. Progress uses
@@ -1170,7 +1174,11 @@ standalone chat has no independent Home run owner.
 
 [ADR-0204](../../decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md)
 adds two tools to an interactive chat that already wired delegation. They are
-absent on a delegated worker, a headless run and a workflow node.
+absent on a delegated worker, a headless run and a workflow node. The tool
+descriptions point the model at the built-in `workflow-authoring` skill
+([ADR-0205](../../decisions/0205-relavium-ships-a-product-owned-built-in-skill-library.md)),
+which carries the generated subset, a valid document and the common rejection
+causes before it writes.
 
 - `author_workflow { slug, yaml }` is a **reviewed write**. The model supplies
   strict YAML; the host parses it with the authoring parser, validates it as a
@@ -1237,18 +1245,18 @@ The full task/result contract, the read-only floor, the limits and the security 
 - The default is **20 live workers** and **depth 3**, both operator-editable in
   [`/settings` → Agents & budgets](settings.md#agents--budgets). Cost and token budgets are optional and off
   by default; see [config precedence](../contracts/config-spec.md#delegation-and-budgets--phase-26n).
-- The interactive chat draws an **agents dock** whenever a worker exists: one line at rest, expanded by
-  `Down` on an empty composer. `↑/↓` selects, `s` stops the selected live worker, `Enter` opens `/activity`,
-  and `Esc` closes the dock at an idle prompt (mid-turn `Esc` remains the abort). The dock works in the Home
-  chat and a stand-alone `relavium chat`, and it is available while a turn runs.
-- `/activity` also opens in a stand-alone chat (the workflow half is absent there). It lists delegated workers
-  **and** the inline workflows that ran inside this chat's turns. A running inline workflow shows its completed
-  nodes and elapsed time; its spend appears when the run settles, because the final cost is only known after its
-  egresses do. `Enter` opens its node summary, bounded output and a stop action. It never says
-  `No background work in this chat` while a turn is running with no background workers: it says the turn is in
-  the foreground instead. Each worker row opens on its **chat flow** (assistant text, tool calls and results,
-  relayed questions and answers, host notices), then its result; the flow is bounded, process-local and
-  operator-only, and is never part of `delegation_status` or the parent model's context.
+- The interactive chat draws a **work dock** whenever there is work: one line at rest
+  (`Agents · … · N workflows · ↓ open`). `Down` on an empty composer opens the **work sheet**; it does not
+  expand a second in-place list. The sheet's **Agents** tab lists the workers, and `Enter` opens a worker's
+  **chat flow** (assistant text, tool calls and results, relayed questions and answers, host notices) before
+  its result; `[s]` stops a live worker and `[r]` refreshes. The **Workflows** tab lists the inline runs that
+  ran inside this chat and the Home's current/last saved run. An inline row opens its generated definition
+  (agents, models, grants, nodes and edges), its node status, bounded output and spend; its spend appears when
+  the run settles, because the final cost is known only after its egresses do. The sheet never says
+  `No background work in this chat` when a tab has rows; each empty tab names how to create its kind of work.
+  The dock and sheet work in the Home chat and a stand-alone `relavium chat`, and the sheet is available while
+  a turn runs. Its stop/watch actions keep the turn gate; `Esc` closes the sheet (during a turn it closes the
+  sheet, not the turn).
 - A completed one-off specialist may be saved with `save_agent` after the model asks. The write is
   `fs_write`-governed, so the operator approves it: `.relavium/agents/<id>.agent.yaml` for the project, or
   a tool-free personal-library copy. A specialist with tools can be saved to the project only.

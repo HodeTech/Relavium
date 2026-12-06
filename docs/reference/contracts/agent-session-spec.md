@@ -1044,7 +1044,7 @@ of every later request.
 | Column | Meaning |
 |---|---|
 | `kind` | `skill`, `rule` or `nested_instruction` |
-| `rel_path` | the file's path relative to the work root; a leading `~/` means home-relative (a global skill) |
+| `rel_path` | the file's path relative to the work root; a leading `~/` means home-relative (a global skill); a built-in uses `relavium://skills/<name>/SKILL.md` and a product root, and resume re-reads the package body rather than a file |
 | `sha256` | the digest of the exact bytes the person consented to and the model was sent |
 | `activated_seq` | the session's next free `session_messages.sequence_number` when the item was activated; orders the section |
 

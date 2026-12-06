@@ -1367,10 +1367,13 @@ through the reviewed no-overwrite write behind the ordinary `fs_write` card; `ru
 runs the generated workflow inside the turn on a `chat-read-only` host and returns its output nodes, node summary,
 spend, tokens and duration, with a human gate, secret, output write, effectful grant or a tool outside the chat's
 own offer refused before the engine starts; `run_workflow { workflow }`, a catalog slug only, which queues the request and opens the ordinary launch view
-after the turn for the operator's confirmation, inputs and secret prompts; the activity bottom sheet and each
-worker's operator-only chat flow; the workflow tools are absent on every delegated worker and every host that
-did not wire delegation; `/activity` (and the dock's `Enter`) now opens while a turn runs, with the workflow
-stop/watch actions still turn-gated; the ADR-0148 dated note and the reference updates.
+after the turn for the operator's confirmation, inputs and secret prompts; the tabbed **work sheet**
+(Agents/Workflows) opened by `Down`, each worker's operator-only chat flow, and an inline run's generated
+definition, node status and bounded output; the product-owned built-in `workflow-authoring` skill
+(ADR-0205) with its tool pointer; the field-named multi-issue authoring refusals; the workflow tools are absent
+on every delegated worker and every host that did not wire delegation; `/activity` (and the work sheet) now
+opens while a turn runs, with the stop/watch actions still turn-gated; the ADR-0148 dated note and the
+reference updates.
 
 **Still owed:** the 2.6.O generated-execution security review for **effectful** execution; unconfirmed effectful
 execution; durable child/workflow-run lineage; the `subworkflow` node + `schema_version` 1.1 (2.6.P); and dynamic

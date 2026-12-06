@@ -51,9 +51,13 @@ On **2026-12-06** the same increment added the first model-facing workflow surfa
 (validated as a read-only generated workflow, published through the reviewed no-overwrite write after the
 operator's `fs_write` card) and `run_workflow`, which now also accepts generated YAML and **runs it inside
 the turn** on a read-only host, returning its output nodes and node summary; a saved catalog slug still
-queues the operator's launch confirmation. Activity also leads a clicked worker with its operator-only chat
-flow and presents as a bottom sheet in the alternate screen. `/activity` and the agents dock's `Enter` now open
-while a turn runs; its workflow stop/watch actions keep the turn-in-flight check. Decision
+queues the operator's launch confirmation. The chat's `/activity` is a tabbed **work sheet** (Agents and
+Workflows), opened by `Down` on an empty composer; a worker opens its operator-only chat flow, an inline run
+its generated definition, node status and bounded output, and the Home's saved run its durable outcome. The
+sheet opens while a turn runs; its stop/watch actions keep the turn-in-flight check. Relavium now ships a
+product-owned built-in skill library ([ADR-0205](../decisions/0205-relavium-ships-a-product-owned-built-in-skill-library.md));
+its `workflow-authoring` skill carries the generated subset, a valid example and the common rejection causes,
+and the authoring refusals return every field-named issue instead of only the first. Decision
 [ADR-0204](../decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md); the
 [phase record](phases/phase-2.6-conversational-authoring.md#model-authored-workflow-request--2026-12-06)
 owns the evidence. The `subworkflow` node / `schema_version` 1.1 (2.6.P), dynamic `invoke_workflow`, and

@@ -1701,8 +1701,8 @@ The [Skills reference](../cli/skills.md#6-the-active-set) owns activation and pr
 |--------|------|-------------|
 | `session_id` | TEXT | NOT NULL REFERENCES `agent_sessions(id)` ON DELETE CASCADE |
 | `kind` | TEXT | NOT NULL, one of `skill`, `rule`, `nested_instruction` |
-| `rel_path` | TEXT | NOT NULL, length 1–1024. The checked consent ledger path, relative to the work root or `~/` for an operator skill |
-| `root_key` | TEXT | NOT NULL, 64 lowercase hexadecimal digits. The bound work root or operator scope |
+| `rel_path` | TEXT | NOT NULL, length 1–1024. The checked consent ledger path, relative to the work root or `~/` for an operator skill; a built-in uses the pseudo path `relavium://skills/<name>/SKILL.md` (ADR-0205) |
+| `root_key` | TEXT | NOT NULL, 64 lowercase hexadecimal digits. The bound work root, operator scope, or the product root for a built-in (ADR-0205) |
 | `sha256` | TEXT | NOT NULL, 64 lowercase hexadecimal digits. Digest of the checked source bytes |
 | `real_digest` | TEXT | NOT NULL, 64 lowercase hexadecimal digits. Digest of the checked filesystem route |
 | `state` | TEXT | NOT NULL, `active` or `suppressed`. Suppression is valid for `rule` rows |

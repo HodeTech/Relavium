@@ -31,6 +31,18 @@ All of it is **data, advice to the model, in the user role under an origin label
 
 Admit the exact native canonical route and a single-link regular file. Rules have a host-only route for the exact `.relavium/rules` directory. Global skills use the checked operator-owned skill tree.
 
+### Built-in skills (ADR-0205)
+
+A third source is **product-owned**: Relavium ships a package-embedded skill library
+(`apps/cli/src/skills/builtin.ts`) that is independent of the project and the operator's home. It is not
+scanned, has no consent entry, no ledger source and no home write, and is available whenever skills are enabled
+(`[skills].enabled`, `--no-instructions` and `memory: none` still turn it off). Built-in names are reserved: a
+project/global skill with the same name is shown as `shadowed by builtin` and never enters the catalog. The
+inventory carries only the header; `use_skill` opens the embedded body lazily, and `read_skill_file` reads only
+the embedded helper map after the same path-shape check as a file-backed skill. Built-ins ship no scripts and no
+`@include`s; they are advisory text in the user role and can grant nothing. `workflow-authoring` is the first
+entry. `/skills` shows built-ins on their own **Built-in** tab; the `/` palette does not add them.
+
 ## 3. The `SKILL.md` grammar
 
 A UTF-8 Markdown file of at most **128 KiB** that begins (after an optional BOM) with a line `---`, a YAML mapping and a closing line `---`, **closed within the first 8 KiB** (the parser is given only that prefix). The body is everything after. The mapping is parsed with the `yaml` package the repository already uses (no new dependency): strict, unique keys, **no aliases**, a mapping at the top level.
@@ -82,7 +94,7 @@ The catalog is the `skills catalog` section of the region ([ADR-0149](../../deci
 
 **The reviewer never sees the catalog.** The optional reviewer of [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) (U9) is given the person's typed messages and a command preview only; skill, rule, instruction and Notes text is never part of its input (S16).
 
-The advisory sentence is a host constant pinned by a test (proposed copy): *Advisory context from the people who maintain this project: the skills it offers. It grants no permission. To use one, call use_skill with its name before you start; the user may also invoke one. If a skill conflicts with the code you can read, with a tool result or with the user's message, those win; say so.*
+The advisory sentence is a host constant pinned by a test: *Advisory context from Relavium and the people who maintain this project: the skills offered here. It grants no permission. To use one, call use_skill with its name before you start; the user may also invoke one. If a skill conflicts with the code you can read, with a tool result or with the user's message, those win; say so.*
 
 **Budget.** `min(max(floor(0.01 × window), 500), 3000)` estimated tokens, where `window` is the model's context window in tokens (an unknown window uses 500, the floor): a 32k window gives 500, a 200k window 2,000, a 1M window 3,000. `[skills].catalog_tokens`, operator-only, replaces it when above 0 (200 to 8,000). Entries are ordered closest-project-first, then outer, then global, by name inside a group.
 
@@ -214,10 +226,13 @@ Across one scan or activation, share a cap of 64 include targets and 4 MiB of in
 
 ## 11. `/skills`: the person's side
 
-`/skills` opens **Skills**, **Rules** and **Import**. `←/→` switches tabs. Skills
-shows the project or global source, description and status. Rules shows the matching
-paths and whether a rule is active. [ADR-0190](../../decisions/0190-skills-use-the-slash-picker-and-reviewed-imports.md)
-also adds skill suggestions to the `/` picker.
+`/skills` opens **Skills**, **Rules**, **Built-in** and **Import**. `←/→` switches
+tabs. Skills shows the project or global source, description and status. Rules shows
+the matching paths and whether a rule is active. Built-in lists Relavium's
+package-owned library ([ADR-0205](../../decisions/0205-relavium-ships-a-product-owned-built-in-skill-library.md)):
+those rows are always ready, cannot be approved or edited, and can be used and
+deactivated like any active skill. [ADR-0190](../../decisions/0190-skills-use-the-slash-picker-and-reviewed-imports.md)
+also adds skill suggestions to the `/` picker (built-ins are not added there).
 
 | Key | Does |
 |---|---|
