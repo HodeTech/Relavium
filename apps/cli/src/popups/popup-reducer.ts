@@ -153,6 +153,12 @@ export interface PopupSpec {
   readonly title: string;
   readonly origin: PopupOrigin;
   readonly kind?: PopupKind | undefined;
+  /**
+   * A read-only inspection may ask to be drawn as a bottom sheet in the alternate screen: the same frame, anchored to
+   * the terminal's bottom edge and leaving the body above it visible. The inline renderer cannot overlay and keeps its
+   * replacing block; the host's own placement always wins outside the overlay.
+   */
+  readonly presentation?: 'bottom' | undefined;
   readonly steps: readonly PopupStep[];
   /** The step the popup opens on (default the first): `/doctor --deep` opens on its confirmation line. */
   readonly initialStep?: number | undefined;
@@ -1059,7 +1065,7 @@ export function floorPageRows(frame: PopupFrame): number {
     columns: POPUP_FLOOR.columns,
     rows: POPUP_FLOOR.rows,
     kind,
-    placement: 'overlay',
+    placement: frame.spec.presentation === 'bottom' ? 'bottom' : 'overlay',
     rail: railOf(frame).names.length > 1,
     bodyRows: naturalBodyRows(
       state.content,

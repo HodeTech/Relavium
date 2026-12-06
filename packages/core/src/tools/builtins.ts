@@ -94,6 +94,7 @@ import {
   type FsPrepareWriteRequest,
   type FsStructuralRequest,
   type FsStructuralResult,
+  type RunWorkflowRequest,
 } from './types.js';
 
 /* ------------------------------------------------------------------------------------------------ *
@@ -1732,22 +1733,37 @@ const authorWorkflowTool = defineBuiltin({
 const runWorkflowTool = defineBuiltin({
   id: 'run_workflow',
   description:
-    'Request a run of a SAVED project workflow by its catalog slug. This starts nothing by itself: the host queues the request and, after the current turn, opens the ordinary launch view with its confirmation and any declared inputs or secret prompts. Never name a file path.',
-  args: z
-    .object({
-      workflow: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/u),
-    })
-    .strict(),
+    "Run a workflow inside this turn. Pass `yaml` to validate it as a generated workflow (read-only project tools only, no secrets, no MCP, no human gates) and run it now; the result carries its output nodes, node summary, spend and tokens. A minimal document is `schema_version: '1.0'` plus `workflow: { id, agents: [{ id, provider, model, system_prompt, tools }], nodes: [input, agent, output], edges }`; use inline agents and direct data references. Pass `workflow` to request a SAVED project workflow by catalog slug instead: nothing starts then, and the host queues it for the operator’s confirmed launch with its inputs and secret prompts. Exactly one of `yaml` and `workflow` is required. Never name a file path.",
+  args: z.union([
+    z
+      .object({
+        yaml: z.string().min(1).max(64 * 1024),
+        inputs: z.record(z.unknown()).optional(),
+      })
+      .strict(),
+    z.object({ workflow: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/u) }).strict(),
+  ]) satisfies z.ZodType<RunWorkflowRequest>,
   llmVisibleParams: {
     type: 'object',
     properties: {
       workflow: {
         type: 'string',
         pattern: '^[a-z0-9][a-z0-9-]{0,62}$',
-        description: 'The catalog slug of a saved project workflow.',
+        description: 'The catalog slug of a saved project workflow to queue for confirmation.',
+      },
+      yaml: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 64 * 1024,
+        description:
+          'A generated workflow document to run now. The host validates it and uses a read-only tool host.',
+      },
+      inputs: {
+        type: 'object',
+        additionalProperties: true,
+        description: 'Ordinary workflow input values by declared name; never secret values.',
       },
     },
-    required: ['workflow'],
     additionalProperties: false,
   },
   policy: { fsScoped: false, spawnsProcess: false, requiresGateApproval: false },
@@ -1755,7 +1771,7 @@ const runWorkflowTool = defineBuiltin({
   dispatch: (args, _host, ctx) => {
     if (ctx.runWorkflow === undefined)
       throw new ToolUnavailableError('run_workflow', 'runWorkflow');
-    return ctx.runWorkflow(args);
+    return ctx.runWorkflow(args, ctx.signal);
   },
 });
 

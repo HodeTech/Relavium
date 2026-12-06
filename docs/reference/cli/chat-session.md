@@ -1142,10 +1142,14 @@ Open it by typing the word or using the palette's Inspect group, or by pressing
 `Enter` on the expanded agents dock. It also opens **while a turn runs**: the
 view is a read-only inspection, and only the turn-gate refusal is bypassed for
 it (every other refusal — a card, a sheet, an armed step, another popup — still
-applies). Its workflow actions keep the turn-in-flight check, so a stop or watch
-is not started from a view opened during a running turn. It names the current
-run or the last settled leg; it is not the full history browser. A launch still
-uses the normal reviewed definition, inputs and separate run confirmation.
+applies). In the alternate screen it is a **bottom sheet**: the same frame,
+full content-column width, anchored one row above the Home's status row, so
+the conversation stays visible above it; the inline renderer keeps its
+replacing block. Its workflow actions keep the turn-in-flight check, so a stop
+or watch is not started from a view opened during a running turn. It names the
+current run or the last settled leg; it is not the full history browser. A
+launch still uses the normal reviewed definition, inputs and separate run
+confirmation.
 
 - **Watch workflow** opens the existing durable progress view. Escape closes
   the view without stopping the run; the chat can continue. Progress uses
@@ -1175,13 +1179,20 @@ absent on a delegated worker, a headless run and a workflow node.
   through the same no-overwrite destination a generated draft uses. The
   ordinary `fs_write` card approves the destination. A parse or policy refusal
   returns to the model and writes nothing. Plan mode hides and refuses the tool.
-- `run_workflow { workflow }` takes a **catalog slug**, never a path. It queues
-  the request; after the turn the host opens the ordinary launch view, which
-  shows the workflow, asks for declared inputs and secret slots, and takes the
-  normal confirmation. The model cannot start a run by itself and cannot supply
-  a secret. A chat without a launch view refuses the request. The tool result
-  says the run is queued; the assistant must not say a workflow ran until the
-  launch view has confirmed it.
+- `run_workflow { yaml, inputs? }` validates the YAML as a generated workflow and
+  **runs it inside the turn** on a `chat-read-only` host (fs read/list only; no
+  write, command, egress or MCP). It returns the output nodes, a node summary,
+  spend, tokens and duration to the model, which can keep working with them.
+  The generated policy forbids secrets, MCP, output writes and effect policies,
+  and a `human_gate` is refused before the engine starts, so the run cannot
+  pause or widen the parent's authority. A parent cost cap and the run's wall
+  clock bound it; the person can stop the parent turn to cancel it.
+- `run_workflow { workflow }` instead takes a **catalog slug**, never a path. It
+  queues the request; after the turn the host opens the ordinary launch view,
+  which shows the saved workflow, asks for declared inputs and secret slots,
+  and takes the normal confirmation. A chat without a launch view refuses the
+  request. The tool result says the run is queued; the assistant must not say
+  that saved workflow ran until the launch view has confirmed it.
 
 This is a safe precursor to 2.6.O, not its generated-execution decision: the
 operator's confirmation remains mandatory, and the `subworkflow` node /
@@ -1224,7 +1235,10 @@ The full task/result contract, the read-only floor, the limits and the security 
   chat and a stand-alone `relavium chat`, and it is available while a turn runs.
 - `/activity` also opens in a stand-alone chat (the workflow half is absent there). It shows each worker's
   state, elapsed time, spend, tools, a pending question and its authorized result, wraps the full result
-  instead of clipping one line, offers `[c] copy`, and can stop a worker without spending a parent turn.
+  instead of clipping one line, offers `[c] copy`, and can stop a worker without spending a parent turn. Opening a
+  worker now leads with its **chat flow** (assistant text, tool calls and results, relayed questions and answers,
+  host notices), then its result; the flow is bounded, process-local and operator-only, and is never part of
+  `delegation_status` or the parent model's context.
 - A completed one-off specialist may be saved with `save_agent` after the model asks. The write is
   `fs_write`-governed, so the operator approves it: `.relavium/agents/<id>.agent.yaml` for the project, or
   a tool-free personal-library copy. A specialist with tools can be saved to the project only.

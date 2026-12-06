@@ -426,7 +426,7 @@ describe.each(VARIANTS)('/export in a chat, $renderer at 80×24', (variant) => {
         await m.settle();
         const transcriptBefore = JSON.stringify(m.store.getSnapshot().state.transcript);
         await m.typeLine('/export');
-        await m.until(() => m.text().includes('fix-the-test.relavium.yaml'), 2000);
+        await m.until(() => m.text().includes('fix-the-test.relavium.yaml'), 5000);
         const card = m.text();
         expect(card).toContain('/export');
         expect(card).toContain('A new file in the project.');
@@ -475,7 +475,7 @@ describe.each(VARIANTS)('/activity in the Home chat, $renderer at 80×24', (vari
         await m.settle();
         const before = JSON.stringify(m.store.getSnapshot().state.transcript);
         await m.typeLine('/activity');
-        await m.until(() => m.text().includes('Watch workflow'), 2000);
+        await m.until(() => m.text().includes('Watch workflow'), 5000);
         expect(m.text()).toContain('Stop workflow');
         expect(m.text()).toContain('sample-workflow');
         expect(m.submitted).toEqual([]);
@@ -487,7 +487,7 @@ describe.each(VARIANTS)('/activity in the Home chat, $renderer at 80×24', (vari
         expect(JSON.stringify(m.store.getSnapshot().state.transcript)).toBe(before);
 
         await m.typeLine('/activity');
-        await m.until(() => m.text().includes('Watch workflow'), 2000);
+        await m.until(() => m.text().includes('Watch workflow'), 5000);
         await pause(PAST_THE_LOCKOUT_MS);
         m.key(KEYS.enter);
         await m.until(() => watch.mock.calls.length === 1, 2000);

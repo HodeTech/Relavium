@@ -245,6 +245,11 @@ describe('the delegation host (2.6.N)', () => {
     expect(outcomes[0]?.worker.id).toBe(launch.worker.id);
     expect(outcomes[0]?.result).toBe('found 3 issues');
     expect(host.resultWasRead(launch.worker.id)).toBe(true);
+    expect(
+      host
+        .transcript(launch.worker.id)
+        .some((entry) => entry.role === 'assistant' && entry.text.includes('found 3 issues')),
+    ).toBe(true);
     await host.close();
   });
 
@@ -463,6 +468,15 @@ describe('the delegation host (2.6.N)', () => {
       kind: 'answered',
       answers: [{ selected: [], other: 'Staging, please.' }],
     });
+    const transcript = host.transcript(launch.worker.id);
+    expect(
+      transcript.some(
+        (entry) => entry.role === 'question' && entry.text.includes('Which environment'),
+      ),
+    ).toBe(true);
+    expect(
+      transcript.some((entry) => entry.role === 'answer' && entry.text === 'Staging, please.'),
+    ).toBe(true);
     await host.close();
   });
 

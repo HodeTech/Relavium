@@ -63,3 +63,21 @@ gate for anything that removes the confirmation.
   and the person confirmed the launch". The tool result and the prompt say so.
 - The workflow is a project file, so deleting or changing it is an ordinary reviewed filesystem action; there is no
   private draft or one-off run artifact in this increment.
+
+> **Amended 2026-12-06 — inline generated runs, and why they need no launch confirmation.** `run_workflow` also accepts
+> a `yaml` document. That path does not save anything: the host validates it through the same generated policy
+> (read-only project tools, no secrets, no MCP, no output writes, manual trigger, no `human_gate`) and runs it inside
+> the parent turn on a `chat-read-only` tool host (fs read/list and the pre-approved read-only `git_status`; no fs
+> write, model command, egress or os arm). It returns the output nodes, node summary, spend, tokens and duration to the
+> model, so the model can process the result in the same turn. The saved-slug form keeps the operator's launch
+> confirmation described above.
+>
+> **Security boundary of the inline form.** The generated policy and the read-only host are the two independent
+> guards: the policy refuses an effectful agent grant, an MCP server, a secret, an output `save_to`, an effectful
+> `workflow.tools` block and a human gate; the host cannot write, run a model command, reach the network or the OS
+> clipboard even if a future policy gap allowed the grant. The run has an absolute wall clock (default 15 minutes,
+> capped at 30) and a `fail` budget derived from the workflow's own cap and the parent chat's remaining cap; an
+> unpriced model is refused rather than silently bypassing the cap. A parent-turn abort cancels the engine through the
+> run handle. The flow's transcript is **operator-only** (`/activity`), never part of `delegation_status`, and is
+> bounded in memory. Inline spend is returned in the tool result but is not folded into the parent's `cost:updated`
+> total; that roll-up and an independent 2.6.O security sitting remain owed.

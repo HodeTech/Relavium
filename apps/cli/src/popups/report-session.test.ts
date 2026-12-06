@@ -60,6 +60,64 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     expect(content.rows.map((row) => row.id)).toContain('close');
   });
 
+  it('opens a worker and shows its bounded chat flow before its result', async () => {
+    const r = reportRig();
+    const worker = {
+      id: 'work-1',
+      name: 'PR reviewer',
+      agentId: 'reviewer',
+      source: 'catalog' as const,
+      status: 'completed' as const,
+      task: 'Review the diff',
+      startedAt: 1,
+      endedAt: 2,
+      elapsedMs: 1_000,
+      costMicrocents: 12,
+      tokens: { input: 10, output: 4 },
+      pendingMessages: 0,
+      resultAvailable: true,
+    };
+    const opened = r.open(
+      {
+        activity: {
+          snapshot: () => ({ launching: false, active: undefined, last: undefined }),
+          watch: () => Promise.resolve(),
+          stop: () => Promise.resolve(),
+          delegations: {
+            list: () => [worker],
+            result: () => ({ status: 'ok', worker, result: 'found three issues' }),
+            transcript: () => [
+              { role: 'assistant' as const, text: 'I will read the diff.' },
+              { role: 'tool' as const, toolId: 'read_file', text: '{"path":"a.ts"}' },
+              { role: 'tool_result' as const, toolId: 'read_file', ok: true, text: 'ok' },
+            ],
+            stop: () => true,
+          },
+        },
+      },
+      { kind: 'activity' },
+    );
+    expect(opened.opened).toBe(true);
+    r.show();
+    await settleWork();
+    r.clock.advance(600);
+    r.press('', { return: true }); // the first row is the worker
+    r.show();
+    await settleWork();
+    r.clock.advance(600);
+    expect(r.host.getSnapshot().frame?.spec.id).toBe('activity-worker-work-1');
+    // The worker opens on its chat flow directly.
+    expect(r.words()).toContain('Assistant:');
+    expect(r.words()).toContain('I will read the diff.');
+    expect(r.words()).toContain('→ read_file');
+    expect(r.words()).toContain('← read_file ok');
+    // The result is the next step, not lost to the chat flow.
+    r.press('', { escape: true });
+    r.press('', { downArrow: true });
+    r.press('', { return: true });
+    expect(r.words()).toContain('found three issues');
+  });
+
   it('lists the hosted workflow and refuses its actions while a turn runs', async () => {
     const r = reportRig({ turn: true });
     const watch = vi.fn(() => Promise.resolve());
@@ -77,6 +135,7 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     };
     const opened = r.open(port, { kind: 'activity' });
     expect(opened.opened).toBe(true);
+    expect(r.host.getSnapshot().frame?.spec.presentation).toBe('bottom');
     const content = r.content(0);
     expect(content.kind).toBe('list');
     if (content.kind !== 'list') return;

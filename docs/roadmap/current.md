@@ -49,8 +49,10 @@ evidence.
 
 On **2026-12-06** the same increment added the first model-facing workflow surface: `author_workflow`
 (validated as a read-only generated workflow, published through the reviewed no-overwrite write after the
-operator's `fs_write` card) and `run_workflow` (a catalog slug only; the request is queued and the operator
-confirms it in the ordinary launch view after the turn). `/activity` and the agents dock's `Enter` now open
+operator's `fs_write` card) and `run_workflow`, which now also accepts generated YAML and **runs it inside
+the turn** on a read-only host, returning its output nodes and node summary; a saved catalog slug still
+queues the operator's launch confirmation. Activity also leads a clicked worker with its operator-only chat
+flow and presents as a bottom sheet in the alternate screen. `/activity` and the agents dock's `Enter` now open
 while a turn runs; its workflow stop/watch actions keep the turn-in-flight check. Decision
 [ADR-0204](../decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md); the
 [phase record](phases/phase-2.6-conversational-authoring.md#model-authored-workflow-request--2026-12-06)

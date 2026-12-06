@@ -773,14 +773,42 @@ export type AuthorWorkflowResult =
   | { readonly status: 'refused'; readonly reason: string };
 
 /**
- * A model-requested run of a SAVED project workflow. It never starts work: the host queues the request, and the
- * operator confirms it in the ordinary launch view after the turn, where secret inputs are asked for. Naming a
- * workflow is a catalog slug, never a path.
+ * A model-requested workflow run. With `yaml`, the host validates it as a GENERATED workflow (read-only project
+ * tools only, no secrets, no MCP, no gates) and runs it now, inside the turn, returning its outputs. With
+ * `workflow`, it names a SAVED project workflow by catalog slug and only queues it for the operator's ordinary
+ * confirmed launch. Never a path.
  */
-export interface RunWorkflowRequest {
-  readonly workflow: string;
+export type RunWorkflowRequest =
+  | {
+      readonly yaml: string;
+      readonly inputs?: Readonly<Record<string, unknown>> | undefined;
+    }
+  | { readonly workflow: string };
+
+/** One node's terminal state in an inline run, in run order. */
+export interface InlineWorkflowNodeStatus {
+  readonly nodeId: string;
+  readonly status: 'completed' | 'failed' | 'skipped';
 }
+
 export type RunWorkflowResult =
+  | {
+      readonly status: 'completed';
+      readonly workflowId: string;
+      readonly outputs: Readonly<Record<string, unknown>>;
+      readonly summary: readonly InlineWorkflowNodeStatus[];
+      readonly costMicrocents: number;
+      readonly tokens: { readonly input: number; readonly output: number };
+      readonly durationMs: number;
+      readonly note: string;
+    }
+  | {
+      readonly status: 'failed';
+      readonly reason: string;
+      readonly partialOutputs?: Readonly<Record<string, unknown>>;
+      readonly summary?: readonly InlineWorkflowNodeStatus[];
+      readonly costMicrocents?: number;
+    }
   | { readonly status: 'queued'; readonly workflow: string; readonly note: string }
   | { readonly status: 'refused'; readonly reason: string };
 
@@ -839,8 +867,11 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
     request: AuthorWorkflowRequest,
     signal?: AbortSignalLike,
   ) => Promise<AuthorWorkflowResult>;
-  /** Engine delegate for `run_workflow` — queue a saved workflow for the operator's confirmed launch. */
-  readonly runWorkflow?: (request: RunWorkflowRequest) => Promise<RunWorkflowResult>;
+  /** Engine delegate for `run_workflow` — run generated YAML inline, or queue a saved workflow's launch. */
+  readonly runWorkflow?: (
+    request: RunWorkflowRequest,
+    signal?: AbortSignalLike,
+  ) => Promise<RunWorkflowResult>;
   /** The dispatching session's authz scope — `read_media` checks scope-set membership against it (1.AF/D12). */
   readonly requestingScope?: Scope;
   /** Engine delegate for `read_media` byte delivery (1.AF/D12) — reuses `ExecutionHost.mediaStore` + the

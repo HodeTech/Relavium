@@ -370,8 +370,14 @@ describe('built-in dispatch', () => {
       {},
       {
         ...ctx,
-        runWorkflow: (request) =>
-          Promise.resolve({ status: 'queued', workflow: request.workflow, note: 'Queued.' }),
+        runWorkflow: (request) => {
+          if (!('workflow' in request)) throw new Error('expected a saved request');
+          return Promise.resolve({
+            status: 'queued',
+            workflow: request.workflow,
+            note: 'Queued.',
+          });
+        },
       },
     );
     expect(out).toEqual({ status: 'queued', workflow: 'review', note: 'Queued.' });
@@ -379,6 +385,26 @@ describe('built-in dispatch', () => {
       target.dispatch(target.parseArgs({ workflow: 'review' }), {}, ctx),
     );
     expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('run_workflow forwards inline YAML and inputs, and refuses both or neither', async () => {
+    const target = tool('run_workflow');
+    const seen: unknown[] = [];
+    const out = await target.dispatch(
+      target.parseArgs({ yaml: 'schema_version: "1.0"\n', inputs: { topic: 'x' } }),
+      {},
+      {
+        ...ctx,
+        runWorkflow: (request) => {
+          seen.push(request);
+          return Promise.resolve({ status: 'refused', reason: 'test' });
+        },
+      },
+    );
+    expect(out).toEqual({ status: 'refused', reason: 'test' });
+    expect(seen[0]).toEqual({ yaml: 'schema_version: "1.0"\n', inputs: { topic: 'x' } });
+    expect(() => target.parseArgs({ yaml: 'x', workflow: 'review' })).toThrow();
+    expect(() => target.parseArgs({})).toThrow();
   });
 
   it('notify acknowledges delivery', async () => {

@@ -145,8 +145,11 @@ Delegation: use list_agents and invoke_agent for a catalog agent, or delegate_ta
 const BUILT_IN_CHAT_PROMPT_V8 = `${BUILT_IN_CHAT_PROMPT_V7}
 Workflows: when the user asks for a workflow or a repeatable multi-step procedure, author a strict workflow YAML and call author_workflow with a kebab-case slug. The host validates it as a generated workflow (read-only project tools only, no secrets, no MCP, manual trigger) and publishes it only after the user approves the reviewed write; an existing file is never overwritten. Then call run_workflow with its slug. That queues the run for the user's own confirmation in the launch view; it starts nothing by itself, and any declared inputs or secrets are asked there. Do not claim a workflow ran until the launch view has confirmed it.`;
 
+const BUILT_IN_CHAT_PROMPT_V9 = `${BUILT_IN_CHAT_PROMPT_V8}
+Inline workflows: for a complex READ-ONLY task that splits into a small DAG, write the generated workflow YAML and call run_workflow with its yaml and inputs. It runs now, inside this turn, and returns its output nodes and node summary; its agents get only read-only project tools, it cannot pause at a human gate, and its wall clock and any parent cost cap bound it. Pass the task context the workflow needs through inputs: it does not inherit this conversation. Use author_workflow only when the workflow should be kept as a project file; a saved workflow's run is queued for the operator's launch confirmation instead.`;
+
 // Keep prior shipped prompt bytes for recognising persisted chat snapshots.
-export const DEFAULT_CHAT_SYSTEM_PROMPT = BUILT_IN_CHAT_PROMPT_V8.replace(
+export const DEFAULT_CHAT_SYSTEM_PROMPT = BUILT_IN_CHAT_PROMPT_V9.replace(
   'After a one-off specialist completes, ask the user whether to save it for reuse, then use save_agent; the save is a separately reviewed write.',
   'After a one-off specialist completes, any persistent definition must be reviewed by the operator. Chat does not supply the required save gate; do not attempt a save automatically.',
 );

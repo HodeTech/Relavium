@@ -268,6 +268,7 @@ it('recognises all frozen prompts and grants alongside the current definition', 
   ]);
   expect(latest.systemPrompt).toContain('Delegation:');
   expect(latest.systemPrompt).toContain('Workflows:');
+  expect(latest.systemPrompt).toContain('Inline workflows:');
   expect(
     isBuiltInChatAgent({
       ...current,

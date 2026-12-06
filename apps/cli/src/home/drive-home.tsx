@@ -1461,6 +1461,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                           delegations: {
                             list: () => delegationHost.list(),
                             result: (id: string) => delegationHost.result(id),
+                            transcript: (id: string) => delegationHost.transcript(id),
                             stop: (id: string) => delegationHost.stop(id),
                           },
                         }),

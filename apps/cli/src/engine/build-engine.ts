@@ -28,6 +28,12 @@ import { createProviderResolver, type ProviderResolver } from './providers.js';
 import { assembleToolEnv, type ToolEnvProfile } from './tool-host/assemble.js';
 
 interface BuildEngineBaseOptions {
+  /**
+   * The tool-host profile the run uses. `workflow-read-write` is the author-trusted shell/Home run; a model-authored
+   * inline workflow passes `chat-read-only`, so a generated definition can never reach fs-write or a model command.
+   * Absent ⇒ {@link RUN_TOOL_PROFILE}.
+   */
+  readonly toolProfile?: ToolEnvProfile | undefined;
   /** Local-only v2 admission observation; never grants additional authority. */
   readonly checkDispatchAdmission?: NonNullable<WorkflowEngineDeps['checkDispatchAdmission']>;
   /**
@@ -160,7 +166,7 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
     options.toolEnv === undefined
       ? {}
       : assembleToolEnv({
-          profile: RUN_TOOL_PROFILE,
+          profile: options.toolProfile ?? RUN_TOOL_PROFILE,
           fsScopeTier: options.toolEnv.fsScopeTier,
           workspaceDir: options.toolEnv.workspaceDir,
           ...(options.toolEnv.operatorHomeDir === undefined

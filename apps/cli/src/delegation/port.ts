@@ -39,6 +39,8 @@ export interface DelegationHostHandle {
   readonly delegates: DelegationDelegates;
   readonly list: () => readonly import('@relavium/shared').DelegationSnapshot[];
   readonly result: (id: string) => DelegationResult;
+  /** Operator-only chat flow; never the model-facing `delegation_status` result. */
+  readonly transcript: (id: string) => readonly import('@relavium/shared').DelegationTranscriptEntry[];
   readonly resultWasRead: (id: string) => boolean;
   readonly stop: (id: string) => boolean;
   readonly close: () => Promise<void>;

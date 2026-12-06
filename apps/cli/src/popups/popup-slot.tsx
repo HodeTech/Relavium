@@ -48,6 +48,7 @@ import {
 import {
   INLINE_LIST_MAX_ROWS,
   popupGeometry,
+  popupPlacementFor,
   popupInnerWidth,
   type PopupBoxGeometry,
   type PopupGeometry,
@@ -243,6 +244,10 @@ function HostPopup(
   const locked = useSyncExternalStore(host.lock.subscribe, host.lock.read);
   const node = useRef<DOMElement | null>(null);
   const frame = snapshot.frame;
+  const placement =
+    frame === undefined
+      ? snapshot.placement
+      : popupPlacementFor(snapshot.placement, frame.spec.presentation);
   const geometry: PopupGeometry | undefined =
     frame === undefined
       ? undefined
@@ -255,13 +260,13 @@ function HostPopup(
             columns: size.cols,
             rows: size.rows,
             kind,
-            placement: snapshot.placement,
+            placement,
             rail: railOf(frame).names.length > 1,
             bodyRows: withGlyphForm(!color, () =>
               naturalBodyRows(
                 state.content,
                 { ...state, filter },
-                snapshot.placement === 'replace' ? INLINE_LIST_MAX_ROWS : undefined,
+                placement === 'replace' ? INLINE_LIST_MAX_ROWS : undefined,
                 popupInnerWidth(size.cols, kind),
               ),
             ),
@@ -294,7 +299,7 @@ function HostPopup(
       <PopupNotice
         reason={geometry.reason}
         color={color}
-        placement={snapshot.placement}
+        placement={placement}
         columns={size.cols}
         legend={withGlyphForm(!color, () => popupLegend(frame))}
       />
@@ -326,7 +331,7 @@ function HostPopup(
         },
         geometry,
         // Nothing ticks inline (the accessible mode, ADR-0148 §4).
-        snapshot.placement === 'overlay' ? elapsed : undefined,
+        placement !== 'replace' ? elapsed : undefined,
       ),
       geometry,
     ),
@@ -335,7 +340,7 @@ function HostPopup(
     <PopupFrameView
       lines={lines}
       color={color}
-      placement={snapshot.placement}
+      placement={placement}
       left={geometry.left}
       top={geometry.top}
       contentRef={(element) => {

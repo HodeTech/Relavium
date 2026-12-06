@@ -4218,6 +4218,7 @@ export function createChatLineHandler(
                 activity: createDelegationsActivityPort({
                   list: () => delegationHost.list(),
                   result: (id: string) => delegationHost.result(id),
+                  transcript: (id: string) => delegationHost.transcript(id),
                   stop: (id: string) => delegationHost.stop(id),
                 }),
               }),

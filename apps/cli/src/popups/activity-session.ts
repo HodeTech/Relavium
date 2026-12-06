@@ -6,7 +6,7 @@ import { formatElapsed, formatUsd } from '../render/notation.js';
 import { wrapRows } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { copyControlsFor, copyReport } from './popup-copy.js';
-import type { PopupSpec } from './popup-reducer.js';
+import type { PopupSpec, PopupStep } from './popup-reducer.js';
 import { startPopupWork } from './popup-work.js';
 import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
 import type { ReportOpenRequest } from './report-port.js';
@@ -83,13 +83,58 @@ function openWorker(
   request: ReportOpenRequest,
   context: PopupContext,
   port: HostedActivityPort,
-  selected: DelegationSnapshot,
+  worker: DelegationSnapshot,
 ): PopupOpenResult {
-  const read = port.delegations?.result(selected.id);
-  const worker = read?.status === 'ok' ? read.worker : selected;
+  const read = port.delegations?.result(worker.id);
   const result = read?.status === 'ok' ? read.result : undefined;
   const reportLines = workerReport(worker, result);
+  const transcript = port.delegations?.transcript?.(worker.id);
+  const chatLines =
+    transcript === undefined
+      ? undefined
+      : transcript.length === 0
+        ? ['No messages recorded yet.']
+        : transcript.flatMap((entry) => {
+            switch (entry.role) {
+              case 'assistant':
+                return [`Assistant:`, ...entry.text.split('\n')];
+              case 'tool':
+                return [
+                  `→ ${entry.toolId ?? 'tool'}${entry.text === '' ? '' : ` · ${entry.text}`}`,
+                ];
+              case 'tool_result':
+                return [
+                  `← ${entry.toolId ?? 'tool'} ${entry.ok === false ? 'failed' : 'ok'}${entry.text === '' ? '' : ` · ${entry.text}`}`,
+                ];
+              case 'question':
+                return [`? ${entry.text}`];
+              case 'answer':
+                return [`> ${entry.text}`];
+              case 'notice':
+                return [`· ${entry.text}`];
+              case 'error':
+                return [`! ${entry.text}`];
+              default:
+                return [];
+            }
+          });
+  const wrappedChat = chatLines?.flatMap((line) => wrapRows(line, SETTINGS_REPORT_WIDTH));
+  const hasChat = wrappedChat !== undefined;
+  const chatStep = hasChat ? 1 : undefined;
+  const resultStep = hasChat ? 2 : 1;
   const rows = [
+    ...(wrappedChat === undefined
+      ? []
+      : [
+          {
+            id: 'chat',
+            label: 'Chat flow',
+            detail:
+              transcript?.length === 0
+                ? 'No messages recorded yet.'
+                : `${String(transcript?.length ?? 0)} recorded entries · assistant text, tool calls and results.`,
+          },
+        ]),
     ...(result === undefined && worker.error === undefined && worker.question === undefined
       ? []
       : [
@@ -114,42 +159,59 @@ function openWorker(
     { id: 'close', label: 'Close' },
   ];
   // The child popup is one popup over the activity list (the host allows depth two). Its first step is the
-  // worker's identity and actions; a result is a second, readable step within the SAME child.
+  // worker's identity and actions; a chat flow and a result are readable steps within the SAME child.
+  const steps: PopupStep[] = [
+    {
+      name: 'Worker',
+      content: {
+        kind: 'list' as const,
+        lead: workerDetail(worker),
+        heading: {
+          status: statusRole(worker),
+          statusWord: statusWord(worker),
+          text: worker.name,
+        },
+        rows,
+      },
+      enter: 'continue' as const,
+    },
+    ...(wrappedChat === undefined
+      ? []
+      : [
+          {
+            name: 'Chat',
+            content: { kind: 'report' as const, lines: wrappedChat, page: true as const },
+            back: 0,
+            controls: copyControlsFor({ kind: 'report' }),
+          },
+        ]),
+    {
+      name: 'Result',
+      content: { kind: 'report' as const, lines: reportLines, page: true as const },
+      back: 0,
+      controls: copyControlsFor({ kind: 'report' }),
+    },
+  ];
   const spec: PopupSpec = {
     id: `activity-worker-${worker.id}`,
     title: '/activity',
     origin: request.origin,
-    steps: [
-      {
-        name: 'Worker',
-        content: {
-          kind: 'list',
-          lead: workerDetail(worker),
-          heading: {
-            status: statusRole(worker),
-            statusWord: statusWord(worker),
-            text: worker.name,
-          },
-          rows,
-        },
-        enter: 'continue',
-      },
-      {
-        name: 'Result',
-        content: { kind: 'report', lines: reportLines, page: true },
-        back: 0,
-        controls: copyControlsFor({ kind: 'report' }),
-      },
-    ],
+    // A click on an agent opens its chat flow, not a second menu: the worker step stays one Esc away.
+    ...(hasChat ? { initialStep: 1 } : {}),
+    steps,
   };
   return context.openChild(spec, {
     enter: (child, row) => {
-      if (child.stepIndex() === 1) {
+      if (child.stepIndex() === chatStep || child.stepIndex() === resultStep) {
         child.close();
         return;
       }
+      if (row?.id === 'chat' && chatStep !== undefined) {
+        child.goToStep(chatStep);
+        return;
+      }
       if (row?.id === 'read') {
-        child.goToStep(1);
+        child.goToStep(resultStep);
         return;
       }
       if (row?.id === 'stop') {
@@ -172,8 +234,13 @@ function openWorker(
       child.close();
     },
     control: (child, key) => {
-      if (key !== 'c' || child.stepIndex() !== 1) return;
-      copyReport(child, request.port, 'Worker result', reportLines);
+      if (key !== 'c') return;
+      if (child.stepIndex() === chatStep && wrappedChat !== undefined) {
+        copyReport(child, request.port, 'Worker chat', wrappedChat);
+        return;
+      }
+      if (child.stepIndex() === resultStep)
+        copyReport(child, request.port, 'Worker result', reportLines);
     },
   });
 }
@@ -235,6 +302,9 @@ export function openHostedActivityPopup(
       id: 'activity',
       title: '/activity',
       origin: request.origin,
+      // The operator inspects background work while the conversation continues; a bottom sheet leaves that
+      // conversation visible above it instead of covering it with a centred box.
+      presentation: 'bottom',
       steps: [
         { name: 'Background work', content: { kind: 'list', lead, rows }, enter: 'continue' },
       ],

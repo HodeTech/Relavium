@@ -159,6 +159,21 @@ export const DelegationRefusalSchema = z
   .strict();
 export type DelegationRefusal = z.infer<typeof DelegationRefusalSchema>;
 
+/**
+ * One bounded entry of a worker's operator-only chat flow: the assistant text it produced, a tool call/result, a
+ * relayed question and answer, or a host notice. Never model-facing (a `delegation_status` read does not carry it),
+ * and never durable — it lives for the process and is bounded by the host.
+ */
+export const DelegationTranscriptEntrySchema = z
+  .object({
+    role: z.enum(['assistant', 'tool', 'tool_result', 'question', 'answer', 'notice', 'error']),
+    text: z.string().max(4_000),
+    toolId: z.string().min(1).max(64).optional(),
+    ok: z.boolean().optional(),
+  })
+  .strict();
+export type DelegationTranscriptEntry = z.infer<typeof DelegationTranscriptEntrySchema>;
+
 /** The model's bounded result for one delegation call. */
 export const DelegationLaunchSchema = z.discriminatedUnion('status', [
   z

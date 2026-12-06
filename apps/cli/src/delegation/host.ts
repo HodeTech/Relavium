@@ -18,6 +18,7 @@ import {
   type DelegationSnapshot,
   type DelegationSource,
   type DelegationStatus,
+  type DelegationTranscriptEntry,
   type EphemeralAgentSpec,
 } from '@relavium/shared';
 import type {
@@ -215,6 +216,8 @@ interface Worker {
   nested?: DelegationHost;
   /** Frames from this worker's own workers, waiting to be delivered at its next turn boundary. */
   readonly childFrames: string[];
+  /** The operator-only chat flow, bounded; never model-facing and never durable. */
+  readonly transcript: DelegationTranscriptEntry[];
   childWake?: { readonly promise: Promise<void>; readonly resolve: () => void };
   turnRunning: boolean;
   /** The child's whole asynchronous lifecycle, so close can join a cancellation rather than orphan it. */
@@ -237,6 +240,22 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 
 /** How many descendant frames one worker may hold before the oldest is dropped. */
 const DELEGATION_MAX_CHILD_FRAMES = 8;
+
+/** The operator-only chat flow is bounded in entries and per-entry text. */
+const DELEGATION_TRANSCRIPT_MAX_ENTRIES = 200;
+const DELEGATION_TRANSCRIPT_MAX_TEXT = 4_000;
+
+function transcriptText(text: string, max = DELEGATION_TRANSCRIPT_MAX_TEXT): string {
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+function transcriptInput(value: unknown): string {
+  try {
+    return transcriptText(JSON.stringify(value) ?? '', 2_000);
+  } catch {
+    return '';
+  }
+}
 
 function boundedResult(text: string): { result: string; truncated: boolean } {
   if (text.length <= DELEGATION_RESULT_MAX_CHARS) return { result: text, truncated: false };
@@ -389,6 +408,14 @@ export class DelegationHost {
     const worker = this.#workers.get(id);
     if (worker === undefined) return refusal(`No delegated worker has id '${id}'.`);
     return this.#read(worker);
+  }
+
+  /** The operator-only chat flow of one worker; a copy, never the live list. `delegation_status` never carries it. */
+  transcript(id: string): readonly DelegationTranscriptEntry[] {
+    const worker = this.#workers.get(id);
+    return worker === undefined
+      ? []
+      : worker.transcript.map((entry) => ({ ...entry }));
   }
 
   /** Whether the parent model already received this worker's current result in a tool call. */
@@ -708,6 +735,7 @@ export class DelegationHost {
       timeout: undefined,
       question: undefined,
       childFrames: [],
+      transcript: [],
       modelRead: false,
       settledOnce: false,
       treeReleased: false,
@@ -934,6 +962,10 @@ export class DelegationHost {
       };
       try {
         this.#options.onQuestion({ worker: this.#snapshot(worker), request });
+        this.#appendTranscript(worker, {
+          role: 'question',
+          text: questionText,
+        });
       } catch {
         this.#clearQuestion(worker, 'skipped');
       }
@@ -949,7 +981,11 @@ export class DelegationHost {
     if (pending === undefined) return;
     worker.question = undefined;
     pending.cleanup();
-    if (disposition === 'answered')
+    if (disposition === 'answered') {
+      this.#appendTranscript(worker, {
+        role: 'answer',
+        text: text ?? '',
+      });
       pending.resolve({
         kind: 'answered',
         // The relay carries one free-text answer; give every question that text so a multi-question call still
@@ -959,8 +995,11 @@ export class DelegationHost {
           ...(text === undefined ? {} : { other: text }),
         })),
       });
-    else if (disposition === 'skipped') pending.resolve({ kind: 'skipped' });
-    else {
+    } else if (disposition === 'skipped') {
+      this.#appendTranscript(worker, { role: 'notice', text: 'The question was skipped.' });
+      pending.resolve({ kind: 'skipped' });
+    } else {
+      this.#appendTranscript(worker, { role: 'notice', text: 'The question was stopped.' });
       const error = new Error('The worker question was stopped.');
       error.name = 'AbortError';
       pending.reject(error);
@@ -975,6 +1014,7 @@ export class DelegationHost {
     // cannot grow the parent's memory without limit; the full dispositions stay readable via its nested host.
     if (worker.childFrames.length >= DELEGATION_MAX_CHILD_FRAMES) worker.childFrames.shift();
     worker.childFrames.push(frame);
+    this.#appendTranscript(worker, { role: 'notice', text: frame });
     this.#wakeChild(worker);
   }
 
@@ -1036,16 +1076,50 @@ export class DelegationHost {
     return true;
   }
 
+  #appendTranscript(worker: Worker, entry: DelegationTranscriptEntry): void {
+    if (worker.transcript.length >= DELEGATION_TRANSCRIPT_MAX_ENTRIES) worker.transcript.shift();
+    worker.transcript.push({
+      ...entry,
+      text: transcriptText(entry.text),
+    });
+  }
+
+  #appendAssistant(worker: Worker, token: string): void {
+    const last = worker.transcript.at(-1);
+    if (last?.role === 'assistant') {
+      worker.transcript[worker.transcript.length - 1] = {
+        ...last,
+        text: transcriptText(last.text + token),
+      };
+      return;
+    }
+    this.#appendTranscript(worker, { role: 'assistant', text: token });
+  }
+
   #observe(worker: Worker, event: SessionStreamHandleEvent): void {
     switch (event.type) {
       case 'agent:token':
         if (worker.assistantText.length < DELEGATION_RESULT_MAX_CHARS * 2)
           worker.assistantText += event.token;
         else worker.truncated = true;
+        this.#appendAssistant(worker, event.token);
         return;
       case 'agent:tool_call':
         // The final assistant message is the text after the last tool round-trip (the persister's rule).
         worker.assistantText = '';
+        this.#appendTranscript(worker, {
+          role: 'tool',
+          toolId: event.toolId,
+          text: transcriptInput(event.toolInput),
+        });
+        return;
+      case 'agent:tool_result':
+        this.#appendTranscript(worker, {
+          role: 'tool_result',
+          toolId: event.toolId,
+          ok: event.success,
+          text: transcriptText(event.outputSummary),
+        });
         return;
       case 'cost:updated':
         if (
@@ -1064,10 +1138,15 @@ export class DelegationHost {
         if (worker.status === 'failed' || worker.status === 'stopped') return;
         if (event.error !== undefined) {
           worker.lastTurn = { status: 'failed', error: event.error.message };
+          this.#appendTranscript(worker, {
+            role: 'error',
+            text: event.error.message,
+          });
           return;
         }
         if (event.stopReason === 'aborted') {
           worker.lastTurn = { status: 'stopped' };
+          this.#appendTranscript(worker, { role: 'notice', text: 'The turn was stopped.' });
           return;
         }
         const bounded = boundedResult(worker.assistantText);
@@ -1084,6 +1163,7 @@ export class DelegationHost {
           worker.status = 'stopped';
           worker.lastTurn = { status: 'stopped' };
         }
+        this.#appendTranscript(worker, { role: 'notice', text: 'The worker was stopped.' });
         return;
       default:
         return;

@@ -15,6 +15,8 @@ export interface HostedActivitySelection {
 export interface HostedActivityDelegations {
   readonly list: () => readonly DelegationSnapshot[];
   readonly result: (id: string) => DelegationResult;
+  /** The worker's bounded, operator-only chat flow. Absent ⇒ the popup says it is unavailable. */
+  readonly transcript?: (id: string) => readonly import('@relavium/shared').DelegationTranscriptEntry[];
   readonly stop: (id: string) => boolean;
 }
 

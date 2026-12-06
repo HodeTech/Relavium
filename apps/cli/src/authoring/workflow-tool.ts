@@ -101,8 +101,10 @@ export interface WorkflowRunRequest {
   readonly workflow: string;
 }
 
+type SavedWorkflowRunRequest = Extract<RunWorkflowRequest, { readonly workflow: string }>;
+
 export interface WorkflowRunQueue {
-  readonly request: (request: RunWorkflowRequest) => Promise<RunWorkflowResult>;
+  readonly request: (request: SavedWorkflowRunRequest) => Promise<RunWorkflowResult>;
   readonly drain: () => readonly WorkflowRunRequest[];
   readonly clear: () => void;
 }

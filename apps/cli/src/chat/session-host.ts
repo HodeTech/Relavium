@@ -69,6 +69,7 @@ import {
   createWorkflowRunQueue,
   type WorkflowRunQueue,
 } from '../authoring/workflow-tool.js';
+import { runInlineWorkflow } from './inline-workflow.js';
 import type { ResolvedChatConfig } from '../config/resolve.js';
 import { sessionAgentPricing } from '../engine/pricing-overlay.js';
 import { governedToolIds } from './chat-mode.js';
@@ -1852,6 +1853,13 @@ function workflowRuntime(
   cwd: string,
   sessionId: string,
   providers: ProviderResolver,
+  inline: (
+    request: {
+      readonly yaml: string;
+      readonly inputs?: Readonly<Record<string, unknown>> | undefined;
+    },
+    signal: AbortSignalLike | undefined,
+  ) => Promise<import('@relavium/core').RunWorkflowResult>,
 ): {
   readonly wiring?: NonNullable<BuildChatSessionOptions['workflows']>;
   readonly queue?: WorkflowRunQueue;
@@ -1869,7 +1877,8 @@ function workflowRuntime(
         providers,
         processes: opts.nativeProcesses,
       }),
-      requestRun: queue.request,
+      requestRun: (request, signal) =>
+        'yaml' in request ? inline(request, signal) : queue.request(request),
     },
   };
 }
@@ -1887,7 +1896,6 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   // The default-model choice and the pre-flight ask the same question of the same provider; one answer per
   // provider per build keeps them agreeing by construction and keeps the build at one keychain read per provider.
   const hasKey = memoizedHasKey(providers);
-  const workflow = workflowRuntime(opts, opts.cwd, sessionId, providers);
   const { agent, artifact } = bindChatAgent(opts, hasKey);
   validateSessionAgentPrompt(agent);
   const invocationInputs = admitInvocationInputs(agent, input.invocationInputs, input.variables);
@@ -1901,6 +1909,33 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     // the persisted `SessionContext.fsScope` records what the session actually ran at (a resume re-reads it).
     fsScopeTier: clampChatTier(opts.chat.fsScope ?? DEFAULT_FS_SCOPE),
   };
+  let workflowGovernor: GovernorWiring | undefined;
+  let inlineWorkflowCost = 0;
+  const runInline = async (
+    request: {
+      readonly yaml: string;
+      readonly inputs?: Readonly<Record<string, unknown>> | undefined;
+    },
+    signal: AbortSignalLike | undefined,
+  ) => {
+    const result = await runInlineWorkflow({
+      ...request,
+      providers,
+      workspaceDir: context.workingDir,
+      fsScopeTier: context.fsScopeTier,
+      homeDir: opts.operatorHomeDir ?? homedir(),
+      nativeProcesses: opts.nativeProcesses,
+      parentCapMicrocents: opts.chat.maxCostMicrocents,
+      // A second inline run in the same turn must see what the first one spent.
+      parentSpentMicrocents: () =>
+        (workflowGovernor?.conservativeState().microcents ?? 0) + inlineWorkflowCost,
+      signal,
+    });
+    if (result.status === 'completed') inlineWorkflowCost += result.costMicrocents;
+    else if (result.status === 'failed') inlineWorkflowCost += result.costMicrocents ?? 0;
+    return result;
+  };
+  const workflow = workflowRuntime(opts, context.workingDir, sessionId, providers, runInline);
 
   // Connect the agent's inline stdio `mcp_servers` (2.R) — fail-loud (a connect/discovery failure throws a
   // typed exit-2 CliError). `undefined` when none are declared (no client, nothing to tear down). The spawn
@@ -1933,6 +1968,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       agent.memory?.type === 'none',
       outputStore,
     );
+    workflowGovernor = runtime.governor;
     const {
       attachUsageWriter,
       whenHostSafeToClose,
@@ -2386,7 +2422,33 @@ export async function buildResumedChatSession(
     fsScopeTier: clampChatTier(record.context.fsScopeTier),
   };
   delete context.variables; // Historical variables are never replayed.
-  const workflow = workflowRuntime(opts, context.workingDir, record.id, providers);
+  let workflowGovernor: GovernorWiring | undefined;
+  let inlineWorkflowCost = 0;
+  const runInline = async (
+    request: {
+      readonly yaml: string;
+      readonly inputs?: Readonly<Record<string, unknown>> | undefined;
+    },
+    signal: AbortSignalLike | undefined,
+  ) => {
+    const result = await runInlineWorkflow({
+      ...request,
+      providers,
+      workspaceDir: context.workingDir,
+      fsScopeTier: context.fsScopeTier,
+      homeDir: opts.operatorHomeDir ?? homedir(),
+      nativeProcesses: opts.nativeProcesses,
+      parentCapMicrocents: opts.chat.maxCostMicrocents,
+      // A second inline run in the same turn must see what the first one spent.
+      parentSpentMicrocents: () =>
+        (workflowGovernor?.conservativeState().microcents ?? 0) + inlineWorkflowCost,
+      signal,
+    });
+    if (result.status === 'completed') inlineWorkflowCost += result.costMicrocents;
+    else if (result.status === 'failed') inlineWorkflowCost += result.costMicrocents ?? 0;
+    return result;
+  };
+  const workflow = workflowRuntime(opts, context.workingDir, record.id, providers, runInline);
   const resumeState = reconstructSessionState(record, messages);
 
   // Re-discover the frozen agent's `mcp_servers` fresh each resume (2.R) — the snapshot stored the author's
@@ -2446,6 +2508,7 @@ export async function buildResumedChatSession(
       agent.memory?.type === 'none',
       outputStore,
     );
+    workflowGovernor = governor;
     // The same late-bound producer-await slot as the fresh-session path (`CR-30`), declared again because
     // this is a separate function. A resumed session streams exactly like a new one, so leaving it out
     // would have shipped the bound on one of the two ways a chat starts.

@@ -532,6 +532,7 @@ export type {
   AuthorWorkflowResult,
   RunWorkflowRequest,
   RunWorkflowResult,
+  InlineWorkflowNodeStatus,
 } from './tools/types.js';
 
 export {

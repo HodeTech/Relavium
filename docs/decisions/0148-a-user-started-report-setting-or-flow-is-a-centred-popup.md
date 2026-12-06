@@ -219,3 +219,14 @@ sheet, an armed two-step, another popup and a host with no gate still refuse it.
 existing stop/watch actions, and those keep the turn-in-flight check: a workflow action is not started from a view
 opened during a running turn. The exception applies in both hosts: the agents dock's `Enter` opens it while running,
 and typed `/activity` does the same.
+
+### 2026-12-06 — A read-only inspection may present as a bottom sheet
+
+The activity inspection may open while a turn runs (the note above), and it is most useful when the conversation stays
+visible above it. A popup spec may therefore ask for `presentation: 'bottom'`: the same frame, the same keys and the
+same measured-frame check, drawn as the content column's width anchored to the terminal's bottom edge, one row above
+the Home's hint/status row, with the body above it visible. The alternate screen honours it; the inline renderer
+cannot overlay and keeps its replacing block. This is a read-only inspection presentation, not a general modal
+placement: the approval card, the sheets and every write/consent flow keep their existing centred or flow placement.
+The pattern follows the bottom-anchored status/todo panels of Claude Code and the bottom status area of Codex, without
+copying either's internals.

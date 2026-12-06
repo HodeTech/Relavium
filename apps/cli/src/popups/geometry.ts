@@ -23,9 +23,18 @@ export type PopupKind = 'standard' | 'inspection';
 
 /**
  * Where a popup is drawn: `overlay` is the absolutely positioned box in the one overlay slot of the alternate screen (the body stays drawn
- * behind it); `replace` is a framed block in the flow that takes the body's place (the inline renderer, and a flow not yet converted).
+ * behind it); `bottom` is that same box anchored to the terminal's bottom edge as a sheet; `replace` is a framed block in the flow that takes
+ * the body's place (the inline renderer, and a flow not yet converted).
  */
-export type PopupPlacement = 'overlay' | 'replace';
+export type PopupPlacement = 'overlay' | 'bottom' | 'replace';
+
+/** A spec's presentation, when it asks for one: the host's placement decides whether a bottom sheet is possible. */
+export function popupPlacementFor(
+  host: PopupPlacement,
+  presentation: 'bottom' | undefined,
+): PopupPlacement {
+  return host === 'overlay' && presentation === 'bottom' ? 'bottom' : host;
+}
 
 /** The smallest terminal a popup is drawn on (the product's floor, ADR-0122 §7). */
 export const POPUP_FLOOR = { columns: 80, rows: 24 } as const;
@@ -147,8 +156,16 @@ export function popupGeometry(input: PopupGeometryInput): PopupGeometry {
   if (!popupFits(columns, rows)) return { fits: false, reason: 'below-floor' };
   const railRows = input.rail ? POPUP_RAIL_ROWS : 0;
   const chrome = POPUP_FRAME_ROWS + railRows;
+  const bottom = placement === 'bottom';
+  // A bottom sheet keeps the content-column width: the Home's content column already owns the horizontal margin,
+  // and a full-terminal width would overrun it (the measured frame would refuse an unacknowledged sheet).
   const width = popupWidth(columns, kind);
-  const tallest = kind === 'inspection' ? rows - 1 : POPUP_STANDARD_MAX_ROWS;
+  const tallest =
+    kind === 'inspection'
+      ? rows - 1
+      : bottom
+        ? Math.min(POPUP_STANDARD_MAX_ROWS, Math.max(5, Math.floor((rows - 1) / 2)))
+        : POPUP_STANDARD_MAX_ROWS;
   // A block in the flow shares the live region with what else it draws, and the whole region stays at most `rows − 1` lines.
   const room =
     placement === 'replace' ? rows - 1 - Math.max(0, Math.trunc(input.otherRows ?? 0)) : tallest;
@@ -166,8 +183,10 @@ export function popupGeometry(input: PopupGeometryInput): PopupGeometry {
     placement,
     width,
     height,
-    left: overlay ? Math.floor((columns - width) / 2) : 0,
-    top: overlay ? Math.floor((rows - height) / 2) : 0,
+    left: overlay || bottom ? Math.floor((columns - width) / 2) : 0,
+    // One row stays below the sheet: the Home's hint/status row is outside the popup's absolute parent
+    // (the measured-frame check rejects a sheet that reaches the parent's last row).
+    top: bottom ? rows - height - 1 : overlay ? Math.floor((rows - height) / 2) : 0,
     innerWidth: popupInnerWidth(columns, kind),
     maxBodyRows,
     bodyRows,
