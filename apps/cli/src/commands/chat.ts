@@ -203,8 +203,9 @@ import {
   type DelegationPort,
 } from '../delegation/port.js';
 import { createDelegationsActivityPort } from '../home/hosted-activity.js';
+import { activityWithHistory } from '../home/activity-history.js';
 import {
-  loadSessionActivity,
+  loadSessionActivitySafe,
   recordInlineActivity,
   recordWorkerActivity,
 } from '../chat/session-activity.js';
@@ -2705,20 +2706,7 @@ export function createChatLineHandler(
   const { built, opened, store, persister, doctorProbes } = wiring;
   // The live hosts are process-local; the journal is what a resumed `/activity` can still name. A display
   // record is best-effort: a failed write must not fail the chat or the worker/run that just settled.
-  const restoredActivity = (() => {
-    try {
-      return loadSessionActivity(opened.db, built.sessionId);
-    } catch {
-      return {
-        workers: [],
-        workerResults: new Map<string, string | undefined>(),
-        inline: [],
-        workerIds: new Set<string>(),
-        inlineIds: new Set<string>(),
-        damaged: 0,
-      };
-    }
-  })();
+  const restoredActivity = loadSessionActivitySafe(opened.db, built.sessionId);
   const recordActivity = (operation: () => void): void => {
     try {
       operation();
@@ -4189,51 +4177,18 @@ export function createChatLineHandler(
         )
       : undefined;
 
-  const liveWorkers = delegationHost?.list() ?? [];
-  const liveInline = built.inlineWorkflows?.list() ?? [];
-  const historyWorkers = restoredActivity.workers.filter(
-    (worker) => !liveWorkers.some((live) => live.id === worker.id),
-  );
-  const historyInline = restoredActivity.inline.filter(
-    (run) => !liveInline.some((live) => live.id === run.id),
-  );
-  const activityPort =
-    delegationHost === undefined &&
-    built.inlineWorkflows === undefined &&
-    historyWorkers.length === 0 &&
-    historyInline.length === 0
+  const activityHistory = activityWithHistory(
+    delegationHost === undefined
       ? undefined
-      : createDelegationsActivityPort(
-          {
-            list: () => [
-              ...(delegationHost?.list() ?? []),
-              ...restoredActivity.workers.filter(
-                (worker) => !(delegationHost?.list() ?? []).some((live) => live.id === worker.id),
-              ),
-            ],
-            result: (id) => {
-              const live = delegationHost?.result(id);
-              if (live?.status === 'ok') return live;
-              const worker = restoredActivity.workers.find((entry) => entry.id === id);
-              if (worker === undefined)
-                return live ?? { status: 'refused', reason: `No delegated worker has id '${id}'.` };
-              const result = restoredActivity.workerResults.get(id);
-              return { status: 'ok', worker, ...(result === undefined ? {} : { result }) };
-            },
-            transcript: (id) => delegationHost?.transcript(id),
-            stop: (id) => delegationHost?.stop(id) ?? false,
-          },
-          {
-            list: () => [...(built.inlineWorkflows?.list() ?? []), ...historyInline],
-            detail: (id) =>
-              built.inlineWorkflows?.detail(id) ?? historyInline.find((run) => run.id === id),
-            stop: (id) => built.inlineWorkflows?.stop(id) ?? false,
-          },
-          {
-            workers: new Set(historyWorkers.map((worker) => worker.id)),
-            inline: new Set(historyInline.map((run) => run.id)),
-          },
-        );
+      : {
+          list: () => delegationHost.list(),
+          result: (id: string) => delegationHost.result(id),
+          transcript: (id: string) => delegationHost.transcript(id),
+          stop: (id: string) => delegationHost.stop(id),
+        },
+    built.inlineWorkflows,
+    restoredActivity,
+  );
 
   return {
     resumeAfterFailedClear: () => {
@@ -4291,7 +4246,15 @@ export function createChatLineHandler(
           agent: boundAgent,
           // A stand-alone chat has no hosted workflow run, so its `/activity` lists only the workers this chat
           // started plus the bounded history the session journal restored. The same popup serves both surfaces.
-          ...(activityPort === undefined ? {} : { activity: activityPort }),
+          ...(activityHistory === undefined
+            ? {}
+            : {
+                activity: createDelegationsActivityPort(
+                  activityHistory.delegations,
+                  activityHistory.inline,
+                  activityHistory.history,
+                ),
+              }),
           cost: {
             // One snapshot of the rows and the total they are printed under (a concurrent process's cost write cannot land between them), and
             // what the live governor holds: read only in work the popup starts (`cost-session.ts`), never while a frame is drawn.

@@ -36,6 +36,22 @@ export interface RestoredSessionActivity {
   readonly damaged: number;
 }
 
+/** A read fault is not worth failing a chat: the live view and transcript remain authoritative. */
+export function loadSessionActivitySafe(db: Db, sessionId: string): RestoredSessionActivity {
+  try {
+    return loadSessionActivity(db, sessionId);
+  } catch {
+    return {
+      workers: [],
+      workerResults: new Map(),
+      inline: [],
+      workerIds: new Set(),
+      inlineIds: new Set(),
+      damaged: 0,
+    };
+  }
+}
+
 /** Read the session's bounded activity journal. A damaged row is counted and skipped, never trusted. */
 export function loadSessionActivity(db: Db, sessionId: string): RestoredSessionActivity {
   const workers: DelegationSnapshot[] = [];

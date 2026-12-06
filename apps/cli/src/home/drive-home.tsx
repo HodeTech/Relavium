@@ -218,6 +218,8 @@ import type { HomeStatusReader } from './home-status-facts.js';
 import { nextChatFacts, nextChatSettings, statusDirectory } from './next-chat-facts.js';
 import { RunHost } from './run-host.js';
 import { createHostedActivityPort } from './hosted-activity.js';
+import { activityWithHistory } from './activity-history.js';
+import { loadSessionActivitySafe } from '../chat/session-activity.js';
 import { runMediaContinue } from './media-continue.js';
 import { reviewDispatchAbandon } from './dispatch-abandon.js';
 import { readRunGates } from './run-gates.js';
@@ -1364,6 +1366,18 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             });
           return teardownWork;
         };
+        const homeActivityHistory = activityWithHistory(
+          delegationHost === undefined
+            ? undefined
+            : {
+                list: () => delegationHost.list(),
+                result: (id: string) => delegationHost.result(id),
+                transcript: (id: string) => delegationHost.transcript(id),
+                stop: (id: string) => delegationHost.stop(id),
+              },
+          built.inlineWorkflows,
+          loadSessionActivitySafe(opened.db, built.sessionId),
+        );
         return {
           clear: () => startChat(built),
           resumeAfterFailedClear,
@@ -1455,18 +1469,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                     flow: nativePrompt.flow,
                     assertAdmitting: assertHomeAdmitting,
                     notice: (message) => notifications.notify(message, homeAnnouncements),
-                    ...(built.inlineWorkflows === undefined
-                      ? {}
-                      : { inline: built.inlineWorkflows }),
-                    ...(delegationHost === undefined
+                    ...(homeActivityHistory === undefined
                       ? {}
                       : {
-                          delegations: {
-                            list: () => delegationHost.list(),
-                            result: (id: string) => delegationHost.result(id),
-                            transcript: (id: string) => delegationHost.transcript(id),
-                            stop: (id: string) => delegationHost.stop(id),
-                          },
+                          delegations: homeActivityHistory.delegations,
+                          ...(homeActivityHistory.inline === undefined
+                            ? {}
+                            : { inline: homeActivityHistory.inline }),
+                          history: homeActivityHistory.history,
                         }),
                   }),
                   ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
