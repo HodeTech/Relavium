@@ -130,15 +130,20 @@ function readCatalog(models: ModelsSettingsPort): CatalogView | undefined {
 /** What the line above the rows says after a refresh: the providers it could not reach, or the list as it is. */
 function statusAfter(report: RefreshReport | undefined): CatalogStatus {
   const failed = report?.providers.filter((entry) => entry.status === 'failed') ?? [];
-  if (failed.some((entry) => entry.reason === 'connection-changed')) {
-    return { kind: 'connection-changed' };
-  }
-  if (failed.some((entry) => entry.reason === 'registration-added')) {
-    return { kind: 'registration-added' };
-  }
-  return failed.length > 0
-    ? { kind: 'failed', providers: failed.map((entry) => entry.provider) }
-    : { kind: 'idle' };
+  if (failed.length === 0) return { kind: 'idle' };
+  return {
+    kind: 'failed',
+    providers: failed.filter((entry) => entry.reason === undefined).map((entry) => entry.provider),
+    restartProviders: failed
+      .filter((entry) => entry.reason === 'connection-changed')
+      .map((entry) => entry.provider),
+    retryProviders: failed
+      .filter((entry) => entry.reason === 'registration-changed')
+      .map((entry) => entry.provider),
+    unsupportedProviders: failed
+      .filter((entry) => entry.reason === 'unsupported-endpoint')
+      .map((entry) => entry.provider),
+  };
 }
 
 /**

@@ -95,9 +95,32 @@ export function partialFailureBanner(
 export type CatalogStatus =
   | { readonly kind: 'idle' }
   | { readonly kind: 'refreshing' }
-  | { readonly kind: 'connection-changed' }
-  | { readonly kind: 'registration-added' }
-  | { readonly kind: 'failed'; readonly providers: readonly string[] };
+  | {
+      readonly kind: 'failed';
+      readonly providers: readonly string[];
+      readonly restartProviders?: readonly string[];
+      readonly retryProviders?: readonly string[];
+      readonly unsupportedProviders?: readonly string[];
+    };
+
+function refreshRemedy(
+  status: CatalogStatus,
+  providerName: (id: string) => string,
+): string | undefined {
+  if (status.kind !== 'failed') return undefined;
+  const actions = [
+    { providers: status.restartProviders ?? [], label: 'Restart Relavium to refresh' },
+    { providers: status.retryProviders ?? [], label: 'Refresh again' },
+    {
+      providers: status.unsupportedProviders ?? [],
+      label: 'Unsupported endpoint, use another connection',
+    },
+  ];
+  const details = actions
+    .filter(({ providers }) => providers.length > 0)
+    .map(({ providers, label }) => `${label} · ${providers.map(providerName).join(', ')}`);
+  return details.length > 0 ? details.join(' | ') : undefined;
+}
 
 /** The catalog as the port reads it. */
 export interface CatalogView {
@@ -217,23 +240,12 @@ export function catalogHeading(
   nowMs: number,
   providerName: (id: string) => string,
 ): PopupHeading {
-  if (status.kind === 'connection-changed') {
-    return {
-      status: 'warning',
-      statusWord: 'warning',
-      text: 'Connection changed · restart Relavium to refresh',
-    };
-  }
-  if (status.kind === 'registration-added') {
-    return {
-      status: 'warning',
-      statusWord: 'warning',
-      text: 'Connection registered · refresh again',
-    };
-  }
   if (status.kind === 'failed') {
-    const banner = partialFailureBanner(status.providers, (id) => scrubPopupText(providerName(id)));
-    if (banner !== undefined) return { status: 'warning', statusWord: 'warning', text: banner };
+    const displayName = (id: string) => scrubPopupText(providerName(id));
+    const remedy = refreshRemedy(status, displayName);
+    const banner = partialFailureBanner(status.providers, displayName);
+    const details = [remedy, banner].filter((line) => line !== undefined).join(' | ');
+    if (details !== '') return { status: 'warning', statusWord: 'warning', text: details };
   }
   const providers = new Set(view.entries.map((entry) => entry.provider)).size;
   const size = `${counted(view.entries.length, 'model')} · ${counted(providers, 'provider')}`;
@@ -282,8 +294,13 @@ export function modelsListContent(
   nowMs: number,
   providerName: (id: string) => string,
 ): PopupContent {
-  if (view.entries.length === 0)
-    return status.kind === 'refreshing' ? MODELS_LOADING : modelsEmptyContent();
+  if (view.entries.length === 0) {
+    if (status.kind === 'refreshing') return MODELS_LOADING;
+    const remedy = refreshRemedy(status, (id) => scrubPopupText(providerName(id)));
+    if (remedy !== undefined)
+      return { kind: 'error', what: 'Could not refresh the model list.', next: remedy };
+    return modelsEmptyContent();
+  }
   return {
     kind: 'list',
     heading: catalogHeading(view, status, nowMs, providerName),

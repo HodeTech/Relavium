@@ -4,12 +4,13 @@ import type {
   ReplaceProviderModelsResult,
 } from '@relavium/db';
 import { byCodeUnit } from '@relavium/shared';
-import type {
-  AbortSignalLike,
-  LlmInvocationOptions,
-  LlmProvider,
-  ModelListing,
-  ProviderId,
+import {
+  providerKind,
+  type AbortSignalLike,
+  type LlmInvocationOptions,
+  type LlmProvider,
+  type ModelListing,
+  type ProviderId,
 } from '@relavium/llm';
 
 import { keyHint } from './providers.js';
@@ -56,7 +57,7 @@ export interface RefreshProviderResult {
   /** A SECRET-FREE failure reason (the seam already redacts) — present only on `failed`. */
   readonly error?: string;
   /** A controlled recovery reason. Foreign provider errors are never used to choose a UI action. */
-  readonly reason?: 'connection-changed' | 'registration-added';
+  readonly reason?: 'connection-changed' | 'registration-changed' | 'unsupported-endpoint';
 }
 
 /** The whole-refresh report: one {@link RefreshProviderResult} per considered provider, ordered by provider id. */
@@ -202,7 +203,7 @@ function maxDefined(a: number | undefined, b: number | undefined): number | unde
 
 const CHANGED_CONNECTION =
   'Provider connection changed. Restart Relavium or rerun the command, then refresh models.';
-const REGISTRATION_ADDED = 'A connection was registered during this refresh. Refresh models again.';
+const CHANGED_REGISTRATION = 'Provider registration changed. Refresh models again.';
 
 function sameRegistration(
   before: RefreshRegistration | undefined,
@@ -214,6 +215,37 @@ function sameRegistration(
     before?.apiKeyKeychainRef === after?.apiKeyKeychainRef &&
     before?.updatedAt === after?.updatedAt
   );
+}
+
+function registrationConflict(
+  provider: ProviderId,
+  before: RefreshRegistration | undefined,
+  after: RefreshRegistration | undefined,
+  pinnedBase: string,
+  defaultBase: string,
+): RefreshProviderResult | undefined {
+  const currentBase = after?.baseUrl ?? defaultBase;
+  if (pinnedBase !== currentBase) {
+    if (currentBase !== defaultBase && providerKind(provider) !== 'openai-compatible') {
+      return {
+        provider,
+        status: 'failed',
+        error:
+          'This client cannot discover models at the stored custom endpoint. Choose a compatible provider connection.',
+        reason: 'unsupported-endpoint',
+      };
+    }
+    return { provider, status: 'failed', error: CHANGED_CONNECTION, reason: 'connection-changed' };
+  }
+  if (!sameRegistration(before, after)) {
+    return {
+      provider,
+      status: 'failed',
+      error: CHANGED_REGISTRATION,
+      reason: 'registration-changed',
+    };
+  }
+  return undefined;
 }
 
 /** Create the refresh orchestrator over its injected deps. Pure of platform I/O beyond the injected ports. */
@@ -259,20 +291,12 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
         return { provider: id, status: 'skipped-unsupported' };
       }
       const meta = deps.knownProviders[id];
+      let pinnedBase: string;
       try {
+        pinnedBase = deps.discoveryBaseUrl?.(id) ?? registration?.baseUrl ?? meta.baseUrl;
         const current = deps.providerStore.get(id);
-        const pinnedBase = deps.discoveryBaseUrl?.(id);
-        if (
-          !sameRegistration(registration, current) ||
-          (pinnedBase !== undefined && pinnedBase !== (registration?.baseUrl ?? meta.baseUrl))
-        ) {
-          return {
-            provider: id,
-            status: 'failed',
-            error: CHANGED_CONNECTION,
-            reason: 'connection-changed',
-          };
-        }
+        const conflict = registrationConflict(id, registration, current, pinnedBase, meta.baseUrl);
+        if (conflict !== undefined) return conflict;
       } catch (cause) {
         deps.onHostFailure?.(cause);
         throw cause;
@@ -315,26 +339,14 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
             return { provider: id, status: 'failed', error: 'Model refresh was cancelled.' };
           }
           const current = deps.providerStore.get(id);
-          if (!sameRegistration(registration, current)) {
-            if (
-              registration === undefined &&
-              current?.baseUrl === meta.baseUrl &&
-              current.apiKeyKeychainRef === undefined
-            ) {
-              return {
-                provider: id,
-                status: 'failed',
-                error: REGISTRATION_ADDED,
-                reason: 'registration-added',
-              };
-            }
-            return {
-              provider: id,
-              status: 'failed',
-              error: CHANGED_CONNECTION,
-              reason: 'connection-changed',
-            };
-          }
+          const conflict = registrationConflict(
+            id,
+            registration,
+            current,
+            pinnedBase,
+            meta.baseUrl,
+          );
+          if (conflict !== undefined) return conflict;
           // A registered connection owns its address and credentials. Only bootstrap the implicit
           // built-in row when none was present at discovery or at commit.
           const providerUuid =

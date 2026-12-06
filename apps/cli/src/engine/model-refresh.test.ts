@@ -263,10 +263,43 @@ describe('createModelRefreshService', () => {
 
     const report = await svc.refresh();
     expect(report.providers).toMatchObject([
-      { provider: 'openai', status: 'failed', reason: 'connection-changed' },
+      { provider: 'openai', status: 'failed', reason: 'registration-changed' },
     ]);
     expect(listCalls).toBe(0);
     expect(catalogStore.listByProvider(registration.id)).toEqual([]);
+  });
+
+  it('preserves an unsupported legacy endpoint and offers a compatible connection', async () => {
+    let listCalls = 0;
+    const { svc, providerStore, catalogStore } = service(
+      {
+        ...stubResolver({
+          adapters: {
+            anthropic: stubProvider('anthropic', () => {
+              listCalls += 1;
+              return Promise.resolve([]);
+            }),
+          },
+          keys: { anthropic: SECRET_KEY },
+        }),
+        discoveryBaseUrl: () => KNOWN_PROVIDERS.anthropic.baseUrl,
+      },
+      ['anthropic'],
+    );
+    const saved = providerStore.upsert({
+      name: 'anthropic',
+      displayName: 'Existing gateway',
+      baseUrl: 'https://legacy-gateway.example/v1',
+    });
+
+    const report = await svc.refresh();
+    expect(report.providers).toMatchObject([
+      { provider: 'anthropic', status: 'failed', reason: 'unsupported-endpoint' },
+    ]);
+    expect(report.providers[0]?.error).toContain('compatible provider connection');
+    expect(providerStore.get('anthropic')).toEqual(saved);
+    expect(catalogStore.listByProvider(saved.id)).toEqual([]);
+    expect(listCalls).toBe(0);
   });
 
   it('asks for a retry when a different refresh registers the implicit route first', async () => {
@@ -285,7 +318,7 @@ describe('createModelRefreshService', () => {
 
     expect((await first).providers).toMatchObject([{ provider: 'openai', status: 'refreshed' }]);
     expect((await second).providers).toMatchObject([
-      { provider: 'openai', status: 'failed', reason: 'registration-added' },
+      { provider: 'openai', status: 'failed', reason: 'registration-changed' },
     ]);
     expect(providerStore.list()).toHaveLength(1);
     expect((await svc.refresh()).providers).toMatchObject([
