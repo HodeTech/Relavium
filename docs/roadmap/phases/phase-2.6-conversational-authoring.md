@@ -1365,8 +1365,8 @@ contract is [built-in-tools.md](../../reference/shared-core/built-in-tools.md).
 (read-only project tools only, no secrets, no MCP, manual trigger, text only, sandboxed scope) and publishes it
 through the reviewed no-overwrite write behind the ordinary `fs_write` card; `run_workflow { yaml, inputs? }`, which
 runs the generated workflow inside the turn on a `chat-read-only` host and returns its output nodes, node summary,
-spend, tokens and duration, with a human gate, secret, output write or effectful grant refused before the engine
-starts; `run_workflow { workflow }`, a catalog slug only, which queues the request and opens the ordinary launch view
+spend, tokens and duration, with a human gate, secret, output write, effectful grant or a tool outside the chat's
+own offer refused before the engine starts; `run_workflow { workflow }`, a catalog slug only, which queues the request and opens the ordinary launch view
 after the turn for the operator's confirmation, inputs and secret prompts; the activity bottom sheet and each
 worker's operator-only chat flow; the workflow tools are absent on every delegated worker and every host that
 did not wire delegation; `/activity` (and the dock's `Enter`) now opens while a turn runs, with the workflow
@@ -1375,7 +1375,7 @@ stop/watch actions still turn-gated; the ADR-0148 dated note and the reference u
 **Still owed:** the 2.6.O generated-execution security review for **effectful** execution; unconfirmed effectful
 execution; durable child/workflow-run lineage; the `subworkflow` node + `schema_version` 1.1 (2.6.P); and dynamic
 `invoke_workflow` (D57 remains deferred). The inline read-only path's boundary and its remaining independent
-sitting are recorded in ADR-0204's amendment.
+sitting are recorded in ADR-0204.
 
 ### 2.6.P — Workflow composition: the `subworkflow` node + `schema_version` 1.1
 

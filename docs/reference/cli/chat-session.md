@@ -1185,8 +1185,10 @@ absent on a delegated worker, a headless run and a workflow node.
   spend, tokens and duration to the model, which can keep working with them.
   The generated policy forbids secrets, MCP, output writes and effect policies,
   and a `human_gate` is refused before the engine starts, so the run cannot
-  pause or widen the parent's authority. A parent cost cap and the run's wall
-  clock bound it; the person can stop the parent turn to cancel it.
+  pause or widen the parent's authority. Its grants are clamped to the read-only
+  tools this chat itself offers, a parent cost cap and the run's wall clock bound
+  it, and its spend is written to the parent session's durable ledger so the cap
+  and a resume both see it. The person can stop the parent turn to cancel it.
 - `run_workflow { workflow }` instead takes a **catalog slug**, never a path. It
   queues the request; after the turn the host opens the ordinary launch view,
   which shows the saved workflow, asks for declared inputs and secret slots,
@@ -1194,11 +1196,17 @@ absent on a delegated worker, a headless run and a workflow node.
   request. The tool result says the run is queued; the assistant must not say
   that saved workflow ran until the launch view has confirmed it.
 
-This is a safe precursor to 2.6.O, not its generated-execution decision: the
-operator's confirmation remains mandatory, and the `subworkflow` node /
-`schema_version` 1.1 of 2.6.P is separate. A generated workflow is a project
-file, so it is reviewed with `/workflows` and can be edited or deleted by the
-ordinary reviewed filesystem actions.
+The confirmation rule is per form. The saved-slug form keeps the operator's
+launch confirmation; the inline form needs none because it writes nothing,
+creates no project file and runs only under the generated read-only policy on a
+read-only host. The independent 2.6.O security sitting remains the gate before
+generated execution is treated as settled, and the `subworkflow` node /
+`schema_version` 1.1 of 2.6.P is separate. `author_workflow` writes a project
+file, reviewed with `/workflows` and editable or deletable by the ordinary
+reviewed filesystem actions. An inline `run_workflow { yaml }` creates no
+project file, no catalog entry and no durable run record beyond the parent
+session's ledger; its node summary and bounded output are inspectable in
+`/activity` while the chat lives.
 
 ## Delegated work in chat
 
@@ -1235,7 +1243,8 @@ The full task/result contract, the read-only floor, the limits and the security 
   chat and a stand-alone `relavium chat`, and it is available while a turn runs.
 - `/activity` also opens in a stand-alone chat (the workflow half is absent there). It lists delegated workers
   **and** the inline workflows that ran inside this chat's turns. A running inline workflow shows its completed
-  nodes, elapsed time and spend; `Enter` opens its node summary, bounded output and a stop action. It never says
+  nodes and elapsed time; its spend appears when the run settles, because the final cost is only known after its
+  egresses do. `Enter` opens its node summary, bounded output and a stop action. It never says
   `No background work in this chat` while a turn is running with no background workers: it says the turn is in
   the foreground instead. Each worker row opens on its **chat flow** (assistant text, tool calls and results,
   relayed questions and answers, host notices), then its result; the flow is bounded, process-local and
@@ -1246,9 +1255,10 @@ The full task/result contract, the read-only floor, the limits and the security 
 
 This increment still does not add child approvals, write/command/egress workers, a durable child
 transcript, recovery across a process restart or `childRunId` cost attribution. Child results are durable
-only through the parent session’s transcript. The model-facing workflow tools are described above; their
-run still needs the operator’s launch confirmation, and the `subworkflow` node / `schema_version` 1.1 is
-not part of this increment.
+only through the parent session’s transcript. The model-facing workflow tools are described above; a
+**saved-slug** run still needs the operator’s launch confirmation, an inline `yaml` run does not (it writes
+nothing and runs read-only inside the turn), and the `subworkflow` node / `schema_version` 1.1 is not part of
+this increment.
 
 ## Independent text perspectives in Auto chat
 
