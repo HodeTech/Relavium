@@ -1145,7 +1145,7 @@ Open it by typing the word, using the palette's Inspect group, or pressing
 turn runs**: the view is a read-only inspection, and only the turn-gate refusal
 is bypassed for it (every other refusal — a card, a sheet, an armed step,
 another popup — still applies). In the alternate screen it is a **bottom
-sheet**: the same frame, full content-column width, anchored one row above the
+sheet**: the same frame, its standard sheet width, anchored one row above the
 Home's status row, so the conversation stays visible above it; the inline
 renderer keeps its replacing block. `←/→` switch tabs, `↑/↓` select, `Enter`
 opens the selected item, `[r]` refreshes the live lists and `[s]` stops a live
