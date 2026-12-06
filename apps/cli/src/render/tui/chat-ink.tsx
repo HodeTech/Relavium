@@ -2877,10 +2877,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
     const grid = chatGrid(windowSize.columns);
     const rows = transcriptRows(transcript, grid, snapshot.color, snapshot.toolDisplays);
-    if (
-      !groups.canCopyAnchor(state.anchor.line, rows) ||
-      !groups.canCopyAnchor(state.focus.line, rows)
-    ) {
+    const range = normalizeSelection(state);
+    if (!groups.canCopySelection(range.start.line, range.end.line, rows)) {
       applySelection(undefined);
       props.store.note('Selection changed while the transcript updated; select it again.');
       return;

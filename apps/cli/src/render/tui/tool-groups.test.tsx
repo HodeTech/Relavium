@@ -4,7 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chatGrid } from './chat-grid.js';
 import { transcriptDocument, transcriptRows, transcriptScrollGeometry } from './chat-projection.js';
 import type { TranscriptEntry } from './session-view-model.js';
-import { groupToolCalls, NO_EXPANDED_GROUPS, sameSelectionAnchor } from './tool-groups.js';
+import {
+  groupToolCalls,
+  NO_EXPANDED_GROUPS,
+  sameSelectionAnchor,
+  selectionStillPinned,
+} from './tool-groups.js';
+import type { DisplayLine } from './viewport.js';
 import {
   mountHostedChat,
   mountStandaloneChat,
@@ -52,6 +58,17 @@ describe('tool-call presentation', () => {
     expect(rows.length).toBeGreaterThan(1);
     expect(rows.every((row) => row.action?.kind === 'tool-group')).toBe(true);
     expect(new Set(rows.map((row) => row.action?.id)).size).toBe(1);
+  });
+
+  it('invalidates a changed interior row but keeps an append below the selection', () => {
+    const line = (text: string): DisplayLine => ({ text, style: 'notice' });
+    const pinned = [line('start'), line('middle'), line('end')];
+    expect(
+      selectionStillPinned(pinned, [line('start'), line('middle changed'), line('end')], 0, 2),
+    ).toBe(false);
+    expect(selectionStillPinned(pinned, [...pinned, line('appended')], 0, 2)).toBe(true);
+    expect(selectionStillPinned([], [line('new')], 0, 0)).toBe(true);
+    expect(selectionStillPinned(pinned, [line('start')], 0, 2)).toBe(false);
   });
 
   it('refuses a drag anchor replaced by a newly collapsed tool group', () => {

@@ -983,10 +983,8 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
     const grid = chatGrid(size.cols);
     const rows = transcriptRows(transcript, grid, snapshot.color, snapshot.toolDisplays);
-    if (
-      !groups.canCopyAnchor(state_.anchor.line, rows) ||
-      !groups.canCopyAnchor(state_.focus.line, rows)
-    ) {
+    const range = normalizeSelection(state_);
+    if (!groups.canCopySelection(range.start.line, range.end.line, rows)) {
       applySelection(undefined);
       store.note('Selection changed while the transcript updated; select it again.');
       return;
@@ -1054,6 +1052,34 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
    * report's raw bytes must never reach the Home prompt, the `/` palette filter, or a card. That is
    * true in EVERY mode and behind EVERY overlay; only the ROUTING is gated on the chat owning the screen.
    */
+  const wheelOverPopup = (mouse: TerminalMouseEvent | undefined): boolean => {
+    if (
+      mouse?.kind !== 'wheel' ||
+      props.popups?.getSnapshot().open !== true ||
+      props.nativePrompt?.getSnapshot().active === true
+    )
+      return false;
+    wheelPopupReport(props.popups, mouse.direction);
+    cancelSelectionDrag();
+    return true;
+  };
+
+  const wheelToolDetails = (
+    mouse: TerminalMouseEvent | undefined,
+    latest: HomeControllerState,
+  ): boolean => {
+    if (
+      mouse?.kind !== 'wheel' ||
+      latest.mode !== 'chat' ||
+      props.nativePrompt?.getSnapshot().active === true ||
+      props.popups?.getSnapshot().open === true ||
+      !scrollToolDetails(latest.session?.store, mouse.direction)
+    )
+      return false;
+    cancelSelectionDrag();
+    return true;
+  };
+
   const consumeMouseReport = (input: string): boolean => {
     if (props.alternateScreen !== true) return false;
     const read = mouseReaderRef.current.read(input);
@@ -1061,25 +1087,8 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     if (read.kind === 'partial') return true;
     const mouse = read.kind === 'event' ? read.event : undefined;
     const latest = controller.getSnapshot();
-    if (
-      mouse?.kind === 'wheel' &&
-      props.popups?.getSnapshot().open === true &&
-      props.nativePrompt?.getSnapshot().active !== true
-    ) {
-      wheelPopupReport(props.popups, mouse.direction);
-      cancelSelectionDrag();
-      return true;
-    }
-    if (
-      mouse?.kind === 'wheel' &&
-      latest.mode === 'chat' &&
-      props.nativePrompt?.getSnapshot().active !== true &&
-      props.popups?.getSnapshot().open !== true &&
-      scrollToolDetails(latest.session?.store, mouse.direction)
-    ) {
-      cancelSelectionDrag();
-      return true;
-    }
+    if (wheelOverPopup(mouse)) return true;
+    if (wheelToolDetails(mouse, latest)) return true;
     if (
       mouse !== undefined &&
       controller.getSnapshot().session?.store === state.session?.store &&

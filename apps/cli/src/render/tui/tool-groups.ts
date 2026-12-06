@@ -105,16 +105,38 @@ export function sameSelectionAnchor(
   after: DisplayLine | undefined,
 ): boolean {
   if (before === after) return true;
-  return (
-    before !== undefined &&
-    after !== undefined &&
-    before.text === after.text &&
-    before.style === after.style &&
-    before.margin === after.margin &&
-    (before.action === undefined
-      ? after.action === undefined
-      : after.action !== undefined && sameAction(before.action, after.action))
-  );
+  if (before === undefined || after === undefined) return false;
+  if (before.text !== after.text || before.style !== after.style || before.margin !== after.margin)
+    return false;
+  if (before.action === undefined) return after.action === undefined;
+  if (after.action === undefined) return false;
+  return sameAction(before.action, after.action);
+}
+
+/**
+ * Whether every existing row in the selected range still has the content the person pinned. Checking only the
+ * endpoints lets a changed group header or interior row copy text the person never saw; a row the pinned frame
+ * never had (an append in the same tick, or a selection that extends past the viewport) is allowed when it exists
+ * live. Appends BELOW the range are not inspected, so an otherwise unchanged selection stays valid.
+ */
+export function selectionStillPinned(
+  pinned: readonly DisplayLine[],
+  rows: readonly DisplayLine[],
+  startLine: number,
+  endLine: number,
+): boolean {
+  const first = Math.min(startLine, endLine);
+  const last = Math.max(startLine, endLine);
+  for (let line = first; line <= last; line += 1) {
+    const measured = pinned[line];
+    const live = rows[line];
+    if (measured === undefined) {
+      if (live === undefined) return false;
+      continue;
+    }
+    if (!sameSelectionAnchor(measured, live)) return false;
+  }
+  return true;
 }
 
 /** Shared by both interactive chat hosts. A plain click acts; a drag always remains text selection. */
@@ -160,15 +182,11 @@ export function useToolGroups(
     cancelClick: () => {
       pressed.current = undefined;
     },
-    canCopyAnchor: (line: number, rows: readonly DisplayLine[]) => {
+    canCopySelection: (startLine: number, endLine: number, rows: readonly DisplayLine[]) => {
       const pin = anchor.current;
       if (pin === undefined) return true;
       if (pin.owner !== owner) return false;
-      const measured = pin.frame.lines[line];
-      const live = rows[line];
-      // A row the measured frame never had (an append that arrived in the same tick) is still selectable when
-      // it exists live. A row that changed content is stale and must not copy something the person never saw.
-      return measured === undefined ? live !== undefined : sameSelectionAnchor(measured, live);
+      return selectionStillPinned(pin.frame.lines, rows, startLine, endLine);
     },
     routeClick: (event: MouseEvent, geometry: ViewportGeometry) => {
       const frame = visible.current;
