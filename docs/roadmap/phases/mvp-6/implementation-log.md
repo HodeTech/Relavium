@@ -563,6 +563,12 @@ findings in the authoring and activity code. Both are behaviour-preserving and p
 suites, typecheck and lint. The remaining open Sonar items are maintainability findings, mostly
 cognitive complexity and formatting in large pre-existing functions, not new security findings.
 
+The first full-suite dispatch on `development` (run `47698567783`, `cc340da35`) passed shards 1, 2
+and 4; shard 3 found three Unicode-16 edge failures in `terminal-widths.test.ts`. Follow-up commit
+`cab623de6` fixes the product fast path for U+11A3A and makes the two Unicode-17-specific assertions
+runtime-aware, without lowering the product's tmux check; the test is now in the per-commit targeted
+slice. The fresh full-suite dispatch is run `47702372554` (`cab623de6`).
+
 The merge does not qualify the remaining private/generated launch profiles or general child-session
 activation. The accepted [authoring and private-run follow-up](authoring-from-chat-follow-up.md) and
 the ADR-0196 staged qualification remain open; the earlier sections of this record own the
