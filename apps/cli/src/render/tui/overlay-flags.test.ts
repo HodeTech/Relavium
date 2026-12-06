@@ -496,10 +496,9 @@ describe('every custody predicate of the hosts derives from the record (a list w
     );
     sites.forEach((site, index) => {
       if (expected[index] === 'relay')
-        expect(
-          site,
-          `${file} site ${String(index + 1)} relays the host's own custody`,
-        ).toMatch(/^\{props\.reviewCustody\}$|^\{reviewCustody\}$/u);
+        expect(site, `${file} site ${String(index + 1)} relays the host's own custody`).toMatch(
+          /^\{props\.reviewCustody\}$|^\{reviewCustody\}$/u,
+        );
       else if (expected[index] === 'record')
         expect(
           /holdsCustody\(liveOverlays\(\)\)|acceptsInput\(\)/u.test(site),

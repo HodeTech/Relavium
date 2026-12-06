@@ -96,7 +96,9 @@ describe('safe initial archive display', () => {
       new Map([[0, 'Worker result: this is my own note']]),
     );
     expect(entries.some((entry) => entry.role === 'user')).toBe(true);
-    expect(entries.some((entry) => entry.role === 'notice' && entry.text.startsWith('Worker result:'))).toBe(false);
+    expect(
+      entries.some((entry) => entry.role === 'notice' && entry.text.startsWith('Worker result:')),
+    ).toBe(false);
   });
 
   it('uses only explicit user display, sanitizes terminals, and invents no restored usage summary', () => {

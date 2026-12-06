@@ -162,7 +162,7 @@ function isLocalMetadataReadFailure(error: unknown): boolean {
 }
 
 function withPrivateFacts<T>(
-  options: PrivateDraftOptions,
+  options: Pick<PrivateDraftOptions, 'home' | 'providers'>,
   action: (facts: AuthoringFacts) => T,
 ): T {
   try {
@@ -233,10 +233,11 @@ export function preparePrivateDraft(
   };
 }
 
-function assertGenerationRequest(
+/** The one admission every describe-to-generate path uses: bounded literal text, no credential shapes, a verified text route. */
+export function assertGenerationRequest(
   userSelectedRequest: string,
   route: DraftRoute,
-  options: PrivateDraftOptions,
+  options: Pick<PrivateDraftOptions, 'home' | 'providers'>,
 ): void {
   if (userSelectedRequest.trim() === '' || userSelectedRequest.length > MAX_REQUEST)
     refuse('Describe the artifact in 1–4,096 characters.');

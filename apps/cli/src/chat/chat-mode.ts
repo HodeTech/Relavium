@@ -956,10 +956,7 @@ async function askAboutCommand(
   }
   if (asked.kind === 'approve') return { outcome: 'approve' };
   const prior =
-    actsOnItsOwn ||
-    savedResult ||
-    instructionPath ||
-    deps.ignoreStandingGrants === true
+    actsOnItsOwn || savedResult || instructionPath || deps.ignoreStandingGrants === true
       ? undefined
       : personCommandApproval(classification, argv, deps);
   if (prior !== undefined) {

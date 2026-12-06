@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-06
 - **Deciders:** maintainer, implementation review
-- **Related:** [ADR-0058](0058-relavium-authoring-package-and-conversational-authoring.md), [ADR-0060](0060-workflow-context-variables-and-taint-propagation.md), [ADR-0139](0139-a-workflow-run-is-hosted-inside-the-home.md), [ADR-0194](0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md), [ADR-0200](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md), [ADR-0203](0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md)
+- **Related:** [ADR-0058](0058-relavium-authoring-package-and-conversational-authoring.md), [ADR-0060](0060-session-ctx-prompt-interpolation.md), [ADR-0139](0139-a-workflow-run-is-hosted-inside-the-home.md), [ADR-0194](0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md), [ADR-0200](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md), [ADR-0203](0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md)
 
 ## Context
 

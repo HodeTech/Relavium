@@ -1185,9 +1185,11 @@ causes before it writes.
   strict YAML; the host parses it with the authoring parser, validates it as a
   generated workflow (read-only project tools only, no secrets, no MCP servers,
   manual trigger, text output only, sandboxed project scope) and publishes it
-  through the same no-overwrite destination a generated draft uses. The
-  ordinary `fs_write` card approves the destination. A parse or policy refusal
-  returns to the model and writes nothing. Plan mode hides and refuses the tool.
+  through the same no-overwrite destination a generated draft uses. The target is
+  the protected `.relavium/workflows/<slug>.relavium.yaml`, so the approval card
+  is shown in every acting mode, including `auto`, and the publication declares
+  the tier-3 native-write effect. A parse or policy refusal returns to the model
+  and writes nothing. Plan mode hides and refuses the tool.
 - `run_workflow { yaml, inputs? }` validates the YAML as a generated workflow and
   **runs it inside the turn** on a `chat-read-only` host (fs read/list only; no
   write, command, egress or MCP). It returns the output nodes, a node summary,
@@ -1265,13 +1267,18 @@ The full task/result contract, the read-only floor, the limits and the security 
   The dock and sheet work in the Home chat and a stand-alone `relavium chat`, and the sheet is available while
   a turn runs. Its stop/watch actions keep the turn gate; `Esc` closes the sheet (during a turn it closes the
   sheet, not the turn).
-- A completed one-off specialist may be saved with `save_agent` after the model asks. The write is
-  `fs_write`-governed, so the operator approves it: `.relavium/agents/<id>.agent.yaml` for the project, or
-  a tool-free personal-library copy. A specialist with tools can be saved to the project only.
+- A settled worker or inline run is kept in a bounded session journal (the newest 32 summaries, no child
+  transcript and no tool arguments). After `chat resume`, its row appears under **Earlier in this session** and
+  opens its recorded result or inline summary read-only; the live chat flow, node detail and stop action are not
+  offered for work that belonged to the previous process.
+- `save_agent` is fail-closed in chat: the required separate definition gate is not available, so a model-driven
+  save returns `gate_required` in every mode. A persistent specialist comes from operator-owned authoring.
+  `.relavium/agents/<id>.agent.yaml` for the project, or a tool-free personal-library copy.
 
 This increment still does not add child approvals, write/command/egress workers, a durable child
-transcript, recovery across a process restart or `childRunId` cost attribution. Child results are durable
-only through the parent session’s transcript. The model-facing workflow tools are described above; a
+transcript, recovery of live child work across a process restart or `childRunId` cost attribution. Child
+results are durable only through the parent session’s transcript; the bounded activity journal restores a
+settled summary for inspection, not a resumable child. The model-facing workflow tools are described above; a
 **saved-slug** run still needs the operator’s launch confirmation, an inline `yaml` run does not (it writes
 nothing and runs read-only inside the turn), and the `subworkflow` node / `schema_version` 1.1 is not part of
 this increment.

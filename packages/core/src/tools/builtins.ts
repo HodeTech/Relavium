@@ -1537,7 +1537,7 @@ const listAgentsTool = defineBuiltin({
 const delegateTaskTool = defineBuiltin({
   id: 'delegate_task',
   description:
-    'Start one bounded, read-only specialist for an independent task. The specialist has its own context, cannot ask the user, cannot approve actions and cannot start another worker. Launch returns a receipt immediately; continue other work, and use delegation_status to collect the result. For a reusable catalog agent, use invoke_agent instead.',
+    'Start one bounded, read-only specialist for an independent task. The specialist has its own context and cannot approve actions or widen your grant. When the host wires the relay it may ask you a question that you put to the person; when depth remains it may start its own workers inside the same shared tree. Launch returns a receipt immediately; continue other work, and use delegation_status to collect the result. For a reusable catalog agent, use invoke_agent instead.',
   args: EphemeralAgentSpecSchema,
   llmVisibleParams: {
     type: 'object',
@@ -1717,6 +1717,11 @@ const authorWorkflowTool = defineBuiltin({
     additionalProperties: false,
   },
   policy: { fsScoped: false, fsWrite: true, spawnsProcess: false, requiresGateApproval: false },
+  // The approval request must carry the real protected destination. Without this the request's target is `{}`,
+  // `isProtectedTarget` cannot see `.relavium`, and `accept-edits`/`auto` can publish a project workflow with no card.
+  policyTarget: (args) => ({ path: `.relavium/workflows/${args.slug}.relavium.yaml` }),
+  // Publication is a native file write, including its inode/security-metadata settlement (ADR-0125).
+  effect: () => 3,
   preview: (args) => ({
     kind: 'operation',
     target: `.relavium/workflows/${args.slug}.relavium.yaml`,

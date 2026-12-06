@@ -284,78 +284,88 @@ function stubMediaStore(): {
 }
 
 describe('WorkflowEngine — host admission barrier (ADR-0195)', () => {
-  it.each([1, 2] as const)(
-    'awaits the first owned durable version %s event before any node dispatch',
-    async (version) => {
-      const store = new InMemoryRunStore();
-      const host = createInMemoryHost({ store });
-      let markerFenced = false;
-      let markerPersisted = false;
-      const dispatchSawMarker: boolean[] = [];
-      let release = () => {};
-      let entered = () => {};
-      const held = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const markerEntered = new Promise<void>((resolve) => {
-        entered = resolve;
-      });
-      const wrapped: RunStore = {
-        resolveWorkflowId: (slug) => store.resolveWorkflowId(slug),
-        listInterruptedRuns: () => store.listInterruptedRuns(),
-        readWorkflowSnapshot: (runId) => store.readWorkflowSnapshot(runId),
-        persistEvent: async (event, ctx) => {
-          if (event.type === 'run:admission_contract') {
-            markerFenced = ctx?.fence !== undefined;
-            expect(ctx?.expectedLastSequenceNumber).toBe(0);
-            entered();
-            await held;
-          }
-          await store.persistEvent(event, ctx);
-          if (event.type === 'run:admission_contract')
-            markerPersisted = store.eventsFor(event.runId).includes(event);
-        },
-      };
-      const handler = (): NodeOutcome => {
-        dispatchSawMarker.push(markerPersisted);
-        return { kind: 'completed', output: 'done' };
-      };
-      const engine = engineWith(
-        { start: handler, work: handler, done: handler },
-        { ...host, store: wrapped },
-      );
-      const handle = engine.start({
-        workflow: workflow(SEQUENTIAL),
-        catalogAdmissionVersion: version,
-      });
-      await markerEntered;
-      // The starter is durable and the marker is not yet acknowledged. This is
-      // not a gate/media checkpoint, so even a legacy reader cannot resume it.
-      const prefix = store.eventsFor(handle.runId);
-      expect(typesIn(prefix)).toEqual(['run:started']);
-      expect(await store.listInterruptedRuns()).toMatchObject([
-        { runId: handle.runId, resumable: false },
-      ]);
-      expect(dispatchSawMarker).toEqual([]);
-      release();
-      const events = await drain(handle);
-      expect(markerFenced).toBe(true);
-      expect(dispatchSawMarker).toEqual([true, true, true]);
-      expect(events[0]?.type).toBe('run:started');
-      expect(events[1]).toMatchObject({
-        type: 'run:admission_contract',
-        sequenceNumber: 1,
-        version,
-      });
-      expect(store.eventsFor(handle.runId)[1]).toEqual(events[1]);
-      expect(
-        reconstructCheckpointState(store.eventsFor(handle.runId))?.catalogAdmissionVersion,
-      ).toBe(version);
-      expect(terminalsIn(events)[0]?.type).toBe('run:completed');
-    },
-  );
+  it('awaits the first owned durable version 2 event before any node dispatch', async () => {
+    const version = 2 as const;
+    const store = new InMemoryRunStore();
+    const host = createInMemoryHost({ store });
+    let markerFenced = false;
+    let markerPersisted = false;
+    const dispatchSawMarker: boolean[] = [];
+    let release = () => {};
+    let entered = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const markerEntered = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const wrapped: RunStore = {
+      resolveWorkflowId: (slug) => store.resolveWorkflowId(slug),
+      listInterruptedRuns: () => store.listInterruptedRuns(),
+      readWorkflowSnapshot: (runId) => store.readWorkflowSnapshot(runId),
+      persistEvent: async (event, ctx) => {
+        if (event.type === 'run:admission_contract') {
+          markerFenced = ctx?.fence !== undefined;
+          expect(ctx?.expectedLastSequenceNumber).toBe(0);
+          entered();
+          await held;
+        }
+        await store.persistEvent(event, ctx);
+        if (event.type === 'run:admission_contract')
+          markerPersisted = store.eventsFor(event.runId).includes(event);
+      },
+    };
+    const handler = (): NodeOutcome => {
+      dispatchSawMarker.push(markerPersisted);
+      return { kind: 'completed', output: 'done' };
+    };
+    const engine = engineWith(
+      { start: handler, work: handler, done: handler },
+      { ...host, store: wrapped },
+    );
+    const handle = engine.start({
+      workflow: workflow(SEQUENTIAL),
+      catalogAdmissionVersion: version,
+    });
+    await markerEntered;
+    // The starter is durable and the marker is not yet acknowledged. This is
+    // not a gate/media checkpoint, so even a legacy reader cannot resume it.
+    const prefix = store.eventsFor(handle.runId);
+    expect(typesIn(prefix)).toEqual(['run:started']);
+    expect(await store.listInterruptedRuns()).toMatchObject([
+      { runId: handle.runId, resumable: false },
+    ]);
+    expect(dispatchSawMarker).toEqual([]);
+    release();
+    const events = await drain(handle);
+    expect(markerFenced).toBe(true);
+    expect(dispatchSawMarker).toEqual([true, true, true]);
+    expect(events[0]?.type).toBe('run:started');
+    expect(events[1]).toMatchObject({
+      type: 'run:admission_contract',
+      sequenceNumber: 1,
+      version,
+    });
+    expect(store.eventsFor(handle.runId)[1]).toEqual(events[1]);
+    expect(reconstructCheckpointState(store.eventsFor(handle.runId))?.catalogAdmissionVersion).toBe(
+      version,
+    );
+    expect(terminalsIn(events)[0]?.type).toBe('run:completed');
+  });
 
-  it.each([1, 2] as const)(
+  it('refuses a version 1 staging fresh start without creating a run', async () => {
+    const store = new InMemoryRunStore();
+    const engine = engineWith({}, createInMemoryHost({ store }));
+    expect(() =>
+      engine.start({
+        workflow: workflow(SEQUENTIAL),
+        catalogAdmissionVersion: 1,
+      }),
+    ).toThrow(EngineStateError);
+    expect(await store.listInterruptedRuns()).toEqual([]);
+  });
+
+  it.each([2] as const)(
     'never dispatches or parks if admission version %s cannot be persisted',
     async (version) => {
       const store = new InMemoryRunStore();
@@ -1384,7 +1394,7 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
     ]);
   });
 
-  it.each([undefined, 1, 2] as const)(
+  it.each([undefined, 2] as const)(
     'uses the host check only for v2 (version %s)',
     async (version) => {
       let checks = 0;

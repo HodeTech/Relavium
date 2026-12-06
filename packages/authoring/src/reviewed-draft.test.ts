@@ -11,6 +11,8 @@ import type { AuthoringFacts } from './validation.js';
 
 const facts: AuthoringFacts = {
   unwired: [],
+  verifiedTextChatRoute: (provider, model) =>
+    provider === 'anthropic' && model === 'claude-sonnet-4-6',
   catalog: (model, provider) =>
     model === 'claude-sonnet-4-6' && provider === 'anthropic'
       ? {

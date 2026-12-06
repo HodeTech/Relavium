@@ -137,13 +137,14 @@ export function shiftLines(text) {
 }
 
 /**
- * The offsets where a line starts inside a string or template literal's raw text. A leading
- * space there would change the literal's value, not just its generated columns: the minifier turns an
- * escaped newline into a physical one, so `line === '---\n'` can become a template literal whose
- * closing backtick is on the next line. Those lines are left exactly as they are.
- * @param {string} text @returns {Set<number>}
+ * The raw-text ranges of string and template literal tokens. A space inside one would change the
+ * literal's value, not just its generated columns: the minifier turns an escaped newline into a
+ * physical one, so `line === '---\n'` can become a template literal whose closing backtick is on the
+ * next line. A continuation line is therefore left byte-identical up to the token's end; any CODE
+ * after that end on the same line is still shifted, so an anchor there moves.
+ * @param {string} text @returns {{start: number, end: number}[]}
  */
-function literalContinuationStarts(text) {
+function literalTokenRanges(text) {
   const source = ts.createSourceFile(
     'chunk.js',
     text,
@@ -151,26 +152,7 @@ function literalContinuationStarts(text) {
     true,
     ts.ScriptKind.JS,
   );
-  const lineStarts = [0];
-  for (let index = 0; index < text.length; index += 1)
-    if (text[index] === '\n') lineStarts.push(index + 1);
-  const starts = new Set();
-  const startsAfter = (offset) => {
-    let low = 0;
-    let high = lineStarts.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if (lineStarts[middle] <= offset) low = middle + 1;
-      else high = middle;
-    }
-    return low;
-  };
-  const mark = (start, end) => {
-    for (let index = startsAfter(start); index < lineStarts.length; index += 1) {
-      if (lineStarts[index] >= end) break;
-      starts.add(lineStarts[index]);
-    }
-  };
+  const ranges = [];
   const visit = (node) => {
     if (
       ts.isStringLiteral(node) ||
@@ -179,28 +161,40 @@ function literalContinuationStarts(text) {
       ts.isTemplateMiddle(node) ||
       ts.isTemplateTail(node)
     ) {
-      mark(node.getStart(source), node.end);
+      ranges.push({ start: node.getStart(source), end: node.end });
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return starts;
+  // Outer tokens first; the last containing range is the innermost literal on a nested line.
+  return ranges.sort((left, right) => left.start - right.start || right.end - left.end);
 }
 
 /**
- * The JS one column right: a space before every line but a hashbang line and a line that continues a
- * string or template literal's raw text. Those lines keep their bytes, so the control changes only
- * generated columns; leaving them untouched is still a wrong column for every anchor-bearing code line.
+ * The JS one column right: a space before every code line. A hashbang line is untouched. On a line
+ * that starts inside a string or template literal's raw text, the space goes immediately AFTER the
+ * innermost literal token when code follows it on that line, so the literal keeps its bytes and the
+ * code after it still changes column; a line entirely inside the literal stays byte-identical.
  */
 export function shiftColumns(text) {
-  const continuations = literalContinuationStarts(text);
+  const ranges = literalTokenRanges(text);
   let offset = 0;
   return text
     .split('\n')
     .map((line, index) => {
       const start = offset;
-      offset += line.length + 1;
-      return (index === 0 && line.startsWith('#!')) || continuations.has(start) ? line : ` ${line}`;
+      const end = start + line.length;
+      offset = end + 1;
+      if (index === 0 && line.startsWith('#!')) return line;
+      let containing;
+      for (const range of ranges) {
+        if (range.start < start && range.end > start) containing = range;
+        else if (range.start >= start) break;
+      }
+      if (containing === undefined) return ` ${line}`;
+      if (containing.end >= end) return line;
+      const at = containing.end - start;
+      return `${line.slice(0, at)} ${line.slice(at)}`;
     })
     .join('\n');
 }

@@ -333,6 +333,13 @@ describe('built-in dispatch', () => {
 
   it('author_workflow forwards its YAML, signal and slug and fails typed without a delegate', async () => {
     const target = tool('author_workflow');
+    const args = target.parseArgs({ slug: 'review', yaml: 'schema_version: "1.0"\n' });
+    // The protected destination and the native-write effect tier must be on the tool itself; the approval
+    // classifier reads the target, and the effect journal reads the tier.
+    expect(target.policyTarget?.(args)).toEqual({
+      path: '.relavium/workflows/review.relavium.yaml',
+    });
+    expect(target.effect?.(args)).toBe(3);
     const seen: unknown[] = [];
     const out = await target.dispatch(
       target.parseArgs({ slug: 'review', yaml: 'schema_version: "1.0"\n' }),

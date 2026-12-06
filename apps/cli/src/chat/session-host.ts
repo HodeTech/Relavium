@@ -208,6 +208,7 @@ export interface BuildChatSessionOptions {
     readonly author: NonNullable<import('@relavium/core').SessionDeps['authorWorkflow']>;
     readonly requestRun: NonNullable<import('@relavium/core').SessionDeps['runWorkflow']>;
   };
+
   /**
    * The continue checkpoint ([ADR-0136](../../../../docs/decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md)):
    * present only on a surface with a person who can answer. The configured continue interval
@@ -1200,8 +1201,6 @@ function buildSessionRuntime(
   };
   let cumulativeCost = 0;
   let accountingSnapshot: SessionAccountingSnapshot | undefined;
-  /** Inline charges written since the last store snapshot; reset when the snapshot absorbs them. */
-  let inlineLedgerMicrocents = 0;
   let accountingFailure: { readonly cause: unknown } | undefined;
   let publicationFailure: Error | undefined;
   let publicationUncertain = false;
@@ -1221,8 +1220,6 @@ function buildSessionRuntime(
   };
   const refreshAccounting = (): void => {
     accountingSnapshot = usageWriter?.readSnapshot?.();
-    // The snapshot is the store's additive total, so it already includes every inline row written before it.
-    inlineLedgerMicrocents = 0;
     publicationUncertain = false;
   };
   const accountingFields = () => {
@@ -1328,19 +1325,34 @@ function buildSessionRuntime(
   const recordInlineUsageDisposition = async (
     disposition: import('./inline-workflow.js').InlineWorkflowUsageDisposition,
   ): Promise<void> => {
+    const nodeKey = `inline:${disposition.nodeId}`;
     const parent =
-      inlineUsageReceipts.get(disposition.invocation) ??
-      inlineUsageByNode.get(`inline:${disposition.nodeId}`);
+      inlineUsageReceipts.get(disposition.invocation) ?? inlineUsageByNode.get(nodeKey);
     if (parent === undefined) return;
-    inlineUsageReceipts.delete(disposition.invocation);
-    inlineUsageByNode.delete(`inline:${disposition.nodeId}`);
-    await moneyPort.usageDisposition?.({
-      nodeId: `inline:${disposition.nodeId}`,
+    // A pending receipt may still be settled by a late `cost:updated` carrying the same attempt. Keep both
+    // correlations until the receipt is final, so that late charge reaches the original parent invocation
+    // instead of allocating a second one.
+    if (disposition.receiptPending !== true) {
+      inlineUsageReceipts.delete(disposition.invocation);
+      if (inlineUsageByNode.get(nodeKey) === parent) inlineUsageByNode.delete(nodeKey);
+    }
+    moneyPort.usageDisposition?.({
+      nodeId: nodeKey,
       model: disposition.model,
       invocation: parent,
       disposition: disposition.disposition,
       ...(disposition.receiptPending === true ? { receiptPending: true as const } : {}),
     });
+    // `usageDisposition` starts a queued durable write and returns void. Await the same money barrier the turn
+    // uses, so a failed disposition rejects this callback and the inline runner stops instead of completing.
+    await observeAccounting(() => money.join());
+  };
+  /** Drop every child-to-parent correlation for a settled parent invocation. */
+  const forgetInlineUsage = (invocation: UsageInvocation): void => {
+    for (const [child, parent] of inlineUsageReceipts)
+      if (parent === invocation) inlineUsageReceipts.delete(child);
+    for (const [nodeKey, parent] of inlineUsageByNode)
+      if (parent === invocation) inlineUsageByNode.delete(nodeKey);
   };
   const recordInlineCost = async (
     cost: import('./inline-workflow.js').InlineWorkflowCost,
@@ -1379,6 +1391,8 @@ function buildSessionRuntime(
         (accountingSnapshot?.cumulativeCostMicrocents ?? cumulativeCost) + cost.costMicrocents,
       ),
     );
+    // The charge settles this attempt. A later event for the same node must not borrow the correlation.
+    forgetInlineUsage(invocation);
   };
   const joinMoney = async (): Promise<void> => {
     await observeAccounting(() => money.join());

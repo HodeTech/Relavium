@@ -38,8 +38,10 @@ export function inventorySkill(
   inventory: SkillsInventory | undefined,
   name: string,
 ): SkillPopupRow | undefined {
+  // A shadowed or otherwise non-visible file-backed entry cannot answer a typed name: the built-in of the same
+  // name is what the bare `/skills` list and the composer both resolve, so `/skills <name>` must agree.
   return (
-    inventory?.skills.find((entry) => entry.name === name) ??
+    inventory?.skills.find((entry) => entry.name === name && visibleSkill(entry)) ??
     inventory?.builtins.find((entry) => entry.name === name)
   );
 }

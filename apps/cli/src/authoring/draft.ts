@@ -63,6 +63,7 @@ import {
 } from '../process/native-process-owner.js';
 import { CliError } from '../process/errors.js';
 
+import { assertGenerationRequest } from './private-drafts.js';
 import { MAX_AUTHORING_REQUEST_CHARS } from './limits.js';
 
 export { MAX_AUTHORING_REQUEST_CHARS } from './limits.js';
@@ -451,6 +452,9 @@ export async function generateDraft(
     );
   if (request.trim() === '' || request.length > MAX_AUTHORING_REQUEST_CHARS)
     throw new CliError('invalid_invocation', 'Describe the workflow in 1–4,096 characters.');
+  // The legacy `/create` describe path shares the private draft's admission: a recognized credential shape
+  // never reaches the provider, and the selected route must have positive official-text proof.
+  assertGenerationRequest(request, model, options);
   let correction = '';
   for (let round = 0; round < MAX_ATTEMPTS; round++) {
     signal.throwIfAborted();

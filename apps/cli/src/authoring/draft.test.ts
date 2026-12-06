@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTHORING_EXAMPLE, parseWorkflow } from '@relavium/core';
 import { detectAndParse, serializeAuthored } from '@relavium/authoring';
+import { createProviderResolver } from '../engine/providers.js';
 import {
   draftDestination,
   sameDraftDestination,
@@ -102,6 +103,7 @@ describe('reviewed authoring drafts', () => {
       {
         ...options,
         route: () => ({ provider: 'anthropic', model: 'claude-sonnet-4-6' }),
+        providers: createProviderResolver({}),
         generate,
       },
       new AbortController().signal,
@@ -119,6 +121,23 @@ describe('reviewed authoring drafts', () => {
     expect(generate.mock.calls[1]?.[0].user).not.toContain('not a workflow');
     expect(existsSync(join(options.cwd, '.relavium'))).toBe(false);
   });
+  it('refuses a credential-shaped description before any provider call', async () => {
+    const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>();
+    await expect(
+      generateDraft(
+        `Create a workflow that uses sk-ant-api03-${'a'.repeat(40)}`,
+        {
+          ...options,
+          route: () => ({ provider: 'anthropic', model: 'claude-sonnet-4-6' }),
+          providers: createProviderResolver({}),
+          generate,
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/credential/iu);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
   it('provisions missing catalog directories inside an already initialized project', async () => {
     const marker = join(options.cwd, '.relavium');
     mkdirSync(marker);

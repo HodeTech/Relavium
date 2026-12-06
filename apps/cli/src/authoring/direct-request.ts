@@ -19,6 +19,14 @@ const ENGLISH_CREATION =
 const TURKISH_CREATION =
   /(?:^|\s)(workflow|iş akışı|agent|ajan)\s+(?:oluştur(?:un|ur\s+musun(?:uz)?|abilir\s+misin(?:iz)?)?|hazırla(?:yın|r\s+mısın(?:ız)?|yabilir\s+misin(?:iz)?)?|tasarla(?:yın|r\s+mısın(?:ız)?|yabilir\s+misin(?:iz)?)?)(?:\s+lütfen)?\s*$/iu;
 
+/**
+ * A later hold or confirmation instruction turns a creation sentence into a request to stop and wait.
+ * Direct authoring starts a paid auxiliary request, so a person who says "not until I say go" must not be
+ * given one; `/create` remains available when they explicitly choose it.
+ */
+const HOLD_INSTRUCTION =
+  /(?:^|[.!?\n])\s*(?:do not\b|don't\b|don’t\b|never\b|wait\b|hold\b|stop\b|ask (?:me|for)\b|confirm\b|onay[\p{L}]*|bekle[\p{L}]*|durdur[\p{L}]*|başlama[\p{L}]*)|(?:^|\s)(?:do not|don't|don’t|never)\s+(?:start|run|create|write|execute|launch|prepare)\b|(?:^|\s)(?:onay[\p{L}]*|bekle[\p{L}]*|durdur[\p{L}]*|başlama[\p{L}]*)(?=\s|$|[.!?,;])/iu;
+
 // A refusal continued with "ve" or "çünkü" is still a refusal.
 // Coordinated nominal phrases such as "hazırlama ve test adımlarını" remain descriptions.
 function turkishContinuedRefusal(description: string): boolean {
@@ -50,6 +58,7 @@ function selectedCreation(
       description,
     ) ||
     turkishContinuedRefusal(description) ||
+    HOLD_INSTRUCTION.test(description) ||
     /(?:^|\s)(?:oluşturma|hazırlama|tasarlama)(?:\s+(?:henüz|şimdilik|lütfen|sadece|yalnızca))?(?:[.!?,;\n]|$)/iu.test(
       description,
     )

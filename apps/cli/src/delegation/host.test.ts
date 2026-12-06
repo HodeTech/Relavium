@@ -581,6 +581,16 @@ describe('the delegation host (2.6.N)', () => {
     // The lead's first turn ends; the drain waits on the still-live grandchild without a result to deliver.
     children[0]?.release();
     await new Promise((resolve) => setTimeout(resolve, 0));
+    // The lead is not a public terminal while its subtree drains: it reports running and takes no follow-up.
+    const [during] = await host.status([lead.worker.id], 0);
+    expect(during?.status === 'ok' ? during.worker.status : undefined).toBe('running');
+    expect(during?.status === 'ok' ? during.worker.resultAvailable : undefined).toBe(false);
+    const followUp = await host.control({
+      action: 'send',
+      id: lead.worker.id,
+      message: 'next',
+    });
+    expect(followUp.status).toBe('refused');
     const stopped = await nested.delegationControl({
       action: 'stop',
       id: grandchild.worker.id,
@@ -638,23 +648,30 @@ describe('the delegation host (2.6.N)', () => {
     await vi.waitFor(() => expect(built[0]?.options.delegation).toBeDefined());
     const nested = built[0]?.options.delegation;
     if (nested === undefined) throw new Error('child has no delegation');
-    const launches = [];
     for (let index = 0; index < 9; index += 1) {
-      launches.push(await nested.delegateTask({ name: `g${String(index)}`, task: 'inspect' }));
+      const launch = await nested.delegateTask({ name: `g${String(index)}`, task: 'inspect' });
+      expect(launch.status).toBe('accepted');
     }
-    const ids = launches.flatMap((launch) =>
-      launch.status === 'accepted' ? [launch.worker.id] : [],
+    // Do NOT read them through delegation_status: a model read suppresses the automatic frame, so the
+    // bounded queue must be filled by the nine settled results themselves. The lead's transcript receives
+    // every posted frame even when the delivery queue evicts one.
+    await vi.waitFor(() =>
+      expect(
+        host
+          .transcript(lead.worker.id)
+          .filter((entry) => entry.text.includes('Result from a worker you started')),
+      ).toHaveLength(9),
     );
-    await nested.delegationStatus(ids, 1_000);
-    await new Promise((resolve) => setTimeout(resolve, 0));
     children[0]?.release();
-    await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
-    const frame = children[0]?.sent[1] ?? '';
-    expect(frame.match(/Result from a worker you started/gu)).toHaveLength(8);
-    const delivered = [...frame.matchAll(/Worker: (g\d) \(/gu)].map((match) => match[1]);
+    await host.status([lead.worker.id], 1_000);
+    const frames = (children[0]?.sent ?? []).slice(1).join('\n\n');
+    expect(frames).toContain(
+      '1 earlier descendant result or question frame could not be delivered',
+    );
+    expect(frames.match(/Result from a worker you started/gu)).toHaveLength(8);
+    const delivered = [...frames.matchAll(/Worker: (g\d) \(/gu)].map((match) => match[1]);
     expect(delivered).toHaveLength(8);
     expect(delivered.every((name) => name !== undefined)).toBe(true);
-    await host.status([lead.worker.id], 1_000);
     await host.close();
   });
 

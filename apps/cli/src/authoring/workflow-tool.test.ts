@@ -2,9 +2,23 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { ToolDispatchError } from '@relavium/core';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { createWorkflowAuthorDelegate, createWorkflowRunQueue } from './workflow-tool.js';
+import {
+  createWorkflowAuthorDelegate,
+  createWorkflowRunQueue,
+  isEffectAttention,
+} from './workflow-tool.js';
+
+class UncertainWrite extends ToolDispatchError {
+  readonly code = 'execution_failed' as const;
+  readonly runErrorCode = 'effect_needs_attention' as const;
+  readonly retryable = false;
+  constructor() {
+    super('filesystem write or cleanup could not be confirmed', undefined, undefined, false);
+  }
+}
 
 const VALID = `schema_version: '1.0'
 workflow:
@@ -41,6 +55,11 @@ function project(): { readonly cwd: string; readonly home: string } {
 }
 
 describe('the model-facing workflow author', () => {
+  it('keeps an uncertain native write classified as needing attention', () => {
+    expect(isEffectAttention(new UncertainWrite())).toBe(true);
+    expect(isEffectAttention(new Error('ordinary refusal'))).toBe(false);
+  });
+
   it('validates the YAML as a generated workflow and publishes it once', async () => {
     const { cwd, home } = project();
     const author = createWorkflowAuthorDelegate({ cwd, home });

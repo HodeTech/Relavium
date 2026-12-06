@@ -64,6 +64,59 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     expect(content.rows.map((row) => row.id)).toContain('close');
   });
 
+  it('labels a restored worker as earlier work and keeps its result read-only', async () => {
+    const r = reportRig();
+    const worker = {
+      id: 'work-old',
+      name: 'Earlier reviewer',
+      agentId: 'reviewer',
+      source: 'catalog' as const,
+      status: 'completed' as const,
+      task: 'Review the diff',
+      startedAt: 1,
+      endedAt: 2,
+      elapsedMs: 1_000,
+      costMicrocents: 12,
+      tokens: { input: 10, output: 4 },
+      pendingMessages: 0,
+      resultAvailable: true,
+    };
+    r.open(
+      {
+        activity: {
+          snapshot: () => ({ launching: false, active: undefined, last: undefined }),
+          watch: () => Promise.resolve(),
+          stop: () => Promise.resolve(),
+          delegations: {
+            list: () => [worker],
+            result: () => ({ status: 'ok', worker, result: 'the recorded result' }),
+            stop: () => false,
+          },
+          history: { workers: new Set([worker.id]), inline: new Set() },
+        },
+      },
+      { kind: 'activity' },
+    );
+    const content = r.content(0);
+    expect(content.kind).toBe('list');
+    if (content.kind !== 'list') return;
+    expect(content.rows.map((row) => row.id)).toContain('agents-history');
+    expect(content.rows.map((row) => row.id)).toContain('delegate:work-old');
+    r.show();
+    await settleWork();
+    r.clock.advance(600);
+    r.press('', { return: true });
+    r.show();
+    await settleWork();
+    r.clock.advance(600);
+    r.press('', { return: true });
+    r.show();
+    await settleWork();
+    expect(r.words()).toContain('Recorded earlier in this session');
+    expect(r.words()).toContain('the recorded result');
+    expect(r.words()).not.toContain('Stop worker');
+  });
+
   it('lists an inline workflow and opens its node detail', async () => {
     const r = reportRig();
     const stop = vi.fn(() => true);
@@ -178,6 +231,45 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     expect(r.host.getSnapshot().frame?.spec.id).toBe('activity-inline-run-1');
     expect(r.words()).toContain('completed · 2/2 nodes');
     expect(r.words()).toContain('completed review');
+  });
+
+  it('labels a restored inline run as earlier work and keeps its summary read-only', async () => {
+    const r = reportRig();
+    const run: InlineWorkflowSnapshot = {
+      id: 'run-old',
+      workflowId: 'inline-review',
+      status: 'completed',
+      startedAt: 1,
+      endedAt: 2,
+      elapsedMs: 2_000,
+      costMicrocents: 42,
+      tokens: { input: 10, output: 4 },
+      summary: [{ nodeId: 'review', status: 'completed' }],
+    };
+    r.open(
+      {
+        activity: {
+          snapshot: () => ({ launching: false, active: undefined, last: undefined }),
+          watch: () => Promise.resolve(),
+          stop: () => Promise.resolve(),
+          inline: { list: () => [run], detail: () => run, stop: () => false },
+          history: { workers: new Set(), inline: new Set([run.id]) },
+        },
+      },
+      { kind: 'activity' },
+    );
+    const content = r.content(0);
+    expect(content.kind).toBe('list');
+    if (content.kind !== 'list') return;
+    expect(content.rows.map((row) => row.id)).toContain('workflows-history');
+    r.show();
+    await settleWork();
+    r.clock.advance(600);
+    r.press('', { return: true });
+    r.show();
+    await settleWork();
+    expect(r.words()).toContain('Recorded earlier in this session');
+    expect(r.words()).not.toContain('Stop inline workflow');
   });
 
   it('reads the worker detail from the live read rather than the list snapshot', async () => {

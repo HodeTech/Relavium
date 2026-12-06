@@ -2,7 +2,12 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { createClient, createModelCatalogStore, createProviderStore, runMigrations } from '@relavium/db';
+import {
+  createClient,
+  createModelCatalogStore,
+  createProviderStore,
+  runMigrations,
+} from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createProviderResolver, KNOWN_PROVIDERS } from '../engine/providers.js';
 import type { ArtifactDraft, DraftHostOptions } from './draft.js';
@@ -108,7 +113,10 @@ describe('an isolated sample evaluation of a reviewed agent draft', () => {
       { ...options, canSave: () => false },
       { ...options, route: () => ({ provider: 'anthropic' as const, model: 'claude-sonnet-4-6' }) },
       { ...options, providers: { ...official, endpointKind: () => 'custom' as const } },
-      { ...options, providers: { resolveProvider: official.resolveProvider, keyFor: official.keyFor } },
+      {
+        ...options,
+        providers: { resolveProvider: official.resolveProvider, keyFor: official.keyFor },
+      },
     ]) {
       expect(canTestDraft(draft, changed)).toBe(false);
       await expect(testDraftOnText(draft, 'sample', changed, signal())).rejects.toMatchObject({

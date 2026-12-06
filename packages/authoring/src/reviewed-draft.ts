@@ -93,10 +93,13 @@ export function assertReviewedRoute(
   if (facts.customEndpoint?.(provider) === true)
     throw new GeneratedPolicyError('model', 'Choose a route with verified text capabilities.');
   const capability = facts.catalog(model, provider);
+  // A catalog row says what the model can do, not that this route was verified as an official text route.
+  // Require the separate positive text proof for every candidate; the catalog only adds the tool/surface
+  // checks on top.
   if (
-    capability === undefined
-      ? usesTools || facts.verifiedTextChatRoute?.(provider, model) !== true
-      : capability.media.surface === 'generative' || (usesTools && !capability.tools)
+    facts.verifiedTextChatRoute?.(provider, model) !== true ||
+    (capability !== undefined &&
+      (capability.media.surface === 'generative' || (usesTools && !capability.tools)))
   )
     throw new GeneratedPolicyError(
       'model',

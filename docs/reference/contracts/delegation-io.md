@@ -120,8 +120,9 @@ Result:
 - The parent transcript gets a notice (`Worker result: …`), not a user row; the durable user-role message still
   carries the framed result for resume. A resumed transcript draws a `Worker result:`/`Worker question:` display
   as a notice, not as a sentence the person appears to have written.
-- A worker that failed or was stopped is delivered with its disposition and recorded error; the model must not
-  invent a result.
+- A worker that failed is delivered with its disposition and recorded error; the model must not invent a result.
+  An **explicit stop** is not auto-delivered (it spends no parent turn); its recorded disposition and result stay
+  readable in `/activity` and through `delegation_status`.
 - If the model already read the result through `delegation_status`, the host does not deliver it again.
 - A one-off specialist's frame directs reuse requests to a separately reviewed
   operator-owned authoring flow. Model-driven saves are refused without a separate gate.
@@ -220,9 +221,11 @@ A persistent definition must be reviewed through operator-owned authoring. A mod
   answer is refused. Child definitions never contain a key; keys stay in the host resolver.
 - **A question is not approval.** `ask_user` relays a question and its answer; it changes no permission. A child's
   governed dispatch has no confirm hook and is fail-closed, and its grant does not include a governed tool.
-- **No durable child ledger.** A worker has no `agent_sessions` row, no history and no private artifact store.
-  Its result is delivered into the parent's session (or its parent worker's), which is the durable record.
-  Recovery across a process restart, lineage events and per-child cost attribution remain 2.6.N work.
+- **No durable child transcript.** A worker has no `agent_sessions` row, no full history and no private artifact
+  store. Its result is delivered into the parent's session (or its parent worker's), which is the durable record.
+  The session activity journal keeps only the bounded operator summary (status, task, spend, tokens and the same
+  bounded result) that `/activity` can name after a resume; recovery of a live child across a restart, lineage
+  events and per-child cost attribution remain 2.6.N work.
 
 ## Viewing workers
 
@@ -233,14 +236,19 @@ the selected item, `[r]` refreshes and `[s]` stops a live worker, inline run or 
 operator-only chat flow before its result; the sheet is a host-side display over the same host snapshots, never
 starts or steers work, and is available in both the Home-hosted chat and a stand-alone `relavium chat`. The
 sheet opens through a running turn as an inspection; its actions keep the turn gate. A stand-alone chat's
-Workflows tab has no Home-owned saved run.
+Workflows tab has no Home-owned saved run. After `chat resume`, the bounded session journal restores settled
+workers and inline runs under **Earlier in this session**: their recorded result or summary opens read-only, and
+the live chat flow, node detail and stop action are not offered for work from the previous process.
 
 ## What is not in this increment
 
-- A workflow launched from chat by the model (the Home's `/run` remains operator-confirmed).
-- Generated YAML workflows or an agent definition parsed from model text; the ephemeral specialist is a
-  structured, host-built definition.
 - Child approvals, write/command/egress/MCP tools inside a child, and durable child effect identities.
-- Durable child transcripts, recovery across restart, `childRunId` cost events and the full run-tree UI.
+- Durable child transcripts, recovery of a live child across restart, `childRunId` cost events and the full
+  run-tree UI. The session activity journal keeps only the bounded operator summary a resumed `/activity` needs;
+  it is not a child transcript and never enters model context.
 - Strict shared budgeting across parent and children: the configured caps and the live-worker tree limit are
   enforced, but the parent's own spend is still not a single shared wallet with every child's.
+
+Model-authored workflow authoring and inline generated execution are separate 2.6.O work, described in
+[ADR-0204](../../decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md); they are not part
+of the delegation contract above.

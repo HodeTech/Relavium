@@ -19,8 +19,14 @@ export interface HostedActivityDelegations {
   /** The worker's bounded, operator-only chat flow. Absent ⇒ the popup says it is unavailable. */
   readonly transcript?: (
     id: string,
-  ) => readonly import('@relavium/shared').DelegationTranscriptEntry[];
+  ) => readonly import('@relavium/shared').DelegationTranscriptEntry[] | undefined;
   readonly stop: (id: string) => boolean;
+}
+
+/** Ids that came from the durable journal, not this process; their detail is read-only. */
+export interface HostedActivityHistory {
+  readonly workers: ReadonlySet<string>;
+  readonly inline: ReadonlySet<string>;
 }
 
 /**
@@ -36,12 +42,15 @@ export interface HostedActivityPort {
   readonly delegations?: HostedActivityDelegations;
   /** Inline workflows that ran (or are running) inside this chat's turns; read-only, operator-facing. */
   readonly inline?: InlineWorkflowActivityView;
+  /** Ids restored from the session journal; the sheet labels them as earlier work and offers no live action. */
+  readonly history?: HostedActivityHistory;
 }
 
 /** The `/activity` port of a chat with no hosted run: delegated workers and inline runs, and no saved-run action. */
 export function createDelegationsActivityPort(
   delegations: HostedActivityDelegations,
   inline?: InlineWorkflowActivityView,
+  history?: HostedActivityHistory,
 ): HostedActivityPort {
   return {
     snapshot: () => ({ launching: false, active: undefined, last: undefined }),
@@ -49,6 +58,7 @@ export function createDelegationsActivityPort(
     stop: () => Promise.resolve(),
     delegations,
     ...(inline === undefined ? {} : { inline }),
+    ...(history === undefined ? {} : { history }),
   };
 }
 
@@ -69,12 +79,14 @@ export function createHostedActivityPort(input: {
   /** The chat's own delegated workers and inline runs; the Home owns a run, the chat owns these. */
   readonly delegations?: HostedActivityDelegations;
   readonly inline?: InlineWorkflowActivityView;
+  readonly history?: HostedActivityHistory;
 }): HostedActivityPort {
-  const { host, db, flow, assertAdmitting, notice, delegations, inline } = input;
+  const { host, db, flow, assertAdmitting, notice, delegations, inline, history } = input;
   return {
     snapshot: () => host.snapshot(),
     ...(delegations === undefined ? {} : { delegations }),
     ...(inline === undefined ? {} : { inline }),
+    ...(history === undefined ? {} : { history }),
     watch: async (selection) => {
       assertAdmitting();
       const state = host.snapshot();

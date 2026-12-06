@@ -54,9 +54,7 @@ afterEach(() => {
 describe('a model-requested workflow run', () => {
   it('drains after the turn into the ordinary launch view, never from the tool call itself', async () => {
     const delegation = createDelegationPort();
-    const providers = scriptedResolver([
-      textTurn('I queued the run for you to confirm.'),
-    ]);
+    const providers = scriptedResolver([textTurn('I queued the run for you to confirm.')]);
     const built = await buildChatSession({
       requestContext: 'none',
       instructions: noInstructions,

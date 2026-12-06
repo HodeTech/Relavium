@@ -667,6 +667,32 @@ export const sessionMessages = sqliteTable(
   ],
 );
 
+// --- 11a. session_activity (bounded operator-facing history of delegated workers and inline runs) ---
+// The live delegation host and inline activity store are process-local. This table keeps the small, bounded
+// summary each settled item needs so `/activity` can still name it after `chat resume`. It is deliberately NOT a
+// child transcript: no messages, tool arguments or raw outputs beyond the same bounded result the activity view
+// already shows. `payload_json` is parsed and validated by the CLI; a damaged row is skipped, never trusted.
+export const sessionActivity = sqliteTable(
+  'session_activity',
+  {
+    id: uuidPk(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<'worker' | 'inline_workflow'>().notNull(),
+    refId: text('ref_id').notNull(),
+    status: text('status').notNull(),
+    payloadJson: jsonText('payload_json').notNull(),
+    createdAt: epochMs('created_at').notNull(),
+    updatedAt: epochMs('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('idx_session_activity_ref').on(t.sessionId, t.kind, t.refId),
+    index('idx_session_activity_session').on(t.sessionId, desc(t.createdAt)),
+    check('session_activity_kind_check', sql`${t.kind} in ('worker', 'inline_workflow')`),
+  ],
+);
+
 // --- 11b. session_costs (per-(session, model) money attribution, ADR-0070) ---
 // The durable per-model spend of a chat session. It exists because a `session_messages` row holds exactly ONE
 // `model_id`, and a single turn can bill TWO models: the tool loop makes a fresh fallback-chain call per iteration,

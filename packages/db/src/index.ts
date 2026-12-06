@@ -92,6 +92,13 @@ export {
 } from './session-store.js';
 
 export {
+  listSessionActivity,
+  recordSessionActivity,
+  SESSION_ACTIVITY_LIMIT,
+  type SessionActivityRecord,
+} from './session-activity.js';
+
+export {
   createSessionUsageStore,
   type FreshSessionSeed,
   type SessionUsageSnapshot,

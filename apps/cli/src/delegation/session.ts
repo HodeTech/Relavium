@@ -32,9 +32,7 @@ export interface DelegationSessionFactoryOptions {
  * its own delegation delegates, or a relayed `ask_user` when the host wired one. Its `chat` config carries only
  * a per-child money cap; the agent's own model/provider are authoritative.
  */
-export function createDelegationSessionFactory(
-  options: DelegationSessionFactoryOptions,
-): (
+export function createDelegationSessionFactory(options: DelegationSessionFactoryOptions): (
   agent: AgentDefinition,
   child: {
     readonly maxCostMicrocents: number | undefined;

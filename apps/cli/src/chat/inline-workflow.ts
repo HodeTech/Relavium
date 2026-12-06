@@ -415,7 +415,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   if (aborted || isAborted())
     return {
       status: 'failed',
-      reason: `The turn was stopped; the inline workflow was cancelled.${departureFault === undefined ? '' : ` Cleanup could not be confirmed: ${departureFault}`}${costFailure === undefined ? '' : ` Cost accounting failed: ${costFailure}`}`,
+      reason: `The turn was stopped; the inline workflow was cancelled.${departureFault === undefined ? '' : ` Cleanup could not be confirmed: ${departureFault}`}`,
       cancelled: true,
       summary: summaryOf(),
       costMicrocents: cancelled?.cumulativeCostMicrocents ?? terminalCostMicrocents,
@@ -430,7 +430,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   if (timedOut)
     return {
       status: 'failed',
-      reason: `The inline workflow exceeded its ${String(timeoutMs)} ms time limit.${costFailure === undefined ? '' : ` Cost accounting failed: ${costFailure}`}`,
+      reason: `The inline workflow exceeded its ${String(timeoutMs)} ms time limit.`,
       costMicrocents: terminalCostMicrocents,
       summary: summaryOf(),
     };
@@ -438,7 +438,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     return {
       status: 'failed',
       reason: sanitizeUntrusted(
-        `${failed.error.code}: ${failed.error.message}${departureFault === undefined ? '' : ` Cleanup could not be confirmed: ${departureFault}`}${costFailure === undefined ? '' : ` Cost accounting failed: ${costFailure}`}`,
+        `${failed.error.code}: ${failed.error.message}${departureFault === undefined ? '' : ` Cleanup could not be confirmed: ${departureFault}`}`,
       ).slice(0, MAX_REASON_CHARS),
       partialOutputs: failed.partialOutputs,
       summary: summaryOf(),

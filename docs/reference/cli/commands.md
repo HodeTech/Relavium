@@ -1584,9 +1584,12 @@ smallest reasonable choice where the decision documents are silent; the owning u
 
 ### Hosted workflow activity (2.6.N surface increment)
 
-`/activity` takes no arguments and is available in an idle Home-hosted chat
-(Inspect group, popup). It watches or stops the Home's existing
-operator-started workflow and reads its latest outcome. See
+`/activity` takes no arguments and is available in the Home-hosted chat and a
+stand-alone `relavium chat` (Inspect group, popup). It lists the chat's delegated
+workers and inline runs, watches or stops the Home's existing operator-started
+workflow, and reads their latest outcomes. It is available while a turn runs as an
+inspection; after `chat resume`, settled work from the previous process appears
+under **Earlier in this session** as a read-only summary. See
 [the activity contract](chat-session.md#hosted-workflow-activity-in-chat)
 for the keys and limits. There is no shell command or model-facing
 execution grant.

@@ -12,6 +12,8 @@ import type { DelegationSnapshot, DelegationTranscriptEntry } from '@relavium/sh
 import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
 
 import { formatElapsed, formatUsd } from '../render/notation.js';
+import { sanitizeUntrusted, sanitizeUntrustedInline } from '../render/sanitize.js';
+import { displayWidth } from '../render/tui/viewport.js';
 import { wrapRows } from './frame-model.js';
 import { POPUP_TEXT_COLUMNS, wrapHanging } from './popup-text.js';
 
@@ -42,15 +44,25 @@ function parsed(text: string): unknown {
 /** One field's row: `label: value`, its continuation rows under the value. */
 function field(label: string, value: string, indent: string, width: number): string[] {
   const lead = `${indent}${label.padEnd(LABEL_WIDTH)}`;
-  return wrapHanging(`${lead}${value.replace(/\s+/gu, ' ').trim() || 'none'}`, width, lead.length);
+  return wrapHanging(
+    `${lead}${sanitizeUntrusted(value).replace(/\s+/gu, ' ').trim() || 'none'}`,
+    width,
+    displayWidth(lead),
+  );
 }
 
-/** A block of prose: every source line wrapped under the same body indent, blank lines kept as one empty row. */
+/**
+ * A block of prose: every source line wrapped under the same body indent, blank lines kept as one empty row.
+ * The secret scrub runs on the whole source BEFORE wrapping, so a credential split across two report rows
+ * cannot evade the per-row display scrub.
+ */
 function prose(text: string, indent = INDENT, width = WIDTH): string[] {
-  return text.split('\n').flatMap((line) => {
-    if (line.trim() === '') return [''];
-    return wrapHanging(`${indent}${line.trimEnd()}`, width, indent.length);
-  });
+  return sanitizeUntrusted(text)
+    .split('\n')
+    .flatMap((line) => {
+      if (line.trim() === '') return [''];
+      return wrapHanging(`${indent}${line.trimEnd()}`, width, indent.length);
+    });
 }
 
 /** A nested JSON value as rows, without braces: a field per key, `-` per array item, prose for a long string. */
@@ -58,7 +70,7 @@ function valueLines(value: unknown, indent: string, width: number): string[] {
   const simple = scalarText(value);
   if (simple !== undefined) {
     if (simple.includes('\n')) return prose(simple, indent, width);
-    return wrapHanging(`${indent}${simple}`, width, indent.length);
+    return wrapHanging(`${indent}${sanitizeUntrusted(simple)}`, width, indent.length);
   }
   if (Array.isArray(value)) {
     if (value.length === 0) return [`${indent}none`];
@@ -74,22 +86,37 @@ function valueLines(value: unknown, indent: string, width: number): string[] {
   return entries.flatMap(([key, child]) => fieldValueLines(key, child, indent, width));
 }
 
+/**
+ * A labelled value: the label and value on one row when the label fits, otherwise the label on its own row
+ * and the value under a small body indent. A key longer than the report must not push its continuation rows
+ * past the right edge or hang them under a label that is not there.
+ */
+function labelled(key: string, value: string, indent: string, width: number): string[] {
+  const label = sanitizeUntrustedInline(key);
+  const lead = `${indent}${label}: `;
+  if (displayWidth(lead) >= width)
+    return [
+      ...wrapHanging(`${indent}${label}:`, width, displayWidth(indent)),
+      ...prose(value, `${indent}${INDENT}`, width),
+    ];
+  return wrapHanging(`${lead}${value}`, width, displayWidth(lead));
+}
+
 /** One key of an object: scalar fields on one row, nested objects under a header, scalar arrays on one row. */
 function fieldValueLines(key: string, value: unknown, indent: string, width: number): string[] {
   const simple = scalarText(value);
   if (simple !== undefined)
     return simple.includes('\n')
-      ? [`${indent}${key}:`, ...prose(simple, `${indent}${INDENT}`, width)]
-      : wrapHanging(`${indent}${key}: ${simple}`, width, indent.length + key.length + 2);
+      ? [`${indent}${sanitizeUntrustedInline(key)}:`, ...prose(simple, `${indent}${INDENT}`, width)]
+      : labelled(key, sanitizeUntrusted(simple), indent, width);
   if (Array.isArray(value) && value.every((item) => scalarText(item) !== undefined)) {
     const joined = value.map((item) => scalarText(item) ?? '').join(', ');
-    return wrapHanging(
-      `${indent}${key}: ${joined === '' ? 'none' : joined}`,
-      width,
-      indent.length + key.length + 2,
-    );
+    return labelled(key, joined === '' ? 'none' : sanitizeUntrusted(joined), indent, width);
   }
-  return [`${indent}${key}:`, ...valueLines(value, `${indent}${INDENT}`, width)];
+  return [
+    `${indent}${sanitizeUntrustedInline(key)}:`,
+    ...valueLines(value, `${indent}${INDENT}`, width),
+  ];
 }
 
 /** A tool call's arguments: one labelled row per key instead of the raw JSON object. */
@@ -135,10 +162,13 @@ function entryBlock(entry: DelegationTranscriptEntry, width: number): string[] {
     case 'assistant':
       return ['Assistant', ...prose(entry.text, INDENT, width)];
     case 'tool':
-      return [`→ ${entry.toolId ?? 'tool'}`, ...toolInputLines(entry.text, width)];
+      return [
+        `→ ${sanitizeUntrustedInline(entry.toolId ?? 'tool')}`,
+        ...toolInputLines(entry.text, width),
+      ];
     case 'tool_result':
       return [
-        `← ${entry.toolId ?? 'tool'} ${entry.ok === false ? 'failed' : 'ok'}`,
+        `← ${sanitizeUntrustedInline(entry.toolId ?? 'tool')} ${entry.ok === false ? 'failed' : 'ok'}`,
         ...toolResultLines(entry.text, entry.ok !== false, width),
       ];
     case 'question':
@@ -257,14 +287,25 @@ export function inlineWorkflowReportLines(
     'Nodes',
     ...(run.summary.length === 0
       ? [`${INDENT}none yet`]
-      : run.summary.map((node) => `${INDENT}${node.status.padEnd(9)} ${node.nodeId}`)),
+      : run.summary.flatMap((node) => {
+          const lead = `${INDENT}${node.status.padEnd(9)} `;
+          const id = sanitizeUntrustedInline(node.nodeId);
+          const [first = '', ...rest] = wrapRows(id, Math.max(1, width - displayWidth(lead)));
+          return [
+            `${lead}${first}`,
+            ...rest.map((row) => `${' '.repeat(displayWidth(lead))}${row}`),
+          ];
+        })),
   ];
   const outputs =
     run.outputs === undefined
       ? []
       : ['Outputs', ...boundedLines(valueLines(run.outputs, INDENT, width))];
   return joinBlocks([
-    [...wrapRows(run.workflowId, width), ...wrapRows(summary, width)],
+    [...wrapRows(sanitizeUntrustedInline(run.workflowId), width), ...wrapRows(summary, width)],
+    ...(run.historyNote === undefined
+      ? []
+      : [['Notice', ...prose(run.historyNote, INDENT, width)]]),
     ...(run.reason === undefined ? [] : [['Reason', ...prose(run.reason, INDENT, width)]]),
     ...(definition.length === 0 ? [] : [definition]),
     nodes,
@@ -286,7 +327,10 @@ export function workerSummaryLines(
   status: string,
   width = WIDTH,
 ): readonly string[] {
-  return [...wrapRows(worker.name, width), ...wrapRows(workerSummary(worker, status), width)];
+  return [
+    ...wrapRows(sanitizeUntrustedInline(worker.name), width),
+    ...wrapRows(workerSummary(worker, status), width),
+  ];
 }
 
 /**

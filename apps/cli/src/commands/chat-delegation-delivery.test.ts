@@ -175,8 +175,7 @@ describe('delegated result delivery into the parent chat', () => {
         chat
           .getSnapshot()
           .state.transcript.some(
-            (entry) =>
-              entry.role === 'user' && entry.text.includes('[Delegated worker result'),
+            (entry) => entry.role === 'user' && entry.text.includes('[Delegated worker result'),
           ),
       ).toBe(false);
     } finally {

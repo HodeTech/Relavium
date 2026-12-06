@@ -52,7 +52,7 @@ The table holds **38 definitions**, one per name. A name offered on several surf
 | Popup, on the Home only | `/providers`, `/init`, `/import`, `/pricing`, `/run`, `/agents` |
 | Popup, on the Home and in the Home-hosted chat | `/resume` |
 | Popup, in both chats only | `/export`, `/agent`, `/cost`, `/effort`, `/details`, `/context`, `/undo` |
-| Popup, in the Home-hosted chat only | `/activity` |
+| Popup, in the Home-hosted and stand-alone chat | `/activity` |
 | Instant, on the Home and in both chats | `/exit`, `/clear` |
 | Instant, in both chats only | `/cancel`, `/thinking`, `/compact`, `/trim`, `/scrollback`, `/edit`, `/copy`, `/copy-last`, `/remember` |
 

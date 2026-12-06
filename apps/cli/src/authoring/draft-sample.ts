@@ -78,7 +78,9 @@ function admittedAgent(draft: ArtifactDraft, options: DraftHostOptions): AgentDe
     agent.model !== route.model ||
     verifiedOfficialTextRoute(providers, route.provider, route.model) === undefined
   )
-    refuse('Sample evaluation requires a simple tool-free agent using the selected official text model.');
+    refuse(
+      'Sample evaluation requires a simple tool-free agent using the selected official text model.',
+    );
   return agent;
 }
 

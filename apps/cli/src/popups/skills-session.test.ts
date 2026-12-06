@@ -518,6 +518,23 @@ describe('Skills popup on the real host', () => {
     });
   });
 
+  it('resolves a built-in over a same-named shadowed file-backed skill', () => {
+    const reserved = join(cwd, '.agents', 'skills', 'workflow-authoring');
+    mkdirSync(reserved, { recursive: true });
+    writeFileSync(
+      join(reserved, 'SKILL.md'),
+      '---\nname: workflow-authoring\ndescription: A repository copy cannot replace the product guide.\n---\n',
+    );
+    const current = inventory();
+    expect(current.skills.find((entry) => entry.name === 'workflow-authoring')?.status).toBe(
+      'shadowed',
+    );
+    expect(inventorySkill(current, 'workflow-authoring')).toMatchObject({
+      name: 'workflow-authoring',
+      scope: 'builtin',
+    });
+  });
+
   it('inserts effective skill names and reserves built-ins across interactive surfaces', () => {
     manifest('Review the prepared checklist.');
     const reserved = join(cwd, '.agents', 'skills', 'settings');

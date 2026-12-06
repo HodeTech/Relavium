@@ -19,6 +19,17 @@ MVP-6 conversational authoring is built on `development`; see its
 
 ### Added
 
+- `/activity` keeps a bounded, read-only history of settled delegated workers and
+  inline workflow runs across `chat resume`; worker chat/result and inline detail
+  pages use sectioned, wrapped reports and the mouse wheel scrolls them.
+- The `/create` describe path screens credential-shaped text and verifies the
+  selected official text route before any provider request.
+- `author_workflow` targets the protected `.relavium` path, so its approval card
+  is shown in every acting mode, and model-driven `save_agent` is fail-closed.
+- Delegation keeps a lead worker stoppable while its subtree drains, announces
+  descendant frames evicted by the bounded queue, applies the child token cap to
+  descendant-delivery turns, and counts the whole tree's spend at the 90% gate.
+
 - `/create` and `/author` in Home and chat, with guided agent/workflow creation,
   starter examples, model-assisted drafting, paginated review, explicit save, and
   an independent run confirmation (ADR-0058).

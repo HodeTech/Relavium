@@ -118,7 +118,9 @@ describe('Enter on a typed message while keyless', () => {
     const state = f.c.getSnapshot();
     expect(state.nativeActionBusy).toBe(true);
     expect(state.mode, 'no loading echo, no chat').toBe('home');
-    expect(state.input.text, 'the draft is untouched, with the deliberate double space').toBe('hello. there');
+    expect(state.input.text, 'the draft is untouched, with the deliberate double space').toBe(
+      'hello. there',
+    );
     expect(state.pendingMessage).toBe('');
   });
 

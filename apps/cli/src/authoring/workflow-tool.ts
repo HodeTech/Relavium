@@ -1,9 +1,10 @@
 import { AuthoringError, detectAndParse, type ParsedAuthored } from '@relavium/authoring';
-import type {
-  AuthorWorkflowRequest,
-  AuthorWorkflowResult,
-  RunWorkflowRequest,
-  RunWorkflowResult,
+import {
+  ToolDispatchError,
+  type AuthorWorkflowRequest,
+  type AuthorWorkflowResult,
+  type RunWorkflowRequest,
+  type RunWorkflowResult,
 } from '@relavium/core';
 
 import { CliError } from '../process/errors.js';
@@ -35,6 +36,11 @@ function reasonOf(cause: unknown): string {
 
 function refused(reason: string): AuthorWorkflowResult {
   return { status: 'refused', reason };
+}
+
+/** A host-classified write whose publication or cleanup is uncertain; never flattened into a refusal. */
+export function isEffectAttention(cause: unknown): cause is ToolDispatchError {
+  return cause instanceof ToolDispatchError && cause.runErrorCode === 'effect_needs_attention';
 }
 
 /** Bridge the engine's structural signal to the DOM controller `saveDraft` takes. */
@@ -77,6 +83,10 @@ export function createWorkflowAuthorDelegate(
       const destination = draftDestination(draft, options);
       saved = await saveDraft(draft, destination, options, abortFor(signal));
     } catch (cause) {
+      // A native publication or cleanup failure is not a safe refusal: the file may exist. Preserve the
+      // registry's `effect_needs_attention` classification so the turn stops and the operator is told to
+      // inspect the destination before repeating the write.
+      if (isEffectAttention(cause)) throw cause;
       return refused(reasonOf(cause));
     }
     return {

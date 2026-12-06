@@ -146,7 +146,12 @@ function valueLabel(row: OperatorSetting, value: SettingValue | undefined): stri
     return row.options.find((option) => option.value === value)?.label ?? 'Unavailable';
   if (row.kind === 'money' && typeof value === 'number')
     return value === 0 ? 'Off' : formatUsdExact(value);
-  if (row.kind === 'count' && typeof value === 'number' && value === 0 && row.zeroLabel !== undefined)
+  if (
+    row.kind === 'count' &&
+    typeof value === 'number' &&
+    value === 0 &&
+    row.zeroLabel !== undefined
+  )
     return row.zeroLabel;
   if (row.kind === 'count' && row.unit === 'percent' && typeof value === 'number')
     return value < 0.01

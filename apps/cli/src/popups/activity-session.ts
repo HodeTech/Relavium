@@ -105,6 +105,12 @@ function inlineDetail(run: InlineWorkflowSnapshot): string {
   ].join(' · ');
 }
 
+/** The fixed line a restored row carries so a read-only history is never mistaken for live work. */
+const WORKER_HISTORY_NOTE =
+  'Recorded earlier in this session. The live chat flow is not retained; this result is read-only.';
+const INLINE_HISTORY_NOTE =
+  'Recorded earlier in this session. Live node detail is not retained; this summary is read-only.';
+
 function openInline(
   request: ReportOpenRequest,
   context: PopupContext,
@@ -113,7 +119,9 @@ function openInline(
 ): PopupOpenResult {
   // The `/activity` row carried a list snapshot; the detail view starts from the host's current record.
   const current = port.inline?.detail(run.id) ?? run;
-  const lines = inlineWorkflowReportLines(current);
+  const historical = port.history?.inline.has(run.id) === true;
+  const report = inlineWorkflowReportLines(current);
+  const lines = historical ? [INLINE_HISTORY_NOTE, '', ...report] : report;
   // The detail step can be refreshed after the popup opened; keep the lines its copy control uses in step with
   // the report it draws, so `[c]` copies the completed output and spend, not the first snapshot.
   let detailLines = lines;
@@ -134,7 +142,7 @@ function openInline(
         name: 'Inline workflow',
         content: {
           kind: 'list',
-          lead: inlineDetail(current),
+          lead: historical ? `${inlineDetail(current)} · recorded earlier` : inlineDetail(current),
           heading: {
             status: inlineRole(current),
             statusWord: inlineStatusWord(current),
@@ -162,7 +170,8 @@ function openInline(
         // The popup opened on a list snapshot; the detail step must show the run as it is NOW (a foreground
         // workflow can finish while the sheet is open). Re-read before entering the step.
         const current = port.inline?.detail(run.id) ?? run;
-        detailLines = inlineWorkflowReportLines(current);
+        const report = inlineWorkflowReportLines(current);
+        detailLines = historical ? [INLINE_HISTORY_NOTE, '', ...report] : report;
         child.setContent(1, { kind: 'report', lines: detailLines, page: true });
         child.goToStep(1);
         return;
@@ -197,7 +206,9 @@ function openWorker(
   // host has. `stop` re-reads again below — an operator pressing it later must still see the LIVE row.
   const shown = read?.status === 'ok' ? read.worker : worker;
   const result = read?.status === 'ok' ? read.result : undefined;
-  const reportLines = workerReportLines(shown, result, statusWord(shown));
+  const historical = port.history?.workers.has(worker.id) === true;
+  const report = workerReportLines(shown, result, statusWord(shown));
+  const reportLines = historical ? [WORKER_HISTORY_NOTE, '', ...report] : report;
   const transcript = port.delegations?.transcript?.(worker.id);
   const wrappedChat =
     transcript === undefined
@@ -255,7 +266,7 @@ function openWorker(
       name: 'Worker',
       content: {
         kind: 'list' as const,
-        lead: workerDetail(shown),
+        lead: historical ? `${workerDetail(shown)} · recorded earlier` : workerDetail(shown),
         heading: {
           status: statusRole(shown),
           statusWord: statusWord(shown),
@@ -394,10 +405,12 @@ export function openHostedActivityPopup(
         worker.status === 'running' || worker.status === 'starting' ? 0 : 1;
       return live(left) - live(right) || right.startedAt - left.startedAt;
     });
-    const live = ordered.filter(
+    const historical = ordered.filter((worker) => port.history?.workers.has(worker.id) === true);
+    const current = ordered.filter((worker) => port.history?.workers.has(worker.id) !== true);
+    const live = current.filter(
       (worker) => worker.status === 'running' || worker.status === 'starting',
     );
-    const settled = ordered.filter(
+    const settled = current.filter(
       (worker) => worker.status !== 'running' && worker.status !== 'starting',
     );
     const row = (worker: DelegationSnapshot): PopupListRow => ({
@@ -430,6 +443,10 @@ export function openHostedActivityPopup(
     if (settled.length > 0) {
       rows.push(sectionRow('agents-settled', 'Settled'));
       rows.push(...settled.map(row));
+    }
+    if (historical.length > 0) {
+      rows.push(sectionRow('agents-history', 'Earlier in this session'));
+      rows.push(...historical.map(row));
     }
     if (rows.length === 0)
       rows.push(
@@ -491,35 +508,42 @@ export function openHostedActivityPopup(
         });
     }
     const inline = [...inlineRuns].sort((left, right) => right.startedAt - left.startedAt);
-    if (inline.length > 0) {
+    const inlineCurrent = inline.filter((run) => port.history?.inline.has(run.id) !== true);
+    const inlineHistory = inline.filter((run) => port.history?.inline.has(run.id) === true);
+    const inlineRow = (run: InlineWorkflowSnapshot): PopupListRow => {
+      const done = run.summary.filter((node) => node.status === 'completed').length;
+      return {
+        id: `inline:${run.id}`,
+        label: run.workflowId,
+        detail:
+          run.summary.length === 0
+            ? 'waiting for its first node'
+            : `${String(done)}/${String(run.summary.length)} nodes${
+                run.costMicrocents > 0 ? ` · ${formatUsd(run.costMicrocents)}` : ''
+              }`,
+        tail: {
+          status: inlineRole(run),
+          words: inlineStatusWord(run),
+          after: formatElapsed(run.elapsedMs),
+        },
+        enterVerb: 'details',
+        ...(run.status === 'running'
+          ? {
+              controls: [
+                { key: 'r', verb: 'refresh' },
+                { key: 's', verb: 'stop' },
+              ],
+            }
+          : {}),
+      };
+    };
+    if (inlineCurrent.length > 0) {
       rows.push(sectionRow('workflows-inline', 'Inline runs'));
-      for (const run of inline) {
-        const done = run.summary.filter((node) => node.status === 'completed').length;
-        rows.push({
-          id: `inline:${run.id}`,
-          label: run.workflowId,
-          detail:
-            run.summary.length === 0
-              ? 'waiting for its first node'
-              : `${String(done)}/${String(run.summary.length)} nodes${
-                  run.costMicrocents > 0 ? ` · ${formatUsd(run.costMicrocents)}` : ''
-                }`,
-          tail: {
-            status: inlineRole(run),
-            words: inlineStatusWord(run),
-            after: formatElapsed(run.elapsedMs),
-          },
-          enterVerb: 'details',
-          ...(run.status === 'running'
-            ? {
-                controls: [
-                  { key: 'r', verb: 'refresh' },
-                  { key: 's', verb: 'stop' },
-                ],
-              }
-            : {}),
-        });
-      }
+      rows.push(...inlineCurrent.map(inlineRow));
+    }
+    if (inlineHistory.length > 0) {
+      rows.push(sectionRow('workflows-history', 'Earlier in this session'));
+      rows.push(...inlineHistory.map(inlineRow));
     }
     if (rows.length === 0)
       rows.push(
@@ -548,7 +572,13 @@ export function openHostedActivityPopup(
         (worker) => worker.status === 'running' || worker.status === 'starting',
       ).length;
       const waiting = workers.filter((worker) => worker.question !== undefined).length;
-      return `${String(live)} live · ${String(waiting)} waiting · ${String(workers.length - live)} settled`;
+      const earlier = workers.filter(
+        (worker) => port.history?.workers.has(worker.id) === true,
+      ).length;
+      const settled = workers.length - live - earlier;
+      return `${String(live)} live · ${String(waiting)} waiting · ${String(settled)} settled${
+        earlier === 0 ? '' : ` · ${String(earlier)} earlier`
+      }`;
     }
     if (workflowCount() === 0) return 'No workflows.';
     const saved = workflowCount() - inlineRuns.length;
@@ -564,7 +594,8 @@ export function openHostedActivityPopup(
           : undefined;
     const inlineWord = inlineRuns.length === 1 ? 'inline workflow' : 'inline workflows';
     const savedWord = saved === 1 ? 'saved workflow' : 'saved workflows';
-    return `${String(inlineRuns.length)} ${inlineWord} · ${String(saved)} ${savedWord}${savedStatus === undefined ? '' : ` · ${savedStatus}`}`;
+    const earlier = inlineRuns.filter((run) => port.history?.inline.has(run.id) === true).length;
+    return `${String(inlineRuns.length)} ${inlineWord}${earlier === 0 ? '' : ` (${String(earlier)} earlier)`} · ${String(saved)} ${savedWord}${savedStatus === undefined ? '' : ` · ${savedStatus}`}`;
   };
 
   const contentFor = (which: ActivityTab): PopupContent => {

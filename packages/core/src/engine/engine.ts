@@ -3005,6 +3005,13 @@ class RunExecution {
       'provider' | 'model' | 'endpoint' | 'route'
     >,
   ): 'catalog_unavailable' | 'route_changed' | 'authority_changed' | undefined {
+    // Version 1 is the unqualified staging contract: it must never dispatch, and it must not be reinterpreted
+    // as version 2 or as a historical unmarked run (ADR-0195/ADR-0196). An unmarked run keeps its legacy path.
+    if (
+      this.#catalogAdmissionVersion !== undefined &&
+      this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData
+    )
+      return 'catalog_unavailable';
     if (
       this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData ||
       vertex.config.kind !== 'agent'
@@ -6675,6 +6682,13 @@ export class WorkflowEngine {
    */
   start(input: StartInput): RunHandle {
     const catalogAdmissionVersion = currentCatalogAdmissionVersion(input.catalogAdmissionVersion);
+    // Version 1 is the unqualified staging contract. It must not start a run at all, and it must not be
+    // silently reinterpreted as version 2 or as a historical unmarked run (ADR-0195/ADR-0196).
+    if (catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.staging)
+      throw new EngineStateError(
+        'admission_record_unreadable',
+        'the staging admission contract cannot start a run; use the text/data contract',
+      );
     const admittedRunId = input.admittedRunId;
     if (
       admittedRunId !== undefined &&

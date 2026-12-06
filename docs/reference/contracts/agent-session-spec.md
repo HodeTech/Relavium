@@ -1082,7 +1082,7 @@ order. The surface-level resume test exercises subscriber attachment through `--
 
 ### The default chat agent
 
-The built-in default chat agent's tool grant changes. The registered built-in tools go from 17 to 25; the default grant changes as follows.
+The built-in default chat agent's tool grant changes. The registered built-in tools go from 17 to 25 in this MVP-5 increment (the current 2.6.O registry is larger; [built-in-tools.md](../shared-core/built-in-tools.md) is the canonical list); the default grant changes as follows.
 
 | Tool | Change | In the effective grant | Unit |
 |---|---|---|---|
@@ -1098,7 +1098,8 @@ tools' contracts are in [built-in-tools.md](../shared-core/built-in-tools.md); t
 [command permissions](../cli/command-permissions.md).
 
 ADR-0199 adds `text_perspectives` as a further conditional interactive-only
-capability (17 total declared built-in tools). The host supplies a fresh
+capability (17 total declared built-in tools at that increment; see the canonical list in
+[built-in-tools.md](../shared-core/built-in-tools.md)). The host supplies a fresh
 literal text-turn admission, verified route and content-free progress port.
 The core requires an active interactive Auto turn, a declared effective grant
 and a one-batch delegate. The delegate is absent from other turns and revoked
