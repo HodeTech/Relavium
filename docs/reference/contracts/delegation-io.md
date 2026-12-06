@@ -171,7 +171,7 @@ output store. It cannot widen its authority; it can only recurse within the dept
 | Limit | Default | Where enforced |
 |---|---|---|
 | Live workers across one delegation tree | **20** (`DELEGATION_DEFAULT_MAX_ACTIVE`); `0` = unlimited | shared `DelegationTree` admission |
-| Delegation depth | **3** (root → worker → its worker); `1` disables child delegation | host `maxDepth`; the grant omits child tools at the floor |
+| Delegation depth | **3 worker levels** (root → w1 → w2 → w3); `1` = direct workers only, with no child delegation | host `maxDepth`; the grant omits child tools at the floor |
 | Worker tool set | read-only floor, plus child delegation tools and `ask_user` when wired | host clamp before the child build |
 | Worker task | 16,000 chars; context 8,000; files 32 | shared schema |
 | Worker result | 32,000 chars stored, 24,000 delivered | host capture / delivery |

@@ -61,3 +61,8 @@ for the root host; it is a launch refusal, not a total-spend guarantee.
 - Existing configs are unchanged: absent keys mean no budget and the maintained defaults.
 - A future strict shared wallet across parent and children is still separate work; this decision does not claim
   that the root cap is a hard tree-wide total.
+
+> **Amended 2026-12-06 — depth counts worker levels.** The table's `delegation_max_depth` wording "1 disables child
+> delegation; 3 is the contract maximum" is read as: `1` = direct workers only (a worker cannot delegate), `2` = a
+> worker may start its own worker, and `3` = one more level (root → w1 → w2 → w3). This is the implemented contract
+> and the wording in [delegation-io.md](../reference/contracts/delegation-io.md); the ceiling itself is unchanged.

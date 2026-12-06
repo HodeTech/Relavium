@@ -1353,6 +1353,25 @@ process restart, the private artifact store, strict shared budgeting and cost ro
 model-facing researched workflow-generation path with its dedicated security review. The full 2.6.O ADR and
 security review remain the ship gate for generated execution.
 
+#### Model-authored workflow request — 2026-12-06
+
+The main interactive chat gained the narrow, safe half of the model-facing workflow path while 2.6.O's generated
+execution review remains open. Decision:
+[ADR-0204](../../decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md); the canonical
+behavior is [chat-session.md](../../reference/cli/chat-session.md#model-authored-workflows-in-chat) and the tool
+contract is [built-in-tools.md](../../reference/shared-core/built-in-tools.md).
+
+**Landed:** `author_workflow { slug, yaml }`, which parses strict YAML, validates it as a generated workflow
+(read-only project tools only, no secrets, no MCP, manual trigger, text only, sandboxed scope) and publishes it
+through the reviewed no-overwrite write behind the ordinary `fs_write` card; `run_workflow { workflow }`, a catalog
+slug only, which queues the request and opens the ordinary launch view after the turn for the operator's
+confirmation, inputs and secret prompts; the workflow tools are absent on every delegated worker and every host that
+did not wire delegation; `/activity` (and the dock's `Enter`) now opens while a turn runs, with the workflow
+stop/watch actions still turn-gated; the ADR-0148 dated note and the reference updates.
+
+**Still owed:** the 2.6.O generated-execution security review; unconfirmed execution; durable child/workflow-run
+lineage; the `subworkflow` node + `schema_version` 1.1 (2.6.P); and dynamic `invoke_workflow` (D57 remains deferred).
+
 ### 2.6.P — Workflow composition: the `subworkflow` node + `schema_version` 1.1
 
 Authored **workflow-in-workflow** composition — a workflow invokes another as a sub-graph via the

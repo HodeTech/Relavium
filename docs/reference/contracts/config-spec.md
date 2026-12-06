@@ -240,7 +240,7 @@ max_tool_corrections = 3           # consecutive no-progress rounds a turn toler
 chat_max_cost_microcents = 0        # 0 = off; >0 = whole-chat pre-egress cost cap (project/workspace override: max_cost_microcents)
 chat_max_total_tokens = 0           # 0 = off; >0 = whole-chat token cap checked before each USER turn
 delegation_max_active = 20          # live workers across the whole tree; 0 = unlimited
-delegation_max_depth = 3            # 1 = no child delegation; 3 = contract maximum
+delegation_max_depth = 3            # 1 = direct workers only; 3 = three worker levels (contract maximum)
 delegation_child_max_cost_microcents = 0   # 0 = no separate per-worker cost slice
 delegation_child_max_total_tokens = 0      # 0 = no separate per-worker token cap
 
@@ -350,7 +350,7 @@ compact_threshold = 0.8            # ADR-0062: the context-window fraction that 
 max_cost_microcents = 0            # 0 = unbounded; >0 = per-session pre-egress cost cap (the same governor as a workflow budget — ADR-0028). Capped by [preferences].chat_max_cost_microcents.
 max_total_tokens = 0               # 0 = off; >0 = whole-session token cap checked at USER-turn boundaries (ADR-0202). Capped by the operator preference.
 delegation_max_active = 20          # live workers across the delegation tree; 0 = unlimited; a repository may only lower the operator ceiling (ADR-0202)
-delegation_max_depth = 3            # 1–3; 1 disables child delegation (ADR-0203)
+delegation_max_depth = 3            # 1–3; 1 = direct workers only, 3 = three worker levels (ADR-0203)
 delegation_child_max_cost_microcents = 0   # 0 = no separate per-worker cost slice
 delegation_child_max_total_tokens = 0      # 0 = no separate per-worker token cap
 max_tokens = 8192                  # MVP-A7 + ADR-0101's 2026-11-05 amendment: the output cap for a chat whose bound agent authors no max_tokens, any provider. Absent ⇒ an Anthropic chat with no fallback chain on the official endpoint and NO cost cap uses the model's catalog ceiling (claude-sonnet-4-6: 128,000) instead of the adapter's implicit 4,096; otherwise the adapter default. Chat surfaces only: `relavium agent run` keeps the adapter default. The governor reserves this cap before each turn, so set it below the ceiling when a cost cap is set; the chat's per-attempt deadline scales with it (cap at 25 tokens/s, 120 s to 30 min; ADR-0101 2026-11-06).
@@ -450,7 +450,7 @@ budgets operator controls. The canonical counts and behavior are in
 | Key | Meaning | Default | Bounds |
 |---|---|---|---|
 | `delegation_max_active` | Live workers across the whole tree; `0` = unlimited | 20 | 0 to 256 |
-| `delegation_max_depth` | 1 disables child delegation; 3 is the contract maximum | 3 | 1 to 3 |
+| `delegation_max_depth` | 1 = direct workers only (a worker cannot delegate); 3 = three worker levels (the contract maximum) | 3 | 1 to 3 |
 | `chat_max_cost_microcents` / `[chat].max_cost_microcents` | Whole-chat pre-egress cost cap; `0` = off | 0 | ≥ 0 integer |
 | `chat_max_total_tokens` / `[chat].max_total_tokens` | Whole-chat token cap, checked before each user turn; `0` = off | 0 | ≥ 0 integer |
 | `delegation_child_max_cost_microcents` | Per-worker cost cap; `0` = no separate slice | 0 | ≥ 0 integer |

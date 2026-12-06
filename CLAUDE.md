@@ -113,8 +113,14 @@ turn runs and in both chat hosts), a stand-alone `/activity`, relayed child ques
 the parent's `ask_user`, nested workers under a shared live-worker tree, and operator-editable limits
 and cost/token budgets with no budget by default ([ADR-0202](docs/decisions/0202-delegation-limits-and-budgets-are-operator-controls.md),
 [ADR-0203](docs/decisions/0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md)).
+Also on 2026-12-06 the main chat gained `author_workflow` (strict model-supplied YAML, validated as a
+read-only generated workflow and published through the reviewed no-overwrite write) and `run_workflow`
+(a catalog slug only; the request is queued and the operator confirms it in the ordinary launch view after
+the turn), while `/activity` and the dock's `Enter` may open during a running turn
+([ADR-0204](docs/decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md)).
 Child approvals, write/exec/egress workers, durable lineage/recovery, strict shared budgeting, cost
-roll-up and generated workflows remain owed in 2.6.N/O.
+roll-up, unconfirmed generated execution and the `subworkflow` node / `schema_version` 1.1 remain owed
+in 2.6.N/O/P.
 
 Two rules shape every MVP increment. Step 9a.1's interim release guard (on `main` since PR #96) refuses any npm
 publication until the superseding pre-1.0 release ADR (D59) is Accepted. The acceptance bar is tiered (D64):

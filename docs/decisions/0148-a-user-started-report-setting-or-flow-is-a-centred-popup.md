@@ -208,3 +208,14 @@ The unit 8 note above says of the inspection popup's body, "**Maintainer decisio
 ### 2026-12-06 — Read-only inspection placement
 
 The maintainer requested tool details as a popup over the conversation rather than a separate page. Read-only inspection (the call list and individual call details) now uses the existing overlay slot in the alternate screen; inline still replaces the live region. The approval's full view and its measured-frame guards retain their original placement and geometry. The live behaviour is specified in [chat-session.md](../reference/cli/chat-session.md#the-full-view-and-the-tool-details).
+
+### 2026-12-06 — The activity inspection may open while a turn runs
+
+[ADR-0200](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md)'s delegated work and the Home's hosted
+run are inspected through `/activity`, which must stay reachable **while the parent turn streams**: the operator's
+reason to open it is often the work happening beside that turn. The host's open gate therefore takes an explicit
+`allowTurn` request, passed only by the activity opener, and only the `turn-running` refusal is bypassed. A card, a
+sheet, an armed two-step, another popup and a host with no gate still refuse it. The view is read-only except its
+existing stop/watch actions, and those keep the turn-in-flight check: a workflow action is not started from a view
+opened during a running turn. The exception applies in both hosts: the agents dock's `Enter` opens it while running,
+and typed `/activity` does the same.

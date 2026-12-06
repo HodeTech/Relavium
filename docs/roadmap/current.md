@@ -47,6 +47,16 @@ workers, durable child lineage/recovery, strict shared budgeting and generated w
 [phase record](phases/phase-2.6-conversational-authoring.md#second-delegation-increment--2026-12-06) owns the
 evidence.
 
+On **2026-12-06** the same increment added the first model-facing workflow surface: `author_workflow`
+(validated as a read-only generated workflow, published through the reviewed no-overwrite write after the
+operator's `fs_write` card) and `run_workflow` (a catalog slug only; the request is queued and the operator
+confirms it in the ordinary launch view after the turn). `/activity` and the agents dock's `Enter` now open
+while a turn runs; its workflow stop/watch actions keep the turn-in-flight check. Decision
+[ADR-0204](../decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md); the
+[phase record](phases/phase-2.6-conversational-authoring.md#model-authored-workflow-request--2026-12-06)
+owns the evidence. The `subworkflow` node / `schema_version` 1.1 (2.6.P), dynamic `invoke_workflow`, and
+unconfirmed generated execution remain open.
+
 <a id="what-is-active-now"></a>
 
 ## Now — the CLI MVP comes first

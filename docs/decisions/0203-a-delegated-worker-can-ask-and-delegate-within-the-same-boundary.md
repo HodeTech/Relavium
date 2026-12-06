@@ -55,3 +55,9 @@ A question or result already read through `delegation_status` is not delivered t
   guarded accordingly.
 - The activity surface must show a waiting question and a nested descendant, not just a flat list; that is part of
   the same increment.
+
+> **Amended 2026-12-06 — depth counts worker levels.** The sentence "root → worker → its worker" above is the
+> historical wording; the implemented contract (and [delegation-io.md](../reference/contracts/delegation-io.md))
+> counts **worker levels below the root**: default 3 means root → w1 → w2 → w3, and `1` means direct workers only
+> (a worker cannot delegate). A host at depth `maxDepth` receives no child delegation tools. This is a clarification
+> of the same ceiling, not a change to it.
