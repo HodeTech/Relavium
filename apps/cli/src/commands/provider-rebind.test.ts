@@ -1,0 +1,170 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { readProviderDefinition } from '../providers/definition-file.js';
+import { previewProviderRoute } from '../providers/route-preview.js';
+import { captureIo } from '../test-support.js';
+import type { CommandInput } from './input.js';
+import { executeLazyCommand } from './lazy-dispatch.js';
+
+let home: string;
+let workspace: string;
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'relavium-route-approval-'));
+  workspace = join(home, 'workspace');
+  mkdirSync(join(workspace, '.git'), { recursive: true });
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  writeFileSync(
+    join(workspace, 'provider.toml'),
+    `schema_version = 1
+id = "example-ai"
+name = "Example AI"
+protocol = "openai-chat"
+base_url = "https://api.example.com/v1"
+[auth]
+mode = "bearer"
+[[routes]]
+id = "local"
+protocol = "openai-chat"
+base_url = "http://127.0.0.1:11434/v1"
+[routes.auth]
+mode = "none"
+`,
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true, force: true });
+});
+
+async function run(action: string, arg: string, options: CommandInput['options'] = {}) {
+  const output = captureIo();
+  const code = await executeLazyCommand(
+    action,
+    { positionals: [arg], options },
+    {
+      io: output.io,
+      global: {
+        cwd: workspace,
+        json: true,
+        color: false,
+        configPath: undefined,
+        verbosity: 'normal',
+      },
+    },
+  );
+  const result: unknown = JSON.parse(output.out());
+  expect(output.err()).toBe('');
+  return { code, result };
+}
+
+function policy(route: string, credential: 'none' | 'keychain' | 'environment' = 'none') {
+  const draft = readProviderDefinition('provider.toml', workspace);
+  if (!draft.valid) throw new Error('Missing fixture definition.');
+  const preview = previewProviderRoute(draft.definition, route);
+  if (preview === undefined) throw new Error('Missing fixture route.');
+  return `schema_version = 1
+[[bindings]]
+provider = "example-ai"
+route = "${route}"
+route_key = "${preview.routeKey}"
+definition_sha256 = "${draft.definitionSha256}"
+credential_source = "${credential}"
+expires_at = "2090-01-01T00:00:00Z"
+allow_operations = ["bind"]
+`;
+}
+
+function savePolicy(path: string, text: string) {
+  writeFileSync(path, text, { mode: 0o600 });
+}
+
+describe('provider rebind', () => {
+  it('requires an explicit policy in a pipe and records a named local route idempotently', async () => {
+    await run('provider.import', 'provider.toml');
+    expect(await run('provider.rebind', 'example-ai')).toMatchObject({
+      code: 2,
+      result: { reason: 'binding_policy_required' },
+    });
+    const file = join(home, 'binding.toml');
+    savePolicy(file, policy('local'));
+    const approved = await run('provider.rebind', 'example-ai', {
+      route: 'local',
+      bindingPolicy: file,
+    });
+    expect(approved).toMatchObject({
+      code: 0,
+      result: {
+        status: 'ok',
+        state: 'draft',
+        route: 'local',
+        approvalRevision: 1,
+        credentialSource: 'none',
+      },
+    });
+    expect(
+      await run('provider.rebind', 'example-ai', { route: 'local', bindingPolicy: file }),
+    ).toEqual(approved);
+    expect(await run('provider.explain', 'example-ai', { route: 'local' })).toMatchObject({
+      result: { routeApproval: { state: 'approved', revision: 1, credentialSource: 'none' } },
+    });
+    const unapproved = await run('provider.explain', 'example-ai');
+    expect(unapproved.result).not.toHaveProperty('routeApproval');
+  });
+
+  it('refuses policy mismatch, expiration and the wrong credential source', async () => {
+    await run('provider.import', 'provider.toml');
+    const file = join(home, 'binding.toml');
+    const text = policy('local');
+    const invoke = () =>
+      run('provider.rebind', 'example-ai', { route: 'local', bindingPolicy: file });
+    savePolicy(file, text.replace('2090-01-01', '2000-01-01'));
+    expect(await invoke()).toMatchObject({
+      code: 2,
+      result: { reason: 'binding_policy_expired' },
+    });
+    savePolicy(file, text.replace('"bind"', '"generate"'));
+    expect(await invoke()).toMatchObject({ result: { reason: 'binding_policy_mismatch' } });
+    savePolicy(file, policy('local', 'environment'));
+    expect(await invoke()).toMatchObject({ result: { reason: 'binding_policy_mismatch' } });
+    expect(
+      (await run('provider.explain', 'example-ai', { route: 'local' })).result,
+    ).not.toHaveProperty('routeApproval');
+  });
+
+  it('refuses a policy from the workspace even when its exact bytes and permissions match', async () => {
+    await run('provider.import', 'provider.toml');
+    const file = join(workspace, 'binding.toml');
+    savePolicy(file, policy('default', 'keychain'));
+    expect(await run('provider.rebind', 'example-ai', { bindingPolicy: file })).toMatchObject({
+      code: 2,
+      result: { reason: 'binding_policy_invalid' },
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses shared permissions and symbolic links',
+    async () => {
+      await run('provider.import', 'provider.toml');
+      const file = join(home, 'binding.toml');
+      savePolicy(file, policy('default', 'keychain'));
+      chmodSync(file, 0o644);
+      expect(await run('provider.rebind', 'example-ai', { bindingPolicy: file })).toMatchObject({
+        code: 2,
+        result: { reason: 'binding_policy_invalid' },
+      });
+      chmodSync(file, 0o600);
+      const linked = join(home, 'linked.toml');
+      symlinkSync(file, linked);
+      expect(await run('provider.rebind', 'example-ai', { bindingPolicy: linked })).toMatchObject({
+        code: 2,
+        result: { reason: 'binding_policy_invalid' },
+      });
+    },
+  );
+});

@@ -1,0 +1,108 @@
+import { lstatSync, type BigIntStats } from 'node:fs';
+import { join } from 'node:path';
+import type { ProviderDraft, ProviderRouteApproval } from '@relavium/db/provider-drafts';
+
+export type DraftRegistryState =
+  | { readonly kind: 'unavailable' }
+  | { readonly kind: 'missing'; readonly parent?: BigIntStats }
+  | { readonly kind: 'regular'; readonly parent: BigIntStats; readonly file: BigIntStats };
+
+export function draftRegistryState(directory: string): DraftRegistryState {
+  try {
+    const parent = lstatSync(directory, { bigint: true, throwIfNoEntry: false });
+    if (parent === undefined) return { kind: 'missing' };
+    if (!parent.isDirectory() || parent.ino === 0n) return { kind: 'unavailable' };
+    const path = join(directory, 'history.db');
+    for (const suffix of [
+      '-wal',
+      '-shm',
+      '-journal',
+      '.migrate.lock',
+      '.migrate.lock-wal',
+      '.migrate.lock-shm',
+      '.migrate.lock-journal',
+    ]) {
+      const sidecar = lstatSync(path + suffix, { bigint: true, throwIfNoEntry: false });
+      if (sidecar !== undefined && !isRegistryFile(sidecar)) return { kind: 'unavailable' };
+    }
+    const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (file === undefined) return { kind: 'missing', parent };
+    return isRegistryFile(file) ? { kind: 'regular', parent, file } : { kind: 'unavailable' };
+  } catch {
+    return { kind: 'unavailable' };
+  }
+}
+
+function isRegistryFile(file: BigIntStats): boolean {
+  return file.isFile() && file.nlink === 1n && file.ino !== 0n;
+}
+
+export function sameRegistry(before: DraftRegistryState, after: DraftRegistryState): boolean {
+  return (
+    before.kind === 'regular' &&
+    after.kind === 'regular' &&
+    sameFileIdentity(before.parent, after.parent) &&
+    sameFileIdentity(before.file, after.file)
+  );
+}
+
+export function sameFileIdentity(before: BigIntStats, after: BigIntStats): boolean {
+  return before.dev === after.dev && before.ino === after.ino;
+}
+
+type DraftRegistryInspection =
+  | {
+      readonly kind: 'found';
+      readonly draft: ProviderDraft;
+      readonly approval: ProviderRouteApproval | undefined;
+      readonly registry: Extract<DraftRegistryState, { kind: 'regular' }>;
+    }
+  | {
+      readonly kind: 'draft_not_found' | 'registry_unavailable' | 'invalid_saved_draft' | 'stopped';
+    };
+
+export async function inspectProviderDraft(
+  directory: string,
+  provider: string,
+  route: string | undefined,
+  isStopping: () => boolean,
+): Promise<DraftRegistryInspection> {
+  const registry = draftRegistryState(directory);
+  if (registry.kind === 'missing') return { kind: 'draft_not_found' };
+  if (registry.kind === 'unavailable') return { kind: 'registry_unavailable' };
+  const [
+    { openReadOnlyClient, isOwnedStorageFailure },
+    { createProviderDraftStore, ProviderDraftStorageError },
+  ] = await Promise.all([import('@relavium/db'), import('@relavium/db/provider-drafts')]);
+  if (isStopping()) return { kind: 'stopped' };
+  if (!sameRegistry(registry, draftRegistryState(directory)))
+    return { kind: 'registry_unavailable' };
+  let opened: ReturnType<typeof openReadOnlyClient>;
+  try {
+    opened = openReadOnlyClient(join(directory, 'history.db'));
+  } catch (cause) {
+    if (!isOwnedStorageFailure(cause)) throw cause;
+    return { kind: 'registry_unavailable' };
+  }
+  let draft: ProviderDraft | undefined;
+  let approval: ProviderRouteApproval | undefined;
+  try {
+    if (!sameRegistry(registry, draftRegistryState(directory)))
+      return { kind: 'registry_unavailable' };
+    const store = createProviderDraftStore(opened.db);
+    draft = store.get(provider);
+    if (draft !== undefined && route !== undefined)
+      approval = store.getRouteApproval(provider, route);
+  } catch (cause) {
+    if (cause instanceof ProviderDraftStorageError) return { kind: 'invalid_saved_draft' };
+    if (isOwnedStorageFailure(cause)) return { kind: 'registry_unavailable' };
+    throw cause;
+  } finally {
+    opened.sqlite.close();
+  }
+  if (!sameRegistry(registry, draftRegistryState(directory)))
+    return { kind: 'registry_unavailable' };
+  return draft === undefined
+    ? { kind: 'draft_not_found' }
+    : { kind: 'found', draft, approval, registry };
+}

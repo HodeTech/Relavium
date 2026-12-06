@@ -1062,6 +1062,13 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
       return providerExportDraftCommand(input, ctx);
     },
   ],
+  [
+    'provider.rebind',
+    async (input, ctx) => {
+      const { providerRebindCommand } = await import('./provider-rebind.js');
+      return providerRebindCommand(input, ctx);
+    },
+  ],
 ]);
 
 /** Every manifest-command id that {@link executeCommand} can dispatch (the drift guard ties this to the manifest). */

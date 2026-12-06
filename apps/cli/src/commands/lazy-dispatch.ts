@@ -83,6 +83,11 @@ routes.set('provider.export', async (_id, input, ctx) => {
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return providerExportDraftCommand(input, ctx);
 });
+routes.set('provider.rebind', async (_id, input, ctx) => {
+  const { providerRebindCommand } = await import('./provider-rebind.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return providerRebindCommand(input, ctx);
+});
 routes.set('permissions.revoke', async (_id, input, ctx) => {
   const args = buildPermissionsRevokeArgs(input);
   const { permissionsRevokeCommand } = await import('./permissions.js');

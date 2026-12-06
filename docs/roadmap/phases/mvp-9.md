@@ -96,6 +96,16 @@ model download, provisioning and administration to its owner.
 
 ## Work order
 
+### Transition to the provider registry
+
+The maintainer chose fresh authorization for the new registry on 2026-12-07.
+Register custom endpoints under their own provider IDs and enter their
+credentials again through the approved route. Preserve retained history,
+stored legacy rows and the existing command contracts. Cover upgrade cases
+needed for the new registry and durable history. The
+[resolution contract](../../reference/shared-core/provider-and-model-resolution.md#approval-and-credential-lifecycle)
+owns the approval and credential behavior.
+
 ### Readiness to start
 
 The [current roadmap](../current.md#next-work--the-cli-mvp) governs milestone
@@ -261,10 +271,11 @@ boundaries above.
 Package boundary order is V1's order across all units. V4's publisher preparation
 can proceed in parallel with local experiments, with one accepted schema as the
 shared dependency. Core consumes pure model facts and host ports. Vendor SDK types
-stay inside LLM adapters. Hosts own egress, storage and keychain. One-way migration
-tests check both newer reader/older data and older reader/newer data before any
-new id or catalog generation is published. Spell out the compatible reader, safe
-legacy read path or operator-visible incompatibility for each artifact.
+stay inside LLM adapters. Hosts own egress, storage and keychain. One-way
+migration tests check that new readers preserve existing durable data and
+that a route under the new registry requires its own approval and credential.
+The signed catalog retains its client-version and rollback gates. Record the
+compatible read path or operator-visible incompatibility for each affected artifact.
 
 ### Implementation and verification by unit
 

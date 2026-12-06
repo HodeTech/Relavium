@@ -1,5 +1,3 @@
-import { lstatSync, type BigIntStats } from 'node:fs';
-import { join } from 'node:path';
 import type { ProviderDraft, StageProviderDraftResult } from '@relavium/db/provider-drafts';
 import {
   CustomProviderIdentitySchema,
@@ -15,6 +13,11 @@ import {
   type ProviderDefinitionDiagnostic,
   type ProviderDefinitionResult,
 } from '../providers/definition-file.js';
+import {
+  draftRegistryState,
+  inspectProviderDraft,
+  sameFileIdentity,
+} from '../providers/draft-registry.js';
 import { previewProviderRoute, type ProviderRoutePreview } from '../providers/route-preview.js';
 import { writeRecordLines } from '../render/records.js';
 import type { CommandInput, DispatchContext } from './input.js';
@@ -94,54 +97,6 @@ function draftSummary(draft: ProviderDraft) {
     routeCount: 1 + (draft.definition.routes?.length ?? 0),
     modelCount: draft.definition.models?.length ?? 0,
   };
-}
-
-type DraftRegistryState =
-  | { readonly kind: 'unavailable' }
-  | { readonly kind: 'missing'; readonly parent?: BigIntStats }
-  | { readonly kind: 'regular'; readonly parent: BigIntStats; readonly file: BigIntStats };
-
-function draftRegistryState(directory: string): DraftRegistryState {
-  try {
-    const parent = lstatSync(directory, { bigint: true, throwIfNoEntry: false });
-    if (parent === undefined) return { kind: 'missing' };
-    if (!parent.isDirectory() || parent.ino === 0n) return { kind: 'unavailable' };
-    const path = join(directory, 'history.db');
-    for (const suffix of [
-      '-wal',
-      '-shm',
-      '-journal',
-      '.migrate.lock',
-      '.migrate.lock-wal',
-      '.migrate.lock-shm',
-      '.migrate.lock-journal',
-    ]) {
-      const sidecar = lstatSync(path + suffix, { bigint: true, throwIfNoEntry: false });
-      if (sidecar !== undefined && !isRegistryFile(sidecar)) return { kind: 'unavailable' };
-    }
-    const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-    if (file === undefined) return { kind: 'missing', parent };
-    return isRegistryFile(file) ? { kind: 'regular', parent, file } : { kind: 'unavailable' };
-  } catch {
-    return { kind: 'unavailable' };
-  }
-}
-
-function isRegistryFile(file: BigIntStats): boolean {
-  return file.isFile() && file.nlink === 1n && file.ino !== 0n;
-}
-
-function sameRegistry(before: DraftRegistryState, after: DraftRegistryState): boolean {
-  return (
-    before.kind === 'regular' &&
-    after.kind === 'regular' &&
-    sameFileIdentity(before.parent, after.parent) &&
-    sameFileIdentity(before.file, after.file)
-  );
-}
-
-function sameFileIdentity(before: BigIntStats, after: BigIntStats): boolean {
-  return before.dev === after.dev && before.ino === after.ino;
 }
 
 function refusal(
@@ -329,64 +284,31 @@ async function readProviderDraftCommand(
   const identity = ProviderIdentitySchema.safeParse(input.positionals[0]);
   if (!identity.success)
     return refusal(ctx, action, 'invalid_definition', 'Choose a valid provider ID.');
-  const directory = globalConfigDir(resolveHomeDir({}));
-  const state = draftRegistryState(directory);
-  if (state.kind === 'missing')
+  const requested = input.options['route'];
+  const route = typeof requested === 'string' ? requested : 'default';
+  const inspected = await inspectProviderDraft(
+    globalConfigDir(resolveHomeDir({})),
+    identity.data,
+    action === 'provider explain' ? route : undefined,
+    () => ctx.invocation?.registry.termination !== undefined,
+  );
+  if (inspected.kind !== 'found') {
+    if (inspected.kind === 'stopped') return EXIT_CODES.success;
+    if (inspected.kind !== 'draft_not_found') return registryFailure(ctx, action, inspected.kind);
     return refusal(
       ctx,
       action,
       'draft_not_found',
       'No imported draft for this ID. Use relavium provider list for registered connections.',
     );
-  if (state.kind === 'unavailable') return registryFailure(ctx, action, 'registry_unavailable');
-  const [
-    { openReadOnlyClient, isOwnedStorageFailure },
-    { createProviderDraftStore, ProviderDraftStorageError },
-  ] = await Promise.all([import('@relavium/db'), import('@relavium/db/provider-drafts')]);
-  if (ctx.invocation?.registry.termination !== undefined) return EXIT_CODES.success;
-  if (!sameRegistry(state, draftRegistryState(directory)))
-    return registryFailure(ctx, action, 'registry_unavailable');
-  let opened: ReturnType<typeof openReadOnlyClient>;
-  try {
-    opened = openReadOnlyClient(join(directory, 'history.db'));
-  } catch (cause) {
-    if (!isOwnedStorageFailure(cause)) throw cause;
-    return registryFailure(ctx, action, 'registry_unavailable');
   }
-  let draft: ProviderDraft | undefined;
-  try {
-    if (!sameRegistry(state, draftRegistryState(directory)))
-      return registryFailure(ctx, action, 'registry_unavailable');
-    draft = createProviderDraftStore(opened.db).get(identity.data);
-  } catch (cause) {
-    if (!(cause instanceof ProviderDraftStorageError) && !isOwnedStorageFailure(cause)) throw cause;
-    return registryFailure(
-      ctx,
-      action,
-      cause instanceof ProviderDraftStorageError ? 'invalid_saved_draft' : 'registry_unavailable',
-    );
-  } finally {
-    opened.sqlite.close();
-  }
-  if (!sameRegistry(state, draftRegistryState(directory)))
-    return registryFailure(ctx, action, 'registry_unavailable');
-  if (draft === undefined)
-    return refusal(
-      ctx,
-      action,
-      'draft_not_found',
-      'No imported draft for this ID. Use relavium provider list for registered connections.',
-    );
+  const { draft, approval } = inspected;
   if (action === 'provider export') {
     const { outputProviderDefinition } = await import('./provider-definition-files.js');
     if (ctx.invocation?.registry.termination !== undefined) return EXIT_CODES.success;
     return outputProviderDefinition(action, draft.definition, input, ctx);
   }
-  const requested = input.options['route'];
-  const preview = previewProviderRoute(
-    draft.definition,
-    typeof requested === 'string' ? requested : undefined,
-  );
+  const preview = previewProviderRoute(draft.definition, route);
   if (preview === undefined)
     return refusal(
       ctx,
@@ -395,15 +317,43 @@ async function readProviderDraftCommand(
       'The draft has no route with that ID. Choose a route declared in the imported definition.',
     );
   const summary = draftSummary(draft);
+  const matchingApproval =
+    approval?.routeKey === preview.routeKey &&
+    approval.draftRevision === draft.revision &&
+    approval.definitionSha256 === draft.definitionSha256
+      ? {
+          state:
+            approval.authority.kind === 'policy' && approval.authority.expiresAt <= Date.now()
+              ? 'expired'
+              : 'approved',
+          revision: approval.revision,
+          credentialSource: approval.authority.credentialSource,
+          approvedAt: approval.approvedAt,
+        }
+      : undefined;
   if (ctx.global.json)
-    writeRecordLines(ctx.io, [{ schemaVersion: 1, action, status: 'ok', ...summary, ...preview }]);
+    writeRecordLines(ctx.io, [
+      {
+        schemaVersion: 1,
+        action,
+        status: 'ok',
+        ...summary,
+        ...preview,
+        ...(matchingApproval === undefined ? {} : { routeApproval: matchingApproval }),
+      },
+    ]);
   else {
     ctx.io.writeOut(`${summary.provider} · Draft · Revision ${summary.revision}\n`);
     ctx.io.writeOut(
       `Route ${preview.route} · ${preview.protocol} · ${summary.routeCount} routes · ${summary.modelCount} model entries\n`,
     );
     ctx.io.writeOut(`Route SHA-256 ${preview.routeKey}\n`);
-    ctx.io.writeOut(`Definition SHA-256 ${summary.definitionSha256}\nRoute approval required.\n`);
+    ctx.io.writeOut(`Definition SHA-256 ${summary.definitionSha256}\n`);
+    if (matchingApproval?.state === 'approved')
+      ctx.io.writeOut('Route approved. Connection activation is pending.\n');
+    else if (matchingApproval?.state === 'expired')
+      ctx.io.writeOut('Route policy expired. Review the route again.\n');
+    else ctx.io.writeOut('Route approval required.\n');
   }
   return EXIT_CODES.success;
 }

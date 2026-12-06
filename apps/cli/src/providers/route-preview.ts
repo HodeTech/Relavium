@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
-import { extractEgressAuthority } from '@relavium/shared';
-import type { ProviderDefinitionV1 } from '@relavium/shared/provider-definition';
+import { isPrivateOrLocalHost } from '@relavium/shared';
+import {
+  providerRouteCoordinates,
+  providerRouteIdentity,
+  type ProviderDefinitionV1,
+  type ProviderRouteCoordinates,
+} from '@relavium/shared/provider-definition';
 
 export interface ProviderRoutePreview {
   readonly route: string;
@@ -8,34 +13,39 @@ export interface ProviderRoutePreview {
   readonly protocol: ProviderDefinitionV1['protocol'];
 }
 
+export interface ProviderRouteReview extends ProviderRoutePreview {
+  readonly target: string;
+  readonly authMode: ProviderRouteCoordinates['authMode'];
+  readonly destination: 'public' | 'loopback' | 'private';
+}
+
 /** A portable proposal has no account scope or approved connection. */
 export function previewProviderRoute(
   definition: ProviderDefinitionV1,
   route = 'default',
 ): ProviderRoutePreview | undefined {
-  const selected =
-    route === 'default' ? definition : definition.routes?.find(({ id }) => id === route);
-  if (selected === undefined) return undefined;
-  // The decoder checked the authored spelling. Fingerprint the effective
-  // deployment coordinates for comparisons at review time.
-  const url = new URL(selected.base_url);
-  const authority = extractEgressAuthority(url.origin);
-  if (authority === null) return undefined;
-  const identity = [
-    'route-v1',
-    definition.id,
-    route,
-    authority.scheme,
-    authority.host,
-    authority.port,
-    url.pathname.replace(/\/$/u, ''),
-    selected.protocol,
-    selected.auth.mode,
-    null,
-  ];
+  const review = prepareProviderRouteReview(definition, route);
+  if (review === undefined) return undefined;
+  return { route: review.route, routeKey: review.routeKey, protocol: review.protocol };
+}
+
+export function prepareProviderRouteReview(
+  definition: ProviderDefinitionV1,
+  route: string,
+): ProviderRouteReview | undefined {
+  const coordinates = providerRouteCoordinates(definition, route);
+  if (coordinates === undefined) return undefined;
+  const { scheme, host, port, basePath, protocol, authMode, loopback } = coordinates;
+  const authority = host.includes(':') ? `[${host}]` : host;
+  const target = `${scheme}://${authority}:${port}${basePath}`;
   return {
     route,
-    routeKey: createHash('sha256').update(JSON.stringify(identity), 'utf8').digest('hex'),
-    protocol: selected.protocol,
+    routeKey: createHash('sha256')
+      .update(JSON.stringify(providerRouteIdentity(coordinates)), 'utf8')
+      .digest('hex'),
+    protocol,
+    target,
+    authMode,
+    destination: loopback ? 'loopback' : isPrivateOrLocalHost(host) ? 'private' : 'public',
   };
 }

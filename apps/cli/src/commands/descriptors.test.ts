@@ -147,6 +147,25 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
         ],
         effect: 'write',
       },
+      {
+        id: 'provider.rebind',
+        label: 'Review and approve provider route',
+        description: 'Record approval of one imported provider route and credential source.',
+        args: [
+          { name: 'id', type: 'string', required: true, description: 'custom provider ID' },
+          {
+            name: 'route',
+            type: 'string',
+            description: 'route ID to approve (defaults to default)',
+          },
+          {
+            name: 'bindingPolicy',
+            type: 'string',
+            description: 'private operator-owned TOML route policy',
+          },
+        ],
+        effect: 'write',
+      },
     ];
     expect(legacyManifestEntries().slice(0, 24)).toEqual(revisedLegacy);
     expect(legacyManifestEntries()).toEqual(expected);
@@ -174,7 +193,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
     const ids = COMMAND_DESCRIPTORS.flatMap((entry) =>
       entry.executorId === undefined ? [] : [entry.executorId],
     );
-    expect(ids).toHaveLength(32);
+    expect(ids).toHaveLength(33);
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual([...DISPATCHABLE_COMMAND_IDS].sort());
     expect(

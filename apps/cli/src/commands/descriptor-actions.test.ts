@@ -359,6 +359,20 @@ const cases: readonly Case[] = [
     positionals: ['example-ai'],
     options: { format: 'toml', output: 'example.toml' },
   },
+  {
+    id: 'provider.rebind',
+    argv: [
+      'provider',
+      'rebind',
+      'example-ai',
+      '--route',
+      'local',
+      '--binding-policy',
+      'policy.toml',
+    ],
+    positionals: ['example-ai'],
+    options: { route: 'local', bindingPolicy: 'policy.toml' },
+  },
 ];
 
 function walk(command: Command, parent = ''): { path: string; command: Command }[] {
@@ -466,6 +480,7 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
             'provider.explain': 'id',
             'provider.init': 'id',
             'provider.export': 'id',
+            'provider.rebind': 'id',
             'permissions.revoke': 'number',
           };
           expect(index).toBe(0);

@@ -1,11 +1,16 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import {
+  providerRouteCoordinates,
+  providerRouteIdentity,
+} from '@relavium/shared/provider-definition';
 import { describe, expect, it } from 'vitest';
 import { createClient, runMigrations } from './client.js';
 import { createProviderDraftStore, ProviderDraftStorageError } from './provider-draft-store.js';
 import { createProviderStore } from './provider-store.js';
-import { providerDefinitionDrafts } from './schema.js';
+import { providerDefinitionDrafts, providerRouteApprovals } from './schema.js';
 
 const proposal = {
   schema_version: 1,
@@ -81,6 +86,57 @@ describe('provider draft registry', () => {
       right.db.update(providerDefinitionDrafts).set(damaged).run();
       expect(() => first.get(proposal.id)).toThrow(ProviderDraftStorageError);
       expect(() => first.stage(proposal)).toThrow(ProviderDraftStorageError);
+    });
+  });
+
+  it('binds an approval to the exact draft and prior route revision across two connections', () => {
+    withRegistry((left, right) => {
+      const first = createProviderDraftStore(left.db, now);
+      const second = createProviderDraftStore(right.db, now);
+      const staged = first.stage(proposal);
+      if (staged.kind !== 'created') throw new Error('Expected an imported draft.');
+      const coordinates = providerRouteCoordinates(staged.draft.definition, 'default');
+      if (coordinates === undefined) throw new Error('Expected a proposed route.');
+      const routeKey = createHash('sha256')
+        .update(JSON.stringify(providerRouteIdentity(coordinates)))
+        .digest('hex');
+      const candidate = {
+        provider: proposal.id,
+        route: 'default',
+        routeKey,
+        definitionSha256: staged.draft.definitionSha256,
+        draftRevision: 1,
+        expectedApprovalRevision: null,
+        authority: { kind: 'interactive', credentialSource: 'keychain' },
+      };
+      expect(first.approveRoute({ ...candidate, routeKey: 'a'.repeat(64) })).toEqual({
+        kind: 'invalid_approval',
+      });
+      expect(first.approveRoute({ ...candidate, draftRevision: 2 })).toEqual({ kind: 'stale' });
+      expect(first.approveRoute(candidate)).toMatchObject({
+        kind: 'approved',
+        approval: { revision: 1 },
+      });
+      expect(second.approveRoute(candidate)).toEqual({ kind: 'stale' });
+      expect(second.approveRoute({ ...candidate, expectedApprovalRevision: 1 })).toMatchObject({
+        kind: 'unchanged',
+        approval: { revision: 1 },
+      });
+      expect(
+        second.approveRoute({
+          ...candidate,
+          expectedApprovalRevision: 1,
+          authority: { kind: 'interactive', credentialSource: 'environment' },
+        }),
+      ).toMatchObject({ kind: 'approved', approval: { revision: 2 } });
+      expect(left.db.select().from(providerRouteApprovals).all()).toHaveLength(2);
+      expect(first.getRouteApproval(proposal.id, 'default')).toMatchObject({
+        revision: 2,
+        authority: { credentialSource: 'environment' },
+      });
+      expect(
+        createProviderStore(left.db, { uuid: () => 'legacy-id', now }).get(proposal.id),
+      ).toBeUndefined();
     });
   });
 });

@@ -199,7 +199,7 @@ const routeFields = {
   limits: limits.optional(),
   discovery: discovery.optional(),
 };
-const routeId = z
+export const ProviderRouteIdSchema = z
   .string()
   .regex(providerSlug, 'Use a route ID with 2–32 lowercase ASCII letters, digits or hyphens.');
 const model = z.strictObject({
@@ -207,7 +207,7 @@ const model = z.strictObject({
   alias: UpstreamModelIdSchema.optional(),
   name: utf8String(128).optional(),
   kind: z.enum(['chat', 'image', 'audio', 'video', 'embedding', 'rerank', 'other']).optional(),
-  route: routeId.optional(),
+  route: ProviderRouteIdSchema.optional(),
   limits: z
     .strictObject({ context_tokens: positive.optional(), max_output_tokens: positive.optional() })
     .optional(),
@@ -258,7 +258,10 @@ const definition = z.strictObject({
       data_use_note: utf8String(2048).optional(),
     })
     .optional(),
-  routes: boundedArray(z.strictObject({ ...routeFields, id: routeId }), 15).optional(),
+  routes: boundedArray(
+    z.strictObject({ ...routeFields, id: ProviderRouteIdSchema }),
+    15,
+  ).optional(),
   models: boundedArray(model, 500).optional(),
   model_overrides: boundedArray(
     z.strictObject({ model: UpstreamModelIdSchema, compat: compatibility }),
@@ -276,6 +279,100 @@ const definition = z.strictObject({
 export type ProviderDefinitionV1 = z.infer<typeof definition>;
 type Route = Pick<ProviderDefinitionV1, 'protocol' | 'base_url' | 'auth' | 'preset' | 'compat'>;
 type Issue = (path: (string | number)[], message: string) => void;
+
+export function providerRouteCoordinates(definition: ProviderDefinitionV1, route: string) {
+  const selected =
+    route === 'default' ? definition : definition.routes?.find(({ id }) => id === route);
+  if (selected === undefined) return undefined;
+  // The definition schema checks the authored spelling before normalizing it for review.
+  const normalized = urlSyntax.safeParse(selected.base_url);
+  if (!normalized.success) return undefined;
+  const authority = extractEgressAuthority(normalized.data);
+  if (authority === null || (authority.scheme !== 'http' && authority.scheme !== 'https'))
+    return undefined;
+  const path = /^https?:\/\/[^/]+(\/.*)?$/u.exec(normalized.data)?.[1] ?? '';
+  return {
+    provider: definition.id,
+    route,
+    scheme: authority.scheme,
+    host: authority.host,
+    port: authority.port,
+    basePath: path.replace(/\/$/u, ''),
+    protocol: selected.protocol,
+    authMode: selected.auth.mode,
+    loopback: literalLoopback.test(selected.base_url),
+  } as const;
+}
+
+export type ProviderRouteCoordinates = NonNullable<ReturnType<typeof providerRouteCoordinates>>;
+
+/** The portable draft has a null account scope. Admission stores this exact projection. */
+export function providerRouteIdentity(route: ProviderRouteCoordinates) {
+  return [
+    'route-v1',
+    route.provider,
+    route.route,
+    route.scheme,
+    route.host,
+    route.port,
+    route.basePath,
+    route.protocol,
+    route.authMode,
+    null,
+  ] as const;
+}
+
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/u);
+const credentialSource = z.enum(['keychain', 'environment', 'none']);
+const bindingOperations = z
+  .array(z.enum(['bind', 'discover', 'probe', 'generate']))
+  .min(1)
+  .max(4)
+  .refine((operations) => new Set(operations).size === operations.length);
+
+export const ProviderBindingPolicyV1Schema = z.strictObject({
+  schema_version: z.literal(1),
+  bindings: boundedArray(
+    z.strictObject({
+      provider: CustomProviderIdentitySchema,
+      route: ProviderRouteIdSchema,
+      route_key: sha256,
+      definition_sha256: sha256,
+      credential_source: credentialSource,
+      expires_at: z.iso.datetime(),
+      allow_operations: bindingOperations,
+    }),
+    64,
+  ).refine(
+    (bindings) =>
+      bindings.length !== 0 &&
+      new Set(bindings.map(({ provider, route }) => `${provider}/${route}`)).size ===
+        bindings.length,
+  ),
+});
+
+export const ProviderRouteApprovalAuthoritySchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('interactive'), credentialSource }),
+  z.strictObject({
+    kind: z.literal('policy'),
+    credentialSource,
+    policySha256: sha256,
+    expiresAt: z.int().positive(),
+    operations: bindingOperations.refine((operations) => operations.includes('bind')),
+  }),
+]);
+
+export type ProviderRouteApprovalAuthority = z.infer<typeof ProviderRouteApprovalAuthoritySchema>;
+
+export const ProviderRouteApprovalInputSchema = z.strictObject({
+  provider: CustomProviderIdentitySchema,
+  route: ProviderRouteIdSchema,
+  routeKey: sha256,
+  definitionSha256: sha256,
+  draftRevision: z.int().positive(),
+  expectedApprovalRevision: z.int().positive().nullable(),
+  authority: ProviderRouteApprovalAuthoritySchema,
+});
 
 const usageLayouts = {
   'openai-chat': ['openai', 'deepseek', 'evren'],

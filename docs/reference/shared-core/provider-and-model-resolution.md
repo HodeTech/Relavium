@@ -204,9 +204,9 @@ reference. During cancellation, partial failure or a parallel edit, preserve the
 last complete binding or show a recoverable inactive draft. Use a durable,
 secret-free pending record for cleanup and never delete a reference still used
 by another committed binding. A bad or detached custom route refuses execution.
-Legacy custom endpoints require an explicit claim to an independent provider id
-before rebinding the existing key. Compare the approved routing evidence and
-require relinking if it cannot be established.
+To use a legacy custom endpoint with the new registry, import an independent
+provider ID and supply the credential through its reviewed source. Existing run
+records retain their recorded provider and model identity.
 
 ### Binding identity and credential selection
 
@@ -230,6 +230,14 @@ credential binding revision. Fingerprints carry no resolved secret. Draft
 inspection computes this tuple with `accountScope = null` and shows the
 proposed route fingerprint. A binding must use its own reviewed account
 scope and expected prior revision when it admits the route.
+
+The offline review flow records the selected credential source and appends a
+route approval revision. It compares the reviewed draft revision, definition
+digest, route fingerprint and prior approval revision in one transaction.
+An unchanged approval returns its existing revision. The draft remains inactive
+until the host admits the credential binding and the runtime qualifies the
+connection. The approval stores neither a credential value nor a credential
+reference.
 
 Built-ins keep their existing standard environment consent and precedence
 on their official routes. For a custom binding select the source explicitly:
@@ -283,8 +291,11 @@ The operator or CI administrator can provision an explicit operator-owned
 route policy containing the canonical deployment identity and allowed
 credential source before invoking Relavium. Use an owner-readable,
 owner-controlled regular TOML file in the operator home or an admitted
-administrator policy location outside the workspace. Use the host's
-safe-file reader and owner policy. Select it explicitly with
+administrator policy location outside the workspace. The CLI accepts
+operator-owned TOML under the operator home. It checks the directory chain,
+refuses linked files, and uses the existing owner-only file reader
+(`0600` on POSIX, profile ACL on Windows). Administrator policy locations
+require a separate admitted policy root. Select the file explicitly with
 `--binding-policy <file>` when admitting the route. A checked-in file that
 copies these fields cannot activate itself.
 
@@ -294,10 +305,29 @@ Each entry has `provider`, `route`, `route_key`, `definition_sha256`,
 `expires_at` (UTC RFC 3339) and `allow_operations` (a subset of
 `bind`, `discover`, `probe`, `generate`). Reject duplicate routes and
 unknown fields. Use the exact digests from a local preview. Route, definition
-and policy digests are bound on admission. The host rechecks operation,
-expiry and policy revision before dispatch. A missing or changed policy
+and policy digests are bound on admission. Before the offline approval commit,
+the CLI reads the policy again and checks that its exact file digest matches.
+The host rechecks operation, expiry and policy revision before dispatch.
+A missing or changed policy
 causes a local refusal until re-admitted. Interactive approvals and existing
 built-in defaults do not require a headless policy file.
+
+For a named local route, copy `routeKey` and `definitionSha256` returned by
+`relavium provider explain example-ai --route local --json` into a private
+TOML file in the operator home. Choose a future UTC expiry.
+
+```toml
+schema_version = 1
+
+[[bindings]]
+provider = "example-ai"
+route = "local"
+route_key = "<routeKey>"
+definition_sha256 = "<definitionSha256>"
+credential_source = "none"
+expires_at = "2030-01-01T00:00:00Z"
+allow_operations = ["bind"]
+```
 
 Provision the environment or keychain outside the workflow and through
 the host's existing credential path. An allow-listed probe operation

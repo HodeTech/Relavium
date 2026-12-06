@@ -1943,7 +1943,7 @@ will use after migration.
 
 | Proposed operation | TTY and headless behavior |
 |---|---|
-| `provider add <id>` | Stage a known catalog definition. Add `--base-url <url> --protocol <protocol> [--auth-mode <mode>]` to stage a custom definition. Bare custom input uses the selected protocol's safe default auth. A legacy custom route uses `provider claim-legacy <built-in-id> --as <new-id>` for the reviewed migration. |
+| `provider add <id>` | Stage a known catalog definition. Add `--base-url <url> --protocol <protocol> [--auth-mode <mode>]` to stage a custom definition. Bare custom input uses the selected protocol's safe default auth. To use a legacy custom endpoint in the new registry, import a separate provider ID and supply its credential through the reviewed source. |
 | `provider init <id> [--format toml\|yaml] [--output <file>]` | Generate an editable scaffold with a documentation-only example API base. |
 | `provider validate <file>` | Available in the Step 2 increment. Check one explicitly selected TOML or YAML definition offline. Syntax diagnostics include source positions when available. Schema diagnostics identify the field to repair. Successful validation reports separately whether the ID can be used for a custom local draft. |
 | `provider import <file>` | Validate and save a local draft. An identical import returns the saved revision. A conflicting definition or an existing registration keeps its current record. The draft requires explicit route approval before it becomes a connection. |
@@ -1952,7 +1952,8 @@ will use after migration.
 | `provider explain <id> [--route <route>]` | Read an imported draft's state, revision, definition digest and counts from the operator database. Inspect the default or named route's protocol and fingerprint. Each route remains a proposal until the operator approves it. |
 | `provider set-key <id>`, `provider remove-key <id>` | Use masked input on a TTY and the documented bounded stdin path for a pipe. Confirm removal under the existing force/TTY contract. The command publishes no credential in its output. |
 | `provider refresh <id> [--route <route>]`, `provider test <id> [--model <model>]`, `provider probe <id> [--model <model>] [--deep]` | Refresh one account's model list, do a minimal connection/model check, or do an explicitly bounded capability test. Network use follows the current approved route. Headless testing with possible charges requires an admitted operator policy and never prompts. |
-| `provider rebind <id> [--route <route>] [--binding-policy <file>]`, `provider enable <id>`, `provider disable <id>`, `provider remove <id>` | Review the exact destination or connection effect. Explicit confirmation is required for destructive actions. Re-enable revalidates the previous binding before it becomes usable. Headless rebind needs a valid operator policy for the exact new route. |
+| `provider rebind <id> [--route <route>] [--binding-policy <file>]` | Review the exact destination and choose a credential source on a TTY, or supply a private operator policy for the exact route. Save or return the current approval revision while the draft awaits connection activation. |
+| `provider enable <id>`, `provider disable <id>`, `provider remove <id>` | Review the exact connection effect. Explicit confirmation is required for destructive actions. Re-enable revalidates the previous binding before it becomes usable. |
 | `models`, `models refresh [--providers] [--catalog]` | Keep the existing output families and two refresh axes under migration. Background catalog checks follow operator policy. `catalog update` is the explicit verification/install entry with its own result. |
 | `models add <qualified-model>`, `models hide <qualified-model>`, `models show <qualified-model>` | Declare a manual model or change local visibility. These commands do not change catalog or provider availability. |
 | `models alias <qualified-model> <alias>`, `models favorite <qualified-model> [--remove]`, `models default <qualified-model> [--scope user\|project]` | Manage local labels, favorites and explicit defaults. Scope changes follow operator config admission. |
@@ -1984,11 +1985,9 @@ command manifest.
 ### Arguments and local policy
 
 - The legacy `provider add <name> --base-url <url>` keeps its documented
-  interpretation when no novel arguments are supplied. If the stored id and
-  address require review, `provider claim-legacy …` stages a new id and shows
-  the existing connection. It transfers a legacy binding only when its
-  custody and destination are proved; otherwise it asks for a key on the
-  independently approved new route. A project file supplies no legacy proof.
+  interpretation when no novel arguments are supplied. An operator can import
+  a definition for the same endpoint under an independent custom ID and use
+  the newly approved credential source for the new route.
 - In provider commands `--route <route>` selects an admitted route by its
   local route id. Unspecified route chooses the exact model's route or the
   provider default when unique. Allow this selector on route-bearing
@@ -2033,16 +2032,15 @@ relavium provider validate ./example-ai.toml --json
 relavium provider import ./example-ai.toml
 relavium provider explain example-ai --json
 relavium provider export example-ai --output ./example-ai.yaml
+relavium provider rebind example-ai
 ```
 
 This sequence returns a definition digest, the default route fingerprint and
 the draft state. To inspect a named route in a multi-route definition, pass
-its declared ID to `provider explain <id> --route <route>`. The planned
-registry workflow uses `provider rebind example-ai` for explicit route
-admission, `provider set-key example-ai` for its keychain binding and
-`provider refresh example-ai` for an explicit account list. A headless
-operator supplies the reviewed policy to rebind and provides the key
-through the bound source where required.
+its declared ID to `provider explain <id> --route <route>`. In a terminal,
+`provider rebind example-ai` records an approval and its credential source.
+For a pipe or `--json`, pass `--binding-policy <file>` with the exact digests.
+The credential binding and account checks follow in connection activation.
 
 ### Machine outcomes and exits
 
@@ -2080,6 +2078,10 @@ Validation, import and inspection return `route`, `protocol` and `routeKey`
 for the proposed deployment when known. An accessible SQLite registry in
 an invalid format gets a storage or saved-draft reason. Unexpected driver
 or cleanup faults follow the existing infrastructure exit family.
+Successful `provider rebind` adds `approvalRevision` and `credentialSource`.
+Draft inspection includes `routeApproval` for the current definition with
+`state` (`approved` or `expired`), `revision`, `credentialSource` and
+`approvedAt`.
 
 Use `0` for completed or useful partial read/check results, `2` for
 invalid invocation or an unmet local admission precondition, and `1` for
@@ -2096,7 +2098,9 @@ Stable reason families include `invalid_definition`, `ambiguous_model`,
 `price_unavailable`, `credit_cap_required`, `outcome_unknown`,
 `catalog_offline`, `catalog_stale`, `catalog_revoked`,
 `catalog_integrity_failed`, `conflict`, `cancelled`, `commit_failed`,
-`draft_not_found`, `route_not_found`, `registry_unavailable` and `invalid_saved_draft`.
+`draft_not_found`, `route_not_found`, `registry_unavailable`,
+`invalid_saved_draft`, `unsupported_destination`, `binding_policy_invalid`,
+`binding_policy_mismatch` and `binding_policy_expired`.
 For an operational failure, prefer the narrow cause already known at the
 operation boundary. In-process UI actions use the same reasons and never
 derive eligibility from formatted stderr.

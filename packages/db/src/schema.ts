@@ -136,6 +136,35 @@ export const providerDefinitionDrafts = sqliteTable(
   ],
 );
 
+/** Operator review evidence for a portable draft, independent of a live credential binding. */
+export const providerRouteApprovals = sqliteTable(
+  'provider_route_approvals',
+  {
+    providerId: text('provider_id')
+      .notNull()
+      .references(() => providerDefinitionDrafts.providerId),
+    routeId: text('route_id').notNull(),
+    revision: integer('revision').notNull(),
+    draftRevision: integer('draft_revision').notNull(),
+    definitionSha256: text('definition_sha256').notNull(),
+    routeKey: text('route_key').notNull(),
+    authorityJson: jsonText('authority_json').notNull(),
+    approvedAt: epochMs('approved_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.providerId, t.routeId, t.revision] }),
+    check('provider_route_approvals_revision', sql`${t.revision} > 0 AND ${t.draftRevision} > 0`),
+    check(
+      'provider_route_approvals_digests',
+      sql`length(${t.definitionSha256}) = 64 AND length(${t.routeKey}) = 64`,
+    ),
+    check(
+      'provider_route_approvals_authority_bytes',
+      sql`length(CAST(${t.authorityJson} AS BLOB)) <= 1024`,
+    ),
+  ],
+);
+
 // --- 2. model_catalog (-> llm_providers) ---
 
 export const modelCatalog = sqliteTable(

@@ -49,6 +49,7 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
       'provider explain',
       'provider init',
       'provider export',
+      'provider rebind',
       'media',
       'media prune-temporaries',
       'permissions',
@@ -69,7 +70,7 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
       executorId: 'init',
       effect: 'write',
     });
-    expect(dto.commands.filter((entry) => entry.executorId !== undefined)).toHaveLength(32);
+    expect(dto.commands.filter((entry) => entry.executorId !== undefined)).toHaveLength(33);
     for (const path of ['chat', 'gate', 'models'])
       expect(dto.commands.find((entry) => entry.path.join(' ') === path)?.executorId).toBe(path);
     expect(dto.commands.find((entry) => entry.path.join(' ') === 'agent')).not.toHaveProperty(
@@ -96,6 +97,7 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
         'provider explain',
       'provider init',
       'provider export',
+      'provider rebind',
       ],
     ],
     [['agent'], ['agent', 'agent run']],
