@@ -198,6 +198,13 @@ erDiagram
         int sequence_number
         text role
     }
+    session_activity {
+        uuid id PK
+        uuid session_id FK
+        text kind
+        text ref_id
+        text status
+    }
     session_usage_coverage {
         text session_id FK
         text model
@@ -267,6 +274,7 @@ erDiagram
     agents |o--o{ step_executions : "agent_id (nullable)"
     agents |o--o{ agent_sessions : "agent_id (nullable)"
     agent_sessions ||--o{ session_messages : "session_id CASCADE"
+    agent_sessions ||--o{ session_activity : "session_id CASCADE"
     agent_sessions ||--o{ session_costs : "session_id CASCADE"
     agent_sessions ||--o{ session_usage_coverage : "session_id CASCADE"
     agent_sessions ||--o{ session_usage_invocations : "session_id CASCADE"
@@ -1032,6 +1040,30 @@ existing update index serves all-directory discovery. Deleted rows are excluded.
 The indexed working directory is discovery data. Resume must independently
 validate the canonical context and invocation filesystem authority before build.
 These additions do not change the compatibility `listSessions` API or exports.
+
+#### `session_activity`
+
+The bounded, operator-facing history of settled delegated workers and inline workflow runs (migration 0030). It
+is a display journal, not a child transcript: it holds no messages, tool arguments or model context, and never
+enters a model request. The CLI upserts one row per `(session, kind, ref_id)`, keeps the newest 32 rows per
+session, and skips a row whose stored JSON no longer validates. A resumed `/activity` reads it under **Earlier in
+this session** as a read-only summary.
+
+| Column | Type | Constraints |
+|--------|------|-------------|
+| `id` | TEXT | PRIMARY KEY (UUID) |
+| `session_id` | TEXT | NOT NULL REFERENCES `agent_sessions(id)` ON DELETE CASCADE |
+| `kind` | TEXT | NOT NULL; `CHECK` in (`worker`, `inline_workflow`) |
+| `ref_id` | TEXT | NOT NULL — the worker id or inline run id |
+| `status` | TEXT | NOT NULL — the settled status the activity row draws |
+| `payload_json` | TEXT (JSON) | NOT NULL — the bounded snapshot the CLI validates (worker/result or inline run) |
+| `created_at` | INTEGER | NOT NULL — the run's start time, preserved across an update |
+| `updated_at` | INTEGER | NOT NULL — the last settle write |
+
+```sql
+CREATE UNIQUE INDEX idx_session_activity_ref ON session_activity (session_id, kind, ref_id);
+CREATE INDEX idx_session_activity_session ON session_activity (session_id, created_at DESC);
+```
 
 #### `session_costs`
 
