@@ -528,6 +528,10 @@ export type {
   ToolResultEventData,
   ToolResultLimits,
   FsScopeTier,
+  AuthorWorkflowRequest,
+  AuthorWorkflowResult,
+  RunWorkflowRequest,
+  RunWorkflowResult,
 } from './tools/types.js';
 
 export {

@@ -471,6 +471,9 @@ export interface SessionDeps {
   readonly delegationStatus?: ToolDispatchContext['delegationStatus'];
   readonly delegationControl?: ToolDispatchContext['delegationControl'];
   readonly saveAgent?: ToolDispatchContext['saveAgent'];
+  /** Model-facing workflow authoring/run requests (2.6.O safe precursor); absent ⇒ neither tool is offered. */
+  readonly authorWorkflow?: ToolDispatchContext['authorWorkflow'];
+  readonly runWorkflow?: ToolDispatchContext['runWorkflow'];
   readonly notes?: NotesSessionPort;
   readonly skills?: SkillSessionPort;
   /** Whether this submission explicitly requires its selected host context at egress. */
@@ -1592,6 +1595,10 @@ export class AgentSession {
         ? {}
         : { delegationControl: this.#deps.delegationControl }),
       ...(this.#deps.saveAgent === undefined ? {} : { saveAgent: this.#deps.saveAgent }),
+      ...(this.#deps.authorWorkflow === undefined
+        ? {}
+        : { authorWorkflow: this.#deps.authorWorkflow }),
+      ...(this.#deps.runWorkflow === undefined ? {} : { runWorkflow: this.#deps.runWorkflow }),
       // ADR-0057: a set mode policy ACTIVATES the interactive-approval regime — a governed (write/process/
       // egress) dispatch then requires the host's `confirm` decision, fail-closed when `confirm` is absent
       // (`approval: {}`). No policy ⇒ no `approval` key ⇒ the workflow author-trust floor, unchanged.

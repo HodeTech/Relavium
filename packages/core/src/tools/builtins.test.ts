@@ -136,9 +136,9 @@ describe('built-in catalog', () => {
     expect(compiled.schema.safeParse(valid).success).toBe(true);
     expect(compiled.schema.safeParse(empty).success).toBe(false);
   });
-  it('registers 31 unique built-ins, all sourced "builtin"', () => {
-    expect(BUILTIN_TOOLS).toHaveLength(31);
-    expect(new Set(BUILTIN_TOOL_IDS).size).toBe(31);
+  it('registers 33 unique built-ins, all sourced "builtin"', () => {
+    expect(BUILTIN_TOOLS).toHaveLength(33);
+    expect(new Set(BUILTIN_TOOL_IDS).size).toBe(33);
     expect(BUILTIN_TOOLS.every((candidate) => candidate.source === 'builtin')).toBe(true);
   });
 
@@ -305,6 +305,52 @@ describe('built-in dispatch', () => {
     });
     const err = await rejection(() =>
       target.dispatch(target.parseArgs({ id: 'w1', destination: 'project' }), {}, ctx),
+    );
+    expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('author_workflow forwards its YAML, signal and slug and fails typed without a delegate', async () => {
+    const target = tool('author_workflow');
+    const seen: unknown[] = [];
+    const out = await target.dispatch(
+      target.parseArgs({ slug: 'review', yaml: 'schema_version: "1.0"\n' }),
+      {},
+      {
+        ...ctx,
+        authorWorkflow: (request, signal) => {
+          seen.push(request, signal);
+          return Promise.resolve({
+            status: 'saved',
+            slug: request.slug,
+            path: '.relavium/workflows/review.relavium.yaml',
+            display: '.relavium/workflows/review.relavium.yaml',
+            note: 'Saved.',
+          });
+        },
+      },
+    );
+    expect(out).toMatchObject({ status: 'saved', slug: 'review' });
+    expect(seen[0]).toEqual({ slug: 'review', yaml: 'schema_version: "1.0"\n' });
+    const err = await rejection(() =>
+      target.dispatch(
+        target.parseArgs({ slug: 'review', yaml: 'schema_version: "1.0"\n' }),
+        {},
+        ctx,
+      ),
+    );
+    expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('run_workflow forwards only the slug and fails typed without a delegate', async () => {
+    const target = tool('run_workflow');
+    const out = await target.dispatch(target.parseArgs({ workflow: 'review' }), {}, {
+      ...ctx,
+      runWorkflow: (request) =>
+        Promise.resolve({ status: 'queued', workflow: request.workflow, note: 'Queued.' }),
+    });
+    expect(out).toEqual({ status: 'queued', workflow: 'review', note: 'Queued.' });
+    const err = await rejection(() =>
+      target.dispatch(target.parseArgs({ workflow: 'review' }), {}, ctx),
     );
     expect(err).toBeInstanceOf(ToolUnavailableError);
   });

@@ -71,6 +71,8 @@ const SHAPES: readonly Shape[] = [
     required: ['action', 'id'],
   },
   { id: 'save_agent', properties: ['id', 'destination'], required: ['id', 'destination'] },
+  { id: 'author_workflow', properties: ['slug', 'yaml'], required: ['slug', 'yaml'] },
+  { id: 'run_workflow', properties: ['workflow'], required: ['workflow'] },
   { id: 'text_perspectives', properties: ['perspectives'], required: ['perspectives'] },
   { id: 'ask_user', properties: ['questions'], required: ['questions'] },
   {

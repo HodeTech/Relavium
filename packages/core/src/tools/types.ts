@@ -753,6 +753,37 @@ export interface ToolApprovalContext {
   readonly emitApprovalRequested?: (request: ToolApprovalRequest) => void;
 }
 
+/**
+ * The model-facing workflow authoring contract (2.6.O safe precursor). The model supplies strict YAML; the host
+ * parses it as a generated workflow, clamps it to the read-only generated policy and writes it through the same
+ * reviewed, no-overwrite publication a draft uses. A refused result is a typed, secret-free reason.
+ */
+export interface AuthorWorkflowRequest {
+  readonly slug: string;
+  readonly yaml: string;
+}
+export type AuthorWorkflowResult =
+  | {
+      readonly status: 'saved';
+      readonly slug: string;
+      readonly path: string;
+      readonly display: string;
+      readonly note: string;
+    }
+  | { readonly status: 'refused'; readonly reason: string };
+
+/**
+ * A model-requested run of a SAVED project workflow. It never starts work: the host queues the request, and the
+ * operator confirms it in the ordinary launch view after the turn, where secret inputs are asked for. Naming a
+ * workflow is a catalog slug, never a path.
+ */
+export interface RunWorkflowRequest {
+  readonly workflow: string;
+}
+export type RunWorkflowResult =
+  | { readonly status: 'queued'; readonly workflow: string; readonly note: string }
+  | { readonly status: 'refused'; readonly reason: string };
+
 export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   readonly onToolLiveEvent?: ToolLiveObserver;
   /** Fresh per agent tool loop, released on every completion/failure; never persisted. */
@@ -803,6 +834,13 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
     id: string,
     destination: DelegationSaveDestination,
   ) => Promise<DelegationSaveResult>;
+  /** Engine delegate for `author_workflow` — validate YAML as a generated workflow and publish it once. */
+  readonly authorWorkflow?: (
+    request: AuthorWorkflowRequest,
+    signal?: AbortSignalLike,
+  ) => Promise<AuthorWorkflowResult>;
+  /** Engine delegate for `run_workflow` — queue a saved workflow for the operator's confirmed launch. */
+  readonly runWorkflow?: (request: RunWorkflowRequest) => Promise<RunWorkflowResult>;
   /** The dispatching session's authz scope — `read_media` checks scope-set membership against it (1.AF/D12). */
   readonly requestingScope?: Scope;
   /** Engine delegate for `read_media` byte delivery (1.AF/D12) — reuses `ExecutionHost.mediaStore` + the
@@ -889,6 +927,8 @@ export type ToolDelegateName =
   | 'delegationStatus'
   | 'delegationControl'
   | 'saveAgent'
+  | 'authorWorkflow'
+  | 'runWorkflow'
   | 'mediaRead'
   | 'askUser'
   | 'textPerspectives'

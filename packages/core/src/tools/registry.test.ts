@@ -230,7 +230,7 @@ describe('ToolRegistry — happy path and outcome shape', () => {
     expect(reg.has('read_file')).toBe(true);
     expect(reg.has('nope')).toBe(false);
     expect(reg.list()).toEqual(BUILTIN_TOOL_IDS);
-    expect(reg.list()).toHaveLength(31);
+    expect(reg.list()).toHaveLength(33);
   });
 
   it('keeps the names, paths and result of both skill tools out of observers', async () => {
@@ -620,6 +620,7 @@ describe('governedAction — the authoritative engine confirm-floor classifier (
       read_clipboard: 'os',
       notify: 'os',
       save_agent: 'fs_write',
+      author_workflow: 'fs_write',
     });
     // git_commit is NOT engine-governed here: its requiresGateApproval is enforced by the human-gate floor
     // (enforcePolicy), NOT confirmAction — the exact distinction from the CLI advertise-filter's governedToolIds

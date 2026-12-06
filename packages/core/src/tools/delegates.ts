@@ -15,6 +15,8 @@ export type ToolDelegates = Pick<
   | 'delegationStatus'
   | 'delegationControl'
   | 'saveAgent'
+  | 'authorWorkflow'
+  | 'runWorkflow'
   | 'mediaRead'
   | 'askUser'
   | 'askUserTurn'
@@ -59,6 +61,10 @@ export function delegateAvailable(def: ToolDef, ctx: ToolDelegates): boolean {
       return ctx.delegationControl !== undefined;
     case 'saveAgent':
       return ctx.saveAgent !== undefined;
+    case 'authorWorkflow':
+      return ctx.authorWorkflow !== undefined;
+    case 'runWorkflow':
+      return ctx.runWorkflow !== undefined;
     case 'mediaRead':
       return ctx.mediaRead !== undefined;
     case 'noteProposal':

@@ -1673,6 +1673,84 @@ const delegationControlTool = defineBuiltin({
   },
 });
 
+/**
+ * The workflow tools (2.6.O safe precursor). `author_workflow` is a delegate-backed reviewed WRITE: the model
+ * supplies strict YAML, the host parses it as a generated workflow (read-only tools, no secrets, no MCP) and
+ * publishes it once; `run_workflow` is only a request, queued for the operator's ordinary launch confirmation.
+ */
+const authorWorkflowTool = defineBuiltin({
+  id: 'author_workflow',
+  description:
+    'Create one new project workflow from strict YAML. The host validates it as a generated workflow: read-only project tools only, no secrets, no MCP servers, a manual trigger, text output only, and sandboxed project scope. This is a reviewed file write: the operator approves the destination, and an existing file is never overwritten. After it is saved, request a run with run_workflow.',
+  args: z
+    .object({
+      slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/u),
+      yaml: z.string().min(1).max(64 * 1024),
+    })
+    .strict(),
+  llmVisibleParams: {
+    type: 'object',
+    properties: {
+      slug: {
+        type: 'string',
+        pattern: '^[a-z0-9][a-z0-9-]{0,62}$',
+        description:
+          'The new workflow slug in kebab-case; the file is .relavium/workflows/<slug>.relavium.yaml.',
+      },
+      yaml: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 64 * 1024,
+        description:
+          'The complete workflow YAML (schema_version 1.0). Use inline agents, known node types, direct data references and only read-only tools.',
+      },
+    },
+    required: ['slug', 'yaml'],
+    additionalProperties: false,
+  },
+  policy: { fsScoped: false, fsWrite: true, spawnsProcess: false, requiresGateApproval: false },
+  preview: (args) => ({
+    kind: 'operation',
+    target: '.relavium/workflows/',
+    fields: [{ name: 'workflow', value: args.slug }],
+  }),
+  requiresDelegate: 'authorWorkflow',
+  dispatch: (args, _host, ctx) => {
+    if (ctx.authorWorkflow === undefined)
+      throw new ToolUnavailableError('author_workflow', 'authorWorkflow');
+    return ctx.authorWorkflow(args, ctx.signal);
+  },
+});
+
+const runWorkflowTool = defineBuiltin({
+  id: 'run_workflow',
+  description:
+    'Request a run of a SAVED project workflow by its catalog slug. This starts nothing by itself: the host queues the request and, after the current turn, opens the ordinary launch view with its confirmation and any declared inputs or secret prompts. Never name a file path.',
+  args: z
+    .object({
+      workflow: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/u),
+    })
+    .strict(),
+  llmVisibleParams: {
+    type: 'object',
+    properties: {
+      workflow: {
+        type: 'string',
+        pattern: '^[a-z0-9][a-z0-9-]{0,62}$',
+        description: 'The catalog slug of a saved project workflow.',
+      },
+    },
+    required: ['workflow'],
+    additionalProperties: false,
+  },
+  policy: { fsScoped: false, spawnsProcess: false, requiresGateApproval: false },
+  requiresDelegate: 'runWorkflow',
+  dispatch: (args, _host, ctx) => {
+    if (ctx.runWorkflow === undefined) throw new ToolUnavailableError('run_workflow', 'runWorkflow');
+    return ctx.runWorkflow(args);
+  },
+});
+
 const saveAgentTool = defineBuiltin({
   id: 'save_agent',
   description:
@@ -2012,6 +2090,8 @@ export const BUILTIN_TOOLS: readonly ToolDef[] = [
   delegationStatusTool,
   delegationControlTool,
   saveAgentTool,
+  authorWorkflowTool,
+  runWorkflowTool,
   textPerspectivesTool,
   askUserTool,
   proposeNoteTool,
