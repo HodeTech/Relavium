@@ -1686,7 +1686,7 @@ const delegationControlTool = defineBuiltin({
 const authorWorkflowTool = defineBuiltin({
   id: 'author_workflow',
   description:
-    "Create one new project workflow from strict YAML. The host validates it as a generated workflow: read-only project tools only, no secrets, no MCP servers, a manual trigger, text output only, and sandboxed project scope. A minimal document is `schema_version: '1.0'` plus `workflow: { id, agents: [{ id, provider, model, system_prompt, tools }], nodes: [input, agent, output], edges }`; use inline agents and direct data references. This is a reviewed file write: the operator approves the destination, and an existing file is never overwritten. After it is saved, request a run with run_workflow.",
+    "Create one new project workflow from strict YAML. The host validates it as a generated workflow: read-only project tools only, no secrets, no MCP servers, a manual trigger, text output only, and sandboxed project scope. Before authoring, open the `workflow-authoring` skill with use_skill when it is offered; it carries the exact generated subset, a valid example and the common rejection causes. A minimal document is `schema_version: '1.0'` plus `workflow: { id, agents: [{ id, provider, model, system_prompt, tools }], nodes: [input, agent, output], edges }`; use inline agents and direct data references. This is a reviewed file write: the operator approves the destination, and an existing file is never overwritten. After it is saved, request a run with run_workflow.",
   args: z
     .object({
       slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/u),
@@ -1719,7 +1719,7 @@ const authorWorkflowTool = defineBuiltin({
   policy: { fsScoped: false, fsWrite: true, spawnsProcess: false, requiresGateApproval: false },
   preview: (args) => ({
     kind: 'operation',
-    target: '.relavium/workflows/',
+    target: `.relavium/workflows/${args.slug}.relavium.yaml`,
     fields: [{ name: 'workflow', value: args.slug }],
   }),
   requiresDelegate: 'authorWorkflow',
@@ -1733,7 +1733,7 @@ const authorWorkflowTool = defineBuiltin({
 const runWorkflowTool = defineBuiltin({
   id: 'run_workflow',
   description:
-    "Run a workflow inside this turn. Pass `yaml` to validate it as a generated workflow (read-only project tools only, no secrets, no MCP, no human gates) and run it now; its tool grants are clamped to the read-only tools this chat itself offers, and the result carries its output nodes, node summary, spend and tokens. A minimal document is `schema_version: '1.0'` plus `workflow: { id, agents: [{ id, provider, model, system_prompt, tools }], nodes: [input, agent, output], edges }`; use inline agents and direct data references. Pass `workflow` to request a SAVED project workflow by catalog slug instead: nothing starts then, and the host queues it for the operator’s confirmed launch with its inputs and secret prompts. Exactly one of `yaml` and `workflow` is required. Never name a file path.",
+    "Run a workflow inside this turn. Pass `yaml` to validate it as a generated workflow (read-only project tools only, no secrets, no MCP, no human gates) and run it now; its tool grants are clamped to the read-only tools this chat itself offers, and the result carries its output nodes, node summary, spend and tokens. Before authoring, open the `workflow-authoring` skill with use_skill when it is offered; it carries the exact generated subset, a valid example and the common rejection causes. A minimal document is `schema_version: '1.0'` plus `workflow: { id, agents: [{ id, provider, model, system_prompt, tools }], nodes: [input, agent, output], edges }`; use inline agents and direct data references. Pass `workflow` to request a SAVED project workflow by catalog slug instead: nothing starts then, and the host queues it for the operator’s confirmed launch with its inputs and secret prompts. Exactly one of `yaml` and `workflow` is required. Never name a file path.",
   args: z.union([
     z
       .object({

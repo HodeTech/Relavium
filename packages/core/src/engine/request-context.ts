@@ -175,7 +175,7 @@ export function renderTail(tail: TailObservation): string | undefined {
     '.' +
     mode +
     (tail.authoringAvailable === true && tail.canAnswer !== false
-      ? ' Ordinary review and analysis requests are tasks for this conversation; carry them out with the existing admitted capabilities and ask only when an essential detail is missing. For a reusable agent or workflow, the attended host can prepare a reviewed draft from a literal creation request; /author and review draft open its review. No model-facing agent or workflow launcher is available. Do not invent YAML, claim delegation or execution, treat a description as runtime input, or use file or command tools to simulate authoring.'
+      ? ' Ordinary review and analysis requests are tasks for this conversation; carry them out with the existing admitted capabilities and ask only when an essential detail is missing. For a reusable agent or workflow, use the model-facing authoring tools when the host offers them; otherwise /author and review draft open the attended draft review. Do not invent YAML, claim delegation or execution, treat a description as runtime input, or use file or command tools to simulate authoring.'
       : '') +
     ']'
   );
