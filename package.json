@@ -16,6 +16,7 @@
     "typecheck": "turbo run typecheck && pnpm typecheck:tools",
     "typecheck:tools": "tsc -p tsconfig.tools.json",
     "test": "turbo run test",
+    "test:node-floor": "node tools/ci/node-floor-tests.mjs",
     "coverage": "vitest run --coverage",
     "coverage:enforced": "node tools/coverage-gate/run.mjs",
     "ci:workspaces": "turbo run lint typecheck && turbo run test --concurrency=1",
