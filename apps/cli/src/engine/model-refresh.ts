@@ -225,7 +225,10 @@ function registrationConflict(
   defaultBase: string,
 ): RefreshProviderResult | undefined {
   const currentBase = after?.baseUrl ?? defaultBase;
-  if (pinnedBase !== currentBase) {
+  // The published client stored official URLs verbatim, including the optional trailing slash.
+  const isSameBase =
+    pinnedBase === currentBase || (pinnedBase === defaultBase && currentBase === `${defaultBase}/`);
+  if (!isSameBase) {
     if (currentBase !== defaultBase && providerKind(provider) !== 'openai-compatible') {
       return {
         provider,

@@ -122,6 +122,17 @@ function refreshRemedy(
   return details.length > 0 ? details.join(' | ') : undefined;
 }
 
+function refreshRecoveryDetail(
+  status: CatalogStatus,
+  providerName: (id: string) => string,
+): string | undefined {
+  const displayName = (id: string) => scrubPopupText(providerName(id));
+  const remedy = refreshRemedy(status, displayName);
+  if (remedy === undefined || status.kind !== 'failed') return undefined;
+  const otherFailures = partialFailureBanner(status.providers, displayName);
+  return otherFailures === undefined ? remedy : `${remedy} | ${otherFailures}`;
+}
+
 /** The catalog as the port reads it. */
 export interface CatalogView {
   readonly entries: readonly ModelCatalogEntry[];
@@ -242,10 +253,8 @@ export function catalogHeading(
 ): PopupHeading {
   if (status.kind === 'failed') {
     const displayName = (id: string) => scrubPopupText(providerName(id));
-    const remedy = refreshRemedy(status, displayName);
     const banner = partialFailureBanner(status.providers, displayName);
-    const details = [remedy, banner].filter((line) => line !== undefined).join(' | ');
-    if (details !== '') return { status: 'warning', statusWord: 'warning', text: details };
+    if (banner !== undefined) return { status: 'warning', statusWord: 'warning', text: banner };
   }
   const providers = new Set(view.entries.map((entry) => entry.provider)).size;
   const size = `${counted(view.entries.length, 'model')} · ${counted(providers, 'provider')}`;
@@ -294,16 +303,24 @@ export function modelsListContent(
   nowMs: number,
   providerName: (id: string) => string,
 ): PopupContent {
+  const recovery = refreshRecoveryDetail(status, providerName);
   if (view.entries.length === 0) {
     if (status.kind === 'refreshing') return MODELS_LOADING;
-    const remedy = refreshRemedy(status, (id) => scrubPopupText(providerName(id)));
-    if (remedy !== undefined)
-      return { kind: 'error', what: 'Could not refresh the model list.', next: remedy };
-    return modelsEmptyContent();
+    return recovery === undefined
+      ? modelsEmptyContent()
+      : {
+          kind: 'error',
+          what: 'Could not refresh the model list.',
+          next: recovery,
+        };
   }
   return {
     kind: 'list',
-    heading: catalogHeading(view, status, nowMs, providerName),
+    heading:
+      recovery === undefined
+        ? catalogHeading(view, status, nowMs, providerName)
+        : { status: 'warning', statusWord: 'warning', text: 'Showing last-known models' },
+    ...(recovery === undefined ? {} : { lead: recovery }),
     rows: modelRows(view.entries, current, providerName),
   };
 }

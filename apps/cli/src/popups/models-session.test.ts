@@ -164,10 +164,10 @@ describe('the refresh (popup work; the list keeps its rows meanwhile)', () => {
 
     const content = rig.step()?.content;
     if (content?.kind !== 'list') throw new Error('a list');
-    expect(content.heading?.text).toContain('Restart Relavium');
-    expect(content.heading?.text).not.toContain('Foreign response detail');
-    expect(content.heading?.text).toContain('OpenAI');
-    expect(content.heading?.text).toContain("couldn't refresh Anthropic");
+    expect(content.lead).toContain('Restart Relavium');
+    expect(content.lead).not.toContain('Foreign response detail');
+    expect(content.lead).toContain('OpenAI');
+    expect(content.lead).toContain("couldn't refresh Anthropic");
     expect(content.rows.length).toBeGreaterThan(0);
   });
 

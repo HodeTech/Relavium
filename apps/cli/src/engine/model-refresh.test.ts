@@ -269,6 +269,30 @@ describe('createModelRefreshService', () => {
     expect(catalogStore.listByProvider(registration.id)).toEqual([]);
   });
 
+  it.each(['anthropic', 'gemini'] as const)(
+    'refreshes %s when the stored official address retains a legacy trailing slash',
+    async (id) => {
+      const baseUrl = KNOWN_PROVIDERS[id].baseUrl;
+      const { svc, providerStore, catalogStore } = service(
+        {
+          resolveProvider: () => stubProvider(id, () => Promise.resolve([listing('model-a')])),
+          keyFor: () => SECRET_KEY,
+          discoveryBaseUrl: () => baseUrl,
+        },
+        [id],
+      );
+      const saved = providerStore.upsert({ name: id, displayName: id, baseUrl: `${baseUrl}/` });
+
+      expect((await svc.refresh()).providers).toMatchObject([
+        { provider: id, status: 'refreshed' },
+      ]);
+      expect(providerStore.get(id)).toEqual(saved);
+      expect(catalogStore.listByProvider(saved.id).map((model) => model.modelId)).toEqual([
+        'model-a',
+      ]);
+    },
+  );
+
   it('preserves an unsupported legacy endpoint and offers a compatible connection', async () => {
     let listCalls = 0;
     const { svc, providerStore, catalogStore } = service(
