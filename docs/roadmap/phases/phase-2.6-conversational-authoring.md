@@ -157,8 +157,11 @@ Both stay tracked in their canonical [deferred-tasks.md](../deferred-tasks.md) e
 
 The [MVP-6 plan](mvp-6.md) records the CLI implementation steps and source review for
 2.6.A, 2.6.B and 2.6.D. The revised [ADR-0058][] and [ADR-0060][] are Accepted (2026-12-05).
-The implementation and both review rounds for each workstream are complete on `development`;
-see the [MVP-6 implementation record](mvp-6/implementation-log.md) for close-out evidence.
+The implementation and both review rounds for each workstream are complete;
+[PR #105](https://github.com/HodeTech/Relavium/pull/105) merged the work to `main` as `ee5514136`
+on 2026-12-06. See the [MVP-6 implementation record](mvp-6/implementation-log.md) for close-out
+evidence and the [PR #105 merge checkpoint](mvp-6/implementation-log.md#pr-105-merge-checkpoint-2026-12-06)
+for what remains owed.
 
 The authoring core that landed in-tree with 2.J has been promoted to a shared
 `@relavium/authoring` package so desktop
@@ -235,7 +238,7 @@ artifact preflight. Historical transcript scaffolds retain the explicit compatib
 ### 2.6.B — Conversational + wizard authoring in the Home
 
 The original conversational-authoring workstream, plus the in-Home wizard surface and two absorbed
-deferred items. Built in [MVP-6 Step 2](mvp-6/implementation-log.md) on `development`.
+deferred items. Built in [MVP-6 Step 2](mvp-6/implementation-log.md); merged to `main` through PR #105.
 
 **Tasks:**
 
@@ -397,7 +400,7 @@ step's central change — had **zero test coverage** at any layer. All folded, e
 
 ### 2.6.D — Session `{{ctx.*}}` prompt interpolation
 
-Built in [MVP-6 Step 3](mvp-6/implementation-log.md) on `development`, with the adopted
+Built in [MVP-6 Step 3](mvp-6/implementation-log.md); merged to `main` through PR #105, with the adopted
 ADR-0060 provenance and lifetime rule.
 
 **Tasks:** resolve opted-in `{{ctx.*}}` literals in the session system prompt per [ADR-0060][].

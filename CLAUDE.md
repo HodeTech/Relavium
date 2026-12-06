@@ -98,10 +98,13 @@ MVP-2 delivers readable replies, native provider setup, project initialization a
 MVP-5 is complete on `main` through [PR #104](https://github.com/HodeTech/Relavium/pull/104)
 (`670c2386`); platform qualification governs automatic confinement activation. See the
 [MVP-5 implementation record](docs/roadmap/phases/mvp-5/implementation-log.md).
-MVP-6 (conversational authoring, ADR-0058 and ADR-0060) has completed all three implementation
-steps and independent review rounds on `development`. Hosted acceptance and maintainer review
-remain in [PR #105](https://github.com/HodeTech/Relavium/pull/105); the [MVP-6 implementation record](docs/roadmap/phases/mvp-6/implementation-log.md)
-owns the evidence.
+MVP-6 (conversational authoring, ADR-0058 and ADR-0060) is complete and on `main` through
+[PR #105](https://github.com/HodeTech/Relavium/pull/105) (merge commit `ee5514136`, merged
+2026-12-06). The [MVP-6 implementation record](docs/roadmap/phases/mvp-6/implementation-log.md)
+owns the evidence and the PR #105 merge checkpoint; the accepted authoring/private-run follow-up
+and the remaining qualification items stay open. The same merge landed the bounded `/activity`
+history after `chat resume` and [ADR-0206](docs/decisions/0206-node-22-compatibility-is-verified-in-two-tiers.md)'s
+two-tier Node 22 verification (a targeted per-commit slice plus a nightly/on-demand full suite).
 On 2026-12-05 the first **2.6.N / 2.6.O delegation increment** landed: independent, read-only child
 `AgentSession`s (`invoke_agent` for a catalog agent, `delegate_task` for a structured ephemeral
 specialist), the standardized [delegation I/O contract](docs/reference/contracts/delegation-io.md),

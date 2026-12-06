@@ -1,8 +1,8 @@
 # MVP-6 — Conversational authoring
 
 - **Follow-up**: [Approved authoring/private run and library plan](mvp-6/authoring-from-chat-follow-up.md) — ADR-0194 and ADR-0195, implementation pending.
-- **Status**: Implementation and independent review complete on `development`; [PR #105](https://github.com/HodeTech/Relavium/pull/105) hosted checks and maintainer review pending
-- **Date**: 2026-12-05
+- **Status**: Complete and merged to `main` through [PR #105](https://github.com/HodeTech/Relavium/pull/105) on 2026-12-06 (merge commit `ee5514136`); the follow-up and the remaining qualification items stay open.
+- **Date**: 2026-12-06
 - **Evidence**: [Implementation record](mvp-6/implementation-log.md)
 - **Related**: [Current roadmap](../current.md#next-work--the-cli-mvp), [ADR-0058](../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md), [ADR-0060](../../decisions/0060-session-ctx-prompt-interpolation.md)
 
@@ -76,7 +76,9 @@ Each step lands its own implementation commit, then two independent review round
 with new reviewers in the second. Fix and commit verified findings after each round.
 Run the separate D64 security sitting for the new trust boundaries and refresh review
 when needed to clear a material finding. Close with doc and installed-workflow
-evidence, then open the `development` to `main` PR.
+evidence, then open the `development` to `main` PR. [PR #105](https://github.com/HodeTech/Relavium/pull/105)
+merged as `ee5514136` on 2026-12-06; the [implementation record's merge checkpoint](mvp-6/implementation-log.md#pr-105-merge-checkpoint-2026-12-06)
+owns the evidence and what remains owed.
 
 ## Acceptance evidence
 
