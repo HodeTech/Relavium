@@ -2161,11 +2161,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // The copy-on-select confirmation toast (2.6.F Step 6i) — `flashCopied` on a `written` outcome, rendered as a
   // transient pill by `ChatView` (not a transcript entry, so the selection never shifts).
   const { copied, flashCopied } = useCopiedToast();
+  const liveToolFrameRef = useRef<(() => ToolInteractionFrame) | undefined>(undefined);
   // The alt-screen transcript SCROLL state (2.6.F Step 4b-2) — React-local here (the Home keeps it in the
   // controller), ref-shadowed like the editor so a coalesced stdin chunk reduces off the latest. The live geometry
   // (total wrapped lines + measured viewport rows) is lifted from `TranscriptViewport.onMeasure` into `scrollGeomRef`
   // so a scroll key reduces against the SAME geometry the viewport windows with. Inert in the inline renderer.
-  const groups = useToolGroups(props.store);
+  const groups = useToolGroups(props.store, () => liveToolFrameRef.current?.());
   const [scroll, setScroll] = useState<ScrollState>(INITIAL_SCROLL);
   const scrollRef = useRef<ScrollState>(INITIAL_SCROLL);
   // Survives an SGR mouse report SPLIT across two `useInput` calls (Step 6f). One reader per mount: it holds the
@@ -2876,8 +2877,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
     const grid = chatGrid(windowSize.columns);
     const rows = transcriptRows(transcript, grid, snapshot.color, snapshot.toolDisplays);
-    if (!groups.canCopyAnchor(state.anchor.line, rows, snapshot.state.transcript)) {
+    if (
+      !groups.canCopyAnchor(state.anchor.line, rows) ||
+      !groups.canCopyAnchor(state.focus.line, rows)
+    ) {
       applySelection(undefined);
+      props.store.note('Selection changed while the transcript updated; select it again.');
       return;
     }
     const selected = transcriptSelectionText(
@@ -3553,6 +3558,23 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   const windowSize = {
     columns: rawColumns === undefined ? measuredSize.columns : rawColumns,
     rows: measuredSize.rows,
+  };
+  liveToolFrameRef.current = () => {
+    const snapshot = props.store.getSnapshot();
+    const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
+    const lines = transcriptRows(
+      transcript,
+      chatGrid(windowSize.columns),
+      snapshot.color,
+      snapshot.toolDisplays,
+    );
+    return {
+      source: snapshot.state.transcript,
+      lines,
+      firstRow: 0,
+      endRow: lines.length,
+      measuredWidth: windowSize.columns,
+    };
   };
 
   const flushVisible = useVisibleRenderFlush(props.onError, props.suspendPort, acknowledgement);

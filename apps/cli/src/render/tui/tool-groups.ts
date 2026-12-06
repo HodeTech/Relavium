@@ -118,7 +118,15 @@ export function sameSelectionAnchor(
 }
 
 /** Shared by both interactive chat hosts. A plain click acts; a drag always remains text selection. */
-export function useToolGroups(owner: ChatStoreController | undefined) {
+export function useToolGroups(
+  owner: ChatStoreController | undefined,
+  /**
+   * The wrapped rows as they are NOW, not as the last `onFrame` measured them. A press on a row that an append
+   * created in the same tick must pin that live row; otherwise the release compares against a frame that never
+   * contained it and silently drops the copy.
+   */
+  liveFrame?: () => ToolInteractionFrame | undefined,
+) {
   const [state, setState] = useState<{
     owner: ChatStoreController | undefined;
     expanded: ReadonlySet<string>;
@@ -152,18 +160,15 @@ export function useToolGroups(owner: ChatStoreController | undefined) {
     cancelClick: () => {
       pressed.current = undefined;
     },
-    canCopyAnchor: (
-      line: number,
-      rows: readonly DisplayLine[],
-      source: readonly TranscriptEntry[],
-    ) => {
+    canCopyAnchor: (line: number, rows: readonly DisplayLine[]) => {
       const pin = anchor.current;
-      return (
-        pin === undefined ||
-        (pin.owner === owner &&
-          pin.frame.source === source &&
-          sameSelectionAnchor(pin.frame.lines[line], rows[line]))
-      );
+      if (pin === undefined) return true;
+      if (pin.owner !== owner) return false;
+      const measured = pin.frame.lines[line];
+      const live = rows[line];
+      // A row the measured frame never had (an append that arrived in the same tick) is still selectable when
+      // it exists live. A row that changed content is stale and must not copy something the person never saw.
+      return measured === undefined ? live !== undefined : sameSelectionAnchor(measured, live);
     },
     routeClick: (event: MouseEvent, geometry: ViewportGeometry) => {
       const frame = visible.current;
@@ -173,9 +178,10 @@ export function useToolGroups(owner: ChatStoreController | undefined) {
       }
       const action = frame === undefined ? undefined : toolActionAt(frame, geometry, event);
       if (event.kind === 'press') {
+        const pinned = liveFrame?.() ?? frame;
         anchor.current =
           owner !== undefined && frame !== undefined && event.button === 'left'
-            ? { owner, frame }
+            ? { owner, frame: pinned ?? frame }
             : undefined;
         pressed.current =
           owner !== undefined &&

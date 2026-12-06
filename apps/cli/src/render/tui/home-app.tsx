@@ -757,7 +757,27 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // The alt-screen transcript SCROLL state (2.6.F Step 4b-2) — RootApp-local (a pure-render concern, like `size`;
   // NOT session state), ref-shadowed for coalesced-chunk safety, and the viewport's live geometry lifted into
   // `scrollGeomRef` via `onMeasure` so a scroll key reduces against the SAME geometry the viewport windows with.
-  const groups = useToolGroups(state.session?.store);
+  const liveToolFrameRef = useRef<(() => ToolInteractionFrame | undefined) | undefined>(undefined);
+  const groups = useToolGroups(state.session?.store, () => liveToolFrameRef.current?.());
+  liveToolFrameRef.current = () => {
+    const store = state.session?.store;
+    if (store === undefined) return undefined;
+    const snapshot = store.getSnapshot();
+    const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
+    const lines = transcriptRows(
+      transcript,
+      chatGrid(size.cols),
+      snapshot.color,
+      snapshot.toolDisplays,
+    );
+    return {
+      source: snapshot.state.transcript,
+      lines,
+      firstRow: 0,
+      endRow: lines.length,
+      measuredWidth: size.cols,
+    };
+  };
   const [scroll, setScroll] = useState<ScrollState>(INITIAL_SCROLL);
   const scrollRef = useRef<ScrollState>(INITIAL_SCROLL);
   // Survives an SGR mouse report SPLIT across two `useInput` calls (Step 6f). One reader per mount: it holds the
@@ -963,8 +983,12 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
     const grid = chatGrid(size.cols);
     const rows = transcriptRows(transcript, grid, snapshot.color, snapshot.toolDisplays);
-    if (!groups.canCopyAnchor(state_.anchor.line, rows, snapshot.state.transcript)) {
+    if (
+      !groups.canCopyAnchor(state_.anchor.line, rows) ||
+      !groups.canCopyAnchor(state_.focus.line, rows)
+    ) {
       applySelection(undefined);
+      store.note('Selection changed while the transcript updated; select it again.');
       return;
     }
     const selected = transcriptSelectionText(

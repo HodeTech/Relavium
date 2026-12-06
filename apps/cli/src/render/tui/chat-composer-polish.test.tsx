@@ -128,7 +128,7 @@ describe('modern composer bindings on both chat surfaces', () => {
     },
   );
   it.each(['hosted', 'standalone'] as const)(
-    '%s: a changed transcript invalidates an in-progress clipboard selection',
+    '%s: an append below an in-progress selection copies the rows the person selected',
     async (host) => {
       const clipboard = vi.fn((text: string) => ({
         kind: 'written' as const,
@@ -145,15 +145,18 @@ describe('modern composer bindings on both chat surfaces', () => {
       const last = mounted.frame().findIndex((row) => row.includes('Selection ends')) + 1;
       expect(first).toBeGreaterThan(0);
       expect(last).toBeGreaterThan(first);
-      mounted.key(`\x1b[<0;10;${first}M`);
+      mounted.key(`\x1b[<0;1;${first}M`);
       await mounted.settle();
-      mounted.key(`\x1b[<32;25;${last}M`);
+      mounted.key(`\x1b[<32;99;${last}M`);
       await mounted.settle();
       mounted.store.notice('Transcript changed during selection');
       await mounted.settle();
-      mounted.key(`\x1b[<0;25;${last}m`);
+      mounted.key(`\x1b[<0;99;${last}m`);
       await mounted.settle();
-      expect(clipboard).not.toHaveBeenCalled();
+      expect(clipboard).toHaveBeenCalledOnce();
+      expect(clipboard.mock.calls[0]?.[0]).toContain('Selection begins here');
+      expect(clipboard.mock.calls[0]?.[0]).toContain('Selection ends here');
+      expect(clipboard.mock.calls[0]?.[0]).not.toContain('Transcript changed during selection');
     },
   );
   it('requests enhanced input without a query that could become draft text', async () => {
