@@ -1,7 +1,7 @@
 import { WorkflowGraphError, WorkflowValidationError } from '@relavium/core';
 import { describe, expect, it } from 'vitest';
 
-import { workflowIssueText } from './issue-text.js';
+import { safeWorkflowIssueText, workflowIssueText } from './issue-text.js';
 
 describe('the workflow refusal text', () => {
   it('returns every field-named validation issue, capped', () => {
@@ -14,6 +14,19 @@ describe('the workflow refusal text', () => {
     expect(text).toContain('node `n7`: bad');
     expect(text).toContain('and 2 more');
     expect(text).not.toContain('node `n8`');
+  });
+
+  it('sanitizes a credential-shaped message while preserving the field name', () => {
+    const text = safeWorkflowIssueText(
+      new WorkflowValidationError([
+        {
+          field: 'node `review`.system_prompt_append',
+          message: 'contains sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEF',
+        },
+      ]),
+    );
+    expect(text).toContain('node `review`.system_prompt_append');
+    expect(text).not.toContain('sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEF');
   });
 
   it('keeps a graph refusal field-named and does not invent a generic sentence', () => {

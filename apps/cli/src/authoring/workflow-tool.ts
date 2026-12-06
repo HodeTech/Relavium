@@ -7,7 +7,7 @@ import type {
 } from '@relavium/core';
 
 import { CliError } from '../process/errors.js';
-import { workflowIssueText } from './issue-text.js';
+import { safeWorkflowIssueText } from './issue-text.js';
 import {
   draftDestination,
   draftFromParsed,
@@ -26,7 +26,7 @@ import {
 export type WorkflowAuthoringSignal = import('@relavium/shared').AbortSignalLike | undefined;
 
 function reasonOf(cause: unknown): string {
-  const issues = workflowIssueText(cause);
+  const issues = safeWorkflowIssueText(cause);
   if (issues !== undefined) return issues;
   if (cause instanceof AuthoringError || cause instanceof CliError) return cause.message;
   if (cause instanceof Error && cause.name === 'AbortError') return 'The write was stopped.';

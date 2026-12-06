@@ -1,4 +1,6 @@
 import { AuthoringError } from '@relavium/authoring';
+
+import { sanitizeUntrusted } from '../render/sanitize.js';
 import { WorkflowGraphError, WorkflowParseError, WorkflowValidationError } from '@relavium/core';
 
 const MAX_ISSUES = 8;
@@ -18,6 +20,13 @@ interface FieldIssue {
  * The issue fields and messages are value-free by construction (the parser and DAG builder never echo authored
  * values or absolute paths); this only joins them, so it cannot widen what a refusal discloses.
  */
+export function safeWorkflowIssueText(cause: unknown): string | undefined {
+  const text = workflowIssueText(cause);
+  return text === undefined
+    ? undefined
+    : sanitizeUntrusted(text).slice(0, MAX_CHARS) || 'The workflow could not be validated.';
+}
+
 export function workflowIssueText(cause: unknown): string | undefined {
   if (cause instanceof WorkflowValidationError || cause instanceof WorkflowGraphError)
     return format(cause.issues);
