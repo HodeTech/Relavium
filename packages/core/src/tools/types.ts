@@ -805,6 +805,8 @@ export type RunWorkflowResult =
   | {
       readonly status: 'failed';
       readonly reason: string;
+      /** The turn's own abort or a cooperative cancellation, not a schema/execution failure. */
+      readonly cancelled?: true;
       readonly partialOutputs?: Readonly<Record<string, unknown>>;
       readonly summary?: readonly InlineWorkflowNodeStatus[];
       readonly costMicrocents?: number;

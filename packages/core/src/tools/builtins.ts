@@ -1733,11 +1733,14 @@ const authorWorkflowTool = defineBuiltin({
 const runWorkflowTool = defineBuiltin({
   id: 'run_workflow',
   description:
-    "Run a workflow inside this turn. Pass `yaml` to validate it as a generated workflow (read-only project tools only, no secrets, no MCP, no human gates) and run it now; the result carries its output nodes, node summary, spend and tokens. A minimal document is `schema_version: '1.0'` plus `workflow: { id, agents: [{ id, provider, model, system_prompt, tools }], nodes: [input, agent, output], edges }`; use inline agents and direct data references. Pass `workflow` to request a SAVED project workflow by catalog slug instead: nothing starts then, and the host queues it for the operator’s confirmed launch with its inputs and secret prompts. Exactly one of `yaml` and `workflow` is required. Never name a file path.",
+    "Run a workflow inside this turn. Pass `yaml` to validate it as a generated workflow (read-only project tools only, no secrets, no MCP, no human gates) and run it now; its tool grants are clamped to the read-only tools this chat itself offers, and the result carries its output nodes, node summary, spend and tokens. A minimal document is `schema_version: '1.0'` plus `workflow: { id, agents: [{ id, provider, model, system_prompt, tools }], nodes: [input, agent, output], edges }`; use inline agents and direct data references. Pass `workflow` to request a SAVED project workflow by catalog slug instead: nothing starts then, and the host queues it for the operator’s confirmed launch with its inputs and secret prompts. Exactly one of `yaml` and `workflow` is required. Never name a file path.",
   args: z.union([
     z
       .object({
-        yaml: z.string().min(1).max(64 * 1024),
+        yaml: z
+          .string()
+          .min(1)
+          .max(64 * 1024),
         inputs: z.record(z.unknown()).optional(),
       })
       .strict(),
@@ -1756,7 +1759,7 @@ const runWorkflowTool = defineBuiltin({
         minLength: 1,
         maxLength: 64 * 1024,
         description:
-          'A generated workflow document to run now. The host validates it and uses a read-only tool host.',
+          'A generated workflow document to run now. The host validates it, clamps its grants to this chat’s read-only tools and uses a read-only tool host.',
       },
       inputs: {
         type: 'object',

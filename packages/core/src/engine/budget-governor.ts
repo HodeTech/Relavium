@@ -358,6 +358,14 @@ export class BudgetGovernor {
   /** The durable/realized total reported by the engine or session cost stream. */
   #cumulativeCostMicrocents = 0;
   /**
+   * Realized spend this governor did not admit itself, added by its owner (an inline run's ledger rows).
+   *
+   * Kept as an OFFSET rather than folded into {@link #cumulativeCostMicrocents} alone because
+   * {@link updateCost} carries the parent engine's own running total, which does not include this spend. Every
+   * later update adds the offset back before comparing, so the parent's next egress never erases it.
+   */
+  #externalCostMicrocents = 0;
+  /**
    * Bounded estimates committed for attempts that may have billed but supplied no trustworthy usage. This is kept
    * separate from the durable total: an unrelated lower/older cost event must never erase an uncertain bill and
    * silently reopen strict-cap capacity.
@@ -480,10 +488,38 @@ export class BudgetGovernor {
     // A stale or invalid producer snapshot cannot erase realized spend, including an admission
     // settlement which reached this governor before the engine's cumulative fold.
     if (!Number.isSafeInteger(cumulativeCostMicrocents) || cumulativeCostMicrocents < 0) return;
-    if (cumulativeCostMicrocents > this.#cumulativeCostMicrocents) {
+    const total = cumulativeCostMicrocents + this.#externalCostMicrocents;
+    if (total > this.#cumulativeCostMicrocents) {
       this.#warningArmed = true;
-      this.#cumulativeCostMicrocents = cumulativeCostMicrocents;
+      this.#cumulativeCostMicrocents = total;
     }
+  }
+
+  /**
+   * Add realized spend the governor did not admit here — the durable rows of a nested inline run.
+   *
+   * The parent session records those rows in its own ledger, so the parent's next pre-egress check must see
+   * them as spent. Additive (never an absolute snapshot): the nested run settles in its own engine and the
+   * parent engine's cumulative knows nothing of it.
+   */
+  recordExternalCost(microcents: number): void {
+    if (!Number.isSafeInteger(microcents) || microcents <= 0) return;
+    if (!Number.isSafeInteger(this.#externalCostMicrocents + microcents)) return;
+    this.#externalCostMicrocents += microcents;
+    this.#cumulativeCostMicrocents += microcents;
+    this.#warningArmed = true;
+  }
+
+  /**
+   * Add a conservative commitment a nested run made, so this governor's next projection sees money the
+   * provider may already have billed. Additive like {@link recordExternalCost}: the nested governor owns its
+   * own running conservative total, and its end must not erase what it committed.
+   */
+  recordExternalConservativeCost(microcents: number): void {
+    if (!Number.isSafeInteger(microcents) || microcents <= 0) return;
+    if (!Number.isSafeInteger(this.#conservativeCostMicrocents + microcents)) return;
+    this.#conservativeCostMicrocents += microcents;
+    this.#warningArmed = true;
   }
 
   /** Trusted engine ownership activation; Step 10 supplies this only after observed authorization ACK. */
@@ -954,6 +990,11 @@ export class BudgetGovernor {
    */
   get conservativeCostMicrocents(): number {
     return this.#conservativeCostMicrocents;
+  }
+
+  /** The realized total the governor enforces: engine spend plus any externally recorded nested-run spend. */
+  get realizedCostMicrocents(): number {
+    return this.#cumulativeCostMicrocents;
   }
 
   /**
