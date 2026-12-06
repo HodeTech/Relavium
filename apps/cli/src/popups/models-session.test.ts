@@ -145,6 +145,29 @@ describe('the refresh (popup work; the list keeps its rows meanwhile)', () => {
     expect(after.rows.map((row) => row.id)).toContain('o3');
   });
 
+  it('keeps rows and offers a local recovery when the registered connection changed', async () => {
+    const fake = fakeModels();
+    const rig = opened(fake);
+    await settleWork();
+    fake.stale[0]?.resolve({
+      providers: [
+        {
+          provider: 'openai',
+          status: 'failed',
+          reason: 'connection-changed',
+          error: 'Foreign response detail',
+        },
+      ],
+    });
+    await settleWork();
+
+    const content = rig.step()?.content;
+    if (content?.kind !== 'list') throw new Error('a list');
+    expect(content.heading?.text).toContain('restart Relavium');
+    expect(content.heading?.text).not.toContain('Foreign response detail');
+    expect(content.rows.length).toBeGreaterThan(0);
+  });
+
   it('the highlight stays on the model in force when the refreshed rows land (a new model sorts before it): a bare `Enter` chain still changes nothing', async () => {
     const fake = fakeModels();
     const rig = opened(fake);

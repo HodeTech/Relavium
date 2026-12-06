@@ -55,6 +55,8 @@ export interface RefreshProviderResult {
   readonly deactivated?: number;
   /** A SECRET-FREE failure reason (the seam already redacts) — present only on `failed`. */
   readonly error?: string;
+  /** A controlled recovery reason. Foreign provider errors are never used to choose a UI action. */
+  readonly reason?: 'connection-changed' | 'registration-added';
 }
 
 /** The whole-refresh report: one {@link RefreshProviderResult} per considered provider, ordered by provider id. */
@@ -199,7 +201,8 @@ function maxDefined(a: number | undefined, b: number | undefined): number | unde
 }
 
 const CHANGED_CONNECTION =
-  'Provider connection changed. Reopen the session or rerun the command, then refresh models.';
+  'Provider connection changed. Restart Relavium or rerun the command, then refresh models.';
+const REGISTRATION_ADDED = 'A connection was registered during this refresh. Refresh models again.';
 
 function sameRegistration(
   before: RefreshRegistration | undefined,
@@ -229,6 +232,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
   const refreshOne = async (
     id: ProviderId,
     key: string,
+    registration: RefreshRegistration | undefined,
     signal: AbortSignalLike | undefined,
   ): Promise<RefreshProviderResult> => {
     deps.assertAdmitting?.();
@@ -254,13 +258,20 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
         // No adapter, or an adapter without the optional list capability — degrade to static (ADR-0064 §1/§5).
         return { provider: id, status: 'skipped-unsupported' };
       }
-      let registration: RefreshRegistration | undefined;
       const meta = deps.knownProviders[id];
       try {
-        registration = deps.providerStore.get(id);
+        const current = deps.providerStore.get(id);
         const pinnedBase = deps.discoveryBaseUrl?.(id);
-        if (pinnedBase !== undefined && pinnedBase !== (registration?.baseUrl ?? meta.baseUrl)) {
-          return { provider: id, status: 'failed', error: CHANGED_CONNECTION };
+        if (
+          !sameRegistration(registration, current) ||
+          (pinnedBase !== undefined && pinnedBase !== (registration?.baseUrl ?? meta.baseUrl))
+        ) {
+          return {
+            provider: id,
+            status: 'failed',
+            error: CHANGED_CONNECTION,
+            reason: 'connection-changed',
+          };
         }
       } catch (cause) {
         deps.onHostFailure?.(cause);
@@ -305,7 +316,24 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
           }
           const current = deps.providerStore.get(id);
           if (!sameRegistration(registration, current)) {
-            return { provider: id, status: 'failed', error: CHANGED_CONNECTION };
+            if (
+              registration === undefined &&
+              current?.baseUrl === meta.baseUrl &&
+              current.apiKeyKeychainRef === undefined
+            ) {
+              return {
+                provider: id,
+                status: 'failed',
+                error: REGISTRATION_ADDED,
+                reason: 'registration-added',
+              };
+            }
+            return {
+              provider: id,
+              status: 'failed',
+              error: CHANGED_CONNECTION,
+              reason: 'connection-changed',
+            };
           }
           // A registered connection owns its address and credentials. Only bootstrap the implicit
           // built-in row when none was present at discovery or at commit.
@@ -339,8 +367,26 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
     // Partition: a provider whose key does NOT resolve is skipped (not an error); the rest are connected and run
     // in parallel with per-provider isolation.
     const results: RefreshProviderResult[] = [];
-    const connected: { readonly id: ProviderId; readonly key: string }[] = [];
+    const connected: {
+      readonly id: ProviderId;
+      readonly key: string;
+      readonly registration: RefreshRegistration | undefined;
+    }[] = [];
     for (const id of candidates) {
+      deps.assertAdmitting?.();
+      let registration: RefreshRegistration | undefined;
+      try {
+        registration = deps.providerStore.get(id);
+      } catch (cause) {
+        deps.onHostFailure?.(cause);
+        deps.assertAdmitting?.();
+        results.push({
+          provider: id,
+          status: 'failed',
+          error: 'Could not read the provider connection.',
+        });
+        continue;
+      }
       deps.assertAdmitting?.();
       let key: string;
       try {
@@ -352,11 +398,11 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
         continue;
       }
       deps.assertAdmitting?.();
-      connected.push({ id, key });
+      connected.push({ id, key, registration });
     }
 
     const settled = await Promise.allSettled(
-      connected.map(({ id, key }) => refreshOne(id, key, signal)),
+      connected.map(({ id, key, registration }) => refreshOne(id, key, registration, signal)),
     );
     // allSettled joins every admitted sibling; it must not turn owner refusal into success.
     deps.assertAdmitting?.();

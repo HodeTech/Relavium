@@ -211,6 +211,8 @@ export interface ModelCatalogStore {
    * Returns `false` when there was no active user row to clear (an honest no-op, never a lie).
    */
   clearUserPricing: (modelId: string, providerId: string) => boolean;
+  /** Retry a complete registration check and live-list write as one immediate local transaction. */
+  withRefreshWrite: <T>(write: () => T) => T;
   /**
    * Bulk live-upsert for one provider's discovered models ([ADR-0064] §5), in ONE transaction: each `rows` entry
    * is upserted as `source='live'` with `lastRefreshedAt=now` (reusing the existing (provider, model) row id so
@@ -720,6 +722,9 @@ export function createModelCatalogStore(db: Db, deps: ModelCatalogStoreDeps): Mo
           .run();
         return result.changes > 0;
       }),
+
+    withRefreshWrite: (write) =>
+      withBusyRetry(() => db.transaction(write, { behavior: 'immediate' })),
 
     replaceProviderModels: (providerId, rows, now) =>
       // `BEGIN IMMEDIATE` — this reads existing rows then writes, so a DEFERRED begin would hit the read→write

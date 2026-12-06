@@ -88,7 +88,7 @@ describe('createModelRefreshService', () => {
     const catalogStore = createModelCatalogStore(db, storeDeps);
     const svc = createModelRefreshService({
       ...resolver,
-      atomically: (write) => db.transaction(write, { behavior: 'immediate' }),
+      atomically: catalogStore.withRefreshWrite,
       providerStore,
       catalogStore,
       knownProviderIds: ids,
@@ -229,12 +229,68 @@ describe('createModelRefreshService', () => {
       baseUrl: 'https://replacement.example/v1',
     });
 
-    expect(await svc.refresh()).toMatchObject({
-      providers: [
-        { provider: 'openai', status: 'failed', error: expect.stringContaining('Reopen') },
-      ],
-    });
+    const report = await svc.refresh();
+    expect(report.providers).toMatchObject([{ provider: 'openai', status: 'failed' }]);
+    expect(report.providers[0]?.error).toContain('Restart Relavium');
     expect(listCalls).toBe(0);
+  });
+
+  it('ignores a key selection if its registration changes before adapter admission', async () => {
+    let listCalls = 0;
+    let recordNewCredential = (): void => {};
+    const { svc, providerStore, catalogStore } = service(
+      {
+        resolveProvider: () =>
+          stubProvider('openai', () => {
+            listCalls += 1;
+            return Promise.resolve([listing('current-model')]);
+          }),
+        keyFor: () => {
+          recordNewCredential();
+          return SECRET_KEY;
+        },
+      },
+      ['openai'],
+    );
+    const registration = providerStore.upsert({
+      name: 'openai',
+      displayName: 'OpenAI',
+      baseUrl: KNOWN_PROVIDERS.openai.baseUrl,
+    });
+    recordNewCredential = () => {
+      providerStore.setKeychainRef('openai', 'test-credential-reference');
+    };
+
+    const report = await svc.refresh();
+    expect(report.providers).toMatchObject([
+      { provider: 'openai', status: 'failed', reason: 'connection-changed' },
+    ]);
+    expect(listCalls).toBe(0);
+    expect(catalogStore.listByProvider(registration.id)).toEqual([]);
+  });
+
+  it('asks for a retry when a different refresh registers the implicit route first', async () => {
+    let complete: (rows: ModelListing[]) => void = () => {};
+    const results = new Promise<ModelListing[]>((resolve) => {
+      complete = resolve;
+    });
+    const resolver = stubResolver({
+      adapters: { openai: stubProvider('openai', () => results) },
+      keys: { openai: SECRET_KEY },
+    });
+    const { svc, providerStore } = service(resolver, ['openai']);
+    const first = svc.refresh();
+    const second = svc.refresh();
+    complete([listing('model-a')]);
+
+    expect((await first).providers).toMatchObject([{ provider: 'openai', status: 'refreshed' }]);
+    expect((await second).providers).toMatchObject([
+      { provider: 'openai', status: 'failed', reason: 'registration-added' },
+    ]);
+    expect(providerStore.list()).toHaveLength(1);
+    expect((await svc.refresh()).providers).toMatchObject([
+      { provider: 'openai', status: 'refreshed', updated: 1 },
+    ]);
   });
 
   it('reports added / updated / deactivated across two refreshes', async () => {

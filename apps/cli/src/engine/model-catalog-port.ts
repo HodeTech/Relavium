@@ -43,7 +43,7 @@ export function createModelCatalogPort(params: {
     ...(params.providers.discoveryBaseUrl === undefined
       ? {}
       : { discoveryBaseUrl: params.providers.discoveryBaseUrl }),
-    atomically: (write) => params.db.transaction(write, { behavior: 'immediate' }),
+    atomically: catalogStore.withRefreshWrite,
     providerStore,
     catalogStore,
     knownProviderIds: KNOWN_PROVIDER_IDS,

@@ -95,6 +95,8 @@ export function partialFailureBanner(
 export type CatalogStatus =
   | { readonly kind: 'idle' }
   | { readonly kind: 'refreshing' }
+  | { readonly kind: 'connection-changed' }
+  | { readonly kind: 'registration-added' }
   | { readonly kind: 'failed'; readonly providers: readonly string[] };
 
 /** The catalog as the port reads it. */
@@ -215,6 +217,20 @@ export function catalogHeading(
   nowMs: number,
   providerName: (id: string) => string,
 ): PopupHeading {
+  if (status.kind === 'connection-changed') {
+    return {
+      status: 'warning',
+      statusWord: 'warning',
+      text: 'Connection changed · restart Relavium to refresh',
+    };
+  }
+  if (status.kind === 'registration-added') {
+    return {
+      status: 'warning',
+      statusWord: 'warning',
+      text: 'Connection registered · refresh again',
+    };
+  }
   if (status.kind === 'failed') {
     const banner = partialFailureBanner(status.providers, (id) => scrubPopupText(providerName(id)));
     if (banner !== undefined) return { status: 'warning', statusWord: 'warning', text: banner };

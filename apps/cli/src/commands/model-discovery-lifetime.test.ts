@@ -3,6 +3,8 @@ import {
   runMigrations,
   createModelCatalogStore,
   createProviderStore,
+  type Db,
+  type ProviderStore,
 } from '@relavium/db';
 import { describe, expect, it, vi } from 'vitest';
 import { invocationFixture } from '../process/invocation.test-support.js';
@@ -32,15 +34,26 @@ const listed = () =>
     status: 200,
     headers: { 'content-type': 'application/json' },
   });
-function providers(fetch: FetchLike) {
+const connection = {
+  name: 'openai',
+  displayName: 'Synthetic discovery',
+  baseUrl: 'https://review.example/v1',
+};
+const storeDeps = { now: () => 0, uuid: () => 'synthetic-discovery' };
+
+function registerProvider(db: Db): ProviderStore {
+  const store = createProviderStore(db, storeDeps);
+  store.upsert(connection);
+  return store;
+}
+
+function providers(fetch: FetchLike, store?: Pick<ProviderStore, 'list'>) {
   return createProviderResolver({ RELAVIUM_OPENAI_API_KEY: 'synthetic-discovery-key' }, undefined, {
-    providerStore: {
+    providerStore: store ?? {
       list: () => [
         {
           id: 'synthetic-custom-openai',
-          name: 'openai',
-          displayName: 'Synthetic discovery',
-          baseUrl: 'https://review.example/v1',
+          ...connection,
           defaultHeaders: {},
           isActive: true,
           createdAt: '2026-10-17T00:00:00.000Z',
@@ -75,9 +88,10 @@ describe('actual SDK discovery original-owner integration', () => {
       },
     });
     const fetch = vi.fn(() => Promise.resolve(listed()));
-    const resolver = providers(fetch);
+    const providerStore = registerProvider(client.db);
+    const resolver = providers(fetch, providerStore);
     const observed = vi.fn();
-    const storeDeps = { now: () => 0, uuid: () => 'synthetic-discovery' };
+    const catalogStore = createModelCatalogStore(client.db, storeDeps);
     const service = createModelRefreshService({
       invocationOptions: {
         retainWork: () => {
@@ -85,11 +99,10 @@ describe('actual SDK discovery original-owner integration', () => {
         },
       },
       onHostFailure: observed,
-      resolveProvider: resolver.resolveProvider,
-      keyFor: resolver.keyFor,
-      atomically: (write) => client.db.transaction(write, { behavior: 'immediate' }),
-      providerStore: createProviderStore(client.db, storeDeps),
-      catalogStore: createModelCatalogStore(client.db, storeDeps),
+      ...resolver,
+      atomically: catalogStore.withRefreshWrite,
+      providerStore,
+      catalogStore,
       knownProviderIds: ['openai'],
       knownProviders: KNOWN_PROVIDERS,
       now: () => 0,
@@ -102,9 +115,8 @@ describe('actual SDK discovery original-owner integration', () => {
       expect(Object.is(observed.mock.calls[0]?.[0], cause)).toBe(true);
       expect(reflections).toBe(0);
       expect(fetch).not.toHaveBeenCalled();
-      expect(client.sqlite.prepare('SELECT COUNT(*) AS count FROM llm_providers').get()).toEqual({
-        count: 0,
-      });
+      expect(providerStore.list()).toHaveLength(1);
+      expect(catalogStore.listAll()).toEqual([]);
     } finally {
       client.sqlite.close();
     }
@@ -120,10 +132,7 @@ describe('actual SDK discovery original-owner integration', () => {
       const response = deferred<Response>();
       const entered = deferred<void>();
       const captured = captureIo();
-      const resolver = providers(() => {
-        entered.resolve();
-        return response.promise;
-      });
+      registerProvider(client.db);
       const close = vi.fn(() => client.sqlite.close());
       let settled = false;
       const command = withModelsDeps(
@@ -131,7 +140,11 @@ describe('actual SDK discovery original-owner integration', () => {
         { refresh: true, axis: 'providers' },
         {
           openDb: () => ({ db: client.db, close }),
-          makeResolver: () => resolver,
+          makeResolver: (_io, store) =>
+            providers(() => {
+              entered.resolve();
+              return response.promise;
+            }, store),
           refreshCatalog: () => Promise.reject(new Error('unused catalog axis')),
         },
       ).then((value) => {
@@ -181,12 +194,13 @@ describe('actual SDK discovery original-owner integration', () => {
       home.adoptStore({ close });
       const response = deferred<Response>();
       const entered = deferred<void>();
+      const store = registerProvider(client.db);
       const port = createModelCatalogPort({
         db: client.db,
         providers: providers(() => {
           entered.resolve();
           return response.promise;
-        }),
+        }, store),
         now: () => 0,
         uuid: () => 'synthetic-catalog',
         workOwner: home.surface.work,

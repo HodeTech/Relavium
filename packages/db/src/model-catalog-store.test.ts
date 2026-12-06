@@ -110,6 +110,27 @@ describe('createModelCatalogStore (2.S — media routing + load-check reader)', 
     expect(txnSpy).toHaveBeenCalledWith(expect.any(Function), { behavior: 'immediate' });
   });
 
+  it('retries the entire guarded refresh when acquiring the outer write transaction is busy', () => {
+    const busy = Object.assign(new Error('SQLite writer is busy'), { code: 'SQLITE_BUSY' });
+    const transaction = vi.spyOn(client.db, 'transaction').mockImplementationOnce(() => {
+      throw busy;
+    });
+    let writes = 0;
+    const written = store.withRefreshWrite(() => {
+      writes += 1;
+      return store.replaceProviderModels(
+        providerId,
+        [{ modelId: 'model-a', displayName: 'Model A' }],
+        TS_MS,
+      );
+    });
+
+    expect(written.added).toBe(1);
+    expect(writes).toBe(1);
+    expect(transaction.mock.calls[0]?.[1]).toEqual({ behavior: 'immediate' });
+    expect(transaction.mock.calls[1]?.[1]).toEqual({ behavior: 'immediate' });
+  });
+
   it('a live refresh NEVER clobbers a hidden model back to visible (ADR-0072 point 4 never-clobber)', () => {
     store.replaceProviderModels(providerId, [{ modelId: 'gpt-4o', displayName: 'GPT-4o' }], TS_MS);
     // The user hid it (a future /settings > /models toggle; here a direct column write, as no setter ships yet).

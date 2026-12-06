@@ -129,10 +129,16 @@ function readCatalog(models: ModelsSettingsPort): CatalogView | undefined {
 
 /** What the line above the rows says after a refresh: the providers it could not reach, or the list as it is. */
 function statusAfter(report: RefreshReport | undefined): CatalogStatus {
-  const failed =
-    report?.providers.filter((entry) => entry.status === 'failed').map((entry) => entry.provider) ??
-    [];
-  return failed.length > 0 ? { kind: 'failed', providers: failed } : { kind: 'idle' };
+  const failed = report?.providers.filter((entry) => entry.status === 'failed') ?? [];
+  if (failed.some((entry) => entry.reason === 'connection-changed')) {
+    return { kind: 'connection-changed' };
+  }
+  if (failed.some((entry) => entry.reason === 'registration-added')) {
+    return { kind: 'registration-added' };
+  }
+  return failed.length > 0
+    ? { kind: 'failed', providers: failed.map((entry) => entry.provider) }
+    : { kind: 'idle' };
 }
 
 /**
