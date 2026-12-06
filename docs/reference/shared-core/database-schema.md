@@ -2031,6 +2031,7 @@ numbers at landing under the [migration workflow](#migration-numbers-and-the-gen
 
 | Logical table | Key and stored projection |
 |---|---|
+| `provider_definition_drafts` | Migration 0031. Provider slug primary key, schema version, revision, canonical portable definition, SHA-256 and creation time. This separate store records proposals with no keychain reference. Registration reserves the slug in one immediate transaction, including against legacy provider rows. The same definition returns the existing draft and a conflicting definition leaves it intact. |
 | `provider_routes` | `(provider_uuid, route_id, revision)`. Provider FK, approved route fingerprint, definition digest, schema version, resolved immutable non-secret definition, approval timestamps, active/suspended/retired state. At most one active revision for a route. Definition paths and aliases remain operator-owned metadata. |
 | `provider_route_bindings` | `(provider_uuid, route_id, binding_revision)`. References the exact route revision and fingerprint. Source kind is keychain, operator environment or qualified no-key. Holds only host-side keychain account reference or approved variable name and environment binding revision. Active uniqueness and a scope-constrained owner. |
 | `provider_mutations` | Host-owned mutation UUID, provider/route, expected revision, target digests, staged state, optional staged key reference and cleanup status. One open mutation per route. Compare-and-set state transitions and resume under owner lock. No secret values. |

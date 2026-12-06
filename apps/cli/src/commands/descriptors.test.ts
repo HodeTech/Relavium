@@ -83,6 +83,41 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
         ],
         effect: 'destructive',
       },
+      {
+        id: 'provider.validate',
+        label: 'Validate provider definition',
+        description: 'Check a TOML or YAML provider definition offline.',
+        args: [
+          {
+            name: 'file',
+            type: 'string',
+            required: true,
+            description: 'path to the provider definition',
+          },
+        ],
+        effect: 'read',
+      },
+      {
+        id: 'provider.import',
+        label: 'Import provider draft',
+        description: 'Save a TOML or YAML provider definition as an inactive draft.',
+        args: [
+          {
+            name: 'file',
+            type: 'string',
+            required: true,
+            description: 'path to the provider definition',
+          },
+        ],
+        effect: 'write',
+      },
+      {
+        id: 'provider.explain',
+        label: 'Inspect provider draft',
+        description: 'Show the status and identity of an imported provider draft.',
+        args: [{ name: 'id', type: 'string', required: true, description: 'provider ID' }],
+        effect: 'read',
+      },
     ];
     expect(legacyManifestEntries().slice(0, 24)).toEqual(revisedLegacy);
     expect(legacyManifestEntries()).toEqual(expected);
@@ -110,7 +145,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
     const ids = COMMAND_DESCRIPTORS.flatMap((entry) =>
       entry.executorId === undefined ? [] : [entry.executorId],
     );
-    expect(ids).toHaveLength(27);
+    expect(ids).toHaveLength(30);
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual([...DISPATCHABLE_COMMAND_IDS].sort());
     expect(

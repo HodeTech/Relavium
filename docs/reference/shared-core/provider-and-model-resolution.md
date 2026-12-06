@@ -32,6 +32,14 @@ Zod in `packages/shared` owns the normalized schema. Export its versioned JSON
 Schema and test parser parity against the same fixture corpus. Site and editor
 URLs are annotations only. Validation uses the installed schema offline.
 
+The v1 decoder and its structural JSON Schema export are available from
+`@relavium/shared/provider-definition`. The host checks exact UTF-8
+byte counts, reserved identifiers and cross-field relationships with
+the decoder. The exported schema describes the portable shape.
+Successful local validation produces a SHA-256 digest of the canonical
+decoded definition. This digest identifies the proposal for later
+review. Route normalization and approval belong to the host.
+
 ### File and field representation
 
 File paths proposed by the CLI are `~/.relavium/providers/<id>.toml` or

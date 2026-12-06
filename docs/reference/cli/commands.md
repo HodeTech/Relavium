@@ -1944,9 +1944,12 @@ will use after migration.
 | Proposed operation | TTY and headless behavior |
 |---|---|
 | `provider add <id>` | Stage a known catalog definition. Add `--base-url <url> --protocol <protocol> [--auth-mode <mode>]` to stage a custom definition. Bare custom input uses the selected protocol's safe default auth. A legacy custom route uses `provider claim-legacy <built-in-id> --as <new-id>` for the reviewed migration. |
-| `provider init <id> [--format toml\|yaml]`, `provider validate <file>` | Generate a secret-free scaffold or check syntax, shape and policy without network or keychain reads. Emit source-location diagnostics. |
-| `provider import <file>`, `provider export <id> [--format toml\|yaml]` | Preview a definition as a draft or export portable data. An import does not inherit route or credential approval. Non-TTY add/import can stage; activation requires the operator's qualified binding. |
-| `provider list [--verify]`, `provider explain <id> [<model>]` | Inspect local state or request explicit verification. Explain the effective route, provenance, availability and applicable spend rules. |
+| `provider init <id> [--format toml\|yaml]` | Generate a secret-free scaffold. |
+| `provider validate <file>` | Available in the Step 2 increment. Check one explicitly selected TOML or YAML definition offline. Syntax diagnostics include source positions when available. Schema diagnostics identify the field to repair. |
+| `provider import <file>` | Validate and save a local draft. An identical import returns the saved revision. A conflicting definition or an existing registration keeps its current record. The draft requires explicit route approval before it becomes a connection. |
+| `provider export <id> [--format toml\|yaml]` | Export portable data. |
+| `provider list [--verify]` | Inspect registered connections or request explicit verification. |
+| `provider explain <id>` | Read an imported draft's state, revision, digest, default protocol and counts from the operator database. Effective-route and model detail follow the registry cutover. |
 | `provider set-key <id>`, `provider remove-key <id>` | Use masked input on a TTY and the documented bounded stdin path for a pipe. Confirm removal under the existing force/TTY contract. The command publishes no credential in its output. |
 | `provider refresh <id> [--route <route>]`, `provider test <id> [--model <model>]`, `provider probe <id> [--model <model>] [--deep]` | Refresh one account's model list, do a minimal connection/model check, or do an explicitly bounded capability test. Network use follows the current approved route. Headless testing with possible charges requires an admitted operator policy and never prompts. |
 | `provider rebind <id> [--route <route>] [--binding-policy <file>]`, `provider enable <id>`, `provider disable <id>`, `provider remove <id>` | Review the exact destination or connection effect. Explicit confirmation is required for destructive actions. Re-enable revalidates the previous binding before it becomes usable. Headless rebind needs a valid operator policy for the exact new route. |

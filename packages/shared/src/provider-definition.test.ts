@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  CustomProviderIdentitySchema,
+  ProviderDefinitionV1Schema,
+  ProviderIdentitySchema,
+  QualifiedModelReferenceSchema,
+  providerDefinitionV1JsonSchema,
+} from './provider-definition.js';
+
+const definition = {
+  schema_version: 1,
+  id: 'example-ai',
+  name: 'Example AI',
+  protocol: 'openai-chat',
+  base_url: 'https://api.example.com/v1',
+  auth: { mode: 'bearer' },
+  models: [{ id: 'Team/Model-1' }, { id: 'Team/model-1' }],
+};
+
+describe('portable provider definitions v1 (ADR-0186)', () => {
+  it('preserves the model spelling and separates built-in identity from custom registration', () => {
+    expect(ProviderDefinitionV1Schema.parse(definition)).toEqual(definition);
+    expect(
+      QualifiedModelReferenceSchema.parse({ provider: 'retired-ai', model: 'X/model-1' }),
+    ).toEqual({ provider: 'retired-ai', model: 'X/model-1' });
+    expect(ProviderIdentitySchema.parse('openai')).toBe('openai');
+    expect(CustomProviderIdentitySchema.safeParse('openai').success).toBe(false);
+    expect(CustomProviderIdentitySchema.safeParse('mcp-service').success).toBe(false);
+  });
+
+  it('validates the destination and disallows remote keyless declarations and inline credentials', () => {
+    expect(
+      ProviderDefinitionV1Schema.safeParse({
+        ...definition,
+        base_url: 'http://127.0.0.1:11434/v1',
+        auth: { mode: 'none' },
+      }).success,
+    ).toBe(true);
+    for (const invalid of [
+      { auth: { mode: 'none' } },
+      { auth: { mode: 'bearer', token: 'fixture-only' } },
+      { base_url: 'https://api.example.com/v1?token=fixture-only' },
+      { base_url: 'http://api.example.com/v1' },
+      { discovery: { path: 'https://example.com/models' } },
+    ])
+      expect(ProviderDefinitionV1Schema.safeParse({ ...definition, ...invalid }).success).toBe(
+        false,
+      );
+  });
+
+  it('refuses ambiguous route, model and alias declarations with field-specific issues', () => {
+    const result = ProviderDefinitionV1Schema.safeParse({
+      ...definition,
+      routes: [
+        {
+          id: 'default',
+          protocol: 'openai-chat',
+          base_url: definition.base_url,
+          auth: definition.auth,
+        },
+      ],
+      models: [
+        { id: 'X/a', alias: 'X/b', route: 'missing' },
+        { id: 'X/b', limits: { context_tokens: 8, max_output_tokens: 9 } },
+        { id: 'X/b' },
+      ],
+    });
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.error.issues.map((issue) => issue.path)).toEqual(
+      expect.arrayContaining([
+        ['routes', 0, 'id'],
+        ['models', 0, 'route'],
+        ['models', 0, 'alias'],
+        ['models', 1, 'limits', 'max_output_tokens'],
+        ['models', 2, 'id'],
+      ]),
+    );
+  });
+
+  it('exports the versioned structural schema from the same decoder', () => {
+    const schema = providerDefinitionV1JsonSchema();
+    expect(schema).toMatchObject({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      additionalProperties: false,
+      properties: { schema_version: { const: 1 } },
+    });
+    expect(schema.required).toEqual([
+      'schema_version',
+      'id',
+      'name',
+      'protocol',
+      'base_url',
+      'auth',
+    ]);
+  });
+});

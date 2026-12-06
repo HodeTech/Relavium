@@ -329,6 +329,24 @@ const cases: readonly Case[] = [
     positionals: ['openai'],
     options: { model: 'cheap' },
   },
+  {
+    id: 'provider.validate',
+    argv: ['provider', 'validate', 'example.toml'],
+    positionals: ['example.toml'],
+    options: {},
+  },
+  {
+    id: 'provider.import',
+    argv: ['provider', 'import', 'example.toml'],
+    positionals: ['example.toml'],
+    options: {},
+  },
+  {
+    id: 'provider.explain',
+    argv: ['provider', 'explain', 'example-ai'],
+    positionals: ['example-ai'],
+    options: {},
+  },
 ];
 
 function walk(command: Command, parent = ''): { path: string; command: Command }[] {
@@ -431,6 +449,9 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
             'provider.set-key': 'name',
             'provider.remove-key': 'name',
             'provider.test': 'name',
+            'provider.validate': 'file',
+            'provider.import': 'file',
+            'provider.explain': 'id',
             'permissions.revoke': 'number',
           };
           expect(index).toBe(0);

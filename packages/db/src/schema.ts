@@ -118,6 +118,24 @@ export const llmProviders = sqliteTable(
   ],
 );
 
+/** Imported proposals have their own namespace and carry no connection authority. */
+export const providerDefinitionDrafts = sqliteTable(
+  'provider_definition_drafts',
+  {
+    providerId: text('provider_id').primaryKey().notNull(),
+    schemaVersion: integer('schema_version').notNull(),
+    revision: integer('revision').notNull(),
+    definitionJson: jsonText('definition_json').notNull(),
+    definitionSha256: text('definition_sha256').notNull(),
+    createdAt: epochMs('created_at').notNull(),
+  },
+  (t) => [
+    check('provider_definition_drafts_schema_v1', sql`${t.schemaVersion} = 1`),
+    check('provider_definition_drafts_revision', sql`${t.revision} > 0`),
+    check('provider_definition_drafts_digest_length', sql`length(${t.definitionSha256}) = 64`),
+  ],
+);
+
 // --- 2. model_catalog (-> llm_providers) ---
 
 export const modelCatalog = sqliteTable(

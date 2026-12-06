@@ -1,4 +1,4 @@
-import { RelaviumError } from '@relavium/shared';
+import { RelaviumError } from '@relavium/shared/relavium-error';
 import {
   type DocumentOptions,
   type LineCounter,
@@ -8,9 +8,12 @@ import {
   type ToJSOptions,
   type YAMLError,
   YAMLParseError,
+  isAlias,
+  isCollection,
   isScalar,
   parse as parseYaml,
   parseDocument,
+  visit,
 } from 'yaml';
 
 /**
@@ -103,6 +106,60 @@ export function decodeHardenedYaml(yamlText: string, lineCounter: LineCounter): 
   const document = parseDocument(yamlText, options);
   const [fault] = check.settle(document.errors);
   if (fault !== undefined) throw fault;
+  return document.toJS(options);
+}
+
+const reservedDataKeys = new Set(['__proto__', 'constructor', 'prototype', '<<']);
+
+export class RestrictedYamlError extends RelaviumError {
+  constructor(
+    readonly code: 'unsupported_syntax' | 'nesting_limit',
+    readonly offset?: number,
+  ) {
+    super(code === 'nesting_limit' ? 'The document is nested too deeply.' : 'Use plain YAML data.');
+    this.name = 'RestrictedYamlError';
+  }
+}
+
+/** The portable definition profile inspects the AST before converting plain data. */
+export function decodeRestrictedYaml(
+  text: string,
+  counter: LineCounter,
+  maxDepth: number,
+): unknown {
+  if (countYamlTokens(text, MAX_YAML_TOKENS) > MAX_YAML_TOKENS) {
+    throw new YAMLParseError([-1, -1], 'RESOURCE_EXHAUSTION', TOO_LARGE);
+  }
+  const check = duplicateKeyCheck();
+  const options = profile(counter, check.ask);
+  const document = parseDocument(text, options);
+  const [fault] = check.settle(document.errors);
+  if (fault !== undefined) throw fault;
+  if (document.directives.yaml.version !== '1.2' || document.warnings.length > 0) {
+    throw new RestrictedYamlError('unsupported_syntax', document.warnings[0]?.pos[0]);
+  }
+  visit(document, {
+    Node(_key, node, path) {
+      if (
+        isAlias(node) ||
+        node.tag !== undefined ||
+        ('anchor' in node && node.anchor !== undefined)
+      ) {
+        throw new RestrictedYamlError('unsupported_syntax', node.range?.[0]);
+      }
+      if (isCollection(node) && path.filter(isCollection).length >= maxDepth) {
+        throw new RestrictedYamlError('nesting_limit', node.range?.[0]);
+      }
+    },
+    Pair(_key, pair) {
+      if (!isScalar(pair.key) || typeof pair.key.value !== 'string') {
+        throw new RestrictedYamlError('unsupported_syntax');
+      }
+      if (reservedDataKeys.has(pair.key.value)) {
+        throw new RestrictedYamlError('unsupported_syntax', pair.key.range?.[0]);
+      }
+    },
+  });
   return document.toJS(options);
 }
 

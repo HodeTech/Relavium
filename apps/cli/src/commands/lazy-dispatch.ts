@@ -58,6 +58,21 @@ routes.set('permissions.list', async (_id, _input, ctx) => {
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return permissionsListCommand(ctx);
 });
+routes.set('provider.validate', async (_id, input, ctx) => {
+  const { providerValidateCommand } = await import('./provider-definition.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return providerValidateCommand(input, ctx);
+});
+routes.set('provider.import', async (_id, input, ctx) => {
+  const { providerImportCommand } = await import('./provider-definition.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return providerImportCommand(input, ctx);
+});
+routes.set('provider.explain', async (_id, input, ctx) => {
+  const { providerExplainDraftCommand } = await import('./provider-definition.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return providerExplainDraftCommand(input, ctx);
+});
 routes.set('permissions.revoke', async (_id, input, ctx) => {
   const args = buildPermissionsRevokeArgs(input);
   const { permissionsRevokeCommand } = await import('./permissions.js');

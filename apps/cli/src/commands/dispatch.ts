@@ -1027,6 +1027,27 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
     providerExecutor((input) => ({ action: 'remove-key', name: reqPositional(input, 0, 'name') })),
   ],
   ['provider.test', providerExecutor(buildProviderTestArgs)],
+  [
+    'provider.validate',
+    async (input, ctx) => {
+      const { providerValidateCommand } = await import('./provider-definition.js');
+      return providerValidateCommand(input, ctx);
+    },
+  ],
+  [
+    'provider.import',
+    async (input, ctx) => {
+      const { providerImportCommand } = await import('./provider-definition.js');
+      return providerImportCommand(input, ctx);
+    },
+  ],
+  [
+    'provider.explain',
+    async (input, ctx) => {
+      const { providerExplainDraftCommand } = await import('./provider-definition.js');
+      return providerExplainDraftCommand(input, ctx);
+    },
+  ],
 ]);
 
 /** Every manifest-command id that {@link executeCommand} can dispatch (the drift guard ties this to the manifest). */

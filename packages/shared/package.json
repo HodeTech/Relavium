@@ -25,6 +25,11 @@
       "import": "./dist/fs-path-component.js",
       "default": "./dist/fs-path-component.js"
     },
+    "./provider-definition": {
+      "types": "./dist/provider-definition.d.ts",
+      "import": "./dist/provider-definition.js",
+      "default": "./dist/provider-definition.js"
+    },
     "./terminal-safe": {
       "types": "./dist/terminal-safe.d.ts",
       "import": "./dist/terminal-safe.js",
