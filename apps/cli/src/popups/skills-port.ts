@@ -33,6 +33,27 @@ export function visibleSkill(entry: SkillInventoryEntry | BuiltinSkillEntry): bo
   return entry.status === 'available' || entry.status === 'not_approved';
 }
 
+/** Resolve a typed skill name from the project/global scan or the product-owned built-ins. */
+export function inventorySkill(
+  inventory: SkillsInventory | undefined,
+  name: string,
+): SkillPopupRow | undefined {
+  return (
+    inventory?.skills.find((entry) => entry.name === name) ??
+    inventory?.builtins.find((entry) => entry.name === name)
+  );
+}
+
+/** The bare `/skills` list: visible file-backed skills followed by the built-in library. */
+export function availableSkillLines(inventory: SkillsInventory | undefined): string[] {
+  return [
+    ...(inventory?.skills ?? [])
+      .filter((entry) => entry.status === 'available')
+      .map((entry) => `${entry.name} · ${entry.scope}`),
+    ...(inventory?.builtins ?? []).map((entry) => `${entry.name} · builtin`),
+  ];
+}
+
 export function skillInvocationFromLine(
   line: string,
   skills: SkillsInventory | undefined,

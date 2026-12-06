@@ -203,9 +203,10 @@ export class ChatSkills implements SkillSessionPort {
   #read(entry: CheckedEntry): ActiveBody | undefined {
     const body = 'manifest' in entry ? loadSkillBody(entry) : loadRuleBody(entry);
     const source = activeSource(entry);
-    const includeEntry = 'manifest' in entry && !('builtin' in entry) ? entry : undefined;
+    const builtin = 'builtin' in entry;
+    const includeEntry = 'manifest' in entry && !builtin ? entry : undefined;
     const projection =
-      body === undefined || !body.includes('@include ') || includeEntry === undefined
+      body === undefined || !body.includes('@include ') || builtin
         ? undefined
         : this.#includeProjection?.(
             {

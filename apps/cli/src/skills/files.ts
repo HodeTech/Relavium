@@ -128,7 +128,8 @@ export function readSkillHelper(entry: SkillEntry, path: string): string {
   if ('builtin' in entry) {
     if (helperSegments(path) === undefined) return SKILL_FILE_UNAVAILABLE;
     const skill = builtinSkill(entry.name);
-    const text = skill?.helpers[path];
+    const text =
+      skill !== undefined && Object.hasOwn(skill.helpers, path) ? skill.helpers[path] : undefined;
     return text === undefined
       ? SKILL_FILE_UNAVAILABLE
       : sanitizeModelBoundText(normalizeInstructionText(text)).text;

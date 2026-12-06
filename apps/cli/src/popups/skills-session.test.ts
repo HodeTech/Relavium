@@ -32,7 +32,12 @@ import { POPUP_FLOOR, popupInnerWidth } from './geometry.js';
 import { reportRig, settleWork } from './report.test-support.js';
 import { openReportPopup } from './report-session.js';
 import { openSkillsPopup } from './skills-session.js';
-import { createSkillImportPort, skillInvocationFromLine } from './skills-port.js';
+import {
+  availableSkillLines,
+  createSkillImportPort,
+  inventorySkill,
+  skillInvocationFromLine,
+} from './skills-port.js';
 
 describe('Skills popup on the real host', () => {
   let folder: string;
@@ -498,6 +503,20 @@ describe('Skills popup on the real host', () => {
       expect(rig.words()).not.toContain('Nothing to show.');
     },
   );
+
+  it('resolves typed built-in skill names as well as the Built-in tab', () => {
+    const current = inventory();
+    expect(inventorySkill(current, 'workflow-authoring')).toMatchObject({
+      name: 'workflow-authoring',
+      scope: 'builtin',
+    });
+    expect(availableSkillLines(current)).toContain('workflow-authoring · builtin');
+    expect(skillInvocationFromLine('/workflow-authoring review this', current)).toEqual({
+      name: 'workflow-authoring',
+      input: 'workflow-authoring review this',
+      display: '/workflow-authoring review this',
+    });
+  });
 
   it('inserts effective skill names and reserves built-ins across interactive surfaces', () => {
     manifest('Review the prepared checklist.');

@@ -76,6 +76,8 @@ describe('product-owned built-in skills', () => {
     expect(helper).toContain('# Workflow reference');
     const missing = await turn.readSkillFile('workflow-authoring', '../SKILL.md', undefined);
     expect(missing).not.toContain('Workflow reference');
+    const inherited = await turn.readSkillFile('workflow-authoring', '__proto__', undefined);
+    expect(inherited).not.toContain('Workflow reference');
   });
 
   it('validates every example shipped in the skill and its helpers', () => {

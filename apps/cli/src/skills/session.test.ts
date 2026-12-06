@@ -98,6 +98,33 @@ it('keeps model opens in-turn until committed and never includes their bodies in
   expect(store.load()).toMatchObject([{ kind: 'skill', state: 'active', activatedSeq: 12 }]);
 });
 
+it('projects an approved rule @include when the optional skill argument is absent', () => {
+  const { inventory, rules } = fixture();
+  writeFileSync(join(rules, 'include.md'), '---\npaths: []\n---\nRule.\n@include guide.md\n');
+  writeFileSync(join(rules, 'guide.md'), 'Guide text.\n');
+  const scanned = inventory();
+  const rule = scanned.rules.find((entry) => 'file' in entry && entry.path.endsWith('include.md'));
+  if (rule === undefined || rule.status !== 'available')
+    throw new Error('Expected an approved rule');
+  const calls: { body: string; skill: unknown }[] = [];
+  const actor = new ChatSkills(
+    'include-session',
+    { maxFileTokens: 4_000, maxTokens: 8_000 },
+    500,
+    (body) => body.text,
+  );
+  actor.bindStore({ load: () => [], commitIdle: () => undefined });
+  actor.setInventory(scanned, undefined, (_source, body, skill) => {
+    calls.push({ body, skill });
+    return undefined;
+  });
+  actor.prepareTurn();
+  expect(actor.stageRule(rule, true)).toBe('active');
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.body).toContain('@include guide.md');
+  expect(calls[0]?.skill).toBeUndefined();
+});
+
 it('keeps a fitting required skill when the optional omission frames do not fit', () => {
   const { open, capture, cwd } = fixture();
   for (let index = 0; index < 30; index++) {

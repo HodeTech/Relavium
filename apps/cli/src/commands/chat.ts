@@ -102,6 +102,8 @@ import {
   createSkillImportPort,
   parseSkillInvocation,
   skillInvocationFromLine,
+  availableSkillLines,
+  inventorySkill,
   type SkillPopupRow,
   type SkillsPort,
 } from '../popups/skills-port.js';
@@ -3182,14 +3184,12 @@ export function createChatLineHandler(
       }
       if ((await built.instructions?.ready()) === false || stop) return;
       if (input === '') {
-        const listed = (actor.inventory?.skills ?? [])
-          .filter(({ status }) => status === 'available')
-          .map(({ name, scope }) => `${name} · ${scope}`);
+        const listed = availableSkillLines(actor.inventory);
         emitOutput(listed.length === 0 ? 'No available skills.' : listed.join('\n'));
         return;
       }
       const name = parseSkillInvocation(input)?.name;
-      const entry = actor.inventory?.skills.find((item) => item.name === name);
+      const entry = inventorySkill(actor.inventory, name ?? '');
       if (name === undefined || entry === undefined) {
         emitOutput(
           name === undefined
