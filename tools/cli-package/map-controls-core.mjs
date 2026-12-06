@@ -14,6 +14,7 @@
  * raw child output.
  */
 import assert from 'node:assert/strict';
+import ts from 'typescript';
 import { Buffer } from 'node:buffer';
 import {
   chmodSync,
@@ -135,11 +136,72 @@ export function shiftLines(text) {
   return `${text.slice(0, end + 1)}\n${text.slice(end + 1)}`;
 }
 
-/** The JS one column right: a space before every line but a hashbang line. */
+/**
+ * The offsets where a line starts inside a string or template literal's raw text. A leading
+ * space there would change the literal's value, not just its generated columns: the minifier turns an
+ * escaped newline into a physical one, so `line === '---\n'` can become a template literal whose
+ * closing backtick is on the next line. Those lines are left exactly as they are.
+ * @param {string} text @returns {Set<number>}
+ */
+function literalContinuationStarts(text) {
+  const source = ts.createSourceFile(
+    'chunk.js',
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.JS,
+  );
+  const lineStarts = [0];
+  for (let index = 0; index < text.length; index += 1)
+    if (text[index] === '\n') lineStarts.push(index + 1);
+  const starts = new Set();
+  const startsAfter = (offset) => {
+    let low = 0;
+    let high = lineStarts.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (lineStarts[middle] <= offset) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  };
+  const mark = (start, end) => {
+    for (let index = startsAfter(start); index < lineStarts.length; index += 1) {
+      if (lineStarts[index] >= end) break;
+      starts.add(lineStarts[index]);
+    }
+  };
+  const visit = (node) => {
+    if (
+      ts.isStringLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddle(node) ||
+      ts.isTemplateTail(node)
+    ) {
+      mark(node.getStart(source), node.end);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return starts;
+}
+
+/**
+ * The JS one column right: a space before every line but a hashbang line and a line that continues a
+ * string or template literal's raw text. Those lines keep their bytes, so the control changes only
+ * generated columns; leaving them untouched is still a wrong column for every anchor-bearing code line.
+ */
 export function shiftColumns(text) {
+  const continuations = literalContinuationStarts(text);
+  let offset = 0;
   return text
     .split('\n')
-    .map((line, index) => (index === 0 && line.startsWith('#!') ? line : ` ${line}`))
+    .map((line, index) => {
+      const start = offset;
+      offset += line.length + 1;
+      return (index === 0 && line.startsWith('#!')) || continuations.has(start) ? line : ` ${line}`;
+    })
     .join('\n');
 }
 
