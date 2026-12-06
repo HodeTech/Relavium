@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { isAbsolute } from 'node:path';
 
 import {
   DELEGABLE_READ_TOOLS,
   DELEGATION_NAME_MAX_CHARS,
+  isWorkspaceRelativeDelegationFile,
   DELEGATION_ROLE_MAX_CHARS,
   DelegatedTaskInputSchema,
   type Agent,
@@ -65,7 +65,8 @@ function safeSlug(name: string): string | undefined {
     .filter((part) => part.length > 0)
     .join('-');
   if (slug.length === 0) return undefined;
-  const boundedSlug = slug.slice(0, 48).replace(/-+$/u, '');
+  const prefix = slug.slice(0, 48);
+  const boundedSlug = prefix.endsWith('-') ? prefix.slice(0, -1) : prefix;
   // The authored id must start with a letter; a name beginning with a digit or a non-ASCII character
   // would otherwise produce an id the strict parser rejects.
   return /^[a-z]/u.test(boundedSlug) ? boundedSlug : `worker-${boundedSlug}`;
@@ -117,7 +118,7 @@ export function buildEphemeralAgent(input: {
       // should be able to imitate it.
       system_prompt: EPHEMERAL_PREAMBLE,
 
-      ...(tools.length === 0 ? {} : { tools: [...tools].sort() }),
+      ...(tools.length === 0 ? {} : { tools: [...tools].sort((a, b) => a.localeCompare(b, 'en')) }),
       // A worker is a bounded job, not an unbounded conversation. The parent can send follow-ups; the child
       // still stops at its own turn cap, which is a loud refusal rather than a silent loop.
       limits: { max_turns: 8 },
@@ -133,13 +134,7 @@ export function buildEphemeralAgent(input: {
  * read anyway, but the reference must not teach the model what lives outside the workspace.
  */
 function assertFileReference(file: string): void {
-  const normalized = file.replaceAll('\\', '/');
-  if (
-    isAbsolute(file) ||
-    normalized.startsWith('~') ||
-    /^[A-Za-z]:\//u.test(normalized) ||
-    normalized.split('/').some((part) => part === '..')
-  )
+  if (!isWorkspaceRelativeDelegationFile(file))
     throw new CliError(
       'invalid_invocation',
       'A task file reference must be a relative path inside the workspace, without ".." or a home alias.',

@@ -248,6 +248,27 @@ describe('interactive tool groups in both chat hosts', () => {
       }
     },
   );
+  it.each(['hosted', 'standalone'] as const)(
+    '%s: a complete supported tool identity can grow past the preferred popup width',
+    async (host) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      chat = await mount({ ...variant, size: { cols: 150, rows: 30 } });
+      const toolId = 'tool_' + 'a'.repeat(123);
+      chat.store.applyToolLiveEvent({ phase: 'started', callId: 'wide', toolId });
+      chat.store.applyToolLiveEvent({
+        phase: 'completed',
+        callId: 'wide',
+        toolId,
+        outcome: 'success',
+        summary: 'Finished',
+      });
+      chat.store.openDetails('wide');
+      await vi.waitFor(() => expect(chat?.text()).toContain('Tool details'));
+      expect(chat.text()).toContain(toolId);
+      expect(chat.text()).toContain('outcome success');
+      expect(chat.text()).not.toContain('cannot be shown');
+    },
+  );
   it('long read-only details scroll with wheel and b opens the call list', async () => {
     chat = mountStandaloneChat(variant);
     for (let i = 0; i < 15; i += 1) chat.store.notice('BACKGROUND ' + 'x'.repeat(56));

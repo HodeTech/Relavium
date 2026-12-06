@@ -40,6 +40,14 @@ const TECHNICAL_LEADS = new Set([
   'python',
   'python3',
   'node',
+  'make',
+  'select',
+  'insert',
+  'update',
+  'delete',
+  'create',
+  'alter',
+  'drop',
   'SELECT',
   'INSERT',
   'UPDATE',
@@ -65,7 +73,11 @@ function proseBeforeSpace(editor: EditorState): boolean {
   const line = prefix.slice(prefix.lastIndexOf('\n') + 1);
   return (
     !/^\s*[/!]/u.test(prefix) &&
-    !/(?:^|\n)\s*(?:```|~~~)/u.test(prefix) &&
+    !prefix.split('\n').some((row) => {
+      const start = row.trimStart();
+      return start.startsWith('```') || start.startsWith('~~~');
+    }) &&
+    !/^\p{L}[\p{L}\p{N}_-]*(?:\.[\p{L}\p{N}_-]+)+$/u.test(line) &&
     !TECHNICAL_LEADS.has(line.split(/\s/u, 1)[0] ?? '') &&
     /^\p{L}[\p{L}\p{N} '’.,?!;()…-]*$/u.test(line) &&
     /[\p{L}\p{N}]$/u.test(line)
@@ -79,7 +91,13 @@ export function createDoubleSpacePeriod() {
     reset: () => {
       previous = undefined;
     },
-    append(editor: EditorState, char: string, raw: string, now: number): EditorState {
+    append(
+      editor: EditorState,
+      char: string,
+      raw: string,
+      now: number,
+      applyDeletion?: (deleted: EditorState) => void,
+    ): EditorState {
       if (char !== ' ' || raw !== ' ') {
         previous = undefined;
         return insertAtCursor(editor, char);
@@ -92,7 +110,11 @@ export function createDoubleSpacePeriod() {
         now - first.at <= DOUBLE_SPACE_MS &&
         proseBeforeSpace(editor)
       ) {
-        return { text: editor.text.slice(0, -1) + '. ', cursor: editor.cursor + 1 };
+        // Preserve the provenance of selected attachments and literal note spans:
+        // this is a verified one-character deletion followed by an insertion.
+        const deleted = { text: editor.text.slice(0, -1), cursor: editor.cursor - 1 };
+        applyDeletion?.(deleted);
+        return insertAtCursor(deleted, '. ');
       }
       const next = insertAtCursor(editor, char);
       previous = { editor: next, at: now };

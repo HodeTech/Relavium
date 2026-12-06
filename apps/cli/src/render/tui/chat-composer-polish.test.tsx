@@ -14,6 +14,7 @@ describe('modern composer bindings on both chat surfaces', () => {
   afterEach(() => {
     mounted?.unmount();
     mounted = undefined;
+    vi.restoreAllMocks();
   });
   it.each(['hosted', 'standalone'] as const)(
     '%s: Shift+Enter inserts a line; two quick spaces insert a period',
@@ -22,10 +23,12 @@ describe('modern composer bindings on both chat surfaces', () => {
       const before = mounted.submitted.length;
       mounted.key('Merhaba dünya');
       await mounted.settle();
+      const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now());
       mounted.key(' ');
       await mounted.settle();
       mounted.key(' ');
       await mounted.settle();
+      clock.mockRestore();
       mounted.key('İkinci cümle');
       await mounted.settle();
       mounted.key('\x1b[13;2u'); // Kitty/CSI-u Shift+Enter, not bare CR
@@ -37,6 +40,41 @@ describe('modern composer bindings on both chat surfaces', () => {
       await vi.waitFor(() =>
         expect(mounted?.submitted.at(-1)).toBe('Merhaba dünya. İkinci cümle\nYeni satır'),
       );
+    },
+  );
+  it.each(['hosted', 'standalone'] as const)(
+    '%s: a period on a later line preserves a picker-selected file',
+    async (host) => {
+      const content = 'FILE-ATTACHMENT-4242';
+      const mentionReader = {
+        list: () =>
+          Promise.resolve([{ name: 'notes.md', type: 'file' as const, path: 'notes.md' }]),
+        read: () => Promise.resolve({ content, sizeBytes: content.length }),
+      };
+      mounted = await (host === 'hosted' ? mountHostedChat : mountStandaloneChat)(variant, {
+        standalone: { mentionReader },
+        hosted: { session: { mentionReader } },
+      });
+      mounted.key('@');
+      await vi.waitFor(() => expect(mounted?.text()).toContain('notes.md'));
+      mounted.key('\r');
+      await vi.waitFor(() => expect(mounted?.text()).toContain('📎 @notes.md'));
+      mounted.key('\n');
+      await mounted.settle();
+      mounted.key('A complete sentence');
+      await mounted.settle();
+      const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now());
+      mounted.key(' ');
+      await mounted.settle();
+      mounted.key(' ');
+      await mounted.settle();
+      clock.mockRestore();
+      expect(mounted.text()).toContain('📎 @notes.md');
+      mounted.key('Next sentence');
+      await mounted.settle();
+      mounted.key('\r');
+      await vi.waitFor(() => expect(mounted?.submitted.at(-1)).toContain(content));
+      expect(mounted.submitted.at(-1)).toContain('A complete sentence. Next sentence');
     },
   );
   it.each(['hosted', 'standalone'] as const)(
@@ -87,6 +125,35 @@ describe('modern composer bindings on both chat surfaces', () => {
       await mounted.settle();
       expect(copied).toHaveLength(1);
       expect(mounted.text()).toBe(text);
+    },
+  );
+  it.each(['hosted', 'standalone'] as const)(
+    '%s: a changed transcript invalidates an in-progress clipboard selection',
+    async (host) => {
+      const clipboard = vi.fn((text: string) => ({
+        kind: 'written' as const,
+        characters: text.length,
+      }));
+      mounted = await (host === 'hosted' ? mountHostedChat : mountStandaloneChat)(variant, {
+        standalone: { clipboard },
+        hosted: { home: { props: { clipboard } } },
+      });
+      mounted.store.notice('Selection begins here');
+      mounted.store.notice('Selection ends here');
+      await mounted.settle();
+      const first = mounted.frame().findIndex((row) => row.includes('Selection begins')) + 1;
+      const last = mounted.frame().findIndex((row) => row.includes('Selection ends')) + 1;
+      expect(first).toBeGreaterThan(0);
+      expect(last).toBeGreaterThan(first);
+      mounted.key(`\x1b[<0;10;${first}M`);
+      await mounted.settle();
+      mounted.key(`\x1b[<32;25;${last}M`);
+      await mounted.settle();
+      mounted.store.notice('Transcript changed during selection');
+      await mounted.settle();
+      mounted.key(`\x1b[<0;25;${last}m`);
+      await mounted.settle();
+      expect(clipboard).not.toHaveBeenCalled();
     },
   );
   it('requests enhanced input without a query that could become draft text', async () => {

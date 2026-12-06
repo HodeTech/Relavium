@@ -220,6 +220,7 @@ describe('isBuiltInChatAgent: the whole definition is the built-in one, not a su
 it('recognises all frozen prompts and grants alongside the current definition', () => {
   const [
     latest,
+    beforeSaveGate,
     beforeWorkflow,
     beforeDelegation,
     beforePerspectives,
@@ -232,6 +233,7 @@ it('recognises all frozen prompts and grants alongside the current definition', 
   ] = RECOGNISED_BUILT_IN_DEFINITIONS;
   if (
     latest === undefined ||
+    beforeSaveGate === undefined ||
     beforeWorkflow === undefined ||
     beforeDelegation === undefined ||
     beforePerspectives === undefined ||
@@ -242,21 +244,19 @@ it('recognises all frozen prompts and grants alongside the current definition', 
     foundation === undefined ||
     legacy === undefined
   )
-    throw new Error('Expected ten built-in definitions');
+    throw new Error('Expected eleven built-in definitions');
   expect(createHash('sha256').update(legacy.systemPrompt).digest('hex')).toBe(
     '96d40ca32d8aed31878cf7b62e4e0a3b5f7ca8d760678826746f361e2dbf3e2c',
   );
   const current = buildDefaultChatAgent(DEFAULT_CHAT_MODEL);
   expect(current.system_prompt).toBe(latest.systemPrompt);
   expect(current.tools).toEqual(latest.tools);
+  expect(isBuiltInChatAgent({ ...current, system_prompt: beforeSaveGate.systemPrompt })).toBe(true);
+  expect(current.system_prompt).toContain('Chat does not supply the required save gate');
   // The release before delegation is still the built-in one for a session saved with it; the current grant is
   // that release plus the six delegation tools.
   expect(beforeDelegation.tools).toEqual([...beforePerspectives.tools, 'text_perspectives']);
-  expect(latest.tools).toEqual([
-    ...beforeWorkflow.tools,
-    'author_workflow',
-    'run_workflow',
-  ]);
+  expect(latest.tools).toEqual([...beforeWorkflow.tools, 'author_workflow', 'run_workflow']);
   expect(beforeWorkflow.tools).toEqual([
     ...beforeDelegation.tools,
     'list_agents',

@@ -19,6 +19,24 @@ const ENGLISH_CREATION =
 const TURKISH_CREATION =
   /(?:^|\s)(workflow|iş akışı|agent|ajan)\s+(?:oluştur(?:un|ur\s+musun(?:uz)?|abilir\s+misin(?:iz)?)?|hazırla(?:yın|r\s+mısın(?:ız)?|yabilir\s+misin(?:iz)?)?|tasarla(?:yın|r\s+mısın(?:ız)?|yabilir\s+misin(?:iz)?)?)(?:\s+lütfen)?\s*$/iu;
 
+// A refusal continued with "ve" or "çünkü" is still a refusal.
+// Coordinated nominal phrases such as "hazırlama ve test adımlarını" remain descriptions.
+function turkishContinuedRefusal(description: string): boolean {
+  const verbs = new Set(['oluşturma', 'hazırlama', 'tasarlama']);
+  const nominal = new Set(['adımlarını', 'aşamalarını', 'sürecini', 'yöntemini']);
+  const directive = new Set(['sadece', 'yalnızca', 'önce', 'henüz', 'şimdilik', 'lütfen']);
+  return description.split(/[.!?;\n]/u).some((clause) => {
+    const words = clause.trim().toLocaleLowerCase('tr').split(/\s+/u);
+    const index = words.findIndex((word) => verbs.has(word));
+    if (index < 0) return false;
+    const conjunction = words[index + 1];
+    if (conjunction === 'çünkü') return true;
+    if (conjunction !== 've') return false;
+    const tail = words.slice(index + 2);
+    return directive.has(tail[0] ?? '') || !tail.some((word) => nominal.has(word));
+  });
+}
+
 function selectedCreation(
   description: string,
 ): { readonly kind: AuthoredKind; readonly project: boolean } | undefined {
@@ -31,6 +49,7 @@ function selectedCreation(
     /\b(?:don't|don’t|do not|never)\s+(?:create|build|generate|make|draft)\b(?!\s+(?:(?:a|an|the|any|new|project|yaml)\s+){0,5}files?\s*(?:[.!?,;\n]|$|until\b|before\b|yet\b|on\b|now\b))/iu.test(
       description,
     ) ||
+    turkishContinuedRefusal(description) ||
     /(?:^|\s)(?:oluşturma|hazırlama|tasarlama)(?:\s+(?:henüz|şimdilik|lütfen|sadece|yalnızca))?(?:[.!?,;\n]|$)/iu.test(
       description,
     )

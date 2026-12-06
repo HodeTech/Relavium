@@ -506,9 +506,10 @@ export function inspectionGeometry(
     readonly rows: number;
   },
   readOnly = false,
+  minimumColumns = 112,
 ): InspectionGeometry | undefined {
   const box = popupGeometry({
-    columns: readOnly ? Math.min(size.cols, 112) : size.cols,
+    columns: readOnly ? Math.min(size.cols, Math.max(112, minimumColumns)) : size.cols,
     rows: size.rows,
     kind: 'inspection',
     placement: 'overlay',

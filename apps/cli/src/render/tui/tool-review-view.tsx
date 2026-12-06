@@ -238,7 +238,7 @@ export function ToolReviewHost(
   }, [props.size.cols, props.size.rows, props.store, acknowledgement]);
   // The size the page is projected for: the terminal's for the card, the inspection popup's for the full view and the call list (ADR-0148 §7),
   // from the one geometry that also sizes the popup's frame below.
-  const pageSize = reviewPageSize(review, props.size);
+  const pageSize = reviewPageSize(snapshot, props.size);
   const identity = reviewIdentity(snapshot, pageSize.cols);
   // The rows the card is built from carry glyphs of the table: the plain forms when colour is explicitly off (an absent `color` is the Unicode
   // form, as a view mounted without the prop always drew), and none of them is wider than its Unicode glyph, so the measured frame is the same.
@@ -310,7 +310,7 @@ export function ToolReviewHost(
   // The full view and the call list: the large inspection popup the sheet owns (ADR-0148 §7), the page drawn inside its frame. The terminal
   // fits (checked above), so the popup's geometry exists.
   const detail = review.kind === 'details' && review.screen === 'full';
-  const baseGeometry = inspectionGeometry(props.size, review.kind === 'details');
+  const baseGeometry = inspectionGeometryForReview(snapshot, props.size);
   const top = review.document === undefined ? undefined : topCursor(review.document);
   const compact =
     detail &&
@@ -395,11 +395,29 @@ export function ToolReviewHost(
  * drawn in. Below the popup's floor the terminal's (nothing is drawn there but the refusal).
  */
 export function reviewPageSize(
-  review: ToolReviewState | undefined,
+  snapshot: ChatStoreSnapshot,
   size: { readonly cols: number; readonly rows: number },
 ): { readonly cols: number; readonly rows: number } {
-  if (review === undefined || review.screen === 'card') return size;
-  return inspectionGeometry(size, review.kind === 'details')?.page ?? size;
+  if (snapshot.review === undefined || snapshot.review.screen === 'card') return size;
+  return inspectionGeometryForReview(snapshot, size)?.page ?? size;
+}
+
+// Grow a read-only frame only when the selected tool's complete identity needs
+// more than the preferred width. Approval keeps its original geometry.
+function inspectionGeometryForReview(
+  snapshot: ChatStoreSnapshot,
+  size: { readonly cols: number; readonly rows: number },
+): InspectionGeometry | undefined {
+  const review = snapshot.review;
+  const id =
+    review?.kind === 'details' && review.screen === 'full' && review.callId !== undefined
+      ? snapshot.toolDisplays.get(review.callId)?.toolId
+      : undefined;
+  return inspectionGeometry(
+    size,
+    review?.kind === 'details',
+    id === undefined ? 112 : displayWidth('tool ' + escaped(id)) + 2,
+  );
 }
 
 /**
@@ -497,13 +515,13 @@ export function reviewScreen(
   canCopy: boolean,
   identity: Pick<ReviewPage, 'rows' | 'valid'> | undefined = reviewIdentity(
     snapshot,
-    reviewPageSize(snapshot.review, terminal).cols,
+    reviewPageSize(snapshot, terminal).cols,
   ),
   /** The answer lockout holds the grants now (the store's `answerLock`): the full view's grants row reads `(wait)`. */
   locked = false,
 ): { readonly page: ReviewPage | undefined; readonly chrome: FullChrome | undefined } {
   // The full view's page is projected for the inspection popup it is drawn in (ADR-0148 §7); the card's for the terminal.
-  const size = reviewPageSize(snapshot.review, terminal);
+  const size = reviewPageSize(snapshot, terminal);
   const review = snapshot.review;
   if (review === undefined) return { page: undefined, chrome: undefined };
   if (review.screen !== 'full')

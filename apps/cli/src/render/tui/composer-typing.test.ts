@@ -20,10 +20,18 @@ describe('double-space period', () => {
     'git status',
     'pnpm install',
     'SELECT name FROM users',
+    'select name from users',
+    'README.md',
+    'make test',
   ])('preserves literal spaces in %s', (text) => {
     const typing = createDoubleSpacePeriod();
     const first = typing.append(editorFromText(text), ' ', ' ', 100);
     expect(typing.append(first, ' ', ' ', 200)).toEqual(editorFromText(text + '  '));
+  });
+  it('keeps sentence-initial Select as prose', () => {
+    const typing = createDoubleSpacePeriod();
+    const first = typing.append(editorFromText('Select a file'), ' ', ' ', 100);
+    expect(typing.append(first, ' ', ' ', 200)).toEqual(editorFromText('Select a file. '));
   });
   it('preserves slow, pasted, recalled, and mid-draft spaces', () => {
     const typing = createDoubleSpacePeriod();

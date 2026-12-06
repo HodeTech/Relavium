@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { expect, it } from 'vitest';
 import { startMcpClient } from '@relavium/mcp';
-import { captureIo } from '../test-support.js';
+import { captureIo, CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { runCommand } from './run.js';
 
 function deferred() {
@@ -51,9 +51,16 @@ it('failed MCP startup keeps the command and signal guard until its admitted raw
       global: { json: true, color: false, cwd: dir, configPath: undefined, verbosity: 'normal' },
       providers: {
         keyFor: () => 'synthetic',
-        resolveProvider: () => {
-          throw new Error('unused provider');
-        },
+        // Admission may inspect the route before connecting MCP. No provider
+        // request is allowed to run in this offline startup-failure fixture.
+        resolveProvider: () => ({
+          id: 'openai',
+          supports: CHAT_TEXT_CAPABILITY_FLAGS,
+          generate: () => Promise.reject(new Error('unexpected provider generation')),
+          stream: () => {
+            throw new Error('unexpected provider stream');
+          },
+        }),
       },
       openRunStore: () => {
         opens++;
@@ -94,7 +101,17 @@ it('failed MCP startup keeps the command and signal guard until its admitted raw
     },
   );
   try {
-    await admitted.promise;
+    await Promise.race([
+      admitted.promise,
+      execution.then(
+        () => {
+          throw new Error('Run settled before MCP startup');
+        },
+        (cause: unknown) => {
+          throw cause;
+        },
+      ),
+    ]);
     await boundedFailure.promise;
     await setImmediate();
     expect(settled).toBe(false);

@@ -2841,14 +2841,15 @@ export function createChatLineHandler(
           ? ['Result:', '(the worker returned no final text)']
           : ['Result:', bounded]),
       ...(worker.error === undefined ? [] : [`Error: ${worker.error}`]),
-      ...(outcome.truncated || (result !== undefined && result.length > DELEGATION_DELIVERY_MAX_CHARS)
+      ...(outcome.truncated ||
+      (result !== undefined && result.length > DELEGATION_DELIVERY_MAX_CHARS)
         ? [
             '[The delivery is truncated. The activity view has the worker’s recorded text, itself bounded to its first 32,000 characters.]',
           ]
         : []),
       ...(worker.source === 'ephemeral'
         ? [
-            '[This was a one-off specialist. If it is likely reusable, ask the user whether to save it, then use save_agent (the save is separately approved).]',
+            '[This was a one-off specialist. If the person wants a reusable definition, direct them to operator-owned authoring for review; do not save it automatically.]',
           ]
         : []),
       worker.status === 'completed'
@@ -2878,6 +2879,7 @@ export function createChatLineHandler(
       cancelled ||
       delegationHost === undefined ||
       delegatedDeliveryRunning ||
+      delegatedDeliveryFailures >= 3 ||
       delegatedDeliveryTimer !== undefined ||
       (pendingDelegated.length === 0 && pendingQuestions.length === 0)
     )
@@ -2916,7 +2918,9 @@ export function createChatLineHandler(
             const message = await deps.launchWorkflow(request);
             if (message !== '') emitOutput(message);
           } catch (cause) {
-            emitOutput(`The workflow launch could not be opened. ${toUserFacing(faultToShow(cause)).message}`);
+            emitOutput(
+              `The workflow launch could not be opened. ${toUserFacing(faultToShow(cause)).message}`,
+            );
           }
         }
       }
@@ -2928,14 +2932,12 @@ export function createChatLineHandler(
   function enqueueDelegatedResult(outcome: DelegatedOutcome): void {
     if (stop || cancelled) return;
     pendingDelegated.push(outcome);
-    delegatedDeliveryFailures = 0;
     scheduleDelegatedDelivery();
   }
 
   function enqueueDelegatedQuestion(question: DelegatedQuestion): void {
     if (stop || cancelled) return;
     pendingQuestions.push(question);
-    delegatedDeliveryFailures = 0;
     scheduleDelegatedDelivery();
   }
 
@@ -2951,6 +2953,7 @@ export function createChatLineHandler(
       (!interactive && deps.surface !== 'home-chat') ||
       turnInFlight ||
       delegatedDeliveryRunning ||
+      delegatedDeliveryFailures >= 3 ||
       (pendingDelegated.length === 0 && pendingQuestions.length === 0)
     )
       return;
@@ -2972,13 +2975,13 @@ export function createChatLineHandler(
       ...batch.map(renderDelegatedOutcome),
     ];
     if (frames.length === 0) {
-      if (pendingDelegated.length > 0 || pendingQuestions.length > 0)
-        scheduleDelegatedDelivery(0);
+      if (pendingDelegated.length > 0 || pendingQuestions.length > 0) scheduleDelegatedDelivery(0);
       return;
     }
     delegatedDeliveryRunning = true;
     const before = built.session.completedTurnCount;
     const count = frames.length;
+    let threw = false;
     try {
       emitOutput(
         questions.length > 0
@@ -3001,27 +3004,25 @@ export function createChatLineHandler(
         undefined,
         'delegated',
       );
-      delegatedDeliveryFailures = 0;
+      if (built.session.completedTurnCount !== before) delegatedDeliveryFailures = 0;
     } catch {
       // A delivery fault must not end the chat; the result stays recorded in /activity and the transcript says so.
       emitOutput('A worker result could not be delivered. Open /activity to read it.');
+      threw = true;
       delegatedDeliveryFailures += 1;
     } finally {
       delegatedDeliveryRunning = false;
-      if (
-        (pendingDelegated.length > 0 || pendingQuestions.length > 0) &&
-        delegatedDeliveryFailures < 3
-      )
-        scheduleDelegatedDelivery(500);
     }
     // If the engine refused the turn before egress, keep the batch for the next safe boundary instead of
     // dropping work the person may still be waiting for. `completedTurnCount` is the only honest witness.
     if (built.session.completedTurnCount === before && count > 0 && !stop && !cancelled) {
       pendingQuestions.unshift(...questions);
       pendingDelegated.unshift(...batch);
-      delegatedDeliveryFailures += 1;
-      if (delegatedDeliveryFailures < 3) scheduleDelegatedDelivery(1_000);
-    }
+      if (!threw) delegatedDeliveryFailures += 1;
+      if (delegatedDeliveryFailures >= 3 && !threw)
+        emitOutput('Worker delivery paused after repeated unsuccessful turns. Open /activity.');
+      scheduleDelegatedDelivery(1_000);
+    } else scheduleDelegatedDelivery(500);
   }
 
   const delegationHost: DelegationHost | undefined =
@@ -3701,8 +3702,7 @@ export function createChatLineHandler(
       }
       if (tokenCap !== undefined && tokenCap > 0) {
         const record = opened.store.loadSession(built.sessionId);
-        const used =
-          record === undefined ? 0 : record.totalInputTokens + record.totalOutputTokens;
+        const used = record === undefined ? 0 : record.totalInputTokens + record.totalOutputTokens;
         if (used >= tokenCap) {
           emitOutput(
             `This chat has used ${String(used)} of its ${String(tokenCap)}-token budget. Raise [chat].max_total_tokens or start a new chat.`,
@@ -3730,8 +3730,7 @@ export function createChatLineHandler(
     const deliveryGuard = kind === 'delegated';
     const deliveryMode: ChatMode =
       modeForDelivery === 'auto' || modeForDelivery === 'accept-edits' ? 'ask' : modeForDelivery;
-    if (deliveryGuard)
-      modeControl.applyTurnPolicy(deliveryMode, { ignoreStandingGrants: true });
+    if (deliveryGuard) modeControl.applyTurnPolicy(deliveryMode, { ignoreStandingGrants: true });
     built.notes?.ready();
     built.notes?.setMode(store.getSnapshot().mode);
     built.notes?.setNotice((message) => {

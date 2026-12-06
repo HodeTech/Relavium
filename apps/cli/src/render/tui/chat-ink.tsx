@@ -1571,14 +1571,14 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
         props.hidden !== true &&
         props.displaySuspended !== true &&
         props.paletteOpen !== true && (
-        <AgentsPanel
-          workers={workers}
-          state={agentsPanel}
-          nowMs={props.nowMs}
-          color={color}
-          running={running}
-        />
-      )}
+          <AgentsPanel
+            workers={workers}
+            state={agentsPanel}
+            nowMs={props.nowMs}
+            color={color}
+            running={running}
+          />
+        )}
 
       {/* The prompt block (ADR-0146 §4): a blank row, the prompt, a thin rule, the status line, the hint. While a turn runs the in-flight turn
           stands where the prompt would (below), and the rule, the status line and the hint stay. A docked sheet takes the block's place
@@ -2867,7 +2867,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
     const grid = chatGrid(windowSize.columns);
     const rows = transcriptRows(transcript, grid, snapshot.color, snapshot.toolDisplays);
-    if (!groups.canCopyAnchor(state.anchor.line, rows)) {
+    if (!groups.canCopyAnchor(state.anchor.line, rows, snapshot.state.transcript)) {
       applySelection(undefined);
       return;
     }
@@ -3389,11 +3389,16 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       case 'append':
         if (hasLossyNoteInput(char, action.char)) invalidateNoteInput();
         if (isUnmarkedBulkInput(char)) reviewerBulkInput.current = true;
-        applyEditor((current) =>
-          plainTypedSpace(char, key)
-            ? doubleSpace.append(current, action.char, char, performance.now())
-            : applyEditorAction(current, action),
-        );
+        if (plainTypedSpace(char, key)) {
+          const next = doubleSpace.append(
+            editorRef.current,
+            action.char,
+            char,
+            performance.now(),
+            (deleted) => applyEditor(() => deleted),
+          );
+          applyEditor(() => next);
+        } else applyEditor((current) => applyEditorAction(current, action));
         return;
       case 'backspace':
       case 'newline':

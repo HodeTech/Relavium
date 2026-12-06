@@ -152,12 +152,17 @@ export function useToolGroups(owner: ChatStoreController | undefined) {
     cancelClick: () => {
       pressed.current = undefined;
     },
-    canCopyAnchor: (line: number, rows: readonly DisplayLine[]) => {
+    canCopyAnchor: (
+      line: number,
+      rows: readonly DisplayLine[],
+      source: readonly TranscriptEntry[],
+    ) => {
       const pin = anchor.current;
       return (
-        pin?.owner !== owner ||
         pin === undefined ||
-        sameSelectionAnchor(pin.frame.lines[line], rows[line])
+        (pin.owner === owner &&
+          pin.frame.source === source &&
+          sameSelectionAnchor(pin.frame.lines[line], rows[line]))
       );
     },
     routeClick: (event: MouseEvent, geometry: ViewportGeometry) => {
@@ -169,10 +174,7 @@ export function useToolGroups(owner: ChatStoreController | undefined) {
       const action = frame === undefined ? undefined : toolActionAt(frame, geometry, event);
       if (event.kind === 'press') {
         anchor.current =
-          owner !== undefined &&
-          frame !== undefined &&
-          frame.source === owner.getSnapshot().state.transcript &&
-          event.button === 'left'
+          owner !== undefined && frame !== undefined && event.button === 'left'
             ? { owner, frame }
             : undefined;
         pressed.current =

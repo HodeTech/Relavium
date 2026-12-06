@@ -83,9 +83,10 @@ function openWorker(
   request: ReportOpenRequest,
   context: PopupContext,
   port: HostedActivityPort,
-  worker: DelegationSnapshot,
+  selected: DelegationSnapshot,
 ): PopupOpenResult {
-  const read = port.delegations?.result(worker.id);
+  const read = port.delegations?.result(selected.id);
+  const worker = read?.status === 'ok' ? read.worker : selected;
   const result = read?.status === 'ok' ? read.result : undefined;
   const reportLines = workerReport(worker, result);
   const rows = [

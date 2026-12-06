@@ -959,7 +959,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
     const grid = chatGrid(size.cols);
     const rows = transcriptRows(transcript, grid, snapshot.color, snapshot.toolDisplays);
-    if (!groups.canCopyAnchor(state_.anchor.line, rows)) {
+    if (!groups.canCopyAnchor(state_.anchor.line, rows, snapshot.state.transcript)) {
       applySelection(undefined);
       return;
     }

@@ -3818,7 +3818,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // keeps its trimmed message and the attachment path is unchanged.
     const submitted =
       consumed.length === 0 && directAuthoringRequest(draft) !== undefined ? draft : message;
-    const source = withSubmittedFileTouches(notesSource(draft), consumed);
+    const draftSource = notesSource(draft);
+    const source = withSubmittedFileTouches(draftSource, consumed);
     submitEpoch += 1; // the draft is consumed: a `@` read still on its way must not splice its marker into the empty prompt
     // The message that starts the chat is recallable via Up in it (the input history is in memory only).
     history = recordHistory(history, trimmed);
@@ -3876,11 +3877,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         });
         // The transition resets input provenance; restore it only for the returned draft.
         if (restorable) {
-          noteEvidenceIneligible = source === undefined || source.noteEligible === false;
+          noteEvidenceIneligible = draftSource === undefined || draftSource.noteEligible === false;
           literalEvidenceIneligible =
-            source === undefined ||
-            (source.noteEligible === false && source.literalEligible !== true);
-          reviewerBulkInput = source?.reviewerEligible === false && source.literalEligible !== true;
+            draftSource === undefined ||
+            (draftSource.noteEligible === false && draftSource.literalEligible !== true);
+          reviewerBulkInput =
+            draftSource?.reviewerEligible === false && draftSource.literalEligible !== true;
         }
       },
     );
@@ -4998,7 +5000,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         }
         const next =
           action.kind === 'append' && plainTypedSpace(raw, key)
-            ? doubleSpace.append(state.input, action.char, raw, interruptNow())
+            ? doubleSpace.append(state.input, action.char, raw, interruptNow(), (deleted) =>
+                set({ input: deleted }),
+              )
             : applyEditorAction(state.input, action);
         if (next === state.input) return; // a no-op edit must not reset the history draft or re-render
         history = resetHistoryNav(history); // a real text edit ends history navigation
@@ -5080,7 +5084,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       const current = active.store.getSnapshot().agentsPanel;
       const selected = Math.max(0, Math.min(current.selected, dockWorkers.length - 1));
       const plain = key.ctrl !== true && key.meta !== true && key.shift !== true;
-      if (!approvalPending && !current.open && key.downArrow === true && plain) {
+      if (!current.open && key.downArrow === true && plain) {
         active.store.setAgentsPanel(true, selected, dockWorkers.length);
         return;
       }
@@ -5320,7 +5324,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         }
         const next =
           action.kind === 'append' && plainTypedSpace(input, key)
-            ? doubleSpace.append(state.input, action.char, input, interruptNow())
+            ? doubleSpace.append(state.input, action.char, input, interruptNow(), (deleted) =>
+                set({ input: deleted }),
+              )
             : applyEditorAction(state.input, action);
         if (next === state.input) return;
         set({ input: next, notice: undefined });

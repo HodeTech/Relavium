@@ -265,7 +265,9 @@ function renderNestedOutcome(outcome: DelegatedOutcome): string {
         ? ['Result:', '(the worker returned no final text)']
         : ['Result:', outcome.result]),
     ...(worker.error === undefined ? [] : [`Error: ${worker.error}`]),
-    ...(outcome.truncated ? ['[The result is bounded; delegation_status has the recorded text.]'] : []),
+    ...(outcome.truncated
+      ? ['[The result is bounded; delegation_status has the recorded text.]']
+      : []),
     '[Continue your task with this result. If the worker reports a missing decision, ask the user through your own ask_user tool, then answer it with delegation_control action="answer".]',
   ].join('\n');
 }
@@ -334,8 +336,7 @@ export class DelegationHost {
     this.#depth = options.depth ?? 0;
     this.#maxDepth = options.maxDepth ?? DELEGATION_DEFAULT_MAX_DEPTH;
     this.#tree =
-      options.tree ??
-      new DelegationTree(options.maxActive ?? DELEGATION_DEFAULT_MAX_ACTIVE);
+      options.tree ?? new DelegationTree(options.maxActive ?? DELEGATION_DEFAULT_MAX_ACTIVE);
     options.signal?.addEventListener('abort', this.#onAbort, { once: true });
   }
 
@@ -435,12 +436,8 @@ export class DelegationHost {
         homeDir: this.#options.homeDir,
       });
     } catch {
-      // A catalog read fault is not a reason to break the chat; the model can still start an ephemeral
-      // specialist. The operator sees the fault on the catalog's own surfaces (/workflows, /agents).
-      this.#options.onProgress(
-        'The agent catalog could not be read; delegated workers can still be started.',
-      );
-      return [];
+      this.#options.onProgress('The agent catalog could not be read.');
+      throw new CliError('invalid_invocation', 'The agent catalog could not be read.');
     }
   }
 
@@ -754,8 +751,7 @@ export class DelegationHost {
         ...(childPort === undefined ? {} : { delegation: childPort.delegates }),
       });
       if (this.#closed || worker.status === 'stopped') {
-        await built.closeMcp?.().catch(() => undefined);
-        await built.closeOutputStore?.().catch(() => undefined);
+        await this.#closeChildResources(built);
         if (this.#closed) throw new CliError('invalid_invocation', 'This chat is closing.');
         return;
       }
@@ -1002,11 +998,7 @@ export class DelegationHost {
   async #drainDescendants(worker: Worker): Promise<void> {
     const nested = worker.nested;
     if (nested === undefined) return;
-    while (
-      !this.#closed &&
-      worker.status !== 'stopped' &&
-      worker.status !== 'failed'
-    ) {
+    while (!this.#closed && worker.status !== 'stopped' && worker.status !== 'failed') {
       const live = nested
         .list()
         .some((entry) => entry.status === 'starting' || entry.status === 'running');
@@ -1023,11 +1015,7 @@ export class DelegationHost {
 
   async #sendChildTurn(worker: Worker, text: string): Promise<boolean> {
     const built = worker.built;
-    if (
-      built === undefined ||
-      worker.status === 'stopped' ||
-      worker.status === 'failed'
-    )
+    if (built === undefined || worker.status === 'stopped' || worker.status === 'failed')
       return false;
     worker.status = 'running';
     worker.turnRunning = true;
@@ -1067,6 +1055,10 @@ export class DelegationHost {
           worker.costMicrocents = event.cumulativeCostMicrocents;
         return;
       case 'session:turn_completed': {
+        worker.tokens = {
+          input: worker.tokens.input + event.tokensUsed.input,
+          output: worker.tokens.output + event.tokensUsed.output,
+        };
         // A timeout or operator stop already settled the worker; a completion the cancellation raced with must not
         // turn a recorded failure or stop into a success.
         if (worker.status === 'failed' || worker.status === 'stopped') return;
@@ -1078,10 +1070,6 @@ export class DelegationHost {
           worker.lastTurn = { status: 'stopped' };
           return;
         }
-        worker.tokens = {
-          input: worker.tokens.input + event.tokensUsed.input,
-          output: worker.tokens.output + event.tokensUsed.output,
-        };
         const bounded = boundedResult(worker.assistantText);
         worker.lastTurn = {
           status: 'completed',
@@ -1209,9 +1197,29 @@ export class DelegationHost {
     // The child's host work is registered under the parent's work owner, so the parent's teardown already
     // joins it; this chain still closes the child's own output store and MCP connections (none today).
     void (built.whenHostSafeToClose?.() ?? Promise.resolve())
-      .then(() => built.closeMcp?.())
-      .then(() => built.closeOutputStore?.())
-      .catch(() => undefined);
+      .then(() => this.#closeChildResources(built))
+      .catch(() => this.#cleanupNotice('Worker host closure could not be confirmed.'));
+  }
+
+  #cleanupNotice(message: string): void {
+    try {
+      this.#options.onProgress(message);
+    } catch {
+      // A failed diagnostic must not suppress independent cleanup.
+    }
+  }
+
+  async #closeChildResources(built: DelegatedChildSession): Promise<void> {
+    try {
+      await built.closeMcp?.();
+    } catch {
+      this.#cleanupNotice('Worker MCP cleanup failed.');
+    }
+    try {
+      await built.closeOutputStore?.();
+    } catch {
+      this.#cleanupNotice('Worker output-store cleanup failed.');
+    }
   }
 
   /** A configured cap is positive; `0` is the config's unbounded value, exactly as the session governor reads it. */
@@ -1248,7 +1256,9 @@ export class DelegationHost {
         ? {}
         : { tools: [...worker.agent.tools] }),
       ...(worker.error === undefined ? {} : { error: worker.error }),
-      ...(worker.question === undefined ? {} : { question: this.#questionText(worker.question.request) }),
+      ...(worker.question === undefined
+        ? {}
+        : { question: this.#questionText(worker.question.request) }),
     };
   }
 
