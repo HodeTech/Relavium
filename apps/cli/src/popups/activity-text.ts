@@ -107,14 +107,17 @@ function fieldValueLines(key: string, value: unknown, indent: string, width: num
   const simple = scalarText(value);
   if (simple !== undefined)
     return simple.includes('\n')
-      ? [`${indent}${sanitizeUntrustedInline(key)}:`, ...prose(simple, `${indent}${INDENT}`, width)]
+      ? [
+          ...wrapHanging(`${indent}${sanitizeUntrustedInline(key)}:`, width, displayWidth(indent)),
+          ...prose(simple, `${indent}${INDENT}`, width),
+        ]
       : labelled(key, sanitizeUntrusted(simple), indent, width);
   if (Array.isArray(value) && value.every((item) => scalarText(item) !== undefined)) {
     const joined = value.map((item) => scalarText(item) ?? '').join(', ');
     return labelled(key, joined === '' ? 'none' : sanitizeUntrusted(joined), indent, width);
   }
   return [
-    `${indent}${sanitizeUntrustedInline(key)}:`,
+    ...wrapHanging(`${indent}${sanitizeUntrustedInline(key)}:`, width, displayWidth(indent)),
     ...valueLines(value, `${indent}${INDENT}`, width),
   ];
 }
