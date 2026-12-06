@@ -213,14 +213,34 @@ The [portable definition decoder](../../reference/shared-core/provider-and-model
 and [draft storage](../../reference/shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed)
 landed together in `3f1ab0eb0`. Validation is offline. Import saves an
 inactive draft and preserves an existing connection or conflicting draft.
-The built CLI was exercised with competing imports against a fresh operator
-home. Exactly one definition was saved and inspection returned its digest
-and revision on a fresh invocation.
+The first review corrections are in `9b4bfe3d7`. The second review
+corrections and completed portable workflow are in `83058efc9`. Operators
+can scaffold, validate, import, inspect a named route and export to the
+other portable format. The binary exercised competing imports against a
+fresh operator home, stable reimport and refusal to overwrite a destination.
+Inspection identifies the saved revision and the proposed route digest.
 
-Step 2 remains open for normalized route preview and approval, credential
-ownership and rotation, portable scaffold and export, compatible history and
-defaults, and integration with the settled authoring facts port. The
-admitted route, protocol and cost gates still govern runtime enablement.
+Two independent review rounds covered schema and migration compatibility,
+terminal and machine behavior, and the packaged command boundary.
+Separate D64 review and targeted rechecks covered parser bounds, decoded
+credential screening, local file admission and native cleanup. The new
+commands reject linked registry entries and check identity around SQLite
+operations. These checks inherit the pathname race in the current native
+storage and file publication helpers. The remaining case requires a
+concurrent change to the operator-owned directory or a file stored there.
+The draft has no active registration or network permission.
+
+The exact `83058efc9` tree passed all 28 tasks in the lint, type check and
+test gate, all seven build tasks and the CLI bundle closure check. The CLI
+suite passed 32,531 tests and reported 83 skips. The offline validation and
+scaffold closures load only parser dependencies and built-ins. An
+independent migration check used a pre-0031 home and preserved its legacy
+provider row through import and upgrade.
+
+Step 2 remains open for route approval, credential ownership and rotation,
+compatible history and defaults, and integration with the settled authoring
+facts port. The admitted route, protocol and cost gates still govern runtime
+enablement.
 
 ### Units and dependencies
 
