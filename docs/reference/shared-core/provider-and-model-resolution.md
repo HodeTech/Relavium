@@ -312,7 +312,9 @@ and policy digests are bound on admission. On each approval attempt, the CLI
 reads the policy and checks its exact digest after acquiring the SQLite write
 lock. Lock retries yield to cancellation. Approval uses an initialized registry
 so permission changes and migrations stay outside the approval transaction.
-The host rechecks operation, expiry and policy revision before dispatch.
+The writer verifies the [local registry permissions](database-schema.md#encryption-at-rest)
+before opening and under the write lock. The host rechecks operation, expiry
+and policy revision before dispatch.
 A missing or changed policy
 causes a local refusal until re-admitted. Interactive approvals and existing
 built-in defaults do not require a headless policy file.

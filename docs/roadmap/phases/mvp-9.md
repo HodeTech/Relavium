@@ -1,6 +1,6 @@
 # MVP-9 — Provider, model and MCP management
 
-- **Status**: The offline publisher and provider discovery checkpoints have landed. Step 2 is in progress on `development`.
+- **Status**: The offline publisher, provider discovery, draft and route approval checkpoints have landed. Step 2 continues on `development`.
 - **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
 - **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
 
@@ -247,10 +247,37 @@ scaffold closures load only parser dependencies and built-ins. An
 independent migration check used a pre-0031 home and preserved its legacy
 provider row through import and upgrade.
 
-Step 2 remains open for route approval, credential ownership and rotation,
-compatible history and defaults, and integration with the settled authoring
-facts port. The admitted route, protocol and cost gates still govern runtime
-enablement.
+#### Provider route approval checkpoint — 2026-12-07
+
+The [CLI route review](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands-proposed)
+and its [approval lifecycle](../../reference/shared-core/provider-and-model-resolution.md#approval-and-credential-lifecycle)
+landed in `65669036c`. The first independent review and security corrections
+are in `97a06c390`. The second independent review corrections are in
+`f15cdf9`. This checkpoint records the exact route and the
+chosen credential source. Connections still require custody and runtime
+qualification.
+
+Two independent review rounds covered transaction admission, schema and
+revision integrity, terminal review and machine outcomes. A separate D64
+sitting and its targeted recheck verified the policy and authority boundaries.
+The POSIX writer checks registry ownership and permissions before opening and
+again inside the write lock. Windows continues to use the profile ACL for
+local history and offers interactive review. The headless policy path requires
+verified policy file ownership.
+
+The final candidate passed repository lint, type checks, workspace tests,
+build and the CLI bundle closure check (32,539 CLI tests and 83 skips).
+A packaged macOS terminal exercise covered explicit approve and Cancel, paged review with the
+origin on each page, resize and restore before confirmation, SIGINT during a
+competing SQLite write, and refusal for shared registry permissions. The
+headless exercise covered exact policy matching, repeat approval without a new
+revision, refusal for extended ACL grants and the distinction between a pending
+migration and damage to committed schema. The tests used synthetic
+definitions and operator homes.
+
+Step 2 continues with fresh route-bound credential custody and rotation,
+history and defaults, and the settled authoring facts port. Protocol qualification
+and the spend gates remain prerequisites for new provider traffic.
 
 ### Units and dependencies
 
