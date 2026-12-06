@@ -118,8 +118,10 @@ function inlineDetail(run: InlineWorkflowSnapshot): string {
 }
 
 function inlineReport(run: InlineWorkflowSnapshot): readonly string[] {
-  const outputs =
-    run.outputs === undefined ? [] : ['', 'Outputs:', ...JSON.stringify(run.outputs, null, 2).split('\n')];
+  const rawOutputs = run.outputs === undefined ? '' : JSON.stringify(run.outputs, null, 2);
+  const boundedOutputs =
+    rawOutputs.length <= 24_000 ? rawOutputs : `${rawOutputs.slice(0, 23_999)}…`;
+  const outputs = run.outputs === undefined ? [] : ['', 'Outputs:', ...boundedOutputs.split('\n')];
   const lines = [
     `Workflow: ${run.workflowId}`,
     `Id: ${run.id}`,
