@@ -1,6 +1,6 @@
 # MVP-9 — Provider, model and MCP management
 
-- **Status**: Scope directed by the maintainer on 2026-12-04. Design and acceptance plan proposed.
+- **Status**: Implementation started. The offline publisher and provider discovery checkpoints are recorded below.
 - **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
 - **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
 
@@ -176,6 +176,35 @@ For the Relavium documentation change, lint, type checking and build passed
 in the isolated checkout. The full test gate remained red on CLI mouse
 selection in Chat and Home. The same two assertions failed in a clean
 `2c2cf0f9e` checkout without the catalog documentation changes.
+
+#### Provider discovery checkpoint — 2026-12-06
+
+The isolated `codex/mvp-9-provider-model-management` branch started at local
+`development` commit `6e0e6117b`. Commit `b3944e7ac` records the maintainer's
+approval of ADRs 0186 and 0188. The initial discovery safeguard (`c504e839c`)
+and its review corrections (`c1eda75a8`, `2dbf268de`, `45372dd81`) make model
+refresh retain the registered destination and previous models when the connection
+changes or the refresh is cancelled. Discovery rechecks registration at request
+and commit boundaries and retries the complete SQLite write. The model picker
+gives a recovery action for each affected connection. Legacy native routes with
+the supported trailing-slash spelling still refresh in place. Unsupported custom
+destinations for native profiles keep their records and show how to continue.
+
+Two independent review rounds, separate D64 security reviews and a targeted
+follow-up verified the fixes. The reviewed code at `45372dd81` passed 221
+focused CLI and DB tests, scoped lint and type checking, and build across
+all seven packages. The terminal tests verify recovery at 80×24.
+
+The full lint, type checking and test gate completed 27 of 28 tasks. The CLI
+suite passed 32,437 tests, skipped 83 and failed two mouse-selection tests
+in Chat and Home. Both failures reproduced with the same assertions in a
+clean checkout of `6e0e6117b`.
+
+This checkpoint covers an independent part of Step 2. The versioned registry,
+credential rotation and explicit route rebind, history migration and authoring
+integration remain in Step 2. The shared authoring and session changes are
+still active in MVP-6's `development` work. Resume that integration from its
+accepted checkpoint before taking on the dependent steps.
 
 ### Units and dependencies
 
