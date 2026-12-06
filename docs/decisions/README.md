@@ -229,9 +229,9 @@ flowchart TD
 | 0183 | [macOS command qualification requires complete workload custody](0183-macos-command-qualification-requires-complete-workload-custody.md) | Accepted, amended by 0185 | 2026-12-04 |
 | 0184 | [Enable the first managed Node confinement profiles](0184-enable-the-first-managed-node-confinement-profiles.md) | Accepted | 2026-12-04 |
 | 0185 | [Confine eligible commands from the current project](0185-confine-eligible-commands-from-the-current-project.md) | Accepted, amended by 0189 | 2026-12-04 |
-| 0186 | [Provider identities resolve to approved routes](0186-provider-identities-resolve-to-approved-routes.md) | Proposed | 2026-12-04 |
+| 0186 | [Provider identities resolve to approved routes](0186-provider-identities-resolve-to-approved-routes.md) | Accepted | 2026-12-04 |
 | 0187 | [The model catalog is separately published and verified](0187-model-catalog-is-independently-published-and-verified.md) | Accepted | 2026-12-04 |
-| 0188 | [Model spend uses the approved route and records its basis](0188-model-spend-uses-the-approved-route-and-records-its-basis.md) | Proposed | 2026-12-04 |
+| 0188 | [Model spend uses the approved route and records its basis](0188-model-spend-uses-the-approved-route-and-records-its-basis.md) | Accepted | 2026-12-04 |
 | 0189 | [Enable the first current-project Node confinement profile](0189-enable-the-first-current-project-node-confinement-profile.md) | Accepted | 2026-12-04 |
 | 0190 | [Skills use the slash picker and reviewed imports](0190-skills-use-the-slash-picker-and-reviewed-imports.md) | Accepted | 2026-12-04 |
 | 0191 | [Settings controls automatic context compaction](0191-settings-controls-automatic-context-compaction.md) | Accepted | 2026-12-04 |

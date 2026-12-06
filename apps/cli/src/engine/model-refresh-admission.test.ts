@@ -29,7 +29,7 @@ function fixture(fatal: boolean, clockFault = false) {
   });
   const get = vi.fn((id: string) => {
     entered.push({ kind: `store:${id}`, stopped: owner.signal.aborted });
-    return { id };
+    return undefined;
   });
   const resolveProvider = vi.fn(() => undefined);
   const service = createModelRefreshService({
@@ -40,6 +40,7 @@ function fixture(fatal: boolean, clockFault = false) {
     keyFor,
     now,
     resolveProvider,
+    atomically: (write) => write(),
     providerStore: { get, upsert: () => ({ id: 'synthetic' }) },
     catalogStore: {
       providerRefreshedAt: () => undefined,
@@ -62,7 +63,9 @@ describe('catalog refresh original-owner admission', () => {
         expect(outcome, 'CATALOG_FATAL_KEY_STOPS_CANDIDATE_ADMISSION').toEqual({ stopped: true });
         expect(f.keyFor.mock.calls.map(([id]) => id)).toEqual(['anthropic']);
         expect(f.entered.some((event) => event.stopped)).toBe(false);
-        expect(f.get).not.toHaveBeenCalled();
+        expect(f.get.mock.calls.map(([id]) => id)).toEqual(
+          method === 'refresh' ? ['anthropic'] : [],
+        );
         expect(f.resolveProvider).not.toHaveBeenCalled();
         expect(f.registry.observations.exitCode()).toBe(9);
         expect(f.registry.budget.deadline()).toBe(3000);

@@ -227,6 +227,40 @@ describe('the line above the rows (the refresh never blocks, and says so: ADR-00
     });
   });
 
+  it.each(['warm', 'empty'] as const)(
+    'renders mixed refresh failures and remedies at 80×24 (%s)',
+    (state) => {
+      const geometry = popupGeometry({
+        columns: 80,
+        rows: 24,
+        kind: 'standard',
+        placement: 'overlay',
+        rail: true,
+      });
+      if (!geometry.fits) throw new Error('The standard popup must fit.');
+      const content = modelsListContent(
+        state === 'warm' ? view : { entries: [], refreshedAt: undefined },
+        undefined,
+        {
+          kind: 'failed',
+          providers: ['anthropic'],
+          restartProviders: ['openai'],
+          retryProviders: ['deepseek'],
+          unsupportedProviders: ['gemini'],
+        },
+        NOW,
+        (id) => (id === 'deepseek' ? 'DeepSeek' : NAME(id)),
+      );
+      const output = popupBody(content, { selected: 0, offset: 0 }, geometry)
+        .lines.map((line) => line.text)
+        .join(' ');
+      expect(output).toContain('Restart Relavium to refresh · OpenAI');
+      expect(output).toContain('Refresh again · DeepSeek');
+      expect(output).toContain('use another connection · Gemini');
+      expect(output).toContain("couldn't refresh Anthropic");
+    },
+  );
+
   it('an empty catalog is the loading state while a refresh fills it, and the empty state after: what to do, in the TUI', () => {
     const empty = { entries: [], refreshedAt: undefined };
     expect(modelsListContent(empty, undefined, { kind: 'refreshing' }, NOW, NAME)).toBe(

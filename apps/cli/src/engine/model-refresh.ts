@@ -1,11 +1,16 @@
-import type { ModelCatalogLiveModel, ReplaceProviderModelsResult } from '@relavium/db';
-import { byCodeUnit } from '@relavium/shared';
 import type {
-  AbortSignalLike,
-  LlmInvocationOptions,
-  LlmProvider,
-  ModelListing,
-  ProviderId,
+  ModelCatalogLiveModel,
+  ProviderRecord,
+  ReplaceProviderModelsResult,
+} from '@relavium/db';
+import { byCodeUnit } from '@relavium/shared';
+import {
+  providerKind,
+  type AbortSignalLike,
+  type LlmInvocationOptions,
+  type LlmProvider,
+  type ModelListing,
+  type ProviderId,
 } from '@relavium/llm';
 
 import { keyHint } from './providers.js';
@@ -51,6 +56,8 @@ export interface RefreshProviderResult {
   readonly deactivated?: number;
   /** A SECRET-FREE failure reason (the seam already redacts) — present only on `failed`. */
   readonly error?: string;
+  /** A controlled recovery reason. Foreign provider errors are never used to choose a UI action. */
+  readonly reason?: 'connection-changed' | 'registration-changed' | 'unsupported-endpoint';
 }
 
 /** The whole-refresh report: one {@link RefreshProviderResult} per considered provider, ordered by provider id. */
@@ -72,14 +79,19 @@ export interface RefreshProviderMeta {
   readonly baseUrl: string;
 }
 
-/** The narrow provider-store surface the refresh needs (the FK-target row lifecycle only). */
+type RefreshRegistration = Pick<
+  ProviderRecord,
+  'id' | 'baseUrl' | 'apiKeyKeychainRef' | 'updatedAt'
+>;
+
+/** The narrow provider-store surface the refresh needs (an existing binding or a new FK target). */
 export interface RefreshProviderStore {
   readonly upsert: (input: {
     readonly name: string;
     readonly displayName: string;
     readonly baseUrl: string;
   }) => { readonly id: string };
-  readonly get: (name: string) => { readonly id: string } | undefined;
+  readonly get: (name: string) => RefreshRegistration | undefined;
 }
 
 /** The narrow catalog-store surface the refresh needs (the S4 live-refresh write + the freshness read). The
@@ -106,6 +118,10 @@ export interface ModelRefreshDeps {
   /** Resolve a provider's key (keychain → env → throw). Thrown ⇒ the provider is skipped (`skipped-no-key`). */
   readonly keyFor: (id: ProviderId) => string;
   readonly providerStore: RefreshProviderStore;
+  /** Holds the registration check and live-model replacement in one local write transaction. */
+  readonly atomically: <T>(write: () => T) => T;
+  /** The host adapter's pinned base, independent from newer registry reads. */
+  readonly discoveryBaseUrl?: (id: ProviderId) => string;
   readonly catalogStore: RefreshCatalogStore;
   /** The provider ids to consider by default (production: `KNOWN_PROVIDER_IDS`). */
   readonly knownProviderIds: readonly ProviderId[];
@@ -185,6 +201,56 @@ function maxDefined(a: number | undefined, b: number | undefined): number | unde
   return Math.max(a, b);
 }
 
+const CHANGED_CONNECTION =
+  'Provider connection changed. Restart Relavium or rerun the command, then refresh models.';
+const CHANGED_REGISTRATION = 'Provider registration changed. Refresh models again.';
+
+function sameRegistration(
+  before: RefreshRegistration | undefined,
+  after: RefreshRegistration | undefined,
+): boolean {
+  return (
+    before?.id === after?.id &&
+    before?.baseUrl === after?.baseUrl &&
+    before?.apiKeyKeychainRef === after?.apiKeyKeychainRef &&
+    before?.updatedAt === after?.updatedAt
+  );
+}
+
+function registrationConflict(
+  provider: ProviderId,
+  before: RefreshRegistration | undefined,
+  after: RefreshRegistration | undefined,
+  pinnedBase: string,
+  defaultBase: string,
+): RefreshProviderResult | undefined {
+  const currentBase = after?.baseUrl ?? defaultBase;
+  // The published client stored official URLs verbatim, including the optional trailing slash.
+  const isSameBase =
+    pinnedBase === currentBase || (pinnedBase === defaultBase && currentBase === `${defaultBase}/`);
+  if (!isSameBase) {
+    if (currentBase !== defaultBase && providerKind(provider) !== 'openai-compatible') {
+      return {
+        provider,
+        status: 'failed',
+        error:
+          'This client cannot discover models at the stored custom endpoint. Choose a compatible provider connection.',
+        reason: 'unsupported-endpoint',
+      };
+    }
+    return { provider, status: 'failed', error: CHANGED_CONNECTION, reason: 'connection-changed' };
+  }
+  if (!sameRegistration(before, after)) {
+    return {
+      provider,
+      status: 'failed',
+      error: CHANGED_REGISTRATION,
+      reason: 'registration-changed',
+    };
+  }
+  return undefined;
+}
+
 /** Create the refresh orchestrator over its injected deps. Pure of platform I/O beyond the injected ports. */
 export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshService {
   // In-service (NEVER persisted — FIX 3 / ADR-0064 §5c) last-ATTEMPT stamp per provider `refreshOne` actually
@@ -201,6 +267,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
   const refreshOne = async (
     id: ProviderId,
     key: string,
+    registration: RefreshRegistration | undefined,
     signal: AbortSignalLike | undefined,
   ): Promise<RefreshProviderResult> => {
     deps.assertAdmitting?.();
@@ -226,6 +293,18 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
         // No adapter, or an adapter without the optional list capability — degrade to static (ADR-0064 §1/§5).
         return { provider: id, status: 'skipped-unsupported' };
       }
+      const meta = deps.knownProviders[id];
+      let pinnedBase: string;
+      try {
+        pinnedBase = deps.discoveryBaseUrl?.(id) ?? registration?.baseUrl ?? meta.baseUrl;
+        const current = deps.providerStore.get(id);
+        const conflict = registrationConflict(id, registration, current, pinnedBase, meta.baseUrl);
+        if (conflict !== undefined) return conflict;
+      } catch (cause) {
+        deps.onHostFailure?.(cause);
+        throw cause;
+      }
+      deps.assertAdmitting?.();
       // The key reaches ONLY this call; the seam bounds + aborts + redacts it.
       let transferFailure: { readonly cause: unknown } | undefined;
       const invocationOptions = deps.invocationOptions;
@@ -255,28 +334,35 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       }
       deps.assertAdmitting?.();
 
-      // Ensure the FK-target `llm_providers` row exists BEFORE writing model rows (FK ordering). The metadata is
-      // non-secret; the row never carries a key.
+      const rows = listings.map(toLiveModel);
       try {
-        const meta = deps.knownProviders[id];
-        const providerUuid = deps.providerStore.upsert({
-          name: id,
-          displayName: meta.displayName,
-          baseUrl: meta.baseUrl,
-        }).id;
-        deps.assertAdmitting?.();
-
-        const rows = listings.map(toLiveModel);
-        // The store counts added/updated/deactivated ATOMICALLY inside its own transaction and returns them — no
-        // before/after `listByProvider` diff (which, reading a stale `before`, would double-count under two
-        // concurrent same-provider refreshes) and two fewer queries. The tallies are LIVE-only by construction.
-        const { added, updated, deactivated } = deps.catalogStore.replaceProviderModels(
-          providerUuid,
-          rows,
-          deps.now(),
-        );
-
-        return { provider: id, status: 'refreshed', added, updated, deactivated };
+        return deps.atomically(() => {
+          deps.assertAdmitting?.();
+          if (signal?.aborted === true) {
+            return { provider: id, status: 'failed', error: 'Model refresh was cancelled.' };
+          }
+          const current = deps.providerStore.get(id);
+          const conflict = registrationConflict(
+            id,
+            registration,
+            current,
+            pinnedBase,
+            meta.baseUrl,
+          );
+          if (conflict !== undefined) return conflict;
+          // A registered connection owns its address and credentials. Only bootstrap the implicit
+          // built-in row when none was present at discovery or at commit.
+          const providerUuid =
+            current?.id ??
+            deps.providerStore.upsert({
+              name: id,
+              displayName: meta.displayName,
+              baseUrl: meta.baseUrl,
+            }).id;
+          deps.assertAdmitting?.();
+          const tally = deps.catalogStore.replaceProviderModels(providerUuid, rows, deps.now());
+          return { provider: id, status: 'refreshed', ...tally };
+        });
       } catch (cause) {
         deps.onHostFailure?.(cause);
         throw cause;
@@ -296,8 +382,26 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
     // Partition: a provider whose key does NOT resolve is skipped (not an error); the rest are connected and run
     // in parallel with per-provider isolation.
     const results: RefreshProviderResult[] = [];
-    const connected: { readonly id: ProviderId; readonly key: string }[] = [];
+    const connected: {
+      readonly id: ProviderId;
+      readonly key: string;
+      readonly registration: RefreshRegistration | undefined;
+    }[] = [];
     for (const id of candidates) {
+      deps.assertAdmitting?.();
+      let registration: RefreshRegistration | undefined;
+      try {
+        registration = deps.providerStore.get(id);
+      } catch (cause) {
+        deps.onHostFailure?.(cause);
+        deps.assertAdmitting?.();
+        results.push({
+          provider: id,
+          status: 'failed',
+          error: 'Could not read the provider connection.',
+        });
+        continue;
+      }
       deps.assertAdmitting?.();
       let key: string;
       try {
@@ -309,11 +413,11 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
         continue;
       }
       deps.assertAdmitting?.();
-      connected.push({ id, key });
+      connected.push({ id, key, registration });
     }
 
     const settled = await Promise.allSettled(
-      connected.map(({ id, key }) => refreshOne(id, key, signal)),
+      connected.map(({ id, key, registration }) => refreshOne(id, key, registration, signal)),
     );
     // allSettled joins every admitted sibling; it must not turn owner refusal into success.
     deps.assertAdmitting?.();

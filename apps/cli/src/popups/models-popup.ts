@@ -95,7 +95,43 @@ export function partialFailureBanner(
 export type CatalogStatus =
   | { readonly kind: 'idle' }
   | { readonly kind: 'refreshing' }
-  | { readonly kind: 'failed'; readonly providers: readonly string[] };
+  | {
+      readonly kind: 'failed';
+      readonly providers: readonly string[];
+      readonly restartProviders?: readonly string[];
+      readonly retryProviders?: readonly string[];
+      readonly unsupportedProviders?: readonly string[];
+    };
+
+function refreshRemedy(
+  status: CatalogStatus,
+  providerName: (id: string) => string,
+): string | undefined {
+  if (status.kind !== 'failed') return undefined;
+  const actions = [
+    { providers: status.restartProviders ?? [], label: 'Restart Relavium to refresh' },
+    { providers: status.retryProviders ?? [], label: 'Refresh again' },
+    {
+      providers: status.unsupportedProviders ?? [],
+      label: 'Unsupported endpoint, use another connection',
+    },
+  ];
+  const details = actions
+    .filter(({ providers }) => providers.length > 0)
+    .map(({ providers, label }) => `${label} · ${providers.map(providerName).join(', ')}`);
+  return details.length > 0 ? details.join(' | ') : undefined;
+}
+
+function refreshRecoveryDetail(
+  status: CatalogStatus,
+  providerName: (id: string) => string,
+): string | undefined {
+  const displayName = (id: string) => scrubPopupText(providerName(id));
+  const remedy = refreshRemedy(status, displayName);
+  if (remedy === undefined || status.kind !== 'failed') return undefined;
+  const otherFailures = partialFailureBanner(status.providers, displayName);
+  return otherFailures === undefined ? remedy : `${remedy} | ${otherFailures}`;
+}
 
 /** The catalog as the port reads it. */
 export interface CatalogView {
@@ -216,7 +252,8 @@ export function catalogHeading(
   providerName: (id: string) => string,
 ): PopupHeading {
   if (status.kind === 'failed') {
-    const banner = partialFailureBanner(status.providers, (id) => scrubPopupText(providerName(id)));
+    const displayName = (id: string) => scrubPopupText(providerName(id));
+    const banner = partialFailureBanner(status.providers, displayName);
     if (banner !== undefined) return { status: 'warning', statusWord: 'warning', text: banner };
   }
   const providers = new Set(view.entries.map((entry) => entry.provider)).size;
@@ -266,11 +303,24 @@ export function modelsListContent(
   nowMs: number,
   providerName: (id: string) => string,
 ): PopupContent {
-  if (view.entries.length === 0)
-    return status.kind === 'refreshing' ? MODELS_LOADING : modelsEmptyContent();
+  const recovery = refreshRecoveryDetail(status, providerName);
+  if (view.entries.length === 0) {
+    if (status.kind === 'refreshing') return MODELS_LOADING;
+    return recovery === undefined
+      ? modelsEmptyContent()
+      : {
+          kind: 'error',
+          what: 'Could not refresh the model list.',
+          next: recovery,
+        };
+  }
   return {
     kind: 'list',
-    heading: catalogHeading(view, status, nowMs, providerName),
+    heading:
+      recovery === undefined
+        ? catalogHeading(view, status, nowMs, providerName)
+        : { status: 'warning', statusWord: 'warning', text: 'Showing last-known models' },
+    ...(recovery === undefined ? {} : { lead: recovery }),
     rows: modelRows(view.entries, current, providerName),
   };
 }

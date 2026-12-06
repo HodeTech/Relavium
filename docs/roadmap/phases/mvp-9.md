@@ -1,6 +1,6 @@
 # MVP-9 — Provider, model and MCP management
 
-- **Status**: Scope directed by the maintainer on 2026-12-04. Design and acceptance plan proposed.
+- **Status**: Implementation started. The offline publisher and provider discovery checkpoints are recorded below.
 - **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
 - **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
 
@@ -142,8 +142,9 @@ before its dependent step starts.
 | **6. MCP experience and milestone integration** | MCP part of V6 and V7 integration. Land registration, credentials, cache, cancellation and attachment through Home, shell and permissions. Rehearse the complete production catalog and rollback/restore workflows and finish final-head acceptance, docs and operator handover. Start catalog operational qualification before this step once Step 4 and operating custody are ready. | ADR-0193, closed MVP-7/D90 network-policy review and Step 5. Product completion requires all V7 evidence. |
 
 Start each step from its recorded base, run the exact focused checks and the
-repository lint/typecheck/test/build gate on the candidate, update the
-affected reference in the owning commit, and commit on `development`.
+repository lint/typecheck/test/build gate on the candidate and update the
+affected reference in the owning commit. Use the maintainer-approved isolated
+MVP-9 branch based on local `development` while the MVP-6 pull request is open.
 Run two fresh independent review rounds. For each round, verify evidence
 against the pinned change range, fix confirmed findings and commit the
 fixes. Use reviewers covering correctness/compatibility and UX/performance
@@ -175,6 +176,35 @@ For the Relavium documentation change, lint, type checking and build passed
 in the isolated checkout. The full test gate remained red on CLI mouse
 selection in Chat and Home. The same two assertions failed in a clean
 `2c2cf0f9e` checkout without the catalog documentation changes.
+
+#### Provider discovery checkpoint — 2026-12-06
+
+The isolated `codex/mvp-9-provider-model-management` branch started at local
+`development` commit `6e0e6117b`. Commit `b3944e7ac` records the maintainer's
+approval of ADRs 0186 and 0188. The initial discovery safeguard (`c504e839c`)
+and its review corrections (`c1eda75a8`, `2dbf268de`, `45372dd81`) make model
+refresh retain the registered destination and previous models when the connection
+changes or the refresh is cancelled. Discovery rechecks registration at request
+and commit boundaries and retries the complete SQLite write. The model picker
+gives a recovery action for each affected connection. Legacy native routes with
+the supported trailing-slash spelling still refresh in place. Unsupported custom
+destinations for native profiles keep their records and show how to continue.
+
+Two independent review rounds, separate D64 security reviews and a targeted
+follow-up verified the fixes. The reviewed code at `45372dd81` passed 221
+focused CLI and DB tests, scoped lint and type checking, and build across
+all seven packages. The terminal tests verify recovery at 80×24.
+
+The full lint, type checking and test gate completed 27 of 28 tasks. The CLI
+suite passed 32,437 tests, skipped 83 and failed two mouse-selection tests
+in Chat and Home. Both failures reproduced with the same assertions in a
+clean checkout of `6e0e6117b`.
+
+This checkpoint covers an independent part of Step 2. The versioned registry,
+credential rotation and explicit route rebind, history migration and authoring
+integration remain in Step 2. The shared authoring and session changes are
+still active in MVP-6's `development` work. Resume that integration from its
+accepted checkpoint before taking on the dependent steps.
 
 ### Units and dependencies
 
@@ -303,15 +333,15 @@ qualification and open restrictions before marking the milestone complete.
 
 ## Decisions and release gates
 
-The agreed scope is the maintainer's direction. The following technical policies
-are proposed. Their acceptance gates applied implementation, with current ADRs
-governing the existing runtime.
+The agreed scope is the maintainer's direction. The following technical
+policies govern the staged implementation. The current runtime retains its
+existing behavior until the corresponding cutover is qualified.
 
-| Decision | Proposed disposition and gate |
+| Decision | Disposition and gate |
 |---|---|
-| Identity, route authorization, protocol breadth and local access | [ADR-0186](../../decisions/0186-provider-identities-resolve-to-approved-routes.md). Accept the provider/model identity change before V1 changes runtime admission or durable identities. Review route authorization, amendments to ADR-0011 and ADR-0064/0065, and header custody under ADR-0108 before V2/V3. |
+| Identity, route authorization, protocol breadth and local access | [ADR-0186](../../decisions/0186-provider-identities-resolve-to-approved-routes.md). Accepted 2026-12-06. Qualify the provider registry, route authorization and migration before runtime cutover. Header custody remains subject to ADR-0108. |
 | Public catalog, trust and operating posture | [ADR-0187](../../decisions/0187-model-catalog-is-independently-published-and-verified.md). Accepted 2026-12-06. The ADR records refresh, the offline floor, operator authority and partial supersession. Verify trust, install and egress requirements before V4 changes catalog authority. Production origin, custody and live publisher qualification are V7 gates. |
-| Effective price, unknown cost and run pins | [ADR-0188](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md). Accept before V1's money cutover and V5. Decide the policy for missing prices and unsupported meters, the credit-cap contract, repricing at safe boundaries and history provenance. |
+| Effective price, unknown cost and run pins | [ADR-0188](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md). Accepted 2026-12-06. Prove unknown-price and credit-cap behavior, safe repricing, and historical provenance before the money cutover. |
 | MCP management and built-in network access | [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md) records the proposed management and typed configuration-write decision required by [Phase 2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home). It proposes a scoped network tool grant with explicit unattended-use permission for the built-in agent. Reconcile the [D90 policy](../current.md#wave-gating-decisions) with MVP-7 before network MCP activation. |
 | Evidence of current price defects | Exercise the custom-route estimate locally, including a collision, and verify the DeepSeek multiplier against eligible original evidence. Close both within V1/V5 with fixtures and compare the first catalog seed against an explicit list of approved corrections. |
 | Public operations | HodeTech selects a stable domain and publisher owners, confirms host access and retention, proves signer compatibility and chooses the licensed source policy before stable publication. The staging trial can use offline test roots and fixture data while those dependencies are resolved. |

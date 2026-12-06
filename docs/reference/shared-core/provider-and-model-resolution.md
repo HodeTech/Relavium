@@ -152,6 +152,14 @@ last complete list and a redacted reason. A vetted complete empty list may
 mark entries inactive if the adapter can prove that response means zero models.
 Apply a complete batch atomically and retain manual entries, previous
 historical rows, overrides, visibility and aliases.
+Refreshing a model list leaves the connection definition untouched. Check
+that the adapter still addresses the registered endpoint before discovery,
+then check the registration again in the same write transaction as the
+list replacement. Discard a result from a changed registration and ask the
+operator to restart for a changed adapter destination or refresh again for
+a registration change on the same destination. A stored legacy endpoint
+outside the client's supported routes remains intact. Discovery refuses to
+send credentials on that connection and offers a compatible connection.
 
 ## Approval and credential lifecycle
 

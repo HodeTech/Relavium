@@ -65,6 +65,8 @@ export interface ProviderResolver {
   readonly endpointContext?: (id: ProviderId) => string;
   /** Normalized exact official API base captured with the adapter; no custom or credential data. */
   readonly endpointBaseIdentity?: (id: ProviderId) => string | undefined;
+  /** Exact configured API base captured with the current adapter, for private discovery checks. */
+  readonly discoveryBaseUrl?: (id: ProviderId) => string;
   /**
    * The surface this resolver's diagnostics are written for, so a message built OUTSIDE the resolver (the session pre-flight) names the
    * same remedy `keyFor` does. Absent on a scripting path and on an injected stub, where the shell wording is the right one.
@@ -622,7 +624,8 @@ export function createProviderResolver(
     gemini: KNOWN_PROVIDERS.gemini.baseUrl,
     deepseek: KNOWN_PROVIDERS.deepseek.baseUrl,
   };
-  applyCustomEndpoints(adapters, options, endpointContexts, endpointBases);
+  const discoveryBases: Partial<Record<ProviderId, string>> = {};
+  applyCustomEndpoints(adapters, options, endpointContexts, endpointBases, discoveryBases);
   // A private key-bearing result never crosses the observation boundary. Every entry point uses the
   // same current-value resolution so consent cannot be bypassed by keyFor/hasKey or a replacement host.
   const resolveKey = (
@@ -691,6 +694,7 @@ export function createProviderResolver(
     endpointKind: (id) => (adapters[id].customEndpoint === true ? 'custom' : 'official'),
     endpointContext: (id) => endpointContexts[id],
     endpointBaseIdentity: (id) => endpointBases[id],
+    discoveryBaseUrl: (id) => discoveryBases[id] ?? KNOWN_PROVIDERS[id].baseUrl,
     keyFor: (id) => {
       const result = resolveKey(id);
       if (result.key === undefined) {
@@ -727,6 +731,7 @@ function applyCustomEndpoints(
   options: ProviderResolverOptions,
   endpointContexts: Record<ProviderId, string>,
   endpointBases: Record<ProviderId, string | undefined>,
+  discoveryBases: Partial<Record<ProviderId, string>>,
 ): void {
   const store = options.providerStore;
   if (store === undefined) return; // no registry ⇒ default endpoints only (the pre-S9 behavior)
@@ -736,7 +741,14 @@ function applyCustomEndpoints(
   const getValidatedFetch = (): FetchLike =>
     (validatedFetch ??= options.validatedFetch ?? createValidatedFetch());
   for (const row of store.list()) {
-    applyCustomEndpointForRow(row, adapters, getValidatedFetch, endpointContexts, endpointBases);
+    applyCustomEndpointForRow(
+      row,
+      adapters,
+      getValidatedFetch,
+      endpointContexts,
+      endpointBases,
+      discoveryBases,
+    );
   }
 }
 
@@ -747,6 +759,7 @@ function applyCustomEndpointForRow(
   getValidatedFetch: () => FetchLike,
   endpointContexts: Record<ProviderId, string>,
   endpointBases: Record<ProviderId, string | undefined>,
+  discoveryBases: Partial<Record<ProviderId, string>>,
 ): void {
   const id = KNOWN_PROVIDER_IDS.find((known) => known === row.name);
   if (id === undefined) return; // a non-enum name (provider add enforces the closed enum) — ignore
@@ -760,6 +773,7 @@ function applyCustomEndpointForRow(
       fetch: getValidatedFetch(),
     });
     endpointBases[id] = officialBaseIdentity(id, baseURL);
+    discoveryBases[id] = baseURL;
     // Use the exact construction input, after the factory's admission/classification. Keeping this
     // private snapshot beside the adapter prevents a concurrent registry edit from changing its card.
     endpointContexts[id] =
