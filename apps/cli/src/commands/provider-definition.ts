@@ -134,7 +134,7 @@ function registryFailure(
   } else {
     ctx.io.writeErr(
       reason === 'invalid_saved_draft'
-        ? 'The saved provider draft failed integrity checks. Restore a verified local registry backup or use a different provider ID.\n'
+        ? 'The saved provider draft or registry failed integrity checks. Inspect it or restore a verified backup.\n'
         : action === 'provider import'
           ? 'Could not save the provider draft. Check that the local registry is a regular writable file and try again.\n'
           : 'Could not read provider drafts. Check that the local registry is a regular readable file and try again.\n',

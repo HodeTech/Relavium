@@ -15,16 +15,13 @@ import { globalConfigDir } from '../config/paths.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
+import { approvalRegistryState } from '../providers/approval-registry.js';
 import {
   inspectProviderBindingPolicy,
   type ExpectedPolicyBinding,
 } from '../providers/binding-policy.js';
 import { containsProviderCredentialText } from '../providers/definition-text-safety.js';
-import {
-  draftRegistryState,
-  inspectProviderDraft,
-  sameRegistry,
-} from '../providers/draft-registry.js';
+import { inspectProviderDraft, sameRegistry } from '../providers/draft-registry.js';
 import {
   prepareProviderRouteReview,
   routeReviewPages,
@@ -52,9 +49,12 @@ const REPAIR = {
   credential_source_mismatch: 'Match the credential source to the route authentication mode.',
   conflict: 'The draft, active review or policy changed. Inspect the current draft and retry.',
   cancelled: 'Route review cancelled.',
-  terminal_changed: 'Use a terminal large enough to show the route review, then start again.',
-  invalid_saved_draft: 'The saved provider draft or approval failed its integrity checks.',
-  registry_unavailable: 'Could not open the local provider registry safely.',
+  terminal_changed:
+    'Use a terminal large enough to show the destination. Restart route review after resizing.',
+  invalid_saved_draft:
+    'The local registry failed its integrity checks. Inspect it or restore a valid backup.',
+  registry_unavailable:
+    'Could not open the local provider registry safely. Check its directory and file permissions or re-import the definition.',
   registry_upgrade_required:
     'Re-import the provider definition to initialize route approval storage, then review it again.',
   commit_failed: 'Could not save the route approval. Check the local registry and try again.',
@@ -124,35 +124,46 @@ async function reviewInteractively(
       { label: 'Approve with OS keychain', value: 'keychain' },
       { label: 'Approve with operator environment', value: 'environment' },
     );
-  for (const [index, page] of pages.entries()) {
-    if (output.columns !== columns || output.rows !== rows) return 'terminal_changed';
-    await ctx.io.writeOutAcknowledged(page);
-    if (output.columns !== columns || output.rows !== rows) return 'terminal_changed';
-    const last = index === pages.length - 1;
-    const answer = await runSessionPrompt(
-      work.invocation,
-      terminalIo,
-      work.assertAdmitting,
-      work.failure,
-      (signal) =>
-        select({
-          message: last ? 'Approve this destination?' : 'Continue reviewing the API path?',
-          initialValue: 'cancel',
-          options: last ? options : [cancel, { label: 'Continue review', value: 'continue' }],
-          input,
-          output,
-          signal,
-        }),
-      work.signal,
-    );
-    work.assertAdmitting();
-    if (output.columns !== columns || output.rows !== rows) return 'terminal_changed';
-    if (answer === 'continue' && !last) continue;
-    if (answer === 'none' || answer === 'keychain' || answer === 'environment')
-      return { kind: 'interactive', credentialSource: answer };
+  let resized = false;
+  const markResized = (): void => {
+    resized = true;
+  };
+  const terminalChanged = () => resized || output.columns !== columns || output.rows !== rows;
+  output.on('resize', markResized);
+  try {
+    for (const [index, page] of pages.entries()) {
+      if (terminalChanged()) return 'terminal_changed';
+      await ctx.io.writeOutAcknowledged(page);
+      if (terminalChanged()) return 'terminal_changed';
+      const last = index === pages.length - 1;
+      const answer = await runSessionPrompt(
+        work.invocation,
+        terminalIo,
+        work.assertAdmitting,
+        work.failure,
+        (signal) =>
+          select({
+            message: last ? 'Approve this destination?' : 'Continue reviewing the API path?',
+            initialValue: 'cancel',
+            options: last ? options : [cancel, { label: 'Continue review', value: 'continue' }],
+            input,
+            output,
+            signal,
+          }),
+        work.signal,
+      );
+      await setImmediate();
+      work.assertAdmitting();
+      if (terminalChanged()) return 'terminal_changed';
+      if (answer === 'continue' && !last) continue;
+      if (answer === 'none' || answer === 'keychain' || answer === 'environment')
+        return { kind: 'interactive', credentialSource: answer };
+      return 'cancelled';
+    }
     return 'cancelled';
+  } finally {
+    output.off('resize', markResized);
   }
-  return 'cancelled';
 }
 
 export async function providerRebindCommand(
@@ -173,8 +184,15 @@ export async function providerRebindCommand(
   return withCommandLifetime(ctx, async (owned) => {
     const home = resolveHomeDir({});
     const directory = globalConfigDir(home);
-    const inspected = await inspectProviderDraft(directory, provider.data, route.data, () =>
-      isStopping(owned),
+    await preparePermissionState();
+    if (isStopping(owned)) return EXIT_CODES.success;
+    const registryState = () => approvalRegistryState(directory);
+    const inspected = await inspectProviderDraft(
+      directory,
+      provider.data,
+      route.data,
+      () => isStopping(owned),
+      registryState,
     );
     if (inspected.kind === 'stopped') return EXIT_CODES.success;
     if (inspected.kind !== 'found') return rebindOutcome(owned, inspected.kind);
@@ -207,8 +225,6 @@ export async function providerRebindCommand(
       authority = confirmed;
     } else {
       if (process.platform === 'win32') return refuse('binding_policy_unsupported');
-      await preparePermissionState();
-      if (isStopping(owned)) return EXIT_CODES.success;
       const selected = inspectPolicy(policyFile);
       if (selected.kind !== 'accepted') return refuse(selected.kind);
       authority = selected.authority;
@@ -219,7 +235,7 @@ export async function providerRebindCommand(
     // A terminal answer and a signal can arrive in the same event-loop window.
     await setImmediate();
     owned.commandLifetime?.work.assertAdmitting();
-    if (!sameRegistry(registry, draftRegistryState(directory))) return refuse('conflict');
+    if (!sameRegistry(registry, registryState())) return refuse('conflict');
     let opened: { db: Db; close: () => void };
     try {
       opened = acquireCommandResource(owned.commandLifetime, (capture) => {
@@ -232,7 +248,7 @@ export async function providerRebindCommand(
     }
     try {
       owned.commandLifetime?.work.assertAdmitting();
-      if (!sameRegistry(registry, draftRegistryState(directory))) return refuse('conflict');
+      if (!sameRegistry(registry, registryState())) return refuse('conflict');
       const work = owned.commandLifetime?.work;
       const staged = await createProviderDraftStore(opened.db).approveRoute(
         {
@@ -255,7 +271,7 @@ export async function providerRebindCommand(
                   }
                 },
               }),
-          verifyRegistry: () => sameRegistry(registry, draftRegistryState(directory)),
+          verifyRegistry: () => sameRegistry(registry, registryState()),
           ...(policyFile === undefined
             ? {}
             : {

@@ -2041,9 +2041,12 @@ its declared ID to `provider explain <id> --route <route>`. In a terminal,
 `provider rebind example-ai` records an approval and its credential source.
 For a pipe or `--json`, pass `--binding-policy <file>` with the exact digests.
 Long API paths are shown over review pages that keep the origin in view.
+Run the review again if the terminal changes size before confirmation.
 Re-import an existing definition if the registry reports
-`registry_upgrade_required`. The credential binding and account checks
-follow in connection activation.
+`registry_upgrade_required` or if ordinary registry modes need to be
+restored. A registry with missing committed schema or inconsistent approval
+evidence needs inspection or restoration from a verified backup.
+The credential binding and account checks follow in connection activation.
 
 ### Machine outcomes and exits
 
@@ -2057,7 +2060,8 @@ Retain the legacy partial-result and no-provider exit rules. New public
 catalog data reaches this compatibility view after verification.
 
 New `--json` commands emit one terminal NDJSON object on stdout at
-completion when delivery is possible. It has `schemaVersion: 1`,
+completion when delivery is possible. External interruption can terminate
+the process before it emits a record. The object has `schemaVersion: 1`,
 `action` (canonical words such as `provider rebind`), `status`
 (`ok`, `partial`, `refused` or `failed`), and a stable `reason`
 on non-success. Include `provider`, `model`, `route`, and

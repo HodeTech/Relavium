@@ -2,6 +2,8 @@ import { lstatSync, type BigIntStats } from 'node:fs';
 import { join } from 'node:path';
 import type { ProviderDraft, ProviderRouteApproval } from '@relavium/db/provider-drafts';
 
+export const HISTORY_SIDECARS = ['-wal', '-shm', '-journal'];
+
 export type DraftRegistryState =
   | { readonly kind: 'unavailable' }
   | { readonly kind: 'missing'; readonly parent?: BigIntStats }
@@ -14,9 +16,7 @@ export function draftRegistryState(directory: string): DraftRegistryState {
     if (!parent.isDirectory() || parent.ino === 0n) return { kind: 'unavailable' };
     const path = join(directory, 'history.db');
     for (const suffix of [
-      '-wal',
-      '-shm',
-      '-journal',
+      ...HISTORY_SIDECARS,
       '.migrate.lock',
       '.migrate.lock-wal',
       '.migrate.lock-shm',
@@ -33,7 +33,7 @@ export function draftRegistryState(directory: string): DraftRegistryState {
   }
 }
 
-function isRegistryFile(file: BigIntStats): boolean {
+export function isRegistryFile(file: BigIntStats): boolean {
   return file.isFile() && file.nlink === 1n && file.ino !== 0n;
 }
 
@@ -66,8 +66,9 @@ export async function inspectProviderDraft(
   provider: string,
   route: string | undefined,
   isStopping: () => boolean,
+  registryState = () => draftRegistryState(directory),
 ): Promise<DraftRegistryInspection> {
-  const registry = draftRegistryState(directory);
+  const registry = registryState();
   if (registry.kind === 'missing') return { kind: 'draft_not_found' };
   if (registry.kind === 'unavailable') return { kind: 'registry_unavailable' };
   const [
@@ -75,8 +76,7 @@ export async function inspectProviderDraft(
     { createProviderDraftStore, ProviderDraftStorageError },
   ] = await Promise.all([import('@relavium/db'), import('@relavium/db/provider-drafts')]);
   if (isStopping()) return { kind: 'stopped' };
-  if (!sameRegistry(registry, draftRegistryState(directory)))
-    return { kind: 'registry_unavailable' };
+  if (!sameRegistry(registry, registryState())) return { kind: 'registry_unavailable' };
   let opened: ReturnType<typeof openReadOnlyClient>;
   try {
     opened = openReadOnlyClient(join(directory, 'history.db'));
@@ -84,14 +84,13 @@ export async function inspectProviderDraft(
     if (!isOwnedStorageFailure(cause)) throw cause;
     return { kind: 'registry_unavailable' };
   }
-  let draft: ProviderDraft | undefined;
-  let approval: ProviderRouteApproval | undefined;
+  let found:
+    | { readonly draft: ProviderDraft; readonly approval: ProviderRouteApproval | undefined }
+    | undefined;
   try {
-    if (!sameRegistry(registry, draftRegistryState(directory)))
-      return { kind: 'registry_unavailable' };
+    if (!sameRegistry(registry, registryState())) return { kind: 'registry_unavailable' };
     const store = createProviderDraftStore(opened.db);
-    draft = store.get(provider);
-    if (draft !== undefined && route !== undefined) approval = store.getRouteApproval(draft, route);
+    found = store.inspect(provider, route);
   } catch (cause) {
     if (cause instanceof ProviderDraftStorageError) return { kind: 'invalid_saved_draft' };
     if (isOwnedStorageFailure(cause)) return { kind: 'registry_unavailable' };
@@ -99,9 +98,6 @@ export async function inspectProviderDraft(
   } finally {
     opened.sqlite.close();
   }
-  if (!sameRegistry(registry, draftRegistryState(directory)))
-    return { kind: 'registry_unavailable' };
-  return draft === undefined
-    ? { kind: 'draft_not_found' }
-    : { kind: 'found', draft, approval, registry };
+  if (!sameRegistry(registry, registryState())) return { kind: 'registry_unavailable' };
+  return found === undefined ? { kind: 'draft_not_found' } : { kind: 'found', ...found, registry };
 }

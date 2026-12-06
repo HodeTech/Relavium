@@ -137,20 +137,89 @@ describe('provider draft registry', () => {
         }),
       ).toMatchObject({ kind: 'approved', approval: { revision: 2 } });
       expect(left.db.select().from(providerRouteApprovals).all()).toHaveLength(2);
-      expect(first.getRouteApproval(staged.draft, 'default')).toMatchObject({
+      expect(first.inspect(proposal.id, 'default')?.approval).toMatchObject({
         revision: 2,
         authority: { credentialSource: 'environment' },
       });
       expect(
         createProviderStore(left.db, { uuid: () => 'legacy-id', now }).get(proposal.id),
       ).toBeUndefined();
-      right.db
-        .update(providerRouteApprovals)
-        .set({ authorityJson: '{"credentialSource":"none","kind":"interactive"}' })
-        .run();
-      expect(() => first.getRouteApproval(staged.draft, 'default')).toThrow(
-        ProviderDraftStorageError,
+      for (const damaged of [
+        { authorityJson: '{"credentialSource":"none","kind":"interactive"}' },
+        { draftRevision: 2 },
+        { definitionSha256: 'b'.repeat(64) },
+      ]) {
+        right.db
+          .update(providerRouteApprovals)
+          .set({
+            authorityJson: '{"credentialSource":"environment","kind":"interactive"}',
+            draftRevision: 1,
+            definitionSha256: staged.draft.definitionSha256,
+            ...damaged,
+          })
+          .run();
+        expect(() => first.inspect(proposal.id, 'default')).toThrow(ProviderDraftStorageError);
+        await expect(
+          first.approveRoute({ ...candidate, expectedApprovalRevision: 2 }),
+        ).rejects.toThrow(ProviderDraftStorageError);
+      }
+    });
+  });
+
+  it('distinguishes an unmigrated registry from a missing approvals table after migration', async () => {
+    await withRegistry((left) => {
+      const store = createProviderDraftStore(left.db, now);
+      store.stage(proposal);
+      left.sqlite.exec('DROP TABLE provider_route_approvals');
+      expect(() => store.inspect(proposal.id, 'default')).toThrow(ProviderDraftStorageError);
+      left.sqlite.exec(
+        'DELETE FROM __drizzle_migrations WHERE created_at = (SELECT max(created_at) FROM __drizzle_migrations)',
       );
+      expect(store.inspect(proposal.id, 'default')?.approval).toBeUndefined();
+      left.sqlite.exec('DROP TABLE provider_definition_drafts');
+      expect(() => store.inspect(proposal.id, 'default')).toThrow(ProviderDraftStorageError);
+    });
+  });
+
+  it('leaves no receipt when the command stops while waiting for the writer', async () => {
+    await withRegistry(async (left, right) => {
+      const store = createProviderDraftStore(left.db, now);
+      const staged = store.stage(proposal);
+      if (staged.kind !== 'created') throw new Error('Expected an imported draft.');
+      const coordinates = providerRouteCoordinates(staged.draft.definition, 'default');
+      if (coordinates === undefined) throw new Error('Expected a proposed route.');
+      const stopped = new Error('command stopped');
+      const command = new AbortController();
+      left.sqlite.pragma('busy_timeout = 0');
+      right.sqlite.exec('BEGIN IMMEDIATE');
+      try {
+        await expect(
+          store.approveRoute(
+            {
+              provider: proposal.id,
+              route: 'default',
+              routeKey: createHash('sha256')
+                .update(JSON.stringify(providerRouteIdentity(coordinates)))
+                .digest('hex'),
+              definitionSha256: staged.draft.definitionSha256,
+              draftRevision: 1,
+              expectedApprovalRevision: null,
+              authority: { kind: 'interactive', credentialSource: 'keychain' },
+            },
+            {
+              assertAdmitting: () => command.signal.throwIfAborted(),
+              sleep: () => {
+                command.abort(stopped);
+                right.sqlite.exec('COMMIT');
+                return Promise.resolve();
+              },
+            },
+          ),
+        ).rejects.toBe(stopped);
+        expect(store.inspect(proposal.id, 'default')?.approval).toBeUndefined();
+      } finally {
+        if (right.sqlite.inTransaction) right.sqlite.exec('ROLLBACK');
+      }
     });
   });
 
@@ -198,7 +267,7 @@ describe('provider draft registry', () => {
         });
         expect(recertified).toBe(true);
         expect(result).toEqual({ kind: 'stale' });
-        expect(store.getRouteApproval(staged.draft, 'default')).toBeUndefined();
+        expect(store.inspect(proposal.id, 'default')?.approval).toBeUndefined();
       } finally {
         if (right.sqlite.inTransaction) right.sqlite.exec('ROLLBACK');
       }

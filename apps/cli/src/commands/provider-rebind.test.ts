@@ -117,6 +117,30 @@ describe.skipIf(process.platform === 'win32')('provider rebind', () => {
     expect(unapproved.result).not.toHaveProperty('routeApproval');
   });
 
+  it('refuses authority writes when restored registry permissions expose history', async () => {
+    await run('provider.import', 'provider.toml');
+    const file = join(home, 'binding.toml');
+    savePolicy(file, policy('local'));
+    const registry = join(home, '.relavium');
+    const database = join(registry, 'history.db');
+    const invoke = () =>
+      run('provider.rebind', 'example-ai', { route: 'local', bindingPolicy: file });
+    for (const [path, exposed, privateMode] of [
+      [registry, 0o755, 0o700],
+      [database, 0o644, 0o600],
+    ] as const) {
+      chmodSync(path, exposed);
+      expect(await invoke()).toMatchObject({ code: 1, result: { reason: 'registry_unavailable' } });
+      chmodSync(path, privateMode);
+    }
+    const wal = database + '-wal';
+    writeFileSync(wal, '', { mode: 0o600 });
+    chmodSync(wal, 0o644);
+    expect(await invoke()).toMatchObject({ code: 1, result: { reason: 'registry_unavailable' } });
+    rmSync(wal);
+    expect(await invoke()).toMatchObject({ code: 0, result: { approvalRevision: 1 } });
+  });
+
   it('refuses policy mismatch, expiration and the wrong credential source', async () => {
     await run('provider.import', 'provider.toml');
     const file = join(home, 'binding.toml');

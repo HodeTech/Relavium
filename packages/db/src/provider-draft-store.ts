@@ -162,9 +162,11 @@ function readApproval(row: ApprovalRow, draft?: ProviderDraft): ProviderRouteApp
   )
     throw new ProviderDraftStorageError();
   if (
-    draft?.revision === row.draftRevision &&
-    draft.definitionSha256 === row.definitionSha256 &&
-    !matchesRoute(draft, row.routeId, row.routeKey, authority.data.credentialSource)
+    draft !== undefined &&
+    (row.draftRevision > draft.revision ||
+      (row.draftRevision === draft.revision &&
+        (row.definitionSha256 !== draft.definitionSha256 ||
+          !matchesRoute(draft, row.routeId, row.routeKey, authority.data.credentialSource))))
   )
     throw new ProviderDraftStorageError();
   return {
@@ -192,12 +194,45 @@ function matchesRoute(
   );
 }
 
-function hasApprovalTable(db: Db | TxDb): boolean {
+function tableExists(db: Db | TxDb, table: string): boolean {
   return (
-    db.get(
-      sql`SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'provider_route_approvals'`,
-    ) !== undefined
+    db.get(sql`SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ${table}`) !==
+    undefined
   );
+}
+
+// These are the strictly increasing Drizzle journal timestamps for migrations 0031 and 0032.
+const DRAFT_MIGRATION = 1796589842809;
+const ROUTE_APPROVAL_MIGRATION = 1796592989549;
+
+function recordedMigration(db: Db | TxDb, introducedAt: number): boolean {
+  return (
+    db.get(sql`SELECT 1 FROM __drizzle_migrations WHERE created_at >= ${introducedAt} LIMIT 1`) !==
+    undefined
+  );
+}
+
+function hasApprovalTable(db: Db | TxDb): boolean {
+  if (tableExists(db, 'provider_route_approvals')) return true;
+  // A staged draft needs an initialized journal. Another import cannot
+  // repair a table whose migration was already marked as applied.
+  if (!tableExists(db, '__drizzle_migrations') || recordedMigration(db, ROUTE_APPROVAL_MIGRATION))
+    throw new ProviderDraftStorageError();
+  return false;
+}
+
+function currentDraft(db: Db | TxDb, provider: string): ProviderDraft | undefined {
+  if (!tableExists(db, 'provider_definition_drafts')) {
+    if (tableExists(db, '__drizzle_migrations') && recordedMigration(db, DRAFT_MIGRATION))
+      throw new ProviderDraftStorageError();
+    return undefined;
+  }
+  const row = db
+    .select(draftColumns)
+    .from(providerDefinitionDrafts)
+    .where(eq(providerDefinitionDrafts.providerId, provider))
+    .get();
+  return row === undefined ? undefined : readDraft(row);
 }
 
 function saveRouteApproval(
@@ -209,14 +244,12 @@ function saveRouteApproval(
   if (input.authority.kind === 'policy' && input.authority.expiresAt <= now())
     return { kind: 'policy_expired' };
   if (!hasApprovalTable(tx)) return { kind: 'registry_upgrade_required' };
-  const row = tx
-    .select(draftColumns)
-    .from(providerDefinitionDrafts)
-    .where(eq(providerDefinitionDrafts.providerId, input.provider))
-    .get();
-  if (row === undefined) return { kind: 'stale' };
-  const draft = readDraft(row);
-  if (draft.definitionSha256 !== input.definitionSha256 || draft.revision !== input.draftRevision)
+  const draft = currentDraft(tx, input.provider);
+  if (
+    draft === undefined ||
+    draft.definitionSha256 !== input.definitionSha256 ||
+    draft.revision !== input.draftRevision
+  )
     return { kind: 'stale' };
   if (!matchesRoute(draft, input.route, input.routeKey, input.authority.credentialSource))
     return { kind: 'invalid_approval' };
@@ -259,12 +292,26 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
   const owned = <Value>(operation: () => Value): Value =>
     hasOwnedClient(db) ? withOwnedSqlite(operation) : operation();
   return {
-    getRouteApproval(draft: ProviderDraft, route: string): ProviderRouteApproval | undefined {
-      return owned(() => {
-        if (!hasApprovalTable(db)) return undefined;
-        const row = currentApproval(db, draft.definition.id, route);
-        return row === undefined ? undefined : readApproval(row, draft);
-      });
+    inspect(
+      provider: string,
+      route?: string,
+    ):
+      | {
+          readonly draft: ProviderDraft;
+          readonly approval: ProviderRouteApproval | undefined;
+        }
+      | undefined {
+      return owned(() =>
+        db.transaction((tx) => {
+          const draft = currentDraft(tx, provider);
+          if (draft === undefined) return undefined;
+          const row =
+            route !== undefined && hasApprovalTable(tx)
+              ? currentApproval(tx, provider, route)
+              : undefined;
+          return { draft, approval: row === undefined ? undefined : readApproval(row, draft) };
+        }),
+      );
     },
     async approveRoute(
       input: unknown,
@@ -294,18 +341,7 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
       );
     },
     get(providerId: string): ProviderDraft | undefined {
-      return owned(() => {
-        const table = db.get(
-          sql`SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'provider_definition_drafts'`,
-        );
-        if (table === undefined) return undefined;
-        const row = db
-          .select(draftColumns)
-          .from(providerDefinitionDrafts)
-          .where(eq(providerDefinitionDrafts.providerId, providerId))
-          .get();
-        return row === undefined ? undefined : readDraft(row);
-      });
+      return owned(() => currentDraft(db, providerId));
     },
     stage(input: unknown): StageProviderDraftResult {
       const definition = ProviderDefinitionV1Schema.safeParse(input);
