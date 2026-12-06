@@ -226,12 +226,14 @@ A persistent definition must be reviewed through operator-owned authoring. A mod
 
 ## Viewing workers
 
-The interactive chat draws a compact **agents dock** whenever a worker exists: a one-line count at rest, expanded
-by `Down` on an empty composer. `↑/↓` selects, `s` stops the selected live worker, `Enter` opens the full
-`/activity` popup, and `Esc` closes the dock at an idle prompt (mid-turn `Esc` remains the abort). The dock is a
-host-side display over the same host snapshots; it never starts or steers work, and it is available in both the
-Home-hosted chat and a stand-alone `relavium chat`. `/activity` also opens in a stand-alone chat, with the
-workflow half absent because that chat has no hosted run.
+The interactive chat draws a compact one-line **work dock** whenever this chat has work. `Down` on an empty
+composer opens the **work sheet** (also `/activity`): its **Agents** tab lists the delegated workers and its
+**Workflows** tab the inline runs plus the Home's saved run. `←/→` switches tabs, `↑/↓` selects, `Enter` opens
+the selected item, `[r]` refreshes and `[s]` stops a live worker, inline run or hosted leg. A worker opens its
+operator-only chat flow before its result; the sheet is a host-side display over the same host snapshots, never
+starts or steers work, and is available in both the Home-hosted chat and a stand-alone `relavium chat`. The
+sheet opens through a running turn as an inspection; its actions keep the turn gate. A stand-alone chat's
+Workflows tab has no Home-owned saved run.
 
 ## What is not in this increment
 
