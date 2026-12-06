@@ -123,10 +123,10 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     await settleWork();
     r.clock.advance(600);
     expect(r.host.getSnapshot().frame?.spec.id).toBe('activity-inline-run-1');
-    expect(r.words()).toContain('Workflow: inline-review');
+    expect(r.words()).toContain('inline-review');
     expect(r.words()).toContain('reviewer · anthropic/claude-sonnet-4-6 · no tools');
-    expect(r.words()).toContain('Edges: 2');
-    expect(r.words()).toContain('+ start');
+    expect(r.words()).toContain('Edges  2');
+    expect(r.words()).toContain('completed start');
     // Esc goes to the inline menu, where the stop action is offered.
     r.press('', { escape: true });
     r.press('', { downArrow: true });
@@ -176,8 +176,8 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     r.show();
     await settleWork();
     expect(r.host.getSnapshot().frame?.spec.id).toBe('activity-inline-run-1');
-    expect(r.words()).toContain('Status: completed');
-    expect(r.words()).toContain('+ review');
+    expect(r.words()).toContain('completed · 2/2 nodes');
+    expect(r.words()).toContain('completed review');
   });
 
   it('reads the worker detail from the live read rather than the list snapshot', async () => {
@@ -364,7 +364,7 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     r.press('', { return: true }); // the detail reads the live record now
     r.press('c');
     await settleWork();
-    expect(copied).toContain('Status: completed');
+    expect(copied).toContain('completed · 2/2 nodes');
     expect(copied).toContain('fresh output');
   });
 
@@ -484,9 +484,10 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     // Inspection stays a sheet over the conversation, like the Activity view that opened it.
     expect(r.host.getSnapshot().frame?.spec.presentation).toBe('bottom');
     // The worker opens on its chat flow directly.
-    expect(r.words()).toContain('Assistant:');
+    expect(r.words()).toContain('Assistant');
     expect(r.words()).toContain('I will read the diff.');
     expect(r.words()).toContain('→ read_file');
+    expect(r.words()).toContain('  path: a.ts');
     expect(r.words()).toContain('← read_file ok');
     // The result is the next step, not lost to the chat flow.
     r.press('', { escape: true });

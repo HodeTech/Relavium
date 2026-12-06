@@ -4,13 +4,19 @@ import type { HostedActivityPort, HostedActivitySelection } from '../home/hosted
 import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
 import { flowText } from '../render/tui/flow-text.js';
 import { formatElapsed, formatUsd } from '../render/notation.js';
-import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
+import type { PopupContent, PopupListRow } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { copyControlsFor, copyReport } from './popup-copy.js';
 import type { PopupSpec, PopupStep } from './popup-reducer.js';
 import { startPopupWork } from './popup-work.js';
-import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
 import type { ReportOpenRequest } from './report-port.js';
+import {
+  inlineWorkflowReportLines,
+  inlineWorkflowStatusWord as inlineStatusWord,
+  workerChatLines,
+  workerReportLines,
+  workerSummaryLines,
+} from './activity-text.js';
 
 function statusRole(worker: DelegationSnapshot): StatusGlyphRole {
   switch (worker.status) {
@@ -76,43 +82,6 @@ function workerDetail(worker: DelegationSnapshot): string {
   ].join(' · ');
 }
 
-/**
- * The report lines, pre-wrapped at the report width. The popup paints each line whole and clips one that is too
- * wide, so a result left unwrapped would be cut at the frame's edge — the only place a worker's full text can be
- * read would show one ellipsised line. Wrapping here keeps every word and lets the report's page scroll.
- */
-function workerReport(worker: DelegationSnapshot, result: string | undefined): readonly string[] {
-  const lines = [
-    `Worker: ${worker.name}`,
-    `Id: ${worker.id}`,
-    `Agent: ${worker.agentId} (${worker.source})`,
-    `Status: ${statusWord(worker)}`,
-    ...(worker.question === undefined ? [] : [`Question: ${worker.question}`]),
-    `Elapsed: ${formatElapsed(worker.elapsedMs)}`,
-    `Spend: ${formatUsd(worker.costMicrocents)} · ${worker.tokens.input} input tokens · ${worker.tokens.output} output tokens`,
-    ...(worker.tools === undefined ? [] : [`Tools: ${worker.tools.join(', ')}`]),
-    '',
-    'Task:',
-    worker.task,
-    ...(worker.error === undefined ? [] : ['', 'Error:', worker.error]),
-    ...(result === undefined ? [] : ['', 'Result:', result]),
-  ];
-  return lines.flatMap((line) => wrapRows(line, SETTINGS_REPORT_WIDTH));
-}
-
-function inlineStatusWord(run: InlineWorkflowSnapshot): string {
-  switch (run.status) {
-    case 'running':
-      return 'running';
-    case 'completed':
-      return 'completed';
-    case 'failed':
-      return 'failed';
-    case 'cancelled':
-      return 'cancelled';
-  }
-}
-
 function inlineRole(run: InlineWorkflowSnapshot): StatusGlyphRole {
   switch (run.status) {
     case 'running':
@@ -136,54 +105,6 @@ function inlineDetail(run: InlineWorkflowSnapshot): string {
   ].join(' · ');
 }
 
-function inlineReport(run: InlineWorkflowSnapshot): readonly string[] {
-  const rawOutputs = run.outputs === undefined ? '' : JSON.stringify(run.outputs, null, 2);
-  const boundedOutputs =
-    rawOutputs.length <= 24_000 ? rawOutputs : `${rawOutputs.slice(0, 23_999)}…`;
-  const outputs = run.outputs === undefined ? [] : ['', 'Outputs:', ...boundedOutputs.split('\n')];
-  const definition =
-    run.definition === undefined
-      ? []
-      : [
-          '',
-          'Definition:',
-          'Agents:',
-          ...(run.definition.agents.length === 0
-            ? ['  none']
-            : run.definition.agents.map(
-                (agent) =>
-                  `  ${agent.id} · ${agent.provider}/${agent.model}${agent.tools.length === 0 ? ' · no tools' : ` · ${agent.tools.join(', ')}`}`,
-              )),
-          'Nodes:',
-          ...(run.definition.nodes.length === 0
-            ? ['  none']
-            : run.definition.nodes.map(
-                (node) =>
-                  `  ${node.id} · ${node.type}${node.agentRef === undefined ? '' : ` · ${node.agentRef}`}`,
-              )),
-          `Edges: ${String(run.definition.edgeCount)}`,
-        ];
-  const lines = [
-    `Workflow: ${run.workflowId}`,
-    `Id: ${run.id}`,
-    `Status: ${inlineStatusWord(run)}`,
-    `Elapsed: ${formatElapsed(run.elapsedMs)}`,
-    `Spend: ${formatUsd(run.costMicrocents)} · ${String(run.tokens.input)} input tokens · ${String(run.tokens.output)} output tokens`,
-    ...(run.reason === undefined ? [] : ['Reason:', run.reason]),
-    ...definition,
-    '',
-    'Node status:',
-    ...(run.summary.length === 0
-      ? ['No node has reported yet.']
-      : run.summary.map(
-          (node) =>
-            `${node.status === 'completed' ? '+' : node.status === 'failed' ? 'x' : '-'} ${node.nodeId}`,
-        )),
-    ...outputs,
-  ];
-  return lines.flatMap((line) => wrapRows(line, SETTINGS_REPORT_WIDTH));
-}
-
 function openInline(
   request: ReportOpenRequest,
   context: PopupContext,
@@ -192,7 +113,7 @@ function openInline(
 ): PopupOpenResult {
   // The `/activity` row carried a list snapshot; the detail view starts from the host's current record.
   const current = port.inline?.detail(run.id) ?? run;
-  const lines = inlineReport(current);
+  const lines = inlineWorkflowReportLines(current);
   // The detail step can be refreshed after the popup opened; keep the lines its copy control uses in step with
   // the report it draws, so `[c]` copies the completed output and spend, not the first snapshot.
   let detailLines = lines;
@@ -241,7 +162,7 @@ function openInline(
         // The popup opened on a list snapshot; the detail step must show the run as it is NOW (a foreground
         // workflow can finish while the sheet is open). Re-read before entering the step.
         const current = port.inline?.detail(run.id) ?? run;
-        detailLines = inlineReport(current);
+        detailLines = inlineWorkflowReportLines(current);
         child.setContent(1, { kind: 'report', lines: detailLines, page: true });
         child.goToStep(1);
         return;
@@ -276,38 +197,18 @@ function openWorker(
   // host has. `stop` re-reads again below — an operator pressing it later must still see the LIVE row.
   const shown = read?.status === 'ok' ? read.worker : worker;
   const result = read?.status === 'ok' ? read.result : undefined;
-  const reportLines = workerReport(shown, result);
+  const reportLines = workerReportLines(shown, result, statusWord(shown));
   const transcript = port.delegations?.transcript?.(worker.id);
-  const chatLines =
+  const wrappedChat =
     transcript === undefined
       ? undefined
-      : transcript.length === 0
-        ? ['No messages recorded yet.']
-        : transcript.flatMap((entry) => {
-            switch (entry.role) {
-              case 'assistant':
-                return [`Assistant:`, ...entry.text.split('\n')];
-              case 'tool':
-                return [
-                  `→ ${entry.toolId ?? 'tool'}${entry.text === '' ? '' : ` · ${entry.text}`}`,
-                ];
-              case 'tool_result':
-                return [
-                  `← ${entry.toolId ?? 'tool'} ${entry.ok === false ? 'failed' : 'ok'}${entry.text === '' ? '' : ` · ${entry.text}`}`,
-                ];
-              case 'question':
-                return [`? ${entry.text}`];
-              case 'answer':
-                return [`> ${entry.text}`];
-              case 'notice':
-                return [`· ${entry.text}`];
-              case 'error':
-                return [`! ${entry.text}`];
-              default:
-                return [];
-            }
-          });
-  const wrappedChat = chatLines?.flatMap((line) => wrapRows(line, SETTINGS_REPORT_WIDTH));
+      : [
+          ...workerSummaryLines(shown, statusWord(shown)),
+          '',
+          ...(transcript.length === 0
+            ? ['No messages recorded yet.']
+            : workerChatLines(transcript)),
+        ];
   const hasChat = wrappedChat !== undefined;
   const chatStep = hasChat ? 1 : undefined;
   const resultStep = hasChat ? 2 : 1;
@@ -483,6 +384,7 @@ export function openHostedActivityPopup(
     id,
     label,
     section: true,
+    sectionStyle: 'divider',
     enabled: false,
   });
 
