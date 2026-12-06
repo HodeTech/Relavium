@@ -55,7 +55,16 @@ describe('the inline workflow activity store', () => {
       });
     expect(store.list()).toHaveLength(8);
     expect(store.list()[0]?.id).toBe('run-1');
-    store.finish('run-8', { status: 'failed', reason: 'The turn was stopped.' });
-    expect(store.detail('run-8')?.status).toBe('cancelled');
+    // The explicit marker is what makes a cancellation; a failure whose untrusted message merely contains a
+    // word like "stop" stays a failure.
+    store.finish('run-8', { status: 'failed', reason: 'The provider stopped responding.' });
+    expect(store.detail('run-8')?.status).toBe('failed');
+    store.start({ id: 'run-9', workflowId: 'w', startedAt: 1, stop: () => undefined });
+    store.finish('run-9', {
+      status: 'failed',
+      reason: 'The turn was stopped; the inline workflow was cancelled.',
+      cancelled: true,
+    });
+    expect(store.detail('run-9')?.status).toBe('cancelled');
   });
 });

@@ -112,6 +112,110 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     expect(stop).toHaveBeenCalledExactlyOnceWith('run-1');
   });
 
+  it('opens the inline detail from the live record, not the list snapshot', async () => {
+    const r = reportRig();
+    const listed = {
+      id: 'run-1',
+      workflowId: 'inline-review',
+      status: 'running' as const,
+      startedAt: 1,
+      elapsedMs: 1_000,
+      costMicrocents: 0,
+      tokens: { input: 0, output: 0 },
+      summary: [{ nodeId: 'start', status: 'completed' as const }],
+    };
+    const live = {
+      ...listed,
+      status: 'completed' as const,
+      endedAt: 2,
+      elapsedMs: 2_000,
+      costMicrocents: 42,
+      tokens: { input: 10, output: 4 },
+      summary: [
+        { nodeId: 'start', status: 'completed' as const },
+        { nodeId: 'review', status: 'completed' as const },
+      ],
+    };
+    r.open(
+      {
+        activity: {
+          snapshot: () => ({ launching: false, active: undefined, last: undefined }),
+          watch: () => Promise.resolve(),
+          stop: () => Promise.resolve(),
+          inline: { list: () => [listed], detail: () => live, stop: () => true },
+        },
+      },
+      { kind: 'activity' },
+    );
+    r.show();
+    await settleWork();
+    r.clock.advance(600);
+    r.press('', { return: true });
+    r.show();
+    await settleWork();
+    expect(r.host.getSnapshot().frame?.spec.id).toBe('activity-inline-run-1');
+    expect(r.words()).toContain('Status: completed');
+    expect(r.words()).toContain('+ review');
+  });
+
+  it('reads the worker detail from the live read rather than the list snapshot', async () => {
+    const r = reportRig();
+    const listed = {
+      id: 'work-1',
+      name: 'PR reviewer',
+      agentId: 'reviewer',
+      source: 'catalog' as const,
+      status: 'running' as const,
+      task: 'Review the diff',
+      startedAt: 1,
+      elapsedMs: 1_000,
+      costMicrocents: 0,
+      tokens: { input: 0, output: 0 },
+      pendingMessages: 0,
+      resultAvailable: false,
+    };
+    const live = {
+      ...listed,
+      status: 'completed' as const,
+      endedAt: 2,
+      elapsedMs: 5_000,
+      costMicrocents: 34,
+      tokens: { input: 12, output: 5 },
+      resultAvailable: true,
+    };
+    r.open(
+      {
+        activity: {
+          snapshot: () => ({ launching: false, active: undefined, last: undefined }),
+          watch: () => Promise.resolve(),
+          stop: () => Promise.resolve(),
+          delegations: {
+            list: () => [listed],
+            result: () => ({ status: 'ok', worker: live, result: 'found three issues' }),
+            stop: () => true,
+          },
+        },
+      },
+      { kind: 'activity' },
+    );
+    r.show();
+    await settleWork();
+    r.clock.advance(600);
+    r.press('', { return: true });
+    r.show();
+    await settleWork();
+    expect(r.host.getSnapshot().frame?.spec.id).toBe('activity-worker-work-1');
+    // No transcript → the popup opens on the worker step itself, whose lead must describe the live read.
+    const content = r.content(0);
+    expect(content.kind).toBe('list');
+    if (content.kind !== 'list') return;
+    expect(content.lead).toContain('completed');
+    expect(content.lead).not.toContain('running');
+    // The live read has settled, so the offered actions come from it, not from the running list row.
+    expect(content.rows.map((row) => row.id)).not.toContain('stop');
+    expect(content.rows.map((row) => row.id)).toContain('read');
+  });
+
   it('says a foreground turn is running when no background work exists', () => {
     const r = reportRig({ turn: true });
     const opened = r.open(
@@ -178,6 +282,8 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     await settleWork();
     r.clock.advance(600);
     expect(r.host.getSnapshot().frame?.spec.id).toBe('activity-worker-work-1');
+    // Inspection stays a sheet over the conversation, like the Activity view that opened it.
+    expect(r.host.getSnapshot().frame?.spec.presentation).toBe('bottom');
     // The worker opens on its chat flow directly.
     expect(r.words()).toContain('Assistant:');
     expect(r.words()).toContain('I will read the diff.');
@@ -211,11 +317,7 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     const content = r.content(0);
     expect(content.kind).toBe('list');
     if (content.kind !== 'list') return;
-    expect(content.rows.map((row) => row.id)).toEqual([
-      'workflow-watch',
-      'workflow-stop',
-      'close',
-    ]);
+    expect(content.rows.map((row) => row.id)).toEqual(['workflow-watch', 'workflow-stop', 'close']);
     expect(content.lead).toContain('Running');
     // A workflow action is never started from a view opened in a running turn: the activity view may open
     // (an inspection), its work may not.

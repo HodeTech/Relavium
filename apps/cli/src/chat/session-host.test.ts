@@ -8,7 +8,12 @@ import { createCliInvocation } from '../process/invocation.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { SessionWorkOwner } from './session-work-owner.js';
 import { nativeProcessesForInvocation } from '../process/native-process-owner.js';
-import { catalogModel, DEFAULT_ATTEMPT_TIMEOUT_MS, prepareOutputCapPlan } from '@relavium/llm';
+import {
+  catalogModel,
+  DEFAULT_ATTEMPT_TIMEOUT_MS,
+  ownUsageEvidence,
+  prepareOutputCapPlan,
+} from '@relavium/llm';
 import type { PreEgressInfo, ToolLiveEvent } from '@relavium/core';
 import { execFileSync } from 'node:child_process';
 import {
@@ -270,6 +275,149 @@ describe('buildChatSession', () => {
     );
     expect(withDelegation.workflows?.queue).toBeDefined();
     expect(withDelegation.inlineWorkflows).toBeDefined();
+  });
+
+  it('records an inline workflow egress in the parent ledger and governor', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'relavium-inline-accounting-'));
+    const yaml = `schema_version: '1.0'
+workflow:
+  id: inline-accounting
+  agents:
+    - id: reviewer
+      provider: anthropic
+      model: claude-sonnet-4-6
+      system_prompt: Review the supplied description.
+      tools: []
+  nodes:
+    - { id: start, type: input }
+    - { id: review, type: agent, agent_ref: reviewer }
+    - { id: result, type: output }
+  edges:
+    - { from: start, to: review }
+    - { from: review, to: result }
+`;
+    try {
+      const built = await build({
+        cwd: base,
+        operatorHomeDir: base,
+        chat: { ...EMPTY_CHAT, maxCostMicrocents: 10_000_000, onExceed: 'fail' },
+        providers: scriptedResolver([
+          callWithArgs('call-inline', 'run_workflow', { yaml }),
+          textTurn('the inline answer'),
+          textTurn('parent summary'),
+        ]),
+        delegation: {
+          invokeAgent: () => Promise.resolve({ status: 'refused', reason: 'no catalog' }),
+          listAgents: () => Promise.resolve([]),
+          delegateTask: (spec) => Promise.resolve({ status: 'refused', reason: spec.name }),
+          delegationStatus: () => Promise.resolve([]),
+          delegationControl: () => Promise.resolve({ status: 'refused', reason: 'none' }),
+          saveAgent: () => Promise.resolve({ status: 'refused', reason: 'none' }),
+        },
+      });
+      const recorded: { nodeId: string; costMicrocents: number; model: string }[] = [];
+      let ordinal = 0;
+      built.attachUsageWriter({
+        initialCoverage: () => ({
+          coverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+          models: [],
+          started: true,
+          highWater: 0,
+        }),
+        begin: (draft) =>
+          Promise.resolve(
+            Object.freeze({
+              producerId: 'unit-host',
+              ordinal: ++ordinal,
+              dispatchId: draft.nodeId,
+              round: draft.round,
+              chainAttempt: draft.chainAttempt,
+            }),
+          ),
+        disposition: () => undefined,
+        record: (draft) => {
+          recorded.push({
+            nodeId: draft.nodeId,
+            costMicrocents: draft.costMicrocents,
+            model: draft.model,
+          });
+        },
+      });
+      built.session.start();
+      await built.session.sendMessage('run the workflow');
+      const inline = recorded.filter((row) => row.nodeId.startsWith('inline:'));
+      expect(inline).not.toHaveLength(0);
+      expect(inline.every((row) => row.model === 'claude-sonnet-4-6')).toBe(true);
+      const inlineCost = inline.reduce((sum, row) => sum + row.costMicrocents, 0);
+      expect(inlineCost).toBeGreaterThan(0);
+      expect(built.governor?.realizedCostMicrocents).toBeGreaterThanOrEqual(inlineCost);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('records an inline run’s conservative commitment in the parent governor and writer', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'relavium-inline-commitment-'));
+    const yaml = `schema_version: '1.0'
+workflow:
+  id: inline-commitment
+  agents:
+    - id: reviewer
+      provider: anthropic
+      model: claude-sonnet-4-6
+      system_prompt: Review the supplied description.
+      tools: []
+  nodes:
+    - { id: start, type: input }
+    - { id: review, type: agent, agent_ref: reviewer }
+    - { id: result, type: output }
+  edges:
+    - { from: start, to: review }
+    - { from: review, to: result }
+`;
+    try {
+      const commitmentTurn: StreamChunk[] = [
+        { type: 'text_delta', text: 'no usage here' },
+        {
+          type: 'stop',
+          stopReason: 'stop',
+          usage: ownUsageEvidence({ kind: 'missing', reason: 'not_reported' }),
+        },
+      ];
+      const built = await build({
+        cwd: base,
+        operatorHomeDir: base,
+        chat: { ...EMPTY_CHAT, maxCostMicrocents: 10_000_000, onExceed: 'fail' },
+        providers: scriptedResolver([
+          callWithArgs('call-inline', 'run_workflow', { yaml }),
+          commitmentTurn,
+          textTurn('parent summary'),
+        ]),
+        delegation: {
+          invokeAgent: () => Promise.resolve({ status: 'refused', reason: 'no catalog' }),
+          listAgents: () => Promise.resolve([]),
+          delegateTask: (spec) => Promise.resolve({ status: 'refused', reason: spec.name }),
+          delegationStatus: () => Promise.resolve([]),
+          delegationControl: () => Promise.resolve({ status: 'refused', reason: 'none' }),
+          saveAgent: () => Promise.resolve({ status: 'refused', reason: 'none' }),
+        },
+      });
+      const commitments: { model: string; estimateMicrocents: number }[] = [];
+      built.governor?.attachConservativeWriter((commitment) => {
+        commitments.push(commitment);
+        return Promise.resolve();
+      });
+      built.session.start();
+      await built.session.sendMessage('run the workflow');
+      expect(commitments).toHaveLength(1);
+      expect(commitments[0]?.model).toBe('claude-sonnet-4-6');
+      expect(commitments[0]?.estimateMicrocents).toBeGreaterThan(0);
+      expect(built.governor?.conservativeState().microcents).toBe(
+        commitments[0]?.estimateMicrocents,
+      );
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 
   const replayModes: readonly ChatMode[] = ['ask', 'plan', 'accept-edits', 'auto'];

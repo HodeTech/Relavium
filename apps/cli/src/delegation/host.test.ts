@@ -153,8 +153,7 @@ function rig(options?: {
   readonly workerTimeoutMs?: number;
 }) {
   const children: FakeChild[] = [];
-  const built: { agent: AgentDefinition; options: Parameters<DelegationSessionFactory>[1] }[] =
-    [];
+  const built: { agent: AgentDefinition; options: Parameters<DelegationSessionFactory>[1] }[] = [];
   const outcomes: DelegatedOutcome[] = [];
   const notices: string[] = [];
   let clock = 1_000;
@@ -173,9 +172,7 @@ function rig(options?: {
     ...(options?.questionTimeoutMs === undefined
       ? {}
       : { questionTimeoutMs: options.questionTimeoutMs }),
-    ...(options?.workerTimeoutMs === undefined
-      ? {}
-      : { workerTimeoutMs: options.workerTimeoutMs }),
+    ...(options?.workerTimeoutMs === undefined ? {} : { workerTimeoutMs: options.workerTimeoutMs }),
     parentCostMicrocents: () => options?.parentCost ?? 0,
     mode: () => 'ask',
     route: () => ({ provider: 'anthropic', model: 'claude-test' }),
@@ -314,6 +311,20 @@ describe('the delegation host (2.6.N)', () => {
     expect(children[0]?.sent).toHaveLength(2);
     expect(children[0]?.sent[1]).toContain('[Follow-up from the main chat agent or operator');
     expect(outcomes).toHaveLength(2);
+    await host.close();
+  });
+
+  it('starts a new assistant transcript entry for each turn instead of extending the prior one', async () => {
+    const { host } = rig();
+    const launch = await host.delegateTask({ name: 'turns', task: 'first' });
+    if (launch.status !== 'accepted') throw new Error('launch refused');
+    await host.status([launch.worker.id], 1_000);
+    await host.control({ action: 'send', id: launch.worker.id, message: 'second turn' });
+    await host.status([launch.worker.id], 1_000);
+    const assistant = host
+      .transcript(launch.worker.id)
+      .filter((entry) => entry.role === 'assistant');
+    expect(assistant.map((entry) => entry.text)).toEqual(['found 3 issues', 'found 3 issues']);
     await host.close();
   });
 

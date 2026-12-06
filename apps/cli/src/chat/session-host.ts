@@ -69,11 +69,8 @@ import {
   createWorkflowRunQueue,
   type WorkflowRunQueue,
 } from '../authoring/workflow-tool.js';
-import {
-  createInlineWorkflowActivity,
-  type InlineWorkflowActivity,
-} from './inline-activity.js';
-import { runInlineWorkflow } from './inline-workflow.js';
+import { createInlineWorkflowActivity, type InlineWorkflowActivity } from './inline-activity.js';
+import { runInlineWorkflow, type InlineWorkflowCost } from './inline-workflow.js';
 import type { ResolvedChatConfig } from '../config/resolve.js';
 import { sessionAgentPricing } from '../engine/pricing-overlay.js';
 import { governedToolIds } from './chat-mode.js';
@@ -590,6 +587,12 @@ function buildSessionRuntime(
   emit: SessionEventSink;
   host: ToolHost;
   governor: GovernorWiring | undefined;
+  /**
+   * Record one billed egress of a nested inline run in THIS session's durable ledger, and fold it into the
+   * parent governor so the next parent egress sees the nested spend. Additive by construction: the nested
+   * engine keeps its own cumulative, so `costMicrocents` is the per-egress increment the ledger expects.
+   */
+  recordInlineCost: (cost: import('./inline-workflow.js').InlineWorkflowCost) => Promise<void>;
   requestContextState: ChatRequestContext | undefined;
   notes: ChatNotes | undefined;
   undo: ChatUndo | undefined;
@@ -1280,6 +1283,48 @@ function buildSessionRuntime(
         }),
   });
   const moneyPort = money.turnPort(() => cumulativeCost);
+  /**
+   * A nested inline run spends through its own engine, so its egress never reaches this session's money port.
+   * Fold each billed egress into BOTH places the parent relies on: the governor (so the next parent egress is
+   * admitted against the real total) and the durable session ledger (so a resume restores it as spend).
+   *
+   * Additive on purpose — the inline result's `costMicrocents` is a cumulative for ITS run, while the ledger
+   * wants the per-egress increment. A failed write rejects to the inline runner, which stops the run; the cap
+   * still counts the amount, because an unrecorded bill must not buy headroom.
+   */
+  const recordInlineCost = async (
+    cost: import('./inline-workflow.js').InlineWorkflowCost,
+  ): Promise<void> => {
+    governor?.recordExternalCost(cost.costMicrocents);
+    if (usageWriter === undefined) return;
+    const invocation = await observeAccounting(() =>
+      requiredUsageWriter().begin({
+        nodeId: `inline:${cost.nodeId}`,
+        model: cost.model,
+        round: 1,
+        chainAttempt: 1,
+      }),
+    );
+    await observeAccounting(async () =>
+      requiredUsageWriter().record(
+        {
+          invocation,
+          nodeId: `inline:${cost.nodeId}`,
+          model: cost.model,
+          attemptNumber: 1,
+          inputTokens: cost.inputTokens,
+          outputTokens: cost.outputTokens,
+          ...(cost.cacheReadTokens === undefined ? {} : { cacheReadTokens: cost.cacheReadTokens }),
+          ...(cost.cacheWriteTokens === undefined
+            ? {}
+            : { cacheWriteTokens: cost.cacheWriteTokens }),
+          costMicrocents: cost.costMicrocents,
+          priced: cost.priced,
+        },
+        (accountingSnapshot?.cumulativeCostMicrocents ?? cumulativeCost) + cost.costMicrocents,
+      ),
+    );
+  };
   const joinMoney = async (): Promise<void> => {
     await observeAccounting(() => money.join());
     if (accountingFailure !== undefined) throw accountingFailure.cause;
@@ -1592,6 +1637,7 @@ function buildSessionRuntime(
     emit,
     host,
     governor,
+    recordInlineCost,
     requestContextState,
     notes,
     undo,
@@ -1854,7 +1900,12 @@ function freshSessionFeatures(runtime: ReturnType<typeof buildSessionRuntime>) {
 function workflowRuntime(
   opts: Pick<
     BuildChatSessionOptions,
-    'delegation' | 'operatorHomeDir' | 'operatorConfigPath' | 'nativeProcesses' | 'providers' | 'now'
+    | 'delegation'
+    | 'operatorHomeDir'
+    | 'operatorConfigPath'
+    | 'nativeProcesses'
+    | 'providers'
+    | 'now'
   >,
   cwd: string,
   sessionId: string,
@@ -1915,7 +1966,8 @@ function workflowRuntime(
           if (started) inlineActivity.finish(id, result);
           return result;
         } catch (cause) {
-          if (started) inlineActivity.finish(id, { status: 'failed', reason: 'The inline workflow failed.' });
+          if (started)
+            inlineActivity.finish(id, { status: 'failed', reason: 'The inline workflow failed.' });
           throw cause;
         } finally {
           signal?.removeEventListener('abort', onAbort);
@@ -1952,6 +2004,9 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     fsScopeTier: clampChatTier(opts.chat.fsScope ?? DEFAULT_FS_SCOPE),
   };
   let workflowGovernor: GovernorWiring | undefined;
+  let recordInlineCost: ((cost: InlineWorkflowCost) => Promise<void>) | undefined;
+  // Late-bound after `narrowToWired`: the inline check runs during a turn, never before the builder returns.
+  let parentOfferedTools: readonly string[] | undefined;
   let inlineWorkflowCost = 0;
   const runInline = async (
     request: {
@@ -1973,10 +2028,23 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       homeDir: opts.operatorHomeDir ?? homedir(),
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
-      // A second inline run in the same turn must see what the first one spent.
+      parentTools: parentOfferedTools,
+      onListenerError: opts.onListenerError,
+      // A second inline run in the same turn must see what the first one spent. The governor carries the
+      // parent's realized total (including inline rows folded by `recordInlineCost`) and the conservative
+      // commitments; the local total is the fallback for an uncapped session (where it cannot bind anyway).
       parentSpentMicrocents: () =>
-        (workflowGovernor?.conservativeState().microcents ?? 0) + inlineWorkflowCost,
+        workflowGovernor === undefined
+          ? inlineWorkflowCost
+          : workflowGovernor.realizedCostMicrocents +
+            workflowGovernor.conservativeState().microcents,
       signal,
+      onCost: async (cost) => {
+        await recordInlineCost?.(cost);
+      },
+      onCommitment: async (commitment) => {
+        await workflowGovernor?.recordExternalCommitment(commitment);
+      },
     });
     if (result.status === 'completed') inlineWorkflowCost += result.costMicrocents;
     else if (result.status === 'failed') inlineWorkflowCost += result.costMicrocents ?? 0;
@@ -2016,6 +2084,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       outputStore,
     );
     workflowGovernor = runtime.governor;
+    recordInlineCost = runtime.recordInlineCost;
     const {
       attachUsageWriter,
       whenHostSafeToClose,
@@ -2061,6 +2130,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       opts.oneShot === true
         ? wired
         : withChatOutputDefault(wired, chatOutputSettings(opts.chat), officialEndpointOf(deps));
+    parentOfferedTools = visibleToolGrants(sessionAgent.tools ?? [], skills);
     const contextWindowTokens = sessionContextWindow(agent, deps);
     instructions?.bindWindow(contextWindowTokens);
     const session = new AgentSession({
@@ -2473,6 +2543,9 @@ export async function buildResumedChatSession(
   };
   delete context.variables; // Historical variables are never replayed.
   let workflowGovernor: GovernorWiring | undefined;
+  let recordInlineCost: ((cost: InlineWorkflowCost) => Promise<void>) | undefined;
+  // Late-bound after `narrowToWired`: the inline check runs during a turn, never before the builder returns.
+  let parentOfferedTools: readonly string[] | undefined;
   let inlineWorkflowCost = 0;
   const runInline = async (
     request: {
@@ -2494,10 +2567,21 @@ export async function buildResumedChatSession(
       homeDir: opts.operatorHomeDir ?? homedir(),
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
-      // A second inline run in the same turn must see what the first one spent.
+      parentTools: parentOfferedTools,
+      onListenerError: opts.onListenerError,
+      // Same rule as the fresh path: the governor's realized + conservative totals are the parent's spend.
       parentSpentMicrocents: () =>
-        (workflowGovernor?.conservativeState().microcents ?? 0) + inlineWorkflowCost,
+        workflowGovernor === undefined
+          ? inlineWorkflowCost
+          : workflowGovernor.realizedCostMicrocents +
+            workflowGovernor.conservativeState().microcents,
       signal,
+      onCost: async (cost) => {
+        await recordInlineCost?.(cost);
+      },
+      onCommitment: async (commitment) => {
+        await workflowGovernor?.recordExternalCommitment(commitment);
+      },
     });
     if (result.status === 'completed') inlineWorkflowCost += result.costMicrocents;
     else if (result.status === 'failed') inlineWorkflowCost += result.costMicrocents ?? 0;
@@ -2537,6 +2621,7 @@ export async function buildResumedChatSession(
       emit,
       host,
       governor,
+      recordInlineCost: recordInlineCostFn,
       attachDurabilityProbe,
       attachEffectJournal,
       attachEffectTurnAllocator,
@@ -2564,6 +2649,7 @@ export async function buildResumedChatSession(
       outputStore,
     );
     workflowGovernor = governor;
+    recordInlineCost = recordInlineCostFn;
     // The same late-bound producer-await slot as the fresh-session path (`CR-30`), declared again because
     // this is a separate function. A resumed session streams exactly like a new one, so leaving it out
     // would have shipped the bound on one of the two ways a chat starts.
@@ -2585,6 +2671,7 @@ export async function buildResumedChatSession(
       chatOutputSettings(opts.chat),
       officialEndpointOf(deps),
     );
+    parentOfferedTools = visibleToolGrants(sessionAgent.tools ?? [], skills);
     const contextWindowTokens = sessionContextWindow(agent, deps);
     instructions?.bindWindow(contextWindowTokens);
     const session = AgentSession.resume(
@@ -2687,6 +2774,20 @@ export interface SessionConservativeCommitment {
 export interface GovernorWiring {
   readonly preEgress: NonNullable<SessionDeps['preEgress']>;
   readonly updateCost: NonNullable<SessionDeps['updateCost']>;
+  /**
+   * Fold a nested run's realized spend into the parent's admission math. The row is already durable in the
+   * session ledger; this only makes the next parent egress see it as spent (a nested inline run settles in its
+   * own engine, so the parent's cumulative never includes it on its own).
+   */
+  readonly recordExternalCost: (microcents: number) => void;
+  /**
+   * Record and persist a nested run's conservative commitment (ADR-0074 §2): the parent cap must hold the
+   * money even though the nested engine owned the attempt. Rejects when no durable writer is attached, the
+   * same fail-closed posture as the governor's own commitment emit.
+   */
+  readonly recordExternalCommitment: (commitment: SessionConservativeCommitment) => Promise<void>;
+  /** The governor's realized total, external nested-run spend included. */
+  readonly realizedCostMicrocents: number;
   /** Seed the conservative total on `chat-resume` (ADR-0074 §4) — see `AgentSession.resume`. */
   readonly restoreConservativeCost: NonNullable<SessionDeps['restoreConservativeCost']>;
   /** Await the conservative-commitment durability barrier at a turn boundary (ADR-0074 §2). */
@@ -2813,6 +2914,20 @@ export function buildGovernorWiring(
   return {
     preEgress: (info) => governor.checkPreEgress(info),
     updateCost: (cumulative) => governor.updateCost(cumulative),
+    recordExternalCost: (microcents) => governor.recordExternalCost(microcents),
+    recordExternalCommitment: async (commitment) => {
+      // Count it in memory FIRST: a failed write must not reopen headroom for money already committed.
+      governor.recordExternalConservativeCost(commitment.estimateMicrocents);
+      if (writeCommitment === undefined) {
+        throw new Error(
+          'a conservative commitment was made before the session persister was attached',
+        );
+      }
+      await writeCommitment(commitment);
+    },
+    get realizedCostMicrocents() {
+      return governor.realizedCostMicrocents;
+    },
     restoreConservativeCost: (microcents) => governor.restoreConservativeCost(microcents),
     flushBudgetCommitments: () => governor.flushCommitments(),
     attachConservativeWriter: (write) => {

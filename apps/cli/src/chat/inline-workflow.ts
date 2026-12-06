@@ -1,8 +1,4 @@
-import {
-  AuthoringError,
-  detectAndParse,
-  validateGeneratedArtifact,
-} from '@relavium/authoring';
+import { AuthoringError, detectAndParse, validateGeneratedArtifact } from '@relavium/authoring';
 import type {
   FsScopeTier,
   InlineWorkflowNodeStatus,
@@ -28,13 +24,40 @@ export interface InlineWorkflowInput {
   readonly nativeProcesses?: NativeProcessController | undefined;
   readonly parentCapMicrocents?: number | undefined;
   readonly parentSpentMicrocents: () => number;
+  /** Read-only tools this chat actually offers; a generated workflow may not ask for a tool outside it. */
+  readonly parentTools?: readonly string[] | undefined;
+  /** Host fault sink for a cleanup/teardown failure the tool result cannot attribute to a node. */
+  readonly onListenerError?: ((note: string) => void) | undefined;
   readonly signal?: AbortSignalLike | undefined;
   /** Called after the generated policy accepted the document, before the engine starts. */
   readonly onStart?: (workflowId: string) => void;
-  readonly onNode?: (
-    nodeId: string,
-    status: 'completed' | 'failed' | 'skipped',
-  ) => void;
+  readonly onNode?: (nodeId: string, status: 'completed' | 'failed' | 'skipped') => void;
+  /** Each billed egress of the inline run, in order, for the parent session's durable ledger. */
+  readonly onCost?: (cost: InlineWorkflowCost) => void | Promise<void>;
+  /**
+   * Each conservative commitment of the inline run ([ADR-0074]): money an attempt may have billed but
+   * supplied no trustworthy usage for. The parent cap must count it too, or the nested run leaves headroom
+   * open on the way out.
+   */
+  readonly onCommitment?: (commitment: InlineWorkflowCommitment) => void | Promise<void>;
+}
+
+/** One conservative commitment of an inline run, for the parent session's durable ledger. */
+export interface InlineWorkflowCommitment {
+  readonly model: string;
+  readonly estimateMicrocents: number;
+}
+
+/** One billed egress of an inline run, before the parent session's ledger folds it. */
+export interface InlineWorkflowCost {
+  readonly nodeId: string;
+  readonly model: string;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens?: number | undefined;
+  readonly cacheWriteTokens?: number | undefined;
+  readonly costMicrocents: number;
+  readonly priced: boolean;
 }
 
 /** A blocking inline run must end; a person can always stop the parent turn to cancel it earlier. */
@@ -81,10 +104,33 @@ function budgetFor(
  * engine starts — so the run can neither pause nor widen the parent's authority. The run's wall clock and any
  * parent cost cap bound it; the model receives the output nodes, a node summary and the spend.
  */
+function refusedToolOutsideParent(
+  parsed: Extract<ReturnType<typeof detectAndParse>, { kind: 'workflow' }>,
+  offered: readonly string[],
+): string | undefined {
+  const allowed = new Set(offered);
+  const requested = [
+    ...(parsed.definition.workflow.agents ?? []).flatMap((agent) =>
+      '$ref' in agent ? [] : (agent.tools ?? []),
+    ),
+    ...parsed.definition.workflow.nodes.flatMap((node) =>
+      node.type === 'agent' ? (node.tools ?? []) : [],
+    ),
+  ];
+  const outside = [...new Set(requested)].find((tool) => !allowed.has(tool));
+  return outside === undefined
+    ? undefined
+    : `The inline workflow asks for '${outside}', which this chat does not offer.`;
+}
+
 export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<RunWorkflowResult> {
   const isAborted = (): boolean => input.signal?.aborted === true;
   if (isAborted())
-    return { status: 'failed', reason: 'The turn was stopped; the workflow did not start.' };
+    return {
+      status: 'failed',
+      reason: 'The turn was stopped; the workflow did not start.',
+      cancelled: true,
+    };
   let parsed: ReturnType<typeof detectAndParse>;
   try {
     parsed = detectAndParse(input.yaml, '<run_workflow>', 'inline.relavium.yaml');
@@ -98,6 +144,11 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   } catch (cause) {
     return refused(reasonOf(cause));
   }
+  const outsideParent =
+    input.parentTools === undefined
+      ? undefined
+      : refusedToolOutsideParent(parsed, input.parentTools);
+  if (outsideParent !== undefined) return refused(outsideParent);
   const spec = parsed.definition.workflow;
   if (spec.nodes.some((node) => node.type === 'human_gate'))
     return refused(
@@ -105,11 +156,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     );
   const timeoutMs = Math.min(spec.timeout_ms ?? DEFAULT_INLINE_TIMEOUT_MS, MAX_INLINE_TIMEOUT_MS);
   const maxParallel = Math.min(spec.max_parallel ?? MAX_INLINE_PARALLEL, MAX_INLINE_PARALLEL);
-  const budget = budgetFor(
-    spec.budget,
-    input.parentCapMicrocents,
-    input.parentSpentMicrocents(),
-  );
+  const budget = budgetFor(spec.budget, input.parentCapMicrocents, input.parentSpentMicrocents());
   const workflow: WorkflowDefinition = {
     ...parsed.definition,
     workflow: {
@@ -129,14 +176,18 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
         workspaceDir: input.workspaceDir,
         fsScopeTier: input.fsScopeTier,
         operatorHomeDir: input.homeDir,
-        ...(input.nativeProcesses === undefined
-          ? {}
-          : { nativeProcesses: input.nativeProcesses }),
+        ...(input.nativeProcesses === undefined ? {} : { nativeProcesses: input.nativeProcesses }),
       },
     });
   } catch (cause) {
     return { status: 'failed', reason: reasonOf(cause) };
   }
+  if (isAborted())
+    return {
+      status: 'failed',
+      reason: 'The turn was stopped; the workflow did not start.',
+      cancelled: true,
+    };
   const summary = new Map<string, InlineWorkflowNodeStatus['status']>();
   const summaryOf = (): readonly InlineWorkflowNodeStatus[] =>
     [...summary].map(([nodeId, status]) => ({ nodeId, status }));
@@ -155,6 +206,9 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   let timedOut = false;
   let paused = false;
   let aborted = false;
+  let terminalCostMicrocents = 0;
+  let costFailure: string | undefined;
+  let departureFault: string | undefined;
   const stop = (): void => {
     if (aborted) return;
     aborted = true;
@@ -176,6 +230,43 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
         case 'node:skipped':
           summary.set(event.nodeId, 'skipped');
           input.onNode?.(event.nodeId, 'skipped');
+          break;
+        case 'cost:updated':
+          terminalCostMicrocents = event.cumulativeCostMicrocents;
+          if (input.onCost !== undefined) {
+            try {
+              await input.onCost({
+                nodeId: event.nodeId,
+                model: event.model,
+                inputTokens: event.inputTokens,
+                outputTokens: event.outputTokens,
+                ...(event.cacheReadTokens === undefined
+                  ? {}
+                  : { cacheReadTokens: event.cacheReadTokens }),
+                ...(event.cacheWriteTokens === undefined
+                  ? {}
+                  : { cacheWriteTokens: event.cacheWriteTokens }),
+                costMicrocents: event.costMicrocents,
+                priced: event.priced !== false,
+              });
+            } catch (cause) {
+              costFailure = reasonOf(cause);
+              stop();
+            }
+          }
+          break;
+        case 'budget:estimate_committed':
+          if (input.onCommitment !== undefined) {
+            try {
+              await input.onCommitment({
+                model: event.model,
+                estimateMicrocents: event.estimateMicrocents,
+              });
+            } catch (cause) {
+              costFailure = reasonOf(cause);
+              stop();
+            }
+          }
           break;
         case 'run:completed':
           completed = event;
@@ -199,7 +290,18 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     }
   } finally {
     input.signal?.removeEventListener('abort', stop);
-    await handle.depart().catch(() => undefined);
+    try {
+      await handle.depart();
+    } catch (cause) {
+      departureFault = reasonOf(cause);
+      try {
+        input.onListenerError?.(
+          `An inline workflow could not confirm its cleanup: ${departureFault}`,
+        );
+      } catch {
+        // A report failure cannot replace the run's own result.
+      }
+    }
   }
   if (completed !== undefined)
     return {
@@ -210,14 +312,15 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       costMicrocents: completed.totalCostMicrocents,
       tokens: completed.totalTokensUsed,
       durationMs: completed.durationMs,
-      note: `Inline workflow ${workflow.workflow.id} completed. Its output nodes are above; the run used read-only project tools.`,
+      note: `Inline workflow ${workflow.workflow.id} completed. Its output nodes are above; the run used read-only project tools.${departureFault === undefined ? '' : ` Cleanup could not be confirmed: ${departureFault}`}`,
     };
   if (aborted || isAborted())
     return {
       status: 'failed',
-      reason: 'The turn was stopped; the inline workflow was cancelled.',
+      reason: `The turn was stopped; the inline workflow was cancelled.${departureFault === undefined ? '' : ` Cleanup could not be confirmed: ${departureFault}`}${costFailure === undefined ? '' : ` Cost accounting failed: ${costFailure}`}`,
+      cancelled: true,
       summary: summaryOf(),
-      costMicrocents: cancelled?.cumulativeCostMicrocents ?? 0,
+      costMicrocents: cancelled?.cumulativeCostMicrocents ?? terminalCostMicrocents,
     };
   if (paused)
     return {
@@ -229,20 +332,22 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   if (timedOut)
     return {
       status: 'failed',
-      reason: `The inline workflow exceeded its ${String(timeoutMs)} ms time limit.`,
+      reason: `The inline workflow exceeded its ${String(timeoutMs)} ms time limit.${costFailure === undefined ? '' : ` Cost accounting failed: ${costFailure}`}`,
+      costMicrocents: terminalCostMicrocents,
       summary: summaryOf(),
     };
   if (failed !== undefined)
     return {
       status: 'failed',
-      reason: sanitizeUntrusted(`${failed.error.code}: ${failed.error.message}`).slice(
-        0,
-        MAX_REASON_CHARS,
-      ),
+      reason: sanitizeUntrusted(
+        `${failed.error.code}: ${failed.error.message}${departureFault === undefined ? '' : ` Cleanup could not be confirmed: ${departureFault}`}${costFailure === undefined ? '' : ` Cost accounting failed: ${costFailure}`}`,
+      ).slice(0, MAX_REASON_CHARS),
       partialOutputs: failed.partialOutputs,
       summary: summaryOf(),
       ...(failed.cumulativeCostMicrocents === undefined
-        ? {}
+        ? terminalCostMicrocents > 0
+          ? { costMicrocents: terminalCostMicrocents }
+          : {}
         : { costMicrocents: failed.cumulativeCostMicrocents }),
     };
   return {

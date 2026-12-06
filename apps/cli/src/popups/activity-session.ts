@@ -80,7 +80,6 @@ function workerReport(worker: DelegationSnapshot, result: string | undefined): r
   return lines.flatMap((line) => wrapRows(line, SETTINGS_REPORT_WIDTH));
 }
 
-
 function inlineStatusWord(run: InlineWorkflowSnapshot): string {
   switch (run.status) {
     case 'running':
@@ -148,10 +147,12 @@ function openInline(
   port: HostedActivityPort,
   run: InlineWorkflowSnapshot,
 ): PopupOpenResult {
-  const lines = inlineReport(run);
+  // The `/activity` row carried a list snapshot; the detail view starts from the host's current record.
+  const current = port.inline?.detail(run.id) ?? run;
+  const lines = inlineReport(current);
   const rows = [
     { id: 'detail', label: 'Read detail', detail: 'Node summary, spend and bounded output.' },
-    ...(run.status === 'running'
+    ...(current.status === 'running'
       ? [{ id: 'stop', label: 'Stop inline workflow', detail: 'Cancel the foreground run.' }]
       : []),
     { id: 'close', label: 'Close' },
@@ -166,11 +167,11 @@ function openInline(
         name: 'Inline workflow',
         content: {
           kind: 'list',
-          lead: inlineDetail(run),
+          lead: inlineDetail(current),
           heading: {
-            status: inlineRole(run),
-            statusWord: inlineStatusWord(run),
-            text: run.workflowId,
+            status: inlineRole(current),
+            statusWord: inlineStatusWord(current),
+            text: current.workflowId,
           },
           rows,
         },
@@ -191,6 +192,10 @@ function openInline(
         return;
       }
       if (row?.id === 'detail') {
+        // The popup opened on a list snapshot; the detail step must show the run as it is NOW (a foreground
+        // workflow can finish while the sheet is open). Re-read before entering the step.
+        const current = port.inline?.detail(run.id) ?? run;
+        child.setContent(1, { kind: 'report', lines: inlineReport(current), page: true });
         child.goToStep(1);
         return;
       }
@@ -219,8 +224,12 @@ function openWorker(
   worker: DelegationSnapshot,
 ): PopupOpenResult {
   const read = port.delegations?.result(worker.id);
+  // The list row that opened this popup was a snapshot; the read is newer. Render the read's worker so the
+  // report's status/spend/tokens and the actions' initial condition agree with the freshest disposition the
+  // host has. `stop` re-reads again below — an operator pressing it later must still see the LIVE row.
+  const shown = read?.status === 'ok' ? read.worker : worker;
   const result = read?.status === 'ok' ? read.result : undefined;
-  const reportLines = workerReport(worker, result);
+  const reportLines = workerReport(shown, result);
   const transcript = port.delegations?.transcript?.(worker.id);
   const chatLines =
     transcript === undefined
@@ -268,7 +277,7 @@ function openWorker(
                 : `${String(transcript?.length ?? 0)} recorded entries · assistant text, tool calls and results.`,
           },
         ]),
-    ...(result === undefined && worker.error === undefined && worker.question === undefined
+    ...(result === undefined && shown.error === undefined && shown.question === undefined
       ? []
       : [
           {
@@ -280,7 +289,7 @@ function openWorker(
                 : 'The worker’s bounded, authorized output.',
           },
         ]),
-    ...(worker.status === 'running' || worker.status === 'starting'
+    ...(shown.status === 'running' || shown.status === 'starting'
       ? [
           {
             id: 'stop',
@@ -298,10 +307,10 @@ function openWorker(
       name: 'Worker',
       content: {
         kind: 'list' as const,
-        lead: workerDetail(worker),
+        lead: workerDetail(shown),
         heading: {
-          status: statusRole(worker),
-          statusWord: statusWord(worker),
+          status: statusRole(shown),
+          statusWord: statusWord(shown),
           text: worker.name,
         },
         rows,
@@ -329,6 +338,8 @@ function openWorker(
     id: `activity-worker-${worker.id}`,
     title: '/activity',
     origin: request.origin,
+    // The worker view is inspection over the conversation, like the Activity sheet that opened it.
+    presentation: 'bottom',
     // A click on an agent opens its chat flow, not a second menu: the worker step stays one Esc away.
     ...(hasChat ? { initialStep: 1 } : {}),
     steps,

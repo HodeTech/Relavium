@@ -218,6 +218,12 @@ interface Worker {
   readonly childFrames: string[];
   /** The operator-only chat flow, bounded; never model-facing and never durable. */
   readonly transcript: DelegationTranscriptEntry[];
+  /**
+   * The assistant entry this turn is currently streaming into, if any. Tokens coalesce ONLY into this entry;
+   * a new turn (or a tool round-trip inside one) starts a new assistant entry instead of appending to the
+   * previous turn's text.
+   */
+  assistantEntry?: DelegationTranscriptEntry | undefined;
   childWake?: { readonly promise: Promise<void>; readonly resolve: () => void };
   turnRunning: boolean;
   /** The child's whole asynchronous lifecycle, so close can join a cancellation rather than orphan it. */
@@ -413,9 +419,7 @@ export class DelegationHost {
   /** The operator-only chat flow of one worker; a copy, never the live list. `delegation_status` never carries it. */
   transcript(id: string): readonly DelegationTranscriptEntry[] {
     const worker = this.#workers.get(id);
-    return worker === undefined
-      ? []
-      : worker.transcript.map((entry) => ({ ...entry }));
+    return worker === undefined ? [] : worker.transcript.map((entry) => ({ ...entry }));
   }
 
   /** Whether the parent model already received this worker's current result in a tool call. */
@@ -844,6 +848,7 @@ export class DelegationHost {
     worker.status = 'running';
     worker.turnRunning = true;
     worker.assistantText = '';
+    worker.assistantEntry = undefined;
     delete worker.lastTurn;
     let turnFailed = false;
     try {
@@ -1060,6 +1065,7 @@ export class DelegationHost {
     worker.status = 'running';
     worker.turnRunning = true;
     worker.assistantText = '';
+    worker.assistantEntry = undefined;
     delete worker.lastTurn;
     try {
       await built.session.sendMessage(text);
@@ -1076,24 +1082,26 @@ export class DelegationHost {
     return true;
   }
 
-  #appendTranscript(worker: Worker, entry: DelegationTranscriptEntry): void {
+  #appendTranscript(worker: Worker, entry: DelegationTranscriptEntry): DelegationTranscriptEntry {
     if (worker.transcript.length >= DELEGATION_TRANSCRIPT_MAX_ENTRIES) worker.transcript.shift();
-    worker.transcript.push({
+    const stored = {
       ...entry,
       text: transcriptText(entry.text),
-    });
+    };
+    worker.transcript.push(stored);
+    return stored;
   }
 
   #appendAssistant(worker: Worker, token: string): void {
-    const last = worker.transcript.at(-1);
-    if (last?.role === 'assistant') {
-      worker.transcript[worker.transcript.length - 1] = {
-        ...last,
-        text: transcriptText(last.text + token),
-      };
+    // Mutate the open entry in place so a `transcript()` snapshot taken mid-turn stays a coherent prefix
+    // (the method copies each entry, so callers never see this object move). The entry belongs to THIS turn:
+    // after a tool round-trip or a new turn it is closed, and the token starts a fresh one.
+    const open = worker.assistantEntry;
+    if (open !== undefined && worker.transcript.at(-1) === open) {
+      open.text = transcriptText(open.text + token);
       return;
     }
-    this.#appendTranscript(worker, { role: 'assistant', text: token });
+    worker.assistantEntry = this.#appendTranscript(worker, { role: 'assistant', text: token });
   }
 
   #observe(worker: Worker, event: SessionStreamHandleEvent): void {
@@ -1107,6 +1115,9 @@ export class DelegationHost {
       case 'agent:tool_call':
         // The final assistant message is the text after the last tool round-trip (the persister's rule).
         worker.assistantText = '';
+        // Text that resumes after the tool result is a new assistant message in the same turn, not a
+        // continuation of the preamble before the call.
+        worker.assistantEntry = undefined;
         this.#appendTranscript(worker, {
           role: 'tool',
           toolId: event.toolId,
@@ -1129,6 +1140,7 @@ export class DelegationHost {
           worker.costMicrocents = event.cumulativeCostMicrocents;
         return;
       case 'session:turn_completed': {
+        worker.assistantEntry = undefined;
         worker.tokens = {
           input: worker.tokens.input + event.tokensUsed.input,
           output: worker.tokens.output + event.tokensUsed.output,
@@ -1158,6 +1170,7 @@ export class DelegationHost {
         return;
       }
       case 'session:cancelled':
+        worker.assistantEntry = undefined;
         // A timeout already recorded the graver disposition; the cancellation it requested must not downgrade it.
         if (worker.status !== 'failed') {
           worker.status = 'stopped';

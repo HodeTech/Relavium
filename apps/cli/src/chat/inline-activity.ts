@@ -118,11 +118,9 @@ export function createInlineWorkflowActivity(input: {
         return;
       }
       if (result.status === 'failed') {
-        run.status =
-          result.reason.toLowerCase().includes('stop') ||
-          result.reason.toLowerCase().includes('cancel')
-            ? 'cancelled'
-            : 'failed';
+        // The engine's own cancellation is an explicit marker, never a phrase in an untrusted message: a
+        // provider error that happens to contain "stop" or "cancel" must not be shown as an operator stop.
+        run.status = result.cancelled === true ? 'cancelled' : 'failed';
         run.costMicrocents = result.costMicrocents ?? 0;
         run.reason = result.reason;
         if (result.partialOutputs !== undefined) run.outputs = result.partialOutputs;
