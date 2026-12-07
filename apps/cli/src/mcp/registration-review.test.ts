@@ -1,11 +1,16 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { prepareMcpRegistration } from '../config/write.js';
+import {
+  globalConfigPath,
+  McpRegistrationCredentialFieldsError,
+  prepareMcpRegistration,
+} from '../config/write.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import { scrubPopupText } from '../popups/popup-text.js';
 import { McpBearerEndpointError } from './endpoint.js';
 import { prepareMcpRegistrationReview } from './registration-review.js';
 
@@ -20,18 +25,21 @@ async function withRegistrationContext(run: (context: { cwd: string; home: strin
 }
 
 describe.skipIf(process.platform === 'win32')('exact MCP registration review', () => {
-  it('shows a full unauthenticated URL with its query and fragment', async () => {
-    await withRegistrationContext((context) => {
-      const target = 'https://fixture.invalid/' + 'a'.repeat(1100) + '?variant=2#target';
-      const review = prepareMcpRegistrationReview(context, {
-        action: 'add',
-        name: 'network',
-        transport: 'http',
-        target,
+  it.each(['#target', '#token', '#/section?view=2', '#label=one%26item%3Dtwo'])(
+    'shows the full unauthenticated URL with a query and the fragment %s',
+    async (fragment) => {
+      await withRegistrationContext((context) => {
+        const target = 'https://fixture.invalid/' + 'a'.repeat(1100) + '?variant=2' + fragment;
+        const review = prepareMcpRegistrationReview(context, {
+          action: 'add',
+          name: 'network',
+          transport: 'http',
+          target,
+        });
+        expect(review.lines).toContain('Server URL: ' + JSON.stringify(target));
       });
-      expect(review.lines).toContain('Server URL: ' + JSON.stringify(target));
-    });
-  });
+    },
+  );
 
   it('shows complete arguments and each variable-to-reference association', async () => {
     await withRegistrationContext((context) => {
@@ -53,6 +61,27 @@ describe.skipIf(process.platform === 'win32')('exact MCP registration review', (
       expect(review.lines).toContain('Argument 2: ""');
       expect(review.lines).toContain('Environment "SERVICE_ACCOUNT" = secret "service-account"');
       expect(review.lines).toContain('Environment "OTHER_ACCOUNT" = secret "other-account"');
+    });
+  });
+
+  it('losslessly shows safe arguments that look like keyboard instructions', async () => {
+    await withRegistrationContext((context) => {
+      const args = ['[x]', '[Ctrl+Y]', 'Ctrl/Y', 'Control-n', '^Y', '[😀]\\'];
+      const review = prepareMcpRegistrationReview(context, {
+        action: 'add',
+        name: 'program',
+        transport: 'stdio',
+        target: '/bin/echo',
+        args,
+      });
+      for (const [index, argument] of args.entries()) {
+        const label = 'Argument ' + String(index + 1) + ': ';
+        const line = review.lines.find((line) => line.startsWith(label));
+        if (line === undefined) throw new Error('Missing argument review.');
+        expect(line).not.toBe(label + JSON.stringify(argument));
+        expect(scrubPopupText(line)).toBe(line);
+        expect(JSON.parse(line.slice(label.length))).toBe(argument);
+      }
     });
   });
 
@@ -85,16 +114,57 @@ describe.skipIf(process.platform === 'win32')('exact MCP registration review', (
     },
   );
 
-  it('refuses URL credential fields even when their names are percent encoded', async () => {
+  it.each([
+    '?%74oken=fixture-opaque',
+    '#%74oken=fixture-opaque',
+    '#/section?view=2&%74oken=fixture-opaque',
+    '#%74oken%3Dfixture-opaque',
+  ])('refuses encoded URL credential fields in %s', async (suffix) => {
     await withRegistrationContext((context) => {
       expect(() =>
         prepareMcpRegistrationReview(context, {
           action: 'add',
           name: 'network',
           transport: 'http',
-          target: 'https://fixture.invalid/mcp?%74oken=fixture-opaque',
+          target: 'https://fixture.invalid/mcp' + suffix,
         }),
-      ).toThrow('Use named MCP secret references for credentials.');
+      ).toThrow(McpRegistrationCredentialFieldsError);
+    });
+  });
+
+  it.each([
+    ['stdio', 'command = "/bin/echo"\nargs = ["--token=fixture-opaque"]'],
+    ['http', 'url = "https://fixture.invalid/mcp?%74oken=fixture-opaque"'],
+    ['http', 'url = "https://fixture.invalid/mcp#%74oken=fixture-opaque"'],
+  ])('requires repair before exact enable review of legacy %s', async (transport, fields) => {
+    await withRegistrationContext((context) => {
+      const target = globalConfigPath(context.home);
+      mkdirSync(dirname(target), { mode: 0o700 });
+      writeFileSync(
+        target,
+        '[[mcp_servers]]\nname = "fixture"\ndisabled = true\ntransport = "' +
+          transport +
+          '"\n' +
+          fields +
+          '\n',
+        { mode: 0o600 },
+      );
+      const selection = { source: 'operator', namespace: 'fixture' } as const;
+      expect(() => prepareMcpRegistrationReview(context, { action: 'enable', selection })).toThrow(
+        McpRegistrationCredentialFieldsError,
+      );
+      for (const action of ['disable', 'remove'] as const) {
+        const review = prepareMcpRegistrationReview(context, { action, selection });
+        expect(review.lines.join('\n')).not.toContain('fixture-opaque');
+      }
+      prepareMcpRegistrationReview(context, {
+        action: 'edit',
+        selection,
+        ...(transport === 'stdio' ? { args: [] } : { target: 'https://fixture.invalid/mcp' }),
+      }).publish();
+      expect(
+        prepareMcpRegistrationReview(context, { action: 'enable', selection }).lines,
+      ).toContain('Registration name: "fixture"');
     });
   });
 });

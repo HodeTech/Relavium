@@ -208,6 +208,15 @@ export class ConfigRevisionChangedError extends ConfigError {
   }
 }
 
+export class McpRegistrationCredentialFieldsError extends CliError {
+  constructor() {
+    super(
+      'invalid_invocation',
+      'Edit the registration to remove credentials from URLs and arguments. Use named MCP secret references for credentials.',
+    );
+  }
+}
+
 export class McpRegistrationRestrictedError extends ConfigError {
   readonly attachmentDisposition: 'suspended' | 'withdrawn';
 
@@ -779,7 +788,7 @@ export function prepareMcpRegistration(
     candidate = checked.data;
   } else if (change.action !== 'remove' && previous !== undefined) {
     candidate = { ...previous, disabled: change.action === 'disable' };
-    if (change.action === 'enable') validateManagedMcpBearer(candidate);
+    if (change.action === 'enable') validateManagedMcpRegistration(candidate);
   }
   const retained = rows.filter((row) => row.name !== name);
   const registrations = candidate === undefined ? retained : [...retained, candidate];
@@ -882,25 +891,45 @@ export function prepareMcpRegistration(
   };
 }
 
+const MCP_CREDENTIAL_FIELD =
+  /^(?:[\w-]*[-_])?(?:api[-_]?key|password|bearer|token|secret|authorization|credential)(?:=|$)/iu;
+
+function hasMcpCredentialParameters(params: URLSearchParams): boolean {
+  for (const [name, value] of params) {
+    if (MCP_CREDENTIAL_FIELD.test(name) || containsCredentialText(value)) return true;
+  }
+  return false;
+}
+
+export function hasMcpUrlCredentialFields(url: URL): boolean {
+  if (hasMcpCredentialParameters(url.searchParams)) return true;
+  let fragment = url.hash.slice(1);
+  if (!fragment.includes('=')) {
+    // An entirely encoded fragment may contain assignments. Keep an ordinary anchor intact.
+    try {
+      fragment = decodeURIComponent(fragment);
+    } catch {
+      return false;
+    }
+  }
+  return fragment
+    .split(/[&?]/u)
+    .some((part) => part.includes('=') && hasMcpCredentialParameters(new URLSearchParams(part)));
+}
+
 function validateManagedMcpRegistration(registration: McpServerRegistration): void {
   const { url, transport, env, command, args, allow_local_endpoint: local } = registration;
-  const secretOption =
-    /^(?:[\w-]*[-_])?(?:api[-_]?key|password|bearer|token|secret|authorization|credential)(?:=|$)/iu;
-  const unsafeQuery =
-    url !== undefined &&
-    [...new URL(url).searchParams].some(
-      ([key, value]) => secretOption.test(key) || containsCredentialText(value),
-    );
   if (
     containsCredentialText([url, command, args]) ||
     args?.some(
-      (argument) => /^--?/u.test(argument) && secretOption.test(argument.replace(/^--?/u, '')),
+      (argument) =>
+        /^--?/u.test(argument) && MCP_CREDENTIAL_FIELD.test(argument.replace(/^--?/u, '')),
     ) === true ||
-    unsafeQuery ||
+    (url !== undefined && hasMcpUrlCredentialFields(new URL(url))) ||
     (env !== undefined &&
       Object.values(env).some((value) => !/^\{\{secrets\.[A-Za-z0-9._-]+\}\}$/u.test(value)))
   )
-    throw new CliError('invalid_invocation', 'Use named MCP secret references for credentials.');
+    throw new McpRegistrationCredentialFieldsError();
   validateManagedMcpBearer(registration);
   if (transport !== 'stdio' && url !== undefined)
     assertSafeNetworkEndpoint(

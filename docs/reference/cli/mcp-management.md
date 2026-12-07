@@ -19,6 +19,9 @@ edit. Moving to an approved local endpoint removes the reference and keeps
 the stored value. Leave the timeout blank to use the transport default or
 keep the saved timeout when editing. Review the complete destination or
 executable, each argument, and each environment reference before saving.
+Before enabling a legacy registration with embedded credentials, edit it
+to use named secret references. Its disable and remove actions remain
+available.
 [Commands](commands.md#mvp-9-mcp-commands) owns shell grammar and machine
 output. [MCP integration](../shared-core/mcp-integration.md#mvp-9-credential-discovery-and-authority-contract)
 owns credential, discovery and dispatch authority.

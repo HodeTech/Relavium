@@ -63,6 +63,18 @@ it('prefills a full text alias while retaining the numeric entry bound', () => {
   );
 });
 
+it('preserves a text entry or its replacement when appending would exceed the limit', () => {
+  const length = 4096;
+  const frame = openFrame(spec([step({ filter: true, textEntry: true })]), 1);
+  const typed = stateOf(press(frame, 'a'.repeat(length)));
+  expect(currentStep(typed).state.filter).toHaveLength(length);
+  expect(press(typed, 'b')).toEqual({ kind: 'entry-overflow' });
+  const prefilling = withEntry(typed, 0, { value: 'existing value' });
+  expect(press(prefilling, 'a'.repeat(length + 1))).toEqual({ kind: 'entry-overflow' });
+  const replacement = stateOf(press(prefilling, 'new value'));
+  expect(currentStep(replacement).state.filter).toBe('new value');
+});
+
 describe('opening', () => {
   it('opens on the first step, on the CURRENT value a step names, so a bare Enter changes nothing', () => {
     const frame = openFrame(spec([step({ initialRow: 'charlie', enter: 'apply' })]), 7);

@@ -132,17 +132,20 @@ export function validMcpRegistrationName(name: string): boolean {
 const REVIEW_UNAVAILABLE =
   'The connection fields cannot be shown exactly for review. Check the registration.';
 
+function escapeCodeUnit(character: string): string {
+  return '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0');
+}
+
 function quotedReviewValue(value: string): string {
   // JSON quoting preserves original code units. Escape spaces inside the value so
   // line wrapping cannot trim a meaningful space between or at the ends of arguments.
   if (containsCredentialText(value)) throw new CliError('invalid_invocation', REVIEW_UNAVAILABLE);
-  const quoted = JSON.stringify(value).replace(
-    /[ \u007f-\uffff]/g,
-    (character) => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'),
-  );
-  if (scrubPopupText(quoted) !== quoted)
-    throw new CliError('invalid_invocation', REVIEW_UNAVAILABLE);
-  return quoted;
+  const quoted = JSON.stringify(value).replace(/[ \u007f-\uffff]/g, escapeCodeUnit);
+  if (scrubPopupText(quoted) === quoted) return quoted;
+  // Encode the original punctuation so brackets and chord spellings stay literal JSON data.
+  const inert = '"' + value.replace(/[^A-Za-z0-9]/g, escapeCodeUnit) + '"';
+  if (scrubPopupText(inert) !== inert) throw new CliError('invalid_invocation', REVIEW_UNAVAILABLE);
+  return inert;
 }
 
 /** Approval uses the complete proposal. The compact list projection is only for inspection. */

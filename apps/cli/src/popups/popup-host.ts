@@ -166,6 +166,7 @@ import {
   openFrame,
   openingKeyOf,
   reducePopupKey,
+  TEXT_ENTRY_LIMIT,
   typingOf,
   visitStep,
   withContent,
@@ -532,6 +533,7 @@ const CLOSED: Omit<PopupHostSnapshot, 'placement'> = { open: false, depth: 0, fr
 
 /** The most a paste puts into a filter line: a filter is a word or two, never a document. */
 export const PASTE_LIMIT = 200;
+const ENTRY_OVERFLOW_NOTICE = 'Text is too long. The previous entry was kept.';
 
 export function createPopupHost(options: PopupHostOptions): PopupHost {
   const now = options.now ?? (() => performance.now());
@@ -1281,6 +1283,9 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       case 'control':
         runControl(record, fold.key);
         return;
+      case 'entry-overflow':
+        notify(ENTRY_OVERFLOW_NOTICE);
+        return;
       case 'unchanged':
         return;
     }
@@ -1399,18 +1404,24 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       const { spec } = currentStep(record.frame);
       if (spec.filter !== true) return true;
       if (visibility?.(snapshot) !== true || !record.guard.admits('type', stamp.now)) return true;
+      if (spec.integerEntry !== true && spec.textEntry === true && text.length > TEXT_ENTRY_LIMIT) {
+        notify(ENTRY_OVERFLOW_NOTICE);
+        return true;
+      }
       const line =
         spec.integerEntry === true
           ? /^[0-9]{1,32}$/u.test(text.trim())
             ? text.trim()
             : 'Invalid input'
           : spec.textEntry === true
-            ? sanitizeInline(text).slice(0, 4096)
+            ? sanitizeInline(text)
             : sanitizeInline(text).replace(/\s+/gu, ' ').slice(0, PASTE_LIMIT);
       const fold = foldPopupAction(record.frame, { kind: 'append', text: line }, 1);
       if (fold.kind === 'frame') {
         record.frame = fold.frame;
         publish();
+      } else if (fold.kind === 'entry-overflow') {
+        notify(ENTRY_OVERFLOW_NOTICE);
       }
       return true;
     },

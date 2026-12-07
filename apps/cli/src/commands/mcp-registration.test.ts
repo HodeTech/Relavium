@@ -120,6 +120,50 @@ describe.skipIf(process.platform === 'win32')(
       }
     });
 
+    it('keeps legacy credential fields out of shell reviews and offers repair', async () => {
+      await preparePermissionState();
+      const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-legacy-enable-'));
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      try {
+        mkdirSync(join(home, '.relavium'), { mode: 0o700 });
+        writeFileSync(
+          globalConfigPath(home),
+          '[[mcp_servers]]\nname = "legacy"\ntransport = "stdio"\ndisabled = true\n' +
+            'command = "/bin/echo"\nargs = ["--token=fixture-opaque"]\n',
+          { mode: 0o600 },
+        );
+        const run = async (action: string) => {
+          const io = captureIo({});
+          const code = await executeLazyCommand(
+            'mcp.' + action,
+            { positionals: ['legacy'], options: { dryRun: true } },
+            {
+              io: io.io,
+              global: {
+                cwd: home,
+                json: false,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          );
+          expect(io.out() + io.err()).not.toContain('fixture-opaque');
+          return { code, out: io.out(), err: io.err() };
+        };
+        const enable = await run('enable');
+        expect(enable.code).toBe(2);
+        expect(enable.err).toContain('Use named MCP secret references for credentials.');
+        expect(enable.out).toBe('');
+        expect((await run('remove')).code).toBe(0);
+        expect((await run('disable')).code).toBe(0);
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
+
     it('does not let a stale first writer replace a newly created config', async () => {
       await preparePermissionState();
       const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-config-race-'));

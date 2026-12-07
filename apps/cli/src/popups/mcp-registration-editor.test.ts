@@ -188,6 +188,74 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
     });
   });
 
+  it('asks for the rest of the registration review before arming confirmation', async () => {
+    await withEditor(async (home, editor) => {
+      editor.enter();
+      editor.paste('paged-fixture');
+      editor.enter();
+      editor.paste('https://fixture.invalid/' + 'a'.repeat(320));
+      editor.enter();
+      editor.enter();
+      editor.enter();
+      await vi.waitFor(() => expect(editor.body().join('\n')).toContain('Registration name'));
+      editor.host.bindPageRows(() => 4);
+      editor.enter();
+      expect(editor.host.getSnapshot().notice).toBe(
+        'Read the full registration review before confirming.',
+      );
+      expect(editor.step().state.content.kind).toBe('report');
+      expect(readMcpRegistrations({ cwd: home, home })).toEqual([]);
+      for (let at = 0; at < 30; at++) editor.down();
+      editor.enter();
+      expect(editor.body().join('\n')).toContain('Save this reviewed change');
+      editor.approve();
+      await vi.waitFor(() =>
+        expect(editor.rows().highlighted).toBe('server/operator/paged-fixture'),
+      );
+    });
+  });
+
+  it('keeps credential fields out of the local access preview', async () => {
+    await withEditor(async (home, editor) => {
+      editor.enter();
+      editor.paste('local-fixture');
+      editor.enter();
+      editor.paste('http://127.0.0.1:8453/mcp#%74oken=fixture-opaque');
+      editor.enter();
+      expect(editor.step().spec.name).toBe('Server URL');
+      expect(editor.host.getSnapshot().notice).toBe(
+        'Remove credential fields from the server URL.',
+      );
+      expect(readMcpRegistrations({ cwd: home, home })).toEqual([]);
+      editor.clear();
+      editor.paste('http://127.0.0.1:8453/mcp#section');
+      editor.enter();
+      expect(editor.rows().all).toContain('Allow local endpoint http://127.0.0.1:8453/mcp#section');
+    });
+  });
+
+  it('refuses to paste a clipped URL or append a suffix beyond the field limit', async () => {
+    await withEditor(async (home, editor) => {
+      editor.enter();
+      editor.paste('long-url-fixture');
+      editor.enter();
+      const base = 'https://fixture.invalid/';
+      const atLimit = base + 'a'.repeat(4096 - base.length);
+      editor.paste(atLimit + '/different-target');
+      expect(editor.step().state.filter).toBe('');
+      expect(editor.host.getSnapshot().notice).toBe(
+        'Text is too long. The previous entry was kept.',
+      );
+      editor.enter();
+      expect(editor.step().spec.name).toBe('Server URL');
+      editor.paste(atLimit);
+      expect(editor.step().state.filter).toBe(atLimit);
+      editor.paste('/');
+      expect(editor.step().state.filter).toBe(atLimit);
+      expect(readMcpRegistrations({ cwd: home, home })).toEqual([]);
+    });
+  });
+
   it('goes back through stdio arguments and keeps exact arguments and named references', async () => {
     await withEditor(async (home, editor) => {
       editor.down();

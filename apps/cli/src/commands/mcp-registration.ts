@@ -7,6 +7,7 @@ import { resolveHomeDir } from '../config/load.js';
 import {
   ConfigRevisionChangedError,
   ConfigWriteRefusedError,
+  McpRegistrationCredentialFieldsError,
   McpRegistrationRestrictedError,
   inspectMcpConfigRevision,
   prepareMcpRegistration,
@@ -328,6 +329,8 @@ export function mcpRegistrationCommand(
         return refuse('unsafe_operator_target', 'The operator config could not be opened safely.');
       if (error instanceof McpBearerEndpointError)
         return refuse('invalid_bearer_destination', error.message);
+      if (error instanceof McpRegistrationCredentialFieldsError)
+        return refuse('invalid_registration', error.message);
       if (error instanceof ConfigError || error instanceof CliError)
         return refuse('invalid_registration', 'Check the MCP registration and operator config.');
       throw error;

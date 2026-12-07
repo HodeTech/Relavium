@@ -7,7 +7,12 @@ import {
 } from '@relavium/shared';
 
 import { ConfigError } from '../config/errors.js';
-import { ConfigRevisionChangedError, McpRegistrationRestrictedError } from '../config/write.js';
+import {
+  ConfigRevisionChangedError,
+  hasMcpUrlCredentialFields,
+  McpRegistrationCredentialFieldsError,
+  McpRegistrationRestrictedError,
+} from '../config/write.js';
 import {
   assertSafeNetworkEndpoint,
   McpBearerEndpointError,
@@ -152,7 +157,11 @@ export function openMcpRegistrationEditor(
         enter: 'review',
       },
       (context) => {
-        if (selected === undefined || !context.reportRead()) return;
+        if (selected === undefined) return;
+        if (!context.reportRead()) {
+          context.notify('Read the full registration review before confirming.');
+          return;
+        }
         context.setContent(
           step,
           report(['Save this reviewed change to your operator config?']),
@@ -183,7 +192,8 @@ export function openMcpRegistrationEditor(
         context.setContent(
           step,
           report([
-            ...(error instanceof McpBearerEndpointError
+            ...(error instanceof McpBearerEndpointError ||
+            error instanceof McpRegistrationCredentialFieldsError
               ? [error.message]
               : ['The registration could not be prepared.']),
             'Go back to check the fields or reload the registration.',
@@ -331,6 +341,10 @@ export function openMcpRegistrationEditor(
             selectedTransport,
             true,
           );
+          if (hasMcpUrlCredentialFields(new URL(value))) {
+            context.notify('Remove credential fields from the server URL.');
+            return;
+          }
           target = value;
           if (endpoint === undefined) {
             context.goToStep(next);

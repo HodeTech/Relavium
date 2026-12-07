@@ -43,7 +43,7 @@ import {
 } from './frame-model.js';
 import type { OpeningKey } from './opening-guard.js';
 
-const TEXT_ENTRY_LIMIT = 4096;
+export const TEXT_ENTRY_LIMIT = 4096;
 
 /** A letter key the step lists, and what it does (`[r] again`). */
 export interface PopupControl {
@@ -748,6 +748,8 @@ export type PopupFold =
   | { readonly kind: 'apply'; readonly values: PopupFormValues }
   /** A control letter the step lists. */
   | { readonly kind: 'control'; readonly key: string }
+  /** A text field refuses an append that would lose part of the value. */
+  | { readonly kind: 'entry-overflow' }
   /** `Ctrl+Y` on a confirmation line that is drawn: the host's chord guard decides whether it answers. */
   | { readonly kind: 'chord' }
   /** A key the popup has no use for. */
@@ -1018,15 +1020,15 @@ export function foldPopupAction(
     case 'append': {
       const input = spec.integerEntry === true ? action.text.trim() : action.text;
       const text = (state.replaceEntry === true ? '' : state.filter) + input;
-      return edited(
-        frame,
-        state,
-        spec.integerEntry === true && (text.length > 32 || /[^0-9]/u.test(text))
-          ? 'Invalid input'
-          : spec.textEntry === true
-            ? text.slice(0, TEXT_ENTRY_LIMIT)
-            : text,
-      );
+      if (spec.integerEntry === true)
+        return edited(
+          frame,
+          state,
+          text.length > 32 || /[^0-9]/u.test(text) ? 'Invalid input' : text,
+        );
+      if (spec.textEntry === true && text.length > TEXT_ENTRY_LIMIT)
+        return { kind: 'entry-overflow' };
+      return edited(frame, state, text);
     }
     case 'backspace':
       return state.filter.length === 0
