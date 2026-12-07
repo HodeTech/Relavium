@@ -418,6 +418,7 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
     !entry.available &&
     entry.connectionStatus !== 'retired' &&
     entry.connectionStatus !== 'unsupported' &&
+    entry.connectionStatus !== 'usd_rate_required' &&
     entry.creditVerificationRequired !== true;
   const creditBillingDetail =
     'This provider bills in credits. Chat needs a verified tariff, credit limit and usage reporting.';

@@ -1372,6 +1372,7 @@ function buildSessionRuntime(
         emit({
           ...draft,
           type: 'cost:updated',
+          delegated: true,
           cumulativeCostMicrocents: cumulativeCost,
           ...accountingFields(),
         });
@@ -1387,11 +1388,15 @@ function buildSessionRuntime(
    * wants the per-egress increment. A failed write rejects to the inline runner, which stops the run; the cap
    * still counts the amount, because an unrecorded bill must not buy headroom.
    */
-  const inlineUsageReceipts = new Map<UsageInvocation, UsageInvocation>();
+  const inlineUsageReceipts = new Map<string, UsageInvocation>();
+  const inlineReceiptId = ({ producerId, ordinal }: UsageInvocation) =>
+    JSON.stringify([producerId, ordinal]);
   const inlineUsageByNode = new Map<string, UsageInvocation>();
   const recordInlineUsagePending = async (
     pending: import('./inline-workflow.js').InlineWorkflowUsagePending,
   ): Promise<void> => {
+    if (usageWriter?.readSnapshot === undefined && pending.providerManaged === true)
+      throw new Error('Durable usage for the inline request is unavailable.');
     if (usageWriter === undefined) return;
     const parent = await moneyPort.beginUsageInvocation?.({
       nodeId: `inline:${pending.nodeId}`,
@@ -1400,7 +1405,7 @@ function buildSessionRuntime(
       chainAttempt: 1,
     });
     if (parent !== undefined) {
-      inlineUsageReceipts.set(pending.invocation, parent);
+      inlineUsageReceipts.set(inlineReceiptId(pending.invocation), parent);
       inlineUsageByNode.set(`inline:${pending.nodeId}`, parent);
     }
   };
@@ -1408,14 +1413,13 @@ function buildSessionRuntime(
     disposition: import('./inline-workflow.js').InlineWorkflowUsageDisposition,
   ): Promise<void> => {
     const nodeKey = `inline:${disposition.nodeId}`;
-    const parent =
-      inlineUsageReceipts.get(disposition.invocation) ?? inlineUsageByNode.get(nodeKey);
+    const parent = inlineUsageReceipts.get(inlineReceiptId(disposition.invocation));
     if (parent === undefined) return;
     // A pending receipt may still be settled by a late `cost:updated` carrying the same attempt. Keep both
     // correlations until the receipt is final, so that late charge reaches the original parent invocation
     // instead of allocating a second one.
     if (disposition.receiptPending !== true) {
-      inlineUsageReceipts.delete(disposition.invocation);
+      inlineUsageReceipts.delete(inlineReceiptId(disposition.invocation));
       if (inlineUsageByNode.get(nodeKey) === parent) inlineUsageByNode.delete(nodeKey);
     }
     moneyPort.usageDisposition?.({
@@ -1442,8 +1446,9 @@ function buildSessionRuntime(
     governor?.recordExternalCost(cost.costMicrocents);
     if (usageWriter === undefined) return;
     const mapped =
-      (cost.invocation === undefined ? undefined : inlineUsageReceipts.get(cost.invocation)) ??
-      inlineUsageByNode.get(`inline:${cost.nodeId}`);
+      cost.invocation === undefined
+        ? inlineUsageByNode.get(`inline:${cost.nodeId}`)
+        : inlineUsageReceipts.get(inlineReceiptId(cost.invocation));
     const invocation =
       mapped ??
       (await observeAccounting(() =>
@@ -1734,7 +1739,7 @@ function buildSessionRuntime(
     opts.chat.onExceed === 'warn'
       ? {}
       : { scopedUsdMaximum: opts.chat.maxCostMicrocents }),
-    ...(opts.chat.strictCostCap ? { scopedStrictPricing: true } : {}),
+    ...(requiresVerifiedChatPricing(opts.chat) ? { scopedStrictPricing: true } : {}),
     // ALWAYS present, cap or no cap (#W15-4). `RunEventBus` isolates listener errors, so a persister that
     // cannot write still let the turn report success — the durable transcript and the cost columns silently
     // fell behind a conversation that carried on above them. This is the gate that stops it: once the

@@ -647,25 +647,21 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       }));
     if (typeof name !== 'string') return undefined;
     const provider = suggestedProviderId(preset?.id ?? name, 'local-server');
-    if (preset?.responding !== true)
-      ui.flow.note(
-        preset === undefined
-          ? 'Find the port in your runtime’s server settings. Include /v1 for a compatible API.'
-          : `Press Enter for ${preset.base}, or type a different local address.`,
-      );
+    ui.flow.note(
+      preset === undefined
+        ? 'Find the port in your runtime’s server settings. Include /v1 for a compatible API.'
+        : `Press Enter for ${preset.base}, or type a different local address.`,
+    );
     const addressFor = (value: string) => value.trim() || preset?.base || '';
-    const writtenAddress =
-      preset?.responding === true
-        ? preset.base
-        : await ui.prompt.text({
-            message: 'Local API address',
-            validate: (value) =>
-              localAddress(provider, name, addressFor(value)).success &&
-              !containsCredentialText(addressFor(value))
-                ? undefined
-                : 'Use a loopback URL with its exact API path and port.',
-            escape: 'back',
-          });
+    const writtenAddress = await ui.prompt.text({
+      message: 'Local API address',
+      validate: (value) =>
+        localAddress(provider, name, addressFor(value)).success &&
+        !containsCredentialText(addressFor(value))
+          ? undefined
+          : 'Use a loopback URL with its exact API path and port.',
+      escape: 'back',
+    });
     if (typeof writtenAddress !== 'string') return undefined;
     const address = addressFor(writtenAddress);
     const definition = localAddress(provider, name, address);
@@ -1136,12 +1132,12 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             ]
           : [
               `Credit balance · ${observation.remainingCredits === undefined ? 'Unavailable' : observation.remainingCredits + ' CR'}`,
-              `Daily tokens remaining · ${observation.dailyRemainingTokens?.toLocaleString() ?? 'Unavailable'}`,
+              `Daily tokens remaining (account) · ${observation.dailyRemainingTokens?.toLocaleString() ?? 'Unavailable'}`,
               `Daily reset · ${observation.dailyResetAt === undefined ? 'Unavailable' : observation.dailyResetAt}`,
               `Checked ${new Date(observation.observedAt).toISOString()}${
                 ports.now() - observation.observedAt >= ACCOUNT_OBSERVATION_TTL_MS
                   ? ' · Stale'
-                  : ' · Valid for 1 minute'
+                  : ` · Expires ${new Date(observation.observedAt + ACCOUNT_OBSERVATION_TTL_MS).toISOString().slice(11, 19)} UTC`
               }`,
               'Your provider enforces account limits when you send a request.',
             ];

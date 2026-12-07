@@ -44,6 +44,7 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
     | 'streaming_required'
     | 'limits_required'
     | 'price_required'
+    | 'usd_rate_required'
     | 'listing_only';
 }
 

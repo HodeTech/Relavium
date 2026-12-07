@@ -395,6 +395,7 @@ export const AgentFilePatchProposedEventSchema = z.object({
 
 export const CostUpdatedEventSchema = z.object({
   type: z.literal('cost:updated'),
+  delegated: z.literal(true).optional(),
   invocation: UsageInvocationSchema.optional(),
   ...dualBase,
   nodeId: nonEmptyString,

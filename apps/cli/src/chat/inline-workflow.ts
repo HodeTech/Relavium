@@ -1,4 +1,5 @@
 import { AuthoringError, detectAndParse, validateGeneratedArtifact } from '@relavium/authoring';
+import { InMemoryRunStore } from '@relavium/core';
 import type {
   FsScopeTier,
   InlineWorkflowNodeStatus,
@@ -16,6 +17,7 @@ import type { InlineWorkflowDefinition } from './inline-activity.js';
 import { workflowIssueText } from '../authoring/issue-text.js';
 import { withAuthoringFacts } from '../authoring/preflight.js';
 import { buildEngine } from '../engine/build-engine.js';
+import { createCliHost } from '../engine/host.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import { sanitizeUntrusted } from '../render/sanitize.js';
@@ -66,6 +68,7 @@ export interface InlineWorkflowCommitment {
 
 /** One invoked attempt's pending usage receipt, before the parent allocates its own. */
 export interface InlineWorkflowUsagePending {
+  readonly providerManaged?: true;
   readonly invocation: UsageInvocation;
   readonly nodeId: string;
   readonly model: string;
@@ -91,6 +94,28 @@ export interface InlineWorkflowCost {
   readonly cacheWriteTokens?: number | undefined;
   readonly costMicrocents: number;
   readonly priced: boolean;
+}
+
+class InlineUsageRunStore extends InMemoryRunStore {
+  constructor(private readonly onUsagePending: InlineWorkflowInput['onUsagePending']) {
+    super();
+  }
+
+  override async persistEvent(
+    event: RunEvent,
+    context?: Parameters<InMemoryRunStore['persistEvent']>[1],
+  ): Promise<void> {
+    await super.persistEvent(event, context);
+    if (event.type !== 'cost:usage_pending') return;
+    if (event.providerManaged === true && this.onUsagePending === undefined)
+      throw new Error('Durable usage for the inline request is unavailable.');
+    await this.onUsagePending?.({
+      invocation: event.invocation,
+      nodeId: event.nodeId,
+      model: event.model,
+      ...(event.providerManaged === true ? { providerManaged: true } : {}),
+    });
+  }
 }
 
 /** A blocking inline run must end; a person can always stop the parent turn to cancel it earlier. */
@@ -246,6 +271,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   try {
     engine = await buildEngine({
       providers: input.providers,
+      host: createCliHost(new InlineUsageRunStore(input.onUsagePending)),
       toolProfile: 'chat-read-only',
       toolEnv: {
         workspaceDir: input.workspaceDir,
@@ -311,20 +337,6 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
         case 'node:skipped':
           summary.set(event.nodeId, 'skipped');
           input.onNode?.(event.nodeId, 'skipped');
-          break;
-        case 'cost:usage_pending':
-          if (input.onUsagePending !== undefined) {
-            try {
-              await input.onUsagePending({
-                invocation: event.invocation,
-                nodeId: event.nodeId,
-                model: event.model,
-              });
-            } catch (cause) {
-              costFailure = reasonOf(cause);
-              stop();
-            }
-          }
           break;
         case 'cost:usage_disposition':
           if (input.onUsageDisposition !== undefined) {

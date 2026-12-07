@@ -240,7 +240,9 @@ export function unavailableModelReason(
     case 'listing_only':
       return `${provider} · listing only`;
     case 'price_required':
-      return `${provider} · review the price or route authorization`;
+      return `${provider} · verify pricing for this connection`;
+    case 'usd_rate_required':
+      return 'This chat’s spending policy requires a verified USD rate';
     case 'streaming_required':
       return 'Declare streaming support';
     case 'limits_required':

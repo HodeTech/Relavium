@@ -1,5 +1,5 @@
 {
-  "sourceCommit": "84c0543e7b89aa12f8bc3534d210ed925c3a1e50",
+  "sourceCommit": "a5ed37b1b9d28ce3f7d471734dd3c30c273635cf",
   "publicationCommit": "8716d454ac2344673428f3c50dd834646750b6f1",
   "providers": [
     {
@@ -956,6 +956,16 @@
       "links": {
         "docs": "https://evren.ssyz.org.tr/llm/models"
       },
+      "model_overrides": [
+        {
+          "compat": {
+            "error_profile": "evren",
+            "stream_usage": "include_usage",
+            "usage_layout": "evren"
+          },
+          "model": "gemma-4-31b"
+        }
+      ],
       "models": [
         {
           "id": "deepseek-v4.1-flash",
@@ -967,6 +977,9 @@
           "name": "DeepSeek V4.1 Flash"
         },
         {
+          "capabilities": {
+            "streaming": true
+          },
           "id": "gemma-4-31b",
           "kind": "chat",
           "limits": {

@@ -515,7 +515,7 @@ export function createSessionPersister(
         // Actual settlement is acknowledged through the attached money writer, once. The bus
         // only projects the known total; listener delivery is never a durability certificate.
         totalCostMicrocents = event.cumulativeCostMicrocents;
-        turnModelCatalogId = catalogId;
+        if (event.delegated !== true) turnModelCatalogId = catalogId;
         return;
       }
       case 'session:turn_completed':

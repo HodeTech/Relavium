@@ -597,7 +597,13 @@ unverified cost when a reliable rate is unavailable. Existing
 `unpriced_grant` bindings and their durable records remain readable. A
 configured legacy one-invocation policy retains its own accounting semantics.
 A financial cap, strict pricing or a signed withdrawal still controls
-admission before dispatch.
+admission before dispatch. A completed uncapped request with a known tariff
+may return its response when only trustworthy usage fields are absent. The
+route ledger retains the outstanding estimate and reports unverified cost.
+Invalid, contradictory, out-of-bounds and interrupted evidence preserve the
+uncertain outcome. Workflow pending records protect an unfinished vertex from
+redispatch. Inline workflows and delegated workers await the parent ledger's
+acknowledgement before sending a provider-managed request.
 
 - Normalize USD into Relavium's integer microcents with conservative upward
   rounding for reservation. Pin applicable time, context, modalities, cache and

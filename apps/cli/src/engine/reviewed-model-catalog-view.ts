@@ -100,16 +100,15 @@ export function readReviewedModelChoices(
         const observed = accountById.get(model.id);
         const retired = isProviderModelRetired(model, now);
         const pricing = !qualified || retired ? undefined : prices?.(model.id);
-        const priceBlocked =
-          pricing?.selectable === false ||
-          (requiresVerifiedPricing && !qualifiesForUsdChatCap(pricing));
+        const requiresUsdRate = requiresVerifiedPricing && !qualifiesForUsdChatCap(pricing);
         const needsCreditReview =
           key !== undefined &&
           declared !== undefined &&
           !retired &&
           qualified &&
           definition.billing?.class === 'credits' &&
-          priceBlocked;
+          !requiresUsdRate &&
+          pricing?.selectable === false;
         const connectionStatus =
           lifecycle.state === 'disabled'
             ? 'disabled'
@@ -131,9 +130,11 @@ export function readReviewedModelChoices(
                           declared.limits?.context_tokens === undefined ||
                           declared.limits.max_output_tokens === undefined
                         ? 'limits_required'
-                        : priceBlocked
-                          ? 'price_required'
-                          : undefined;
+                        : requiresUsdRate
+                          ? 'usd_rate_required'
+                          : pricing?.selectable === false
+                            ? 'price_required'
+                            : undefined;
         const onAccount =
           published === undefined ||
           declared === undefined ||

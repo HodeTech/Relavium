@@ -114,7 +114,8 @@ describe('actual session builder, persister and host cleanup ownership', () => {
         1,
       );
       await usage.record({
-        ...draft,
+        model: draft.model,
+        nodeId: draft.nodeId,
         invocation: complete,
         attemptNumber: 1,
         inputTokens: 7,
@@ -124,7 +125,8 @@ describe('actual session builder, persister and host cleanup ownership', () => {
       });
       const uncertain = await usage.begin(draft);
       await usage.disposition({
-        ...draft,
+        model: draft.model,
+        nodeId: draft.nodeId,
         invocation: uncertain,
         disposition: { kind: 'incomplete', evidence: { kind: 'missing', reason: 'not_reported' } },
       });

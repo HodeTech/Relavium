@@ -25,13 +25,18 @@ import {
   NON_METERED_ROUTE_EVIDENCE,
   type RouteSpendBasis,
 } from '@relavium/shared/route-spend-basis';
-import { reserveRouteSpend } from '@relavium/shared/route-spend';
+import { reserveRouteSpend, routeUsageWithinLimits } from '@relavium/shared/route-spend';
 import {
   protectScopedProvider,
   type ScopedSpendOwner,
   type ScopedSpendQuote,
 } from '@relavium/llm/scoped-spending';
-import { LlmProviderError, makeLlmError, type LlmProvider } from '@relavium/llm';
+import {
+  LlmProviderError,
+  makeLlmError,
+  type LlmProvider,
+  type UsageEvidence,
+} from '@relavium/llm';
 
 import {
   catalogUptimeMs,
@@ -222,6 +227,18 @@ export function createGovernedRouteAdapter(
           ),
       );
     }
+    const usageFitsRoute = (usage: UsageEvidence): boolean =>
+      routeUsageWithinLimits(
+        { inputTokens: inputLimit, outputTokens: outputLimit, requests: 1, media: {} },
+        usage.kind === 'complete'
+          ? usage.usage
+          : usage.kind === 'partial'
+            ? usage.known
+            : undefined,
+      ) &&
+      (usage.kind === 'complete' ||
+        usage.reason === 'not_reported' ||
+        usage.reason === 'missing_fields');
     const providerManagedQuote = (): ScopedSpendQuote => {
       if (
         connection.credentialSource === 'none' ||
@@ -260,7 +277,14 @@ export function createGovernedRouteAdapter(
               if (withdrawnNow(clock(), true)) refuse();
             },
             finish(outcome) {
-              return { kind: outcome.kind === 'measured' ? 'unpriced' : outcome.kind };
+              return {
+                kind:
+                  outcome.kind === 'measured'
+                    ? usageFitsRoute(outcome.usage)
+                      ? 'unpriced'
+                      : 'uncertain'
+                    : outcome.kind,
+              };
             },
           };
         },
@@ -454,11 +478,11 @@ export function createGovernedRouteAdapter(
               row.status === 'uncertain' &&
               outcome.kind === 'measured' &&
               outcome.usage.kind !== 'complete' &&
-              !(
-                outcome.usage.kind === 'partial' &&
-                (outcome.usage.reason === 'invalid_fields' ||
-                  outcome.usage.reason === 'contradictory_fields')
-              ) &&
+              usageFitsRoute(outcome.usage) &&
+              row.dispatchAt !== null &&
+              startedAt >= row.dispatchAt &&
+              finishedAt >= startedAt &&
+              finishedAt <= basis.window.to &&
               connection.credentialSource !== 'none' &&
               owner?.requiresVerifiedPricing !== true &&
               (owner?.sessionUsdMaximum ?? 0) === 0 &&

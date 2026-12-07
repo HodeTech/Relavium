@@ -2444,10 +2444,13 @@ async function driveAgentTurn(
       record.providerInvoked &&
       record.outcome === 'failed' &&
       !record.contentReceived &&
-      !record.customEndpoint &&
       evidence.kind === 'missing' &&
-      (record.error?.kind === 'context_overflow' ||
-        (status !== undefined && PRE_CONTENT_REFUSAL_STATUSES.has(status)));
+      ((!record.customEndpoint &&
+        (record.error?.kind === 'context_overflow' ||
+          (status !== undefined && PRE_CONTENT_REFUSAL_STATUSES.has(status)))) ||
+        (record.preAttemptInfo?.scopedSpend?.providerManaged === true &&
+          status === 402 &&
+          record.error?.code === 'quota_exhausted'));
     const disposition: UsageDisposition | undefined = !record.providerInvoked
       ? {
           kind: 'not_invoked',

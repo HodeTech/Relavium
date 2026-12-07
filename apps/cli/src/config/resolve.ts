@@ -406,6 +406,9 @@ export function describeChatLimit(
  */
 export function chatDriverPreferenceFields(chat: ResolvedChatConfig) {
   return {
+    maxCostMicrocents: chat.maxCostMicrocents,
+    strictCostCap: chat.strictCostCap,
+    onExceed: chat.onExceed,
     maxTurns: chat.maxTurns,
     maxToolTurns: chat.maxToolTurns,
     checkpointToolTurns: chat.checkpointToolTurns,

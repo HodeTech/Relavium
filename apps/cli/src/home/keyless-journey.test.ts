@@ -464,7 +464,7 @@ it.skipIf(process.platform === 'win32').each([
       const publishedRows = rows.filter((row) =>
         definition.models?.some(({ id }) => id === row.label),
       );
-      expect(publishedRows.some((row) => row.enabled !== false)).toBe(modelLess !== true);
+      expect(publishedRows.some((row) => row.reason === undefined)).toBe(modelLess !== true);
       expect(rows.some((row) => /gpt-|claude-|gemini-|^auto$|^dots-ocr$/u.test(row.label))).toBe(
         false,
       );
