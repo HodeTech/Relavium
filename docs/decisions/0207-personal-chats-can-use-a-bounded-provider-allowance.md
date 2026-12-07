@@ -1,6 +1,6 @@
 # ADR-0207: Personal chats can use a bounded provider allowance
 
-- **Status**: Proposed
+- **Status**: Withdrawn in favor of [ADR-0208](0208-provider-account-limits-govern-uncapped-byok.md)
 - **Date**: 2026-12-07
 - **Related**: [ADR-0186](0186-provider-identities-resolve-to-approved-routes.md), [ADR-0187](0187-model-catalog-is-independently-published-and-verified.md), [ADR-0188](0188-model-spend-uses-the-approved-route-and-records-its-basis.md), [provider and model resolution](../reference/shared-core/provider-and-model-resolution.md#budget-and-billing-admission)
 

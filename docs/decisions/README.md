@@ -250,7 +250,8 @@ flowchart TD
 | 0204 | [A model-authored workflow runs inline read-only, or as a saved run the person confirms](0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md) | Accepted | 2026-12-06 |
 | 0205 | [Relavium ships a product-owned built-in skill library](0205-relavium-ships-a-product-owned-built-in-skill-library.md) | Accepted; amends 0152 | 2026-12-06 |
 | 0206 | [Node 22 compatibility is verified in two tiers](0206-node-22-compatibility-is-verified-in-two-tiers.md) | Accepted | 2026-12-06 |
-| 0207 | [Personal chats can use a bounded provider allowance](0207-personal-chats-can-use-a-bounded-provider-allowance.md) | Proposed | 2026-12-07 |
+| 0207 | [Personal chats can use a bounded provider allowance](0207-personal-chats-can-use-a-bounded-provider-allowance.md) | Withdrawn in favor of [0208](0208-provider-account-limits-govern-uncapped-byok.md) | 2026-12-07 |
+| 0208 | [Provider account limits govern uncapped BYOK](0208-provider-account-limits-govern-uncapped-byok.md) | Proposed | 2026-12-07 |
 
 ## Creating a new ADR
 

@@ -766,8 +766,31 @@ Account checks and model browsers now intersect observations with the published
 deployment list. The terminal fixture leaves extra account-only IDs out of the
 five EVREN rows, including when reopening a saved connection. The quota
 diagnostic distinguishes a known account refusal from an uncertain request
-outcome. The proposed [ADR-0207](../../decisions/0207-personal-chats-can-use-a-bounded-provider-allowance.md)
-tracks admission for an uncapped personal chat.
+outcome. The proposed [ADR-0208](../../decisions/0208-provider-account-limits-govern-uncapped-byok.md)
+tracks provider-governed admission and account information for uncapped BYOK.
+
+#### Provider-managed allowance follow-up
+
+- **Admission and model selection.** Resolve the effective cap and strict policy
+  at the actual dispatch boundary. Apply the same result in the picker, guided
+  setup, default selection and resumed chat. A verified pricing basis retains
+  its existing reservation and settlement paths. An authorized uncapped route
+  with incomplete accounting can return a response with unverified cost once
+  ADR-0208 is accepted and the route's protocol is qualified. Test the same
+  one-shot, automation and chat requests with and without explicit spend policy.
+- **Account facts.** Put account information on the connection using read-only,
+  reviewed provider endpoints. Cache safe observations by provider, approved
+  route and current credential binding. Show the native unit, observation time
+  and reset if known, and clear stale evidence on credential change. Never
+  require an account fetch at chat entry. Qualify the EVREN quota fixture with
+  remaining credits, daily remaining tokens and reported UTC reset as separate
+  values. Offer a clear unavailable state for routes without qualified data.
+  [EVREN API contract](https://evren-llmapi.ssyz.org.tr/openapi.json)
+- **Usage and recovery.** Keep token usage, catalog estimates and settled
+  charges separate across chat, summaries and durable records. Verify missing
+  charges, confirmed zero, known quota refusal, throttling and unknown outcomes.
+  Keep discovery evidence and execution eligibility separate from the model's
+  published identity and capabilities.
 
 #### Step 6 large local catalog measurements — 2026-12-07
 
