@@ -57,6 +57,13 @@ import {
   type OutputCapIdentity,
   type PreparedOutputCapPlan,
 } from './output-cap.js';
+import {
+  bindScopedSpend,
+  hasScopedSpending,
+  prepareScopedSpend,
+  type ScopedAttempt,
+  type ScopedSpendEstimate,
+} from './scoped-spending.js';
 
 export type { BackoffStrategy };
 
@@ -245,6 +252,7 @@ export type AttemptRecord = Omit<InternalAttemptRecord, 'providerInvoked' | 'usa
 export interface PreAttemptInfo extends OutputCapIdentity {
   readonly outputCapPlan: PreparedOutputCapPlan;
   readonly cacheWritePossible?: true;
+  readonly scopedSpend?: ScopedSpendEstimate;
 }
 
 export type PreAttemptHook = (info: PreAttemptInfo) => void | Promise<void>;
@@ -265,7 +273,8 @@ export interface FallbackChainOptions {
    * chain consumes. A real tracker satisfies it unchanged; what it removes is the reason every test double
    * needed an `as unknown as CostTracker` to stand in for a class it was never pretending to be.
    */
-  readonly costTracker?: Pick<CostTracker, 'record'>;
+  readonly costTracker?: Pick<CostTracker, 'record'> &
+    Partial<Pick<CostTracker, 'recordScopedUsd'>>;
   readonly cachePricing?: PricingOverlay;
   /** Visibility hook fired once per attempt (succeeded / failed / skipped). */
   readonly onAttempt?: (record: AttemptRecord) => void;
@@ -570,6 +579,7 @@ type GenerateAttempt =
 export class FallbackChain {
   readonly #plan: readonly FallbackPlanEntry[];
   readonly #options: FallbackChainOptions;
+  readonly #scopedSpending = new WeakMap<PreAttemptInfo, ScopedAttempt>();
   readonly #sleep: (ms: number, signal?: AbortSignalLike) => Promise<void>;
   readonly #attemptTimeoutMs: number;
   readonly #newAbortController: (() => AbortControllerLike) | undefined;
@@ -913,11 +923,16 @@ export class FallbackChain {
         entry.provider.id,
         record.customEndpoint ? 'custom' : 'official',
       );
+      const scoped = hasScopedSpending(entry.provider)
+        ? await this.#retainWork(() => prepareScopedSpend(entry.provider, entryReq, plan))
+        : undefined;
       const info: PreAttemptInfo = Object.freeze({
         ...plan,
         outputCapPlan: plan,
+        ...(scoped === undefined ? {} : { scopedSpend: scoped.quote.estimate }),
         ...(entryReq.cache?.enabled === true ? { cacheWritePossible: true as const } : {}),
       });
+      if (scoped !== undefined) this.#scopedSpending.set(info, scoped);
       record = { ...record, preAttemptInfo: info };
       await this.#options.preAttempt?.(info);
       const coverage = await this.#options.beginUsageInvocation?.(info);
@@ -1286,11 +1301,16 @@ export class FallbackChain {
         entry.provider.id,
         record.customEndpoint ? 'custom' : 'official',
       );
+      const scoped = hasScopedSpending(entry.provider)
+        ? await this.#retainWork(() => prepareScopedSpend(entry.provider, entryReq, plan))
+        : undefined;
       const info: PreAttemptInfo = Object.freeze({
         ...plan,
         outputCapPlan: plan,
+        ...(scoped === undefined ? {} : { scopedSpend: scoped.quote.estimate }),
         ...(entryReq.cache?.enabled === true ? { cacheWritePossible: true as const } : {}),
       });
+      if (scoped !== undefined) this.#scopedSpending.set(info, scoped);
       record = { ...record, preAttemptInfo: info };
       await this.#options.preAttempt?.(info);
       const coverage = await this.#options.beginUsageInvocation?.(info);
@@ -2086,6 +2106,21 @@ export class FallbackChain {
    */
   #foldUsage(record: InternalAttemptRecord, usage: UsageEvidence): FoldedUsage {
     if (usage.kind !== 'complete') return { unpriced: false };
+    if (record.preAttemptInfo?.scopedSpend !== undefined) {
+      const receipt = this.#scopedSpending.get(record.preAttemptInfo)?.receipt;
+      if (
+        receipt?.kind !== 'settled' ||
+        receipt.amount === undefined ||
+        record.preAttemptInfo.scopedSpend.unit !== 'USD'
+      )
+        return { unpriced: true };
+      const cost = this.#options.costTracker?.recordScopedUsd?.(
+        record.model,
+        usage.usage,
+        receipt.amount,
+      );
+      return cost === undefined ? { unpriced: true } : { unpriced: false, cost };
+    }
     let cost: CostUpdate | undefined;
     try {
       const tracker = this.#options.costTracker;
@@ -2195,6 +2230,14 @@ export class FallbackChain {
       },
       beforeNativeRetry: async (error) => {
         const previous = getRecord();
+        if (info.scopedSpend !== undefined)
+          throw new LlmProviderError(
+            makeLlmError({
+              provider: previous.provider,
+              kind: 'unknown',
+              message: 'A scoped route must settle before another invocation can be admitted.',
+            }),
+          );
         const owned = snapshotLlmError(error);
         let accountingFailure: LlmError | undefined;
         try {
@@ -2266,7 +2309,10 @@ export class FallbackChain {
               ? {}
               : { nativeInvocationStarted: options.nativeInvocationStarted }),
           });
-    return withChatDispatchObserver(effective, observeInvocation);
+    return bindScopedSpend(
+      withChatDispatchObserver(effective, observeInvocation),
+      this.#scopedSpending.get(info),
+    );
   }
 
   #emit(record: InternalAttemptRecord): void {

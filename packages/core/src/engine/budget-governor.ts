@@ -1178,6 +1178,18 @@ export class BudgetGovernor {
 
   /** Calculate a price without applying cap policy; shared by prospective admission and committed-job restoration. */
   #estimate(info: PreEgressInfo): EstimateResult {
+    if (info.route === 'text' && info.scopedSpend !== undefined) {
+      assertOutputCapPlanMatches(info.outputCapPlan, info);
+      const quote = info.scopedSpend;
+      if (
+        quote.unit !== 'USD' ||
+        quote.scale !== 8 ||
+        !Number.isSafeInteger(quote.reserved) ||
+        quote.reserved < 0
+      )
+        return { kind: 'unrepresentable', unpricedModalities: [] };
+      return { kind: 'priced', estimateMicrocents: quote.reserved, unpricedModalities: [] };
+    }
     try {
       // Token estimate + the disjoint media estimate (ADR-0044 §3). An unknown MODEL throws and follows the
       // uniform policy in #evaluate; an unpriced MODALITY on a known model comes back named (ADR-0089 §4)

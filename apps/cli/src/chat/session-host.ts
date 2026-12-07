@@ -51,6 +51,7 @@ import {
   CHAT_LIMITS,
   COMMAND_TIMEOUT_SECONDS,
   UsageCoverageFold,
+  isBuiltInLlmProviderId,
   type AbortSignalLike,
   type AgentSessionRecord,
   type Budget,
@@ -3181,8 +3182,11 @@ function officialEndpointOf(deps: SessionDeps): (provider: ProviderId) => boolea
 /** A catalog alias does not establish the capacity of a custom service. */
 function sessionContextWindow(agent: AgentDefinition, deps: SessionDeps): number | undefined {
   try {
-    const provider = deps.resolveProvider(agent.provider);
-    if (provider === undefined || provider.customEndpoint === true) return undefined;
+    const native = isBuiltInLlmProviderId(agent.provider);
+    const provider = native
+      ? deps.resolveProvider(agent.provider)
+      : deps.resolveProvider(agent.provider, agent.model);
+    if (provider === undefined || (native && provider.customEndpoint === true)) return undefined;
     const window = provider.contextLimit?.(agent.model);
     return window !== undefined && Number.isSafeInteger(window) && window > 0 ? window : undefined;
   } catch {

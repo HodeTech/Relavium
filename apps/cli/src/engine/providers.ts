@@ -34,6 +34,10 @@ import {
   type StandardEnvKeyPolicy,
 } from './standard-env-policy.js';
 import { createValidatedFetch, type FetchLike } from './validated-fetch.js';
+import {
+  createReviewedModelResolver,
+  type ReviewedModelResolverOptions,
+} from '../providers/reviewed-model-resolver.js';
 
 /**
  * The CLI's provider seam (ADR-0038 host-injected resolution). `resolveProvider` returns the keyless
@@ -527,19 +531,22 @@ export function neededProviderIds(
 
 interface UnavailableProviderConnection {
   readonly provider: ProviderId;
+  readonly model: string;
   readonly fallbackIndex?: number;
 }
 
 /** Check keyless adapter identity without resolving any credential. */
 export function unavailableProviderConnection(
-  agent: Pick<Agent, 'provider' | 'fallback_chain'>,
+  agent: Pick<Agent, 'provider' | 'model' | 'fallback_chain'>,
   resolver: ProviderResolver,
 ): UnavailableProviderConnection | undefined {
-  const unavailable = (provider: ProviderId): boolean =>
-    !isBuiltInLlmProviderId(provider) && resolver.resolveProvider(provider)?.id !== provider;
-  if (unavailable(agent.provider)) return { provider: agent.provider };
+  const unavailable = (provider: ProviderId, model: string): boolean =>
+    !isBuiltInLlmProviderId(provider) && resolver.resolveProvider(provider, model)?.id !== provider;
+  if (unavailable(agent.provider, agent.model))
+    return { provider: agent.provider, model: agent.model };
   for (const [fallbackIndex, fallback] of (agent.fallback_chain ?? []).entries()) {
-    if (unavailable(fallback.provider)) return { provider: fallback.provider, fallbackIndex };
+    if (unavailable(fallback.provider, fallback.model))
+      return { provider: fallback.provider, model: fallback.model, fallbackIndex };
   }
   return undefined;
 }
@@ -564,12 +571,36 @@ export function unavailableWorkflowProviderConnections(
   resolver: ProviderResolver,
 ): ReadonlyMap<string, UnavailableProviderConnection> {
   const unavailable = new Map<string, UnavailableProviderConnection>();
+  const bound = new Map<string, Agent>();
   for (const agent of definition.workflow.agents ?? []) {
     if ('$ref' in agent) continue;
-    const connection = unavailableProviderConnection(agent, resolver);
-    if (connection !== undefined) unavailable.set(agent.id, connection);
+    bound.set(agent.id, agent);
+  }
+  for (const node of definition.workflow.nodes) {
+    if (node.type !== 'agent') continue;
+    const agent = bound.get(node.agent_ref);
+    if (agent === undefined) continue;
+    const connection = unavailableProviderConnection(
+      { ...agent, model: node.model ?? agent.model },
+      resolver,
+    );
+    if (connection !== undefined) unavailable.set(node.id, connection);
   }
   return unavailable;
+}
+
+export function unavailableWorkflowAgents(
+  definition: WorkflowDefinition,
+  unavailable: ReadonlyMap<string, UnavailableProviderConnection>,
+): ReadonlySet<string> {
+  const blocked = new Set<string>();
+  const usable = new Set<string>();
+  for (const node of definition.workflow.nodes) {
+    if (node.type !== 'agent') continue;
+    (unavailable.has(node.id) ? blocked : usable).add(node.agent_ref);
+  }
+  for (const agent of usable) blocked.delete(agent);
+  return blocked;
 }
 
 interface RequiredConnection {
@@ -589,7 +620,7 @@ export function assertRequiredProviderConnections(
   const blocked = new Map<string, RequiredConnection>();
   for (const node of definition.workflow.nodes) {
     if (node.type !== 'agent') continue;
-    const connection = unavailable.get(node.agent_ref);
+    const connection = unavailable.get(node.id);
     if (connection !== undefined) blocked.set(node.id, { nodeId: node.id, connection });
   }
   if (blocked.size === 0) return;
@@ -662,12 +693,16 @@ export function retainUnavailableProviders(
   resolver: ProviderResolver,
   connections: Iterable<UnavailableProviderConnection>,
 ): ProviderResolver {
-  const unavailable = new Set(Array.from(connections, ({ provider }) => provider));
+  const unavailable = new Set(
+    Array.from(connections, ({ provider, model }) => JSON.stringify([provider, model])),
+  );
   if (unavailable.size === 0) return resolver;
   return {
     ...resolver,
-    resolveProvider: (provider) =>
-      unavailable.has(provider) ? undefined : resolver.resolveProvider(provider),
+    resolveProvider: (provider, model) =>
+      unavailable.has(JSON.stringify([provider, model]))
+        ? undefined
+        : resolver.resolveProvider(provider, model),
   };
 }
 
@@ -676,7 +711,9 @@ function eligiblePrimaryForKeyProbe(
   node: Extract<WorkflowDefinition['workflow']['nodes'][number], { type: 'agent' }>,
   resolver: ProviderResolver,
 ): boolean {
-  const provider = resolver.resolveProvider(agent.provider);
+  const provider = isBuiltInLlmProviderId(agent.provider)
+    ? resolver.resolveProvider(agent.provider)
+    : resolver.resolveProvider(agent.provider, node.model ?? agent.model);
   if (provider === undefined) return false;
   // The shared capability gate always admits text-only output. An unknown model
   // or custom endpoint can still dispatch it and needs its primary credential.
@@ -742,6 +779,7 @@ export interface ProviderResolverOptions {
   /** Absent on scripting paths: eligible standard variables are used directly. Interactive hosts share one policy. */
   readonly standardEnvPolicy?: Pick<StandardEnvKeyPolicy, 'allows'>;
   readonly credentialSurface?: Surface;
+  readonly reviewedRoutes?: Omit<ReviewedModelResolverOptions, 'env'>;
 }
 
 export function createProviderResolver(
@@ -749,6 +787,10 @@ export function createProviderResolver(
   keychain?: KeychainStore,
   options: ProviderResolverOptions = {},
 ): ProviderResolver {
+  const reviewed =
+    options.reviewedRoutes === undefined
+      ? undefined
+      : createReviewedModelResolver({ ...options.reviewedRoutes, env });
   // Keyless adapters built once and reused; the key is injected per call via `keyFor`. The default provider→adapter
   // mapping lives in the seam package (`@relavium/llm`); a stored CUSTOM `base_url` (ADR-0065 §3) rebinds its
   // provider's adapter to a validated per-provider endpoint here.
@@ -837,7 +879,8 @@ export function createProviderResolver(
     };
   };
   return {
-    resolveProvider: (id) => (isBuiltInLlmProviderId(id) ? adapters[id] : undefined),
+    resolveProvider: (id, model) =>
+      isBuiltInLlmProviderId(id) ? adapters[id] : reviewed?.(id, model),
     endpointKind: (id) =>
       !isBuiltInLlmProviderId(id) || adapters[id].customEndpoint === true ? 'custom' : 'official',
     endpointContext: (id) =>
@@ -845,6 +888,7 @@ export function createProviderResolver(
     endpointBaseIdentity: (id) => (isBuiltInLlmProviderId(id) ? endpointBases[id] : undefined),
     discoveryBaseUrl: (id) => discoveryBases[id] ?? KNOWN_PROVIDERS[id].baseUrl,
     keyFor: (id) => {
+      if (reviewed !== undefined && !isBuiltInLlmProviderId(id)) return '';
       const result = resolveKey(id);
       if (result.key === undefined) {
         throw new CliError(

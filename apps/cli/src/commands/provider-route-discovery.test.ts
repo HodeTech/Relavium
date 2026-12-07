@@ -2,14 +2,17 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { BudgetGovernor } from '@relavium/core';
 import {
   createProviderObservationStore,
   openExistingRegistryWriter,
   openReadOnlyClient,
 } from '@relavium/db';
+import { CostTracker, FallbackChain } from '@relavium/llm';
 import { describe, expect, it, vi } from 'vitest';
 
 import { globalConfigDir } from '../config/paths.js';
+import { createProviderResolver } from '../engine/providers.js';
 import { admitProviderRoute } from '../providers/approved-route.js';
 import { readProviderDefinition } from '../providers/definition-file.js';
 import { buildProviderRouteAdapter, runProviderTextProbe } from '../providers/route-adapter.js';
@@ -63,6 +66,30 @@ describe.skipIf(process.platform === 'win32')('approved local provider journey',
         request.on('end', () => {
           const parsed: unknown = JSON.parse(Buffer.concat(frames).toString('utf8'));
           requests.push(parsed);
+          const usage = {
+            prompt_tokens: 8,
+            prompt_tokens_details: { cached_tokens: 0 },
+            completion_tokens: 3,
+            total_tokens: 11,
+          };
+          if (
+            typeof parsed === 'object' &&
+            parsed !== null &&
+            'stream' in parsed &&
+            parsed.stream === true
+          ) {
+            response.writeHead(200, { 'content-type': 'text/event-stream' });
+            const chunks = [
+              { choices: [{ index: 0, delta: { content: 'ready' }, finish_reason: 'stop' }] },
+              { choices: [], usage },
+            ];
+            for (const chunk of chunks)
+              response.write(
+                `data: ${JSON.stringify({ id: 'fixture-stream', model, ...chunk })}\n\n`,
+              );
+            response.end('data: [DONE]\n\n');
+            return;
+          }
           response.writeHead(200, { 'content-type': 'application/json' });
           response.end(
             JSON.stringify({
@@ -75,12 +102,7 @@ describe.skipIf(process.platform === 'win32')('approved local provider journey',
                   message: { role: 'assistant', content: requests.length === 1 ? 'pong' : 'ready' },
                 },
               ],
-              usage: {
-                prompt_tokens: 8,
-                prompt_tokens_details: { cached_tokens: 0 },
-                completion_tokens: 3,
-                total_tokens: 11,
-              },
+              usage,
             }),
           );
         });
@@ -371,6 +393,78 @@ allow_operations = ["bind", "discover"]
       });
       expect(requests).toHaveLength(3);
 
+      const resolver = createProviderResolver({}, undefined, {
+        reviewedRoutes: { home, cwd: workspace, bindingPolicy: policyFile },
+      });
+      const governed = resolver.resolveProvider(provider, model);
+      if (governed === undefined) throw new Error('The approved and priced model did not resolve.');
+      await expect(governed.generate(req, ambient)).rejects.toMatchObject({
+        llmError: { kind: 'bad_request' },
+      });
+
+      const tracker = new CostTracker();
+      const pricedChain = (cap: number) => {
+        const governor = new BudgetGovernor({
+          budget: { max_cost_microcents: cap, on_exceed: 'fail' },
+          emit: () => Promise.resolve(),
+        });
+        return new FallbackChain([{ provider: governed, model, maxAttempts: 1 }], {
+          keyFor: resolver.keyFor,
+          costTracker: tracker,
+          sleep: () => Promise.resolve(),
+          async preAttempt(info) {
+            expect(info.scopedSpend).toMatchObject({ unit: 'USD', reserved: 412_800 });
+            await governor.checkPreEgress({
+              ...info,
+              route: 'text',
+              inputTokensEstimate: 1,
+              maxTokensEstimate: 16,
+            });
+          },
+        });
+      };
+      await expect(pricedChain(400_000).generate(req)).rejects.toThrow();
+      expect(requests).toHaveLength(3);
+      expect(tracker.cumulativeCostMicrocents).toBe(0);
+      await pricedChain(420_000).generate(req);
+      expect(requests).toHaveLength(4);
+      expect(tracker.cumulativeCostMicrocents).toBe(1400);
+
+      const workflowFile = join(workspace, 'approved-workflow.yaml');
+      writeFileSync(
+        workflowFile,
+        `schema_version: '1.0'
+workflow:
+  id: approved-provider-workflow
+  budget: {max_cost_microcents: 420000, on_exceed: fail, strict_cost_cap: true}
+  agents:
+    - {id: worker, model: '${model}', provider: ${provider}, system_prompt: go}
+  nodes:
+    - {id: task, type: agent, agent_ref: worker, prompt_template: hello, max_tokens: 16}
+    - {id: out, type: output}
+  edges:
+    - {from: task, to: out}
+`,
+      );
+      const workflow = captureIo({ RELAVIUM_PROVIDER_BINDING_POLICY: policyFile });
+      const workflowExit = await executeLazyCommand(
+        'run',
+        { positionals: [workflowFile], options: {} },
+        {
+          io: workflow.io,
+          global: {
+            cwd: workspace,
+            json: true,
+            color: false,
+            configPath: undefined,
+            verbosity: 'normal',
+          },
+        },
+      );
+      expect(workflowExit, workflow.err() + workflow.out()).toBe(0);
+      expect(requests).toHaveLength(5);
+      expect(requests.at(-1)).toMatchObject({ model, stream: true, max_tokens: 16 });
+
       invalidList = true;
       expect(await run('provider.refresh', provider, options)).toMatchObject({
         code: 1,
@@ -381,7 +475,7 @@ allow_operations = ["bind", "discover"]
         expect(
           read.sqlite
             .prepare(
-              'SELECT provider, route, model, unit, status, reserved, realized FROM route_spend_attempts',
+              'SELECT provider, route, model, unit, status, reserved, realized FROM route_spend_attempts ORDER BY reserved',
             )
             .all(),
         ).toEqual([
@@ -392,6 +486,24 @@ allow_operations = ["bind", "discover"]
             unit: 'USD',
             status: 'settled',
             reserved: 51200,
+            realized: 1400,
+          },
+          {
+            provider,
+            route: 'default',
+            model,
+            unit: 'USD',
+            status: 'settled',
+            reserved: 412800,
+            realized: 1400,
+          },
+          {
+            provider,
+            route: 'default',
+            model,
+            unit: 'USD',
+            status: 'settled',
+            reserved: 412800,
             realized: 1400,
           },
         ]);
@@ -428,6 +540,8 @@ allow_operations = ["bind", "discover"]
         { method: 'POST', path: '/v1/chat/completions', auth: undefined },
         { method: 'POST', path: '/v1/chat/completions', auth: undefined },
         { method: 'POST', path: '/v1/chat/completions', auth: undefined },
+        { method: 'POST', path: '/v1/chat/completions', auth: undefined },
+        { method: 'POST', path: '/v1/chat/completions', auth: undefined },
         { method: 'GET', path: '/v1/models', auth: undefined },
       ]);
 
@@ -450,7 +564,7 @@ allow_operations = ["bind", "discover"]
       await expect(adapter.generate(req, ambient)).rejects.toMatchObject({
         llmError: { kind: 'bad_request', code: 'policy_changed', retryable: false },
       });
-      expect(seen).toHaveLength(7);
+      expect(seen).toHaveLength(9);
     } finally {
       await new Promise<void>((resolve) => {
         server.close(() => resolve());

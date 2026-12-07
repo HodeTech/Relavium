@@ -66,6 +66,7 @@ import {
   neededProviderIds,
   retainUnavailableProviders,
   unavailableWorkflowProviderConnections,
+  unavailableWorkflowAgents,
   type ProviderResolver,
 } from '../engine/providers.js';
 import type { OpenedHistory } from '../history/open.js';
@@ -631,7 +632,7 @@ export async function prepareRun(
   // them fail-loud (a connect/discovery failure is an exit-2 CliError, cause stripped), and rewrite the
   // workflow so each inline agent's grant includes ONLY its own servers' discovered tools. `undefined` ⇒ no
   // inline agent declared a server. The spawned children are torn down by the host's release.
-  const skipAgents = new Set(unavailable.keys());
+  const skipAgents = unavailableWorkflowAgents(def, unavailable);
   const mcpRuntime =
     privateSource === undefined && workflowDeclaresMcp(def, skipAgents)
       ? await resources.connectMcp(() =>

@@ -19,6 +19,11 @@
       "types": "./dist/scrub-secrets.d.ts",
       "import": "./dist/scrub-secrets.js",
       "default": "./dist/scrub-secrets.js"
+    },
+    "./scoped-spending": {
+      "types": "./dist/scoped-spending.d.ts",
+      "import": "./dist/scoped-spending.js",
+      "default": "./dist/scoped-spending.js"
     }
   },
   "main": "./dist/index.js",

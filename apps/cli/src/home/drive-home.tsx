@@ -157,6 +157,7 @@ import { resolveCopyOnSelect, resolveMouseMode, resolveRenderMode } from '../ren
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import { findProjectConfigDir, projectStateRoot } from '../config/paths.js';
+import { reviewedRouteOptions } from '../providers/reviewed-model-resolver.js';
 import { createPermissionsPort } from '../permissions/chat-permissions.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
@@ -713,6 +714,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         providerStore,
         standardEnvPolicy: keyPolicy,
         credentialSurface: 'home',
+        reviewedRoutes: reviewedRouteOptions(homeDir, deps.global.cwd, deps.io.env),
       });
     // The workflow-run host, over the SAME open connection the Home reads and writes: a hosted leg never opens or
     // closes a second one (ADR-0139 §2). Nothing is registered, built or read until a run is started. Its MCP consent

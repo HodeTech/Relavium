@@ -55,6 +55,7 @@ import {
   createProviderResolver,
   retainUnavailableProviders,
   unavailableWorkflowProviderConnections,
+  unavailableWorkflowAgents,
   type ProviderResolver,
 } from '../engine/providers.js';
 import { assertBudgetDecision, resumeCommandBase, selectBudgetGate } from '../gate/budget.js';
@@ -427,7 +428,8 @@ export async function resumeRun(
     });
   // A budget rejection dispatches no agent. On continuation keep the frozen
   // grants for disconnected agents while acquiring tools only for viable plans.
-  const skipAgents = unavailable === undefined ? undefined : new Set(unavailable.keys());
+  const skipAgents =
+    unavailable === undefined ? undefined : unavailableWorkflowAgents(workflow, unavailable);
   const mcpRuntime =
     skipAgents !== undefined && workflowDeclaresMcp(workflow, skipAgents)
       ? await connectResumeMcp(ctx, { workflow, saveToRoot, keys, skipAgents })

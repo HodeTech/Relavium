@@ -5,6 +5,8 @@ import {
   createRoutePriceOverrideStore,
   createRouteSpendStore,
   createSignedCatalogStore,
+  openExistingRegistryWriter,
+  openReadOnlyClient,
   RouteSpendStateError,
   type Db,
 } from '@relavium/db';
@@ -16,19 +18,185 @@ import {
 } from '@relavium/shared/provider-definition';
 import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 import type { RouteSpendBasis } from '@relavium/shared/route-spend-basis';
+import { reserveRouteSpend } from '@relavium/shared/route-spend';
+import { protectScopedProvider } from '@relavium/llm/scoped-spending';
+import { LlmProviderError, makeLlmError, type LlmProvider } from '@relavium/llm';
 
 import { readInstalledCatalog } from '../engine/signed-catalog/catalog-install.js';
 import { catalogChannelProfile } from '../engine/signed-catalog/catalog-profile.js';
 import { CLI_VERSION } from '../version.js';
 import type { AdmittedProviderRoute } from './approved-route.js';
-import type { ProbeSpend, ProbeSpendLease, ProbeSpendRefusal } from './route-adapter.js';
+import {
+  buildProviderRouteAdapter,
+  type ProbeSpend,
+  type ProbeSpendLease,
+  type ProbeSpendRefusal,
+} from './route-adapter.js';
 import { approvedPriceScope } from './route-pricing.js';
 
 const PROBE_BILLING_WINDOW_MS = 30_000;
+const ROUTE_BILLING_WINDOW_MS = 120_000;
 const STRICT_CATALOG_AGE_MS = 90 * 86_400_000;
 
 function fingerprint(data: unknown): string {
   return createHash('sha256').update(canonicalJson(data), 'utf8').digest('hex');
+}
+
+interface RuntimeSpending {
+  readonly directory: string;
+  readonly ownerScopeSha256: string;
+  readonly clock?: () => number;
+}
+
+function registryWork<T>(directory: string, run: (db: Db) => T): T {
+  const opened = openExistingRegistryWriter(join(directory, 'history.db'));
+  try {
+    return run(opened.db);
+  } finally {
+    opened.sqlite.close();
+  }
+}
+
+/** Bind this normal engine adapter to an exact model and one reviewed price revision. */
+export function createGovernedRouteAdapter(
+  connection: AdmittedProviderRoute,
+  model: string,
+  runtime: RuntimeSpending,
+): LlmProvider | undefined {
+  const { provider, route } = connection.route;
+  const profile = resolveProviderProfile(connection.definition, route, model);
+  if (
+    profile === undefined ||
+    profile.compat.usage_layout === 'evren' ||
+    connection.credentialSource === 'environment'
+  )
+    return undefined;
+  const scope = approvedPriceScope(connection, model);
+  const readPrice = () => {
+    const opened = openReadOnlyClient(join(runtime.directory, 'history.db'));
+    try {
+      return createRoutePriceOverrideStore(opened.db).latest(scope);
+    } finally {
+      opened.sqlite.close();
+    }
+  };
+  const approved = readPrice();
+  if (
+    approved?.status !== 'present' ||
+    approved.value.unit !== 'USD' ||
+    approved.value.rates.some(({ meter }) => meter === 'cache_write_tokens') ||
+    !approved.value.rates.some(({ amount }) => /[1-9]/u.test(amount))
+  )
+    return undefined;
+  const refuse = (): never => {
+    throw new LlmProviderError(
+      makeLlmError({
+        provider,
+        kind: 'bad_request',
+        message: 'Review the price and token limits for this exact provider route.',
+      }),
+    );
+  };
+  function assertPrice(): void {
+    const current = readPrice();
+    if (current?.status !== 'present' || current.sha256 !== approved?.sha256) refuse();
+  }
+  const raw = buildProviderRouteAdapter(
+    {
+      ...connection,
+      startConnection: (signal, start) =>
+        connection.startConnection(signal, () => {
+          assertPrice();
+          return start();
+        }),
+    },
+    model,
+  );
+  if (raw === undefined) return undefined;
+  const contextLimit = raw.contextLimit?.(model);
+  const clock = runtime.clock ?? Date.now;
+  return protectScopedProvider(raw, (request, plan) => {
+    const now = clock();
+    const outputLimit = plan.effectiveCap ?? plan.outputCeiling;
+    if (
+      contextLimit === undefined ||
+      outputLimit === undefined ||
+      request.model !== model ||
+      request.cache?.enabled === true ||
+      request.outputModalities?.some((modality) => modality !== 'text') === true ||
+      request.messages.some((message) => message.content.some((part) => part.type === 'media'))
+    )
+      return refuse();
+    assertPrice();
+    const basis: RouteSpendBasis = {
+      version: 1,
+      provider,
+      route,
+      model,
+      routeKey: connection.routeKey,
+      approvalRevision: connection.approvalRevision,
+      accountScopeSha256: fingerprint([
+        'route-account-v1',
+        connection.providerUuid,
+        connection.routeKey,
+        connection.keyBindingRevision ?? 0,
+      ]),
+      authority: { kind: 'operator', revisionSha256: approved.sha256 },
+      price: approved.value,
+      metering: {
+        cachedInputPossible: true,
+        useInputPriceForCacheRead: true,
+        cacheWritePossible: false,
+        separateReasoningPossible: approved.value.rates.some(
+          ({ meter }) => meter === 'reasoning_tokens',
+        ),
+        mediaOutput: [],
+      },
+      limits: {
+        inputTokens: contextLimit,
+        outputTokens: outputLimit,
+        requests: 1,
+        media: {},
+      },
+      window: { from: now, to: now + ROUTE_BILLING_WINDOW_MS },
+    };
+    const reserved = reserveRouteSpend(basis.price, basis.metering, basis.limits, basis.window);
+    if (reserved === undefined) return refuse();
+    return Promise.resolve({
+      estimate: { unit: 'USD', scale: 8, reserved, routeKey: connection.routeKey },
+      open: () => {
+        const invocationId = randomUUID();
+        const startedAt = clock();
+        registryWork(runtime.directory, (db) => {
+          const store = createRouteSpendStore(db);
+          store.reserve({
+            invocationId,
+            ownerScopeSha256: runtime.ownerScopeSha256,
+            basis,
+            now: startedAt,
+          });
+          store.markDispatch(invocationId, startedAt);
+        });
+        return {
+          finish: (outcome) => {
+            const finishedAt = clock();
+            const row = registryWork(runtime.directory, (db) =>
+              createRouteSpendStore(db).settle(
+                invocationId,
+                finishedAt,
+                outcome.kind === 'measured'
+                  ? { ...outcome, from: startedAt, to: finishedAt }
+                  : { kind: outcome.kind },
+              ),
+            );
+            return row.status === 'settled' && row.realized !== null
+              ? { kind: 'settled', amount: row.realized }
+              : { kind: row.status === 'released' ? 'unsent' : 'uncertain' };
+          },
+        };
+      },
+    });
+  });
 }
 
 async function effectiveProbePrice(

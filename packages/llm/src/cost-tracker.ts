@@ -1,7 +1,7 @@
 import type { MediaBilledModality } from '@relavium/shared';
 
 import { catalogPricing, pricedModelIds } from './catalog/pricing.js';
-import { UnknownModelError } from './errors.js';
+import { InvalidTokenEstimateError, UnknownModelError } from './errors.js';
 import type { ModelPricing } from './pricing.js';
 import { UsageSchema, type MediaUnitsEntry, type ProviderId, type Usage } from './types.js';
 
@@ -427,10 +427,28 @@ export class CostTracker {
   record(modelId: string, usage: Usage, cacheWritePossible = false): CostUpdate {
     const snapshot = snapshotAccountableUsage(modelId, usage);
     const priced = costSnapshot(modelId, snapshot, this.#overlay, cacheWritePossible);
+    return this.#commitCost(snapshot, priced.microcents, priced.unpricedModalities);
+  }
+
+  recordScopedUsd(modelId: string, usage: Usage, microcents: number): CostUpdate {
+    if (
+      !Number.isSafeInteger(microcents) ||
+      microcents < 0 ||
+      !Number.isSafeInteger(this.#cumulativeMicrocents + microcents)
+    )
+      throw new InvalidTokenEstimateError('unrepresentable_cost');
+    return this.#commitCost(snapshotAccountableUsage(modelId, usage), microcents, []);
+  }
+
+  #commitCost(
+    snapshot: ReturnType<typeof snapshotAccountableUsage>,
+    microcents: number,
+    unpricedModalities: readonly MediaBilledModality[],
+  ): CostUpdate {
     // The PRICED part is what folds into the running total. An unpriced modality adds nothing here on purpose:
     // fabricating a figure for it would put an invented number inside the cap, which is worse than a known gap.
     // The gap rides out on `unpricedModalities` so the caller can mark the egress unpriced (ADR-0089 §4).
-    this.#cumulativeMicrocents += priced.microcents;
+    this.#cumulativeMicrocents += microcents;
     return {
       inputTokens: snapshot.inputTokens,
       outputTokens: snapshot.outputTokens,
@@ -440,11 +458,9 @@ export class CostTracker {
       ...(snapshot.cacheWriteTokens === undefined
         ? {}
         : { cacheWriteTokens: snapshot.cacheWriteTokens }),
-      costMicrocents: priced.microcents,
+      costMicrocents: microcents,
       cumulativeCostMicrocents: this.#cumulativeMicrocents,
-      ...(priced.unpricedModalities.length === 0
-        ? {}
-        : { unpricedModalities: priced.unpricedModalities }),
+      ...(unpricedModalities.length === 0 ? {} : { unpricedModalities }),
     };
   }
 

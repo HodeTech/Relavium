@@ -555,6 +555,15 @@ rules govern repricing and continuation.
 
 ## Budget and billing admission
 
+For a reviewed portable model, admission uses the exact provider, model and
+approved route. The supported USD text path checks the price revision before
+setting up the request and under the native connection fence. It reserves
+from the approved context ceiling and the effective output cap or known
+output ceiling. A successful call settles from qualified provider usage.
+Unknown outcomes retain their exposure, and a call that proves it never
+dispatched releases its reservation. See the [database
+schema](database-schema.md) for the durable fields.
+
 - Normalize USD into Relavium's integer microcents with conservative upward
   rounding for reservation. Pin applicable time, context, modalities, cache and
   output meters, including unknown meter/condition behavior and output caps.

@@ -42,6 +42,7 @@ import { readSecretFromStdin } from '../secrets/read-secret.js';
 import { Readable } from 'node:stream';
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
 import { InvocationWorkOwner } from '../process/invocation-work-owner.js';
+import { reviewedRouteOptions } from '../providers/reviewed-model-resolver.js';
 import { withSynchronousResource } from '../process/synchronous-resource.js';
 import {
   createNativeProcessController,
@@ -432,17 +433,21 @@ function storeAwareResolver(
   options: Pick<ProviderResolverOptions, 'standardEnvPolicy' | 'credentialSurface'> = {},
   validatedHomeDir?: string,
 ): ReturnType<typeof createProviderResolver> {
+  const homeDir =
+    validatedHomeDir ??
+    loadResolvedConfig({ cwd: ctx.global.cwd, configPath: ctx.global.configPath }).homeDir;
   const fromDb = (db: Db): ReturnType<typeof createProviderResolver> => {
     const providerStore = createProviderStore(db, {
       uuid: () => randomUUID(),
       now: () => Date.now(),
     });
-    return createProviderResolver(ctx.io.env, keychain, { providerStore, ...options });
+    return createProviderResolver(ctx.io.env, keychain, {
+      providerStore,
+      ...options,
+      reviewedRoutes: reviewedRouteOptions(homeDir, ctx.global.cwd, ctx.io.env),
+    });
   };
   if (openedDb !== undefined) return fromDb(openedDb);
-  const homeDir =
-    validatedHomeDir ??
-    loadResolvedConfig({ cwd: ctx.global.cwd, configPath: ctx.global.configPath }).homeDir;
   return withSynchronousResource(
     ctx.invocation,
     (captureClose) =>

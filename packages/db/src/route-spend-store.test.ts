@@ -6,12 +6,23 @@ import { RouteSpendBasisSchema } from '@relavium/shared/route-spend-basis';
 import { describe, expect, it } from 'vitest';
 
 import { createClient, runMigrations } from './client.js';
-import { createRouteSpendStore } from './route-spend-store.js';
+import { createRouteSpendStore, RouteSpendStateError } from './route-spend-store.js';
 
 const ownerScopeSha256 = 'a'.repeat(64);
 const account = 'b'.repeat(64);
 const now = Date.parse('2026-12-07T12:00:00Z');
 const id = (index: number) => '00000000-0000-4000-8000-' + String(index).padStart(12, '0');
+
+function expectRefusal(run: () => unknown, reason: RouteSpendStateError['reason']): void {
+  try {
+    run();
+  } catch (error) {
+    expect(error).toBeInstanceOf(RouteSpendStateError);
+    expect(error).toMatchObject({ reason });
+    return;
+  }
+  throw new Error('Expected a route spending refusal.');
+}
 
 function exampleBasis(unit = 'USD', scale = 8, accountScopeSha256 = account) {
   return RouteSpendBasisSchema.parse({
@@ -86,13 +97,9 @@ describe('route spending receipts', () => {
       };
       expect(left.reserve(input)).toMatchObject({ kind: 'reserved', attempt: { reserved: 2000 } });
       expect(right.reserve(input)).toMatchObject({ kind: 'existing' });
-      expect(() => right.reserve({ ...input, invocationId: id(2) })).toThrow(
-        expect.objectContaining({ reason: 'cap_exhausted' }),
-      );
+      expectRefusal(() => right.reserve({ ...input, invocationId: id(2) }), 'cap_exhausted');
       expect(left.markDispatch(id(1), now + 1)).toMatchObject({ status: 'pending_dispatch' });
-      expect(() => right.markDispatch(id(1), now + 1)).toThrow(
-        expect.objectContaining({ reason: 'already_dispatched' }),
-      );
+      expectRefusal(() => right.markDispatch(id(1), now + 1), 'already_dispatched');
       const measured = {
         kind: 'measured',
         usage: { kind: 'complete', usage: { inputTokens: 60, outputTokens: 80 } },
@@ -102,12 +109,14 @@ describe('route spending receipts', () => {
       const settled = left.settle(id(1), now + 2, measured);
       expect(settled).toMatchObject({ status: 'settled', realized: 1400 });
       expect(right.settle(id(1), now + 2, measured)).toEqual(settled);
-      expect(() =>
-        right.settle(id(1), now + 2, {
-          ...measured,
-          usage: { kind: 'complete', usage: { inputTokens: 61, outputTokens: 79 } },
-        }),
-      ).toThrow(expect.objectContaining({ reason: 'conflicting_receipt' }));
+      expectRefusal(
+        () =>
+          right.settle(id(1), now + 2, {
+            ...measured,
+            usage: { kind: 'complete', usage: { inputTokens: 61, outputTokens: 79 } },
+          }),
+        'conflicting_receipt',
+      );
       expect(right.reserve({ ...input, invocationId: id(2) })).toMatchObject({ kind: 'reserved' });
     });
   });
@@ -116,22 +125,25 @@ describe('route spending receipts', () => {
     withFile((left, right) => {
       const basis = exampleBasis('fixture-ai:CR', 3);
       const auth = { invocationId: id(1), ownerScopeSha256, basis, now };
-      expect(() => left.reserve(auth)).toThrow(expect.objectContaining({ reason: 'cap_required' }));
+      expectRefusal(() => left.reserve(auth), 'cap_required');
       const input = { ...auth, cap: { unit: 'fixture-ai:CR', scale: 3, maximum: 300 } };
       expect(left.reserve(input)).toMatchObject({ kind: 'reserved', attempt: { reserved: 200 } });
       left.markDispatch(id(1), now);
       left.settle(id(1), now, { kind: 'uncertain' });
-      expect(() =>
-        right.reserve({ ...input, invocationId: id(2), ownerScopeSha256: 'e'.repeat(64) }),
-      ).toThrow(expect.objectContaining({ reason: 'cap_exhausted' }));
-      expect(() =>
-        right.reserve({
-          ...input,
-          invocationId: id(2),
-          basis: exampleBasis('fixture-ai:CR', 2),
-          cap: { ...input.cap, scale: 2 },
-        }),
-      ).toThrow(expect.objectContaining({ reason: 'cap_mismatch' }));
+      expectRefusal(
+        () => right.reserve({ ...input, invocationId: id(2), ownerScopeSha256: 'e'.repeat(64) }),
+        'cap_exhausted',
+      );
+      expectRefusal(
+        () =>
+          right.reserve({
+            ...input,
+            invocationId: id(2),
+            basis: exampleBasis('fixture-ai:CR', 2),
+            cap: { ...input.cap, scale: 2 },
+          }),
+        'cap_mismatch',
+      );
       expect(
         right.reserve({
           ...input,
