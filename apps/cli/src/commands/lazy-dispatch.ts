@@ -1,4 +1,4 @@
-import { CATALOG_COMMANDS, COMMAND_DESCRIPTORS } from './descriptors.js';
+import { CATALOG_COMMANDS, COMMAND_DESCRIPTORS, MODEL_PREFERENCE_COMMANDS } from './descriptors.js';
 import { buildMediaPruneArgs } from './media-input.js';
 import { buildPermissionsRevokeArgs } from './permissions-input.js';
 import type { DispatchCommand } from './input.js';
@@ -65,6 +65,13 @@ routes.set('models.explain', async (_id, input, ctx) => {
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return modelExplainCommand(input, ctx);
 });
+for (const { action } of MODEL_PREFERENCE_COMMANDS) {
+  routes.set('models.' + action, async (_id, input, ctx) => {
+    const { modelPreferenceCommand } = await import('./model-preferences.js');
+    if (ctx.invocation?.registry.termination !== undefined) return 0;
+    return modelPreferenceCommand(action, input, ctx);
+  });
+}
 for (const { action } of CATALOG_COMMANDS) {
   routes.set('catalog.' + action, async (_id, input, ctx) => {
     const { signedCatalogCommand } = await import('./signed-catalog.js');

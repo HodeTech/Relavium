@@ -200,6 +200,7 @@ import {
   type ChatBudgetWarning,
 } from '../chat/session-host.js';
 import { findProjectConfigDir } from '../config/paths.js';
+import { readProjectModelDefault } from '../config/project-model-default.js';
 import {
   createDelegationPort,
   type DelegationHostHandle,
@@ -459,6 +460,7 @@ function chatModelsSettings(
     load: picker.load,
     refreshIfStale: picker.refreshIfStale,
     refresh: picker.refresh,
+    changePreference: picker.changePreference,
     current: () => built.agent.model,
     currentProvider: () => built.agent.provider,
     currentDeployment: () => built.context.modelDeployment,
@@ -1064,10 +1066,12 @@ async function chatCommandBody(
 
   // Config (2.B): a malformed layer is exit 2; the project dir powers bare-id --agent discovery, homeDir
   // locates ~/.relavium/history.db (2.H/ADR-0050).
-  let loadedConfig = loadResolvedConfig({
-    cwd: deps.global.cwd,
-    configPath: deps.global.configPath,
-  });
+  let loadedConfig = readProjectModelDefault(
+    loadResolvedConfig({
+      cwd: deps.global.cwd,
+      configPath: deps.global.configPath,
+    }),
+  );
   const { projectConfigDir, homeDir } = loadedConfig;
   const candidates = entryModelCandidates(args, homeDir, deps.invocation);
   let { config } = loadedConfig;
@@ -1156,9 +1160,8 @@ async function chatCommandBody(
         startingModeConfigObserver(startingModes.authority),
         deps.global.cwd,
       );
-      loadedConfig = applyStandaloneDefault(
-        startingModes.read(deps.global.cwd),
-        setup.ephemeralDefault,
+      loadedConfig = readProjectModelDefault(
+        applyStandaloneDefault(startingModes.read(deps.global.cwd), setup.ephemeralDefault),
       );
       config = loadedConfig.config;
     }

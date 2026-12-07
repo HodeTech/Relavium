@@ -1,9 +1,21 @@
-import { createModelCatalogStore, createProviderStore, type Db } from '@relavium/db';
+import {
+  createModelCatalogStore,
+  createModelPickerPreferenceStore,
+  createProviderStore,
+  modelPickerPreferenceIdentity,
+  type Db,
+  type ModelPickerPreferencePatch,
+} from '@relavium/db';
 
-import { buildMergedCatalog, type MergedCatalogView } from './model-catalog-view.js';
+import {
+  buildMergedCatalog,
+  type MergedCatalogView,
+  type ModelPickerEntry,
+} from './model-catalog-view.js';
 import { readReviewedModelChoices } from './reviewed-model-catalog-view.js';
 import { createModelRefreshService, type RefreshReport } from './model-refresh.js';
 import type { SessionWorkOwner } from '../chat/session-work-owner.js';
+import { containsCredentialText } from '../providers/definition-text-safety.js';
 import {
   KNOWN_PROVIDERS,
   KNOWN_PROVIDER_IDS,
@@ -25,6 +37,10 @@ export interface ModelCatalogPort {
   readonly refreshIfStale: () => Promise<RefreshReport | undefined>;
   /** User-initiated refresh, per-provider-isolated; an owned invocation can refuse entry after stop. */
   readonly refresh: () => Promise<RefreshReport>;
+  readonly changePreference: (
+    entry: ModelPickerEntry,
+    patch: ModelPickerPreferencePatch,
+  ) => 'saved' | 'invalid' | 'alias_in_use';
 }
 
 export function createModelCatalogPort(params: {
@@ -38,6 +54,12 @@ export function createModelCatalogPort(params: {
   const storeDeps = { uuid: params.uuid, now: params.now };
   const providerStore = createProviderStore(params.db, storeDeps);
   const catalogStore = createModelCatalogStore(params.db, storeDeps);
+  const preferences = createModelPickerPreferenceStore(params.db);
+  const keyOf = (entry: ModelPickerEntry) => ({
+    provider: entry.provider,
+    route: entry.routeId ?? 'default',
+    model: entry.modelId,
+  });
   const refreshService = createModelRefreshService({
     resolveProvider: params.providers.resolveProvider,
     keyFor: params.providers.keyFor,
@@ -85,7 +107,28 @@ export function createModelCatalogPort(params: {
         now,
       });
       const reviewed = readReviewedModelChoices(params.db, params.providers, now);
-      return { ...builtIn, entries: [...builtIn.entries, ...reviewed] };
+      const preferenceByKey = new Map(
+        preferences.list().map((row) => [modelPickerPreferenceIdentity(row), row]),
+      );
+      const entries = [...builtIn.entries, ...reviewed].map((entry): ModelPickerEntry => {
+        const saved = preferenceByKey.get(modelPickerPreferenceIdentity(keyOf(entry)));
+        if (saved === undefined) return entry;
+        return {
+          ...entry,
+          favorite: saved.favorite,
+          hidden: saved.hidden,
+          ...(saved.alias === null || containsCredentialText(saved.alias)
+            ? {}
+            : { alias: saved.alias }),
+          ...(saved.lastSelectedAt === null ? {} : { lastSelectedAt: saved.lastSelectedAt }),
+        };
+      });
+      return { ...builtIn, entries };
+    },
+    changePreference: (entry, patch) => {
+      workOwner?.assertAdmitting();
+      if (containsCredentialText(patch.alias)) return 'invalid';
+      return preferences.change(keyOf(entry), patch);
     },
     refreshIfStale: () =>
       retain(() =>

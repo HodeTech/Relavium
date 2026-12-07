@@ -12,6 +12,7 @@ import { createSkillImportPort, openSkills } from '../popups/skills-port.js';
 import { scanSkills } from '../skills/scan.js';
 import { settleSkillsScan } from '../skills/inventory.js';
 import { resolveWorkRoot } from '../config/work-root.js';
+import { applyProjectModelDefault, projectModelKey } from '../config/project-model-default.js';
 import type { PopupWorkOwner } from '../popups/popup-work.js';
 import { EgressWorkScope } from '../engine/egress-work.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
@@ -51,6 +52,7 @@ import {
   createEffectJournalPort,
   createEffectJournalStore,
   createHistoryArchiveStore,
+  createModelPickerPreferenceStore,
   createSessionUsageStore,
   createProviderStore,
   createRunHistoryReader,
@@ -467,6 +469,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   const promptFlow = { ...nativePrompt.flow };
   const keyPolicy = createStandardEnvKeyPolicy(globalConfig?.preferences);
   let invocationDefault: InvocationModelDefault | undefined;
+  let useNextModel = false;
   // One OS-keychain accessor shared by the provider key resolver (2.C) + the MCP named-secret resolver (2.R) — the
   // Home's composition-root wiring, mirroring `dispatch.ts`'s `keyResolvers` for the named commands. WITHOUT the
   // keychain the Home defaulted to an ENV-ONLY resolver, so a key stored in the OS keychain (the normal
@@ -852,6 +855,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             assertAdmitting,
           );
           invocationDefault = undefined;
+          useNextModel = false;
           return { kind: 'saved', durability: saved.durability };
         } catch (cause) {
           assertAdmitting();
@@ -879,6 +883,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               provider,
               ...(deployment === undefined ? {} : { deployment }),
             };
+            useNextModel = false;
             return { kind: 'ephemeral' };
           }
           promptFlow.cancel();
@@ -1005,8 +1010,21 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // The EFFECTIVE `[chat]` block (project → workspace → global) — the shared read LOGIC (not a cached instance)
     // behind the model + effort readers, so a bare-Home picker open does up to two cheap reads (currentDefault +
     // currentEffort), never per-keystroke. A strict reload failure revokes startup auto and is shown by its owner.
+    const effectiveLocalChat = (loaded: ReturnType<typeof loadResolvedConfig>) => {
+      if (useNextModel && invocationDefault !== undefined) {
+        return {
+          ...loaded.config.chat,
+          defaultModel: invocationDefault.model,
+          defaultProvider: invocationDefault.provider,
+          defaultDeployment: invocationDefault.deployment,
+          defaultModelSource: 'none' as const,
+        };
+      }
+      return applyProjectModelDefault(applyInvocationDefault(loaded, invocationDefault), opened.db)
+        .config.chat;
+    };
     const readEffectiveChat = (): ReturnType<typeof loadResolvedConfig>['config']['chat'] =>
-      applyInvocationDefault(startingModes.read(deps.global.cwd), invocationDefault).config.chat;
+      effectiveLocalChat(startingModes.read(deps.global.cwd));
     selectedChat = readEffectiveChat;
     const readEffectiveDefault = (): string | undefined => readEffectiveChat().defaultModel;
     const readEffectiveEffort = (): ReasoningEffort | undefined =>
@@ -1027,6 +1045,28 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       notesForNewChats: () => startingModes.read(deps.global.cwd).config.notes.indexTokens > 0,
       currentDefaultProvider: () => readEffectiveChat().defaultProvider,
       currentDefaultDeployment: () => readEffectiveChat().defaultDeployment,
+      saveProjectDefault: (choice, cwd = deps.global.cwd) => {
+        assertHomeAdmitting();
+        const key = projectModelKey(cwd, homeDir);
+        return (
+          key !== undefined &&
+          createModelPickerPreferenceStore(opened.db).setProject(key, {
+            provider: choice.provider,
+            model: choice.modelId,
+            ...(choice.deployment === undefined ? {} : { deployment: choice.deployment }),
+          })
+        );
+      },
+      useNext: (choice) => {
+        assertHomeAdmitting();
+        invocationDefault = {
+          provider: choice.provider,
+          model: choice.modelId,
+          ...(choice.deployment === undefined ? {} : { deployment: choice.deployment }),
+        };
+        useNextModel = true;
+        return true;
+      },
       currentEffort: readEffectiveEffort,
       // Write to the SAME file the picker re-reads + the started session resolves (honors `--config`), so a `/models`
       // write is never a silent no-op to a different file (2.5.G S7). The effort rides the SAME atomic write; an
@@ -1065,6 +1105,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 assertPublishing();
               });
           invocationDefault = undefined;
+          useNextModel = false;
           return saved;
         } catch (cause) {
           if (!isDefaultModelCancelled(cause)) ownership?.surface.work.failure(cause);
@@ -1678,7 +1719,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // startup); only with no fresh model (a genuinely unset default) fall back
         // to the startup PAIR. The other `[chat]` settings keep the startup snapshot.
         // The same rule the Home's status line reads (`nextChatSettings`), so the line says what this chat is built from.
-        const effectiveChat = applyInvocationDefault(start.loaded, invocationDefault).config.chat;
+        const effectiveChat = effectiveLocalChat(start.loaded);
+        const usedNext =
+          useNextModel && bound === undefined && agentRequest === undefined
+            ? invocationDefault
+            : undefined;
         const nextChat = nextChatSettings(effectiveChat, config.chat);
         const { defaultModel, defaultProvider, defaultModelSource } = nextChat;
         // The Home is always a terminal with a person at it: it can always ask (ADR-0132).
@@ -1793,7 +1838,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         ownership?.surface.work.assertAdmitting();
         if ((bound?.undo?.describe().files ?? 0) > 0)
           store.notice('Resume the previous chat and open /undo to see its covered changes.');
-        return wireHomeChatSession(built, store, { open: true, delegationPort });
+        const wired = await wireHomeChatSession(built, store, { open: true, delegationPort });
+        if (usedNext !== undefined && invocationDefault === usedNext) {
+          invocationDefault = undefined;
+          useNextModel = false;
+        }
+        return wired;
       });
 
     // Reseat the in-Home chat onto a NEW model (ADR-0059) — the counterpart of the standalone `chat` reseat. Reload

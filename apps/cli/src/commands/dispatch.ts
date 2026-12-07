@@ -62,7 +62,7 @@ import {
 import { MacosAttachmentReceiptUnconfirmed } from '../engine/tool-host/confinement/macos-managed-project-record.js';
 import { HostDeniedError } from '../engine/tool-host/errors.js';
 import { agentRunCommand, type AgentRunCommandArgs } from './agent-run.js';
-import { CATALOG_COMMANDS } from './descriptors.js';
+import { CATALOG_COMMANDS, MODEL_PREFERENCE_COMMANDS } from './descriptors.js';
 import {
   chatCommand,
   chatResumeCommand,
@@ -1071,6 +1071,13 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
   ],
   ['models.refresh', executeModelsRefresh],
   ['models.pricing', executeModelsPricing],
+  ...MODEL_PREFERENCE_COMMANDS.map(({ action }): [string, CommandExecutor] => [
+    'models.' + action,
+    async (input, ctx) => {
+      const { modelPreferenceCommand } = await import('./model-preferences.js');
+      return modelPreferenceCommand(action, input, ctx);
+    },
+  ]),
   ...CATALOG_COMMANDS.map(({ action }): [string, CommandExecutor] => [
     'catalog.' + action,
     async (input, ctx) => {

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BudgetGovernor } from '@relavium/core';
 import {
+  createModelPickerPreferenceStore,
   createProviderObservationStore,
   createRunHistoryReader,
   openExistingRegistryWriter,
@@ -13,6 +14,7 @@ import { CostTracker, FallbackChain } from '@relavium/llm';
 import { describe, expect, it, vi } from 'vitest';
 
 import { globalConfigDir } from '../config/paths.js';
+import { projectModelKey } from '../config/project-model-default.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { admitProviderRoute } from '../providers/approved-route.js';
 import { readProviderDefinition } from '../providers/definition-file.js';
@@ -237,6 +239,8 @@ allow_operations = ["bind", "discover"]
       expect(seen).toHaveLength(0);
       const previous = openExistingRegistryWriter(join(directory, 'history.db'));
       try {
+        previous.sqlite.exec('DROP TABLE project_chat_model_defaults');
+        previous.sqlite.exec('DROP TABLE model_picker_preferences');
         previous.sqlite.exec('DROP TABLE signed_catalog_withdrawals');
         previous.sqlite.exec('DROP TABLE catalog_retry_windows');
         previous.sqlite.exec('DROP TABLE route_unpriced_grants');
@@ -280,6 +284,19 @@ allow_operations = ["bind", "discover"]
         },
       });
 
+      const qualified = `${provider}/${model}`;
+      expect(
+        await enter('models.alias', {
+          positionals: [qualified, 'Local chat'],
+          options: { route: 'default' },
+        }),
+      ).toMatchObject({ code: 0 });
+      for (const action of ['favorite', 'hide', 'show'] as const) {
+        expect(await run(`models.${action}`, qualified, { route: 'default' })).toMatchObject({
+          code: 0,
+          result: { status: 'saved', route: 'default', model },
+        });
+      }
       expect(await run('provider.probe', provider, { ...options, model })).toMatchObject({
         code: 2,
         result: {
@@ -412,6 +429,36 @@ allow_operations = ["bind", "discover"]
         code: 0,
         result: { status: 'ok', source: 'operator', unit: 'USD' },
       });
+      expect(
+        await enter('models.default', {
+          positionals: [qualified],
+          options: { route: 'default', scope: 'project' },
+        }),
+      ).toMatchObject({ code: 0 });
+      const preferencesReader = openReadOnlyClient(join(directory, 'history.db'));
+      try {
+        const saved = createModelPickerPreferenceStore(preferencesReader.db);
+        expect(saved.list()).toContainEqual(
+          expect.objectContaining({
+            provider,
+            model,
+            route: 'default',
+            alias: 'Local chat',
+            favorite: true,
+            hidden: false,
+          }),
+        );
+        const project = projectModelKey(workspace, home);
+        if (project === undefined) throw new Error('Expected a project identity.');
+        expect(saved.readProject(project)).toMatchObject({
+          provider,
+          model,
+          deployment: { route: 'default', routeKey: route.routeKey },
+        });
+      } finally {
+        preferencesReader.sqlite.close();
+      }
+
       expect(await run('provider.probe', provider, { ...options, model })).toMatchObject({
         code: 0,
         result: { status: 'ok', evidence: { text: { status: 'pass' } } },

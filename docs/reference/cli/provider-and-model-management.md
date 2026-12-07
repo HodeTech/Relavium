@@ -203,6 +203,19 @@ For no matching results, offer `Clear filters`. For an empty connected
 account, offer `Refresh account models` or `Add model by id`. For a cold
 offline home, show the bundled curated choices and the explicit import action.
 
+Use **Models**, **Favorites**, or **Hidden** to change the picker view. In the
+model details, `f` toggles the favorite, `h` changes visibility, and `a` opens
+the alias editor. An empty alias clears the local label. The upstream model ID
+stays available in details and automation. Preferences belong to the exact
+provider, route and model, so changing one deployment leaves its alternatives
+alone. A hidden favorite remains in the Hidden view.
+
+**New chats** sets the operator default. **This project** keeps the default
+in local operator storage for the current project, identified by its canonical
+path and directory identity. **Next chat only** applies to the next successful
+fresh chat opened from this Home and is consumed when that chat opens. These
+choices affect new chats. Choose **Use in this chat** to change the active one.
+
 ## Catalog health and change review
 
 Use one short visible line when freshness affects work. Details show source,

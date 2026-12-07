@@ -19,6 +19,9 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly alias?: string;
   readonly deployment?: ReviewedModelDeployment;
   readonly destination?: string;
+  readonly favorite?: boolean;
+  readonly hidden?: boolean;
+  readonly lastSelectedAt?: number;
   readonly connectionStatus?:
     | 'review'
     | 'connect'

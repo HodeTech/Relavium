@@ -193,6 +193,7 @@ export interface ModelsSettingsPort {
   readonly defaultProvider?: (() => string | undefined) | undefined;
   readonly currentDeployment?: () => ModelChoice['deployment'];
   readonly defaultDeployment?: () => ModelChoice['deployment'];
+  readonly changePreference?: import('../engine/model-catalog-port.js').ModelCatalogPort['changePreference'];
   /**
    * A chat's: the reasoning tier new chats start with today (`undefined`: the provider's default). With {@link defaultModel} and
    * {@link defaultProvider} it lets the second step know that `New chats` would save what is already the default, which changes nothing: the popup
@@ -215,6 +216,8 @@ export interface ModelsSettingsPort {
    * config-rewrite disclosure on its visible card): started once the popup has closed (the hand-off). Absent ⇒ a chat offers no `New chats`.
    */
   readonly saveDefault?: ((choice: ModelChoice) => Promise<DefaultModelSaveResult>) | undefined;
+  readonly saveProjectDefault?: (choice: ModelChoice) => boolean;
+  readonly useNext?: (choice: ModelChoice) => boolean;
 }
 
 /**

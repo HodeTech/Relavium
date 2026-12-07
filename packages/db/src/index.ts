@@ -313,6 +313,13 @@ export {
   type ModelCatalogLiveModel,
   type ReplaceProviderModelsResult,
 } from './model-catalog-store.js';
+export {
+  createModelPickerPreferenceStore,
+  modelPickerPreferenceIdentity,
+  type ModelPickerPreferenceKey,
+  type ModelPickerPreferencePatch,
+  type ProjectChatModelDefault,
+} from './model-picker-preferences.js';
 
 export type { SessionCostEntry, SessionCostRow } from './session-store.js';
 

@@ -247,6 +247,73 @@ export const CATALOG_COMMANDS = [
 ] as const;
 export type CatalogOperation = (typeof CATALOG_COMMANDS)[number]['action'];
 
+export const MODEL_PREFERENCE_COMMANDS = [
+  { action: 'alias', description: 'Set or clear the local label of a model.' },
+  { action: 'favorite', description: 'Add or remove a model from Favorites.' },
+  { action: 'hide', description: 'Hide a model from the default picker view.' },
+  { action: 'show', description: 'Restore a hidden model to the picker.' },
+  { action: 'default', description: 'Choose the default model for the operator or this project.' },
+] as const;
+
+function modelPreferenceDescriptors(): readonly CommandDescriptor[] {
+  return MODEL_PREFERENCE_COMMANDS.map(
+    ({ action, description }, index): CommandDescriptor => ({
+      path: ['models', action],
+      label: description,
+      description,
+      effect: 'write',
+      availability: 'implemented',
+      aliases: [],
+      positionals: [
+        {
+          name: 'model',
+          binding: 'model',
+          type: 'string',
+          required: true,
+          variadic: false,
+          description: 'exact provider/model reference',
+        },
+        ...(action === 'alias'
+          ? [
+              {
+                name: 'alias',
+                binding: 'alias',
+                type: 'string' as const,
+                required: true,
+                variadic: false,
+                description: 'local label, or an empty string to clear',
+              },
+            ]
+          : []),
+      ],
+      options: [
+        managedOption('route', '--route', 'id', 'an exact declared custom route'),
+        ...(action === 'default'
+          ? [managedOption('scope', '--scope', 'user|project', 'default scope')]
+          : []),
+        ...(action === 'favorite'
+          ? [
+              {
+                binding: 'remove',
+                spellings: ['--remove'],
+                deprecatedSpellings: [],
+                arity: 'none' as const,
+                type: 'boolean' as const,
+                repetition: 'single' as const,
+                negated: false,
+                required: false,
+                description: 'remove from Favorites',
+                conflicts: [],
+              },
+            ]
+          : []),
+      ],
+      executorId: 'models.' + action,
+      legacyModelOrder: 36 + CATALOG_COMMANDS.length + index,
+    }),
+  );
+}
+
 /** Single authored authority. Future canonical aliases/options are staged until Step 10 integration. */
 export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
   {
@@ -959,6 +1026,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     executorId: 'models',
     legacyModelOrder: 15,
   },
+  ...modelPreferenceDescriptors(),
   {
     path: ['models', 'explain'],
     label: 'Inspect model',

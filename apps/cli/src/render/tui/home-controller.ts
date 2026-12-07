@@ -684,6 +684,9 @@ export interface HomeModelsPort {
   /** The provider the default is persisted with (`[chat].default_provider`), when one is set (the chat's `/models` judges "New chats" by it). */
   currentDefaultProvider?: (() => string | undefined) | undefined;
   currentDefaultDeployment?: () => ReseatTarget['deployment'];
+  changePreference?: import('../../engine/model-catalog-port.js').ModelCatalogPort['changePreference'];
+  saveProjectDefault?: (choice: ModelChoice, cwd?: string) => boolean;
+  useNext?: (choice: ModelChoice) => boolean;
   /** The current resolved default reasoning-effort tier (ADR-0066 §6) — the `✓`/opening highlight of the bare-Home
    *  effort sub-step; `undefined` ⇒ none set (the sub-list opens on a neutral middle tier). */
   currentEffort: () => ReasoningEffort | undefined;
@@ -4070,13 +4073,29 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     port: HomeModelsPort,
   ): Pick<
     ModelsSettingsPort,
-    'load' | 'refreshIfStale' | 'refresh' | 'providerName' | 'notesForNewChats'
+    | 'load'
+    | 'refreshIfStale'
+    | 'refresh'
+    | 'providerName'
+    | 'notesForNewChats'
+    | 'changePreference'
+    | 'useNext'
   > => ({
     load: port.load,
     refreshIfStale: port.refreshIfStale,
     refresh: port.refresh,
     providerName: providerDisplayName,
     notesForNewChats: port.notesForNewChats,
+    ...(port.changePreference === undefined ? {} : { changePreference: port.changePreference }),
+    ...(port.useNext === undefined
+      ? {}
+      : {
+          useNext: (choice: ModelChoice) => {
+            if (exiting || port.useNext?.(choice) !== true) return false;
+            if (state.mode === 'home') set(statusPatch());
+            return true;
+          },
+        }),
   });
 
   /**
@@ -4119,6 +4138,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
                     defaultDeployment: port.currentDefaultDeployment,
                   }),
               saveDefault: saveNextSessionDefault,
+              ...(port.saveProjectDefault === undefined
+                ? {}
+                : {
+                    saveProjectDefault: (choice: ModelChoice) => {
+                      if (exiting || port.saveProjectDefault?.(choice) !== true) return false;
+                      set(statusPatch());
+                      return true;
+                    },
+                  }),
             },
           }),
       ...(startupMode === undefined
@@ -4179,6 +4207,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           reseatChat(active, choice);
         },
         saveDefault: (choice) => saveNextSessionDefault(choice, settings.operator?.cwd),
+        ...(port.saveProjectDefault === undefined
+          ? {}
+          : {
+              saveProjectDefault: (choice: ModelChoice) =>
+                !exiting && port.saveProjectDefault?.(choice, settings.operator?.cwd) === true,
+            }),
       },
     };
   };

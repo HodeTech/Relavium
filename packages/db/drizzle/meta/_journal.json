@@ -330,6 +330,13 @@
       "when": 1796625224623,
       "tag": "0046_catalog_clock_and_withdrawals",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1796628934022,
+      "tag": "0047_model_picker_preferences",
+      "breakpoints": true
     }
   ]
 }

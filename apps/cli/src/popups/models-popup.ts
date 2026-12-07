@@ -39,7 +39,7 @@ import { fitNotice, scrubPopupText } from './popup-text.js';
 import type { DefaultModelSaveResult, ModelChoice } from './settings-port.js';
 
 /** The two steps, by index. */
-export const MODELS_STEP = { model: 0, scope: 1 } as const;
+export const MODELS_STEP = { model: 0, scope: 1, alias: 2 } as const;
 
 /**
  * The id of the list's own row that refreshes it: `Enter` on it asks every connected provider for its models now, whatever their age (the
@@ -47,6 +47,9 @@ export const MODELS_STEP = { model: 0, scope: 1 } as const;
  * holds, so it is never a model.
  */
 export const MODELS_REFRESH_ROW = '\u0000refresh';
+export const MODELS_VIEW_ROW = '\u0000view';
+export const MODEL_VIEWS = ['Models', 'Favorites', 'Hidden'] as const;
+export type ModelListView = (typeof MODEL_VIEWS)[number];
 
 /** The id of the heading row above the models this person cannot use (never an `Enter` answer: a heading is not `enabled`). */
 const UNAVAILABLE_SECTION_ID = 'unavailable-section';
@@ -196,6 +199,7 @@ function rowFacts(
   const ctx = formatContextWindow(entry.contextWindowTokens);
   return [
     ...(isCurrent ? ['current'] : []),
+    ...(entry.favorite === true ? ['favorite'] : []),
     ...(ctx.length > 0 ? [ctx] : []),
     formatModelPrice(entry),
     scrubPopupText(providerName(entry.provider)),
@@ -205,7 +209,10 @@ function rowFacts(
 }
 
 /** Why a model this person cannot use is dim: its provider has no key (`no key for OpenAI`), or the key's own list does not have it. */
-function unavailableReason(entry: ModelPickerEntry, providerName: (id: string) => string): string {
+export function unavailableModelReason(
+  entry: ModelPickerEntry,
+  providerName: (id: string) => string,
+): string {
   const provider = scrubPopupText(providerName(entry.provider));
   switch (entry.connectionStatus) {
     case 'review':
@@ -238,6 +245,7 @@ export function modelRows(
   providerName: (id: string) => string,
   currentProvider?: string,
   currentDeployment?: ModelChoice['deployment'],
+  inspection = false,
 ): PopupListRow[] {
   const marked = currentModelEntry(entries, current, currentProvider, currentDeployment);
   const search = (entry: ModelPickerEntry): string =>
@@ -250,7 +258,7 @@ export function modelRows(
   const unusable = entries.filter((entry) => !entry.available);
   const rows: PopupListRow[] = usable.map((entry) => ({
     id: modelRowId(entry),
-    label: scrubPopupText(entry.modelId),
+    label: scrubPopupText(entry.alias ?? entry.modelId),
     detail: rowFacts(entry, entry === marked, providerName).join(' · '),
     // A model is also found by the name its provider gives it (`Sonnet 4.6`), which the row does not draw.
     match: search(entry),
@@ -273,12 +281,12 @@ export function modelRows(
     const isCurrent = entry === marked;
     rows.push({
       id: modelRowId(entry),
-      label: scrubPopupText(entry.modelId),
+      label: scrubPopupText(entry.alias ?? entry.modelId),
       // The facts stay on the row for the filter (a provider's name finds its models), and the reason is what is drawn.
       detail: rowFacts(entry, isCurrent, providerName).join(' · '),
       match: search(entry),
-      enabled: false,
-      reason: `${isCurrent ? 'current · ' : ''}${unavailableReason(entry, providerName)}`,
+      enabled: inspection,
+      reason: `${isCurrent ? 'current · ' : ''}${unavailableModelReason(entry, providerName)}`,
     });
   }
   return rows;
@@ -349,9 +357,10 @@ export function modelsListContent(
   providerName: (id: string) => string,
   currentProvider?: string,
   currentDeployment?: ModelChoice['deployment'],
+  preferenceView?: ModelListView,
 ): PopupContent {
   const recovery = refreshRecoveryDetail(status, providerName);
-  if (view.entries.length === 0) {
+  if (view.entries.length === 0 && preferenceView === undefined) {
     if (status.kind === 'refreshing') return MODELS_LOADING;
     return recovery === undefined
       ? modelsEmptyContent()
@@ -361,6 +370,21 @@ export function modelsListContent(
           next: recovery,
         };
   }
+  const rows = modelRows(
+    view.entries,
+    current,
+    providerName,
+    currentProvider,
+    currentDeployment,
+    preferenceView !== undefined,
+  );
+  if (preferenceView !== undefined)
+    rows.unshift({
+      id: MODELS_VIEW_ROW,
+      label: 'Change view',
+      detail: preferenceView,
+      pinned: true,
+    });
   return {
     kind: 'list',
     heading:
@@ -368,7 +392,7 @@ export function modelsListContent(
         ? catalogHeading(view, status, nowMs, providerName)
         : { status: 'warning', statusWord: 'warning', text: 'Showing last-known models' },
     ...(recovery === undefined ? {} : { lead: recovery }),
-    rows: modelRows(view.entries, current, providerName, currentProvider, currentDeployment),
+    rows,
   };
 }
 
@@ -393,6 +417,8 @@ export interface ScopeFacts {
   readonly currentEffort: ReasoningEffort | undefined;
   /** A chat that can save the default (its port has a writer): the radio offers `New chats`. */
   readonly canSaveDefault: boolean;
+  readonly canSaveProject?: boolean;
+  readonly canUseNext?: boolean;
   readonly providerName: (id: string) => string;
   readonly notesForThisChat?: boolean | undefined;
   readonly notesForNewChats?: boolean | undefined;
@@ -401,6 +427,8 @@ export interface ScopeFacts {
 /** The radio's two options, by id. */
 export const SCOPE_THIS_CHAT = 'chat';
 export const SCOPE_NEW_CHATS = 'new';
+const SCOPE_PROJECT = 'project';
+const SCOPE_NEXT = 'once';
 
 /** One line that names the model chosen: its id, its size, its price and its provider. */
 function summaryOf(entry: ModelPickerEntry, providerName: (id: string) => string): string {
@@ -497,6 +525,28 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
       (facts.defaultProvider !== facts.entry.provider ||
         routeWarning(facts.defaultDeployment) !== undefined));
   const guarded = moves ? { guarded: true as const } : {};
+  const additional: PopupFormOption[] = [
+    ...(facts.canSaveProject === true
+      ? [
+          {
+            id: SCOPE_PROJECT,
+            label: 'This project',
+            detail: 'default for new chats in this project',
+            warning: routeWarning(facts.defaultDeployment),
+          },
+        ]
+      : []),
+    ...(facts.canUseNext === true
+      ? [
+          {
+            id: SCOPE_NEXT,
+            label: 'Next chat only',
+            detail: 'leave saved defaults as they are',
+            warning: routeWarning(facts.defaultDeployment),
+          },
+        ]
+      : []),
+  ];
   if (facts.scope === 'home')
     return {
       kind: 'form',
@@ -510,6 +560,19 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
           facts.providerName,
           facts.notesForNewChats,
         ) ?? routeWarning(facts.defaultDeployment),
+      ...(additional.length === 0
+        ? {}
+        : {
+            radio: {
+              label: 'Apply to',
+                verb: 'scope',
+              initial: SCOPE_NEW_CHATS,
+              options: [
+                { id: SCOPE_NEW_CHATS, label: 'New chats', detail: 'operator default' },
+                ...additional,
+              ],
+            },
+          }),
       ...guarded,
     };
   const thisChat: PopupFormOption = {
@@ -544,19 +607,22 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
     kind: 'form',
     summary,
     tabs,
-    radio: facts.canSaveDefault
-      ? {
-          label: 'Apply to',
-          // Not the frame's `apply to` (`/mode`'s verb): with it this step's legend in a chat is 67 columns, one more than a popup at the floor
-          // holds, and `[Ctrl+C] close` would be dropped there; with `scope` every key of it is named (`models-popup.test.ts` pins the width).
-          verb: 'scope',
-          // ADR-0148 §3: when the provider changes the scope is NOT pre-selected to "this chat" (the conversation would go to another provider on
-          // an `Enter`): the default for new chats is, which sends no conversation anywhere. Within one provider the default is the chat.
-          initial:
-            facts.currentProvider === facts.entry.provider ? SCOPE_THIS_CHAT : SCOPE_NEW_CHATS,
-          options: [thisChat, newChats],
-        }
-      : undefined,
+    radio:
+      facts.canSaveDefault || additional.length > 0
+        ? {
+            label: 'Apply to',
+            // Not the frame's `apply to` (`/mode`'s verb): with it this step's legend in a chat is 67 columns, one more than a popup at the floor
+            // holds, and `[Ctrl+C] close` would be dropped there; with `scope` every key of it is named (`models-popup.test.ts` pins the width).
+            verb: 'scope',
+            // ADR-0148 §3: when the provider changes the scope is NOT pre-selected to "this chat" (the conversation would go to another provider on
+            // an `Enter`): the default for new chats is, which sends no conversation anywhere. Within one provider the default is the chat.
+            initial:
+              facts.currentProvider === facts.entry.provider || !facts.canSaveDefault
+                ? SCOPE_THIS_CHAT
+                : SCOPE_NEW_CHATS,
+            options: [thisChat, ...(facts.canSaveDefault ? [newChats] : []), ...additional],
+          }
+        : undefined,
     // A chat that cannot save a default has no radio: `Enter` applies to this chat, and the line about it is the form's own.
     warning: facts.canSaveDefault ? undefined : thisChat.warning,
     ...guarded,
@@ -580,6 +646,7 @@ export function modelsSpec(
   scope: 'chat' | 'home',
   content: PopupContent,
   initialRow: string | undefined,
+  preferences = false,
 ): PopupSpec {
   return {
     id: 'models',
@@ -600,6 +667,18 @@ export function modelsSpec(
         enter: scope === 'home' ? 'set default' : 'apply',
         legendKeep: ['Enter'],
       },
+      ...(preferences
+        ? [
+            {
+              name: 'Alias',
+              content: { kind: 'report' as const, lines: [] },
+              textEntry: true as const,
+              deliberateEnter: true as const,
+              enter: 'save',
+              legendKeep: ['Enter'],
+            },
+          ]
+        : []),
     ],
   };
 }
@@ -620,7 +699,9 @@ export function choiceOf(entry: ModelPickerEntry, values: PopupFormValues): Mode
 export function scopeOfValues(
   scope: 'chat' | 'home',
   values: PopupFormValues,
-): 'this-chat' | 'new-chats' {
+): 'this-chat' | 'new-chats' | 'project' | 'once' {
+  if (values.radio === SCOPE_PROJECT) return 'project';
+  if (values.radio === SCOPE_NEXT) return 'once';
   if (scope === 'home') return 'new-chats';
   return values.radio === SCOPE_NEW_CHATS ? 'new-chats' : 'this-chat';
 }

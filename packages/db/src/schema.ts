@@ -611,6 +611,49 @@ export const providerMutations = sqliteTable(
 
 // --- 2. model_catalog (-> llm_providers) ---
 
+/** Operator presentation preferences are separate from model and route authority. */
+export const modelPickerPreferences = sqliteTable(
+  'model_picker_preferences',
+  {
+    provider: text('provider').notNull(),
+    route: text('route').notNull(),
+    model: text('model').notNull(),
+    alias: text('alias'),
+    aliasKey: text('alias_key'),
+    favorite: integer('favorite', { mode: 'boolean' }).notNull().default(false),
+    hidden: integer('hidden', { mode: 'boolean' }).notNull().default(false),
+    lastSelectedAt: integer('last_selected_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.provider, t.route, t.model] }),
+    uniqueIndex('idx_model_picker_preferences_alias').on(t.provider, t.aliasKey),
+    check(
+      'model_picker_preferences_alias_pair',
+      sql`(${t.alias} IS NULL) = (${t.aliasKey} IS NULL)`,
+    ),
+    check('model_picker_preferences_flags', sql`${t.favorite} IN (0, 1) AND ${t.hidden} IN (0, 1)`),
+  ],
+);
+
+/** Project choices are written in operator state against the admitted local project identity. */
+export const projectChatModelDefaults = sqliteTable(
+  'project_chat_model_defaults',
+  {
+    projectKey: text('project_key').primaryKey().notNull(),
+    provider: text('provider').notNull(),
+    model: text('model').notNull(),
+    route: text('route'),
+    routeKey: text('route_key'),
+  },
+  (t) => [
+    check('project_chat_model_defaults_project_key', sql`length(${t.projectKey}) = 64`),
+    check(
+      'project_chat_model_defaults_route_pair',
+      sql`(${t.route} IS NULL) = (${t.routeKey} IS NULL)`,
+    ),
+  ],
+);
+
 export const modelCatalog = sqliteTable(
   'model_catalog',
   {

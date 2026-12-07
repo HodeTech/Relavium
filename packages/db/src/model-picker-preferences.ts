@@ -1,0 +1,159 @@
+import {
+  CustomProviderIdentitySchema,
+  ProviderDigestSchema,
+  ProviderIdentitySchema,
+  ProviderRouteIdSchema,
+  UpstreamModelIdSchema,
+  type ReviewedModelDeployment,
+} from '@relavium/shared/provider-definition';
+import { eq, sql } from 'drizzle-orm';
+
+import type { Db } from './client.js';
+import { modelPickerPreferences, projectChatModelDefaults } from './schema.js';
+
+export interface ModelPickerPreferenceKey {
+  readonly provider: string;
+  readonly route: string;
+  readonly model: string;
+}
+
+export interface ModelPickerPreferencePatch {
+  readonly alias?: string | null;
+  readonly favorite?: boolean;
+  readonly hidden?: boolean;
+  readonly lastSelectedAt?: number;
+}
+
+export interface ProjectChatModelDefault {
+  readonly provider: string;
+  readonly model: string;
+  readonly deployment?: ReviewedModelDeployment;
+}
+
+function validProviderModel(provider: string, model: string): boolean {
+  return (
+    ProviderIdentitySchema.safeParse(provider).success &&
+    UpstreamModelIdSchema.safeParse(model).success
+  );
+}
+
+export function modelPickerPreferenceIdentity(key: ModelPickerPreferenceKey): string {
+  return JSON.stringify([key.provider, key.route, key.model]);
+}
+
+export function createModelPickerPreferenceStore(db: Db) {
+  return {
+    list() {
+      return db.select().from(modelPickerPreferences).all();
+    },
+    change(key: ModelPickerPreferenceKey, patch: ModelPickerPreferencePatch) {
+      if (
+        !validProviderModel(key.provider, key.model) ||
+        !ProviderRouteIdSchema.safeParse(key.route).success ||
+        (patch.lastSelectedAt !== undefined &&
+          (!Number.isSafeInteger(patch.lastSelectedAt) || patch.lastSelectedAt < 0))
+      )
+        return 'invalid' as const;
+      const alias = patch.alias?.normalize('NFC');
+      if (
+        alias !== undefined &&
+        (alias.trim() !== alias ||
+          alias.length === 0 ||
+          Buffer.byteLength(alias) > 128 ||
+          /[\p{Cc}\p{Cf}\p{Cs}]/u.test(alias))
+      )
+        return 'invalid' as const;
+      const changes = {
+        ...(patch.alias === undefined
+          ? {}
+          : {
+              alias: alias ?? null,
+              aliasKey: alias?.normalize('NFKC').toLowerCase() ?? null,
+            }),
+        ...(patch.favorite === undefined ? {} : { favorite: patch.favorite }),
+        ...(patch.hidden === undefined ? {} : { hidden: patch.hidden }),
+        ...(patch.lastSelectedAt === undefined ? {} : { lastSelectedAt: patch.lastSelectedAt }),
+      };
+      if (Object.keys(changes).length === 0) return 'invalid' as const;
+      try {
+        db.insert(modelPickerPreferences)
+          .values({ ...key, ...changes })
+          .onConflictDoUpdate({
+            target: [
+              modelPickerPreferences.provider,
+              modelPickerPreferences.route,
+              modelPickerPreferences.model,
+            ],
+            set: changes,
+          })
+          .run();
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'SQLITE_CONSTRAINT_UNIQUE')
+          return 'alias_in_use' as const;
+        throw error;
+      }
+      return 'saved' as const;
+    },
+    readProject(projectKey: string): ProjectChatModelDefault | undefined {
+      if (
+        db.get(
+          sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_chat_model_defaults'`,
+        ) === undefined
+      )
+        return undefined;
+      const row = db
+        .select()
+        .from(projectChatModelDefaults)
+        .where(eq(projectChatModelDefaults.projectKey, projectKey))
+        .get();
+      if (row === undefined) return undefined;
+      const { provider, model, route, routeKey } = row;
+      if (!validProviderModel(provider, model)) throw new Error('Invalid saved project model.');
+      if (route === null && routeKey === null) return { provider, model };
+      const checkedRoute = ProviderRouteIdSchema.safeParse(route);
+      const checkedKey = ProviderDigestSchema.safeParse(routeKey);
+      if (
+        !checkedRoute.success ||
+        !checkedKey.success ||
+        !CustomProviderIdentitySchema.safeParse(provider).success
+      )
+        throw new Error('Invalid saved project model route.');
+      return {
+        provider,
+        model,
+        deployment: { provider, model, route: checkedRoute.data, routeKey: checkedKey.data },
+      };
+    },
+    setProject(projectKey: string, choice: ProjectChatModelDefault): boolean {
+      const { provider, model, deployment } = choice;
+      if (
+        !ProviderDigestSchema.safeParse(projectKey).success ||
+        !validProviderModel(provider, model)
+      )
+        return false;
+      if (
+        deployment !== undefined &&
+        (deployment.provider !== provider ||
+          deployment.model !== model ||
+          !CustomProviderIdentitySchema.safeParse(provider).success ||
+          !ProviderRouteIdSchema.safeParse(deployment.route).success ||
+          !ProviderDigestSchema.safeParse(deployment.routeKey).success)
+      )
+        return false;
+      const fields = {
+        provider,
+        model,
+        route: deployment?.route ?? null,
+        routeKey: deployment?.routeKey ?? null,
+      };
+      db.insert(projectChatModelDefaults)
+        .values({ projectKey, ...fields })
+        .onConflictDoUpdate({
+          target: projectChatModelDefaults.projectKey,
+          set: fields,
+        })
+        .run();
+      return true;
+    },
+  };
+}

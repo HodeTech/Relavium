@@ -25,6 +25,7 @@
  */
 
 import type { ReasoningEffort } from '@relavium/shared';
+import type { ModelPickerPreferencePatch } from '@relavium/db';
 
 import { ConfigError } from '../config/errors.js';
 import type { RefreshReport } from '../engine/model-refresh.js';
@@ -42,17 +43,21 @@ import {
   MODELS_REFRESH_ROW,
   MODELS_SETTINGS_FAILED,
   MODELS_STEP,
+  MODELS_VIEW_ROW,
+  MODEL_VIEWS,
   modelsListContent,
   modelsSpec,
   scopeForm,
   scopeOfValues,
   tierLabel,
+  unavailableModelReason,
   type CatalogStatus,
   type CatalogView,
 } from './models-popup.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import type { PopupFormValues } from './popup-reducer.js';
 import { macrotask, startPopupWork } from './popup-work.js';
+import { scrubPopupText } from './popup-text.js';
 import {
   effortAnnouncement,
   type ModelChoice,
@@ -241,18 +246,38 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
   const inForce = readInForce(models);
   const first = inForce === undefined ? undefined : readCatalog(models);
   let view: CatalogView = first ?? { entries: [], refreshedAt: undefined };
+  let viewIndex = 0;
   let refreshing = false;
+  let savingPreference = false;
   let chosen: Chosen | undefined;
-  const listed = (status: CatalogStatus): PopupContent =>
-    modelsListContent(
-      view,
+  const listed = (status: CatalogStatus): PopupContent => {
+    const presentation = models.changePreference === undefined ? undefined : MODEL_VIEWS[viewIndex];
+    const entries =
+      presentation === undefined
+        ? view.entries
+        : view.entries
+            .filter((entry) =>
+              presentation === 'Hidden'
+                ? entry.hidden === true
+                : entry.hidden !== true &&
+                  (presentation !== 'Favorites' || entry.favorite === true),
+            )
+            .sort(
+              (a, b) =>
+                Number(b.favorite === true) - Number(a.favorite === true) ||
+                (b.lastSelectedAt ?? 0) - (a.lastSelectedAt ?? 0),
+            );
+    return modelsListContent(
+      { ...view, entries },
       inForce?.current,
       status,
       now(),
       models.providerName,
       inForce?.provider,
       inForce?.deployment,
+      presentation,
     );
+  };
 
   /** The first step drawn again from the catalog as it is read now, the line above it saying `status`; a read that fails is the error state. */
   const reload = (context: PopupContext, status: CatalogStatus): void => {
@@ -264,6 +289,42 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
     }
     view = read;
     context.setContent(MODELS_STEP.model, listed(status));
+  };
+
+  const savePreference = (
+    context: PopupContext,
+    entry: ModelPickerEntry,
+    patch: ModelPickerPreferencePatch,
+  ): void => {
+    const change = models.changePreference;
+    if (change === undefined || savingPreference) return;
+    savingPreference = true;
+    startPopupWork(
+      port.workOwner,
+      async () => {
+        await macrotask();
+        if (context.signal.aborted) {
+          savingPreference = false;
+          return;
+        }
+        const result = change(entry, patch);
+        savingPreference = false;
+        if (result === 'saved') {
+          reload(context, { kind: 'idle' });
+          context.goToStep(MODELS_STEP.model);
+          context.notify('Model preferences saved.');
+        } else
+          context.notify(
+            result === 'alias_in_use'
+              ? 'This provider already uses that alias.'
+              : 'Choose a valid model preference.',
+          );
+      },
+      () => {
+        savingPreference = false;
+        context.notify('Could not save this model preference.');
+      },
+    );
   };
 
   /** One refresh as the popup's work (none while one is in flight); `shown` when the first step already says it is refreshing. */
@@ -307,81 +368,182 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
     inForce?.provider,
     inForce?.deployment,
   );
-  const initialRow = marked?.available === true ? modelRowId(marked) : MODELS_REFRESH_ROW;
-  const opened = host.openForUser(modelsSpec(origin, models.scope, content, initialRow), {
-    enter: (context, row) => {
-      if (inForce === undefined || context.stepIndex() !== MODELS_STEP.model) return;
-      // The list's own refresh row: every connected provider, now (one refresh at a time).
-      if (row?.id === MODELS_REFRESH_ROW) {
-        runRefresh(context, models.refresh, false);
-        return;
-      }
-      const entry = view.entries.find(
-        (candidate) => candidate.available && modelRowId(candidate) === row?.id,
-      );
-      if (entry === undefined) return;
-      const marked = currentModelEntry(
-        view.entries,
-        inForce.current,
-        inForce.provider,
-        inForce.deployment,
-      );
-      const currentProvider = currentProviderOf(view.entries, inForce.current, inForce.provider);
-      const form = scopeForm({
-        entry,
-        scope: models.scope,
-        current: marked?.modelId,
-        currentProvider,
-        currentDeployment: inForce.deployment,
-        defaultDeployment: models.defaultDeployment?.(),
-        defaultProvider:
-          models.scope === 'home'
-            ? currentProvider
-            : defaultProviderOf(models, view, currentProvider),
-        currentEffort: inForce.effort,
-        canSaveDefault: models.saveDefault !== undefined,
-        providerName: models.providerName,
-        notesForThisChat: models.notesForThisChat?.(),
-        notesForNewChats: notesForNewChatsOf(models),
-      });
-      chosen = {
-        entry,
-        form,
-        sameModel: marked !== undefined && modelRowId(entry) === modelRowId(marked),
-      };
-      if (context.setContent(MODELS_STEP.scope, form)) context.goToStep(MODELS_STEP.scope);
+  const initialRow =
+    marked?.available === true && marked.hidden !== true ? modelRowId(marked) : MODELS_REFRESH_ROW;
+  const opened = host.openForUser(
+    modelsSpec(origin, models.scope, content, initialRow, models.changePreference !== undefined),
+    {
+      enter: (context, row, typed) => {
+        if (
+          context.stepIndex() === MODELS_STEP.alias &&
+          chosen !== undefined &&
+          typed !== undefined
+        ) {
+          savePreference(context, chosen.entry, { alias: typed.trim() || null });
+          return;
+        }
+        if (inForce === undefined || context.stepIndex() !== MODELS_STEP.model) return;
+        // The list's own refresh row: every connected provider, now (one refresh at a time).
+        if (row?.id === MODELS_REFRESH_ROW) {
+          runRefresh(context, models.refresh, false);
+          return;
+        }
+        if (row?.id === MODELS_VIEW_ROW) {
+          viewIndex = (viewIndex + 1) % MODEL_VIEWS.length;
+          context.setContent(MODELS_STEP.model, listed({ kind: 'idle' }));
+          return;
+        }
+        const entry = view.entries.find((candidate) => modelRowId(candidate) === row?.id);
+        if (entry === undefined || (!entry.available && models.changePreference === undefined))
+          return;
+        const marked = currentModelEntry(
+          view.entries,
+          inForce.current,
+          inForce.provider,
+          inForce.deployment,
+        );
+        const currentProvider = currentProviderOf(view.entries, inForce.current, inForce.provider);
+        const form = scopeForm({
+          entry,
+          scope: models.scope,
+          current: marked?.modelId,
+          currentProvider,
+          currentDeployment: inForce.deployment,
+          defaultDeployment: models.defaultDeployment?.(),
+          defaultProvider:
+            models.scope === 'home'
+              ? currentProvider
+              : defaultProviderOf(models, view, currentProvider),
+          currentEffort: inForce.effort,
+          canSaveDefault: models.saveDefault !== undefined,
+          canSaveProject: models.saveProjectDefault !== undefined,
+          canUseNext: models.useNext !== undefined,
+          providerName: models.providerName,
+          notesForThisChat: models.notesForThisChat?.(),
+          notesForNewChats: notesForNewChatsOf(models),
+        });
+        chosen = {
+          entry,
+          form,
+          sameModel: marked !== undefined && modelRowId(entry) === modelRowId(marked),
+        };
+        const controls =
+          models.changePreference === undefined
+            ? undefined
+            : [
+                { key: 'f', verb: entry.favorite === true ? 'unfavorite' : 'favorite' },
+                { key: 'h', verb: entry.hidden === true ? 'show' : 'hide' },
+                { key: 'a', verb: 'alias' },
+              ];
+        const selectable = entry.available && entry.hidden !== true;
+        const detail: PopupContent = selectable
+          ? form
+          : {
+              kind: 'report',
+              lines: [
+                scrubPopupText(entry.modelId),
+                entry.hidden === true
+                  ? 'Hidden from the model picker.'
+                  : unavailableModelReason(entry, models.providerName),
+              ],
+            };
+        if (
+          context.setContent(
+            MODELS_STEP.scope,
+            detail,
+            controls,
+            selectable ? (models.scope === 'home' ? 'set default' : 'apply') : false,
+          )
+        )
+          context.goToStep(MODELS_STEP.scope);
+      },
+      control: (context, key) => {
+        const entry = chosen?.entry;
+        if (entry === undefined || context.stepIndex() !== MODELS_STEP.scope || savingPreference)
+          return;
+        if (key === 'f') savePreference(context, entry, { favorite: entry.favorite !== true });
+        else if (key === 'h') savePreference(context, entry, { hidden: entry.hidden !== true });
+        else if (key === 'a') {
+          if (
+            context.setContent(
+              MODELS_STEP.alias,
+              {
+                kind: 'report',
+                lines: [
+                  scrubPopupText(entry.modelId),
+                  'Enter a local label. Leave it empty to clear the alias.',
+                ],
+              },
+              undefined,
+              'save',
+              { value: entry.alias ?? '' },
+            )
+          )
+            context.goToStep(MODELS_STEP.alias);
+        }
+      },
+      apply: (context, values) => {
+        const picked = chosen;
+        if (picked === undefined || !picked.entry.available || picked.entry.hidden === true) return;
+        const choice = choiceOf(picked.entry, values);
+        // With no tier in force (the provider's own default) the form opens on a stand-in tier; for ANOTHER model the tier the form shows is
+        // the one that applies (ADR-0066 §6), but for the model in force a stand-in left alone changes nothing, and must not be said as a tier.
+        const standIn =
+          inForce?.effort === undefined &&
+          picked.form.tabs !== undefined &&
+          values.tab === picked.form.tabs.initial;
+        const same = unchanged(picked, values);
+        const change = models.changePreference;
+        if (!same && change !== undefined)
+          startPopupWork(
+            port.workOwner,
+            async () => {
+              await macrotask();
+              change(picked.entry, { lastSelectedAt: now() });
+            },
+            () => undefined,
+          );
+        // Closed first: a reseat, a tier or a writer's card then has the screen, and the word on the hint row is drawn at once.
+        context.close();
+        const scope = scopeOfValues(models.scope, values);
+        if (scope === 'project' || scope === 'once') {
+          const action = scope === 'project' ? models.saveProjectDefault : models.useNext;
+          if (action !== undefined)
+            startPopupWork(
+              port.workOwner,
+              async () => {
+                await macrotask();
+                port.announce(
+                  action(choice)
+                    ? scope === 'project'
+                      ? 'Project model default saved.'
+                      : 'Model selected for the next chat.'
+                    : 'The model could not be selected for that scope.',
+                );
+              },
+              () => port.announce('The model could not be selected for that scope.'),
+            );
+          return;
+        }
+        if (scope === 'this-chat') {
+          applyToThisChat(port, models, picked, choice, same, standIn);
+          return;
+        }
+        if (models.scope === 'home' && same) {
+          port.announce(alreadyDefaultAnnouncement(choice.modelId));
+          return;
+        }
+        // A chat's `New chats` for what already is the default of new chats changes nothing either: no write, no card, said so (OD-25).
+        const own = currentProviderOf(view.entries, inForce?.current, inForce?.provider);
+        if (models.scope === 'chat' && savesNothing(models, view, own, choice)) {
+          port.announce(alreadyDefaultAnnouncement(choice.modelId));
+          return;
+        }
+        // What the form shows is what is saved (ADR-0066 §6: the default model and its tier in one write), the stand-in tier included.
+        handOffDefault(port, models, choice);
+      },
     },
-    apply: (context, values) => {
-      const picked = chosen;
-      if (picked === undefined) return;
-      const choice = choiceOf(picked.entry, values);
-      // With no tier in force (the provider's own default) the form opens on a stand-in tier; for ANOTHER model the tier the form shows is
-      // the one that applies (ADR-0066 §6), but for the model in force a stand-in left alone changes nothing, and must not be said as a tier.
-      const standIn =
-        inForce?.effort === undefined &&
-        picked.form.tabs !== undefined &&
-        values.tab === picked.form.tabs.initial;
-      const same = unchanged(picked, values);
-      // Closed first: a reseat, a tier or a writer's card then has the screen, and the word on the hint row is drawn at once.
-      context.close();
-      if (scopeOfValues(models.scope, values) === 'this-chat') {
-        applyToThisChat(port, models, picked, choice, same, standIn);
-        return;
-      }
-      if (models.scope === 'home' && same) {
-        port.announce(alreadyDefaultAnnouncement(choice.modelId));
-        return;
-      }
-      // A chat's `New chats` for what already is the default of new chats changes nothing either: no write, no card, said so (OD-25).
-      const own = currentProviderOf(view.entries, inForce?.current, inForce?.provider);
-      if (models.scope === 'chat' && savesNothing(models, view, own, choice)) {
-        port.announce(alreadyDefaultAnnouncement(choice.modelId));
-        return;
-      }
-      // What the form shows is what is saved (ADR-0066 §6: the default model and its tier in one write), the stand-in tier included.
-      handOffDefault(port, models, choice);
-    },
-  });
+  );
   if (opened.opened && inForce !== undefined && first !== undefined)
     runRefresh(opened.context, models.refreshIfStale, true);
   return opened;
