@@ -448,18 +448,18 @@ describe('driveHome native provider setup', () => {
               candidate.enabled !== false &&
               candidate.section !== true &&
               (candidate.detail ?? '').includes('OpenAI') &&
-              candidate.id !== KNOWN_PROVIDERS.openai.starterModel,
+              candidate.label !== KNOWN_PROVIDERS.openai.starterModel,
           );
           if (!row) throw new Error('No alternate keyed model');
-          chosen = row.id;
+          chosen = row.label;
           for (const char of chosen) popups.input(char, {});
           const frame = popups.getSnapshot().frame;
           if (!frame) throw new Error('the popup closed');
           const { state } = currentStep(frame);
-          const index = visibleRows(state).findIndex((candidate) => candidate.id === chosen);
+          const index = visibleRows(state).findIndex((candidate) => candidate.id === row.id);
           if (index < 0) throw new Error('Selected model not visible');
-          for (let press = state.selected; press < index; press += 1)
-            popups.input('', { downArrow: true });
+          for (let press = 0; press < Math.abs(state.selected - index); press += 1)
+            popups.input('', state.selected < index ? { downArrow: true } : { upArrow: true });
           expect(popups.getSnapshot().frame?.steps[0]?.selected).toBe(index);
           popups.input('', { return: true });
           await settleModelsForm(popups); // the form is a frame of its own, with its own settle
@@ -489,7 +489,7 @@ describe('driveHome native provider setup', () => {
         const frame = reopened.getSnapshot().frame;
         if (!frame) throw new Error('the /models popup did not open');
         const { state } = currentStep(frame);
-        expect(visibleRows(state)[state.selected]?.id).toBe(chosen);
+        expect(visibleRows(state)[state.selected]?.label).toBe(chosen);
         reopened.input('', { escape: true });
         for (const char of 'next chat') p.controller.handleKey(char, {});
         p.controller.handleKey('', { return: true });

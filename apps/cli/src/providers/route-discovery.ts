@@ -168,8 +168,11 @@ export function recordReviewedProviderModels(
 }
 
 class DiscoveryFailure extends Error {
-  constructor(readonly reason: FailureReason) {
+  readonly reason: FailureReason;
+
+  constructor(reason: FailureReason) {
     super('The model list could not be verified.');
+    this.reason = reason;
   }
 }
 

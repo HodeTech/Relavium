@@ -68,8 +68,22 @@ describe('provider identifiers through refresh and actual models JSON', () => {
       expect(report.providers).toEqual([
         { provider: 'anthropic', status: 'skipped-no-key' },
         { provider: 'deepseek', status: 'skipped-unsupported' },
-        { provider: 'gemini', status: 'refreshed', added: 1, updated: 0, deactivated: 0 },
-        { provider: 'openai', status: 'refreshed', added: 1, updated: 0, deactivated: 0 },
+        {
+          provider: 'gemini',
+          status: 'refreshed',
+          checkedAt: 1_700_000_000_000,
+          added: 1,
+          updated: 0,
+          deactivated: 0,
+        },
+        {
+          provider: 'openai',
+          status: 'refreshed',
+          checkedAt: 1_700_000_000_000,
+          added: 1,
+          updated: 0,
+          deactivated: 0,
+        },
       ]);
       expect(
         collation,
