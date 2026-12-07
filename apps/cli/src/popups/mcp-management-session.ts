@@ -219,7 +219,7 @@ export function openMcpManagement(
           name: 'Legacy SSE POST path',
           back: ACTIONS,
           content: report([
-            'Enter the exact same-origin path for POST requests. Use a path such as /messages.',
+            'Enter the exact same-origin path for POST requests. Start with a slash and omit the host.',
           ]),
           textEntry: true,
           deliberateEnter: true,

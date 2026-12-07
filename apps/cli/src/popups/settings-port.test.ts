@@ -1,6 +1,6 @@
 /**
  * The settings port's eager half and its routing ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
- * §3, §6): one table of the four settings; only the bare command is a settings line (a typed value applies through the dispatch, an argument a
+ * §3, §6): one table of the settings; only the bare command is a settings line (a typed value applies through the dispatch, an argument a
  * command does not take is rejected there); a setting is routed only where the host's port can open it (`/effort` only on a model with a tier);
  * the one routing (`routePopupLine`) learns the settings beside the doctor and the reports; and the opener table opens `/effort` and, for a
  * setting whose member the port does not hold, opens nothing and says nothing.
@@ -22,6 +22,7 @@ const KINDS = [
   'effort',
   'models',
   'permissions',
+  'mcp',
 ] as const satisfies readonly SettingsKind[];
 
 const port = (over: Partial<SettingsPort> = {}): SettingsPort => ({
@@ -34,12 +35,13 @@ const withEffort = (tiers: readonly ('off' | 'low' | 'medium' | 'high' | 'max')[
   port({ effort: fakeEffort('claude-sonnet-4-6', tiers, undefined).member });
 
 describe('the one table', () => {
-  it('holds the four settings in order, each named by its command, the two that take a value marked so', () => {
+  it('holds the five settings in order, each named by its command, the two that take a value marked so', () => {
     expect(SETTINGS.map((row) => [row.kind, row.command, row.argument])).toEqual([
       ['mode', '/mode', 'applies'],
       ['effort', '/effort', 'applies'],
       ['models', '/models', 'rejected'],
       ['permissions', '/permissions', 'rejected'],
+      ['mcp', '/mcp', 'rejected'],
     ]);
   });
 });
@@ -56,6 +58,7 @@ describe('parseSettingsLine: only the bare command', () => {
     '/effort on',
     '/models gpt-5',
     '/permissions all',
+    '/mcp test',
     '/mode  auto  ',
     '/effortx',
     '/Effort',
@@ -74,7 +77,7 @@ describe('settingsAvailable: a member that can open', () => {
     expect(settingsAvailable(withEffort(['high']), 'effort')).toBe(true);
   });
 
-  it.each(['mode', 'models', 'permissions'] as const)(
+  it.each(['mode', 'models', 'permissions', 'mcp'] as const)(
     '`/%s` cannot open from a port that does not hold its member (only `/effort` is wired here)',
     (kind) => {
       expect(settingsAvailable(withEffort(['low', 'high']), kind)).toBe(false);
@@ -100,7 +103,7 @@ describe('the one routing learns the settings', () => {
     expect(routePopupLine('/effort high', { doctor: false, settings })).toBeUndefined();
     expect(routePopupLine('/effort', { doctor: false, settings: withEffort([]) })).toBeUndefined();
     expect(routePopupLine('/effort', { doctor: false })).toBeUndefined();
-    for (const line of ['/mode', '/models', '/permissions'])
+    for (const line of ['/mode', '/models', '/permissions', '/mcp'])
       expect(routePopupLine(line, { doctor: true, settings })).toBeUndefined();
   });
 
@@ -129,7 +132,7 @@ describe('the opener table', () => {
     expect(r.host.getSnapshot().frame?.spec.id).toBe('effort');
   });
 
-  it.each(['mode', 'models', 'permissions'] as const)(
+  it.each(['mode', 'models', 'permissions', 'mcp'] as const)(
     '`/%s` without its member opens nothing and says nothing (a wiring mistake, never reachable from a typed line)',
     (kind) => {
       const r = settingsRig();

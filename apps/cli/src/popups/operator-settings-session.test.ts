@@ -144,6 +144,39 @@ describe('operator Settings', () => {
     ).toEqual(paths.sort());
   });
 
+  it.each(['home', 'standalone-chat', 'home-chat'] as const)(
+    '%s opens /mcp on local records without testing a connection',
+    async (surface) => {
+      const target = globalConfigPath(home);
+      mkdirSync(join(home, '.relavium'), { mode: 0o700 });
+      writeFileSync(
+        target,
+        '[[mcp_servers]]\nname = "registered-tool"\ntransport = "stdio"\ncommand = "fixture"\n',
+        { mode: 0o600 },
+      );
+      const runtime = createStartingModeRuntime(loadResolvedConfig({ cwd, home }), true);
+      const mcpTest = vi.fn();
+      const operator = {
+        ...createOperatorSettingsPort(runtime, cwd, { configPath: undefined }, () => {}),
+        mcpTest,
+      };
+      const settings = { surface, operator, announce: () => {} };
+      expect(routePopupLine('/mcp', { doctor: false, settings })).toEqual({
+        kind: 'settings',
+        command: 'mcp',
+      });
+
+      const popup = settingsRig();
+      expect(popup.open({ operator }, 'mcp', surface).opened).toBe(true);
+      await vi.waitFor(() => {
+        expect(popup.rows().all).toContain('registered-tool operator · stdio');
+      });
+      expect(popup.host.getSnapshot().frame?.spec.id).toBe('mcp-management');
+      expect(mcpTest).not.toHaveBeenCalled();
+      expect(readdirSync(join(home, '.relavium'))).toEqual(['config.toml']);
+    },
+  );
+
   it('shows the shipped catalog in Settings without opening storage or a network connection', async () => {
     const settings = rig('catalog');
     expect(settings.step().state.content.kind).toBe('list');

@@ -3611,6 +3611,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       });
     } else if (name === 'settings' && withArguments) {
       set({ notice: 'Choose a Settings section from /settings.' });
+    } else if (name === 'mcp' && withArguments) {
+      set({ notice: '/mcp accepts no arguments.' });
     } else if (withArguments) {
       set({ notice: `${word} accepts no arguments here. Start a chat to use them.` });
     } else if (!openLandingSetting(word)) {

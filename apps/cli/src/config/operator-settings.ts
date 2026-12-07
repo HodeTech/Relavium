@@ -560,8 +560,9 @@ export const OTHER_OPERATOR_SETTINGS = {
   'notes.max_notes_per_scope': 'File-only per-scope quota',
   'undo.max_session_mb': 'File-only session quota',
   'undo.max_store_mb': 'File-only store quota',
+  'catalog.mirror_url': 'File-only signed catalog mirror',
   update_channel: 'File-only pending update-channel work',
-  mcp_servers: 'File-only structured registrations',
+  mcp_servers: 'MCP servers popup and typed shell commands',
 };
 
 export function settingId(row: OperatorSetting): string {

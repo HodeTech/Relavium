@@ -9,6 +9,21 @@ function expectFrozenTree(value: unknown): void {
   for (const child of Object.values(value)) expectFrozenTree(child);
 }
 
+const MCP_COMMANDS = [
+  'mcp',
+  'mcp list',
+  'mcp add',
+  'mcp edit',
+  'mcp enable',
+  'mcp disable',
+  'mcp remove',
+  'mcp test',
+  'mcp set-secret',
+  'mcp remove-secret',
+  'mcp attach',
+  'mcp detach',
+] as const;
+
 describe('pure CLI discovery DTO (unit projection, not production JSON help)', () => {
   it('has the approved envelope, stable authored order, executable containers, groups and implemented init', () => {
     const dto = discoverCommands();
@@ -45,6 +60,7 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
       'models explain',
       'models refresh',
       'models pricing',
+      ...MCP_COMMANDS,
       'catalog',
       'catalog status',
       'catalog verify',
@@ -91,12 +107,18 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
       executorId: 'init',
       effect: 'write',
     });
-    expect(dto.commands.filter((entry) => entry.executorId !== undefined)).toHaveLength(53);
+    expect(dto.commands.filter((entry) => entry.executorId !== undefined)).toHaveLength(64);
     for (const path of ['chat', 'gate', 'models'])
       expect(dto.commands.find((entry) => entry.path.join(' ') === path)?.executorId).toBe(path);
-    expect(dto.commands.find((entry) => entry.path.join(' ') === 'agent')).not.toHaveProperty(
-      'executorId',
-    );
+    for (const path of ['agent', 'mcp'])
+      expect(dto.commands.find((entry) => entry.path.join(' ') === path)).not.toHaveProperty(
+        'executorId',
+      );
+    expect(
+      dto.commands
+        .filter(({ path }) => path[0] === 'mcp' && path.length > 1)
+        .map(({ executorId }) => executorId),
+    ).toEqual(MCP_COMMANDS.slice(1).map((path) => path.replace(' ', '.')));
     expectFrozenTree(dto);
     expect(JSON.parse(JSON.stringify(dto))).toEqual(dto);
   });
@@ -140,6 +162,7 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
         'provider rebind',
       ],
     ],
+    [['mcp'], MCP_COMMANDS],
     [['agent'], ['agent', 'agent run']],
     [['gate'], ['gate', 'gate list']],
     [['init'], ['init']],

@@ -189,6 +189,7 @@ const STANDALONE_COMMANDS = [
   'thinking',
   'permissions',
   'settings',
+  'mcp',
   'context',
   'remember',
   'notes',
