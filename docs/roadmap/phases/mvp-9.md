@@ -1,6 +1,6 @@
 # MVP-9 — Provider, model and MCP management
 
-- **Status**: The offline publisher, discovery, provider draft, route approval and keychain custody checkpoints have landed. Step 2 continues on `development`.
+- **Status**: Steps 1–3 passed local acceptance. Verified catalog installation and route-scoped spending are in progress in Step 4 on `development`.
 - **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
 - **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
 
@@ -417,6 +417,44 @@ unavailable agent nodes. This measurement covers graph admission.
 Step 3 owns the protocol, local endpoint and discovery qualification.
 Step 4 owns verified catalog and spend activation. The platform and
 operating qualifications in the roadmap still apply.
+
+#### Step 3 local acceptance — 2026-12-07
+
+The protocol and discovery increment landed in `3932306eb`.
+Two independent review rounds corrected request lifetime and address
+pinning, discovery persistence and JSON reports, and protocol and usage
+evidence. The separate D64 security sittings and targeted rechecks closed
+at `d0eaaf838` (tree `01041c416171e5bfb450db8bd053b2779ef1f94d`).
+The [protocol reference](../../reference/shared-core/provider-protocol-profiles.md)
+owns supported profiles, the operation boundaries, and their limits.
+
+Controlled fixtures exercised all four built-in providers, separate
+stateless Responses and profiled Chat Completions requests, and the
+literal-loopback CLI journey. They covered exact model spelling, scoped
+credential use, the admission fence across a concurrent registry write,
+operator policy revocation, response cancellation and final socket
+ownership. A partial or failed discovery preserved the last complete
+listing. The synthetic text probe respected cancellation and sent at most
+one request when the fixture supplied a bounded spending grant.
+
+The packaged CLI refused authenticated discovery before dispatch with
+HTTP, stream or wildcard HTTP diagnostics enabled. With diagnostics
+disabled it sent one authenticated request to the controlled recipient.
+An isolated native TLS fixture checked the pinned address, hostname
+verification and zero connections to the ambient proxy. Invalid or
+missing trailing usage preserved a verified receipt. Different valid
+counters for the same response downgraded the settlement. No commercial
+provider was called for qualification.
+
+The full CLI run at `c2ccc2136` recorded 32,622 passes and 83 skips.
+Subsequent corrections were confined to LLM receipt validation and its
+tests. At the final reviewed tree, all 10 package test tasks passed
+(2,743 LLM passes and 11 skips), as did 88 focused CLI tests and all
+21 lint, typecheck and build tasks. Bundle closure checked 154 outputs
+and 915 inputs. The committed database migrations matched the schema.
+
+Paid generation on new routes uses Step 4 admission. Independent stable
+catalog operations and broad activation evidence remain in V7.
 
 ### Units and dependencies
 
