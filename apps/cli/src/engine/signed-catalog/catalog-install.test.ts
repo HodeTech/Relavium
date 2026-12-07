@@ -655,6 +655,7 @@ describe('verified catalog install', () => {
         clientVersion: '0.2.0',
       } satisfies catalogProfile.CatalogChannelProfile;
       const profile = vi.spyOn(catalogProfile, 'catalogChannelProfile').mockReturnValue(policy);
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
       const writeKey = vi.fn();
       const keychain = vi.spyOn(osKeychain, 'createOsKeychainStore').mockReturnValue({
         get: () => null,
@@ -748,6 +749,7 @@ describe('verified catalog install', () => {
       } finally {
         keychain.mockRestore();
         profile.mockRestore();
+        clock.mockRestore();
         session.close();
         rmSync(home, { recursive: true, force: true });
       }
