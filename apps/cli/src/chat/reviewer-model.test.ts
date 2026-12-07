@@ -71,11 +71,16 @@ describe('a model that can be the reviewer', () => {
     const result = validateReviewerModel(
       input({
         rows: {
-          small: row({ reasoning: { budgetTokens: { min: 1024, max: 8000 } } }),
+          small: row({ reasoning: { budgetTokens: { min: 1024, max: 8000 }, toggle: true } }),
         },
       }),
     );
     expect(result).toMatchObject({ ok: true, request: { reasoningEffort: 'off' } });
+    expect(
+      validateReviewerModel(
+        input({ rows: { small: row({ reasoning: { budgetTokens: { min: 1024, max: 8000 } } }) } }),
+      ),
+    ).toMatchObject({ ok: false, reason: 'reasoning_required' });
   });
 });
 
