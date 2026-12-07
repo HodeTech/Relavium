@@ -3039,8 +3039,8 @@ export interface GovernorWiring {
 }
 
 /**
- * Wire the ADR-0028 pre-egress cost governor from `[chat].max_cost_microcents` / `on_exceed`. Absent or `0`
- * ⇒ **unbounded** (no governor, the common case). When a positive cap is set, `pause_for_approval` and
+ * Wire the ADR-0028 pre-egress cost governor. A positive cap enforces a USD ceiling. Strict pricing also
+ * installs a governor on its own, so it can refuse unpriced requests. With a positive cap, `pause_for_approval` and
  * `fail` both settle a tripped turn **loudly** as `budget_exceeded` (the turn core wraps the exceeded error;
  * the interactive REPL itself is the approval gate — no session pause machinery in 1.V), and `warn` is
  * non-blocking, but instead of dropping the warning it forwards to `onWarning` (the REPL surfaces it; a

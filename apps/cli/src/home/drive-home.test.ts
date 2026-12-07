@@ -71,13 +71,14 @@ import {
   KNOWN_PROVIDERS,
   type ProviderResolver,
 } from '../engine/providers.js';
-import { findProjectConfigDir, projectStateRoot } from '../config/paths.js';
+import { findProjectConfigDir, globalConfigDir, projectStateRoot } from '../config/paths.js';
 import type { ChatStoreController } from '../render/tui/chat-store.js';
 import { APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
 import { reconcileInterruptedRuns } from '../history/reconcile.js';
 import { terminalOutboxPath } from '../history/open.js';
 import { createFileTerminalOutbox } from '../engine/terminal-outbox.js';
-import type { OpenedSessionStore } from '../history/session-open.js';
+import { openSessionStore, type OpenedSessionStore } from '../history/session-open.js';
+import { claimSessionWriter } from '../history/session-writer.js';
 import { DEFAULT_CHAT_MODEL } from '../chat/default-agent.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
@@ -3868,6 +3869,7 @@ workflow:
     let captured: RootAppProps | undefined;
     const { deps } = makeDeps((p) => (captured = p), {
       invocation,
+      openSessionStore,
       providers: scriptedResolver([textTurn('sonnet reply'), textTurn('opus reply')]),
       buildSession: async (options) => {
         await witnessNativeToolProcess(options.nativeProcesses, invocation, options.cwd, 4);
@@ -3886,6 +3888,7 @@ workflow:
       },
     });
     const drivePromise = driveHome(deps);
+    await vi.waitFor(() => expect(captured).toBeDefined(), { timeout: WAIT_MS });
     const props = captured;
     if (props === undefined) throw new Error('the injected render was never invoked');
 
@@ -3900,6 +3903,11 @@ workflow:
     const oldSession = props.controller.getSnapshot().session;
     const sessionId = oldSession?.sessionId ?? '';
     expect(sessionId).not.toBe('');
+    const tryWriter = () => claimSessionWriter(globalConfigDir(testHomeDir), sessionId);
+    expect(tryWriter).toThrow('open in another Relavium host');
+    await vi.waitFor(() => expect(oldSession?.store.getSnapshot().state.turnCount).toBe(1), {
+      timeout: WAIT_MS,
+    });
 
     // ADR-0148 §10: `/agent` on the session as it starts shows the sonnet pair (no effort tier). Opened BEFORE the reseat on purpose: a view
     // kept past the swap would be read here first, and the reseated chat would then show this one.
@@ -3916,14 +3924,16 @@ workflow:
     // catalog carries eighty, and several are Opus — so a substring filter now selects whichever sorts first, and
     // the test would silently be asserting about a different model than it names (ADR-0071 §1).
     const popups = await answerModelsPopup(props, 'claude-opus-4-8', { waitMs: WAIT_MS });
+    await vi.waitFor(() => expect(resumedEstimates).toEqual([17]), { timeout: WAIT_MS });
     await vi.waitFor(
-      () => expect(invocation.registry.activeOwners, 'NATIVE_HOME_RESEAT_FORWARDING').toBe(6),
+      () => {
+        expect(props.controller.getSnapshot().session?.store.getSnapshot().state.model).toBe(
+          'claude-opus-4-8',
+        );
+        expect(props.controller.getSnapshot().submitBusy).toBe(false);
+      },
       { timeout: WAIT_MS },
     );
-    await vi.waitFor(() => expect(resumedEstimates).toEqual([17]), { timeout: WAIT_MS });
-    await vi.waitFor(() => expect(props.controller.getSnapshot().session).not.toBe(oldSession), {
-      timeout: WAIT_MS,
-    });
 
     // The session was reseated: a NEW session object, the SAME sessionId, bound to opus, carrying the prior turn.
     const reseated = props.controller.getSnapshot().session;
@@ -3931,6 +3941,7 @@ workflow:
     expect(reseated?.sessionId).toBe(sessionId); // a reseat CONTINUES the same session (unlike /clear's new id)
     expect(reseated?.store.getSnapshot().state.model).toBe('claude-opus-4-8'); // rebound to the picked model
     expect(reseated?.store.getSnapshot().state.turnCount).toBe(1); // the prior turn carried
+    expect(tryWriter).toThrow('open in another Relavium host');
     expect(freshEstimates).toEqual([17]);
     expect(resumedEstimates).toEqual([17]);
 
@@ -3968,14 +3979,28 @@ workflow:
     expect(shown).toContain('the built-in chat agent'); // the reseat kept the built-in agent, and the popup knows it
     closeReport(props);
 
+    type(props, 'second');
+    props.controller.handleKey('', ENTER);
+    await vi.waitFor(() => expect(reseated?.store.getSnapshot().state.turnCount).toBe(2), {
+      timeout: WAIT_MS,
+    });
+
     // The durable row's agent snapshot updates to the switched model after the reseated session ends.
     props.controller.handleKey('c', CTRL_C); // /cancel ⇒ back to Home (the reseated session's terminal writes 'ended')
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
-    await flush();
-    const full = createSessionStore(client.db).loadFull(sessionId);
-    expect(full?.session.agentSnapshot?.model).toBe('claude-opus-4-8');
-    expect(full?.session.agentSnapshot?.reasoning_effort).toBe('medium'); // the effort tier persisted onto the snapshot
-    expect(full?.messages.map((m) => m.role)).toEqual(['user', 'assistant']); // the single carried exchange
+    await vi.waitFor(() => expect(props.controller.getSnapshot().mode).toBe('home'), {
+      timeout: WAIT_MS,
+    });
+    tryWriter()();
+    const reader = openSessionStore(testHomeDir);
+    try {
+      const full = reader.store.loadFull(sessionId);
+      expect(full?.session.agentSnapshot?.model).toBe('claude-opus-4-8');
+      expect(full?.session.agentSnapshot?.reasoning_effort).toBe('medium');
+      expect(full?.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    } finally {
+      reader.close();
+    }
 
     props.controller.handleKey('c', CTRL_C); // Home Ctrl-C ⇒ clean exit
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)

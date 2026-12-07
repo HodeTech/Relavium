@@ -347,6 +347,52 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
     expect(c.getSnapshot().submitBusy).toBe(false);
   });
 
+  it.each([true, false])(
+    'gates a persisted replacement until the old writer drains (%s)',
+    async (drained) => {
+      const a = chatSession('claude-opus-4-8');
+      const b = chatSession('gpt-5');
+      let finish = (): void => undefined;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      a.teardown.mockReturnValue(pending);
+      const onActivated = vi.fn();
+      const announce = vi.fn();
+      const startReseated: NonNullable<HomeChatSession['startReseated']> = (drain) => drain();
+      const next = { ...b.session, startReseated, onActivated };
+      const { c, opened, typeLine } = await inChat(
+        {
+          models: homeModels().port,
+          announce,
+          reseatChat: () => Promise.resolve(next),
+          boundTeardown: drained ? (work) => work : () => flush(),
+        },
+        a.session,
+      );
+      typeLine('/models');
+      membersOf(opened).switchModel?.({ modelId: 'gpt-5', provider: 'openai' });
+      await Promise.resolve();
+      expect(c.getSnapshot().session).toBe(a.session);
+      expect(c.getSnapshot().submitBusy).toBe(true);
+      expect(onActivated).not.toHaveBeenCalled();
+      if (drained) finish();
+      await vi.waitFor(() => {
+        expect(c.getSnapshot().session).toBe(drained ? next : undefined);
+        expect(c.getSnapshot().submitBusy).toBe(false);
+      });
+      if (drained) {
+        expect(onActivated).toHaveBeenCalledOnce();
+        expect(b.teardown).not.toHaveBeenCalled();
+      } else {
+        expect(announce).toHaveBeenCalledWith(expect.stringContaining('Resume this conversation'));
+        expect(onActivated).not.toHaveBeenCalled();
+        expect(b.teardown).toHaveBeenCalledOnce();
+        finish();
+      }
+    },
+  );
+
   it('`New chats` is the Home’s own writer of the default', async () => {
     const a = chatSession('claude-opus-4-8');
     const { port, writes } = homeModels();

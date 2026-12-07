@@ -2059,7 +2059,9 @@ The operator's private `session-writers/` directory contains one content-free
 lock file named by the session ID digest. A second host cannot begin a turn in
 that conversation while the owning host can still send or record provider
 work. Resume checks the stored money and transcript sequence again under the
-claim. The OS releases the claim when the owner closes or exits.
+claim. A Home model switch retains the same claim through the handoff. The old
+writer drains before the replacement verifies and adopts the saved snapshot.
+The OS releases the claim when the owner closes or exits.
 
 Amounts use checked integers in the units described by the model contract.
 Keep stored uint/safe-int bounds and non-negative count checks. Query hot

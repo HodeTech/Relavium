@@ -1,6 +1,7 @@
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { createSessionStore, type Db, type SessionStore } from '@relavium/db';
 
+import type { SessionPersisterDeps } from '../chat/persister.js';
 import { globalConfigDir } from '../config/paths.js';
 import { claimSessionWriter } from './session-writer.js';
 import { verifyAdoptedSessionSpend } from '../providers/route-spend-replay.js';
@@ -35,7 +36,7 @@ export function sessionWriterFor(
   opened: OpenedSessionStore,
   id: string,
   resume?: SessionWriterResume,
-) {
+): Pick<SessionPersisterDeps, 'claimSessionWriter' | 'verifyAdoption'> {
   const claim = opened.claimSessionWriter;
   if (claim === undefined) return {};
   return {

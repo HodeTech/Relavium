@@ -155,6 +155,7 @@ import {
   type OpenedSessionStore,
   type SessionWriterResume,
 } from '../history/session-open.js';
+import { retainSessionWriter } from '../history/session-writer.js';
 import { CliError, toCliError } from '../process/errors.js';
 import { acknowledgeWrite, type CliIo } from '../process/io.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -458,6 +459,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   let lastSavedSessionId: string | undefined;
   // An ended chat can return to the landing before its asynchronous cleanup finishes.
   const retiringChats = new Map<string, number>();
+  const chatWriterClaims = new WeakMap<HomeChatSession, () => () => void>();
   // The Home's one prompt flow. A flow's card note is not kept as a Home notice any more (ADR-0148 §6, MVP-11 unit 6): the provider popup ends
   // in its Done step or one notification, so nothing a step said outlives it.
   const promptFlow = { ...nativePrompt.flow };
@@ -1081,6 +1083,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         readonly open: boolean;
         readonly initialSequenceNumber?: number;
         readonly writerResume?: SessionWriterResume;
+        readonly retainWriterForReseat?: () => () => void;
         /** The port whose delegates the build already captured (a restore); absent ⇒ this call creates and binds one. */
         readonly delegationPort?: DelegationPort;
       },
@@ -1140,11 +1143,19 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         if (!opts.open && initialKeyRefusal !== undefined) store.notice(initialKeyRefusal);
         view = built.workOwner === undefined ? undefined : ownership?.view(built.workOwner);
         view?.acquire(() => () => closeQuietly(deps.io, 'tool previews', store.sealToolPreviews));
+        const writer = sessionWriterFor(opened, built.sessionId, opts.writerResume);
+        const retainForReseat = opts.retainWriterForReseat;
+        const claim =
+          retainForReseat ??
+          (writer.claimSessionWriter === undefined
+            ? undefined
+            : retainSessionWriter(writer.claimSessionWriter));
         persister = createSessionPersister(
           {
             usageStore: createSessionUsageStore(opened.db),
             mode: opts.open ? 'fresh' : 'adopt',
-            ...sessionWriterFor(opened, built.sessionId, opts.writerResume),
+            ...writer,
+            ...(claim === undefined ? {} : { claimSessionWriter: claim }),
             attachUsageWriter: built.attachUsageWriter,
             governor: built.governor,
             attachDurabilityProbe: built.attachDurabilityProbe,
@@ -1289,9 +1300,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // The session's announcements (its typed settings, its mode control and its settings popups) are the Home's own notifications
         // (ADR-0148 §2, §6): raised with no popup as their source, so a setting's word outlives the popup that applied it, and never written
         // into the transcript or the Home's notice. Unbound when this chat is torn down.
-        setAnnouncer((text, topic) => {
-          notifications.notify(text, undefined, topic);
-        });
+        const bindAnnouncer = (): void =>
+          setAnnouncer((text, topic) => {
+            notifications.notify(text, undefined, topic);
+          });
         // Subscribe the view store BEFORE opening the session so the synchronous session:started is observed.
         const subscribeView = (): (() => void) =>
           built.handle.subscribe(
@@ -1309,7 +1321,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           view.acquire(subscribeView);
           view.acquire(startFrame);
         }
-        persister.start();
+        const persistence = persister;
+        const startPersistence = (): void => {
+          built.workOwner?.assertAdmitting();
+          ownership?.surface.work.assertAdmitting();
+          persistence.start();
+          bindAnnouncer();
+        };
+        if (retainForReseat === undefined) startPersistence();
         // Open a FRESH session; a RESUMED session already landed at idle inside AgentSession.resume — start() would
         // throw and re-emitting session:started would double a terminal-less lifecycle event.
         if (opts.open) built.session.start();
@@ -1392,7 +1411,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           built.inlineWorkflows,
           loadSessionActivitySafe(opened.db, built.sessionId),
         );
-        return {
+        const chat: HomeChatSession = {
           clear: () => startChat(built),
           resumeAfterFailedClear,
           store,
@@ -1415,6 +1434,20 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             : { projectConfinementObservation: built.projectConfinementObservation }),
           provider: built.agent.provider,
           teardown,
+          ...(retainForReseat === undefined
+            ? {}
+            : {
+                startReseated: async (drain) => {
+                  const release = retainForReseat();
+                  try {
+                    if (!(await drain())) return false;
+                    startPersistence();
+                    return true;
+                  } finally {
+                    release();
+                  }
+                },
+              }),
           onActivated: (isActive: () => boolean) => {
             if (isActive() && persister?.hasSavedTurns === true)
               lastSavedSessionId = built.sessionId;
@@ -1525,6 +1558,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           ...(mentionReader === undefined ? {} : { mentionReader }),
           runShellCommand,
         };
+        if (claim !== undefined) chatWriterClaims.set(chat, claim);
+        return chat;
       } catch (err) {
         closeQuietly(deps.io, 'tool previews', store.sealToolPreviews);
         if (built.workOwner !== undefined) {
@@ -1713,9 +1748,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       });
 
     // Reseat the in-Home chat onto a NEW model (ADR-0059) — the counterpart of the standalone `chat` reseat. Reload
-    // the just-torn-down session's transcript from the SHARED db and RESUME it under a model-swapped agent (dropping
+    // the current session's transcript from the SHARED db and prepare a model-swapped agent (dropping
     // the original fallback_chain), carrying the text-only transcript + cumulative cost/turns; a NEW instance,
-    // honoring ADR-0024's one-model-per-lifetime rule. The controller drives the tear-down / swap (mirroring clearChat).
+    // honoring ADR-0024's one-model-per-lifetime rule. The controller drains the old writer before adopting the row.
     const resumeCancelled = new CliError('invalid_invocation', 'Session restoration cancelled.');
     const constructRestoredChat = async (
       signal: AbortSignal | undefined,
@@ -1757,6 +1792,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       contextState?: ChatRequestContext,
       retainedUndo?: ChatUndo,
       retainedProjectConfinement?: ProjectConfinementObservation,
+      retainWriterForReseat?: () => () => void,
     ): Promise<HomeChatSession> =>
       constructRestoredChat(restoreSignal, async (host) => {
         let start = startingModes.resolve(deps.global.cwd);
@@ -1930,6 +1966,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             open: false,
             initialSequenceNumber: built.nextSequenceNumber,
             writerResume: { spend: built.resumeState, nextSequence: built.nextSequenceNumber },
+            ...(retainWriterForReseat === undefined ? {} : { retainWriterForReseat }),
             delegationPort,
           });
         } catch (cause) {
@@ -1946,6 +1983,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       undo?: ChatUndo,
       projectConfinementObservation?: ProjectConfinementObservation,
     ) => {
+      const previous = controller?.getSnapshot().session;
+      if (previous?.sessionId !== sessionId)
+        throw new CliError('invalid_invocation', 'This conversation is no longer active.');
       undo?.holdForReseat();
       try {
         const replacement = await restoreChat(
@@ -1958,6 +1998,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           contextState,
           undo,
           projectConfinementObservation,
+          chatWriterClaims.get(previous),
         );
         if (replacement.undo !== undo) await undo?.abandonReseat();
         return replacement;

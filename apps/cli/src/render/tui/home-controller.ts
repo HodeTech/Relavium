@@ -303,6 +303,8 @@ export interface HomeChatSession {
   readonly resumeAfterFailedClear?: () => void;
   /** Called once AFTER active publication; discarded builds must never consume disclosure evidence. */
   readonly onActivated?: (isActive: () => boolean) => void | Promise<void>;
+  /** Persist the prepared replacement only after the previous writer has drained. */
+  readonly startReseated?: (drain: () => Promise<boolean>) => Promise<boolean>;
   /** The chat view store the chat region projects (already subscribed to the live stream by `driveHome`). */
   readonly store: ChatStoreController;
   /** Handle one line (a slash command or a message) — the shared `createChatLineHandler` semantics. */
@@ -2439,44 +2441,47 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     exitGuardLock.sync(); // a card that no longer asks holds no key
   };
 
+  const returnFromChat = (): void => {
+    tearingDown = undefined;
+    cancelFired = false;
+    if (exiting) return;
+    // The draft a conversation resumed from the Home kept is the returned Home's prompt again (SE74); any other chat leaves it empty.
+    const input = keptDraft ?? emptyEditor();
+    keptDraft = undefined;
+    set({
+      session: undefined,
+      input,
+      notice: undefined,
+      pendingMessage: '',
+      snapshot: deps.homeStore.read(), // the just-finished chat now shows in the refreshed strip
+      ...parkedPatch(), // and a run it left parked, or one answered meanwhile, in the refreshed Attention rows
+      keyless: deps.providerSetup?.readKeyless?.() ?? state.keyless,
+      ...statusPatch(), // a `/models` or `/mode` default saved from the chat is what the returned Home's status line says
+      mode: 'home',
+      // a chat that ends returns to the landing, whichever page it was started from (MVP-11 unit 7)
+      homePage: 'start',
+      slide: undefined,
+      stripFocus: undefined,
+      palette: undefined, // a palette left open when /exit ran must not leak into the returned Home
+      search: undefined, // ditto a reverse-search submode
+      mention: undefined, // ditto an `@`-completion submode
+      shellBusy: false, // a `!`-command in flight when the chat ended must not leave the returned Home gated
+      submitBusy: false, // ditto a submit/compaction in flight — the returned Home must not be left gated
+      shellCommand: undefined,
+      attachments: [], // pending `@`/`!` attachments must not leak into the next chat
+    });
+  };
+
   const endChat = (ended: HomeChatSession): void => {
     if (tearingDown === ended) return; // already ending this session (the two-pending-promise race)
     tearingDown = ended;
     const td = ended.teardown();
     activeTeardown = td; // a concurrent signal awaits THIS graceful close rather than hard-killing the MCP child
-    // BOUND the return-to-Home: a hung MCP graceful close must not freeze the Home (mirrors the signal path). The
-    // teardown still completes in the background; only the UI return is bounded by the force-teardown deadline.
+    // The UI returns on a deadline even when session cleanup is still in flight.
     void boundTeardown(td)
       .finally(() => {
         if (activeTeardown === td) activeTeardown = undefined;
-        tearingDown = undefined;
-        cancelFired = false;
-        if (exiting) return; // an error/exit closed the db while we awaited teardown — do not read it
-        // The draft a conversation resumed from the Home kept is the returned Home's prompt again (SE74); any other chat leaves it empty.
-        const input = keptDraft ?? emptyEditor();
-        keptDraft = undefined;
-        set({
-          session: undefined,
-          input,
-          notice: undefined, // a stale notice (a build failure, a refusal) must not leak into the returned Home
-          pendingMessage: '',
-          snapshot: deps.homeStore.read(), // the just-finished chat now shows in the refreshed strip
-          ...parkedPatch(), // and a run it left parked, or one answered meanwhile, in the refreshed Attention rows
-          keyless: deps.providerSetup?.readKeyless?.() ?? state.keyless,
-          ...statusPatch(), // a `/models` or `/mode` default saved from the chat is what the returned Home's status line says
-          mode: 'home',
-          // a chat that ends returns to the landing, whichever page it was started from (MVP-11 unit 7)
-          homePage: 'start',
-          slide: undefined,
-          stripFocus: undefined,
-          palette: undefined, // a palette left open when /exit ran must not leak into the returned Home
-          search: undefined, // ditto a reverse-search submode
-          mention: undefined, // ditto an `@`-completion submode
-          shellBusy: false, // a `!`-command in flight when the chat ended must not leave the returned Home gated
-          submitBusy: false, // ditto a submit/compaction in flight — the returned Home must not be left gated
-          shellCommand: undefined,
-          attachments: [], // pending `@`/`!` attachments must not leak into the next chat
-        });
+        returnFromChat();
       })
       .catch(failHome); // Escaping snapshot/continuation faults belong to the actual Home lifetime.
   };
@@ -2563,10 +2568,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // session is torn down (bounded) and the reseated session — the SAME sessionId, resumed under the switched model
   // with the carried transcript + cost/turns — is swapped in, its transcript opening with the modelSwitchNotice.
   const reseatChat = (old: HomeChatSession, target: ReseatTarget): void => {
-    if (exiting) return;
+    if (!isCurrentChat(old) || buildInFlight !== undefined || tearingDown === old) return;
     const reseat = deps.reseatChat;
     if (reseat === undefined) return; // the chat's `/models` member is built only when a builder IS wired (defensive)
-    if (tearingDown === old) return; // already ending this session (mirror clearChat)
     old.store.updateQueue(pauseQueue);
     const oldId = old.sessionId;
     set({ submitBusy: true }); // re-gate input for the whole swap
@@ -2589,72 +2593,113 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           ? reseat(oldId, target, carriedTranscript)
           : reseat(oldId, target, carriedTranscript, context);
     buildInFlight = build;
-    void build.then(
-      (next) => {
-        if (buildInFlight === build) buildInFlight = undefined;
-        if (exiting) {
-          void next.teardown().catch(() => undefined); // exited mid-build ⇒ reap the just-built reseated session
-          return;
-        }
-        // A superseding swap already replaced `old` (a mid-build /clear or another reseat) ⇒ reap this superseded
-        // build rather than swapping it in and leaking its MCP child (mirrors clearChat's guard).
-        if (state.session !== old) {
-          void next.teardown().catch(() => undefined);
-          return;
-        }
-        // Tear the OLD session down (bounded, like clearChat) — its terminal marks the row 'ended'; the reseated
-        // session continues the SAME sessionId (its persister adopted the row at build time).
-        tearingDown = old;
-        const carried = carryPausedQueue(old.store, next.store);
-        // What the reviewer remembers of the conversation continues under the new model (ADR-0158 section 11).
-        next.store.adoptReviewer(old.store);
-        const td = old.teardown();
-        activeTeardown = td;
-        void boundTeardown(td)
-          .finally(() => {
-            if (activeTeardown === td) activeTeardown = undefined;
+    void build
+      .then(
+        async (next) => {
+          if (exiting) {
+            await next.teardown().catch(() => undefined);
+            return;
+          }
+          // A superseding swap already replaced `old` (a mid-build /clear or another reseat) ⇒ reap this superseded
+          // build rather than swapping it in and leaking its MCP child (mirrors clearChat's guard).
+          if (state.session !== old || tearingDown === old) {
+            await next.teardown().catch(() => undefined);
+            return;
+          }
+          const carried = carryPausedQueue(old.store, next.store);
+          next.store.adoptReviewer(old.store);
+          const retire = (): Promise<void> => {
+            tearingDown = old;
+            const pending = old.teardown();
+            activeTeardown = pending;
+            return pending;
+          };
+          if (next.startReseated === undefined) {
+            const pending = retire();
+            void boundTeardown(pending)
+              .finally(() => {
+                if (activeTeardown === pending) activeTeardown = undefined;
+                if (tearingDown === old) tearingDown = undefined;
+              })
+              .catch(() => undefined);
+          } else {
+            let retired = false;
+            const ready = await next
+              .startReseated(async () => {
+                const pending = retire();
+                const clearTeardown = (): void => {
+                  if (activeTeardown === pending) activeTeardown = undefined;
+                };
+                await boundTeardown(
+                  pending.then(() => {
+                    retired = true;
+                    clearTeardown();
+                  }, clearTeardown),
+                );
+                return retired && !exiting && state.session === old;
+              })
+              .catch(() => false);
+            if (!ready || exiting || state.session !== old) {
+              void next.teardown().catch(() => undefined);
+              if (!exiting && state.session === old) {
+                if (tearingDown === old) {
+                  returnFromChat();
+                  deps.announce?.(
+                    'The model could not be switched. Resume this conversation from Home.',
+                  );
+                } else {
+                  (deps.announce ?? old.settings?.announce)?.(MODEL_SWITCH_FAILED);
+                  set({ submitBusy: false });
+                }
+              }
+              return;
+            }
             tearingDown = undefined;
-          })
-          .catch(() => undefined);
-        cancelFired = false; // the reseated session starts with a clean cancel latch (parity with clearChat)
-        next.store.notice(
-          withGlyphForm(deps.plainGlyphs === true, () =>
-            modelSwitchNotice(old.store.getSnapshot().state.model ?? '(unknown)', target.modelId),
-          ),
-          'modelSwitch', // the sentence leads with the host's own `⇄`
-        );
-        if (carried > 0)
+          }
+          if (buildInFlight === build) buildInFlight = undefined;
+          cancelFired = false; // the reseated session starts with a clean cancel latch (parity with clearChat)
           next.store.notice(
-            `${carried} queued messages kept and paused · when sent: ${target.provider} / ${target.modelId}`,
+            withGlyphForm(deps.plainGlyphs === true, () =>
+              modelSwitchNotice(old.store.getSnapshot().state.model ?? '(unknown)', target.modelId),
+            ),
+            'modelSwitch', // the sentence leads with the host's own `⇄`
           );
-        set({
-          session: next,
-          mode: 'chat', // STAY in chat — the model switched underneath, the conversation continues
-          input: emptyEditor(),
-          notice: undefined,
-          pendingMessage: '',
-          palette: undefined,
-          search: undefined,
-          mention: undefined,
-          shellBusy: false,
-          submitBusy: true, // keep input gated until disclosure rendering is acknowledged
-          shellCommand: undefined,
-          attachments: [], // pending `@`/`!` attachments must not leak into the reseated conversation
-        });
-        activateSession(next, () => set({ submitBusy: false }));
-      },
-      () => {
+          if (carried > 0)
+            next.store.notice(
+              `${carried} queued messages kept and paused · when sent: ${target.provider} / ${target.modelId}`,
+            );
+          set({
+            session: next,
+            mode: 'chat', // STAY in chat — the model switched underneath, the conversation continues
+            input: emptyEditor(),
+            notice: undefined,
+            pendingMessage: '',
+            palette: undefined,
+            search: undefined,
+            mention: undefined,
+            shellBusy: false,
+            submitBusy: true, // keep input gated until disclosure rendering is acknowledged
+            shellCommand: undefined,
+            attachments: [], // pending `@`/`!` attachments must not leak into the reseated conversation
+          });
+          activateSession(next, () => set({ submitBusy: false }));
+        },
+        () => {
+          if (buildInFlight === build) buildInFlight = undefined;
+          if (exiting) return;
+          // The reseat build FAILED — keep the OLD session live + resumable (do NOT tear it down); say so in a fully STATIC, secret-free
+          // sentence (no model id interpolated) on the Home's channel, never the transcript (ADR-0148 §6), and un-gate it so the user can keep
+          // going or /exit.
+          if (state.session === old) {
+            (deps.announce ?? old.settings?.announce)?.(MODEL_SWITCH_FAILED);
+            set({ submitBusy: false });
+          }
+        },
+      )
+      .finally(() => {
         if (buildInFlight === build) buildInFlight = undefined;
-        if (exiting) return;
-        // The reseat build FAILED — keep the OLD session live + resumable (do NOT tear it down); say so in a fully STATIC, secret-free
-        // sentence (no model id interpolated) on the Home's channel, never the transcript (ADR-0148 §6), and un-gate it so the user can keep
-        // going or /exit.
-        if (state.session === old) {
-          (deps.announce ?? old.settings?.announce)?.(MODEL_SWITCH_FAILED);
-          set({ submitBusy: false });
-        }
-      },
-    );
+      })
+      .catch(failHome);
   };
 
   // Drive one chat turn; on success end the chat if `/exit`/`/cancel` ran, on an escaping error tear the session

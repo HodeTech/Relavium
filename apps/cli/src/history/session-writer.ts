@@ -13,6 +13,27 @@ function heldSession(): CliError {
   );
 }
 
+/** Retain the same OS claim across a Home model switch while its writers run in sequence. */
+export function retainSessionWriter(acquire: () => () => void): () => () => void {
+  let users = 0;
+  let close: (() => void) | undefined;
+  return () => {
+    close ??= acquire();
+    users += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      users -= 1;
+      if (users === 0) {
+        const release = close;
+        close = undefined;
+        release?.();
+      }
+    };
+  };
+}
+
 /** SQLite holds the operator's per-session writer lock until close or process exit. */
 export function claimSessionWriter(root: string, sessionId: string): () => void {
   const directory = join(root, 'session-writers');

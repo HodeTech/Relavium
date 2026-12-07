@@ -269,7 +269,7 @@ async function runSession() {
     maxCostMicrocents: cap === 'capped' ? 1_000_000 : undefined,
     maxTokens: undefined,
     onExceed: 'fail',
-    strictCostCap: true,
+    strictCostCap: cap === 'capped',
     allowedCommands: undefined,
     allowedCommandGlobs: undefined,
     reasoningEffort: undefined,
