@@ -650,7 +650,9 @@ export class BudgetGovernor {
             this.#cumulativeCostMicrocents,
             this.#usdCap,
             undefined,
-            'A one-use, unpriced grant can only be used without a financial cap or strict pricing.',
+            scoped.providerManaged === true
+              ? 'This spending policy requires a verified tariff and usage profile for the selected route.'
+              : 'A one-use, unpriced grant can only be used without a financial cap or strict pricing.',
           ),
         },
       };

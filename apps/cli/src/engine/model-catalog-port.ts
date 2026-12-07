@@ -55,6 +55,7 @@ export function createModelCatalogPort(params: {
   readonly directory?: string;
   readonly uuid: () => string;
   readonly workOwner?: SessionWorkOwner;
+  readonly requiresVerifiedPricing?: () => boolean;
 }): ModelCatalogPort {
   const workOwner = params.workOwner;
   const storeDeps = { uuid: params.uuid, now: params.now };
@@ -144,6 +145,7 @@ export function createModelCatalogPort(params: {
         now,
         scope === 'connected',
         roster,
+        params.requiresVerifiedPricing?.() === true,
       );
       const preferenceByKey = new Map(
         preferences.list().map((row) => [modelPickerPreferenceIdentity(row), row]),

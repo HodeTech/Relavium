@@ -400,8 +400,7 @@ function chatUsage(
     true,
   );
   guard.assertClean(usage);
-  // Hosted credit routes require their native receipt before claiming complete settlement.
-  return interruptedUsage(usage, authoritative && binding.profile.compat.usage_layout !== 'evren');
+  return interruptedUsage(usage, authoritative);
 }
 
 export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmProvider {

@@ -460,6 +460,8 @@ export class AgentTurnError extends RelaviumError {
 export function codeForLlmError(error: LlmError): ErrorCode {
   if (error.status === 402 || error.status === 429 || error.code === 'quota_exhausted')
     return 'provider_rate_limit';
+  if (error.code === 'outcome_unknown' || error.code === 'protocol_invalid')
+    return 'provider_unavailable';
   switch (error.kind) {
     case 'auth':
       return 'provider_auth';
@@ -956,6 +958,8 @@ function throwMappedChainError(
     else if (error.status === 402 || error.code === 'quota_exhausted')
       message = 'The provider reported a credit or account usage limit.';
     else message = 'The provider reported a request limit.';
+  } else if (error.code === 'outcome_unknown' || error.code === 'protocol_invalid') {
+    message = 'The provider did not confirm the request outcome.';
   } else if (privateRequest)
     message =
       code === 'validation' && looksLikeContextOverflow(message)
@@ -2430,7 +2434,9 @@ async function driveAgentTurn(
     const evidence = record.usage ?? { kind: 'missing', reason: 'not_reported' };
     const invocation = record.invocation;
     const routeLedgerOwnsCommitment =
-      params.scopedSpendOwner !== undefined && record.preAttemptInfo?.scopedSpend !== undefined;
+      params.scopedSpendOwner !== undefined &&
+      record.preAttemptInfo?.scopedSpend !== undefined &&
+      record.preAttemptInfo.scopedSpend.providerManaged !== true;
     const status = record.error?.status;
     // Only absent usage can authorize this release. Even a partial known zero leaves the
     // other quantities unknown; share this decision between coverage and budget settlement.
@@ -2753,7 +2759,9 @@ async function driveAgentTurn(
             const slot: AdmissionSlot = {
               acquiring: true,
               routeLedgerOwnsCommitment:
-                params.scopedSpendOwner !== undefined && info.scopedSpend !== undefined,
+                params.scopedSpendOwner !== undefined &&
+                info.scopedSpend !== undefined &&
+                info.scopedSpend.providerManaged !== true,
             };
             admissions.set(info, slot);
             outstandingAdmissions.add(slot);

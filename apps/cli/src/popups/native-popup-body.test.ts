@@ -136,9 +136,9 @@ describe('a select', () => {
     };
     expect(plain(snapshot).lines.map(({ kind }) => kind)).toEqual([
       'message',
-      'heading',
+      'rule',
       'row',
-      'heading',
+      'rule',
       'selected',
       'row',
     ]);
@@ -162,7 +162,7 @@ describe('a select', () => {
     const layout = plain(snapshot, { bodyRows: 8, listRows: 7, innerWidth: WIDTH });
     expect(layout.fits).toBe(true);
     expect(layout.lines).toHaveLength(8);
-    expect(layout.lines.find(({ kind }) => kind === 'heading')?.text).toBe('Connected');
+    expect(layout.lines.find(({ kind }) => kind === 'rule')?.text).toContain('Connected');
     expect(layout.lines.find(({ kind }) => kind === 'selected')?.text).toContain('Option 8');
   });
 

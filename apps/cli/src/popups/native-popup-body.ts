@@ -37,7 +37,7 @@ import {
 import { nativeLeave, type NativePromptSnapshot } from '../render/tui/native-prompt-channel.js';
 import { sanitizeInline } from '../render/sanitize.js';
 import { glyph } from '../render/tui/glyphs.js';
-import { clipLine, type SheetLine } from '../render/tui/sheet-frame.js';
+import { clipLine, titleRule, type SheetLine } from '../render/tui/sheet-frame.js';
 import { displayWidth, fitColumns } from '../render/tui/viewport.js';
 import { fittedLegendItems, popupNoticeLegend, popupText, wrapRows } from './frame-model.js';
 import type { PopupBoxGeometry, PopupPlacement } from './geometry.js';
@@ -196,7 +196,7 @@ function selectOptionRows(
   );
   return option.section === undefined
     ? rows
-    : [...wrapped('heading', popupText(option.section), width), ...rows];
+    : [titleRule(popupText(option.section), width), ...rows];
 }
 
 /** One row of the picker as its rows: the marker and the label (wrapped, hanging), then its hint dim on rows of its own, as the card draws it. */
@@ -345,7 +345,7 @@ function selectLayout(
   const sectionContinuation = hasSections
     ? snapshot.options.map(({ section }) => {
         if (section === undefined) return heading;
-        heading = wrapped('heading', popupText(section), width);
+        heading = [titleRule(popupText(section), width)];
         return [];
       })
     : undefined;
@@ -353,7 +353,7 @@ function selectLayout(
     listLayout(options, snapshot.selected, budget, sectionContinuation) ??
     (hasSections
       ? listLayout(
-          options.map((rows) => rows.filter(({ kind }) => kind !== 'heading')),
+          options.map((rows) => rows.filter(({ kind }) => kind !== 'rule')),
           snapshot.selected,
           budget,
         )

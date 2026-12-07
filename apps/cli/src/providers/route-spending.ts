@@ -87,12 +87,7 @@ export function createGovernedRouteAdapter(
 ): LlmProvider | undefined {
   const { provider, route } = connection.route;
   const profile = resolveProviderProfile(connection.definition, route, model);
-  if (
-    profile === undefined ||
-    profile.compat.usage_layout === 'evren' ||
-    connection.credentialSource === 'environment'
-  )
-    return undefined;
+  if (profile === undefined) return undefined;
   const clock = runtime.clock ?? Date.now;
   const catalogProfile = runtime.catalogProfile ?? catalogChannelProfile('stable');
   const uptimeMs = runtime.uptimeMs ?? (runtime.clock === undefined ? catalogUptimeMs : null);
@@ -129,7 +124,6 @@ export function createGovernedRouteAdapter(
     );
   };
   const unpriced = readPrice(clock()) === undefined;
-  if (unpriced && grant === undefined) return undefined;
   const refuse = (): never => {
     throw new LlmProviderError(
       makeLlmError({
@@ -163,14 +157,27 @@ export function createGovernedRouteAdapter(
     if (
       outputLimit === undefined ||
       request.model !== model ||
-      request.cache?.enabled === true ||
       request.outputModalities?.some((modality) => modality !== 'text') === true ||
       request.messages.some((message) => message.content.some((part) => part.type === 'media'))
     )
       return refuse();
     const current = readPrice(now);
+    const withdrawnNow = (observed: number, preparedOnly: boolean) =>
+      readRegistry((db) =>
+        signedCatalogWithdraws(
+          connection,
+          model,
+          db,
+          runtime.directory,
+          observed,
+          preparedOnly,
+          catalogProfile,
+          uptimeMs,
+        ),
+      );
     if (current === undefined && unpriced && grant !== undefined) {
       if (
+        request.cache?.enabled === true ||
         (request.tools?.length ?? 0) > 0 ||
         outputLimit > grant.max_output_tokens ||
         now + deadline > grant.expiresAt ||
@@ -212,7 +219,45 @@ export function createGovernedRouteAdapter(
           ),
       );
     }
-    if (current === undefined) return refuse();
+    if (current === undefined) {
+      if (
+        policy?.creditCap !== undefined ||
+        (preparingOwner?.sessionUsdMaximum ?? 0) > 0 ||
+        preparingOwner?.creditCaps !== undefined ||
+        withdrawnNow(now, false)
+      )
+        return refuse();
+      return {
+        estimate: {
+          unit: 'UNPRICED',
+          providerManaged: true,
+          scale: 0,
+          reserved: 0,
+          routeKey: connection.routeKey,
+          priceSha256: fingerprint([
+            'provider-managed-billing',
+            connection.routeKey,
+            model,
+            connection.approvalRevision,
+          ]),
+          inputLimit,
+          outputLimit,
+        },
+        open({ owner }) {
+          if ((owner?.sessionUsdMaximum ?? 0) > 0 || owner?.creditCaps !== undefined)
+            return refuse();
+          return {
+            beforeDispatch() {
+              if (withdrawnNow(clock(), true)) refuse();
+            },
+            finish(outcome) {
+              return { kind: outcome.kind === 'measured' ? 'unpriced' : outcome.kind };
+            },
+          };
+        },
+      };
+    }
+    if (request.cache?.enabled === true) return refuse();
     const viewScope = preparingOwner === undefined ? undefined : spendOwnerSha256(preparingOwner);
     const readView = () =>
       viewScope === undefined
@@ -575,7 +620,11 @@ function resolveCurrentRoutePrice(
   const { provider, route } = connection.route;
   const deployment = catalogDeploymentId(provider, route, model);
   if (withdrawn(connection, model, trust)) return undefined;
-  if (connection.credentialSource === 'environment') return undefined;
+  if (
+    connection.credentialSource === 'environment' ||
+    resolveProviderProfile(connection.definition, route, model)?.compat.usage_layout === 'evren'
+  )
+    return undefined;
   const approved = createRoutePriceOverrideStore(db).latest(approvedPriceScope(connection, model));
   const active =
     trust?.selected?.hasRoute(connection.routeKey, deployment) === true ? trust.active : undefined;
@@ -651,6 +700,15 @@ export function reviewedModelRateReader(
     catalogChannelProfile('stable'),
     catalogUptimeMs,
   );
+  const declaredModels = new Set(
+    connection.definition.models
+      ?.filter(
+        (entry) =>
+          (entry.route ?? 'default') === connection.route.route &&
+          !isProviderModelRetired(entry, now),
+      )
+      .map(({ id }) => id),
+  );
   return (model) => {
     const current = resolveCurrentRoutePrice(connection, model, db, now, trust);
     if (current !== undefined) {
@@ -687,13 +745,19 @@ export function reviewedModelRateReader(
         source,
       };
     }
+    const legacy = connection.policyAuthority?.unpricedGrant?.model === model;
     const allowed =
-      connection.policyAuthority?.unpricedGrant?.model === model &&
+      declaredModels.has(model) &&
+      connection.policyAuthority?.creditCap === undefined &&
       !withdrawn(connection, model, trust);
     return {
       selectable: allowed,
       kind: 'unpriced',
-      label: allowed ? 'One request approved without a rate' : 'Pricing evidence required',
+      label: allowed
+        ? legacy
+          ? 'One request approved without a rate'
+          : 'Cost unverified · Provider billing applies'
+        : 'Pricing evidence required',
     };
   };
 }

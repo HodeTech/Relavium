@@ -19,6 +19,8 @@ import type {
 
 export interface ScopedSpendEstimate {
   readonly unit: string;
+  /** The provider governs the account while the engine records usage evidence. */
+  readonly providerManaged?: true;
   readonly scale: number;
   readonly reserved: number;
   readonly routeKey: string;
@@ -107,6 +109,7 @@ function scopedQuote(
     !Number.isSafeInteger(scale) ||
     scale < 0 ||
     scale > 8 ||
+    (quote.estimate.providerManaged === true && (unit !== 'UNPRICED' || reserved !== 0)) ||
     (unit === 'USD' && scale !== 8)
   )
     throw scopeRefused(provider);
@@ -169,6 +172,7 @@ export function protectScopedProvider(
     const upstream = chatDispatchObserver(options);
     let dispatched = false;
     return {
+      providerManaged: attempt.quote.estimate.providerManaged === true,
       options: withChatDispatchObserver(options, () => {
         lease.beforeDispatch();
         assertDispatch();
@@ -202,7 +206,8 @@ export function protectScopedProvider(
           result = await provider.generate(request, key, scoped.options);
         } catch (error) {
           const usage = error instanceof LlmProviderError ? error.llmError.usage : undefined;
-          if (scoped.finish(usage).kind === 'uncertain') throw scopeUncertain(provider.id);
+          if (scoped.finish(usage).kind === 'uncertain' && !scoped.providerManaged)
+            throw scopeUncertain(provider.id);
           throw error;
         }
         const receipt = scoped.finish(result.usage);
@@ -221,7 +226,11 @@ export function protectScopedProvider(
                 return;
               }
             }
-            if (chunk.type === 'error' && scoped.finish(chunk.error.usage).kind === 'uncertain') {
+            if (
+              chunk.type === 'error' &&
+              scoped.finish(chunk.error.usage).kind === 'uncertain' &&
+              !scoped.providerManaged
+            ) {
               yield { type: 'error', error: scopeUncertain(provider.id).llmError };
               return;
             }
@@ -229,7 +238,8 @@ export function protectScopedProvider(
           }
         } catch (error) {
           const usage = error instanceof LlmProviderError ? error.llmError.usage : undefined;
-          if (scoped.finish(usage).kind === 'uncertain') throw scopeUncertain(provider.id);
+          if (scoped.finish(usage).kind === 'uncertain' && !scoped.providerManaged)
+            throw scopeUncertain(provider.id);
           throw error;
         } finally {
           scoped.finish();

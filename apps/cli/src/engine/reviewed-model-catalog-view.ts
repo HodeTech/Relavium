@@ -24,6 +24,7 @@ export function readReviewedModelChoices(
   now: number,
   connectedOnly = false,
   catalog?: PublishedModelRoster,
+  requiresVerifiedPricing = false,
 ): readonly ModelPickerEntry[] {
   const inspection = providers.inspectReviewedRoute;
   if (inspection === undefined) return [];
@@ -94,18 +95,19 @@ export function readReviewedModelChoices(
           published === undefined ? profile : resolveProviderProfile(published, routeId, model.id);
         const qualified =
           (profile?.protocol === 'openai-chat' || profile?.protocol === 'openai-responses') &&
-          profile.compat.usage_layout !== 'evren' &&
           model.kind === 'chat';
         const observed = accountById.get(model.id);
         const retired = isProviderModelRetired(model, now);
         const pricing = !qualified || retired ? undefined : prices?.(model.id);
+        const priceBlocked =
+          pricing?.selectable === false ||
+          (requiresVerifiedPricing && (pricing === undefined || pricing.kind === 'unpriced'));
         const needsCreditReview =
           key !== undefined &&
           !retired &&
-          (profile?.compat.usage_layout === 'evren' ||
-            (qualified &&
-              definition.billing?.class === 'credits' &&
-              pricing?.selectable === false));
+          qualified &&
+          definition.billing?.class === 'credits' &&
+          priceBlocked;
         const connectionStatus =
           lifecycle.state === 'disabled'
             ? 'disabled'
@@ -127,7 +129,7 @@ export function readReviewedModelChoices(
                           declared.limits?.context_tokens === undefined ||
                           declared.limits.max_output_tokens === undefined
                         ? 'limits_required'
-                        : pricing?.selectable === false
+                        : priceBlocked
                           ? 'price_required'
                           : undefined;
         const onAccount =

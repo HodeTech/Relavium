@@ -139,6 +139,12 @@ export interface ResolvedChatConfig {
   readonly reasoningEffort: ChatConfig['reasoning_effort'];
 }
 
+export function requiresVerifiedChatPricing(
+  chat: Pick<ResolvedChatConfig, 'maxCostMicrocents' | 'strictCostCap'>,
+): boolean {
+  return chat.strictCostCap || (chat.maxCostMicrocents ?? 0) > 0;
+}
+
 export function resolveChatStartingMode(
   project: ChatConfig | undefined,
   workspace: ChatConfig | undefined,

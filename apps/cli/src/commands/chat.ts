@@ -235,7 +235,11 @@ import type { ChatUndo } from '../undo/session.js';
 import { faultForTranscript } from '../config/config-error-text.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { loadResolvedConfig, resolveHomeDir, type LoadedConfig } from '../config/load.js';
-import { chatDriverPreferenceFields } from '../config/resolve.js';
+import {
+  chatDriverPreferenceFields,
+  requiresVerifiedChatPricing,
+  type ResolvedChatConfig,
+} from '../config/resolve.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
 import {
   createStartingModeRuntime,
@@ -433,6 +437,7 @@ function buildChatModelsPort(
   homeDir: string,
   now: () => number,
   uuid: () => string,
+  chat: ResolvedChatConfig,
   workOwner?: SessionWorkOwner,
 ): ChatModelsPort {
   return {
@@ -440,6 +445,7 @@ function buildChatModelsPort(
       db: opened.db,
       providers,
       directory: globalConfigDir(homeDir),
+      requiresVerifiedPricing: () => requiresVerifiedChatPricing(chat),
       now,
       uuid,
       ...(workOwner === undefined ? {} : { workOwner }),
@@ -1526,6 +1532,7 @@ async function chatCommandBody(
             homeDir,
             now,
             uuid,
+            config.chat,
             built.workOwner,
           ),
           altScreen: config.altScreen,
@@ -2146,6 +2153,7 @@ async function chatResumeCommandBody(
           homeDir,
           now,
           uuid,
+          config.chat,
           built.workOwner,
         ),
         altScreen: config.altScreen,
@@ -4859,6 +4867,7 @@ async function buildFreshChatWiring(
       deps.homeDir,
       deps.now,
       deps.uuid,
+      deps.chat,
       built.workOwner,
     ),
     ...(deps.altScreen === undefined ? {} : { altScreen: deps.altScreen }),
@@ -5303,6 +5312,7 @@ async function buildReseatWiring(
       deps.homeDir,
       deps.now,
       deps.uuid,
+      deps.chat,
       resumed.workOwner,
     ),
     ...(deps.altScreen === undefined ? {} : { altScreen: deps.altScreen }),

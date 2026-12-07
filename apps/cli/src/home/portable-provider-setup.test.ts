@@ -32,6 +32,65 @@ import {
   createPortableProviderSetup,
 } from './portable-provider-setup.js';
 
+it.skipIf(process.platform === 'win32').each([
+  ['', 'http://127.0.0.1:11434/v1'],
+  ['http://127.0.0.1:18181/v1', 'http://127.0.0.1:18181/v1'],
+])(
+  'uses the expected Ollama address when the address field receives %s',
+  async (entered, expected) => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-local-default-'));
+    const opened = openSessionStore(home);
+    const signal = new AbortController().signal;
+    try {
+      const review = vi.fn();
+      const flow: NativePromptFlow = {
+        begin: () => signal,
+        end: () => Promise.resolve(),
+        cancel: () => undefined,
+        note: () => undefined,
+        busy: () => undefined,
+        confirm: () => Promise.reject(new Error('Unexpected confirmation')),
+        password: () => Promise.reject(new Error('Unexpected key')),
+        pick: () => Promise.reject(new Error('Unexpected model picker')),
+        text: ({ message, validate }) => {
+          expect(message).toBe('Local API address');
+          expect(validate?.(entered)).toBeUndefined();
+          return Promise.resolve(entered);
+        },
+        select: ({ message, details }) => {
+          if (message === 'Connect a local server') return Promise.resolve('ollama');
+          expect(message).toBe('Read models from this local server?');
+          expect(details?.join(' ')).toContain(expected);
+          review();
+          return Promise.resolve(NATIVE_PROMPT_BACK);
+        },
+      };
+      const setup = createPortableProviderSetup({
+        db: opened.db,
+        home,
+        cwd: home,
+        now: Date.now,
+        env: {},
+        providers: createProviderResolver({}),
+        localPresence: () => Promise.resolve([]),
+        size: () => ({ cols: 80, rows: 24 }),
+        writeDefault: () => Promise.reject(new Error('Unexpected default write')),
+      });
+      await setup.open(ADD_LOCAL_PROVIDER, {
+        flow,
+        prompt: flow,
+        signal,
+        assertAdmitting: () => signal.throwIfAborted(),
+      });
+      expect(review).toHaveBeenCalledOnce();
+      expect(setup.list()).toEqual([]);
+    } finally {
+      opened.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
 it
   .skipIf(process.platform === 'win32')
   .each([
@@ -732,11 +791,11 @@ it.skipIf(process.platform === 'win32')(
         text: () => Promise.reject(new Error('Unexpected entry')),
         pick: () => Promise.reject(new Error('Unexpected picker')),
         password: () => Promise.resolve('fixture-retained-api-key'),
-        select: async ({ message, options }) => {
-          if (message.startsWith('Remove the saved key')) return 'remove';
-          if (message === 'API key removal') return 'done';
+        select: ({ message, options }) => {
+          if (message.startsWith('Remove the saved key')) return Promise.resolve('remove');
+          if (message === 'API key removal') return Promise.resolve('done');
           expect(options.some(({ value }) => value === '\u0000remove-key')).toBe(true);
-          return '\u0000remove-key';
+          return Promise.resolve('\u0000remove-key');
         },
       };
       const ui = { flow, prompt: flow, signal, assertAdmitting: () => signal.throwIfAborted() };

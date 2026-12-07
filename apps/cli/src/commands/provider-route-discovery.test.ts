@@ -51,6 +51,7 @@ describe.skipIf(process.platform === 'win32')('approved local provider journey',
     const requests: unknown[] = [];
     let invalidList = false;
     let outputTokens = 3;
+    let refusal: 402 | 429 | undefined;
     const server = createServer((request, response) => {
       seen.push({ method: request.method, path: request.url, auth: request.headers.authorization });
       if (request.url === '/v1/models') {
@@ -77,6 +78,10 @@ describe.skipIf(process.platform === 'win32')('approved local provider journey',
         request.on('end', () => {
           const parsed: unknown = JSON.parse(Buffer.concat(frames).toString('utf8'));
           requests.push(parsed);
+          if (refusal !== undefined) {
+            response.writeHead(refusal, { 'content-type': 'application/json' }).end('{}');
+            return;
+          }
           const usage = {
             prompt_tokens: 8,
             prompt_tokens_details: { cached_tokens: 0 },
@@ -364,6 +369,12 @@ allow_operations = ["bind", "discover"]
         policyFile,
         env: { RELAVIUM_PROVIDER_LOCAL_FIXTURE_API_KEY: ambient },
       });
+      expect(
+        createGovernedRouteAdapter(admitted, model, {
+          directory,
+          ownerScopeSha256: '1'.repeat(64),
+        }),
+      ).toBeDefined();
       const competitor = openExistingRegistryWriter(join(directory, 'history.db'));
       try {
         const entered = await probeDispatchFence();
@@ -964,6 +975,59 @@ unpriced_grant = { model = "${model}", max_input_tokens = 1024, max_output_token
       const reused = await enter('run', { positionals: [workflowFile], options: {} });
       expect(reused.code, reused.diagnostic).toBe(1);
       expect(requests).toHaveLength(10);
+      // Rebind without either the old one-use grant or an approved price.
+      writeFileSync(policyFile, originalPolicy, { mode: 0o600 });
+      expect(await run('provider.rebind', provider, options)).toMatchObject({ code: 0 });
+      const sends = requests.length;
+      const uncapped = await enter('run', { positionals: [workflowFile], options: {} });
+      expect(uncapped.code, uncapped.diagnostic).toBe(0);
+      expect(requests).toHaveLength(sends + 1);
+      const unpricedHistory = openReadOnlyClient(join(directory, 'history.db'));
+      try {
+        const history = createRunHistoryReader(unpricedHistory.db);
+        const runId = history.listRuns({ status: 'completed' })[0]?.id;
+        if (runId === undefined) throw new Error('Missing workflow usage history.');
+        expect(history.loadRunStateEvents(runId)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ type: 'cost:usage_pending' }),
+            expect.objectContaining({
+              type: 'cost:attempt_settled',
+              model,
+              inputTokens: 8,
+              outputTokens: 3,
+              priced: false,
+            }),
+          ]),
+        );
+      } finally {
+        unpricedHistory.sqlite.close();
+      }
+      writeFileSync(workflowFile, approvalWorkflow);
+      const capped = await enter('run', { positionals: [workflowFile], options: {} });
+      expect(capped.code, capped.diagnostic).not.toBe(0);
+      expect(requests).toHaveLength(sends + 1);
+
+      const uncappedAdapter = resolver.resolveProvider(provider, model);
+      if (uncappedAdapter === undefined) throw new Error('Uncapped route was not loaded.');
+      const nextRoute = vi.fn(adapter.generate);
+      const unpricedChain = new FallbackChain(
+        [
+          { provider: uncappedAdapter, model, maxAttempts: 2 },
+          { provider: { ...adapter, generate: nextRoute }, model, maxAttempts: 1 },
+        ],
+        { keyFor: resolver.keyFor, sleep: () => Promise.resolve() },
+      );
+      refusal = 402;
+      await expect(unpricedChain.generate(req)).rejects.toMatchObject({
+        llmError: { status: 402, code: 'quota_exhausted', retryable: false },
+      });
+      refusal = 429;
+      await expect(unpricedChain.generate(req)).rejects.toMatchObject({
+        llmError: { status: 429, code: 'outcome_unknown', retryable: false },
+      });
+      refusal = undefined;
+      expect(nextRoute).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(sends + 3);
       const beforeLifecycleChange = admitProviderRoute({
         provider,
         route: 'default',

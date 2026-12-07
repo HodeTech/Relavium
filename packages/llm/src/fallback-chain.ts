@@ -1263,6 +1263,7 @@ export class FallbackChain {
       record.providerInvoked &&
       diagnostic.kind !== 'cancelled' &&
       info?.scopedSpend !== undefined &&
+      info.scopedSpend.providerManaged !== true &&
       this.#scopedSpending.get(info)?.receipt?.kind !== 'settled'
     ) {
       diagnostic = scopeUncertain(record.provider).llmError;

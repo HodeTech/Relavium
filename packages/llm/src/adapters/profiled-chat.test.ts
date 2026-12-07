@@ -21,7 +21,7 @@ const structuredReply = {
   model,
   choices: [{ index: 0, finish_reason: 'stop', message: { content: 'pong' } }],
 };
-function adapter(fetch: ProviderFetch, named: boolean | 'deepseek' = false) {
+function adapter(fetch: ProviderFetch, named: boolean | 'deepseek' | 'evren' = false) {
   const definition = ProviderDefinitionV1Schema.parse({
     schema_version: 1,
     id: 'controlled-chat',
@@ -29,8 +29,8 @@ function adapter(fetch: ProviderFetch, named: boolean | 'deepseek' = false) {
     protocol: 'openai-chat',
     base_url: 'https://chat.example.test/api',
     auth: { mode: 'bearer' },
-    ...(named === 'deepseek'
-      ? { compat: { usage_layout: 'deepseek' } }
+    ...(named === 'deepseek' || named === 'evren'
+      ? { compat: { usage_layout: named } }
       : named
         ? {
             preset: 'openai-official-chat-v1',
@@ -83,6 +83,32 @@ async function collect(iterable: AsyncIterable<StreamChunk>) {
 }
 
 describe('portable Chat Completions wire', () => {
+  it('retains terminal EVREN token usage independently of charge evidence', async () => {
+    const usage = {
+      prompt_tokens: 12,
+      prompt_tokens_details: { cached_tokens: 0 },
+      completion_tokens: 3,
+      total_tokens: 15,
+    };
+    const provider = adapter(
+      () =>
+        Promise.resolve(
+          events([
+            event({ content: 'ok' }, 'stop'),
+            { id: 'fixture-stream', model, choices: [], usage },
+          ]),
+        ),
+      'evren',
+    );
+    const stop = (await collect(provider.stream(request, 'fixture'))).find(
+      (chunk) => chunk.type === 'stop',
+    );
+    expect(stop?.usage).toMatchObject({
+      kind: 'complete',
+      usage: { inputTokens: 12, outputTokens: 3 },
+    });
+  });
+
   it('serializes a named profile and protects the exact configured output cap', async () => {
     const send = vi.fn<ProviderFetch>(() => Promise.resolve(Response.json(structuredReply)));
     const provider = adapter(send, true);

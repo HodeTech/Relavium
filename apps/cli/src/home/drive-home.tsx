@@ -110,7 +110,7 @@ import {
   type SessionPersister,
 } from '../chat/persister.js';
 import { loadResolvedConfig } from '../config/load.js';
-import { chatDriverPreferenceFields } from '../config/resolve.js';
+import { requiresVerifiedChatPricing, chatDriverPreferenceFields } from '../config/resolve.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
 import { createStartingModeRuntime, startingModeConfigObserver } from '../chat/starting-mode.js';
 import { readStartupDefault } from '../chat/startup-default.js';
@@ -946,6 +946,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         now,
         env: deps.io.env,
         providers,
+        requiresVerifiedPricing: () => requiresVerifiedChatPricing(selectedChat()),
         catalogMirror: () => startingModes.read(deps.global.cwd).globalConfig?.catalog?.mirror_url,
         ...(ownership === undefined ? {} : { egressWork: ownership.surface.work.work }),
         writeDefault: (model, provider, admit, deployment) =>
@@ -1079,6 +1080,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         providers,
         now,
         directory: globalConfigDir(homeDir),
+        requiresVerifiedPricing: () => requiresVerifiedChatPricing(readEffectiveChat()),
         uuid,
         ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
       }),

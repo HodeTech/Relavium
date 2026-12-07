@@ -224,6 +224,35 @@ describe('operator Settings', () => {
     expect(operations).toEqual(['status', 'update', 'status']);
   });
 
+  it('switches safeguard tabs and restores their selected setting', () => {
+    const settings = rig('safeguards');
+    const content = () => {
+      const { content: value } = settings.step().state;
+      if (value.kind !== 'list') throw new Error('Expected safeguards list.');
+      return value;
+    };
+    expect(content().tabs).toMatchObject({
+      labels: ['All', 'Auto', 'Confinement', 'Reviewer'],
+      selected: 0,
+    });
+    for (let index = 0; index < 3; index += 1) settings.key('', { rightArrow: true });
+    expect(content().tabs?.selected).toBe(3);
+    expect(content().rows.map(({ id }) => id)).toEqual([
+      'reviewer.mode',
+      'reviewer.model',
+      'reviewer.timeout_ms',
+      'reviewer.max_calls_per_session',
+    ]);
+    settings.key('', DOWN);
+    const focused = visibleRows(settings.step().state)[settings.step().state.selected]?.id;
+    settings.key('', { leftArrow: true });
+    expect(content().tabs?.selected).toBe(2);
+    expect(content().rows.some(({ id }) => id.includes('node_test_confinement'))).toBe(true);
+    settings.key('', { rightArrow: true });
+    expect(visibleRows(settings.step().state)[settings.step().state.selected]?.id).toBe(focused);
+    expect(existsSync(globalConfigPath(home))).toBe(false);
+  });
+
   it('offers the Node confinement opt-in after the managed profile check settles', async () => {
     const unavailable = rig('safeguards');
     const content = unavailable.step().state.content;

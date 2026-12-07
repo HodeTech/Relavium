@@ -19,6 +19,7 @@ type RouteState =
   | 'reviewed'
   | 'approval_expired'
   | 'disabled'
+  | 'withdrawn'
   | 'removed';
 
 function routeState(
@@ -48,8 +49,9 @@ export function readConnectionInventory(db: Db, now: number, registryScope?: str
     routes.set(route, approvalRevision);
     saved.set(provider, routes);
   }
+  const pending = new Set(keys?.pendingProviders ?? []);
   const cleanup = new Set([
-    ...(keys?.pendingProviders ?? []),
+    ...pending,
     ...(keys?.bindings
       .filter(({ retiredAt }) => retiredAt !== null)
       .map(({ provider }) => provider) ?? []),
@@ -96,9 +98,14 @@ export function readConnectionInventory(db: Db, now: number, registryScope?: str
               state === 'reviewed' &&
               approval?.authority.kind === 'interactive' &&
               approval.authority.credentialSource === 'keychain',
-            hasRetainedKey: retained.get(definition.id)?.has(id) === true,
+            canDiscoverWithPolicy:
+              state === 'reviewed' &&
+              approval?.authority.kind === 'policy' &&
+              approval.authority.operations.includes('discover'),
+            hasRetainedKey:
+              retained.get(definition.id)?.has(id) === true || pending.has(definition.id),
             modelCount: counts.get(id) ?? 0,
-            ...(access === undefined ? {} : { access }),
+            access,
           };
         });
       const currentRoutes = new Set(routes.map(({ id }) => id));
@@ -188,6 +195,8 @@ export function connectionRouteLabel(state: RouteState): string {
   switch (state) {
     case 'disabled':
       return 'Disabled';
+    case 'withdrawn':
+      return 'Withdrawn by catalog';
     case 'removed':
       return 'Removed';
     case 'draft':

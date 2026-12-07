@@ -57,6 +57,7 @@ import {
   admitProviderRoute,
   assertProviderRouteCatalogTrust,
   ProviderRouteAdmissionError,
+  readProviderRouteWithdrawals,
 } from '../providers/approved-route.js';
 import {
   connectionRouteLabel,
@@ -100,6 +101,11 @@ import {
   lifecycleEffect,
   lifecycleRepair,
 } from '../providers/provider-lifecycle.js';
+import {
+  ACCOUNT_OBSERVATION_TTL_MS,
+  createProviderAccountObservations,
+  supportsProviderAccountObservation,
+} from '../providers/provider-account-observations.js';
 import { prepareProviderRouteReview, routeReviewPages } from '../providers/route-preview.js';
 import {
   NATIVE_PROMPT_BACK,
@@ -183,6 +189,7 @@ interface ProviderSetupPorts {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly providers: ProviderResolver;
   readonly egressWork?: EgressWorkOptions;
+  readonly requiresVerifiedPricing?: () => boolean;
   readonly localPresence?: typeof findLocalProviderHints;
   readonly catalogMirror?: () => string | undefined;
   readonly writeDefault: (
@@ -212,8 +219,49 @@ export const PROVIDER_CONNECTION_OPTIONS = '\u0000provider-connection-options';
 export const MANAGE_PROVIDER_CONNECTIONS = '\u0000manage-provider-connections';
 export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const directory = globalConfigDir(ports.home);
+  const accountObservations = createProviderAccountObservations(ports.now);
   const catalogProfile = () => catalogChannelProfile('stable', ports.catalogMirror?.());
-  const list = () => readLocalConnectionInventory(ports.db, ports.now(), directory);
+  const list = () => {
+    const connections = readLocalConnectionInventory(ports.db, ports.now(), directory);
+    const profile = catalogProfile();
+    if (profile === undefined || connections.length === 0) return connections;
+    try {
+      const withdrawals = new Set(
+        readProviderRouteWithdrawals(
+          ports.db,
+          directory,
+          profile,
+          ports.now,
+          new AbortController().signal,
+        ).map(({ kind, id }) => `${kind}:${id}`),
+      );
+      if (withdrawals.size === 0) return connections;
+      return connections.map((connection) => {
+        if (connection.state !== 'enabled') return connection;
+        const routes = connection.routes.map((route) =>
+          withdrawals.has(`provider:${connection.name}`) ||
+          withdrawals.has(`route:${connection.name}/${route.id}`)
+            ? {
+                ...route,
+                state: 'withdrawn' as const,
+                access: undefined,
+                canSaveKey: false,
+                canDiscoverWithPolicy: false,
+              }
+            : route,
+        );
+        return {
+          ...connection,
+          routes,
+          hasCurrentKey: routes.some(({ access }) => access === 'saved-key'),
+        };
+      });
+    } catch (error) {
+      if (error instanceof ProviderRouteAdmissionError && error.reason === 'registry_unavailable')
+        return connections;
+      throw error;
+    }
+  };
   let refreshedDirectory:
     | {
         readonly mirror: string | undefined;
@@ -600,21 +648,25 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     const provider = suggestedProviderId(preset?.id ?? name, 'local-server');
     if (preset?.responding !== true)
       ui.flow.note(
-        'Find the port in your runtime’s server settings. Include /v1 for a compatible API.',
+        preset === undefined
+          ? 'Find the port in your runtime’s server settings. Include /v1 for a compatible API.'
+          : `Press Enter for ${preset.base}, or type a different local address.`,
       );
-    const address =
+    const addressFor = (value: string) => value.trim() || preset?.base || '';
+    const writtenAddress =
       preset?.responding === true
         ? preset.base
         : await ui.prompt.text({
-            message:
-              'Exact local API base (e.g. ' + (preset?.base ?? 'http://127.0.0.1:11434/v1') + ')',
+            message: 'Local API address',
             validate: (value) =>
-              localAddress(provider, name, value).success && !containsCredentialText(value)
+              localAddress(provider, name, addressFor(value)).success &&
+              !containsCredentialText(addressFor(value))
                 ? undefined
                 : 'Use a loopback URL with its exact API path and port.',
             escape: 'back',
           });
-    if (typeof address !== 'string') return undefined;
+    if (typeof writtenAddress !== 'string') return undefined;
+    const address = addressFor(writtenAddress);
     const definition = localAddress(provider, name, address);
     if (!definition.success || containsCredentialText(address)) return undefined;
     const observed = await discoverLocalModel(definition.data, ui);
@@ -767,7 +819,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         const archived = list().find(({ name }) => name === id);
         if (
           (archived?.hasKey === true || archived?.cleanupPending === true) &&
-          !(await removeConnection(id, definition.name, ui))
+          (await removeConnection(id, definition.name, ui)) !== true
         )
           return undefined;
       }
@@ -1038,6 +1090,79 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     }
   };
 
+  const admitAccountRoute = (provider: string, route: string, profile = catalogProfile()) => {
+    const policyFile = ports.env['RELAVIUM_PROVIDER_BINDING_POLICY'];
+    return admitProviderRoute(
+      {
+        provider,
+        route,
+        directory,
+        home: ports.home,
+        cwd: ports.cwd,
+        env: ports.env,
+        operation: 'discover',
+        ...(policyFile === undefined || policyFile === '' ? {} : { policyFile }),
+      },
+      { ...(profile === undefined ? {} : { catalogProfile: profile }), now: ports.now },
+    );
+  };
+
+  const viewAccountUsage = async (
+    provider: string,
+    route: string,
+    displayName: string,
+    ui: PortableProviderPrompt,
+  ) => {
+    let refreshFailed = false;
+    for (;;) {
+      ui.assertAdmitting();
+      let connection;
+      try {
+        connection = admitAccountRoute(provider, route);
+      } catch (error) {
+        if (!(error instanceof ProviderRouteAdmissionError)) throw error;
+        ui.flow.note('Account usage is unavailable. Reopen the connection to check its access.');
+        return;
+      }
+      const supported = supportsProviderAccountObservation(connection);
+      const observation = supported ? accountObservations.peek(connection) : undefined;
+      const details =
+        observation === undefined
+          ? [
+              supported
+                ? 'Refresh to check the balance and limits reported by this provider.'
+                : 'Account balance and quota are unavailable for this connection.',
+            ]
+          : [
+              `Credit balance · ${observation.remainingCredits === undefined ? 'Unavailable' : observation.remainingCredits + ' CR'}`,
+              `Daily tokens remaining · ${observation.dailyRemainingTokens?.toLocaleString() ?? 'Unavailable'}`,
+              `Daily reset · ${observation.dailyResetAt === undefined ? 'Unavailable' : new Date(observation.dailyResetAt).toISOString()}`,
+              `Checked ${new Date(observation.observedAt).toISOString()}${ports.now() - observation.observedAt >= ACCOUNT_OBSERVATION_TTL_MS ? ' · Stale' : ''}`,
+              'Your provider enforces account limits when you send a request.',
+            ];
+      const choice = await ui.prompt.select({
+        message: `${displayName} · Account usage`,
+        details: refreshFailed ? ['Could not refresh account usage.', ...details] : details,
+        options: [
+          ...(supported ? [{ value: 'refresh', label: 'Refresh account usage' }] : []),
+          { value: 'back', label: 'Back to connection' },
+        ],
+        escape: 'back',
+      });
+      if (choice !== 'refresh') return;
+      ui.assertAdmitting();
+      ui.flow.busy('Checking account usage');
+      try {
+        const current = admitAccountRoute(provider, route);
+        refreshFailed =
+          (await accountObservations.refresh(current, ui.signal, ports.egressWork)) === undefined;
+      } catch {
+        if (ui.signal.aborted) return;
+        refreshFailed = true;
+      }
+    }
+  };
+
   const refreshRoute = async (
     provider: string,
     route: string,
@@ -1054,21 +1179,11 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       if (expected === undefined) ui.flow.note(next.message);
       return next;
     };
-    const policyFile = ports.env['RELAVIUM_PROVIDER_BINDING_POLICY'];
-    const profile = expected?.catalogProfile ?? catalogProfile();
     try {
-      const connection = admitProviderRoute(
-        {
-          provider,
-          route,
-          directory,
-          home: ports.home,
-          cwd: ports.cwd,
-          env: ports.env,
-          operation: 'discover',
-          ...(policyFile === undefined || policyFile === '' ? {} : { policyFile }),
-        },
-        { ...(profile === undefined ? {} : { catalogProfile: profile }), now: ports.now },
+      const connection = admitAccountRoute(
+        provider,
+        route,
+        expected?.catalogProfile ?? catalogProfile(),
       );
       if (
         expected !== undefined &&
@@ -1122,6 +1237,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
 
   const runnableChatModels = (draft: ProviderDraft, route: string, db: Db = ports.db) => {
     const now = ports.now();
+    const requiresVerifiedPricing = ports.requiresVerifiedPricing?.() === true;
     const inspection = ports.providers.inspectReviewedRoute?.(draft.definition.id, route);
     const prices = inspection?.modelPrices?.(db, now);
     if (inspection === undefined || prices === undefined) return [];
@@ -1150,10 +1266,11 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         )
           return false;
         const profile = resolveProviderProfile(draft.definition, route, model.id);
+        const price = prices(model.id);
         return (
           (profile?.protocol === 'openai-chat' || profile?.protocol === 'openai-responses') &&
-          profile.compat.usage_layout !== 'evren' &&
-          prices(model.id).selectable
+          price.selectable &&
+          (!requiresVerifiedPricing || price.kind !== 'unpriced')
         );
       }) ?? []
     );
@@ -1353,23 +1470,29 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     await replaceDefinition(draft, candidate.definition, ui);
   };
 
-  const importRevision = async (provider: string, ui: PortableProviderPrompt): Promise<void> => {
+  const importRevision = async (
+    provider: string,
+    ui: PortableProviderPrompt,
+  ): Promise<typeof NATIVE_PROMPT_BACK | void> => {
     const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
     if (draft === undefined) return;
     const file = await ui.prompt.text({
       message: 'Updated provider definition file',
       escape: 'back',
     });
-    if (typeof file !== 'string') return;
+    if (typeof file !== 'string') return file === NATIVE_PROMPT_BACK ? file : undefined;
     const candidate = readProviderDefinition(file, ports.cwd);
     if (!candidate.valid || candidate.definition.id !== provider) {
       ui.flow.note('Choose a valid definition with the existing provider ID.');
       return;
     }
-    await replaceDefinition(draft, candidate.definition, ui);
+    if (!(await replaceDefinition(draft, candidate.definition, ui))) return NATIVE_PROMPT_BACK;
   };
 
-  const exportDefinition = async (provider: string, ui: PortableProviderPrompt): Promise<void> => {
+  const exportDefinition = async (
+    provider: string,
+    ui: PortableProviderPrompt,
+  ): Promise<typeof NATIVE_PROMPT_BACK | void> => {
     const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
     if (draft === undefined || containsCredentialText(draft.definition)) return;
     const file = await ui.prompt.text({
@@ -1380,7 +1503,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           : undefined,
       escape: 'back',
     });
-    if (typeof file !== 'string' || containsCredentialText(file)) return;
+    if (typeof file !== 'string') return file === NATIVE_PROMPT_BACK ? file : undefined;
+    if (containsCredentialText(file)) return;
     const format = definitionFormatFromPath(file);
     if (format === undefined) return;
     const text = renderProviderDefinition(draft.definition, format);
@@ -1437,6 +1561,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   };
 
   const removeConnection = async (provider: string, name: string, ui: PortableProviderPrompt) => {
+    let back = false;
     const result = await changeProviderLifecycle(
       directory,
       provider,
@@ -1452,12 +1577,14 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           initialValue: 'cancel',
           escape: 'back',
         });
+        back = answer === NATIVE_PROMPT_BACK;
         return answer === 'remove';
       },
       ui.assertAdmitting,
       () => ui.flow.committedNote?.('Connection removed. Checking saved key cleanup.'),
     );
-    if (result.kind === 'cancelled' || ui.signal.aborted) return false;
+    if (result.kind === 'cancelled' || ui.signal.aborted)
+      return back && !ui.signal.aborted ? NATIVE_PROMPT_BACK : false;
     const saved = result.kind === 'saved';
     const pending = saved && 'cleanupPending' in result && result.cleanupPending;
     await ui.prompt.select({
@@ -1498,20 +1625,26 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         value: 'key',
         label: entry.access === 'saved-key' ? 'Replace API key' : 'Save API key',
       };
+      const refresh = { value: 'refresh', label: 'Refresh account models' };
       const use = [
-        { value: 'refresh', label: 'Refresh account models' },
+        refresh,
+        { value: 'account_usage', label: 'Account usage' },
         { value: 'default', label: 'Choose a default model' },
         ...(managedByCatalog ? [] : [{ value: 'add_model', label: 'Add local model by ID' }]),
       ];
       const credentials = entry.canSaveKey ? [key] : [];
       const setup =
-        entry.state !== 'reviewed'
-          ? [review]
-          : entry.requiresKey && entry.access !== 'saved-key'
-            ? [...credentials, review]
-            : [...use, ...credentials, review];
+        entry.state === 'removed' || entry.state === 'withdrawn'
+          ? []
+          : entry.state !== 'reviewed'
+            ? [review]
+            : entry.requiresKey && entry.access !== 'saved-key'
+              ? entry.canDiscoverWithPolicy && ports.env['RELAVIUM_PROVIDER_BINDING_POLICY']
+                ? [refresh, review]
+                : [...credentials, review]
+              : [...use, ...credentials, review];
       const options = [
-        ...(entry.state === 'removed' || entry.state === 'disabled' ? [] : setup),
+        ...setup,
         ...(entry.hasRetainedKey ? [{ value: 'remove_key', label: 'Remove API key' }] : []),
       ];
       if (options.length === 0) return NATIVE_PROMPT_BACK;
@@ -1524,10 +1657,24 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       if (choice === NATIVE_PROMPT_BACK) return NATIVE_PROMPT_BACK;
       previous = typeof choice === 'string' ? choice : undefined;
       if (choice === 'review') await reviewRoute(provider, route, ui);
-      else if (choice === 'key')
-        await changePortableProviderKey(directory, provider, route, choice, ui);
-      else if (choice === 'remove_key') await removeKey(provider, route, ui);
+      else if (choice === 'key') {
+        const saved = await changePortableProviderKey(directory, provider, route, choice, ui);
+        if (saved?.kind === 'saved') {
+          const prices = ports.providers
+            .inspectReviewedRoute?.(provider, route)
+            ?.modelPrices?.(ports.db, ports.now());
+          const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
+          if (
+            draft !== undefined &&
+            runnableChatModels(draft, route).some(({ id }) => prices?.(id).kind === 'unpriced')
+          )
+            ui.flow.note(
+              'Some charges cannot be verified by Relavium. Your provider’s billing terms apply.',
+            );
+        }
+      } else if (choice === 'remove_key') await removeKey(provider, route, ui);
       else if (choice === 'refresh') await refreshRoute(provider, route, ui);
+      else if (choice === 'account_usage') await viewAccountUsage(provider, route, displayName, ui);
       else if (choice === 'add_model') await addModel(provider, route, ui);
       else if (choice === 'default') {
         const result = await chooseDefault(provider, route, ui);
@@ -1715,9 +1862,15 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       }
     }
     const confirmedIds = checked.kind === 'complete' ? checked.modelIds : undefined;
-    const canChoose =
-      confirmedIds !== undefined &&
-      runnableChatModels(draft, route).some(({ id }) => confirmedIds.has(id));
+    const runnable =
+      confirmedIds === undefined
+        ? []
+        : runnableChatModels(draft, route).filter(({ id }) => confirmedIds.has(id));
+    const canChoose = runnable.length > 0;
+    const prices = ports.providers
+      .inspectReviewedRoute?.(provider, route)
+      ?.modelPrices?.(ports.db, ports.now());
+    const hasUnverifiedCharge = runnable.some(({ id }) => prices?.(id).kind === 'unpriced');
     const next = await finishPrompt.select({
       message:
         checked.kind === 'complete'
@@ -1727,12 +1880,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         checked.kind === 'unsupported'
           ? 'This endpoint has no configured account listing. The saved key has not been checked.'
           : `The provider listed ${checked.modelIds.size} ${checked.modelIds.size === 1 ? 'declared model' : 'declared models'} for this ${needsKey ? 'key' : 'connection'}.`,
-        ...(!canChoose
-          ? [
-              definition.billing?.class === 'credits'
-                ? 'Chat requires a qualified credit tariff and usage profile for this connection.'
-                : 'No model is ready for chat. Open /models to see what is missing.',
-            ]
+        ...(!canChoose ? ['Open /models to check model availability for this connection.'] : []),
+        ...(hasUnverifiedCharge
+          ? ['Some charges cannot be verified by Relavium. Your provider’s billing terms apply.']
           : []),
       ],
       options: [
@@ -1782,7 +1932,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           ...promptSection(
             'Account and models',
             connection.routes
-              .filter(({ hasRetainedKey }) => connection.state === 'enabled' || hasRetainedKey)
+              .filter(({ hasRetainedKey }) => connection.state !== 'removed' || hasRetainedKey)
               .map((entry) => ({
                 value: entry.id,
                 label: entry.id === 'default' ? 'Default connection' : entry.id,
@@ -1867,20 +2017,22 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           : connectReviewedAccount(selected, ui);
       }
       if (route === '\u0000export') {
-        await exportDefinition(provider, ui);
+        if ((await exportDefinition(provider, ui)) === NATIVE_PROMPT_BACK) continue;
         return undefined;
       }
       if (route === '\u0000replace') {
-        await importRevision(provider, ui);
+        if ((await importRevision(provider, ui)) === NATIVE_PROMPT_BACK) continue;
         return undefined;
       }
       if (route === '\u0000remove') {
-        await removeConnection(provider, connection.displayName, ui);
+        if ((await removeConnection(provider, connection.displayName, ui)) === NATIVE_PROMPT_BACK)
+          continue;
         return undefined;
       }
       const target =
         route === '\u0000enable' ? 'enabled' : route === '\u0000disable' ? 'disabled' : undefined;
       if (target !== undefined) {
+        let back = false;
         const result = await changeProviderLifecycle(
           directory,
           provider,
@@ -1896,10 +2048,12 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
               initialValue: 'cancel',
               escape: 'back',
             });
+            back = confirmation === NATIVE_PROMPT_BACK;
             return confirmation === 'confirm';
           },
           ui.assertAdmitting,
         );
+        if (result.kind === 'cancelled' && back && !ui.signal.aborted) continue;
         if (result.kind !== 'cancelled')
           ui.flow.note(
             result.kind === 'saved'

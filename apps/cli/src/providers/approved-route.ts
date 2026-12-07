@@ -149,10 +149,32 @@ export function assertProviderRouteCatalogTrust(
   now: () => number,
   signal: AbortSignal,
 ): void {
-  if (profile === undefined) return;
+  const retained = readProviderRouteWithdrawals(db, input.directory, profile, now, signal);
+  if (
+    retained.some(
+      ({ kind, id }) =>
+        (kind === 'provider' && id === input.provider) ||
+        (kind === 'route' && id === `${input.provider}/${input.route}`) ||
+        (kind === 'model' &&
+          input.model !== undefined &&
+          id === `${input.provider}/${input.route}/${input.model}`),
+    )
+  )
+    fail('route_withdrawn');
+}
+
+/** Read the same retained withdrawals for a connection browser or dispatch. */
+export function readProviderRouteWithdrawals(
+  db: Db | TxDb,
+  directory: string,
+  profile: CatalogChannelProfile | undefined,
+  now: () => number,
+  signal: AbortSignal,
+) {
+  if (profile === undefined) return [];
   try {
-    const retained = readCatalogWithdrawals({
-      directory: join(input.directory, 'catalog-objects'),
+    return readCatalogWithdrawals({
+      directory: join(directory, 'catalog-objects'),
       store: createSignedCatalogTrustReader(db),
       policy: {
         ...profile,
@@ -161,17 +183,6 @@ export function assertProviderRouteCatalogTrust(
       now,
       signal,
     });
-    if (
-      retained.some(
-        ({ kind, id }) =>
-          (kind === 'provider' && id === input.provider) ||
-          (kind === 'route' && id === `${input.provider}/${input.route}`) ||
-          (kind === 'model' &&
-            input.model !== undefined &&
-            id === `${input.provider}/${input.route}/${input.model}`),
-      )
-    )
-      fail('route_withdrawn');
   } catch (error) {
     if (
       error instanceof CatalogWireError ||
