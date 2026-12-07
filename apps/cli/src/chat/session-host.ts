@@ -90,6 +90,8 @@ import {
   createProviderResolver,
   missingKeyMessage,
   providerHasKey,
+  unavailableProviderConnection,
+  unavailableProviderMessage,
   type ProviderResolver,
 } from '../engine/providers.js';
 import { assembleToolEnv, clampChatTier, wiredToolIds } from '../engine/tool-host/assemble.js';
@@ -2092,6 +2094,15 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   validateSessionAgentPrompt(agent);
   const invocationInputs = admitInvocationInputs(agent, input.invocationInputs, input.variables);
   assertPrintAgentMcpAdmission(opts, agent);
+  const unavailable = unavailableProviderConnection(agent, providers);
+  if (unavailable !== undefined)
+    throw new CliError(
+      'invalid_invocation',
+      unavailableProviderMessage(
+        unavailable,
+        providers.credentialSurface ?? (opts.noticeSurface === 'tui' ? 'standalone-chat' : 'shell'),
+      ),
+    );
   assertProviderKey(agent, hasKey, providers.credentialSurface);
   const mcpArtifact = opts.mcpArtifact ?? artifact;
   const context: SessionContext = {
@@ -2639,8 +2650,32 @@ export async function buildResumedChatSession(
     );
   }
   validateSessionAgentPrompt(agent);
-  const providers = opts.providers ?? createProviderResolver();
-  const missingKeyProvider = providerHasKey(providers, agent.provider) ? undefined : agent.provider;
+  const resolver = opts.providers ?? createProviderResolver();
+  const unavailable = unavailableProviderConnection(agent, resolver);
+  const connectionNotice =
+    unavailable === undefined
+      ? undefined
+      : unavailableProviderMessage(
+          unavailable,
+          resolver.credentialSurface ??
+            (opts.noticeSurface === 'tui' ? 'standalone-chat' : 'shell'),
+        );
+  if (connectionNotice !== undefined && opts.deferMissingKey !== true)
+    throw new CliError('invalid_invocation', connectionNotice);
+  // A disconnected interactive resume can open the transcript and reseat through /models.
+  // Retain the refusal on this host so a later connection still needs a fresh tool/route build.
+  const providers: ProviderResolver =
+    unavailable === undefined
+      ? resolver
+      : {
+          ...resolver,
+          resolveProvider: (id) =>
+            id === unavailable.provider ? undefined : resolver.resolveProvider(id),
+        };
+  const missingKeyProvider =
+    unavailable !== undefined || providerHasKey(providers, agent.provider)
+      ? undefined
+      : agent.provider;
   if (missingKeyProvider !== undefined && opts.deferMissingKey !== true) {
     throw new CliError(
       'invalid_invocation',
@@ -2718,10 +2753,18 @@ export async function buildResumedChatSession(
   // The artifact label is the SESSION, not a file. A resume runs the agent SNAPSHOT frozen at session start,
   // so the file the agent originally came from may have changed or be gone — naming it would tell the user to
   // go review bytes that are not what is about to run (ADR-0084 §7).
-  const mcp = await connectAgentMcp(
-    agent.mcp_servers,
-    mcpOptionsFor(opts, opts.mcpArtifact ?? `resumed session ${record.id}`, context.workingDir),
-  );
+  const mcp =
+    unavailable === undefined
+      ? await connectAgentMcp(
+          agent.mcp_servers,
+          mcpOptionsFor(
+            opts,
+            opts.mcpArtifact ?? `resumed session ${record.id}`,
+            context.workingDir,
+          ),
+        )
+      : undefined;
+  if (connectionNotice !== undefined) opts.onListenerError?.(connectionNotice);
 
   let outputStore: SessionOutputStore | undefined;
   try {

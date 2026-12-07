@@ -243,7 +243,9 @@ until the host admits the credential binding and the runtime qualifies the
 connection. The approval stores neither a credential value nor a credential
 reference. The approval transaction assigns the operator's stable provider
 UUID when it first records or reconfirms an admitted review. The UUID stays
-the same across later drafts and route revisions. The
+the same across later drafts and route revisions. A registry awaiting migration
+keeps existing drafts and approvals readable. Re-import the definition to
+apply the migration before recording or reconfirming an approval. The
 [database contract](database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed)
 owns its persistence.
 
@@ -295,6 +297,15 @@ an absent key have distinct diagnostics. A failed keychain read never
 searches unrelated environment names. Attach one owned header at dispatch.
 Known vendor credential names remain reserved outside the matching official
 route.
+
+Launch checks the keyless connection of the primary and every declared
+fallback before sampling provider credentials or attaching tools. A required
+workflow node includes a connection repair in its refusal. If a branch can
+skip a disconnected agent, the workflow can start and leaves that agent's
+MCP connections idle. Resumed workflows preserve the frozen grants and skip
+MCP startup for disconnected agents. Interactive chat can restore their
+transcripts and choose a new model, while a scripted resume requires an
+available connection.
 
 The host admits egress in this order: resolve provider/model/route, check
 caller scope and current grant/registration state, prove output and budget

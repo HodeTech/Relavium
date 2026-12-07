@@ -56,6 +56,7 @@ import {
   connectWorkflowMcp,
   type StdioConsentGate,
   surfaceMcpSkipped,
+  workflowDeclaresMcp,
 } from '../engine/mcp-servers.js';
 import { buildMediaEngineWiring } from '../engine/media-wiring.js';
 import { readUserPricingOverlay } from '../engine/pricing-overlay.js';
@@ -63,6 +64,7 @@ import {
   assertRequiredProviderConnections,
   createProviderResolver,
   neededProviderIds,
+  unavailableWorkflowProviderConnections,
   type ProviderResolver,
 } from '../engine/providers.js';
 import type { OpenedHistory } from '../history/open.js';
@@ -597,15 +599,19 @@ export async function prepareRun(
   lifetime.checkpoint();
   // Preserve injected precedence, sharing the admitted run's resolver with provider preflight.
   const providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
-  assertRequiredProviderConnections(def, providers);
-  for (const line of advisoryLines(
-    checkAuthoredWorkflow(
-      def,
-      homeDir,
-      (provider) => providers.endpointKind?.(provider) === 'custom',
-    ),
-  ))
-    deps.io.writeErr(line);
+  const advisories = checkAuthoredWorkflow(
+    def,
+    homeDir,
+    (provider) => providers.endpointKind?.(provider) === 'custom',
+  );
+  const unavailable = unavailableWorkflowProviderConnections(def, providers);
+  assertRequiredProviderConnections(
+    def,
+    unavailable,
+    advisories,
+    deps.noticeSurface === 'tui' ? 'home' : 'shell',
+  );
+  for (const line of advisoryLines(advisories)) deps.io.writeErr(line);
   lifetime.checkpoint();
 
   // Pre-flight provider keys: surface a missing key for an inline agent's PRIMARY provider as a clean
@@ -623,10 +629,12 @@ export async function prepareRun(
   // them fail-loud (a connect/discovery failure is an exit-2 CliError, cause stripped), and rewrite the
   // workflow so each inline agent's grant includes ONLY its own servers' discovered tools. `undefined` ⇒ no
   // inline agent declared a server. The spawned children are torn down by the host's release.
+  const skipAgents = new Set(unavailable.keys());
   const mcpRuntime =
-    privateSource === undefined
+    privateSource === undefined && workflowDeclaresMcp(def, skipAgents)
       ? await resources.connectMcp(() =>
           connectWorkflowMcp(def, {
+            skipAgents,
             ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
             cwd: deps.global.cwd,
             connectSignal: lifetime.signal,

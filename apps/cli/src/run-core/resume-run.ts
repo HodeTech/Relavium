@@ -51,7 +51,11 @@ import {
 } from '../engine/mcp-servers.js';
 import { buildMediaEngineWiring, type MediaEngineWiring } from '../engine/media-wiring.js';
 import { readBudgetPricingOverlay, readUserPricingOverlay } from '../engine/pricing-overlay.js';
-import { createProviderResolver, type ProviderResolver } from '../engine/providers.js';
+import {
+  createProviderResolver,
+  unavailableWorkflowProviderConnections,
+  type ProviderResolver,
+} from '../engine/providers.js';
 import { assertBudgetDecision, resumeCommandBase, selectBudgetGate } from '../gate/budget.js';
 import { assertDecisionFitsGateType } from '../gate/decision.js';
 import { acquireNativeResource } from '../process/acquire-native-resource.js';
@@ -413,10 +417,14 @@ export async function resumeRun(
       ),
       customRoute: (provider) => providers.endpointKind?.(provider) === 'custom',
     });
-  // A budget rejection is fatal and dispatches no agent. Do not spawn tools merely to reject it.
+  // A budget rejection dispatches no agent. On continuation keep the frozen
+  // grants for disconnected agents while acquiring tools only for viable plans.
+  const skipAgents = rejectsBudget
+    ? undefined
+    : new Set(unavailableWorkflowProviderConnections(workflow, providers).keys());
   const mcpRuntime =
-    workflowDeclaresMcp(workflow) && !rejectsBudget
-      ? await connectResumeMcp(ctx, { workflow, saveToRoot, keys })
+    skipAgents !== undefined && workflowDeclaresMcp(workflow, skipAgents)
+      ? await connectResumeMcp(ctx, { workflow, saveToRoot, keys, skipAgents })
       : undefined;
 
   const engine = await buildResumeEngine(ctx, {
@@ -611,6 +619,7 @@ async function connectResumeMcp(
     readonly workflow: WorkflowDefinition;
     readonly saveToRoot: string;
     readonly keys: ResumeKeys | undefined;
+    readonly skipAgents: ReadonlySet<string>;
   },
 ): Promise<WorkflowMcpRuntime | undefined> {
   const { runId, deps, host, ports, lifetime, resources, nativeProcesses } = ctx;
@@ -619,6 +628,7 @@ async function connectResumeMcp(
       ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
       cwd: input.saveToRoot,
       preserveFrozenGrants: true,
+      skipAgents: input.skipAgents,
       connectSignal: lifetime.signal,
       assertAdmitting: () => lifetime.checkpoint(),
       onFailure: (cause) => {

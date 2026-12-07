@@ -63,7 +63,7 @@ import { collectAgentCeilingIssues, collectTurnLimitIssues } from '../limits.js'
 import { markUntrusted, unwrapUntrusted, type Untrusted } from '../tools/untrusted.js';
 import { admitInvocationInputs, invocationFrame } from './session-context.js';
 import { authoredSystemPrompt, type AuthoredSystemPrompt } from './authored-system-prompt.js';
-import { missingProviderConnection } from './provider-resolution.js';
+import { missingProviderConnection, resolveProviderConnection } from './provider-resolution.js';
 import { buildTurnMessages, type RequestMessageDecoration } from './turn-messages.js';
 import {
   noRequestContext,
@@ -2014,7 +2014,7 @@ export class AgentSession {
         input.model !== this.#agent.model)
     )
       return { kind: 'failed', message: 'text perspectives require the active bound turn' };
-    const provider = this.#deps.resolveProvider(this.#agent.provider);
+    const provider = resolveProviderConnection(this.#deps, this.#agent.provider);
     if (provider === undefined)
       return { kind: 'failed', message: missingProviderConnection(this.#agent.provider).message };
     if (
@@ -2826,7 +2826,7 @@ export class AgentSession {
   #resolvePlan(): PlanResult {
     if (this.#plan !== undefined) return this.#plan;
     const agent = this.#agent;
-    const primary = this.#deps.resolveProvider(agent.provider);
+    const primary = resolveProviderConnection(this.#deps, agent.provider);
     if (primary === undefined) {
       this.#plan = { ok: false, ...missingProviderConnection(agent.provider) };
       return this.#plan;
@@ -2844,7 +2844,7 @@ export class AgentSession {
       { provider: primary, model: agent.model, maxAttempts: SESSION_PRIMARY_MAX_ATTEMPTS },
     ];
     for (const entry of agent.fallback_chain ?? []) {
-      const provider = this.#deps.resolveProvider(entry.provider);
+      const provider = resolveProviderConnection(this.#deps, entry.provider);
       if (provider === undefined) {
         this.#plan = { ok: false, ...missingProviderConnection(entry.provider, true) };
         return this.#plan;

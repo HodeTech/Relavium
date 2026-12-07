@@ -26,7 +26,7 @@ import {
   mkdirSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 
 import {
   BudgetExceededError,
@@ -1383,6 +1383,34 @@ describe('buildChatSession + MCP host wiring (2.R)', () => {
     expect(startMcpClient).not.toHaveBeenCalled();
   });
 
+  it('refuses an unavailable authored fallback before checking the primary key or MCP', async () => {
+    const hasKey = vi.fn(() => true);
+    const consentGate = vi.fn(() => Promise.resolve(new Map()));
+    const startMcpClient = vi.fn(() => Promise.reject(new Error('must not start')));
+    const path = writeMcpAgent();
+    try {
+      writeFileSync(
+        path,
+        readFileSync(path, 'utf8') +
+          'fallback_chain: [{ provider: example-relay, model: example/Exact-Model, max_attempts: 1 }]\n',
+      );
+      await expect(
+        build({
+          agentRef: path,
+          oneShot: true,
+          providers: { ...scriptedResolver([textTurn('unused')]), hasKey },
+          consentGate,
+          startMcpClient,
+        }),
+      ).rejects.toThrow(/Fallback provider 'example-relay' has no active connection/u);
+      expect(hasKey).not.toHaveBeenCalled();
+      expect(consentGate).not.toHaveBeenCalled();
+      expect(startMcpClient).not.toHaveBeenCalled();
+    } finally {
+      rmSync(dirname(path), { recursive: true, force: true });
+    }
+  });
+
   it('grants the discovered tool, routes a call to the connection by original name, and tears it down', async () => {
     const calls: { name: string; args: unknown }[] = [];
     let closed = 0;
@@ -1633,6 +1661,56 @@ describe('buildResumedChatSession (2.N)', () => {
     createdAt: ISO,
     updatedAt: ISO,
     ...overrides,
+  });
+
+  it('keeps disconnected interactive history readable without reconnecting tools or calling a model', async () => {
+    const hasKey = vi.fn(() => true);
+    const keyFor = vi.fn(() => 'local-fixture');
+    const startMcpClient = vi.fn(() => Promise.reject(new Error('must not start')));
+    const onListenerError = vi.fn();
+    const saved = record({
+      agentSnapshot: {
+        ...RESUME_AGENT,
+        provider: 'example-relay',
+        model: 'example/Exact-Model',
+        mcp_servers: [{ id: 'fixture', transport: 'stdio', command: 'fixture' }],
+      },
+    });
+    const options = {
+      requestContext: 'none',
+      instructions: noInstructions,
+      chat: EMPTY_CHAT,
+      record: saved,
+      messages: [
+        message(0, 'user', 'previous question'),
+        message(1, 'assistant', 'previous reply'),
+      ],
+      now: () => Date.parse(ISO),
+      providers: { ...scriptedResolver([textTurn('unused')]), hasKey, keyFor },
+      startMcpClient,
+      onListenerError,
+    } satisfies Parameters<typeof buildRestoredSession>[0];
+    await expect(buildRestoredSession(options)).rejects.toThrow(/no active connection/u);
+    const built = await buildResumedChatSession({
+      ...options,
+      deferMissingKey: true,
+      noticeSurface: 'tui',
+    });
+    expect(built.nextSequenceNumber).toBe(2);
+    expect(built.agent.model).toBe('example/Exact-Model');
+    expect(onListenerError).toHaveBeenCalledWith(
+      expect.stringContaining('choose an available model in /models'),
+    );
+    await built.session.sendMessage('cannot dispatch');
+    built.session.cancel();
+    const events = await built.recordedEvents;
+    expect(events.some((event) => event.type === 'agent:token')).toBe(false);
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'session:turn_completed', stopReason: 'error' }),
+    );
+    expect(hasKey).not.toHaveBeenCalled();
+    expect(keyFor).not.toHaveBeenCalled();
+    expect(startMcpClient).not.toHaveBeenCalled();
   });
 
   it('keeps the active undo owner through a same-session reseat without request context', async () => {

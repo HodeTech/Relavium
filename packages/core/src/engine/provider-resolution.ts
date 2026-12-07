@@ -1,3 +1,4 @@
+import type { LlmProvider } from '@relavium/llm';
 import { isBuiltInLlmProviderId, type ErrorCode, type LlmProviderId } from '@relavium/shared';
 
 /** Unavailable portable identities need an operator choice. A missing built-in adapter is a host fault. */
@@ -19,4 +20,13 @@ export function missingProviderConnection(
       ? 'A fallback provider has no active connection. Review the agent fallback and select an available provider and model.'
       : 'The agent provider has no active connection. Review its registration or select an available provider and model.',
   };
+}
+
+/** A portable id must bind to the adapter for that exact identity. */
+export function resolveProviderConnection(
+  dependencies: { readonly resolveProvider: (provider: LlmProviderId) => LlmProvider | undefined },
+  provider: LlmProviderId,
+): LlmProvider | undefined {
+  const adapter = dependencies.resolveProvider(provider);
+  return isBuiltInLlmProviderId(provider) || adapter?.id === provider ? adapter : undefined;
 }

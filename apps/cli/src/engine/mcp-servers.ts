@@ -923,6 +923,8 @@ export interface WorkflowMcpRuntime {
 export interface ConnectWorkflowMcpOptions {
   /** Resume compares the current discovered set with the frozen grant, without widening or reordering it. */
   readonly preserveFrozenGrants?: boolean;
+  /** Agents without a viable provider plan do not acquire a tool connection. */
+  readonly skipAgents?: ReadonlySet<string>;
   readonly cwd: string;
   /** Same invocation owner, checked again after consent and before resolving secrets/starting clients. */
   readonly assertAdmitting?: () => void;
@@ -967,10 +969,13 @@ export interface ConnectWorkflowMcpOptions {
  * {@link connectWorkflowMcp}'s fail-loud, not this predicate's, and answering "yes, look closer" is the safe
  * direction for a look-ahead.
  */
-export function workflowDeclaresMcp(def: WorkflowDefinition): boolean {
+export function workflowDeclaresMcp(
+  def: WorkflowDefinition,
+  skipAgents?: ReadonlySet<string>,
+): boolean {
   return (def.workflow.agents ?? [])
     .filter(isInlineAgent)
-    .some((agent) => (agent.mcp_servers ?? []).length > 0);
+    .some((agent) => skipAgents?.has(agent.id) !== true && (agent.mcp_servers ?? []).length > 0);
 }
 
 /**
@@ -987,7 +992,9 @@ export async function connectWorkflowMcp(
   def: WorkflowDefinition,
   opts: ConnectWorkflowMcpOptions,
 ): Promise<WorkflowMcpRuntime | undefined> {
-  const inlineAgents = (def.workflow.agents ?? []).filter(isInlineAgent);
+  const inlineAgents = (def.workflow.agents ?? [])
+    .filter(isInlineAgent)
+    .filter(({ id }) => opts.skipAgents?.has(id) !== true);
   const registrations = opts.registrations ?? [];
 
   // Resolve each entry's by-name `ref` to inline (Step 4b), then dedup the servers by id across agents: identical
@@ -1043,7 +1050,7 @@ export async function connectWorkflowMcp(
     opts.assertAdmitting?.();
     // Augment each inline agent's grant with ONLY its own servers' discovered ids (a `$ref` entry passes through).
     const agents = (def.workflow.agents ?? []).map((entry) =>
-      isInlineAgent(entry)
+      isInlineAgent(entry) && opts.skipAgents?.has(entry.id) !== true
         ? withWorkflowMcpGrant(entry, client.toolIdsByServer, opts.preserveFrozenGrants === true)
         : entry,
     );

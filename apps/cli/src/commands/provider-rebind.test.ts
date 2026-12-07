@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createClient } from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { readProviderDefinition } from '../providers/definition-file.js';
@@ -131,6 +132,36 @@ describe.skipIf(process.platform === 'win32')('provider rebind', () => {
     const unapproved = await run('provider.explain', 'example-ai');
     expect(unapproved.result).toHaveProperty('providerUuid', recorded.providerUuid);
     expect(unapproved.result).not.toHaveProperty('routeApproval');
+  });
+
+  it('requires the current identity migration before approving an older registry', async () => {
+    await run('provider.import', 'provider.toml');
+    const db = createClient(join(home, '.relavium', 'history.db'));
+    try {
+      db.sqlite.exec('DROP TABLE operator_provider_identities');
+      db.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796606916883');
+    } finally {
+      db.sqlite.close();
+    }
+    const file = join(home, 'binding.toml');
+    savePolicy(file, policy('local'));
+    const invoke = () =>
+      run('provider.rebind', 'example-ai', { route: 'local', bindingPolicy: file });
+    expect(await invoke()).toMatchObject({
+      code: 2,
+      result: { reason: 'registry_upgrade_required' },
+    });
+    const before = await run('provider.explain', 'example-ai', { route: 'local' });
+    expect(before.result).not.toHaveProperty('routeApproval');
+    expect(before.result).not.toHaveProperty('providerUuid');
+    expect((await run('provider.import', 'provider.toml')).code).toBe(0);
+    expect(await invoke()).toMatchObject({
+      code: 0,
+      result: { approvalRevision: 1 },
+    });
+    expect((await run('provider.explain', 'example-ai', { route: 'local' })).result).toHaveProperty(
+      'providerUuid',
+    );
   });
 
   it('refuses authority writes when restored registry permissions expose history', async () => {

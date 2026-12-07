@@ -19,6 +19,7 @@ import {
   type RunHandle,
 } from '@relavium/core';
 import { createClient, createRunHistoryStore, runMigrations, type DbClient } from '@relavium/db';
+import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import type { LlmRequest } from '@relavium/llm';
 import { startMcpClient as realStartMcpClient } from '@relavium/mcp';
 import type { RunEvent } from '@relavium/shared';
@@ -338,6 +339,23 @@ workflow:
       '    - { name: token, type: secret }\n',
       '',
     );
+    const db = createClient(join(root, '.relavium', 'history.db'));
+    try {
+      runMigrations(db.db);
+      expect(
+        createProviderDraftStore(db.db).stage({
+          schema_version: 1,
+          id: 'example-relay',
+          name: 'Fixture relay',
+          protocol: 'openai-chat',
+          base_url: 'https://example.com/v1',
+          auth: { mode: 'bearer' },
+          models: [{ id: 'claude-opus-4-8' }],
+        }).kind,
+      ).toBe('created');
+    } finally {
+      db.sqlite.close();
+    }
     const keyFor = vi.fn(() => 'local-fixture');
     const r = rig({ resolveProvider: () => undefined, keyFor });
     try {
@@ -345,7 +363,9 @@ workflow:
         r.prepare({ workflow: writeWorkflow(workflow), rawInputs: { n: '1' } }),
       );
       expect(error.code).toBe('invalid_invocation');
-      expect(error.message).toMatch(/Node 'a' requires a provider connection that is unavailable/u);
+      expect(error.message).toContain("Node 'a' cannot run.");
+      expect(error.message).toContain('inactive provider draft');
+      expect(error.message).toContain('provider explain example-relay');
       expect(keyFor).not.toHaveBeenCalled();
       expect(r.ports.consentGate).not.toHaveBeenCalled();
       expect(r.services.startMcpClient).not.toHaveBeenCalled();
@@ -354,6 +374,49 @@ workflow:
       await r.cleanup();
     }
   });
+
+  it.each([true, false])(
+    'proves convergence and keeps conditional inactive agents out of tool startup (rejoins: %s)',
+    async (rejoins) => {
+      const def = `schema_version: '1.0'
+workflow:
+  id: conditional-connection
+  agents:
+    - { id: worker, model: Team/Exact-Model, provider: example-relay, system_prompt: go, mcp_servers: [{ id: fs, transport: stdio, command: fixture }] }
+  nodes:
+    - { id: start, type: input }
+    - { id: choose, type: condition, expression: 'false', branches: [{ when: true, target_node: left }], default: right }
+    - { id: left, type: transform, transform: '1' }
+    - { id: right, type: transform, transform: '2' }
+    - { id: join, type: agent, agent_ref: worker }
+    - { id: out, type: output }
+  edges:
+    - { from: start, to: choose }
+    - { from: left, to: join }
+    - { from: right, to: ${rejoins ? 'join' : 'out'} }
+    - { from: join, to: out }
+`;
+      const keyFor = vi.fn(() => 'local-fixture');
+      const r = rig({ resolveProvider: () => undefined, keyFor });
+      try {
+        const launch = () => r.prepare({ workflow: writeWorkflow(def), rawInputs: {} });
+        if (rejoins) {
+          const error = await refusalOf(launch);
+          expect(error.message).toContain("Node 'join' cannot run.");
+          expect(r.services.openRunStore).not.toHaveBeenCalled();
+        } else {
+          const prepared = await launch();
+          expect(r.services.buildEngine).toHaveBeenCalledOnce();
+          await drain(prepared.start());
+        }
+        expect(keyFor).not.toHaveBeenCalled();
+        expect(r.ports.consentGate).not.toHaveBeenCalled();
+        expect(r.services.startMcpClient).not.toHaveBeenCalled();
+      } finally {
+        await r.cleanup();
+      }
+    },
+  );
 
   it('refuses a file that changed after the confirmation, with every service untouched', async () => {
     const path = writeWorkflow(CONFIRMED);

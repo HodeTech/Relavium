@@ -83,7 +83,7 @@ import {
 } from './agent-turn.js';
 import { BudgetExceededError, BudgetPauseError, type BudgetAdmission } from './budget-governor.js';
 import { HostWorkRegistry } from './host-work-registry.js';
-import { missingProviderConnection } from './provider-resolution.js';
+import { missingProviderConnection, resolveProviderConnection } from './provider-resolution.js';
 import type { TurnMoneyPort } from './money-durability.js';
 import { quoteBudgetAllowance } from './budget-allowance.js';
 import { effortToSend, gateReasoningEffort } from './reasoning-effort.js';
@@ -303,7 +303,7 @@ async function pollMediaJobThroughDeps(
   signal: AbortSignalLike,
   options?: LlmInvocationOptions,
 ): Promise<MediaJobStatus> {
-  const provider = deps.resolveProvider(job.provider);
+  const provider = resolveProviderConnection(deps, job.provider);
   const poll = provider?.pollMediaJob?.bind(provider);
   if (provider === undefined || poll === undefined) {
     return {
@@ -1227,7 +1227,7 @@ function buildPlanEntries(
   node: AgentNode,
   deps: AgentRunnerDeps,
 ): { ok: true; entries: FallbackPlanEntry[] } | { ok: false; code: ErrorCode; message: string } {
-  const primary = deps.resolveProvider(agent.provider);
+  const primary = resolveProviderConnection(deps, agent.provider);
   if (primary === undefined) {
     return { ok: false, ...missingProviderConnection(agent.provider) };
   }
@@ -1256,7 +1256,7 @@ function buildPlanEntries(
     },
   ];
   for (const entry of agent.fallback_chain ?? []) {
-    const provider = deps.resolveProvider(entry.provider);
+    const provider = resolveProviderConnection(deps, entry.provider);
     if (provider === undefined) {
       return { ok: false, ...missingProviderConnection(entry.provider, true) };
     }

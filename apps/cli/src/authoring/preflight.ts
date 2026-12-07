@@ -96,61 +96,64 @@ export function withAuthoringFacts<T>(
   if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return action(withRoute(offlineFacts));
   const client = openReadOnlyClient(path);
   try {
-    // An older DB is still a valid source for subsequent normal migration, not a failed
-    // authoring request. Never migrate on preflight. Only defer a missing table/column.
-    const storeDeps = { uuid: randomUUID, now: Date.now };
-    try {
-      installCatalogFromDb(createModelMetadataStore(client.db, { now: Date.now }));
-    } catch (error) {
-      if (!isLegacyCatalogSchemaError(error)) throw error;
-    }
-    const routes = client.db
-      .select({ id: llmProviders.id, name: llmProviders.name, baseUrl: llmProviders.baseUrl })
-      .from(llmProviders)
-      .where(isNull(llmProviders.deletedAt))
-      .all();
-    const custom = new Set(
-      routes
-        .filter((provider) =>
-          KNOWN_PROVIDER_IDS.some(
-            (id) =>
-              id === provider.name && configuredEndpointKind(id, provider.baseUrl) === 'custom',
-          ),
-        )
-        .map(({ name }) => name),
-    );
-    const providerNames = new Map(routes.map(({ id, name }) => [id, name]));
-    const store = createModelCatalogStore(client.db, storeDeps);
-    const catalog = createWorkflowModelCatalog(store, undefined, providerNames);
-    const drafts = new Map<string, ProviderDefinitionV1 | undefined>();
-    const routeStatus: NonNullable<AuthoringFacts['routeStatus']> = (provider, model) => {
-      if (isBuiltInLlmProviderId(provider)) return undefined;
-      if (!drafts.has(provider))
-        drafts.set(provider, inspectProviderDraftSnapshot(client.db, provider)?.draft.definition);
-      const models = drafts.get(provider)?.models;
-      const matching = models?.filter(({ id }) => id === model).length ?? 0;
-      return matching === 0 ? 'unavailable' : matching > 1 ? 'ambiguous' : 'draft';
-    };
+    // Hold one read snapshot through schema checks, metadata and lazy draft facts.
+    return client.sqlite.transaction(() => {
+      // An older DB is still a valid source for subsequent normal migration, not a failed
+      // authoring request. Never migrate on preflight. Only defer a missing table/column.
+      const storeDeps = { uuid: randomUUID, now: Date.now };
+      try {
+        installCatalogFromDb(createModelMetadataStore(client.db, { now: Date.now }));
+      } catch (error) {
+        if (!isLegacyCatalogSchemaError(error)) throw error;
+      }
+      const routes = client.db
+        .select({ id: llmProviders.id, name: llmProviders.name, baseUrl: llmProviders.baseUrl })
+        .from(llmProviders)
+        .where(isNull(llmProviders.deletedAt))
+        .all();
+      const custom = new Set(
+        routes
+          .filter((provider) =>
+            KNOWN_PROVIDER_IDS.some(
+              (id) =>
+                id === provider.name && configuredEndpointKind(id, provider.baseUrl) === 'custom',
+            ),
+          )
+          .map(({ name }) => name),
+      );
+      const providerNames = new Map(routes.map(({ id, name }) => [id, name]));
+      const store = createModelCatalogStore(client.db, storeDeps);
+      const catalog = createWorkflowModelCatalog(store, undefined, providerNames);
+      const drafts = new Map<string, ProviderDefinitionV1 | undefined>();
+      const routeStatus: NonNullable<AuthoringFacts['routeStatus']> = (provider, model) => {
+        if (isBuiltInLlmProviderId(provider)) return undefined;
+        if (!drafts.has(provider))
+          drafts.set(provider, inspectProviderDraftSnapshot(client.db, provider)?.draft.definition);
+        const models = drafts.get(provider)?.models;
+        const matching = models?.filter(({ id }) => id === model).length ?? 0;
+        return matching === 0 ? 'unavailable' : matching > 1 ? 'ambiguous' : 'draft';
+      };
 
-    return action(
-      withRoute(
-        {
-          ...offlineFacts,
-          catalog: (model, provider) =>
-            provider !== undefined && !isBuiltInLlmProviderId(provider)
+      return action(
+        withRoute(
+          {
+            ...offlineFacts,
+            catalog: (model, provider) =>
+              provider !== undefined && !isBuiltInLlmProviderId(provider)
+                ? undefined
+                : catalog(model, provider),
+            routeStatus,
+            customEndpoint: (provider) => custom.has(provider),
+          },
+          (model, provider) => {
+            const providerId = routes.find((entry) => entry.name === provider)?.id;
+            return providerId === undefined
               ? undefined
-              : catalog(model, provider),
-          routeStatus,
-          customEndpoint: (provider) => custom.has(provider),
-        },
-        (model, provider) => {
-          const providerId = routes.find((entry) => entry.name === provider)?.id;
-          return providerId === undefined
-            ? undefined
-            : store.resolveMediaSurface(model, providerId);
-        },
-      ),
-    );
+              : store.resolveMediaSurface(model, providerId);
+          },
+        ),
+      );
+    })();
   } catch (error) {
     if (isLegacyCatalogSchemaError(error)) return action(withRoute(offlineFacts));
     throw error;
@@ -256,9 +259,7 @@ export function advisoryLines(issues: readonly WorkflowIssue[]): string[] {
 export function advisorySummary(issues: readonly WorkflowIssue[]): string | undefined {
   const first = advisoryLines(issues.slice(0, 1))[0];
   if (first === undefined) return undefined;
-  return issues.length === 1
-    ? first
-    : `${first.trimEnd()} (+${issues.length - 1} more output ceiling advisories)\n`;
+  return issues.length === 1 ? first : `${first.trimEnd()} (+${issues.length - 1} more)\n`;
 }
 
 /** Compact popup notices without hiding the structural disclosures that precede them. */

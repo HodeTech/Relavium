@@ -1,4 +1,9 @@
-import { buildRunPlan, type WorkflowDefinition } from '@relavium/core';
+import {
+  buildRunPlan,
+  type RunPlan,
+  type WorkflowDefinition,
+  type WorkflowIssue,
+} from '@relavium/core';
 import type { EgressWorkOptions, ProviderStore } from '@relavium/db';
 import {
   createCustomOpenAiProvider,
@@ -175,6 +180,19 @@ export function providerKeyEnvVar(id: BuiltInProviderId): RelaviumKeyEnvName {
   return RELAVIUM_PROVIDER_KEY_ENV_VARS[id];
 }
 
+function unavailableProviderRepair(surface: Surface, provider = '<id>'): string {
+  switch (surface) {
+    case 'shell':
+      return `Inspect it with \`relavium provider explain ${provider}\` or choose an available provider.`;
+    case 'home':
+      return 'Choose an available model in /models.';
+    case 'home-chat':
+      return `Return to the Home (${keyToken('Ctrl+C')} twice) and choose an available model in /models.`;
+    case 'standalone-chat':
+      return 'Start Relavium without arguments and choose an available model in /models from the Home.';
+  }
+}
+
 /** Fixed, value-free diagnostics with a remedy reachable in the actual host. */
 export function providerKeyAvailabilityMessage(
   id: ProviderId,
@@ -182,16 +200,8 @@ export function providerKeyAvailabilityMessage(
   surface: Surface = 'shell',
 ): string {
   if (!isBuiltInLlmProviderId(id)) {
-    switch (surface) {
-      case 'shell':
-        return 'This provider has no active runtime connection. Inspect it with `relavium provider explain <id>` or choose an available provider with `--provider`.';
-      case 'home':
-        return 'This provider has no active connection. Choose an available model in /models.';
-      case 'home-chat':
-        return `This provider has no active connection. Return to the Home (${keyToken('Ctrl+C')} twice) and choose an available model in /models.`;
-      case 'standalone-chat':
-        return 'This provider has no active connection. Start Relavium without arguments and choose an available model in /models from the Home.';
-    }
+    const state = surface === 'shell' ? 'no active runtime connection' : 'no active connection';
+    return `This provider has ${state}. ${unavailableProviderRepair(surface)}`;
   }
   // Where a credential message is read decides its remedy: `home` is the bare Home (`/providers` opens setup); `home-chat` is a chat the Home
   // hosts, which answers `/providers` with a pointer only, so its remedy names the way back; `standalone-chat` is `relavium chat`, which cannot
@@ -515,41 +525,105 @@ export function neededProviderIds(
   return [...needed];
 }
 
+interface UnavailableProviderConnection {
+  readonly provider: ProviderId;
+  readonly fallbackIndex?: number;
+}
+
+/** Check keyless adapter identity without resolving any credential. */
+export function unavailableProviderConnection(
+  agent: Pick<Agent, 'provider' | 'fallback_chain'>,
+  resolver: ProviderResolver,
+): UnavailableProviderConnection | undefined {
+  const unavailable = (provider: ProviderId): boolean =>
+    !isBuiltInLlmProviderId(provider) && resolver.resolveProvider(provider)?.id !== provider;
+  if (unavailable(agent.provider)) return { provider: agent.provider };
+  for (const [fallbackIndex, fallback] of (agent.fallback_chain ?? []).entries()) {
+    if (unavailable(fallback.provider)) return { provider: fallback.provider, fallbackIndex };
+  }
+  return undefined;
+}
+
+export function unavailableProviderMessage(
+  connection: UnavailableProviderConnection,
+  surface: Surface,
+  advisory?: string,
+): string {
+  const role = connection.fallbackIndex === undefined ? 'Provider' : 'Fallback provider';
+  const state = `${role} '${connection.provider}' has no active connection.`;
+  const repair = unavailableProviderRepair(surface, connection.provider);
+  return advisory === undefined ? `${state} ${repair}` : `${state} ${advisory} ${repair}`;
+}
+
+/** Keep one keyless eligibility view for startup and for selective MCP acquisition. */
+export function unavailableWorkflowProviderConnections(
+  definition: WorkflowDefinition,
+  resolver: ProviderResolver,
+): ReadonlyMap<string, UnavailableProviderConnection> {
+  const unavailable = new Map<string, UnavailableProviderConnection>();
+  for (const agent of definition.workflow.agents ?? []) {
+    if ('$ref' in agent) continue;
+    const connection = unavailableProviderConnection(agent, resolver);
+    if (connection !== undefined) unavailable.set(agent.id, connection);
+  }
+  return unavailable;
+}
+
 /** Check required portable bindings before credential probes or tool connections. */
 export function assertRequiredProviderConnections(
   definition: WorkflowDefinition,
-  resolver: ProviderResolver,
+  unavailable: ReadonlyMap<string, UnavailableProviderConnection>,
+  advisories: readonly WorkflowIssue[],
+  surface: Surface,
 ): void {
-  const agents = new Set<string>();
-  for (const agent of definition.workflow.agents ?? []) {
-    if ('$ref' in agent) continue;
-    const providers = [
-      agent.provider,
-      ...(agent.fallback_chain ?? []).map((entry) => entry.provider),
-    ];
-    if (
-      providers.some(
-        (provider) =>
-          !isBuiltInLlmProviderId(provider) && resolver.resolveProvider(provider)?.id !== provider,
-      )
-    )
-      agents.add(agent.id);
-  }
-  if (agents.size === 0) return;
-  const guaranteed = definition.workflow.nodes.some((node) => node.type === 'condition')
-    ? unconditionallyReachableNodes(definition)
+  if (unavailable.size === 0) return;
+  const plan = definition.workflow.nodes.some((node) => node.type === 'condition')
+    ? buildRunPlan(definition)
     : undefined;
-  const unavailable = definition.workflow.nodes.find(
-    (node) =>
-      node.type === 'agent' &&
-      agents.has(node.agent_ref) &&
-      (guaranteed === undefined || guaranteed.has(node.id)),
-  );
-  if (unavailable !== undefined)
+  for (const node of definition.workflow.nodes) {
+    if (node.type !== 'agent') continue;
+    const connection = unavailable.get(node.agent_ref);
+    if (connection === undefined || (plan !== undefined && !requiredAcrossBranches(plan, node.id)))
+      continue;
+    const slot =
+      connection.fallbackIndex === undefined
+        ? 'model'
+        : `fallback_chain[${connection.fallbackIndex}].model`;
+    const field = `node \`${node.id}\`.${slot}`;
+    const advisory = advisories.find((issue) => issue.field === field)?.message;
     throw new CliError(
       'invalid_invocation',
-      `Node '${unavailable.id}' requires a provider connection that is unavailable. Review the agent's provider and model or choose an available connection.`,
+      `Node '${node.id}' cannot run. ${unavailableProviderMessage(connection, surface, advisory)}`,
     );
+  }
+}
+
+/** For one candidate, prove that every declared condition outcome leads there from a live root. */
+function requiredAcrossBranches(plan: RunPlan, target: string): boolean {
+  const reaches = new Set([target]);
+  for (const id of plan.order.toReversed()) {
+    const vertex = plan.vertices.get(id);
+    if (vertex === undefined) continue;
+    const config = vertex.config;
+    if (config.kind === 'condition') {
+      const fallback = config.node.default;
+      if (
+        fallback !== undefined &&
+        reaches.has(fallback) &&
+        config.node.branches.every((branch) => reaches.has(branch.target_node))
+      )
+        reaches.add(id);
+    } else if (vertex.dependents.some((dependent) => reaches.has(dependent))) {
+      reaches.add(id);
+    }
+    if (
+      reaches.has(id) &&
+      vertex.dependencies.length === 0 &&
+      !(config.kind === 'agent' && config.resolvedAgent === undefined)
+    )
+      return true;
+  }
+  return false;
 }
 
 function eligiblePrimaryForKeyProbe(

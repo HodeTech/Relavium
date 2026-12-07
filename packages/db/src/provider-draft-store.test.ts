@@ -222,11 +222,24 @@ describe('provider draft registry', () => {
         authority: { kind: 'interactive', credentialSource: 'keychain' },
       };
 
-      expect(await store.approveRoute(candidate)).toMatchObject({
-        kind: 'approved',
-        approval: { revision: 1 },
-      });
+      // This is the approval row a pre-0035 writer could have published.
+      first.db
+        .insert(providerRouteApprovals)
+        .values({
+          providerId: proposal.id,
+          routeId: candidate.route,
+          routeKey: candidate.routeKey,
+          draftRevision: candidate.draftRevision,
+          definitionSha256: candidate.definitionSha256,
+          revision: 1,
+          authorityJson: '{"credentialSource":"keychain","kind":"interactive"}',
+          approvedAt: now(),
+        })
+        .run();
       expect(store.inspect(proposal.id)?.providerUuid).toBeUndefined();
+      expect(await store.approveRoute({ ...candidate, expectedApprovalRevision: 1 })).toEqual({
+        kind: 'registry_upgrade_required',
+      });
       runMigrations(second.db);
       const refreshed = createProviderDraftStore(second.db, now);
       expect(
@@ -238,8 +251,11 @@ describe('provider draft registry', () => {
       const uuid = store.inspect(proposal.id)?.providerUuid;
       expect(uuid).toMatch(/^[0-9a-f-]{36}$/u);
       expect(refreshed.inspect(proposal.id)?.providerUuid).toBe(uuid);
-      second.sqlite.exec('DROP TABLE operator_provider_identities');
+      second.sqlite.exec('DROP INDEX idx_operator_provider_identities_slug');
       expect(() => store.inspect(proposal.id)).toThrow(ProviderDraftStorageError);
+      await expect(
+        refreshed.approveRoute({ ...candidate, expectedApprovalRevision: 1 }),
+      ).rejects.toThrow(ProviderDraftStorageError);
     });
   });
 

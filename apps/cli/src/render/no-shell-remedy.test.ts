@@ -240,7 +240,7 @@ const ALLOWANCES: readonly Allowance[] = [
   },
   {
     file: 'engine/providers.ts',
-    includes: '`relavium provider explain <id>`',
+    includes: 'Inspect it with `relavium provider explain ',
     reason:
       'the shell branch for an inactive provider; interactive surfaces point to Models and the Home',
   },

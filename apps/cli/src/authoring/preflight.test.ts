@@ -23,7 +23,7 @@ import { ProviderDefinitionV1Schema } from '@relavium/shared/provider-definition
 import { createProviderResolver } from '../engine/providers.js';
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 
-import { prepareAuthoredWorkflow, withAuthoringFacts } from './preflight.js';
+import { advisorySummary, prepareAuthoredWorkflow, withAuthoringFacts } from './preflight.js';
 
 describe('authored workflow pre-flight', () => {
   let root: string;
@@ -148,10 +148,22 @@ workflow:
       const overrideAdvisories = prepareAuthoredWorkflow(overridden, source, home).advisories;
       expect(overrideAdvisories.map(({ field }) => field)).toEqual(['node `summary`.model']);
       expect(overrideAdvisories[0]?.message).toContain('inactive provider draft');
+      const summary = advisorySummary([...authored.advisories, ...overrideAdvisories]);
+      expect(summary).toContain('more than one route');
+      expect(summary).toContain('(+1 more)');
       withAuthoringFacts(home, (facts) => {
+        expect(createProviderDraftStore(client.db).stage({ ...draft, id: 'next-relay' }).kind).toBe(
+          'created',
+        );
+        expect(facts.routeStatus?.('next-relay', 'vendor/Exact-Model')).toBe('unavailable');
         expect(facts.routeStatus?.(provider, 'vendor/other-model')).toBe('unavailable');
         expect(facts.catalog('vendor/Other-Model', provider)).toBeUndefined();
       });
+      expect(
+        withAuthoringFacts(home, (facts) =>
+          facts.routeStatus?.('next-relay', 'vendor/Exact-Model'),
+        ),
+      ).toBe('ambiguous');
     } finally {
       client.sqlite.close();
     }

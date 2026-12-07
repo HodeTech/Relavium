@@ -232,18 +232,31 @@ function requireTableColumns(db: Db | TxDb, table: string, required: readonly st
   if (required.some((name) => !available.has(name))) throw new ProviderDraftStorageError();
 }
 
-// These are the strictly increasing Drizzle journal timestamps for migrations 0031 and 0032.
+// Strictly increasing Drizzle journal timestamps for the registry migrations.
 const DRAFT_MIGRATION = 1796589842809;
 const ROUTE_APPROVAL_MIGRATION = 1796592989549;
 const OPERATOR_IDENTITY_MIGRATION = 1796606916883;
 
 function hasOperatorIdentityTable(db: Db | TxDb): boolean {
-  if (tableExists(db, 'operator_provider_identities')) {
-    requireTableColumns(db, 'operator_provider_identities', ['id', 'provider_slug', 'created_at']);
-    return true;
-  }
-  if (recordedMigration(db, OPERATOR_IDENTITY_MIGRATION)) throw new ProviderDraftStorageError();
-  return false;
+  if (!recordedMigration(db, OPERATOR_IDENTITY_MIGRATION)) return false;
+  requireTableColumns(db, 'operator_provider_identities', ['id', 'provider_slug', 'created_at']);
+  const key = db.get(sql`
+    SELECT 1 FROM pragma_table_info('operator_provider_identities')
+    WHERE name = 'id' AND pk = 1
+      AND (SELECT count(*) FROM pragma_table_info('operator_provider_identities') WHERE pk > 0) = 1
+  `);
+  const slug = db.get(sql`
+    SELECT 1 FROM pragma_index_list('operator_provider_identities')
+    WHERE "unique" = 1 AND partial = 0
+      AND name = 'idx_operator_provider_identities_slug'
+      AND (SELECT count(*) FROM pragma_index_info('idx_operator_provider_identities_slug')) = 1
+      AND EXISTS (
+        SELECT 1 FROM pragma_index_info('idx_operator_provider_identities_slug')
+        WHERE name = 'provider_slug'
+      )
+  `);
+  if (key === undefined || slug === undefined) throw new ProviderDraftStorageError();
+  return true;
 }
 
 function readOperatorIdentity(db: Db | TxDb, provider: string): string | undefined {
@@ -256,7 +269,7 @@ function readOperatorIdentity(db: Db | TxDb, provider: string): string | undefin
 }
 
 function ensureOperatorIdentity(tx: TxDb, provider: string, createdAt: number): void {
-  if (!hasOperatorIdentityTable(tx) || readOperatorIdentity(tx, provider) !== undefined) return;
+  if (readOperatorIdentity(tx, provider) !== undefined) return;
   tx.insert(operatorProviderIdentities)
     .values({ id: randomUUID(), providerSlug: provider, createdAt })
     .run();
@@ -343,7 +356,8 @@ function saveRouteApproval(
 ): ApproveProviderRouteResult {
   if (input.authority.kind === 'policy' && input.authority.expiresAt <= now())
     return { kind: 'policy_expired' };
-  if (!hasApprovalTable(tx)) return { kind: 'registry_upgrade_required' };
+  if (!hasApprovalTable(tx) || !hasOperatorIdentityTable(tx))
+    return { kind: 'registry_upgrade_required' };
   const draft = currentDraft(tx, input.provider);
   if (
     draft === undefined ||
