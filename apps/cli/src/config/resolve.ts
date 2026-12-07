@@ -77,7 +77,13 @@ export interface ResolvedChatConfig {
   /** `[reviewer]` (ADR-0158 §9), global-only: the optional second model that may approve what `auto` would ask about. Off by default; absent keys take their defaults here, in code. Optional only so a hand-built config of a test stays constructible; the resolver always sets it. */
   readonly reviewer?: ReviewerSettings | undefined;
   /** Which layer set {@link ResolvedChatConfig.defaultModel}: a repository layer (`project`, `workspace`) or the operator's own (`global`); `none` when no layer sets one. The reviewer reads it (ADR-0158 §9). */
-  readonly defaultModelSource?: 'project' | 'workspace' | 'global' | 'none' | undefined;
+  readonly defaultModelSource?:
+    | 'project'
+    | 'workspace'
+    | 'global'
+    | 'operator-project'
+    | 'none'
+    | undefined;
   /** `[chat].fs_scope` — the filesystem permission tier for chat tool dispatch (same tiers as workflows). */
   readonly fsScope: ChatConfig['fs_scope'];
   /** Optional selectors inside the invocation's independently admitted grants (ADR-0105). */

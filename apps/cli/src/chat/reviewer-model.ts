@@ -38,7 +38,7 @@ export function modelOriginOf(
   chat: {
     readonly defaultModel?: string | undefined;
     readonly defaultProvider?: LlmProviderId | undefined;
-    readonly defaultModelSource?: 'project' | 'workspace' | 'global' | 'none' | undefined;
+    readonly defaultModelSource?: import('../config/resolve.js').ResolvedChatConfig['defaultModelSource'];
   },
   build: ModelBuild,
 ): ModelOrigin {

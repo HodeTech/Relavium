@@ -684,6 +684,7 @@ export interface HomeModelsPort {
   /** The provider the default is persisted with (`[chat].default_provider`), when one is set (the chat's `/models` judges "New chats" by it). */
   currentDefaultProvider?: (() => string | undefined) | undefined;
   currentDefaultDeployment?: () => ReseatTarget['deployment'];
+  operatorDefault?: () => ModelChoice | undefined;
   inspectPrice?: import('../../engine/model-catalog-port.js').ModelCatalogPort['inspectPrice'];
   changePreference?: import('../../engine/model-catalog-port.js').ModelCatalogPort['changePreference'];
   saveProjectDefault?: (choice: ModelChoice, cwd?: string) => boolean;
@@ -4081,6 +4082,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     | 'notesForNewChats'
     | 'changePreference'
     | 'inspectPrice'
+    | 'operatorDefault'
     | 'useNext'
   > => ({
     load: port.load,
@@ -4088,6 +4090,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     refresh: port.refresh,
     providerName: providerDisplayName,
     notesForNewChats: port.notesForNewChats,
+    ...(port.operatorDefault === undefined ? {} : { operatorDefault: port.operatorDefault }),
     ...(port.inspectPrice === undefined ? {} : { inspectPrice: port.inspectPrice }),
     ...(port.changePreference === undefined ? {} : { changePreference: port.changePreference }),
     ...(port.useNext === undefined
@@ -4128,6 +4131,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             models: {
               scope: 'home',
               ...catalogOf(port),
+              ...(deps.providerSetup === undefined
+                ? {}
+                : { repairConnection: () => openProviderSetup() }),
               current: () => port.currentDefault() ?? state.status?.model,
               currentProvider: () =>
                 port.currentDefault() === undefined

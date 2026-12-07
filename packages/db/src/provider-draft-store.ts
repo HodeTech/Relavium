@@ -718,8 +718,8 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
           current.state !== input.expectedLifecycle.state
         )
           return { kind: 'changed' } as const;
-        if (current.state === input.state) return { kind: 'saved', lifecycle: current } as const;
-        if (current.state === 'removed') return { kind: 'removed' } as const;
+        if (current.state === 'removed' && input.state !== 'removed')
+          return { kind: 'removed' } as const;
         const changedAt = now();
         if (input.state === 'enabled') {
           const reviewed = ['default', ...(draft.definition.routes ?? []).map(({ id }) => id)].some(
@@ -736,6 +736,7 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
           );
           if (!reviewed) return { kind: 'needs_review' } as const;
         }
+        if (current.state === input.state) return { kind: 'saved', lifecycle: current } as const;
         const lifecycle = { state: input.state, revision: current.revision + 1 };
         if (!Number.isSafeInteger(lifecycle.revision)) throw new ProviderDraftStorageError();
         const changes = { ...lifecycle, changedAt };

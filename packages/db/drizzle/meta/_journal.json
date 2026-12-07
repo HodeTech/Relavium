@@ -344,6 +344,13 @@
       "when": 1796629773769,
       "tag": "0048_provider_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1796631142536,
+      "tag": "0049_project_model_effort",
+      "breakpoints": true
     }
   ]
 }

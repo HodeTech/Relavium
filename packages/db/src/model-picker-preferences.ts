@@ -1,3 +1,4 @@
+import { REASONING_EFFORTS, type ReasoningEffort } from '@relavium/shared';
 import {
   CustomProviderIdentitySchema,
   ProviderDigestSchema,
@@ -27,6 +28,7 @@ export interface ModelPickerPreferencePatch {
 export interface ProjectChatModelDefault {
   readonly provider: string;
   readonly model: string;
+  readonly reasoningEffort?: ReasoningEffort;
   readonly deployment?: ReviewedModelDeployment;
 }
 
@@ -107,9 +109,18 @@ export function createModelPickerPreferenceStore(db: Db) {
         .where(eq(projectChatModelDefaults.projectKey, projectKey))
         .get();
       if (row === undefined) return undefined;
-      const { provider, model, route, routeKey } = row;
-      if (!validProviderModel(provider, model)) throw new Error('Invalid saved project model.');
-      if (route === null && routeKey === null) return { provider, model };
+      const { provider, model, route, routeKey, reasoningEffort } = row;
+      if (
+        !validProviderModel(provider, model) ||
+        (reasoningEffort !== null && !REASONING_EFFORTS.includes(reasoningEffort))
+      )
+        throw new Error('Invalid saved project model.');
+      const selection = {
+        provider,
+        model,
+        ...(reasoningEffort === null ? {} : { reasoningEffort }),
+      };
+      if (route === null && routeKey === null) return selection;
       const checkedRoute = ProviderRouteIdSchema.safeParse(route);
       const checkedKey = ProviderDigestSchema.safeParse(routeKey);
       if (
@@ -119,16 +130,16 @@ export function createModelPickerPreferenceStore(db: Db) {
       )
         throw new Error('Invalid saved project model route.');
       return {
-        provider,
-        model,
+        ...selection,
         deployment: { provider, model, route: checkedRoute.data, routeKey: checkedKey.data },
       };
     },
     setProject(projectKey: string, choice: ProjectChatModelDefault): boolean {
-      const { provider, model, deployment } = choice;
+      const { provider, model, deployment, reasoningEffort } = choice;
       if (
         !ProviderDigestSchema.safeParse(projectKey).success ||
-        !validProviderModel(provider, model)
+        !validProviderModel(provider, model) ||
+        (reasoningEffort !== undefined && !REASONING_EFFORTS.includes(reasoningEffort))
       )
         return false;
       if (
@@ -145,6 +156,7 @@ export function createModelPickerPreferenceStore(db: Db) {
         model,
         route: deployment?.route ?? null,
         routeKey: deployment?.routeKey ?? null,
+        reasoningEffort: reasoningEffort ?? null,
       };
       db.insert(projectChatModelDefaults)
         .values({ projectKey, ...fields })

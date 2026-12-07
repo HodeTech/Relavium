@@ -55,9 +55,8 @@ export async function changeProviderLifecycle(
       reader.sqlite.close();
     }
     if (before === undefined) return { kind: 'missing' } as const;
-    if (before.lifecycle.state === state)
-      return { kind: 'saved', lifecycle: before.lifecycle } as const;
-    if (before.lifecycle.state === 'removed') return { kind: 'removed' } as const;
+    if (before.lifecycle.state === 'removed' && state !== 'removed')
+      return { kind: 'removed' } as const;
     if (!(await confirm())) return { kind: 'cancelled' } as const;
     await setImmediate();
     assertAdmitting();

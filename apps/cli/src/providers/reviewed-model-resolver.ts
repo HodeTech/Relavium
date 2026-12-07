@@ -5,6 +5,7 @@ import {
   isOwnedStorageFailure,
   openReadOnlyClient,
   RoutePriceOverrideError,
+  type Db,
   type ProviderObservationKey,
 } from '@relavium/db';
 import { createProviderDraftStore, ProviderDraftStorageError } from '@relavium/db/provider-drafts';
@@ -17,7 +18,11 @@ import {
 
 import { globalConfigDir } from '../config/paths.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from './approved-route.js';
-import { createGovernedRouteAdapter, inspectReviewedModelRate } from './route-spending.js';
+import {
+  createGovernedRouteAdapter,
+  reviewedModelRateReader,
+  type ReviewedModelPrice,
+} from './route-spending.js';
 
 export interface ReviewedModelResolverOptions {
   readonly home: string;
@@ -134,7 +139,12 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
   const inspectRoute = (
     provider: ProviderId,
     route: string,
-  ): (ProviderObservationKey & { readonly routeKey: string }) | undefined => {
+  ):
+    | (ProviderObservationKey & {
+        readonly routeKey: string;
+        readonly modelPrices: (db: Db, now: number) => (model: string) => ReviewedModelPrice;
+      })
+    | undefined => {
     try {
       const connection = openReviewedRoute(options, directory, provider, route);
       if (connection.credentialSource === 'environment') return undefined;
@@ -144,6 +154,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         routeKey: connection.routeKey,
         approvalRevision: connection.approvalRevision,
         bindingRevision: connection.keyBindingRevision ?? 0,
+        modelPrices: (db, now) => reviewedModelRateReader(connection, db, directory, now),
       };
     } catch (error) {
       if (
@@ -165,13 +176,12 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         return undefined;
       const reader = openReadOnlyClient(join(directory, 'history.db'));
       try {
-        return inspectReviewedModelRate(
+        return reviewedModelRateReader(
           connection,
-          selected.model,
           reader.db,
           directory,
           Date.now(),
-        );
+        )(selected.model);
       } finally {
         reader.sqlite.close();
       }

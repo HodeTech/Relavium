@@ -30,7 +30,8 @@ import type { ModelPickerPreferencePatch } from '@relavium/db';
 import { ConfigError } from '../config/errors.js';
 import type { RefreshReport } from '../engine/model-refresh.js';
 import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
-import type { PopupContent, PopupForm } from './frame-model.js';
+import { wrapRows, type PopupContent, type PopupForm } from './frame-model.js';
+import { ModelViewFilters, modelViewFeatures } from './model-view-filters.js';
 import {
   alreadyDefaultAnnouncement,
   alreadyOnAnnouncement,
@@ -40,6 +41,7 @@ import {
   defaultModelAnnouncement,
   modelRowId,
   MODELS_READ_FAILED,
+  MODELS_FILTER_ROW,
   MODELS_REFRESH_ROW,
   MODELS_SETTINGS_FAILED,
   MODELS_STEP,
@@ -198,6 +200,15 @@ function savesNothing(
   choice: ModelChoice,
 ): boolean {
   try {
+    if (models.operatorDefault !== undefined) {
+      const saved = models.operatorDefault();
+      return (
+        saved?.modelId === choice.modelId &&
+        saved.provider === choice.provider &&
+        saved.deployment?.routeKey === choice.deployment?.routeKey &&
+        (choice.reasoningEffort === undefined || saved.reasoningEffort === choice.reasoningEffort)
+      );
+    }
     if (models.defaultModel?.() !== choice.modelId) return false;
     if (defaultProviderOf(models, view, own) !== choice.provider) return false;
     if (models.defaultDeployment?.()?.routeKey !== choice.deployment?.routeKey) return false;
@@ -250,12 +261,15 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
   let refreshing = false;
   let savingPreference = false;
   let chosen: Chosen | undefined;
+  const filters = new ModelViewFilters();
+
   const listed = (status: CatalogStatus): PopupContent => {
     const presentation = models.changePreference === undefined ? undefined : MODEL_VIEWS[viewIndex];
     const entries =
       presentation === undefined
         ? view.entries
         : view.entries
+            .filter((entry) => filters.matches(entry))
             .filter((entry) =>
               presentation === 'Hidden'
                 ? entry.hidden === true
@@ -276,6 +290,7 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
       inForce?.provider,
       inForce?.deployment,
       presentation,
+      filters.count,
     );
   };
 
@@ -374,6 +389,13 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
     modelsSpec(origin, models.scope, content, initialRow, models.changePreference !== undefined),
     {
       enter: (context, row, typed) => {
+        if (context.stepIndex() === MODELS_STEP.filters && row !== undefined) {
+          filters.choose(row.id, filters.options(view.entries, models.providerName).byId);
+          context.setContent(MODELS_STEP.model, listed({ kind: 'idle' }));
+          context.goToStep(MODELS_STEP.model);
+          return;
+        }
+
         if (
           context.stepIndex() === MODELS_STEP.alias &&
           chosen !== undefined &&
@@ -386,6 +408,14 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
         // The list's own refresh row: every connected provider, now (one refresh at a time).
         if (row?.id === MODELS_REFRESH_ROW) {
           runRefresh(context, models.refresh, false);
+          return;
+        }
+        if (row?.id === MODELS_FILTER_ROW) {
+          context.setContent(MODELS_STEP.filters, {
+            kind: 'list',
+            rows: filters.options(view.entries, models.providerName).rows,
+          });
+          context.goToStep(MODELS_STEP.filters);
           return;
         }
         if (row?.id === MODELS_VIEW_ROW) {
@@ -453,6 +483,10 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
                 { key: 'f', verb: entry.favorite === true ? 'unfavorite' : 'favorite' },
                 { key: 'h', verb: entry.hidden === true ? 'show' : 'hide' },
                 { key: 'a', verb: 'alias' },
+                { key: 'i', verb: 'details' },
+                ...(!entry.available && models.repairConnection !== undefined
+                  ? [{ key: 'p', verb: 'providers' }]
+                  : []),
               ];
         const selectable = entry.available && entry.hidden !== true;
         const detail: PopupContent = selectable
@@ -483,6 +517,38 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
         const entry = chosen?.entry;
         if (entry === undefined || context.stepIndex() !== MODELS_STEP.scope || savingPreference)
           return;
+        if (key === 'i') {
+          const capabilities = modelViewFeatures(entry);
+          const labels = [
+            `${entry.provider}/${entry.modelId}`,
+            `Route ${entry.routeId ?? 'default'}`,
+            `Context ${entry.contextWindowTokens ?? 'unknown'} · Output ${entry.maxOutputTokens ?? 'unknown'}`,
+            `Features ${capabilities.length === 0 ? 'unverified' : capabilities.join(', ')}`,
+            `Lifecycle ${entry.lifecycle ?? (entry.deprecated ? 'deprecated' : 'active')}`,
+            entry.available
+              ? 'Available to select'
+              : unavailableModelReason(entry, models.providerName),
+            ...(entry.effectiveRateLabel === undefined ? [] : [entry.effectiveRateLabel]),
+            ...(entry.rateEffectiveFrom === undefined
+              ? []
+              : [`Effective ${entry.rateEffectiveFrom}`]),
+            ...(entry.observedAt === undefined
+              ? []
+              : [`Account listing ${new Date(entry.observedAt).toISOString()}`]),
+          ];
+          context.setContent(MODELS_STEP.details, {
+            kind: 'report',
+            page: true,
+            lines: labels.flatMap((label) => wrapRows(scrubPopupText(label), 56)),
+          });
+          context.goToStep(MODELS_STEP.details);
+          return;
+        }
+        if (key === 'p' && !entry.available && models.repairConnection !== undefined) {
+          context.close();
+          models.repairConnection();
+          return;
+        }
         if (key === 'f') savePreference(context, entry, { favorite: entry.favorite !== true });
         else if (key === 'h') savePreference(context, entry, { hidden: entry.hidden !== true });
         else if (key === 'a') {
@@ -551,13 +617,16 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
           applyToThisChat(port, models, picked, choice, same, standIn);
           return;
         }
-        if (models.scope === 'home' && same) {
+        if (models.scope === 'home' && models.operatorDefault === undefined && same) {
           port.announce(alreadyDefaultAnnouncement(choice.modelId));
           return;
         }
         // A chat's `New chats` for what already is the default of new chats changes nothing either: no write, no card, said so (OD-25).
         const own = currentProviderOf(view.entries, inForce?.current, inForce?.provider);
-        if (models.scope === 'chat' && savesNothing(models, view, own, choice)) {
+        if (
+          (models.scope === 'chat' || models.operatorDefault !== undefined) &&
+          savesNothing(models, view, own, choice)
+        ) {
           port.announce(alreadyDefaultAnnouncement(choice.modelId));
           return;
         }

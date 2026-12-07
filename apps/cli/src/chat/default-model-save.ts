@@ -46,6 +46,7 @@ export interface DefaultModelSaveOptions {
   readonly write: DefaultModelWrite;
   /** The effective default model, read again after the write (project → workspace → global); it may throw. */
   readonly readEffective: () => string | undefined;
+  readonly readOperatorDefault?: () => ModelChoice | undefined;
   readonly readEffectiveDeployment?: () => ReviewedModelDeployment | undefined;
   /** Whether the host is closing: then nothing is said, whatever the writer did. */
   readonly closing: () => boolean;

@@ -24,6 +24,7 @@ import {
   type MediaSurface,
   type ModelCatalogSource,
   type ProviderKind,
+  type ReasoningEffort,
   type RunStatus,
   type SessionStatus,
 } from '@relavium/shared';
@@ -665,6 +666,7 @@ export const projectChatModelDefaults = sqliteTable(
     model: text('model').notNull(),
     route: text('route'),
     routeKey: text('route_key'),
+    reasoningEffort: text('reasoning_effort').$type<ReasoningEffort>(),
   },
   (t) => [
     check('project_chat_model_defaults_project_key', sql`length(${t.projectKey}) = 64`),

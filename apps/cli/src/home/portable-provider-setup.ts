@@ -5,6 +5,7 @@ import {
   isOwnedStorageFailure,
   openExistingRegistryWriter,
   type Db,
+  type EgressWorkOptions,
 } from '@relavium/db';
 import {
   createProviderDraftStore,
@@ -67,6 +68,7 @@ interface ProviderSetupPorts {
   readonly now: () => number;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly providers: ProviderResolver;
+  readonly egressWork?: EgressWorkOptions;
   readonly writeDefault: (
     model: string,
     provider: string,
@@ -413,7 +415,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       if (connection.credentialSource !== 'environment')
         createProviderObservationStore(ports.db).assertAvailable();
       const checkedAt = ports.now();
-      const result = await discoverApprovedProviderModels(connection, ui.signal);
+      const result = await discoverApprovedProviderModels(connection, ui.signal, ports.egressWork);
       ui.assertAdmitting();
       connection.assertCurrent(ui.signal);
       const saved =

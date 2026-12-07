@@ -1,3 +1,4 @@
+import { ProviderIdentitySchema } from '@relavium/shared/provider-definition';
 import { createHash } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
@@ -48,7 +49,8 @@ export function applyProjectModelDefault(loaded: LoadedConfig, db: Db): LoadedCo
         defaultModel: choice.model,
         defaultProvider: choice.provider,
         defaultDeployment: choice.deployment,
-        defaultModelSource: 'project',
+        reasoningEffort: choice.reasoningEffort ?? loaded.config.chat.reasoningEffort,
+        defaultModelSource: 'operator-project',
       },
     },
   };
@@ -70,4 +72,22 @@ export function readProjectModelDefault(loaded: LoadedConfig): LoadedConfig {
     if (isOwnedStorageFailure(error)) return loaded;
     throw error;
   }
+}
+
+/** Compare the New chats action with its own operator config, independent of applied project scope. */
+export function operatorModelDefault(loaded: LoadedConfig) {
+  const preferences = loaded.globalConfig?.preferences;
+  const modelId = preferences?.default_model;
+  const provider = ProviderIdentitySchema.safeParse(preferences?.default_provider);
+  if (modelId === undefined || !provider.success) return undefined;
+  return {
+    modelId,
+    provider: provider.data,
+    ...(preferences?.reasoning_effort === undefined
+      ? {}
+      : { reasoningEffort: preferences.reasoning_effort }),
+    ...(preferences?.default_model_deployment === undefined
+      ? {}
+      : { deployment: preferences.default_model_deployment }),
+  };
 }

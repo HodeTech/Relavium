@@ -200,7 +200,7 @@ import {
   type ChatBudgetWarning,
 } from '../chat/session-host.js';
 import { findProjectConfigDir } from '../config/paths.js';
-import { readProjectModelDefault } from '../config/project-model-default.js';
+import { operatorModelDefault, readProjectModelDefault } from '../config/project-model-default.js';
 import {
   createDelegationPort,
   type DelegationHostHandle,
@@ -455,6 +455,7 @@ function chatModelsSettings(
 ): ModelsSettingsPort | undefined {
   if (picker === undefined) return undefined;
   const write = picker.writeDefault;
+
   return {
     scope: 'chat',
     load: picker.load,
@@ -472,6 +473,9 @@ function chatModelsSettings(
       ? {}
       : { defaultDeployment: save.readEffectiveDeployment }),
     defaultEffort: readDefaultEffort,
+    ...(save.readOperatorDefault === undefined
+      ? {}
+      : { operatorDefault: save.readOperatorDefault }),
     providerName: providerDisplayName,
     notesForThisChat: () => built.notes?.modelContextEnabled === true,
     notesForNewChats,
@@ -4484,6 +4488,7 @@ export function createChatLineHandler(
             {
               readEffective: () => readLiveConfig().config.chat.defaultModel,
               readEffectiveDeployment: () => readLiveConfig().config.chat.defaultDeployment,
+              readOperatorDefault: () => operatorModelDefault(readLiveConfig()),
               closing: noticesStopped,
               failure: (cause) => workOwner?.failure(cause),
             },

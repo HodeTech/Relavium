@@ -1,3 +1,5 @@
+import type { Db } from '@relavium/db';
+import type { ReviewedModelPrice } from '../providers/route-spending.js';
 import {
   buildRunPlan,
   type RunPlan,
@@ -61,10 +63,15 @@ export interface ProviderResolver {
   readonly inspectReviewedRoute?: (
     id: ProviderId,
     route: string,
-  ) => (ProviderObservationKey & { readonly routeKey: string }) | undefined;
+  ) =>
+    | (ProviderObservationKey & {
+        readonly routeKey: string;
+        readonly modelPrices?: (db: Db, now: number) => (model: string) => ReviewedModelPrice;
+      })
+    | undefined;
   readonly inspectModelPrice?: (
     selected: ReviewedModelDeployment,
-  ) => { readonly selectable: boolean; readonly label: string } | undefined;
+  ) => ReviewedModelPrice | undefined;
   readonly inspectModelDeployment?: (
     id: ProviderId,
     model: string,

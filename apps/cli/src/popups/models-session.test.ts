@@ -56,6 +56,25 @@ const formOf = (rig: ReturnType<typeof modelsRig>): PopupForm => {
   return content;
 };
 
+describe('operator and project model scopes', () => {
+  it('saves an effective project model as the operator default when explicitly selected', async () => {
+    const fake = fakeModels({ scope: 'home', current: OPENAI });
+    const member = {
+      ...fake.member,
+      operatorDefault: () => ({ modelId: NO_TIER, provider: 'anthropic' as const }),
+    };
+    const rig = modelsRig(member);
+    expect(rig.open().opened).toBe(true);
+    rig.settle();
+    highlight(rig, OPENAI);
+    rig.press('', ENTER);
+    rig.settle();
+    rig.press('', ENTER);
+    await settleWork();
+    expect(fake.calls).toContain('saveDefault');
+  });
+});
+
 describe('opening', () => {
   it('opens on the model in force, the catalog read once as it opens and the refresh of stale providers not yet started', () => {
     const fake = fakeModels();

@@ -191,8 +191,10 @@ export interface ModelsSettingsPort {
    * the catalog says of the model (ADR-0059). Absent or `undefined` ⇒ the provider is the one the default model's catalog row names.
    */
   readonly defaultProvider?: (() => string | undefined) | undefined;
+  readonly operatorDefault?: () => ModelChoice | undefined;
   readonly currentDeployment?: () => ModelChoice['deployment'];
   readonly defaultDeployment?: () => ModelChoice['deployment'];
+  readonly repairConnection?: () => void;
   readonly inspectPrice?: import('../engine/model-catalog-port.js').ModelCatalogPort['inspectPrice'];
   readonly changePreference?: import('../engine/model-catalog-port.js').ModelCatalogPort['changePreference'];
   /**

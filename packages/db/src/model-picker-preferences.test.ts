@@ -26,6 +26,7 @@ it('keeps presentation data route-scoped and project defaults isolated', () => {
     const choice = {
       provider: first.provider,
       model: first.model,
+      reasoningEffort: 'high' as const,
       deployment: { ...second, routeKey: 'b'.repeat(64) },
     };
     expect(store.setProject(projectKey, choice)).toBe(true);

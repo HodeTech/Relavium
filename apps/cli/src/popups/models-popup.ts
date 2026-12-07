@@ -39,7 +39,8 @@ import { fitNotice, scrubPopupText } from './popup-text.js';
 import type { DefaultModelSaveResult, ModelChoice } from './settings-port.js';
 
 /** The two steps, by index. */
-export const MODELS_STEP = { model: 0, scope: 1, alias: 2 } as const;
+export const MODELS_STEP = { model: 0, scope: 1, alias: 2, filters: 3, details: 4 } as const;
+export const MODELS_FILTER_ROW = '\u0000model-filters';
 
 /**
  * The id of the list's own row that refreshes it: `Enter` on it asks every connected provider for its models now, whatever their age (the
@@ -365,6 +366,7 @@ export function modelsListContent(
   currentProvider?: string,
   currentDeployment?: ModelChoice['deployment'],
   preferenceView?: ModelListView,
+  filterCount = 0,
 ): PopupContent {
   const recovery = refreshRecoveryDetail(status, providerName);
   if (view.entries.length === 0 && preferenceView === undefined) {
@@ -386,12 +388,20 @@ export function modelsListContent(
     preferenceView !== undefined,
   );
   if (preferenceView !== undefined)
-    rows.unshift({
-      id: MODELS_VIEW_ROW,
-      label: 'Change view',
-      detail: preferenceView,
-      pinned: true,
-    });
+    rows.unshift(
+      {
+        id: MODELS_VIEW_ROW,
+        label: 'Change view',
+        detail: preferenceView,
+        pinned: true,
+      },
+      {
+        id: MODELS_FILTER_ROW,
+        label: 'Filter models',
+        detail: filterCount === 0 ? undefined : `${filterCount} active`,
+        pinned: true,
+      },
+    );
   return {
     kind: 'list',
     heading:
@@ -683,6 +693,18 @@ export function modelsSpec(
               deliberateEnter: true as const,
               enter: 'save',
               legendKeep: ['Enter'],
+            },
+            {
+              name: 'Filters',
+              back: MODELS_STEP.model,
+              content: { kind: 'list' as const, rows: [] },
+              filter: true,
+              enter: 'apply',
+            },
+            {
+              name: 'Model details',
+              back: MODELS_STEP.scope,
+              content: { kind: 'report' as const, lines: [] },
             },
           ]
         : []),

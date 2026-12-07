@@ -44,6 +44,7 @@ export function readReviewedModelChoices(
       const destination =
         key === undefined ? undefined : prepareProviderRouteReview(definition, routeId)?.origin;
       const account = key === undefined ? undefined : observations.load(key);
+      const prices = key?.modelPrices?.(db, now);
       const accountById = new Map(account?.models.map((model) => [model.id, model]));
       for (const model of byRoute.get(routeId) ?? []) {
         const profile = resolveProviderProfile(definition, routeId, model.id);
@@ -56,6 +57,7 @@ export function readReviewedModelChoices(
         const retired =
           model.status === 'retired' ||
           (model.retires_at !== undefined && Date.parse(model.retires_at) <= now);
+        const pricing = !qualified || retired ? undefined : prices?.(model.id);
         const connectionStatus =
           lifecycle.state === 'disabled'
             ? 'disabled'
@@ -70,8 +72,13 @@ export function readReviewedModelChoices(
                     : model.limits?.context_tokens === undefined ||
                         model.limits.max_output_tokens === undefined
                       ? 'limits_required'
-                      : undefined;
+                      : pricing?.selectable === false
+                        ? 'price_required'
+                        : undefined;
         const context = restrictiveLimit(model.limits?.context_tokens, observed?.contextTokens);
+        const features = (['reasoning', 'tools', 'vision'] as const).filter(
+          (id) => model.capabilities?.[id] === true,
+        );
         const output = restrictiveLimit(model.limits?.max_output_tokens, observed?.maxOutputTokens);
         entries.push({
           modelId: model.id,
@@ -94,7 +101,19 @@ export function readReviewedModelChoices(
           ...(output === undefined ? {} : { maxOutputTokens: output }),
           ...(connectionStatus === undefined ? {} : { connectionStatus }),
           pricingSource: 'none',
-          priceKnown: false,
+          priceKnown: pricing !== undefined && pricing.kind !== 'unpriced',
+          ...(pricing === undefined
+            ? {}
+            : { effectiveRateLabel: pricing.label, priceKind: pricing.kind }),
+          ...(pricing?.effectiveFrom === undefined
+            ? {}
+            : { rateEffectiveFrom: pricing.effectiveFrom }),
+          ...(pricing?.source === undefined ? {} : { routePriceSource: pricing.source }),
+          features,
+          lifecycle: retired ? 'retired' : model.status === 'deprecated' ? 'deprecated' : 'active',
+          ...(observed === undefined || account?.refresh.lastCompleteAt == null
+            ? {}
+            : { observedAt: account.refresh.lastCompleteAt }),
           available: connectionStatus === undefined,
           deprecated: model.status === 'deprecated',
         });

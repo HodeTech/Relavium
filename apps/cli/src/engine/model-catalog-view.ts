@@ -17,6 +17,12 @@ import type { ReviewedModelDeployment } from '@relavium/shared/provider-definiti
 export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly routeId?: string;
   readonly effectiveRateLabel?: string;
+  readonly priceKind?: 'no-charge' | 'metered' | 'unpriced';
+  readonly rateEffectiveFrom?: string;
+  readonly routePriceSource?: 'operator' | 'catalog' | 'organization';
+  readonly features?: readonly ('reasoning' | 'tools' | 'vision')[];
+  readonly lifecycle?: 'active' | 'deprecated' | 'retired';
+  readonly observedAt?: number;
   readonly alias?: string;
   readonly deployment?: ReviewedModelDeployment;
   readonly destination?: string;

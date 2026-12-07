@@ -542,8 +542,6 @@ function effectiveRoutePrice(
   profile = catalogChannelProfile('stable'),
   uptimeMs: (() => number) | null = catalogUptimeMs,
 ): CurrentRoutePrice | undefined {
-  const { provider, route } = connection.route;
-  const deployment = catalogDeploymentId(provider, route, model);
   const trust = installedCatalogAuthority(
     db,
     directory,
@@ -553,6 +551,18 @@ function effectiveRoutePrice(
     profile,
     uptimeMs,
   );
+  return resolveCurrentRoutePrice(connection, model, db, now, trust);
+}
+
+function resolveCurrentRoutePrice(
+  connection: AdmittedProviderRoute,
+  model: string,
+  db: Db,
+  now: number,
+  trust: ReturnType<typeof installedCatalogAuthority>,
+): CurrentRoutePrice | undefined {
+  const { provider, route } = connection.route;
+  const deployment = catalogDeploymentId(provider, route, model);
   if (withdrawn(connection, model, trust)) return undefined;
   if (connection.credentialSource === 'environment') return undefined;
   const approved = createRoutePriceOverrideStore(db).latest(approvedPriceScope(connection, model));
@@ -606,38 +616,74 @@ function effectiveRoutePrice(
   };
 }
 
-/** Show the currently admitted price for one selected deployment without reading a key. */
-export function inspectReviewedModelRate(
+export interface ReviewedModelPrice {
+  readonly selectable: boolean;
+  readonly label: string;
+  readonly kind: 'no-charge' | 'metered' | 'unpriced';
+  readonly effectiveFrom?: string;
+  readonly source?: 'operator' | 'catalog' | 'organization';
+}
+
+/** One local trust snapshot for a route's model list. Dispatch also checks the newest state. */
+export function reviewedModelRateReader(
   connection: AdmittedProviderRoute,
-  model: string,
   db: Db,
   directory: string,
   now: number,
-) {
-  const current = effectiveRoutePrice(connection, model, db, directory, now);
-  if (current !== undefined) {
-    const { price } = current;
-    if (
-      current.recordedAt === 0 &&
-      nonMeteredPrice(connection, model) !== undefined &&
-      price.rates.every(({ amount }) => !/[1-9]/u.test(amount))
-    )
-      return { selectable: true, label: 'No usage charge' };
-    const input = price.rates.find(({ meter }) => meter === 'input_tokens');
-    const output = price.rates.find(({ meter }) => meter === 'output_tokens');
-    const source = current.authority.kind === 'catalog' ? 'signed catalog' : 'operator rate';
-    const label =
-      input?.per === 1_000_000 && output?.per === 1_000_000
-        ? `${input.amount} / ${output.amount} ${price.unit} per 1M · ${source}`
-        : `${price.unit} schedule · ${source}`;
-    return { selectable: true, label };
-  }
-  const allowed =
-    connection.policyAuthority?.unpricedGrant?.model === model &&
-    !signedCatalogWithdraws(connection, model, db, directory, now);
-  return {
-    selectable: allowed,
-    label: allowed ? 'One request approved without a rate' : 'Pricing evidence required',
+): (model: string) => ReviewedModelPrice {
+  const trust = installedCatalogAuthority(
+    db,
+    directory,
+    now,
+    new AbortController().signal,
+    false,
+    catalogChannelProfile('stable'),
+    catalogUptimeMs,
+  );
+  return (model) => {
+    const current = resolveCurrentRoutePrice(connection, model, db, now, trust);
+    if (current !== undefined) {
+      const { price } = current;
+      if (
+        current.recordedAt === 0 &&
+        nonMeteredPrice(connection, model) !== undefined &&
+        price.rates.every(({ amount }) => !/[1-9]/u.test(amount))
+      )
+        return {
+          selectable: true,
+          kind: 'no-charge',
+          label: 'No usage charge',
+          source: 'operator',
+        };
+      const input = price.rates.find(({ meter }) => meter === 'input_tokens');
+      const output = price.rates.find(({ meter }) => meter === 'output_tokens');
+      const source = current.authority.kind;
+      const note =
+        source === 'catalog'
+          ? 'signed catalog'
+          : source === 'organization'
+            ? 'organization rate'
+            : 'operator rate';
+      const label =
+        input?.per === 1_000_000 && output?.per === 1_000_000
+          ? `${input.amount} / ${output.amount} ${price.unit} per 1M${price.contextTiers.length > 0 ? ' base' : ''} · ${note}`
+          : `${price.unit} schedule · ${note}`;
+      return {
+        selectable: true,
+        kind: 'metered',
+        label,
+        effectiveFrom: price.effectiveFrom,
+        source,
+      };
+    }
+    const allowed =
+      connection.policyAuthority?.unpricedGrant?.model === model &&
+      !withdrawn(connection, model, trust);
+    return {
+      selectable: allowed,
+      kind: 'unpriced',
+      label: allowed ? 'One request approved without a rate' : 'Pricing evidence required',
+    };
   };
 }
 

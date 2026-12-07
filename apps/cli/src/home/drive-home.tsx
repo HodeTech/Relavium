@@ -12,7 +12,11 @@ import { createSkillImportPort, openSkills } from '../popups/skills-port.js';
 import { scanSkills } from '../skills/scan.js';
 import { settleSkillsScan } from '../skills/inventory.js';
 import { resolveWorkRoot } from '../config/work-root.js';
-import { applyProjectModelDefault, projectModelKey } from '../config/project-model-default.js';
+import {
+  applyProjectModelDefault,
+  operatorModelDefault,
+  projectModelKey,
+} from '../config/project-model-default.js';
 import type { PopupWorkOwner } from '../popups/popup-work.js';
 import { EgressWorkScope } from '../engine/egress-work.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
@@ -759,7 +763,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // The key presence the Home last sampled (when it opened, and after a provider run): the `/doctor` popup falls back on it for a key it could
     // not read in time. Booleans only, never a value.
     let keySample: readonly DoctorKeySample[] = [];
-    let selectedChat = () => config.chat;
+    let selectedChat = () => applyProjectModelDefault(initialConfig, opened.db).config.chat;
     const sampleKeys = (): boolean => {
       keySample = sampleProviderSetup(providers).map(({ id, availability }) => ({
         id,
@@ -910,6 +914,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         now,
         env: deps.io.env,
         providers,
+        ...(ownership === undefined ? {} : { egressWork: ownership.surface.work.work }),
         writeDefault: (model, provider, admit, deployment) =>
           writeStarterDefault(model, provider, admit, undefined, deployment),
         size: () => getSize(),
@@ -1017,6 +1022,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           defaultModel: invocationDefault.model,
           defaultProvider: invocationDefault.provider,
           defaultDeployment: invocationDefault.deployment,
+          reasoningEffort: invocationDefault.reasoningEffort ?? loaded.config.chat.reasoningEffort,
           defaultModelSource: 'none' as const,
         };
       }
@@ -1042,6 +1048,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
       }),
       currentDefault: readEffectiveDefault,
+      operatorDefault: () => operatorModelDefault(startingModes.read(deps.global.cwd)),
       notesForNewChats: () => startingModes.read(deps.global.cwd).config.notes.indexTokens > 0,
       currentDefaultProvider: () => readEffectiveChat().defaultProvider,
       currentDefaultDeployment: () => readEffectiveChat().defaultDeployment,
@@ -1053,6 +1060,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           createModelPickerPreferenceStore(opened.db).setProject(key, {
             provider: choice.provider,
             model: choice.modelId,
+            ...(choice.reasoningEffort === undefined
+              ? {}
+              : { reasoningEffort: choice.reasoningEffort }),
             ...(choice.deployment === undefined ? {} : { deployment: choice.deployment }),
           })
         );
@@ -1062,6 +1072,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         invocationDefault = {
           provider: choice.provider,
           model: choice.modelId,
+          ...(choice.reasoningEffort === undefined
+            ? {}
+            : { reasoningEffort: choice.reasoningEffort }),
           ...(choice.deployment === undefined ? {} : { deployment: choice.deployment }),
         };
         useNextModel = true;
@@ -1104,8 +1117,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             : await publishPreference(prepared, () => {
                 assertPublishing();
               });
-          invocationDefault = undefined;
-          useNextModel = false;
+          if (!useNextModel) invocationDefault = undefined;
           return saved;
         } catch (cause) {
           if (!isDefaultModelCancelled(cause)) ownership?.surface.work.failure(cause);
@@ -1123,7 +1135,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     const statusFacts: HomeStatusReader = {
       read: () => {
         const start = startingModes.resolve(deps.global.cwd);
-        const effective = applyInvocationDefault(start.loaded, invocationDefault).config.chat;
+        const effective = effectiveLocalChat(start.loaded);
         return nextChatFacts({
           settings: nextChatSettings(effective, config.chat),
           mode: start.startingMode.mode,
@@ -3109,6 +3121,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         !automaticSetupStarted &&
         !waitingForRoom &&
         !homeInputSealed &&
+        keyless &&
         deps.firstRunSetup !== 'off' &&
         deps.openPermissions !== true &&
         globalConfig?.preferences?.first_run_setup_skipped !== true;
@@ -3130,7 +3143,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           unsubscribe();
           stopWaitingForRoom = undefined;
           waitingForRoom = false;
-          if (!automaticSetupStarted) openAutomaticSetup();
+          if (mayOfferFirstRunSetup()) openAutomaticSetup();
         });
         stopWaitingForRoom = unsubscribe;
       };

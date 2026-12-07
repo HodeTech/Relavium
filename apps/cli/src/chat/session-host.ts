@@ -2167,7 +2167,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     const result = await runInlineWorkflow({
       ...request,
       ...hooks,
-      providers,
+      providers: resolver,
       workspaceDir: context.workingDir,
       fsScopeTier: context.fsScopeTier,
       homeDir: opts.operatorHomeDir ?? homedir(),
@@ -2198,7 +2198,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     inlineWorkflowCost = addInlineRunCost(inlineWorkflowCost, result);
     return result;
   };
-  const workflow = workflowRuntime(opts, context.workingDir, sessionId, providers, runInline);
+  const workflow = workflowRuntime(opts, context.workingDir, sessionId, resolver, runInline);
 
   // Connect the agent's inline stdio `mcp_servers` (2.R) — fail-loud (a connect/discovery failure throws a
   // typed exit-2 CliError). `undefined` when none are declared (no client, nothing to tear down). The spawn
@@ -2707,10 +2707,8 @@ export async function buildResumedChatSession(
     (deployment.provider !== agent.provider || deployment.model !== agent.model)
   )
     throw new CliError('invalid_invocation', 'The saved model and reviewed route disagree.');
-  const resolver = bindSessionModelDeployment(
-    opts.providers ?? createProviderResolver(),
-    deployment,
-  );
+  const workflowProviders = opts.providers ?? createProviderResolver();
+  const resolver = bindSessionModelDeployment(workflowProviders, deployment);
   const unavailable = unavailableProviderConnection(agent, resolver);
   const connectionNotice =
     unavailable === undefined
@@ -2768,7 +2766,7 @@ export async function buildResumedChatSession(
     const result = await runInlineWorkflow({
       ...request,
       ...hooks,
-      providers,
+      providers: workflowProviders,
       workspaceDir: context.workingDir,
       fsScopeTier: context.fsScopeTier,
       homeDir: opts.operatorHomeDir ?? homedir(),
@@ -2797,7 +2795,13 @@ export async function buildResumedChatSession(
     inlineWorkflowCost = addInlineRunCost(inlineWorkflowCost, result);
     return result;
   };
-  const workflow = workflowRuntime(opts, context.workingDir, record.id, providers, runInline);
+  const workflow = workflowRuntime(
+    opts,
+    context.workingDir,
+    record.id,
+    workflowProviders,
+    runInline,
+  );
   const storedState = reconstructSessionState(record, messages);
   const resumeState =
     opts.recoveredRouteExposure === undefined

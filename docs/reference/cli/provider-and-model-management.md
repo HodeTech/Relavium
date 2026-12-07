@@ -5,9 +5,10 @@
 
 ## Entry points
 
-Home and interactive chat share one provider/model coordinator. First run opens
-the existing setup frame when a usable provider is missing. `/providers` opens
-a searchable management popup. `/models` stays the model picker. `/settings`
+The Home opens the existing provider setup frame on first run when a usable
+connection is missing. `/providers` manages connections from the Home. The Home
+and interactive chat share the `/models` picker and use the same connection
+and model facts. `/settings`
 opens the operator's catalog and model preferences. `/doctor` shows diagnostics
 and opens the relevant in-app recovery. Shell and script uses share the same
 operations through the [command reference](commands.md#mvp-9-provider-model-and-catalog-commands-proposed).
@@ -15,7 +16,7 @@ operations through the [command reference](commands.md#mvp-9-provider-model-and-
 | Where the user starts | What they can do | What returns to the caller |
 |---|---|---|
 | First run | Pick a curated provider, add a known URL, import a reviewed file or skip. Local runtime setup is an explicit entry. | A ready connection and chosen model, an inactive draft, or a skipped state with a recoverable entry on the Home. |
-| `/providers` | Review connection health. Add, test, change key, rebind, refresh this account's models, inspect availability and price scope, disable, remove, or export. | Updated provider state and a concrete action. In chat, the active model changes through the chooser at a safe boundary. |
+| `/providers` on the Home | Review connection health. Add, test, change key, rebind, refresh this account's models, inspect availability and price scope, disable, remove, or export. | Updated provider state and a concrete action. In chat, the active model changes through the chooser at a safe boundary. |
 | `/models` on the Home | Search, filter, favorite, hide, alias, inspect, add a model manually, select a default or use for the next chat. | The chosen scope and model. Existing run/session state remains inspectable. |
 | `/models` in a chat | Choose this chat's model and see history/context implications before reseat. | An announced model change after the current turn, or the original selection when cancelled or refused. |
 | `/settings → Catalog` | Status, update, changes, freshness policy, explicit pin/import, restore and export choices. `/doctor` gives a short route back to these actions. | The installed or retained generation and a concise reason. |

@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { globalConfigDir } from '../config/paths.js';
 import { projectModelKey } from '../config/project-model-default.js';
 import { createProviderResolver } from '../engine/providers.js';
-import { admitProviderRoute } from '../providers/approved-route.js';
+import { admitProviderRoute, ProviderRouteAdmissionError } from '../providers/approved-route.js';
 import { readProviderDefinition } from '../providers/definition-file.js';
 import { buildProviderRouteAdapter, runProviderTextProbe } from '../providers/route-adapter.js';
 import { previewProviderRoute } from '../providers/route-preview.js';
@@ -232,6 +232,10 @@ allow_operations = ["bind", "discover"]
           authMode: 'none',
         }),
       ).toMatchObject({ code: 0, result: { state: 'draft', revision: 1, modelCount: 0 } });
+      expect(await run('provider.enable', 'local-manual')).toMatchObject({
+        code: 2,
+        result: { reason: 'needs_review' },
+      });
       expect(
         await run('models.add', 'local-manual/Lab/Manual-Case', {
           contextTokens: '4096',
@@ -850,7 +854,7 @@ unpriced_grant = { model = "${model}", max_input_tokens = 1024, max_output_token
         result: { state: 'enabled', revision: 2 },
       });
       expect(() => beforeLifecycleChange.assertCurrent(new AbortController().signal)).toThrow(
-        expect.objectContaining({ reason: 'route_changed' }),
+        ProviderRouteAdmissionError,
       );
       expect(await run('provider.remove', provider, { force: true })).toMatchObject({
         code: 0,
