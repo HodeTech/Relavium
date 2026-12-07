@@ -57,26 +57,42 @@ export type McpFetch = (
 /** Statuses that MUST carry a null body (a `Response` with a body and one of these throws). */
 const NULL_BODY_STATUS: ReadonlySet<number> = new Set([204, 205, 304]);
 
-/**
- * Is this response an SSE stream — the only body shape with message boundaries we may reset a counter on?
- *
- * **The bound reset on blank lines in EVERY body, and that is a hole with a measured exploit.** A JSON body
- * has no delimiters: trailing whitespace is legal and unbounded, so `"{}" + "\n\n".repeat(10000)` was
- * accepted against a 4-BYTE configured bound — 20 002 raw bytes admitted — because every blank line zeroed
- * the counter. The SDK then calls `Response.json()` on the POST path, which buffers the whole body, so this
- * was the §5 peak-memory guarantee failing on its own terms rather than a cosmetic miscount.
- *
- * Matched on the media type only, case-insensitively, with any `; charset=…` ignored.
- */
-function isEventStream(headers: Readonly<Record<string, string>>): boolean {
-  for (const [name, value] of Object.entries(headers)) {
-    if (name.toLowerCase() !== 'content-type') continue;
-    return (value.split(';')[0] ?? '').trim().toLowerCase() === 'text/event-stream';
-  }
-  return false;
+type McpHttpTransport = 'http' | 'sse';
+
+/** Reset the byte bound only on a response the SDK will consume as an SSE stream. */
+function usesEventFraming(
+  headers: Headers,
+  status: number,
+  method: EgressMethod,
+  transport: McpHttpTransport | undefined,
+): boolean {
+  // Both SDKs buffer error bodies as text. Legacy POST never reads an event stream.
+  if (status >= 300 || (method === 'POST' && (status === 202 || transport === 'sse'))) return false;
+  if (method !== 'GET' && method !== 'POST') return false;
+
+  const contentType = headers.get('content-type') ?? '';
+  const mediaType = contentType.split(';', 1)[0]?.trim().toLowerCase();
+  const sse = mediaType === 'text/event-stream';
+  const json = mediaType === 'application/json';
+  // The SDK's successful POST path picks its parser with case-sensitive substring checks.
+  // Require agreement on both parsers before releasing bytes to it.
+  if (
+    sse !== contentType.includes('text/event-stream') ||
+    json !== contentType.includes('application/json')
+  )
+    throw new SafeEgressError('network', 'MCP response used an ambiguous content type.');
+  // Successful Streamable HTTP GET is sent directly to the SSE parser.
+  if (method === 'GET' && transport !== undefined && !sse)
+    throw new SafeEgressError(
+      'network',
+      'MCP event stream response did not use the SSE content type.',
+    );
+  return sse;
 }
 
 export interface McpFetchConfig {
+  /** SDK transport consuming the response. */
+  readonly transport?: McpHttpTransport;
   /** The authored local endpoint this server may reach, when it opted in. Absent ⇒ remote rules apply. */
   readonly localEndpoint?: LocalEndpoint;
   /** Host-owned proof for an exact public HTTPS connection and credential revision. */
@@ -162,7 +178,15 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
             'MCP response credential protection was unavailable.',
           );
         }
-        return toResponse(hop, maxMessageBytes, scope, signal, responseCheck);
+        return toResponse(
+          hop,
+          maxMessageBytes,
+          scope,
+          signal,
+          method,
+          config.transport,
+          responseCheck,
+        );
       });
       return await raceCancellation(raw, signal);
     } catch (error) {
@@ -236,6 +260,8 @@ function toResponse(
   maxMessageBytes: number,
   work: EgressWorkScope,
   signal: AbortSignal,
+  method: EgressMethod,
+  transport: McpHttpTransport | undefined,
   check?: McpResponseCredentialCheck,
 ): Response {
   if (hop.status < 200 || hop.status > 599) {
@@ -245,14 +271,8 @@ function toResponse(
   let prepared: ReturnType<typeof hopBodyToStream> | undefined;
   try {
     const headers = new Headers(hop.headers ?? {});
-    const eventStream = isEventStream(hop.headers ?? {});
     if (check !== undefined) {
       assertMcpResponseClean(check, [hop.status, hop.location, hop.headers]);
-      // The SDK's POST path recognizes SSE by substring. Refuse ambiguous types that
-      // would put the SDK and the response checker on different framing rules.
-      const sdkTreatsAsSse = headers.get('content-type')?.includes('text/event-stream') === true;
-      if (sdkTreatsAsSse && !eventStream)
-        throw new SafeEgressError('network', 'MCP response used an ambiguous content type.');
       const encoding = headers.get('content-encoding');
       if (encoding !== null && encoding.toLowerCase() !== 'identity')
         throw new SafeEgressError(
@@ -264,6 +284,7 @@ function toResponse(
       hop.dispose();
       return new Response(null, { status: hop.status, headers });
     }
+    const eventStream = usesEventFraming(headers, hop.status, method, transport);
     prepared = hopBodyToStream(hop, maxMessageBytes, eventStream, work, signal, check);
     return new Response(prepared.stream, { status: hop.status, headers });
   } catch (error) {

@@ -573,7 +573,9 @@ describe('SSRF floor (resolveServerConfigs network gate, 2.R Step 4c / ADR-0053)
     // before dispatching — so a synchronous assertion after it would read the state before the call.
     await configs[0]?.open().catch(() => undefined);
 
-    expect(built).toEqual([{ localEndpoint: { host: 'localhost', port: 4000 } }]);
+    expect(built).toEqual([
+      { transport: 'http', localEndpoint: { host: 'localhost', port: 4000 } },
+    ]);
     expect(seen).toBe(marker);
   });
 
@@ -592,7 +594,7 @@ describe('SSRF floor (resolveServerConfigs network gate, 2.R Step 4c / ADR-0053)
         },
       },
     );
-    expect(built).toEqual([{}]);
+    expect(built).toEqual([{ transport: 'http' }]);
   });
 
   it('RESOLVES a local websocket and refuses a name that answers PUBLIC (ADR-0088 §2.3)', async () => {

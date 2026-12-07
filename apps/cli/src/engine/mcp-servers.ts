@@ -508,6 +508,7 @@ function buildNetworkConfig(
     transport === 'websocket'
       ? undefined
       : makeFetch({
+          transport,
           ...(localEndpoint === undefined ? {} : { localEndpoint }),
           ...(bearer === undefined ? {} : { bearer }),
         });

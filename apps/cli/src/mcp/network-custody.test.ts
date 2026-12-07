@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { prepareMcpRegistration } from '../config/write.js';
 import { connectAgentMcp } from '../engine/mcp-servers.js';
 import { readMcpRegistrations } from './registrations.js';
-import { createMcpFetch } from '../engine/mcp-fetch.js';
+import { createMcpFetch, type McpFetchConfig } from '../engine/mcp-fetch.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import {
   approveMcpNetworkDestination,
@@ -107,8 +107,9 @@ async function makeFixture(home: string) {
       dispose: () => undefined,
     }),
   );
-  const dial = (revision: string) =>
+  const dial = (revision: string, config?: Pick<McpFetchConfig, 'transport' | 'maxMessageBytes'>) =>
     createMcpFetch({
+      ...config,
       bearer: mcpNetworkAuthorization(context, target, revision, keychain),
       deps: { resolveHost: () => Promise.resolve(['93.184.216.34']), openConnection },
     });
@@ -210,6 +211,34 @@ describe.skipIf(process.platform === 'win32')(
       });
     });
 
+    it('checks successful event frames and limits authenticated HTTP error bodies as whole responses', async () => {
+      await withFixture(async (f) => {
+        f.approve();
+        const { bindingVersion } = f.provision(first);
+        const send = f.dial(bindingVersion, { transport: 'http', maxMessageBytes: 64 });
+        const event = 'data: {"fixture":"offline"}\n\n';
+        const body = [event, event, event];
+        f.openConnection.mockResolvedValueOnce(nativeResponse(200, 'application/json', body));
+        await expect(send(endpoint)).rejects.toThrow(
+          'MCP event stream response did not use the SSE content type.',
+        );
+
+        f.openConnection.mockResolvedValueOnce(nativeResponse(502, 'text/event-stream', body));
+        const rejected = await send(endpoint, { method: 'POST' });
+        await expect(rejected.text()).rejects.toMatchObject({ code: 'too_large' });
+
+        f.openConnection.mockResolvedValueOnce(nativeResponse(200, 'text/event-stream', body));
+        const stream = await send(endpoint, { method: 'POST' });
+        const reader = stream.body?.getReader();
+        if (reader === undefined) throw new Error('Missing fixture response body.');
+        for (const expected of body) {
+          const next = await reader.read();
+          expect(Buffer.from(next.value ?? []).toString('utf8')).toBe(expected);
+        }
+        await expect(reader.read()).resolves.toMatchObject({ done: true });
+      });
+    });
+
     it('rechecks a prepared dispatch after the validated dial resolves', async () => {
       await withFixture(async (f) => {
         f.approve();
@@ -258,7 +287,7 @@ describe.skipIf(process.platform === 'win32')(
       await withFixture(async (f) => {
         f.approve();
         const { bindingVersion } = f.provision(first);
-        const fetch = f.dial(bindingVersion);
+        const fetch = f.dial(bindingVersion, { transport: 'http' });
         let reflection: 'listing' | 'success' | 'error' | undefined = 'listing';
         const called: string[] = [];
         f.openConnection.mockImplementation((request) => {

@@ -286,6 +286,70 @@ describe('createMcpFetch — a body with no framing is ONE message (ADR-0088 §5
   });
 });
 
+describe('createMcpFetch — SDK response framing', () => {
+  const url = 'https://api.example/mcp';
+  const event = 'data: 1\n\n';
+  const multi = [event, event, event].map((part) => Buffer.from(part));
+  const config = (status: number, contentType: string) => ({
+    deps: fakeDeps({ status, responseHeaders: { 'content-type': contentType }, body: multi }).deps,
+    maxMessageBytes: 16,
+  });
+
+  it.each([
+    'TEXT/EVENT-STREAM',
+    'APPLICATION/JSON',
+    'text/plain; note="text/event-stream"',
+    'text/plain; note="application/json"',
+    'application/json, text/event-stream',
+  ])('refuses a successful POST when the media type and SDK parser disagree (%s)', async (type) => {
+    const fetch = createMcpFetch({ ...config(200, type), transport: 'http' });
+    await expect(fetch(url, { method: 'POST' })).rejects.toThrow(
+      'MCP response used an ambiguous content type.',
+    );
+  });
+
+  it.each([200, 202])('requires a real SSE content type on SDK GET (HTTP %s)', async (status) => {
+    const fetch = createMcpFetch({ ...config(status, 'application/json'), transport: 'http' });
+    await expect(fetch(url)).rejects.toThrow(
+      'MCP event stream response did not use the SSE content type.',
+    );
+  });
+
+  it.each(['http', 'sse'] as const)(
+    'caps a %s error body as a whole even when it declares SSE',
+    async (transport) => {
+      const fetch = createMcpFetch({ ...config(502, 'text/event-stream'), transport });
+      const response = await fetch(url, { method: 'POST' });
+      await expect(response.text()).rejects.toMatchObject({ code: 'too_large' });
+    },
+  );
+
+  it('caps a successful legacy POST body as a whole', async () => {
+    const fetch = createMcpFetch({ ...config(200, 'text/event-stream'), transport: 'sse' });
+    const response = await fetch(url, { method: 'POST' });
+    await expect(response.text()).rejects.toMatchObject({ code: 'too_large' });
+  });
+
+  it.each(['GET', 'POST'])(
+    'keeps successful Streamable HTTP %s streaming event by event',
+    async (method) => {
+      const fetch = createMcpFetch({
+        ...config(200, 'text/event-stream; charset=utf-8'),
+        transport: 'http',
+      });
+      const response = await fetch(url, { method });
+      const reader = response.body?.getReader();
+      if (reader === undefined) throw new Error('Missing fixture response body.');
+      for (const chunk of multi) {
+        const next = await reader.read();
+        expect(next.done).toBe(false);
+        expect(Buffer.from(next.value ?? [])).toEqual(chunk);
+      }
+      await expect(reader.read()).resolves.toMatchObject({ done: true });
+    },
+  );
+});
+
 describe('createMcpFetch — the per-message byte bound (ADR-0088 §5.4)', () => {
   /**
    * The TRANSPORT-level half of §5, and the only place in the MCP path that can have one: these bytes are
