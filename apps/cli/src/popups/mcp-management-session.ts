@@ -16,6 +16,7 @@ const WITHDRAW = 3;
 const TEST = 4;
 const TEST_RESULT = 5;
 const CREDENTIAL = 6;
+const CREDENTIAL_PATH = 7;
 
 function report(lines: readonly string[]): PopupContent {
   return {
@@ -28,6 +29,7 @@ function report(lines: readonly string[]): PopupContent {
 export function openMcpManagement(
   request: SettingsOpenRequest,
   parent?: PopupContext,
+  reopenAt?: string,
 ): PopupOpenResult {
   const { host, origin, port } = request;
   const read = port.operator?.mcp;
@@ -40,8 +42,9 @@ export function openMcpManagement(
   let items: Awaited<ReturnType<typeof read>> = [];
   type Item = (typeof items)[number];
   let generation = 0;
-  let selected: string | undefined;
+  let selected = reopenAt;
   let testSignal: AbortController | undefined;
+  let credentialPath: { item: Item; name: string } | undefined;
   let credential: Awaited<ReturnType<NonNullable<typeof prepareCredential>>> | undefined;
   let preparedTest: Awaited<ReturnType<NonNullable<typeof prepareTest>>> | undefined;
   let withdrawal: { item: Item; attachment: Item['attachments'][number] } | undefined;
@@ -109,6 +112,59 @@ export function openMcpManagement(
       },
     );
   };
+  const showCredentialReview = (
+    context: PopupContext,
+    item: Item,
+    name: string,
+    remove: boolean,
+    path?: string,
+  ) => {
+    if (prepareCredential === undefined) return;
+    context.setContent(
+      CREDENTIAL,
+      { kind: 'loading', what: 'Preparing credential review' },
+      [],
+      false,
+    );
+    context.goToStep(CREDENTIAL);
+    const version = ++generation;
+    startPopupWork(
+      port.workOwner,
+      async () => {
+        try {
+          const prepared = await prepareCredential(
+            { namespace: item.namespace, source: item.source },
+            name,
+            remove,
+            origin,
+            context.signal,
+            path,
+          );
+          if (
+            context.signal.aborted ||
+            context.stepIndex() !== CREDENTIAL ||
+            version !== generation
+          )
+            return;
+          credential = prepared;
+          context.setContent(CREDENTIAL, report(prepared.lines), [], 'review');
+        } catch {
+          if (
+            !context.signal.aborted &&
+            context.stepIndex() === CREDENTIAL &&
+            version === generation
+          )
+            context.setContent(
+              CREDENTIAL,
+              report(['Review the registration and exact credential destination.']),
+              [],
+              false,
+            );
+        }
+      },
+      () => undefined,
+    );
+  };
   const title = parent === undefined ? 'MCP servers' : 'MCP permissions';
   const open = parent === undefined ? host.openForUser.bind(host) : parent.openChild.bind(parent);
   const opened = open(
@@ -153,10 +209,30 @@ export function openMcpManagement(
           chord: { verb: 'confirm' },
           enter: 'review',
         },
+        {
+          name: 'Legacy SSE POST path',
+          back: ACTIONS,
+          content: report([
+            'Enter the exact same-origin path for POST requests. Use a path such as /messages.',
+          ]),
+          textEntry: true,
+          deliberateEnter: true,
+          enter: 'review',
+        },
       ],
     },
     {
-      enter: (context, row) => {
+      enter: (context, row, entry) => {
+        if (context.stepIndex() === CREDENTIAL_PATH && credentialPath !== undefined) {
+          const path = entry?.trim();
+          if (path?.startsWith('/') !== true) {
+            context.notify('Enter the exact same-origin SSE POST path.');
+            return;
+          }
+          const { item, name } = credentialPath;
+          showCredentialReview(context, item, name, false, path);
+          return;
+        }
         if (context.stepIndex() === CREDENTIAL && credential !== undefined) {
           if (context.reportRead()) context.armReviewedChord();
           return;
@@ -178,47 +254,10 @@ export function openMcpManagement(
           if (prepareCredential !== undefined && mutation?.startsWith('credential/') === true) {
             const [, action, name] = mutation.split('/');
             if (name === undefined) return;
-            context.setContent(
-              CREDENTIAL,
-              { kind: 'loading', what: 'Preparing credential review' },
-              [],
-              false,
-            );
-            context.goToStep(CREDENTIAL);
-            const version = ++generation;
-            startPopupWork(
-              port.workOwner,
-              async () => {
-                const prepared = await prepareCredential(
-                  { namespace: item.namespace, source: item.source },
-                  name,
-                  action === 'remove',
-                  origin,
-                  context.signal,
-                );
-                if (
-                  context.signal.aborted ||
-                  context.stepIndex() !== CREDENTIAL ||
-                  version !== generation
-                )
-                  return;
-                credential = prepared;
-                context.setContent(CREDENTIAL, report(prepared.lines), [], 'review');
-              },
-              () => {
-                if (
-                  !context.signal.aborted &&
-                  context.stepIndex() === CREDENTIAL &&
-                  version === generation
-                )
-                  context.setContent(
-                    CREDENTIAL,
-                    report(['This credential is unavailable. Refresh its registration.']),
-                    [],
-                    false,
-                  );
-              },
-            );
+            if (action === 'path') {
+              credentialPath = { item, name };
+              context.goToStep(CREDENTIAL_PATH);
+            } else showCredentialReview(context, item, name, action === 'remove');
             return;
           }
           if (mutation === 'attach' && attach !== undefined) {
@@ -316,6 +355,9 @@ export function openMcpManagement(
                 ...(item.tools === undefined ? [] : ['Discovered tools: ' + item.tools]),
                 'Credential: ' + item.credential.replaceAll('_', ' '),
                 'Chat attachment: ' + item.attachment.replaceAll('_', ' '),
+                ...item.attachments.flatMap(({ scope, retiredToolIds }) =>
+                  retiredToolIds.map((id) => `${scope} tool needs review: ${id}`),
+                ),
                 ...(item.transport === 'stdio'
                   ? []
                   : ['Network attachment is awaiting the MCP policy review.']),
@@ -377,6 +419,14 @@ export function openMcpManagement(
                   ...(item.state === 'disabled'
                     ? []
                     : [{ id: 'credential/store/' + name, label: 'Store or rotate ' + name }]),
+                  ...(item.state === 'disabled' || item.transport !== 'sse'
+                    ? []
+                    : [
+                        {
+                          id: 'credential/path/' + name,
+                          label: 'Store with a separate SSE POST path',
+                        },
+                      ]),
                   { id: 'credential/remove/' + name, label: 'Withdraw ' + name },
                 ])),
             ...(attach === undefined || item.state === 'disabled' || item.transport !== 'stdio'
@@ -412,6 +462,32 @@ export function openMcpManagement(
         if (context.stepIndex() === CREDENTIAL && credential !== undefined) {
           const prepared = credential;
           credential = undefined;
+          if (prepared.maskedInput) {
+            const reopen = (message: string) => {
+              const opened = openMcpManagement(request, undefined, selected);
+              if (opened.opened) opened.context.notify(message);
+              else port.announce(message);
+            };
+            // The native masked input takes keyboard and cancellation ownership from this popup.
+            context.close();
+            startPopupWork(
+              port.workOwner,
+              async () => {
+                try {
+                  const result = await prepared.publish();
+                  reopen(
+                    result === 'cancelled'
+                      ? 'MCP credential change cancelled.'
+                      : 'MCP credential stored.',
+                  );
+                } catch {
+                  reopen('Credential custody changed or could not be updated. Review it again.');
+                }
+              },
+              () => port.announce('MCP masked input could not open.'),
+            );
+            return;
+          }
           context.setContent(
             CREDENTIAL,
             { kind: 'loading', what: 'Updating MCP credential' },
@@ -466,7 +542,7 @@ export function openMcpManagement(
               context.setContent(
                 TEST_RESULT,
                 report([
-                  'Discovery: ' + outcome.discovery,
+                  'Discovery: ' + outcome.discovery.replaceAll('_', ' '),
                   'Authentication: ' + (outcome.authentication === 'none' ? 'none' : 'Bearer sent'),
                   'Tools available: ' + outcome.tools,
                   'Tools skipped: ' + outcome.skipped,
@@ -527,6 +603,7 @@ export function openMcpManagement(
         );
       },
       stepChanged: (_context, from) => {
+        if (from === CREDENTIAL_PATH) credentialPath = undefined;
         if (from === CREDENTIAL) credential = undefined;
         if (from === WITHDRAW) withdrawal = undefined;
         if (from === TEST) preparedTest = undefined;

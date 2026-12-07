@@ -112,6 +112,7 @@ export function approveMcpAttachment(
   assertCurrent: () => void,
 ): string {
   const home = resolveHomeDir(target.context);
+  if (target.testOnly === true) throw new McpAuthorityDatabaseError('conflict');
   const allowed = new Set(toolIds);
   const tools = mcpLiveToolProofs(target.id, live).filter(({ id }) => allowed.has(id));
   if (tools.length !== allowed.size || tools.length === 0)

@@ -1889,6 +1889,8 @@ type McpConnectInputs = Pick<
   | 'startMcpClient'
   | 'mcpSecretResolver'
   | 'mcpRegistrations'
+  | 'operatorHomeDir'
+  | 'operatorConfigPath'
   | 'mcpConnectSignal'
   | 'nativeProcesses'
   | 'workOwner'
@@ -1935,6 +1937,9 @@ function mcpOptionsFor(
     ...(opts.startMcpClient === undefined ? {} : { startMcpClient: opts.startMcpClient }),
     ...(opts.mcpSecretResolver === undefined ? {} : { resolveSecret: opts.mcpSecretResolver }),
     ...(opts.mcpRegistrations === undefined ? {} : { registrations: opts.mcpRegistrations }),
+    ...(opts.operatorHomeDir === undefined || opts.operatorConfigPath !== undefined
+      ? {}
+      : { networkRegistrationHome: opts.operatorHomeDir }),
     ...(connectSignal === undefined ? {} : { connectSignal }),
   };
 }

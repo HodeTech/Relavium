@@ -186,6 +186,9 @@ async function agentRunOwned(
         instructions: noInstructions,
         workOwner,
         operatorHomeDir: homeDir,
+        ...(deps.global.configPath === undefined
+          ? {}
+          : { operatorConfigPath: deps.global.configPath }),
         ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
         chat: config.chat,
         oneShot: true,

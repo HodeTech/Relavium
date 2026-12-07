@@ -1,3 +1,4 @@
+import { McpAuthorityDatabaseError } from '@relavium/db';
 import {
   McpNoConnectionError,
   namespacedId,
@@ -21,6 +22,7 @@ import {
   type McpAttachmentTarget,
 } from './attachment-target.js';
 import { withLocalMcpAuthority } from './authority-store.js';
+import { mcpToolRetirements } from './tool-retirement.js';
 import { mcpDiscoveryInvalidation, mcpDiscoveryKey } from './discovery-cache.js';
 import {
   readMcpRegistrations,
@@ -136,19 +138,43 @@ async function openAttachedServer(
         }),
       );
     };
-    let ids = matching(discovery);
-    if (ids.size === 0 || !sameAuthority()) return undefined;
+    const retirement = mcpToolRetirements(context, approval);
+    const revalidate = (snapshot: McpDiscovery): Set<string> => {
+      const current = matching(snapshot);
+      retirement.record(
+        approval.payload.tools.filter(({ id }) => !current.has(id)).map(({ id }) => id),
+        () => {
+          if (!sameAuthority() || live.readDiscovery?.(target.id) !== snapshot)
+            throw new McpAuthorityDatabaseError('conflict');
+        },
+      );
+      const retired = new Set(retirement.read());
+      return new Set([...current].filter((id) => !retired.has(id)));
+    };
+    if (discovery === undefined || !sameAuthority()) return undefined;
+    let ids = revalidate(discovery);
+    if (ids.size === 0) return undefined;
     const hidden = new Set<string>();
-    const available = (): ReadonlySet<string> =>
-      discovery !== undefined && live.readDiscovery?.(target.id) === discovery && sameAuthority()
-        ? ids
-        : hidden;
+    const available = (): ReadonlySet<string> => {
+      if (
+        discovery === undefined ||
+        live.readDiscovery?.(target.id) !== discovery ||
+        !sameAuthority()
+      )
+        return hidden;
+      try {
+        const retired = new Set(retirement.read());
+        return retired.size === 0 ? ids : new Set([...ids].filter((id) => !retired.has(id)));
+      } catch {
+        return hidden;
+      }
+    };
     const refresh = async (signal: AbortSignalLike) => {
       if (signal.aborted || !sameAuthority() || live.readDiscovery?.(target.id) === discovery)
         return;
       const next = await live.refreshDiscovery?.(target.id, signal).catch(() => undefined);
       if (signal.aborted || next === undefined || live.readDiscovery?.(target.id) !== next) return;
-      const current = matching(next);
+      const current = revalidate(next);
       ids = new Set([...ids].filter((id) => current.has(id)));
       discovery = next;
     };

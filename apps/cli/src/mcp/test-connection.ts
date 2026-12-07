@@ -9,7 +9,7 @@ import {
 import type { LocalMcpRegistration } from './registrations.js';
 
 export interface McpConnectionTestResult {
-  readonly discovery: 'complete' | 'partial';
+  readonly discovery: 'complete' | 'partial' | 'not_supported';
   readonly authentication: 'none' | 'bearer_sent';
   readonly tools: number;
   readonly skipped: number;
@@ -31,14 +31,20 @@ export async function testMcpConnection(
   if (client === undefined) throw new Error('MCP connection preparation returned no client.');
   try {
     options.assertAdmitting?.();
-    const read = () => client.readDiscovery?.(mcpServerNamespace(registration.name));
+    const id = mcpServerNamespace(registration.name);
+    const read = () => client.readDiscovery?.(id);
     const live = read();
     const cached =
       live === undefined || retain === undefined
         ? false
         : await retain(live, () => read() === live);
     return {
-      discovery: client.skipped.length === 0 && read() !== undefined ? 'complete' : 'partial',
+      discovery:
+        client.hasToolsCapability?.(id) === false
+          ? 'not_supported'
+          : client.skipped.length === 0 && read() !== undefined
+            ? 'complete'
+            : 'partial',
       authentication: registration.auth === undefined ? 'none' : 'bearer_sent',
       tools: client.toolDefs.length,
       skipped: client.skipped.length,

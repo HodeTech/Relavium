@@ -119,6 +119,8 @@ export interface ConnectAgentMcpOptions {
   readonly registrations?: readonly McpServerRegistration[];
   /** The host may authorize only a resolved, approved network registration. */
   readonly authorizeBearer?: (ref: ResolvedServerRef) => McpBearerHopAuthorization | undefined;
+  /** Enable existing operator custody only for explicit registered references. */
+  readonly networkRegistrationHome?: string;
   /** Retain complete live discovery evidence until the explicit check closes. */
   readonly captureDiscovery?: boolean;
   /** Check captured attachment authority at native stdio startup. */
@@ -659,6 +661,28 @@ function requireGateForStdio(
  * the opaque `cause` chain is intentionally NOT attached, honoring the host-boundary cause-strip obligation
  * ([ADR-0052](../../../docs/decisions/0052-inbound-mcp-client-package-lifecycle-registration.md) §2 / errors.ts).
  */
+async function registeredNetworkAuthorization(
+  opts: {
+    readonly cwd: string;
+    readonly networkRegistrationHome?: string;
+    readonly registrations?: readonly McpServerRegistration[];
+  },
+  inline: readonly ResolvedServerRef[],
+): Promise<ConnectAgentMcpOptions['authorizeBearer']> {
+  if (
+    opts.networkRegistrationHome === undefined ||
+    !inline.some(
+      ({ auth, registrationName }) => auth !== undefined && registrationName !== undefined,
+    )
+  )
+    return undefined;
+  const { authorizeRegisteredMcpBearer } = await import('../mcp/network-custody.js');
+  return authorizeRegisteredMcpBearer(
+    { home: opts.networkRegistrationHome, cwd: opts.cwd },
+    opts.registrations ?? [],
+  );
+}
+
 export async function connectAgentMcp(
   mcpServers: readonly McpServerRef[] | undefined,
   opts: ConnectAgentMcpOptions,
@@ -682,7 +706,7 @@ export async function connectAgentMcp(
     {},
     consented,
     opts.nativeProcesses,
-    opts.authorizeBearer,
+    opts.authorizeBearer ?? (await registeredNetworkAuthorization(opts, inline)),
     opts.guardStdioStart,
   );
   if (configs.length === 0) return undefined;
@@ -909,6 +933,7 @@ export interface ConnectWorkflowMcpOptions {
   readonly resolveSecret?: McpSecretResolver;
   /** The merged config `[[mcp_servers]]` registrations (Step 4b) — resolves a by-name `ref` entry; see {@link ConnectAgentMcpOptions}. */
   readonly registrations?: readonly McpServerRegistration[];
+  readonly networkRegistrationHome?: string;
   /** The consent gate (ADR-0084 §1); see {@link ConnectAgentMcpOptions.consentGate}. */
   readonly consentGate?: StdioConsentGate;
   /** The workflow path, shown at the consent prompt so the imported-artifact case names its own file. */
@@ -994,6 +1019,7 @@ export async function connectWorkflowMcp(
     {},
     consented,
     opts.nativeProcesses,
+    await registeredNetworkAuthorization(opts, [...byId.values()]),
   );
   opts.assertAdmitting?.();
   const client = await startMcpClientFailLoud(

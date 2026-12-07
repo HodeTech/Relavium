@@ -1,11 +1,15 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { prepareMcpRegistration } from '../config/write.js';
+import {
+  globalConfigPath,
+  McpRegistrationRestrictedError,
+  prepareMcpRegistration,
+} from '../config/write.js';
 import { connectAgentMcp, type ConnectAgentMcpOptions } from '../engine/mcp-servers.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { connectAttachedMcp } from './attached-client.js';
@@ -17,7 +21,23 @@ import {
   withdrawMcpAttachment,
 } from './attachment-authority.js';
 import { currentMcpAttachmentTarget, prepareMcpAttachmentTarget } from './attachment-target.js';
+import { readMcpManagementView } from './management-view.js';
 import { readMcpRegistrations } from './registrations.js';
+
+const renameFault = vi.hoisted(() => ({ target: '' }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...actual,
+    renameSync(
+      source: Parameters<typeof actual.renameSync>[0],
+      destination: Parameters<typeof actual.renameSync>[1],
+    ) {
+      if (destination === renameFault.target) throw new Error('fixture config rename failure');
+      actual.renameSync(source, destination);
+    },
+  };
+});
 
 describe.skipIf(process.platform === 'win32')(
   'attached MCP stdio capability through the SDK',
@@ -109,6 +129,36 @@ describe.skipIf(process.platform === 'win32')(
           await expect(
             attached.capability.call({ server: target.id, tool: 'add', args: { a: 1, b: 2 } }),
           ).rejects.toThrow();
+          rmSync(trigger);
+          const reopened = await connectAttachedMcp(context, options);
+          if (reopened === undefined)
+            throw new Error('The unchanged sibling tool should remain eligible.');
+          try {
+            expect(reopened.availableToolIds()).toEqual(new Set(['mcp_fixture_echo']));
+          } finally {
+            await reopened.close();
+          }
+          const local = (await readMcpManagementView(context)).find(
+            ({ serverId }) => serverId === 'fixture',
+          );
+          expect(local).toMatchObject({
+            attachment: 'review_required',
+            attachments: [{ retiredToolIds: ['mcp_fixture_add'] }],
+          });
+          renameFault.target = globalConfigPath(realpathSync.native(home));
+          try {
+            expect(() =>
+              prepareMcpRegistration(context, { action: 'remove', name: target.name }).publish(),
+            ).toThrow(McpRegistrationRestrictedError);
+          } finally {
+            renameFault.target = '';
+          }
+          expect(
+            readMcpRegistrations(context).some(
+              ({ registration }) => registration.name === target.name,
+            ),
+          ).toBe(true);
+          expect(inspectMcpAttachment(context, target.name, 'operator')?.state).toBe('withdrawn');
           prepareMcpRegistration(context, { action: 'remove', name: target.name }).publish();
           expect(inspectMcpAttachment(context, target.name, 'operator')?.state).toBe('withdrawn');
           expect(mcpAttachmentVersion(target)).not.toBe(revision);

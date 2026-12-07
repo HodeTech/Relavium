@@ -4480,14 +4480,17 @@ export function createChatLineHandler(
                     deps.global,
                     () => built.workOwner?.assertAdmitting(),
                     modeControl.beforeTurn,
-                    built.workOwner === undefined
-                      ? undefined
-                      : {
-                          work: built.workOwner.work,
-                          nativeProcesses: createNativeProcessController(
-                            built.workOwner.invocation.registry,
-                          ),
-                        },
+                    {
+                      ...(deps.notesFlow === undefined ? {} : { mcpPrompts: deps.notesFlow }),
+                      ...(built.workOwner === undefined
+                        ? {}
+                        : {
+                            work: built.workOwner.work,
+                            nativeProcesses: createNativeProcessController(
+                              built.workOwner.invocation.registry,
+                            ),
+                          }),
+                    },
                   ),
                   activeLimits: () => ({
                     ...built.session.turnLimits,

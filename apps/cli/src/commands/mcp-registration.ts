@@ -7,6 +7,7 @@ import { resolveHomeDir } from '../config/load.js';
 import {
   ConfigRevisionChangedError,
   ConfigWriteRefusedError,
+  McpRegistrationRestrictedError,
   inspectMcpConfigRevision,
   prepareMcpRegistration,
   type McpRegistrationChange,
@@ -294,6 +295,17 @@ export function mcpRegistrationCommand(
         'MCP registration change saved.',
       );
     } catch (error) {
+      if (error instanceof McpRegistrationRestrictedError)
+        return report(
+          {
+            status: 'failed',
+            outcome: 'failed',
+            reason: 'mcp_authority_restricted',
+            attachmentDisposition: error.attachmentDisposition,
+          },
+          `Registration save failed after MCP authority was ${error.attachmentDisposition}. Reload to review it.`,
+          EXIT_CODES.workflowFailed,
+        );
       if (error instanceof ConfigRevisionChangedError)
         return refuse(
           'revision_conflict',

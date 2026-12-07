@@ -653,6 +653,7 @@ export async function prepareRun(
               keys?.mcpSecretResolver ??
               createMcpSecretResolver(deps.io.env),
             registrations: config.mcpServers,
+            ...(deps.global.configPath === undefined ? {} : { networkRegistrationHome: homeDir }),
             // The file that declared them, for the prompt — the imported-artifact case naming its own file (§7).
             artifact: source.path,
             // **Consent before any spawn** (ADR-0084 §1). Injectable so a fixture drives it without a terminal;

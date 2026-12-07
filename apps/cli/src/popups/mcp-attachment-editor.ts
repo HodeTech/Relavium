@@ -1,3 +1,8 @@
+import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
+import { McpError } from '@relavium/mcp';
+
+import { ConfigError } from '../config/errors.js';
+import { CliError } from '../process/cli-error.js';
 import type { McpAttachmentScope } from '../mcp/attachment-target.js';
 import type { McpRegistrationSelection } from '../mcp/registration-review.js';
 import { wrapRows, type PopupContent, type PopupOrigin } from './frame-model.js';
@@ -68,6 +73,32 @@ export function openMcpAttachmentEditor(
         false,
       );
   };
+  const reviewWork = (
+    context: PopupContext,
+    step: number,
+    signal: AbortSignal,
+    operation: () => Promise<void>,
+  ) => {
+    startPopupWork(
+      owner,
+      async () => {
+        try {
+          await operation();
+        } catch (error) {
+          const known =
+            (signal.aborted && Object.is(error, signal.reason)) ||
+            error instanceof McpAuthorityDatabaseError ||
+            error instanceof McpError ||
+            error instanceof ConfigError ||
+            isOwnedStorageFailure(error) ||
+            (error instanceof CliError && error.code === 'invalid_invocation');
+          if (!known) throw error;
+          refuse(context, step, signal);
+        }
+      },
+      () => refuse(context, step, signal),
+    );
+  };
   parent.openChild(
     {
       id: 'mcp-attachment-review',
@@ -123,16 +154,12 @@ export function openMcpAttachmentEditor(
           context.goToStep(DISCOVERY_REVIEW);
           const signal = begin(context);
           prepared = undefined;
-          startPopupWork(
-            owner,
-            async () => {
-              const next = await prepare(selection, scope, signal);
-              if (signal.aborted || context.stepIndex() !== DISCOVERY_REVIEW) return;
-              prepared = next;
-              context.setContent(DISCOVERY_REVIEW, report(next.lines), [], 'review');
-            },
-            () => refuse(context, DISCOVERY_REVIEW, signal),
-          );
+          reviewWork(context, DISCOVERY_REVIEW, signal, async () => {
+            const next = await prepare(selection, scope, signal);
+            if (signal.aborted || context.stepIndex() !== DISCOVERY_REVIEW) return;
+            prepared = next;
+            context.setContent(DISCOVERY_REVIEW, report(next.lines), [], 'review');
+          });
           return;
         }
         if (step === TOOLS && row?.id === NEXT && chosen.size > 0 && prepared !== undefined) {
@@ -171,16 +198,12 @@ export function openMcpAttachmentEditor(
           const signal = begin(context);
           chosen.clear();
           available = [];
-          startPopupWork(
-            owner,
-            async () => {
-              const result = await review.discover(signal);
-              if (signal.aborted || context.stepIndex() !== TOOLS) return;
-              available = result;
-              showTools(context);
-            },
-            () => refuse(context, TOOLS, signal),
-          );
+          reviewWork(context, TOOLS, signal, async () => {
+            const result = await review.discover(signal);
+            if (signal.aborted || context.stepIndex() !== TOOLS) return;
+            available = result;
+            showTools(context);
+          });
           return;
         }
         if (context.stepIndex() !== ATTACH_REVIEW) return;
@@ -192,16 +215,12 @@ export function openMcpAttachmentEditor(
         );
         context.goToStep(PUBLISH);
         const signal = begin(context);
-        startPopupWork(
-          owner,
-          async () => {
-            await review.publish([...chosen], signal);
-            if (!context.signal.aborted)
-              context.close('MCP tools attached for eligible chat sessions.');
-            refresh();
-          },
-          () => refuse(context, PUBLISH, signal),
-        );
+        reviewWork(context, PUBLISH, signal, async () => {
+          await review.publish([...chosen], signal);
+          if (!context.signal.aborted)
+            context.close('MCP tools attached for eligible chat sessions.');
+          refresh();
+        });
       },
       stepChanged() {
         work?.abort();

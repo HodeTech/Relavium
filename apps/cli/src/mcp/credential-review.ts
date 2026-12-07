@@ -4,6 +4,7 @@ import type { PopupOrigin } from '../popups/frame-model.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import {
+  approvedMcpSsePath,
   inspectMcpNetworkCredential,
   provisionMcpNetworkCredential,
   readMcpNetworkTarget,
@@ -22,6 +23,7 @@ export function prepareMcpCredentialReview(
   prompts: NativePromptFlow,
   origin: PopupOrigin,
   assertAdmitting: () => void,
+  requestedPath?: string,
 ) {
   const row = findMcpSelection(context, selection);
   if (row === undefined || row.source === 'operator-alternate')
@@ -35,6 +37,14 @@ export function prepareMcpCredentialReview(
         ? readMcpWithdrawalTarget(context, registration.name, name, row.source)
         : readMcpNetworkTarget(context, registration.name, row);
   const binding = target === undefined ? undefined : inspectMcpNetworkCredential(home, target);
+  const continuationPath =
+    requestedPath === undefined
+      ? binding?.continuationPath
+      : target?.transport === 'sse'
+        ? approvedMcpSsePath(requestedPath, target.endpoint)
+        : undefined;
+  if (requestedPath !== undefined && continuationPath === undefined)
+    throw new Error('Choose the exact relative SSE POST path.');
   const stdio =
     target === undefined && stdioCredentialNames(registration).includes(name)
       ? inspectStdioSecret(home, name)
@@ -42,6 +52,7 @@ export function prepareMcpCredentialReview(
   if (target === undefined && stdio === undefined)
     throw new Error('MCP credential review unavailable.');
   return {
+    maskedInput: !remove,
     lines: [
       `${remove ? 'Withdraw' : 'Store'} credential for ${registration.name} · ${row.source}`,
       'Credential reference: ' + name,
@@ -49,17 +60,17 @@ export function prepareMcpCredentialReview(
         ? ['Uses this local stdio credential reference.']
         : [
             'HTTPS destination: ' + target.endpoint,
-            ...(binding?.continuationPath === undefined
+            ...(continuationPath === undefined
               ? []
-              : ['Approved SSE POST path: ' + binding.continuationPath]),
+              : ['Approved SSE POST path: ' + continuationPath]),
           ]),
       ...(remove
         ? ['New use of this credential will be refused.']
         : ['Enter the value in masked input after confirming.']),
     ],
-    async publish(signal: AbortSignal): Promise<'committed' | 'cleanup_pending' | 'cancelled'> {
+    async publish(signal?: AbortSignal): Promise<'committed' | 'cleanup_pending' | 'cancelled'> {
       const admit = () => {
-        signal.throwIfAborted();
+        signal?.throwIfAborted();
         assertAdmitting();
       };
       admit();
@@ -73,7 +84,7 @@ export function prepareMcpCredentialReview(
         });
         const input = flow.begin();
         const cancel = () => flow.cancel();
-        signal.addEventListener('abort', cancel, { once: true });
+        signal?.addEventListener('abort', cancel, { once: true });
         try {
           admit();
           const provided = await flow.password({
@@ -83,7 +94,7 @@ export function prepareMcpCredentialReview(
           if (typeof provided !== 'string' || input.aborted) return 'cancelled';
           secret = provided.trim();
         } finally {
-          signal.removeEventListener('abort', cancel);
+          signal?.removeEventListener('abort', cancel);
           await flow.end();
         }
       }
@@ -100,9 +111,7 @@ export function prepareMcpCredentialReview(
                 binding.mutationVersion,
                 admit,
                 undefined,
-                binding.continuationPath === undefined
-                  ? {}
-                  : { continuationPath: binding.continuationPath },
+                continuationPath === undefined ? {} : { continuationPath },
               );
         if (result?.cleanupPending === true) return 'cleanup_pending';
       } else if (stdio !== undefined) {

@@ -41,7 +41,10 @@ import {
   readOperatorRegistrationAttachments,
   withdrawOperatorRegistrationAttachments,
 } from '../mcp/attachment-records.js';
-import { advanceOperatorMcpRegistration } from '../mcp/registration-version.js';
+import {
+  advanceOperatorMcpRegistration,
+  operatorMcpRegistrationVersion,
+} from '../mcp/registration-version.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import {
   assertStateDirectory,
@@ -198,6 +201,20 @@ export class ConfigWriteRefusedError extends CliError {
 export class ConfigRevisionChangedError extends ConfigError {
   constructor(target: string) {
     super(target, 'changed before writing; prepare the write again.');
+  }
+}
+
+export class McpRegistrationRestrictedError extends ConfigError {
+  constructor(
+    target: string,
+    readonly attachmentDisposition: 'suspended' | 'withdrawn',
+    cause: unknown,
+  ) {
+    super(
+      target,
+      'Registration save failed after MCP authority was ' + attachmentDisposition + '.',
+      { cause },
+    );
   }
 }
 
@@ -819,21 +836,41 @@ export function prepareMcpRegistration(
             throw new ConfigRevisionChangedError(target);
         };
         admit();
-        return writeFileAtomic(
-          verified.path,
-          target,
-          text,
-          () => {
-            admit();
-            if (impacted !== undefined && impacted !== affectedAttachments())
-              throw new ConfigRevisionChangedError(target);
-            if (changed) advanceOperatorMcpRegistration(home, name, admit);
-            if (change.action === 'remove')
-              withdrawOperatorRegistrationAttachments(home, name, admit);
-          },
-          verifyPreferenceStage,
-          before === undefined ? 'create' : 'replace',
-        );
+        let withdrawn = false;
+        const prior =
+          previous === undefined ? undefined : operatorMcpRegistrationVersion(home, previous);
+        try {
+          return writeFileAtomic(
+            verified.path,
+            target,
+            text,
+            () => {
+              admit();
+              if (impacted !== undefined && impacted !== affectedAttachments())
+                throw new ConfigRevisionChangedError(target);
+              if (changed) advanceOperatorMcpRegistration(home, name, admit);
+              if (change.action === 'remove') {
+                withdrawOperatorRegistrationAttachments(home, name, admit);
+                withdrawn = true;
+              }
+              admit();
+            },
+            verifyPreferenceStage,
+            before === undefined ? 'create' : 'replace',
+          );
+        } catch (error) {
+          if (
+            prior !== undefined &&
+            previous !== undefined &&
+            operatorMcpRegistrationVersion(home, previous) !== prior
+          )
+            throw new McpRegistrationRestrictedError(
+              target,
+              withdrawn ? 'withdrawn' : 'suspended',
+              error,
+            );
+          throw error;
+        }
       });
       published = true;
       return result;

@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { McpRegistrationRestrictedError } from '../config/write.js';
 import type { McpServerRegistration } from '@relavium/shared';
 
 import type {
@@ -16,7 +18,8 @@ const NAME = 1;
 const TARGET = 2;
 const ARGS = 3;
 const CREDENTIAL = 4;
-const REVIEW = 5;
+const CONNECTION_OPTIONS = 5;
+const REVIEW = 6;
 const transports = [
   { id: 'http', label: 'Streamable HTTP', detail: 'HTTPS server URL' },
   {
@@ -25,7 +28,28 @@ const transports = [
     detail: 'Start an executable after a separate consent review',
   },
   { id: 'sse', label: 'Legacy SSE', detail: 'HTTPS server URL' },
+  { id: 'websocket', label: 'Local WebSocket', detail: 'Explicit loopback only' },
 ] as const;
+
+const connectionOptions = z
+  .object({
+    allowLocalEndpoint: z.boolean().optional(),
+    connectTimeoutMs: z.number().int().positive().nullable().optional(),
+  })
+  .strict();
+
+type CredentialFields = Pick<
+  Extract<McpRegistrationDraftRequest, { action: 'add' }>,
+  'bearerSecret' | 'stdioEnvironment'
+>;
+
+function parseOptions(text: string) {
+  try {
+    return connectionOptions.safeParse(text.length === 0 ? {} : JSON.parse(text));
+  } catch {
+    return undefined;
+  }
+}
 
 type Existing = {
   readonly selection: McpRegistrationSelection;
@@ -91,6 +115,7 @@ export function openMcpRegistrationEditor(
   let name: string | undefined;
   let target: string | undefined;
   let args: readonly string[] | undefined;
+  let credentials: CredentialFields = {};
   let selected: Awaited<ReturnType<typeof prepare>> | undefined;
   const formattedTarget = () =>
     report([
@@ -183,9 +208,23 @@ export function openMcpRegistrationEditor(
           deliberateEnter: true,
         },
         {
+          name: 'Connection options',
+          back: CREDENTIAL,
+          content: report([
+            'Optional JSON settings. Leave blank to keep current values.',
+            ...(transport === 'stdio'
+              ? []
+              : ['Set "allowLocalEndpoint": true to opt into a literal loopback URL.']),
+            'Set "connectTimeoutMs" to a deadline in milliseconds or null to clear it.',
+          ]),
+          textEntry: true,
+          enter: 'review',
+          deliberateEnter: true,
+        },
+        {
           name: 'Review',
           ...(edit.action === 'add' || edit.action === 'edit'
-            ? { back: CREDENTIAL }
+            ? { back: CONNECTION_OPTIONS }
             : edit.action === 'copy'
               ? { back: NAME }
               : {}),
@@ -259,12 +298,30 @@ export function openMcpRegistrationEditor(
           nextCredential();
           return;
         }
-        if (step !== CREDENTIAL || target === undefined || transport === undefined) return;
+        if (target === undefined || transport === undefined) return;
+        if (step === CONNECTION_OPTIONS) {
+          const checked = parseOptions(text?.trim() ?? '');
+          if (checked?.success !== true) {
+            context.notify('Review the optional JSON connection settings.');
+            return;
+          }
+          const { allowLocalEndpoint, connectTimeoutMs } = checked.data;
+          const fields = {
+            target,
+            ...(args === undefined ? {} : { args }),
+            ...credentials,
+            ...(allowLocalEndpoint === undefined ? {} : { allowLocalEndpoint }),
+            ...(connectTimeoutMs === undefined ? {} : { connectTimeoutMs }),
+          };
+          if (edit.action === 'add' && name !== undefined)
+            showReview(context, { action: 'add', name, transport, ...fields });
+          if (edit.action === 'edit')
+            showReview(context, { action: 'edit', selection: edit.selection, ...fields });
+          return;
+        }
+        if (step !== CREDENTIAL) return;
         const reference = text?.trim() ?? '';
-        const credentials: {
-          bearerSecret?: string | null;
-          stdioEnvironment?: Record<string, string>;
-        } = {};
+        credentials = {};
         if (reference.length > 0) {
           if (transport === 'stdio') {
             const env = readEnvironmentReferences(reference);
@@ -272,20 +329,16 @@ export function openMcpRegistrationEditor(
               context.notify('Enter a JSON object of environment variable names to secret names.');
               return;
             }
-            credentials.stdioEnvironment = env;
+            credentials = { stdioEnvironment: env };
           } else {
             if (reference !== '-' && !/^[A-Za-z0-9._-]{1,64}$/u.test(reference)) {
               context.notify('Enter a referenced secret name.');
               return;
             }
-            credentials.bearerSecret = reference === '-' ? null : reference;
+            credentials = { bearerSecret: reference === '-' ? null : reference };
           }
         }
-        const fields = { target, ...(args === undefined ? {} : { args }), ...credentials };
-        if (edit.action === 'add' && name !== undefined)
-          showReview(context, { action: 'add', name, transport, ...fields });
-        if (edit.action === 'edit')
-          showReview(context, { action: 'edit', selection: edit.selection, ...fields });
+        context.goToStep(CONNECTION_OPTIONS);
       },
       chord: (context) => {
         const change = selected;
@@ -299,7 +352,14 @@ export function openMcpRegistrationEditor(
               : 'MCP registration saved. Filesystem durability could not be confirmed.',
           );
           refresh(change.namespace);
-        } catch {
+        } catch (error) {
+          if (error instanceof McpRegistrationRestrictedError) {
+            context.close(
+              `Registration save failed after MCP authority was ${error.attachmentDisposition}. Review current authority.`,
+            );
+            refresh(change.namespace);
+            return;
+          }
           context.notify(
             'The registration changed or could not be saved. Reload and review again.',
           );

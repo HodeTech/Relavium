@@ -10,7 +10,7 @@ import { CliError } from '../process/cli-error.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import { createMcpSecretResolver } from '../secrets/mcp-secret.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
-import { currentMcpAttachmentTarget, prepareMcpAttachmentTarget } from './attachment-target.js';
+import { currentMcpAttachmentTarget, prepareMcpStdioTestTarget } from './attachment-target.js';
 import { mcpDiscoveryKey, retainMcpDiscovery } from './discovery-cache.js';
 import {
   inspectMcpNetworkCredential,
@@ -38,11 +38,7 @@ export async function prepareMcpConnectionReview(
   const home = resolveHomeDir(context);
   const program =
     registration.transport === 'stdio'
-      ? await prepareMcpAttachmentTarget(
-          context,
-          entry,
-          entry.source === 'operator' ? 'operator' : 'project',
-        )
+      ? await prepareMcpStdioTestTarget(context, entry)
       : undefined;
   if (registration.transport === 'stdio' && (program === undefined || owner.native === undefined))
     throw new CliError(

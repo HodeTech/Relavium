@@ -95,11 +95,15 @@ function registrationSnapshot(
 function credentialRevisions(
   home: string,
   entry: LocalMcpRegistration,
+  testOnly: boolean,
 ): readonly unknown[] | undefined {
   const result: unknown[] = [];
   for (const authored of Object.values(entry.registration.env ?? {}).sort()) {
     const name = /^\{\{secrets\.([A-Za-z0-9._-]+)\}\}$/u.exec(authored)?.[1];
-    if (name === undefined) return undefined;
+    if (name === undefined) {
+      if (!testOnly || /[{}]/u.test(authored)) return undefined;
+      continue;
+    }
     const custody = inspectStdioSecret(home, name);
     if (!custody.current || custody.state === 'pending' || custody.state === 'withdrawn')
       return undefined;
@@ -118,12 +122,35 @@ export interface McpAttachmentTarget {
   readonly spawn: ResolvedStdioSpawn;
   readonly registrationRevision: string;
   readonly proof: string;
+  readonly testOnly?: true;
 }
 
 export async function prepareMcpAttachmentTarget(
   context: McpRegistrationContext,
   entry: LocalMcpRegistration,
   scope: McpAttachmentScope,
+): Promise<McpAttachmentTarget | undefined> {
+  return prepareStdioTarget(context, entry, scope, false);
+}
+
+/** Explicit connection tests can admit safe literal env values already supported by the stdio host. */
+export function prepareMcpStdioTestTarget(
+  context: McpRegistrationContext,
+  entry: LocalMcpRegistration,
+) {
+  return prepareStdioTarget(
+    context,
+    entry,
+    entry.source === 'operator' ? 'operator' : 'project',
+    true,
+  );
+}
+
+async function prepareStdioTarget(
+  context: McpRegistrationContext,
+  entry: LocalMcpRegistration,
+  scope: McpAttachmentScope,
+  testOnly: boolean,
 ): Promise<McpAttachmentTarget | undefined> {
   const { registration, source } = entry;
   if (
@@ -148,7 +175,7 @@ export async function prepareMcpAttachmentTarget(
     },
     context.cwd,
   );
-  const proof = spawnProof(resolveHomeDir(context), entry, spawn);
+  const proof = spawnProof(resolveHomeDir(context), entry, spawn, testOnly);
   if (proof === undefined) return undefined;
   return {
     context,
@@ -160,6 +187,7 @@ export async function prepareMcpAttachmentTarget(
     spawn,
     registrationRevision,
     proof,
+    ...(testOnly ? { testOnly: true } : {}),
   };
 }
 
@@ -167,8 +195,9 @@ function spawnProof(
   home: string,
   entry: LocalMcpRegistration,
   spawn: ResolvedStdioSpawn,
+  testOnly: boolean,
 ): string | undefined {
-  const credentials = credentialRevisions(home, entry);
+  const credentials = credentialRevisions(home, entry, testOnly);
   if (credentials === undefined) return undefined;
   const cwd = lstatSync(spawn.cwd, { bigint: true });
   return mcpDigest([
@@ -192,7 +221,7 @@ export function currentMcpAttachmentTarget(target: McpAttachmentTarget): boolean
       current.source === entry.source &&
       mcpAttachmentSubject(context, name, scope) === target.subject &&
       registrationSnapshot(context, current) === target.registrationRevision &&
-      spawnProof(resolveHomeDir(context), current, spawn) === target.proof
+      spawnProof(resolveHomeDir(context), current, spawn, target.testOnly === true) === target.proof
     );
   } catch {
     return false;

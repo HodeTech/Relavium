@@ -689,6 +689,44 @@ export function withdrawMcpNetworkCredential(
   return result;
 }
 
+/** Resolve authority for an explicit authored registration reference from the current operator store. */
+export function authorizeRegisteredMcpBearer(
+  context: McpRegistrationContext,
+  declarations: readonly McpServerRegistration[],
+) {
+  const home = resolveHomeDir(context);
+  const current = readMcpRegistrations(context);
+  const targetReader = createNetworkTargetReader(context);
+  const captured = new Map(declarations.map((row) => [row.name, row]));
+  const rows = new Map(current.map((row) => [row.registration.name, row]));
+  return (ref: {
+    readonly registrationName?: string | undefined;
+    readonly auth?: McpServerRegistration['auth'] | undefined;
+    readonly url?: string | undefined;
+    readonly transport?: string | undefined;
+  }): McpBearerHopAuthorization | undefined => {
+    const name = ref.registrationName;
+    if (name === undefined || ref.auth === undefined || ref.url === undefined) return undefined;
+    const declaration = captured.get(name);
+    const row = rows.get(name);
+    if (
+      declaration === undefined ||
+      row === undefined ||
+      canonicalJson(declaration) !== canonicalJson(row.registration) ||
+      declaration.auth?.secret !== ref.auth.secret ||
+      declaration.transport !== ref.transport ||
+      declaration.url !== ref.url
+    )
+      return undefined;
+    const target = targetReader(name, row);
+    if (target === undefined) return undefined;
+    const binding = inspectMcpNetworkCredential(home, target);
+    return binding.ready
+      ? mcpNetworkAuthorization(context, target, binding.bindingVersion)
+      : undefined;
+  };
+}
+
 export interface McpBearerHopAuthorization {
   start<T>(
     request: HopRequest,

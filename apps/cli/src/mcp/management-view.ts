@@ -2,6 +2,7 @@ import { resolveHomeDir } from '../config/load.js';
 import { readMcpAttachmentDecisions } from './attachment-authority.js';
 import { prepareMcpAttachmentTarget } from './attachment-target.js';
 import { readMcpDiscoverySummaries } from './discovery-cache.js';
+import { mcpToolRetirements } from './tool-retirement.js';
 import { readMcpNetworkManagement } from './network-custody.js';
 import {
   describeMcpConnection,
@@ -39,12 +40,15 @@ export async function readMcpManagementView(context: McpRegistrationContext) {
             const decision = decisions?.get(row.registration.name)?.[scope];
             if (decision?.state !== 'approved') return undefined;
             const target = await prepareMcpAttachmentTarget(context, row, scope);
+            const retired = mcpToolRetirements(context, decision).read();
             return {
               scope,
               revision: decision.token,
               tools: decision.payload.tools.length,
               toolIds: decision.payload.tools.map(({ id }) => id),
+              retiredToolIds: retired,
               state:
+                retired.length === 0 &&
                 decision.current &&
                 target?.proof === decision.payload.proof &&
                 target.registrationRevision === decision.payload.registrationRevision

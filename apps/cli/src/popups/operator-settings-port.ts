@@ -70,6 +70,7 @@ export interface OperatorSettingsPort {
     remove: boolean,
     origin: PopupOrigin,
     signal: AbortSignal,
+    continuationPath?: string,
   ) => Promise<ReturnType<typeof prepareMcpCredentialReview>>;
   readonly mcpPrepare?: (
     request: McpRegistrationDraftRequest,
@@ -173,6 +174,7 @@ export function createOperatorSettingsPort(
                   remove: boolean,
                   origin: PopupOrigin,
                   signal: AbortSignal,
+                  continuationPath?: string,
                 ) => {
                   const flow = catalogOptions.mcpPrompts;
                   if (flow === undefined) throw new Error('Masked input unavailable.');
@@ -187,6 +189,7 @@ export function createOperatorSettingsPort(
                     flow,
                     origin,
                     assertAdmitting,
+                    continuationPath,
                   );
                 },
               }),

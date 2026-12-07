@@ -6,10 +6,13 @@ import type { EgressDeps } from '@relavium/db';
 import { describe, expect, it, vi } from 'vitest';
 
 import { prepareMcpRegistration } from '../config/write.js';
+import { connectAgentMcp } from '../engine/mcp-servers.js';
+import { readMcpRegistrations } from './registrations.js';
 import { createMcpFetch } from '../engine/mcp-fetch.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import {
   approveMcpNetworkDestination,
+  authorizeRegisteredMcpBearer,
   inspectMcpNetworkCredential,
   mcpNetworkAuthorization,
   provisionMcpNetworkCredential,
@@ -158,6 +161,43 @@ describe.skipIf(process.platform === 'win32')(
         for (const action of ['disable', 'enable'] as const)
           prepareMcpRegistration(f.context, { action, name }).publish();
         await expect(current(endpoint)).rejects.toMatchObject({ code: 'insecure_url' });
+      });
+    });
+
+    it('admits a registered authored reference only with its current binding', async () => {
+      await withFixture(async (f) => {
+        const declared = readMcpRegistrations(f.context)[0]?.registration;
+        if (declared === undefined) throw new Error('Fixture registration missing.');
+        const build = vi.fn(() =>
+          Promise.resolve({
+            toolDefs: [],
+            toolIdsByServer: new Map<string, readonly string[]>(),
+            skipped: [],
+            childPids: [],
+            capability: { call: () => Promise.resolve({ content: [], isError: false }) },
+            close: () => Promise.resolve(),
+          }),
+        );
+        const connect = () =>
+          connectAgentMcp([{ ref: name }], {
+            cwd: f.context.cwd,
+            registrations: [declared],
+            networkRegistrationHome: f.context.home,
+            startMcpClient: build,
+          });
+        await expect(connect()).rejects.toThrow();
+        expect(build).not.toHaveBeenCalled();
+        f.approve();
+        f.provision(first);
+        const authorize = authorizeRegisteredMcpBearer(f.context, [declared]);
+        expect(
+          authorize({ transport: 'http', url: endpoint, auth: declared.auth }),
+        ).toBeUndefined();
+        await expect(connect()).resolves.toBeDefined();
+        expect(build).toHaveBeenCalledTimes(1);
+        prepareMcpRegistration(f.context, { action: 'disable', name }).publish();
+        await expect(connect()).rejects.toThrow();
+        expect(build).toHaveBeenCalledTimes(1);
       });
     });
 

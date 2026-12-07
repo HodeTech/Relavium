@@ -4,10 +4,7 @@ import { createConsentGate } from '../engine/mcp-consent-gate.js';
 import { fingerprint, isMcpConsentDigest } from '../engine/mcp-consent.js';
 import type { StdioConsentGate } from '../engine/mcp-servers.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
-import {
-  currentMcpAttachmentTarget,
-  prepareMcpAttachmentTarget,
-} from '../mcp/attachment-target.js';
+import { currentMcpAttachmentTarget, prepareMcpStdioTestTarget } from '../mcp/attachment-target.js';
 import { createBoundConsentPrompter } from '../mcp/consent-prompt.js';
 import { mcpDiscoveryKey, retainMcpDiscovery } from '../mcp/discovery-cache.js';
 import {
@@ -111,11 +108,7 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
         );
       const program =
         entry.registration.transport === 'stdio' && entry.source !== 'operator-alternate'
-          ? await prepareMcpAttachmentTarget(
-              context,
-              entry,
-              entry.source === 'operator' ? 'operator' : 'project',
-            )
+          ? await prepareMcpStdioTestTarget(context, entry)
           : undefined;
       if (
         entry.registration.transport === 'stdio' &&
@@ -219,13 +212,15 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
       );
       return report(
         {
-          status: result.discovery === 'complete' ? 'ok' : 'partial',
+          status: result.discovery === 'partial' ? 'partial' : 'ok',
           ...(result.discovery === 'partial' ? { reason: 'partial_discovery' } : {}),
           ...result,
           transport: entry.registration.transport,
         },
-        `MCP discovery ${result.discovery}. ${result.tools} tools available. ${result.skipped} skipped.`,
-        result.discovery === 'complete' ? EXIT_CODES.success : EXIT_CODES.workflowFailed,
+        result.discovery === 'not_supported'
+          ? 'MCP connection succeeded. The server offers no tool capability.'
+          : `MCP discovery ${result.discovery}. ${result.tools} tools available. ${result.skipped} skipped.`,
+        result.discovery === 'partial' ? EXIT_CODES.workflowFailed : EXIT_CODES.success,
       );
     } catch (error) {
       if (work?.signal.aborted === true)

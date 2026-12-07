@@ -39,6 +39,8 @@ export type McpRegistrationDraftRequest =
       readonly args?: readonly string[];
       readonly bearerSecret?: string | null;
       readonly stdioEnvironment?: Readonly<Record<string, string>>;
+      readonly allowLocalEndpoint?: boolean;
+      readonly connectTimeoutMs?: number | null;
     }
   | {
       readonly action: 'edit';
@@ -47,6 +49,8 @@ export type McpRegistrationDraftRequest =
       readonly args?: readonly string[];
       readonly bearerSecret?: string | null;
       readonly stdioEnvironment?: Readonly<Record<string, string>>;
+      readonly allowLocalEndpoint?: boolean;
+      readonly connectTimeoutMs?: number | null;
     }
   | { readonly action: 'copy'; readonly selection: McpRegistrationSelection; readonly name: string }
   | {
@@ -157,19 +161,26 @@ export function prepareMcpRegistrationReview(
       /[\p{Cc}\p{Cf}]/u.test(name)
     )
       throw new CliError('invalid_invocation', 'Use a visible, non-empty MCP registration name.');
-    const { auth: previousAuth, ...current } =
+    const fields: Partial<McpServerRegistration> =
       request.action === 'add' ? {} : (previous?.registration ?? {});
+    const { auth: previousAuth, ...current } = fields;
     const auth =
       request.bearerSecret === undefined
         ? previousAuth
         : request.bearerSecret === null
           ? undefined
           : { mode: 'bearer', secret: request.bearerSecret };
+    if (request.allowLocalEndpoint === false) delete current.allow_local_endpoint;
+    if (request.connectTimeoutMs === null) delete current.connect_timeout_ms;
     const candidate = McpServerRegistrationSchema.safeParse({
       ...current,
       name,
       transport,
       ...(auth === undefined ? {} : { auth }),
+      ...(request.allowLocalEndpoint === true ? { allow_local_endpoint: true } : {}),
+      ...(typeof request.connectTimeoutMs === 'number'
+        ? { connect_timeout_ms: request.connectTimeoutMs }
+        : {}),
       ...(request.stdioEnvironment === undefined ? {} : { env: request.stdioEnvironment }),
       ...(transport === 'stdio'
         ? { command: request.target, ...(request.args === undefined ? {} : { args: request.args }) }
@@ -192,6 +203,10 @@ export function prepareMcpRegistrationReview(
     lines: [
       `${request.action} · ${safe.serverId} · operator · ${safe.transport}`,
       describeMcpConnection(row),
+      ...(row.allow_local_endpoint === true ? ['Allow the reviewed loopback endpoint.'] : []),
+      ...(row.connect_timeout_ms === undefined
+        ? []
+        : ['Connection deadline: ' + row.connect_timeout_ms + ' ms']),
       ...(request.action === 'copy'
         ? [
             'Operator copy from the ' +
