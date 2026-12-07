@@ -73,6 +73,7 @@ function openEditor(home: string) {
           ...state,
           filter: spec.filter === true ? state.filter : undefined,
           entryLabel: spec.entryLabel,
+          entryDisplay: spec.entryDisplay,
         },
         { bodyRows: 8, listRows: 8, innerWidth: 66 },
       ).lines.map(({ text }) => text);
@@ -221,6 +222,8 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
       editor.paste('local-fixture');
       editor.enter();
       editor.paste('http://127.0.0.1:8453/mcp#%74oken=fixture-opaque');
+      expect(editor.body()[0]).toContain('[credential withheld]');
+      expect(editor.body()[0]).not.toContain('fixture-opaque');
       editor.enter();
       expect(editor.step().spec.name).toBe('Server URL');
       expect(editor.host.getSnapshot().notice).toBe(
@@ -231,6 +234,27 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
       editor.paste('http://127.0.0.1:8453/mcp#section');
       editor.enter();
       expect(editor.rows().all).toContain('Allow local endpoint http://127.0.0.1:8453/mcp#section');
+    });
+  });
+
+  it('withholds a key-shaped reference while keeping the draft editable', async () => {
+    await withEditor((home, editor) => {
+      editor.enter();
+      editor.paste('name-fixture');
+      editor.enter();
+      editor.paste('https://fixture.invalid/mcp');
+      editor.enter();
+      const credential = 'sk-proj-' + 'a'.repeat(52);
+      editor.paste(credential);
+      expect(editor.step().state.filter).toBe(credential);
+      expect(editor.body()[0]).toContain('[credential withheld]');
+      expect(editor.body().join('\n')).not.toContain(credential);
+      editor.enter();
+      expect(editor.step().spec.name).toBe('Credential reference');
+      editor.clear();
+      editor.paste('safe-reference');
+      expect(editor.body()[0]).toContain('safe-reference');
+      expect(readMcpRegistrations({ cwd: home, home })).toEqual([]);
     });
   });
 
@@ -269,6 +293,12 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
       expect(editor.body()[0]).toContain('Environment: ');
       editor.back();
       expect(editor.body()[0]).toContain('Arguments: ["serve","argument with spaces"]');
+      editor.clear();
+      editor.paste('["--accessToken", "fixture-opaque"]');
+      expect(editor.body()[0]).toContain('[credential withheld]');
+      expect(editor.body().join('\n')).not.toContain('fixture-opaque');
+      editor.clear();
+      editor.paste('["serve","argument with spaces"]');
       editor.enter();
       editor.paste('{"TOKEN":"fixture-ref"}');
       editor.enter();

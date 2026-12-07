@@ -25,7 +25,7 @@ async function withRegistrationContext(run: (context: { cwd: string; home: strin
 }
 
 describe.skipIf(process.platform === 'win32')('exact MCP registration review', () => {
-  it.each(['#target', '#token', '#/section?view=2', '#label=one%26item%3Dtwo'])(
+  it.each(['#target', '#token', '#auth', '#/section?view=2', '#label=one%26item%3Dtwo'])(
     'shows the full unauthenticated URL with a query and the fragment %s',
     async (fragment) => {
       await withRegistrationContext((context) => {
@@ -116,9 +116,14 @@ describe.skipIf(process.platform === 'win32')('exact MCP registration review', (
 
   it.each([
     '?%74oken=fixture-opaque',
+    '?%61ccessToken=fixture-opaque',
+    '?%61uth=fixture-opaque',
     '#%74oken=fixture-opaque',
+    '#%6Bey=fixture-opaque',
+    '#%72efreshToken=fixture-opaque',
     '#/section?view=2&%74oken=fixture-opaque',
     '#%74oken%3Dfixture-opaque',
+    '#view=2&%61ccessToken%3Dfixture-opaque',
   ])('refuses encoded URL credential fields in %s', async (suffix) => {
     await withRegistrationContext((context) => {
       expect(() =>
@@ -134,6 +139,8 @@ describe.skipIf(process.platform === 'win32')('exact MCP registration review', (
 
   it.each([
     ['stdio', 'command = "/bin/echo"\nargs = ["--token=fixture-opaque"]'],
+    ['stdio', 'command = "/bin/echo"\nargs = ["--accessToken", "fixture-opaque"]'],
+    ['stdio', 'command = "/bin/echo"\nargs = ["--accessToken=fixture-opaque"]'],
     ['http', 'url = "https://fixture.invalid/mcp?%74oken=fixture-opaque"'],
     ['http', 'url = "https://fixture.invalid/mcp#%74oken=fixture-opaque"'],
   ])('requires repair before exact enable review of legacy %s', async (transport, fields) => {

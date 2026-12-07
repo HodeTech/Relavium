@@ -208,23 +208,17 @@ export function createOperatorSettingsPort(
             };
           },
           mcpDetach: async (selection, signal) => {
-            const [{ readMcpRegistrations }, { withdrawMcpAttachment }, { mcpServerNamespace }] =
-              await Promise.all([
-                import('../mcp/registrations.js'),
-                import('../mcp/attachment-authority.js'),
-                import('@relavium/shared'),
-              ]);
+            const [{ findMcpSelection }, { withdrawMcpAttachment }] = await Promise.all([
+              import('../mcp/registration-review.js'),
+              import('../mcp/attachment-authority.js'),
+            ]);
             const admitted = () => {
               signal.throwIfAborted();
               assertAdmitting();
             };
             admitted();
             const context = { home: runtime.homeDir, cwd };
-            const record = readMcpRegistrations(context).find(
-              ({ source, registration }) =>
-                source === selection.source &&
-                mcpServerNamespace(registration.name) === selection.namespace,
-            );
+            const record = findMcpSelection(context, selection);
             if (record === undefined) throw new Error('MCP registration changed.');
             withdrawMcpAttachment(
               context,

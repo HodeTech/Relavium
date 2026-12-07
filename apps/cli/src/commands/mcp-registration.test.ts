@@ -108,6 +108,25 @@ describe.skipIf(process.platform === 'win32')(
           code: 2,
           result: { status: 'refused' },
         });
+        const credential = 'sk-proj-' + 'a'.repeat(52);
+        for (const attempt of [
+          await run('add', [credential], { ...declaration, dryRun: true }),
+          await run('add', ['stdio-unsafe'], {
+            ...declaration,
+            envSecret: ['SERVICE_KEY=' + credential],
+            dryRun: true,
+          }),
+          await run('add', ['http-unsafe'], {
+            transport: 'http',
+            url: 'https://fixture.invalid/mcp',
+            auth: 'bearer',
+            bearerSecret: credential,
+            dryRun: true,
+          }),
+        ]) {
+          expect(attempt).toMatchObject({ code: 2, result: { status: 'refused' } });
+          expect(JSON.stringify(attempt)).not.toContain(credential);
+        }
         expect(await run('remove', name, { ifRevision: 'requires-force' })).toMatchObject({
           code: 2,
           result: { reason: 'confirmation_required' },

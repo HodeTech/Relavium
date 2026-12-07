@@ -91,6 +91,8 @@ export interface PopupStep {
   readonly textEntry?: true | undefined;
   /** A visible label for an input serving as a field. */
   readonly entryLabel?: string | undefined;
+  /** A text-entry display projection. The edit value remains available to validation. */
+  readonly entryDisplay?: ((value: string) => string) | undefined;
   /** A deliberate selection may write. Ignore Enter repeated through step transitions. */
   readonly deliberateEnter?: true | undefined;
   /** The row a list step opens on: the CURRENT value, so a bare `Enter` changes nothing (§3). Absent ⇒ the first row that can act. */

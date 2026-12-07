@@ -20,6 +20,7 @@ import { mcpInteractiveTerminal, reviewMcpDecision } from '../mcp/terminal-revie
 import { withCommandLifetime } from '../process/command-lifetime.js';
 import { CliError } from '../process/cli-error.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
+import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { writeRecordLines } from '../render/records.js';
 import { sanitizeInline } from '../render/sanitize.js';
 import { KeychainUnavailableError } from '../secrets/keychain.js';
@@ -67,6 +68,9 @@ export function mcpSecretCommand(
     const context = { home, cwd: global.cwd };
     const server = input.options['server'];
     const remove = action === 'remove-secret';
+    const privateName = containsCredentialText(name);
+    if (privateName && !remove)
+      return refuse('invalid_secret_name', 'Use a named reference for the credential.');
     const scope = input.options['scope'];
     if (
       scope !== undefined &&
@@ -144,7 +148,9 @@ export function mcpSecretCommand(
           target === undefined
             ? ['Local stdio credential']
             : [
-                `Server: ${sanitizeInline(target.name)}`,
+                containsCredentialText(target.name)
+                  ? 'Server name withheld'
+                  : 'Server: ' + sanitizeInline(target.name),
                 `Source: ${target.source}`,
                 ...(target.configFile !== undefined
                   ? [`Configuration: ${target.configFile}`]
@@ -156,11 +162,15 @@ export function mcpSecretCommand(
                   ? []
                   : [`Approved POST path: ${continuationPath}`]),
               ];
-        const reviewed = await reviewMcpDecision(tty, [...details, `Secret name: ${name}`], {
-          title: 'MCP credential review',
-          question: remove ? 'Withdraw this credential?' : 'Approve this HTTPS destination?',
-          label: remove ? 'Remove credential' : 'Approve destination',
-        });
+        const reviewed = await reviewMcpDecision(
+          tty,
+          [...details, privateName ? 'Credential reference withheld' : 'Secret name: ' + name],
+          {
+            title: 'MCP credential review',
+            question: remove ? 'Withdraw this credential?' : 'Approve this HTTPS destination?',
+            label: remove ? 'Remove credential' : 'Approve destination',
+          },
+        );
         if (reviewed === 'terminal_changed')
           return refuse(
             'terminal_changed',

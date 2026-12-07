@@ -32,7 +32,11 @@ export async function prepareMcpConnectionReview(
 ) {
   owner.assertAdmitting();
   const entry = findMcpSelection(context, selection);
-  if (entry === undefined || entry.registration.disabled === true)
+  if (
+    entry === undefined ||
+    entry.registration.disabled === true ||
+    selection.namespace.startsWith('legacy/')
+  )
     throw new CliError('invalid_invocation', 'Choose an enabled MCP registration.');
   const { registration } = entry;
   const home = resolveHomeDir(context);

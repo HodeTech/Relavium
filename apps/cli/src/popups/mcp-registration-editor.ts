@@ -9,7 +9,6 @@ import {
 import { ConfigError } from '../config/errors.js';
 import {
   ConfigRevisionChangedError,
-  hasMcpUrlCredentialFields,
   McpRegistrationCredentialFieldsError,
   McpRegistrationRestrictedError,
 } from '../config/write.js';
@@ -18,6 +17,10 @@ import {
   McpBearerEndpointError,
   reviewableMcpBearerEndpoint,
 } from '../mcp/endpoint.js';
+import {
+  hasMcpUrlCredentialFields,
+  isMcpCredentialOption,
+} from '../mcp/registration-field-safety.js';
 import {
   validMcpRegistrationName,
   type McpRegistrationDraftRequest,
@@ -82,7 +85,8 @@ function readArgs(text: string): readonly string[] | undefined {
       Array.isArray(value) &&
       value.length <= 128 &&
       value.every((entry) => typeof entry === 'string') &&
-      !containsCredentialText(value)
+      !containsCredentialText(value) &&
+      !value.some(isMcpCredentialOption)
     )
       return value;
   } catch {
@@ -101,7 +105,7 @@ function readEnvironmentReferences(text: string): Record<string, string> | undef
         !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(variable) ||
         typeof name !== 'string' ||
         !/^[A-Za-z0-9._-]{1,64}$/u.test(name) ||
-        containsCredentialText(name)
+        containsCredentialText([variable, name])
       )
         return undefined;
       refs.push([variable, '{{secrets.' + name + '}}']);
@@ -112,6 +116,33 @@ function readEnvironmentReferences(text: string): Record<string, string> | undef
   }
 }
 
+function credentialDraft(label: string, value: string): boolean {
+  if (containsCredentialText(value)) return true;
+  if (label === 'Server URL')
+    return URL.canParse(value) && hasMcpUrlCredentialFields(new URL(value));
+  if (label !== 'Arguments' && label !== 'Environment') return false;
+  try {
+    const valueFromJson: unknown = JSON.parse(value);
+    if (label === 'Arguments' && Array.isArray(valueFromJson))
+      return (
+        containsCredentialText(valueFromJson) ||
+        valueFromJson.some(
+          (argument) => typeof argument === 'string' && isMcpCredentialOption(argument),
+        )
+      );
+    if (valueFromJson !== null && typeof valueFromJson === 'object')
+      return containsCredentialText(Object.entries(valueFromJson));
+  } catch {
+    // An incomplete edit can still contain a credential argument.
+  }
+  return (
+    label === 'Arguments' &&
+    [...value.matchAll(/(?:^|["\s])(--?[\w-]+)(?=[\s",=:]|$)/gu)].some((match) =>
+      isMcpCredentialOption(match[1] ?? ''),
+    )
+  );
+}
+
 function textStep(label: string, lines: readonly string[], back: number | undefined): PopupStep {
   return {
     name: label,
@@ -120,6 +151,7 @@ function textStep(label: string, lines: readonly string[], back: number | undefi
     filter: true,
     textEntry: true,
     entryLabel: label,
+    entryDisplay: (value) => (credentialDraft(label, value) ? '[credential withheld]' : value),
     enter: 'continue',
   };
 }

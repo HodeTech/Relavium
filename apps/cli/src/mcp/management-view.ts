@@ -1,4 +1,5 @@
 import { resolveHomeDir } from '../config/load.js';
+import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { readMcpAttachmentDecisions } from './attachment-authority.js';
 import { prepareMcpAttachmentTarget } from './attachment-target.js';
 import { readMcpDiscoverySummaries } from './discovery-cache.js';
@@ -34,6 +35,7 @@ export async function readMcpManagementView(context: McpRegistrationContext) {
   return Promise.all(
     rows.map(async (row) => {
       const safe = projectMcpRegistration(row);
+      const repairOnly = safe.namespace.startsWith('legacy/');
       const state = credentials.get(row);
       const check = await lastComplete(context, row);
       const attachments = await Promise.all(
@@ -48,8 +50,12 @@ export async function readMcpManagementView(context: McpRegistrationContext) {
               scope,
               revision: decision.token,
               tools: decision.payload.tools.length,
-              toolIds: decision.payload.tools.map(({ id }) => id),
-              retiredToolIds: retired,
+              toolIds: repairOnly
+                ? []
+                : decision.payload.tools
+                    .map(({ id }) => id)
+                    .filter((id) => !containsCredentialText(id)),
+              retiredToolIds: repairOnly ? [] : retired.filter((id) => !containsCredentialText(id)),
               state:
                 retired.length === 0 &&
                 decision.current &&
@@ -83,10 +89,12 @@ export async function readMcpManagementView(context: McpRegistrationContext) {
           decisions === undefined || scoped?.[effectiveScope]?.state === 'repair_required'
             ? 'repair_required'
             : (effective?.state ?? 'detached'),
-        credentialNames:
-          row.registration.auth === undefined
-            ? stdioCredentialNames(row.registration)
-            : [row.registration.auth.secret],
+        credentialNames: repairOnly
+          ? []
+          : (row.registration.auth === undefined
+              ? stdioCredentialNames(row.registration)
+              : [row.registration.auth.secret]
+            ).filter((name) => !containsCredentialText(name)),
         attachments: attached,
         ...(check === undefined ? {} : { checkedAt: check.checkedAt, tools: check.tools }),
         credential: state?.phase ?? safe.credential,

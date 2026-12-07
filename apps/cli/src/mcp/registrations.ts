@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 
 import {
@@ -10,7 +11,9 @@ import { scrubSecrets } from '@relavium/llm/scrub-secrets';
 import { loadConfigFile, loadRepositoryConfig } from '../config/load.js';
 import { resolveConfig } from '../config/resolve.js';
 import { globalConfigPath } from '../config/write.js';
+import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { sanitizeInline } from '../render/sanitize.js';
+import { isMcpCredentialOption } from './registration-field-safety.js';
 
 export interface McpRegistrationContext {
   readonly cwd: string;
@@ -59,11 +62,20 @@ export function stdioCredentialNames(registration: McpServerRegistration): reado
   ];
 }
 
+/** A local selection identifier for legacy names whose spelling must stay private. */
+export function mcpRegistrationSelectionNamespace(name: string): string {
+  const namespace = mcpServerNamespace(name);
+  return namespace.length > 128 || containsCredentialText([name, namespace])
+    ? 'legacy/' + createHash('sha256').update(name).digest('hex')
+    : namespace;
+}
+
 export function projectMcpRegistration({ source, registration }: LocalMcpRegistration) {
   const { name, transport, disabled, auth, env } = registration;
+  const namespace = mcpRegistrationSelectionNamespace(name);
   return {
-    serverId: safeText(name),
-    namespace: mcpServerNamespace(name).slice(0, 128),
+    serverId: namespace.startsWith('legacy/') ? 'Registration name withheld' : safeText(name),
+    namespace,
     source,
     transport,
     state: disabled === true ? 'disabled' : 'registered',
@@ -86,14 +98,12 @@ export function describeMcpConnection(registration: McpServerRegistration): stri
       safeText(destination ?? '') + (destination === registration.url ? '' : ' (query omitted)')
     );
   }
-  const sensitiveOption =
-    /^--?(?:[\w-]*[-_])?(?:api[-_]?key|password|bearer|token|secret|authorization|credential)(?:=|$)/iu;
   const args = registration.args ?? [];
   const safeArgs = args.map((argument, index) => {
     const previous = args[index - 1];
-    if (previous !== undefined && !previous.includes('=') && sensitiveOption.test(previous))
+    if (previous !== undefined && !previous.includes('=') && isMcpCredentialOption(previous))
       return '[redacted]';
-    return sensitiveOption.test(argument) && argument.includes('=')
+    return isMcpCredentialOption(argument) && argument.includes('=')
       ? argument.split('=', 1)[0] + '=[redacted]'
       : argument;
   });

@@ -8,10 +8,66 @@ import { describe, expect, it } from 'vitest';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
 import { readMcpManagementView } from './management-view.js';
+import { prepareMcpRegistrationReview } from './registration-review.js';
 
 const reportTiming = process.env['RELAVIUM_MCP_VIEW_TIMING'] === '1';
 
 describe.skipIf(process.platform === 'win32')('local MCP management projection', () => {
+  it('omits key-shaped declared names and references while retaining removal by safe selection', async () => {
+    await preparePermissionState();
+    const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-view-legacy-'));
+    try {
+      const root = join(home, '.relavium');
+      mkdirSync(root, { mode: 0o700 });
+      const credential = 'sk-proj-' + 'a'.repeat(52);
+      writeFileSync(
+        join(root, 'config.toml'),
+        stringify({
+          mcp_servers: [
+            {
+              name: credential,
+              transport: 'http',
+              url: 'https://fixture.invalid/name',
+              auth: { mode: 'bearer', secret: 'safe-reference' },
+            },
+            {
+              name: 'legacy-bearer',
+              transport: 'http',
+              url: 'https://fixture.invalid/bearer',
+              auth: { mode: 'bearer', secret: credential },
+            },
+            {
+              name: 'legacy-stdio',
+              transport: 'stdio',
+              command: '/bin/echo',
+              env: { TOKEN: '{{secrets.' + credential + '}}', SAFE: '{{secrets.safe-reference}}' },
+            },
+          ],
+        }),
+        { mode: 0o600 },
+      );
+      const context = { home, cwd: home };
+      const rows = await readMcpManagementView(context);
+      expect(JSON.stringify(rows)).not.toContain(credential);
+      const masked = rows.find((row) => row.serverId === 'Registration name withheld');
+      expect(masked?.namespace).toMatch(/^legacy\/[a-f0-9]{64}$/u);
+      expect(rows.find((row) => row.serverId === 'legacy-bearer')?.credentialNames).toEqual([]);
+      expect(rows.find((row) => row.serverId === 'legacy-stdio')?.credentialNames).toEqual([
+        'safe-reference',
+      ]);
+      if (masked === undefined) throw new Error('Missing masked legacy registration.');
+      const removal = prepareMcpRegistrationReview(context, {
+        action: 'remove',
+        selection: { source: 'operator', namespace: masked.namespace },
+      });
+      expect(removal.lines.join('\n')).not.toContain(credential);
+      removal.publish();
+      expect(await readMcpManagementView(context)).toHaveLength(2);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it('lists 300 authenticated registrations from local facts without reading credentials', async () => {
     await preparePermissionState();
     const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-view-'));

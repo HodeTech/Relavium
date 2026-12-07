@@ -345,7 +345,7 @@ export function openMcpManagement(
                 connection: item.connection,
                 localEndpoint: item.localEndpoint,
                 bearerEndpointReviewable: item.bearerEndpointReviewable,
-                hasBearerReference: item.transport !== 'stdio' && item.credentialNames.length > 0,
+                hasBearerReference: item.transport !== 'stdio' && item.credential !== 'none',
                 connectTimeoutMs: item.connectTimeoutMs,
               },
               prepare,
@@ -418,7 +418,9 @@ export function openMcpManagement(
           lead: item.serverId,
           rows: [
             { id: OVERVIEW, label: 'Connection and discovery details' },
-            ...(prepareTest === undefined || item.state === 'disabled'
+            ...(prepareTest === undefined ||
+            item.state === 'disabled' ||
+            item.namespace.startsWith('legacy/')
               ? []
               : [
                   {
@@ -443,7 +445,10 @@ export function openMcpManagement(
                       ]),
                   { id: 'credential/remove/' + name, label: 'Withdraw ' + name },
                 ])),
-            ...(attach === undefined || item.state === 'disabled' || item.transport !== 'stdio'
+            ...(attach === undefined ||
+            item.state === 'disabled' ||
+            item.transport !== 'stdio' ||
+            item.namespace.startsWith('legacy/')
               ? []
               : [{ id: 'attach', label: 'Attach tools to built-in chat' }]),
             ...(prepare !== undefined && (item.source === 'workspace' || item.source === 'project')

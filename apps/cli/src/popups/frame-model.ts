@@ -344,6 +344,7 @@ export interface PopupBodyState {
   readonly filter?: string | undefined;
   readonly integerEntry?: true | undefined;
   readonly entryLabel?: string | undefined;
+  readonly entryDisplay?: ((value: string) => string) | undefined;
   /** The chosen option of a form's tabs (absent ⇒ the first). */
   readonly tab?: number | undefined;
 }
@@ -1009,7 +1010,7 @@ export function reportMaxOffset(total: number, height: number): number {
 function inputRow(state: PopupBodyState, input: string, width: number): string {
   const caret = glyph('caret');
   const label = state.entryLabel;
-  const value = popupText(input);
+  const value = popupText(state.entryDisplay?.(input) ?? input);
   if (label === undefined)
     return `${state.integerEntry === true ? 'Value' : 'Filter'}: ${value}${caret}`;
   const prefix = popupText(label) + ': ';

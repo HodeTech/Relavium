@@ -46,6 +46,10 @@ import {
   withdrawOperatorRegistrationAttachments,
 } from '../mcp/attachment-records.js';
 import {
+  hasMcpUrlCredentialFields,
+  isMcpCredentialOption,
+} from '../mcp/registration-field-safety.js';
+import {
   advanceOperatorMcpRegistration,
   operatorMcpRegistrationVersion,
 } from '../mcp/registration-version.js';
@@ -891,40 +895,28 @@ export function prepareMcpRegistration(
   };
 }
 
-const MCP_CREDENTIAL_FIELD =
-  /^(?:[\w-]*[-_])?(?:api[-_]?key|password|bearer|token|secret|authorization|credential)(?:=|$)/iu;
-
-function hasMcpCredentialParameters(params: URLSearchParams): boolean {
-  for (const [name, value] of params) {
-    if (MCP_CREDENTIAL_FIELD.test(name) || containsCredentialText(value)) return true;
-  }
-  return false;
-}
-
-export function hasMcpUrlCredentialFields(url: URL): boolean {
-  if (hasMcpCredentialParameters(url.searchParams)) return true;
-  let fragment = url.hash.slice(1);
-  if (!fragment.includes('=')) {
-    // An entirely encoded fragment may contain assignments. Keep an ordinary anchor intact.
-    try {
-      fragment = decodeURIComponent(fragment);
-    } catch {
-      return false;
-    }
-  }
-  return fragment
-    .split(/[&?]/u)
-    .some((part) => part.includes('=') && hasMcpCredentialParameters(new URLSearchParams(part)));
-}
-
 function validateManagedMcpRegistration(registration: McpServerRegistration): void {
-  const { url, transport, env, command, args, allow_local_endpoint: local } = registration;
+  const {
+    name,
+    url,
+    transport,
+    env,
+    command,
+    args,
+    auth,
+    allow_local_endpoint: local,
+  } = registration;
   if (
-    containsCredentialText([url, command, args]) ||
-    args?.some(
-      (argument) =>
-        /^--?/u.test(argument) && MCP_CREDENTIAL_FIELD.test(argument.replace(/^--?/u, '')),
-    ) === true ||
+    containsCredentialText([
+      name,
+      mcpServerNamespace(name),
+      url,
+      command,
+      args,
+      auth?.secret,
+      Object.entries(env ?? {}),
+    ]) ||
+    args?.some(isMcpCredentialOption) === true ||
     (url !== undefined && hasMcpUrlCredentialFields(new URL(url))) ||
     (env !== undefined &&
       Object.values(env).some((value) => !/^\{\{secrets\.[A-Za-z0-9._-]+\}\}$/u.test(value)))

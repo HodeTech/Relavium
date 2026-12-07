@@ -1,8 +1,4 @@
-import {
-  McpServerRegistrationSchema,
-  mcpServerNamespace,
-  type McpServerRegistration,
-} from '@relavium/shared';
+import { McpServerRegistrationSchema, type McpServerRegistration } from '@relavium/shared';
 
 import { loadRepositoryConfig, resolveHomeDir } from '../config/load.js';
 import {
@@ -20,6 +16,7 @@ import { CliError } from '../process/cli-error.js';
 import { scrubPopupText } from '../popups/popup-text.js';
 import {
   describeMcpConnection,
+  mcpRegistrationSelectionNamespace,
   projectMcpRegistration,
   readMcpRegistrations,
   stdioCredentialNames,
@@ -65,7 +62,8 @@ export function findMcpSelection(
 ) {
   return readMcpRegistrations(context).find(
     ({ source, registration }) =>
-      source === selection.source && mcpServerNamespace(registration.name) === selection.namespace,
+      source === selection.source &&
+      mcpRegistrationSelectionNamespace(registration.name) === selection.namespace,
   );
 }
 
@@ -86,10 +84,15 @@ export function describeMcpRegistrationImpact(
           row.name,
         ).map((path) => 'Project reference: ' + path);
   const scoped = readOperatorRegistrationAttachments(home, row.name);
-  const attachments = scoped.map(
-    ({ payload }) =>
-      `${payload.scope === 'operator' ? 'Operator' : 'Project'} attachment: ${payload.tools.map(({ id }) => id).join(', ')}`,
-  );
+  const privateRegistration = mcpRegistrationSelectionNamespace(row.name).startsWith('legacy/');
+  const attachments = scoped.map(({ payload }) => {
+    const tools = payload.tools.map(({ id }) => id);
+    const details =
+      privateRegistration || containsCredentialText(tools)
+        ? 'Tool names withheld'
+        : tools.join(', ');
+    return (payload.scope === 'operator' ? 'Operator' : 'Project') + ' attachment: ' + details;
+  });
   const custody =
     row.auth === undefined
       ? undefined
@@ -102,12 +105,16 @@ export function describeMcpRegistrationImpact(
     ...(row.auth === undefined
       ? []
       : [
-          'Previous authentication reference: ' + row.auth.secret,
+          containsCredentialText(row.auth.secret)
+            ? 'Previous authentication reference withheld. Review the credential reference.'
+            : 'Previous authentication reference: ' + row.auth.secret,
           ...(active?.ready === true
             ? ['The current destination binding will require review.']
             : []),
         ]),
-    ...stdio.map((name) => 'Shared stdio credential reference: ' + name),
+    ...stdio
+      .filter((name) => !containsCredentialText(name))
+      .map((name) => 'Shared stdio credential reference: ' + name),
     ...(action === 'remove' && scoped.length > 0
       ? ['Removing withdraws the listed attachments.']
       : []),

@@ -19,7 +19,8 @@ export async function prepareMcpAttachmentReview(
   owner: Parameters<typeof prepareMcpConnectionReview>[2],
 ) {
   const row = findMcpSelection(context, selection);
-  if (row?.registration.transport !== 'stdio') throw new McpAuthorityDatabaseError('conflict');
+  if (row?.registration.transport !== 'stdio' || selection.namespace.startsWith('legacy/'))
+    throw new McpAuthorityDatabaseError('conflict');
   const target = await prepareMcpAttachmentTarget(context, row, scope);
   if (target === undefined) throw new McpAuthorityDatabaseError('conflict');
   const version = mcpAttachmentVersion(target);
