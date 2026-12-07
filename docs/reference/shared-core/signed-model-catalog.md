@@ -235,13 +235,18 @@ invalid schema or integrity failure rejects the whole candidate.
 - Limit future-dated issuance to five minutes of clock skew. Use the
   installed evidence's documented age for 7/30/90-day policy. Record
   local observed UTC and accumulated process time; a clock rollback or
-  inconsistent anchor pauses reductions and shows a clock fault. Signed
-  issuance never backdates local first-seen time. The staging clock in
+  inconsistent anchor suspends signed spending and shows a clock fault.
+  A full verified refresh records a new clock sample and restarts price dwell
+  from local observation while retaining known rates. Signed issuance never
+  backdates local first-seen time. The staging clock in
   tests is injectable.
 - Serialize install under the existing owner/DB allocation lock. Stage and
   fsync immutable objects first, then write the active pointer, accepted
   policy state and data watermark in a single DB transaction. Commit a
   verified trust revocation even when that generation download fails.
+  Carry every withdrawal scope within its root-authorized epoch. A signed
+  successor that omits an earlier scope cannot authorize it again. The
+  next epoch replaces that set only after its complete generation activates.
   Re-read current state in the commit transaction before advancing either
   pointer. Reconcile incomplete objects and cleanup on open by digest.
   After crash or competing installs a reader sees the previous or next

@@ -30,7 +30,10 @@ import {
 } from '@relavium/llm/scoped-spending';
 import { LlmProviderError, makeLlmError, type LlmProvider } from '@relavium/llm';
 
-import { readCatalogExecutionAuthority } from '../engine/signed-catalog/catalog-install.js';
+import {
+  catalogUptimeMs,
+  readCatalogExecutionAuthority,
+} from '../engine/signed-catalog/catalog-install.js';
 import {
   catalogChannelProfile,
   type CatalogChannelProfile,
@@ -58,6 +61,7 @@ interface RuntimeSpending {
   readonly directory: string;
   readonly ownerScopeSha256: string;
   readonly clock?: () => number;
+  readonly uptimeMs?: () => number;
   readonly catalogProfile?: CatalogChannelProfile;
   readonly transport?: EgressDeps;
 }
@@ -87,6 +91,7 @@ export function createGovernedRouteAdapter(
     return undefined;
   const clock = runtime.clock ?? Date.now;
   const catalogProfile = runtime.catalogProfile ?? catalogChannelProfile('stable');
+  const uptimeMs = runtime.uptimeMs ?? (runtime.clock === undefined ? catalogUptimeMs : null);
   const policy = connection.policyAuthority;
   const candidateGrant = policy?.unpricedGrant;
   const grant =
@@ -115,6 +120,7 @@ export function createGovernedRouteAdapter(
         undefined,
         preparedOnly,
         catalogProfile,
+        uptimeMs,
       ),
     );
   };
@@ -195,6 +201,7 @@ export function createGovernedRouteAdapter(
               observed,
               true,
               catalogProfile,
+              uptimeMs,
             ),
           ),
       );
@@ -315,6 +322,11 @@ export function createGovernedRouteAdapter(
               basis,
               now: startedAt,
               dispatchIntent: true,
+              ...(basis.price.unit !== 'USD' ||
+              owner?.sessionUsdMaximum === undefined ||
+              receiptOwner?.kind !== 'session'
+                ? {}
+                : { sessionUsdCap: { id: receiptOwner.id, maximum: owner.sessionUsdMaximum } }),
               ...(viewScope === undefined
                 ? {}
                 : {
@@ -333,6 +345,16 @@ export function createGovernedRouteAdapter(
             });
           });
         } catch (error) {
+          if (error instanceof RouteSpendStateError && error.reason === 'session_cap_exhausted')
+            throw new LlmProviderError(
+              makeLlmError({
+                provider,
+                kind: 'bad_request',
+                code: 'route_session_usd_cap',
+                message:
+                  'The conversation has reached its USD allowance. Review /cost before sending again.',
+              }),
+            );
           if (error instanceof RouteSpendStateError && error.reason === 'cap_exhausted')
             throw new LlmProviderError(
               makeLlmError({
@@ -448,6 +470,7 @@ function installedCatalogAuthority(
   signal: AbortSignal,
   preparedOnly: boolean,
   profile: CatalogChannelProfile | undefined,
+  uptimeMs: (() => number) | null,
 ) {
   const store = createSignedCatalogStore(db);
   return profile === undefined
@@ -458,6 +481,7 @@ function installedCatalogAuthority(
           directory: join(directory, 'catalog-objects'),
           policy: { ...profile, clientVersion: profile.clientVersion ?? CLI_VERSION },
           now: () => now,
+          ...(uptimeMs === null ? {} : { uptimeMs }),
           signal,
         },
         preparedOnly,
@@ -490,6 +514,7 @@ function signedCatalogWithdraws(
   now: number,
   preparedOnly = false,
   profile = catalogChannelProfile('stable'),
+  uptimeMs: (() => number) | null = catalogUptimeMs,
 ): boolean {
   return withdrawn(
     connection,
@@ -501,6 +526,7 @@ function signedCatalogWithdraws(
       new AbortController().signal,
       preparedOnly,
       profile,
+      uptimeMs,
     ),
   );
 }
@@ -514,10 +540,19 @@ function effectiveRoutePrice(
   signal: AbortSignal = new AbortController().signal,
   preparedOnly = false,
   profile = catalogChannelProfile('stable'),
+  uptimeMs: (() => number) | null = catalogUptimeMs,
 ): CurrentRoutePrice | undefined {
   const { provider, route } = connection.route;
   const deployment = catalogDeploymentId(provider, route, model);
-  const trust = installedCatalogAuthority(db, directory, now, signal, preparedOnly, profile);
+  const trust = installedCatalogAuthority(
+    db,
+    directory,
+    now,
+    signal,
+    preparedOnly,
+    profile,
+    uptimeMs,
+  );
   if (withdrawn(connection, model, trust)) return undefined;
   if (connection.credentialSource === 'environment') return undefined;
   const approved = createRoutePriceOverrideStore(db).latest(approvedPriceScope(connection, model));

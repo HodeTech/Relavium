@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { uptime } from 'node:os';
 import { gunzipSync } from 'node:zlib';
 
 import {
@@ -48,7 +49,38 @@ export interface CatalogInstallContext {
   readonly qualifiedSeedManifestSha256?: string;
   readonly store: Store;
   readonly now: () => number;
+  readonly uptimeMs?: () => number;
   readonly signal: AbortSignal;
+}
+
+export const catalogUptimeMs = (): number => Math.floor(uptime() * 1000);
+
+function inconsistentClock(
+  head: SignedCatalogHead,
+  now: number,
+  uptimeMs: number | undefined,
+): boolean {
+  if (now < head.observedAt) return true;
+  if (uptimeMs === undefined || head.activeSha256 === null) return false;
+  if (head.clockWallAt === null || head.clockUptimeMs === null || uptimeMs < head.clockUptimeMs)
+    return true;
+  // A short clock adjustment must never stand in for an observation day.
+  return Math.abs(now - head.clockWallAt - (uptimeMs - head.clockUptimeMs)) > 30_000;
+}
+
+function knownWithdrawals(
+  retained: readonly CatalogRevocation[],
+  ...manifests: readonly (VerifiedCatalogManifest | undefined)[]
+): readonly CatalogRevocation[] {
+  wireCheck(retained.length <= 25_000, 'Catalog withdrawal history requires a new trust epoch');
+  const scopes = new Map<string, CatalogRevocation>();
+  for (const revocation of [
+    ...retained,
+    ...manifests.flatMap((manifest) => manifest?.revocations ?? []),
+  ])
+    scopes.set(canonicalJson([revocation.kind, revocation.id]), revocation);
+  wireCheck(scopes.size <= 25_000, 'Catalog withdrawal history requires a new trust epoch');
+  return [...scopes.values()];
 }
 
 function installPrices(bundle: CatalogBundleV1, now: number, bootstrapQualified: boolean) {
@@ -191,6 +223,7 @@ export async function installCatalogParts(
     },
     anchor,
     received.validator,
+    manifest.revocations,
   );
   const transfer = await parts.download(manifest);
   const payload = await verifyCatalogObject(transfer, manifest.bundle, manifest.identity, signal);
@@ -205,6 +238,8 @@ export async function installCatalogParts(
     now < manifest.expiresAt && now < keys.latest.expiresAt,
     'Catalog authority expired during installation',
   );
+  const uptimeMs = ctx.uptimeMs?.();
+  const clockFault = previous.head !== undefined && inconsistentClock(previous.head, now, uptimeMs);
   store.activate(
     channel,
     admitted,
@@ -214,6 +249,17 @@ export async function installCatalogParts(
       now,
       ctx.qualifiedSeedManifestSha256 === manifest.identity.manifestSha256,
     ),
+    uptimeMs === undefined
+      ? undefined
+      : {
+          uptimeMs,
+          ...(clockFault && previous.head !== undefined
+            ? {
+                previousObservedAt: previous.head.observedAt,
+                restartPriceDwell: true as const,
+              }
+            : {}),
+        },
   );
   return manifest.identity;
 }
@@ -304,7 +350,11 @@ function prepareAuthority(
     snapshot.pinned?.sha256 === snapshot.active?.sha256 ? active : installed(snapshot.pinned);
   return {
     anchor: executionAnchor(state.head),
-    revocations: snapshot.latest === undefined ? [] : read(snapshot.latest).revocations,
+    revocations: knownWithdrawals(
+      snapshot.withdrawals,
+      snapshot.latest === undefined ? undefined : read(snapshot.latest),
+      snapshot.active === undefined ? undefined : read(snapshot.active),
+    ),
     ...(active === undefined ? {} : { active }),
     ...(pinned === undefined ? {} : { pinned }),
   };
@@ -433,7 +483,7 @@ export function readCatalogExecutionAuthority(ctx: CatalogInstallContext, prepar
     }
     preparedByDirectory.set(key, prepared);
   }
-  const clockValid = ctx.now() >= current.observedAt;
+  const clockValid = !inconsistentClock(current, ctx.now(), ctx.uptimeMs?.());
   const active = clockValid ? availableObject(ctx, prepared.active, preparedOnly) : undefined;
   const selected =
     current.pinnedSha256 === null
@@ -476,12 +526,12 @@ export async function readInstalledCatalog(ctx: CatalogInstallContext, selected?
     snapshot.latest === undefined
       ? undefined
       : readStoredManifest(ctx, catalog.envelopes, snapshot.latest);
-  const revocations: readonly CatalogRevocation[] = newest?.revocations ?? [];
+  const revocations = knownWithdrawals(snapshot.withdrawals, newest, view.manifest);
   return {
     ...view,
     revocations,
     pinned: snapshot.pinned?.sha256 === receipt.sha256,
-    clockRewound: ctx.now() < catalog.head.observedAt,
+    clockRewound: inconsistentClock(catalog.head, ctx.now(), ctx.uptimeMs?.()),
     anchor: catalog.head,
     admittedAt: receipt.admittedAt,
     keySets: catalog.envelopes.slice(0, receipt.signedAgainstVersion),

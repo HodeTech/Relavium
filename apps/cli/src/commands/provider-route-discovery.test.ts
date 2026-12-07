@@ -237,6 +237,7 @@ allow_operations = ["bind", "discover"]
       expect(seen).toHaveLength(0);
       const previous = openExistingRegistryWriter(join(directory, 'history.db'));
       try {
+        previous.sqlite.exec('DROP TABLE signed_catalog_withdrawals');
         previous.sqlite.exec('DROP TABLE catalog_retry_windows');
         previous.sqlite.exec('DROP TABLE route_unpriced_grants');
         previous.sqlite.exec('DROP TABLE catalog_price_history');

@@ -272,6 +272,7 @@ export interface StartInput {
   readonly admittedRunId?: string;
   /** Durable owner of spending for a non-resumable inline workflow started by a session host. */
   readonly inlineSessionId?: string;
+  readonly inlineSessionUsdMaximum?: number;
   /** Forwarded to {@link buildRunPlan} (e.g. the resolved-agent registry). */
   readonly planOptions?: BuildRunPlanOptions;
 }
@@ -965,6 +966,7 @@ class RunExecution {
   #closeStream: (() => void) | undefined;
   #startEpochMs = 0;
   readonly #inlineSessionId: string | undefined;
+  readonly #inlineSessionUsdMaximum: number | undefined;
   #markedStarterStamped = false;
   /** Latest wall-clock observation at marked admission boundaries; backwards clocks refuse new work. */
   #v2AdmissionClockMs = 0;
@@ -986,6 +988,7 @@ class RunExecution {
   constructor(params: {
     runId: string;
     inlineSessionId?: string;
+    inlineSessionUsdMaximum?: number;
     plan: RunPlan;
     workflow: WorkflowDefinition;
     inputs: Readonly<Record<string, unknown>>;
@@ -1028,6 +1031,7 @@ class RunExecution {
   }) {
     this.runId = params.runId;
     this.#inlineSessionId = params.inlineSessionId;
+    this.#inlineSessionUsdMaximum = params.inlineSessionUsdMaximum;
     this.#hostWork = new HostWorkRegistry(params.runId, () => this.#wakeDeparture());
     this.#plan = params.plan;
     this.#workflow = params.workflow;
@@ -3803,6 +3807,9 @@ class RunExecution {
             id: this.runId,
             runNodeId: vertex.id,
             runStartedAt: this.#startEpochMs,
+            ...(this.#inlineSessionUsdMaximum === undefined
+              ? {}
+              : { sessionUsdMaximum: this.#inlineSessionUsdMaximum }),
             ...(this.#inlineSessionId === undefined
               ? {}
               : { inlineSessionId: this.#inlineSessionId }),
@@ -6778,6 +6785,9 @@ export class WorkflowEngine {
       plan,
       workflow: input.workflow,
       ...(input.inlineSessionId === undefined ? {} : { inlineSessionId: input.inlineSessionId }),
+      ...(input.inlineSessionUsdMaximum === undefined
+        ? {}
+        : { inlineSessionUsdMaximum: input.inlineSessionUsdMaximum }),
       // The ADMITTED map — defaults applied, validated, and built fresh rather than taken from the caller
       // (§7). Mutating the caller's object after `start()` returns cannot reach the run.
       inputs: admitted.inputs,

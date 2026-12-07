@@ -303,6 +303,8 @@ export const signedCatalogHeads = sqliteTable(
     activeSha256: text('active_sha256'),
     pinnedSha256: text('pinned_sha256'),
     observedAt: epochMs('observed_at').notNull(),
+    clockWallAt: epochMs('clock_wall_at'),
+    clockUptimeMs: epochMs('clock_uptime_ms'),
     lastFullCheckAt: epochMs('last_full_check_at'),
     etag: text('etag'),
   },
@@ -323,6 +325,19 @@ export const signedCatalogHeads = sqliteTable(
       }),
     ),
   ],
+);
+
+/** A verified withdrawal persists through incomplete successor installations. */
+export const signedCatalogWithdrawals = sqliteTable(
+  'signed_catalog_withdrawals',
+  {
+    channel: signedCatalogChannel().notNull(),
+    epoch: integer('epoch').notNull(),
+    kind: text('kind', { enum: ['provider', 'route', 'model'] }).notNull(),
+    identity: text('identity').notNull(),
+    reason: text('reason', { enum: ['security', 'integrity', 'safety'] }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.channel, t.epoch, t.kind, t.identity] })],
 );
 
 /** An anonymous origin can tell clients when to request the next update. */

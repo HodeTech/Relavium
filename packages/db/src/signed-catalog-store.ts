@@ -1,6 +1,6 @@
 import { RelaviumError } from '@relavium/shared/relavium-error';
-import type { SignedCatalogChannel } from '@relavium/shared/signed-catalog';
-import { and, asc, desc, eq, isNotNull, lte, sql } from 'drizzle-orm';
+import type { CatalogRevocation, SignedCatalogChannel } from '@relavium/shared/signed-catalog';
+import { and, asc, desc, eq, isNotNull, lt, lte, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import {
@@ -14,6 +14,7 @@ import {
   signedCatalogHeads,
   signedCatalogKeySets,
   signedCatalogReceipts,
+  signedCatalogWithdrawals,
 } from './schema.js';
 import { withOwnedSqlite } from './storage-failure-facts.js';
 
@@ -81,7 +82,18 @@ export function createSignedCatalogStore(db: Db) {
             .all();
           const read = (digest: string | null | undefined) =>
             digest == null ? undefined : receipt(tx, channel, digest);
+          const withdrawals = tx
+            .select({
+              kind: signedCatalogWithdrawals.kind,
+              id: signedCatalogWithdrawals.identity,
+              reason: signedCatalogWithdrawals.reason,
+            })
+            .from(signedCatalogWithdrawals)
+            .where(eq(signedCatalogWithdrawals.channel, channel))
+            .limit(25_001)
+            .all();
           return {
+            withdrawals,
             head: current,
             keys,
             latest: read(current?.latestSha256),
@@ -214,6 +226,7 @@ export function createSignedCatalogStore(db: Db) {
       candidate: Omit<SignedCatalogReceipt, 'installedAt'>,
       expected: TrustAnchor,
       validator?: { readonly etag: string | null; readonly checkedAt: number },
+      revocations: readonly CatalogRevocation[] = [],
     ) {
       return write((tx) => {
         const { channel, sha256 } = candidate;
@@ -233,6 +246,11 @@ export function createSignedCatalogStore(db: Db) {
         )
           throw new SignedCatalogStateError('stale_candidate');
         tx.insert(signedCatalogReceipts).values(candidate).onConflictDoNothing().run();
+        for (const { kind, id, reason } of revocations)
+          tx.insert(signedCatalogWithdrawals)
+            .values({ channel, epoch: candidate.epoch, kind, identity: id, reason })
+            .onConflictDoNothing()
+            .run();
         tx.update(signedCatalogHeads)
           .set({
             latestSha256: sha256,
@@ -254,6 +272,11 @@ export function createSignedCatalogStore(db: Db) {
       expected: TrustAnchor,
       now: number,
       prices: readonly SignedPriceCandidate[] = [],
+      observation?: {
+        readonly uptimeMs: number;
+        readonly previousObservedAt?: number;
+        readonly restartPriceDwell?: true;
+      },
     ) {
       return write((tx) => {
         const prior = head(tx, channel);
@@ -282,9 +305,26 @@ export function createSignedCatalogStore(db: Db) {
           prior.activeSha256,
           prices,
           now,
+          observation?.restartPriceDwell === true
+            ? (observation.previousObservedAt ?? now)
+            : undefined,
         );
+        tx.delete(signedCatalogWithdrawals)
+          .where(
+            and(
+              eq(signedCatalogWithdrawals.channel, channel),
+              lt(signedCatalogWithdrawals.epoch, candidate.epoch),
+            ),
+          )
+          .run();
         tx.update(signedCatalogHeads)
-          .set({ activeSha256: candidate.sha256, observedAt: now })
+          .set({
+            activeSha256: candidate.sha256,
+            observedAt: now,
+            ...(observation === undefined
+              ? {}
+              : { clockWallAt: now, clockUptimeMs: observation.uptimeMs }),
+          })
           .where(eq(signedCatalogHeads.channel, channel))
           .run();
       });

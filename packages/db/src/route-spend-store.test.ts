@@ -188,6 +188,44 @@ describe('route spending receipts', () => {
 });
 
 describe('session accounting for a governed request', () => {
+  it('enforces shared USD headroom across two concurrent session handles', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relavium-session-usd-'));
+    const path = join(directory, 'history.db');
+    const first = createClient(path);
+    const second = createClient(path);
+    try {
+      runMigrations(first.db);
+      const sessionId = 'session-usd-fixture';
+      createSessionUsageStore(first.db).createFreshSession({
+        id: sessionId,
+        agentSlug: 'chatter',
+        context: { workingDir: '/work', fsScopeTier: 'sandboxed' },
+        createdAt: new Date(now).toISOString(),
+      });
+      const quote = {
+        ownerScopeSha256: spendOwnerSha256({ kind: 'session', id: sessionId }),
+        basis: exampleBasis(),
+        now,
+        dispatchIntent: true as const,
+        sessionUsdCap: { id: sessionId, maximum: 3500 },
+      };
+      const a = createRouteSpendStore(first.db);
+      const b = createRouteSpendStore(second.db);
+      expect(a.reserve({ ...quote, invocationId: id(7) })).toMatchObject({
+        attempt: { reserved: 2000 },
+      });
+      expectRefusal(() => b.reserve({ ...quote, invocationId: id(8) }), 'session_cap_exhausted');
+      a.settle(id(7), now, { kind: 'unsent' });
+      expect(b.reserve({ ...quote, invocationId: id(8) })).toMatchObject({
+        attempt: { reserved: 2000 },
+      });
+    } finally {
+      second.sqlite.close();
+      first.sqlite.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('requires a committed actual-cost write even if pending usage was retired', () => {
     const opened = createClient(':memory:');
     try {

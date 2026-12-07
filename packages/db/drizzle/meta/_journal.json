@@ -323,6 +323,13 @@
       "when": 1796624587778,
       "tag": "0045_catalog_origin_retry",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "6",
+      "when": 1796625224623,
+      "tag": "0046_catalog_clock_and_withdrawals",
+      "breakpoints": true
     }
   ]
 }

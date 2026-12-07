@@ -23,6 +23,7 @@ import {
   writeCatalogExchangeFile,
 } from '../engine/signed-catalog/catalog-files.js';
 import {
+  catalogUptimeMs,
   exportInstalledCatalog,
   installOfflineCatalog,
   pinInstalledCatalog,
@@ -58,7 +59,8 @@ const repair = {
     'The catalog store is unavailable. Check the local permissions and try again.',
   concurrent_change: 'Another operation changed the catalog. Read the current status and retry.',
   stale_candidate: 'A newer catalog is already known. Check the current catalog before retrying.',
-  clock_changed: 'The local clock went backwards. Correct it and then recheck the catalog.',
+  clock_changed:
+    'The catalog clock readings disagree. Check the system clock and update the catalog.',
   rate_limited:
     'The catalog service is rate limiting updates. The previous verified view remains available.',
   cancelled: 'Catalog operation cancelled.',
@@ -314,6 +316,7 @@ export function signedCatalogCommand(
             policy: { ...profile, clientVersion: profile.clientVersion ?? CLI_VERSION },
             store: createSignedCatalogStore(resource.db),
             now: Date.now,
+            uptimeMs: catalogUptimeMs,
             signal,
           },
           profile,

@@ -1657,6 +1657,11 @@ function buildSessionRuntime(
       ? {}
       : { compactThreshold: opts.chat.compactThreshold }),
     ...(opts.chat.maxMessages === undefined ? {} : { maxMessages: opts.chat.maxMessages }),
+    ...(opts.chat.maxCostMicrocents === undefined ||
+    opts.chat.maxCostMicrocents <= 0 ||
+    opts.chat.onExceed === 'warn'
+      ? {}
+      : { scopedUsdMaximum: opts.chat.maxCostMicrocents }),
     // ALWAYS present, cap or no cap (#W15-4). `RunEventBus` isolates listener errors, so a persister that
     // cannot write still let the turn report success — the durable transcript and the cost columns silently
     // fell behind a conversation that carried on above them. This is the gate that stops it: once the

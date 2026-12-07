@@ -94,23 +94,19 @@ describe('effective catalog price admission', () => {
       meteredBuiltIn: true,
       bootstrapQualified: false,
     };
-    expect(admitCatalogRoutePrice({ ...input, now: firstSeenAt })).toMatchObject({
-      kind: 'pending',
-      retryAt: firstSeenAt + day,
-      price: {
-        rates: expect.arrayContaining([
-          { meter: 'cache_read_tokens', amount: '1', per: 1_000_000, quantityUnit: 'tokens' },
-        ]),
-        timeRules: [expect.objectContaining({ multiplier: '2', meters: ['output_tokens'] })],
-      },
+    const held = admitCatalogRoutePrice({ ...input, now: firstSeenAt });
+    expect(held).toMatchObject({ kind: 'pending', retryAt: firstSeenAt + day });
+    expect(held.price?.rates.find(({ meter }) => meter === 'cache_read_tokens')).toMatchObject({
+      amount: '1',
     });
-    expect(admitCatalogRoutePrice({ ...input, now: firstSeenAt + day })).toMatchObject({
-      kind: 'applied',
-      price: {
-        rates: expect.arrayContaining([
-          expect.objectContaining({ meter: 'cache_read_tokens', amount: '0.8' }),
-        ]),
-      },
+    expect(held.price?.timeRules?.[0]).toMatchObject({
+      multiplier: '2',
+      meters: ['output_tokens'],
+    });
+    const applied = admitCatalogRoutePrice({ ...input, now: firstSeenAt + day });
+    expect(applied.kind).toBe('applied');
+    expect(applied.price?.rates.find(({ meter }) => meter === 'cache_read_tokens')).toMatchObject({
+      amount: '0.8',
     });
   });
 

@@ -134,8 +134,10 @@ export function recordCatalogPriceCandidates(
   previousManifestSha256: string | null,
   candidates: readonly SignedPriceCandidate[],
   now: number,
+  previousObservedAt?: number,
 ): void {
-  const oldest = now - RATE_HISTORY_MS;
+  const journalAt = Math.min(now, previousObservedAt ?? now);
+  const oldest = journalAt - RATE_HISTORY_MS;
   tx.delete(catalogPriceHistory)
     .where(
       and(
@@ -161,7 +163,10 @@ export function recordCatalogPriceCandidates(
   const previousSeries = indexSeries(previousRows);
   for (const row of previousRows) {
     const from = Math.max(row.effectiveFrom, row.firstSeenAt, oldest + 1);
-    const to = Math.min(now, row.effectiveUntil === null ? now : row.effectiveUntil - 1);
+    const to = Math.min(
+      journalAt,
+      row.effectiveUntil === null ? journalAt : row.effectiveUntil - 1,
+    );
     if (from > to) continue;
     // Recover periods that took effect without a refresh or any model invocation.
     const initial = classify(tx, row, from);
@@ -185,10 +190,11 @@ export function recordCatalogPriceCandidates(
     const effectiveUntil =
       price.effectiveUntil === undefined ? null : Date.parse(price.effectiveUntil);
     const existing = previous?.byStart.get(effectiveFrom);
-    const unchanged = existing?.candidateSha256 === candidateSha256;
+    const unchanged =
+      previousObservedAt === undefined && existing?.candidateSha256 === candidateSha256;
     let baselineJson = unchanged ? existing.baselineJson : null;
     if (!unchanged) {
-      const compareAt = Math.max(now, effectiveFrom);
+      const compareAt = previousObservedAt === undefined ? Math.max(now, effectiveFrom) : journalAt;
       const predecessor = observed.get(seriesKey);
       const previousPeriod = pricePeriodAt(previous, compareAt);
       const comparable =

@@ -484,6 +484,8 @@ export interface SessionDeps {
   /** Optional session turn cap (ADR-0171). An agent can tighten it within the published bounds. */
   readonly maxTurns?: number;
   /** Pre-egress budget hook (default no-op; 1.AC fills it — ADR-0028). */
+  /** A hard operator limit applied to durable USD reservations by the host. */
+  readonly scopedUsdMaximum?: number;
   readonly preEgress?: PreEgressHook;
   readonly maxTokensEstimate?: number;
   /**
@@ -2153,6 +2155,9 @@ export class AgentSession {
         kind: 'session',
         id: this.sessionId,
         ...(this.#effectTurnKey === undefined ? {} : { sessionTurn: this.#effectTurnKey }),
+        ...(this.#deps.scopedUsdMaximum === undefined
+          ? {}
+          : { sessionUsdMaximum: this.#deps.scopedUsdMaximum }),
       },
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
@@ -2619,6 +2624,9 @@ export class AgentSession {
         kind: 'session',
         id: this.sessionId,
         ...(this.#effectTurnKey === undefined ? {} : { sessionTurn: this.#effectTurnKey }),
+        ...(this.#deps.scopedUsdMaximum === undefined
+          ? {}
+          : { sessionUsdMaximum: this.#deps.scopedUsdMaximum }),
       },
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),

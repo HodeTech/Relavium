@@ -218,15 +218,32 @@ async function withCatalog<T>(
   }
 }
 
+function readPublisherFixtureRoots(assets: URL): readonly string[] {
+  const value: unknown = JSON.parse(readFileSync(new URL('roots.json', assets), 'utf8'));
+  const roots =
+    typeof value === 'object' && value !== null && 'publicRoots' in value
+      ? value.publicRoots
+      : undefined;
+  if (!Array.isArray(roots)) throw new Error('Missing fixture roots.');
+  const pins: unknown[] = roots;
+  return pins.map((pin) => {
+    if (typeof pin !== 'string') throw new Error('Invalid fixture root.');
+    return pin;
+  });
+}
+
 describe('verified catalog install', () => {
   it('installs the schema-qualified independent publisher exchange with fixture root pins', async () => {
     await withCatalog(async (context) => {
       const assets = new URL('./fixtures/qualified-publisher-v1/', import.meta.url);
-      const policy = JSON.parse(readFileSync(new URL('roots.json', assets), 'utf8'));
       const transfer = readFileSync(new URL('offline.json', assets));
       const ctx: CatalogInstallContext = {
         ...context,
-        policy: { channel: 'staging', clientVersion: '0.2.0', publicRoots: policy.publicRoots },
+        policy: {
+          channel: 'staging',
+          clientVersion: '0.2.0',
+          publicRoots: readPublisherFixtureRoots(assets),
+        },
         qualifiedSeedManifestSha256:
           '3ed719646e8bb5fdc9d5a7b9d1735af12ea966be64a4763fa6329d9006ebcd4a',
       };
@@ -244,9 +261,6 @@ describe('verified catalog install', () => {
 
   it('consumes the independent static publication and dispatches only with its verified price', async () => {
     const assets = new URL('./fixtures/qualified-publisher-v1/', import.meta.url);
-    const pins: { readonly publicRoots: readonly string[] } = JSON.parse(
-      readFileSync(new URL('roots.json', assets), 'utf8'),
-    );
     const exchange = openCatalogExchange(readFileSync(new URL('offline.json', assets)));
     if (!Array.isArray(exchange.keySets)) throw new Error('Missing fixture key set.');
     const bootstrap: unknown = exchange.keySets[0];
@@ -260,15 +274,16 @@ describe('verified catalog install', () => {
       channel: 'staging' as const,
       base: 'https://catalog.example.test',
       clientVersion: '0.2.0',
-      publicRoots: pins.publicRoots,
+      publicRoots: readPublisherFixtureRoots(assets),
     };
     let clock = now;
+    let elapsed = 10_000;
     let attempts = 0;
     let lastValidator: string | undefined;
     let calls = 0;
     const transport: EgressDeps = {
       resolveHost: () => Promise.resolve(['93.184.215.14']),
-      async openConnection(request) {
+      openConnection(request) {
         const path = new URL(request.url).pathname;
         if (request.method === 'POST') {
           calls += 1;
@@ -313,15 +328,15 @@ describe('verified catalog install', () => {
       },
     };
     function response(status: number, body: Buffer, headers = {}) {
-      return {
+      return Promise.resolve({
         status,
         headers,
         location: undefined,
         dispose: () => undefined,
         body: (async function* () {
-          yield body;
+          yield await Promise.resolve(body);
         })(),
-      };
+      });
     }
     try {
       runMigrations(db.db);
@@ -331,6 +346,7 @@ describe('verified catalog install', () => {
         policy: { ...profile, clientVersion: '0.2.0' },
         qualifiedSeedManifestSha256: manifestSha256,
         now: () => clock,
+        uptimeMs: () => elapsed,
         signal: new AbortController().signal,
       };
       const source = { base: profile.base, transport };
@@ -342,6 +358,7 @@ describe('verified catalog install', () => {
       });
       expect(attempts).toBe(1);
       clock += 30_000;
+      elapsed += 30_000;
       await expect(updateSignedCatalog(context, source)).resolves.toMatchObject({ manifestSha256 });
       const complete = await readInstalledCatalog(context);
       const definition = complete?.bundle.providers[0];
@@ -375,6 +392,7 @@ describe('verified catalog install', () => {
         directory,
         ownerScopeSha256: holder,
         clock: () => clock,
+        uptimeMs: () => elapsed,
         catalogProfile: profile,
         transport,
       });
@@ -393,7 +411,10 @@ describe('verified catalog install', () => {
       clock -= 1;
       await expect(chain.generate(request)).rejects.toThrow();
       expect(calls).toBe(1);
-      clock += 1;
+      clock += 26 * 3_600_000;
+      await expect(chain.generate(request)).rejects.toThrow();
+      expect(calls).toBe(1);
+      clock -= 26 * 3_600_000 - 1;
       await writeFile(join(context.directory, hash), 'torn');
       await expect(chain.generate(request)).rejects.toThrow();
       expect(calls).toBe(1);
@@ -438,6 +459,14 @@ describe('verified catalog install', () => {
         active: { sha256: initial.manifestSha256, sequence: 1 },
         latest: { sequence: 2, installedAt: null },
       });
+      const successor = openCatalogExchange(publisher.generation(3).offline);
+      await expect(
+        installCatalogParts(ctx, {
+          keySets: successor.keySets,
+          manifest: () => Promise.resolve({ envelope: successor.manifest }),
+          download: () => Promise.reject(new Error('Successor incomplete')),
+        }),
+      ).rejects.toThrow('Successor incomplete');
       expect(await readInstalledCatalog(ctx)).toMatchObject({ revocations });
       expect(readCatalogExecutionAuthority(ctx)).toMatchObject({ revocations });
       await writeFile(join(ctx.directory, publisher.generation(1).asset), 'unavailable');

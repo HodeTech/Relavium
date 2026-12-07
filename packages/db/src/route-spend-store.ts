@@ -10,11 +10,16 @@ import { RelaviumError } from '@relavium/shared/relavium-error';
 import { ProviderDigestSchema } from '@relavium/shared/provider-definition';
 import { reserveRouteSpend, settleRouteSpend } from '@relavium/shared/route-spend';
 import { RouteSpendBasisSchema, type RouteSpendBasis } from '@relavium/shared/route-spend-basis';
-import { and, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import { withBusyRetry } from './retry.js';
-import { routeSpendAttempts, routeUnpricedGrants, signedCatalogHeads } from './schema.js';
+import {
+  agentSessions,
+  routeSpendAttempts,
+  routeUnpricedGrants,
+  signedCatalogHeads,
+} from './schema.js';
 import { withOwnedSqlite } from './storage-failure-facts.js';
 
 const invocationId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u;
@@ -70,6 +75,7 @@ export class RouteSpendStateError extends RelaviumError {
       | 'cap_required'
       | 'cap_mismatch'
       | 'cap_exhausted'
+      | 'session_cap_exhausted'
       | 'clock_changed'
       | 'already_dispatched'
       | 'conflicting_receipt'
@@ -88,6 +94,7 @@ interface ReserveInput {
   readonly basis: RouteSpendBasis;
   readonly cap?: Readonly<{ unit: string; scale: number; maximum: number }>;
   readonly ownerCreditMaximum?: number;
+  readonly sessionUsdCap?: { readonly id: string; readonly maximum: number };
   readonly dispatchIntent?: true;
   readonly view?: {
     readonly scopeSha256: string;
@@ -176,6 +183,53 @@ function addExposure(
   return row.total;
 }
 
+/** The actual-cost acknowledgement shares the transaction that moves a charge to the session total. */
+function assertSessionCapacity(
+  tx: TxDb,
+  scope: string,
+  limit: { readonly id: string; readonly maximum: number },
+  reserved: number,
+): void {
+  const session = tx
+    .select({
+      actual: agentSessions.totalCostMicrocents,
+      legacyHold: agentSessions.totalConservativeMicrocents,
+    })
+    .from(agentSessions)
+    .where(eq(agentSessions.id, limit.id))
+    .get();
+  if (session === undefined || !isCount(session.actual) || !isCount(session.legacyHold))
+    throw new RouteSpendStateError('invalid_basis');
+  const route = tx
+    .select({
+      unsummed: sql<number>`COALESCE(SUM(
+      CASE WHEN ${routeSpendAttempts.status} = 'settled' THEN ${routeSpendAttempts.realized}
+      ELSE ${routeSpendAttempts.reserved} END), 0)`,
+    })
+    .from(routeSpendAttempts)
+    .where(
+      and(
+        eq(routeSpendAttempts.ownerScopeSha256, scope),
+        eq(routeSpendAttempts.unit, 'USD'),
+        eq(routeSpendAttempts.scale, 8),
+        isNull(routeSpendAttempts.sessionCostAcknowledgedAt),
+        inArray(routeSpendAttempts.status, [
+          'reserved',
+          'pending_dispatch',
+          'settled',
+          'uncertain',
+        ]),
+      ),
+    )
+    .get();
+  if (
+    route === undefined ||
+    !isCount(route.unsummed) ||
+    reserved > limit.maximum - session.actual - session.legacyHold - route.unsummed
+  )
+    throw new RouteSpendStateError('session_cap_exhausted');
+}
+
 function checkClock(now: number, from: number, to?: number): void {
   if (!isCount(now) || now < from || (to !== undefined && now > to))
     throw new RouteSpendStateError('clock_changed');
@@ -235,6 +289,14 @@ export function createRouteSpendStore(db: Db) {
       if (cap === undefined && unit !== 'USD') throw new RouteSpendStateError('cap_required');
       if (cap !== undefined && (cap.unit !== unit || cap.scale !== scale || !isCount(cap.maximum)))
         throw new RouteSpendStateError('cap_mismatch');
+      const sessionCap = input.sessionUsdCap;
+      if (
+        sessionCap !== undefined &&
+        (unit !== 'USD' ||
+          !isCount(sessionCap.maximum) ||
+          spendOwnerSha256({ kind: 'session', id: sessionCap.id }) !== input.ownerScopeSha256)
+      )
+        throw new RouteSpendStateError('cap_mismatch');
       const ownerLimit = input.ownerCreditMaximum;
       if (ownerLimit !== undefined && (unit === 'USD' || !isCount(ownerLimit)))
         throw new RouteSpendStateError('cap_mismatch');
@@ -278,6 +340,8 @@ export function createRouteSpendStore(db: Db) {
             ownerLimit - addExposure(tx, unit, scale, billingScopeSha256, input.ownerScopeSha256)
         )
           throw new RouteSpendStateError('cap_exhausted');
+        if (sessionCap !== undefined)
+          assertSessionCapacity(tx, input.ownerScopeSha256, sessionCap, reserved);
         if (basis.authority.kind === 'catalog') {
           const channel = basis.authority.generation.channel;
           // An accepted request observes this time durably. A later restart cannot

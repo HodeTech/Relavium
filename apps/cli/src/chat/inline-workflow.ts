@@ -271,6 +271,11 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     handle = engine.start({
       workflow,
       ...(input.parentSessionId === undefined ? {} : { inlineSessionId: input.parentSessionId }),
+      ...(input.parentCapMicrocents === undefined || input.parentCapMicrocents <= 0
+        ? {}
+        : {
+            inlineSessionUsdMaximum: input.parentCapMicrocents,
+          }),
       ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
     });
   } catch (cause) {
