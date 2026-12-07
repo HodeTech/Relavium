@@ -1,3 +1,4 @@
+import type { McpDiscovery } from '@relavium/mcp';
 import type { EgressWorkOptions } from '@relavium/db';
 import { canonicalJson } from '@relavium/shared';
 
@@ -72,7 +73,10 @@ export async function prepareMcpConnectionReview(
           ]),
       'Run one bounded connection and tool listing. This action grants no tool access.',
     ],
-    async run(signal: AbortSignal) {
+    async run(
+      signal: AbortSignal,
+      inspect?: (live: McpDiscovery, stillCurrent: () => boolean) => void,
+    ) {
       const assertAdmitting = () => {
         signal.throwIfAborted();
         owner.assertAdmitting();
@@ -100,7 +104,7 @@ export async function prepareMcpConnectionReview(
                   throw new CliError('invalid_invocation', 'The reviewed local program changed.');
                 return Promise.resolve(new Map([[program.id, program.spawn]]));
               },
-              assertStdioStart: () =>
+              guardStdioStart: (_serverId: string, start: () => void) =>
                 withMcpOperatorClaim(
                   home,
                   (verify) => {
@@ -111,6 +115,7 @@ export async function prepareMcpConnectionReview(
                         'invalid_invocation',
                         'The reviewed local program changed.',
                       );
+                    start();
                   },
                   true,
                 ),
@@ -120,17 +125,16 @@ export async function prepareMcpConnectionReview(
         ...(target === undefined || status === undefined
           ? {}
           : {
-              authorizeBearer: () => mcpNetworkAuthorization(context, target, status.revision),
+              authorizeBearer: () =>
+                mcpNetworkAuthorization(context, target, status.bindingVersion),
             }),
       };
-      return testMcpConnection(
-        entry,
-        options,
-        key === undefined
-          ? undefined
-          : (live, current) =>
-              retainMcpDiscovery(context, entry, key, live, start, assertAdmitting, current),
-      );
+      return testMcpConnection(entry, options, (live, current) => {
+        inspect?.(live, current);
+        return key === undefined
+          ? Promise.resolve(false)
+          : retainMcpDiscovery(context, entry, key, live, start, assertAdmitting, current);
+      });
     },
   };
 }

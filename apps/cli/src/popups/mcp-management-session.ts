@@ -1,5 +1,6 @@
 import { wrapRows, type PopupContent } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
+import { openMcpAttachmentEditor } from './mcp-attachment-editor.js';
 import { openMcpRegistrationEditor } from './mcp-registration-editor.js';
 import { scrubPopupText } from './popup-text.js';
 import { macrotask, startPopupWork } from './popup-work.js';
@@ -14,6 +15,7 @@ const DETAIL = 2;
 const WITHDRAW = 3;
 const TEST = 4;
 const TEST_RESULT = 5;
+const CREDENTIAL = 6;
 
 function report(lines: readonly string[]): PopupContent {
   return {
@@ -30,6 +32,8 @@ export function openMcpManagement(
   const { host, origin, port } = request;
   const read = port.operator?.mcp;
   const detach = port.operator?.mcpDetach;
+  const attach = parent === undefined ? port.operator?.mcpAttach : undefined;
+  const prepareCredential = parent === undefined ? port.operator?.mcpCredential : undefined;
   const prepareTest = parent === undefined ? port.operator?.mcpTest : undefined;
   const prepare = parent === undefined ? port.operator?.mcpPrepare : undefined;
   if (read === undefined) return { opened: false, reason: 'closed' };
@@ -38,6 +42,7 @@ export function openMcpManagement(
   let generation = 0;
   let selected: string | undefined;
   let testSignal: AbortController | undefined;
+  let credential: Awaited<ReturnType<NonNullable<typeof prepareCredential>>> | undefined;
   let preparedTest: Awaited<ReturnType<NonNullable<typeof prepareTest>>> | undefined;
   let withdrawal: { item: Item; attachment: Item['attachments'][number] } | undefined;
   const idFor = (item: Item) => 'server/' + item.source + '/' + item.namespace;
@@ -56,41 +61,51 @@ export function openMcpManagement(
         const result = await read(context.signal);
         if (context.signal.aborted || version !== generation) return;
         items = result;
-        context.setContent(LIST, {
-          kind: 'list',
-          lead:
-            items.length === 0
-              ? 'No MCP servers registered.'
-              : 'Filter by server, source or transport.',
-          initialRow: selected,
-          rows: [
-            ...items.map((item) => ({
-              id: idFor(item),
-              label: item.serverId,
-              detail: item.source + ' · ' + item.transport,
-              tag:
-                item.state === 'disabled'
-                  ? 'disabled'
-                  : item.attachment === 'approved'
-                    ? 'attached'
-                    : item.lastCheck === 'complete'
-                      ? 'checked'
-                      : undefined,
-            })),
-            ...(prepare === undefined
-              ? []
-              : [{ id: 'add', label: 'Add MCP server', pinned: true as const }]),
-            { id: REFRESH, label: 'Reload local records', pinned: true },
-          ],
-        });
+        context.setContent(
+          LIST,
+          {
+            kind: 'list',
+            lead:
+              items.length === 0
+                ? 'No MCP servers registered.'
+                : 'Filter by server, source or transport.',
+            initialRow: selected,
+            rows: [
+              ...items.map((item) => ({
+                id: idFor(item),
+                label: item.serverId,
+                detail: item.source + ' · ' + item.transport,
+                tag:
+                  item.state === 'disabled'
+                    ? 'disabled'
+                    : item.attachment === 'approved'
+                      ? 'attached'
+                      : item.lastCheck === 'complete'
+                        ? 'checked'
+                        : undefined,
+              })),
+              ...(prepare === undefined
+                ? []
+                : [{ id: 'add', label: 'Add MCP server', pinned: true as const }]),
+              { id: REFRESH, label: 'Reload local records', pinned: true },
+            ],
+          },
+          [],
+          'open',
+        );
       },
       () => {
         if (!context.signal.aborted && version === generation)
-          context.setContent(LIST, {
-            kind: 'list',
-            lead: 'Local MCP records could not be read.',
-            rows: [{ id: REFRESH, label: 'Retry', pinned: true }],
-          });
+          context.setContent(
+            LIST,
+            {
+              kind: 'list',
+              lead: 'Local MCP records could not be read.',
+              rows: [{ id: REFRESH, label: 'Retry', pinned: true }],
+            },
+            [],
+            'open',
+          );
       },
     );
   };
@@ -129,10 +144,23 @@ export function openMcpManagement(
           enter: 'review',
         },
         { name: 'Test result', back: ACTIONS, content: report([]) },
+        {
+          name: 'Credential review',
+          back: ACTIONS,
+          content: report([]),
+          holds: 'chord',
+          chordOnDemand: true,
+          chord: { verb: 'confirm' },
+          enter: 'review',
+        },
       ],
     },
     {
       enter: (context, row) => {
+        if (context.stepIndex() === CREDENTIAL && credential !== undefined) {
+          if (context.reportRead()) context.armReviewedChord();
+          return;
+        }
         if (context.stepIndex() === TEST && preparedTest !== undefined) {
           if (context.reportRead()) context.armReviewedChord();
           else context.notify('Read the full connection review before testing.');
@@ -147,6 +175,66 @@ export function openMcpManagement(
           const item = items.find((candidate) => idFor(candidate) === selected);
           if (item === undefined) return;
           const mutation = row?.id;
+          if (prepareCredential !== undefined && mutation?.startsWith('credential/') === true) {
+            const [, action, name] = mutation.split('/');
+            if (name === undefined) return;
+            context.setContent(
+              CREDENTIAL,
+              { kind: 'loading', what: 'Preparing credential review' },
+              [],
+              false,
+            );
+            context.goToStep(CREDENTIAL);
+            const version = ++generation;
+            startPopupWork(
+              port.workOwner,
+              async () => {
+                const prepared = await prepareCredential(
+                  { namespace: item.namespace, source: item.source },
+                  name,
+                  action === 'remove',
+                  origin,
+                  context.signal,
+                );
+                if (
+                  context.signal.aborted ||
+                  context.stepIndex() !== CREDENTIAL ||
+                  version !== generation
+                )
+                  return;
+                credential = prepared;
+                context.setContent(CREDENTIAL, report(prepared.lines), [], 'review');
+              },
+              () => {
+                if (
+                  !context.signal.aborted &&
+                  context.stepIndex() === CREDENTIAL &&
+                  version === generation
+                )
+                  context.setContent(
+                    CREDENTIAL,
+                    report(['This credential is unavailable. Refresh its registration.']),
+                    [],
+                    false,
+                  );
+              },
+            );
+            return;
+          }
+          if (mutation === 'attach' && attach !== undefined) {
+            openMcpAttachmentEditor(
+              context,
+              origin,
+              { namespace: item.namespace, source: item.source },
+              attach,
+              port.workOwner,
+              () => {
+                context.goToStep(LIST);
+                show(context);
+              },
+            );
+            return;
+          }
           if (mutation === 'test' && prepareTest !== undefined) {
             const version = ++generation;
             context.setContent(
@@ -194,7 +282,8 @@ export function openMcpManagement(
           }
           if (
             prepare !== undefined &&
-            (mutation === 'edit' ||
+            (mutation === 'copy' ||
+              mutation === 'edit' ||
               mutation === 'enable' ||
               mutation === 'disable' ||
               mutation === 'remove')
@@ -282,6 +371,20 @@ export function openMcpManagement(
                     effect: 'Discover tools without running them.',
                   },
                 ]),
+            ...(prepareCredential === undefined
+              ? []
+              : item.credentialNames.flatMap((name) => [
+                  ...(item.state === 'disabled'
+                    ? []
+                    : [{ id: 'credential/store/' + name, label: 'Store or rotate ' + name }]),
+                  { id: 'credential/remove/' + name, label: 'Withdraw ' + name },
+                ])),
+            ...(attach === undefined || item.state === 'disabled' || item.transport !== 'stdio'
+              ? []
+              : [{ id: 'attach', label: 'Attach tools to built-in chat' }]),
+            ...(prepare !== undefined && (item.source === 'workspace' || item.source === 'project')
+              ? [{ id: 'copy', label: 'Copy to operator registration' }]
+              : []),
             ...(prepare === undefined || item.source !== 'operator'
               ? []
               : [
@@ -306,6 +409,42 @@ export function openMcpManagement(
         context.goToStep(ACTIONS);
       },
       chord: (context) => {
+        if (context.stepIndex() === CREDENTIAL && credential !== undefined) {
+          const prepared = credential;
+          credential = undefined;
+          context.setContent(
+            CREDENTIAL,
+            { kind: 'loading', what: 'Updating MCP credential' },
+            [],
+            false,
+          );
+          startPopupWork(
+            port.workOwner,
+            async () => {
+              const result = await prepared.publish(context.signal);
+              if (context.signal.aborted) return;
+              context.goToStep(LIST);
+              show(context);
+              context.notify(
+                result === 'cancelled'
+                  ? 'MCP credential change cancelled.'
+                  : result === 'cleanup_pending'
+                    ? 'MCP credential withdrawn. Keychain cleanup is pending.'
+                    : 'MCP credential updated.',
+              );
+            },
+            () => {
+              if (!context.signal.aborted && context.stepIndex() === CREDENTIAL)
+                context.setContent(
+                  CREDENTIAL,
+                  report(['Credential custody changed or could not be updated. Review it again.']),
+                  [],
+                  false,
+                );
+            },
+          );
+          return;
+        }
         if (context.stepIndex() === TEST && preparedTest !== undefined) {
           const test = preparedTest;
           preparedTest = undefined;
@@ -388,6 +527,7 @@ export function openMcpManagement(
         );
       },
       stepChanged: (_context, from) => {
+        if (from === CREDENTIAL) credential = undefined;
         if (from === WITHDRAW) withdrawal = undefined;
         if (from === TEST) preparedTest = undefined;
         if (from === TEST_RESULT) {

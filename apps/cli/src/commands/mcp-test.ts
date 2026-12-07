@@ -1,9 +1,13 @@
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 
 import { createConsentGate } from '../engine/mcp-consent-gate.js';
-import { isMcpConsentDigest } from '../engine/mcp-consent.js';
+import { fingerprint, isMcpConsentDigest } from '../engine/mcp-consent.js';
 import type { StdioConsentGate } from '../engine/mcp-servers.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import {
+  currentMcpAttachmentTarget,
+  prepareMcpAttachmentTarget,
+} from '../mcp/attachment-target.js';
 import { createBoundConsentPrompter } from '../mcp/consent-prompt.js';
 import { mcpDiscoveryKey, retainMcpDiscovery } from '../mcp/discovery-cache.js';
 import {
@@ -14,7 +18,7 @@ import {
 import { readMcpRegistrations } from '../mcp/registrations.js';
 import { testMcpConnection } from '../mcp/test-connection.js';
 import { resolveHomeDir } from '../config/load.js';
-import { globalConfigPath } from '../config/write.js';
+import { globalConfigPath, withMcpOperatorClaim } from '../config/write.js';
 import { CliError } from '../process/cli-error.js';
 import { withCommandLifetime } from '../process/command-lifetime.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -105,7 +109,47 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
           'Review the destination and store an MCP credential before testing.',
           EXIT_CODES.invalidInvocation,
         );
+      const program =
+        entry.registration.transport === 'stdio' && entry.source !== 'operator-alternate'
+          ? await prepareMcpAttachmentTarget(
+              context,
+              entry,
+              entry.source === 'operator' ? 'operator' : 'project',
+            )
+          : undefined;
+      if (
+        entry.registration.transport === 'stdio' &&
+        entry.source !== 'operator-alternate' &&
+        program === undefined
+      )
+        return report(
+          { status: 'refused', reason: 'registration_unavailable' },
+          'Review the local MCP program and its credential references.',
+          EXIT_CODES.invalidInvocation,
+        );
       const cacheKey = await mcpDiscoveryKey(context, entry).catch(() => undefined);
+      const consent = classifyTestConsent(
+        createConsentGate({
+          homeDir: home,
+          global,
+          io,
+          allowedDigests,
+          ...(work === undefined ? {} : { signal: work.signal }),
+          ...(prompt === undefined || commandLifetime === undefined
+            ? {}
+            : {
+                prompt: (subject, options) =>
+                  runSessionPrompt(
+                    commandLifetime.invocation,
+                    commandLifetime.terminalIo,
+                    commandLifetime.work.assertAdmitting,
+                    commandLifetime.work.failure,
+                    () => prompt(subject, options),
+                    commandLifetime.work.signal,
+                  ),
+              }),
+        }),
+      );
       const result = await testMcpConnection(
         entry,
         {
@@ -118,7 +162,7 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
                   ref.auth?.secret === target.secretName &&
                   ref.url !== undefined &&
                   new URL(ref.url).href === target.endpoint
-                    ? mcpNetworkAuthorization(context, target, binding.revision)
+                    ? mcpNetworkAuthorization(context, target, binding.bindingVersion)
                     : undefined,
               }),
           ...(work === undefined
@@ -132,28 +176,32 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
           resolveSecret: (secret) =>
             createMcpSecretResolver(io.env, createOsKeychainStore())(secret),
           ...(entry.source === 'operator' ? { artifact: globalConfigPath(home) } : {}),
-          consentGate: classifyTestConsent(
-            createConsentGate({
-              homeDir: home,
-              global,
-              io,
-              allowedDigests,
-              ...(work === undefined ? {} : { signal: work.signal }),
-              ...(prompt === undefined || commandLifetime === undefined
-                ? {}
-                : {
-                    prompt: (subject, options) =>
-                      runSessionPrompt(
-                        commandLifetime.invocation,
-                        commandLifetime.terminalIo,
-                        commandLifetime.work.assertAdmitting,
-                        commandLifetime.work.failure,
-                        () => prompt(subject, options),
-                        commandLifetime.work.signal,
-                      ),
-                  }),
-            }),
-          ),
+          consentGate: async (...args) => {
+            const approvals = await consent(...args);
+            const spawn = program === undefined ? undefined : approvals.get(program.id);
+            if (
+              program !== undefined &&
+              (spawn === undefined || fingerprint(spawn) !== fingerprint(program.spawn))
+            )
+              throw new McpTestConsentRefused();
+            return approvals;
+          },
+          ...(program === undefined
+            ? {}
+            : {
+                guardStdioStart: (_serverId, start) => {
+                  withMcpOperatorClaim(
+                    home,
+                    (verify) => {
+                      work?.assertAdmitting();
+                      verify();
+                      if (!currentMcpAttachmentTarget(program)) throw new McpTestConsentRefused();
+                      start();
+                    },
+                    true,
+                  );
+                },
+              }),
           onCloseError: (_server, cause) => work?.cleanupUncertain(cause),
         },
         cacheKey === undefined

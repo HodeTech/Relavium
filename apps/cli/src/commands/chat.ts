@@ -4680,6 +4680,7 @@ async function buildFreshChatWiring(
         ? {}
         : { modelDeployment: binding.context.modelDeployment }),
       boundModelOrigin: binding.modelOrigin ?? 'repository',
+      ...(binding.context.builtInChat === true ? { boundBuiltInChat: true } : {}),
       agentRef: undefined,
       cwd: deps.cwd,
       projectConfigDir: deps.projectConfigDir,

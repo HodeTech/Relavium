@@ -4,18 +4,24 @@ import {
   type McpServerRegistration,
 } from '@relavium/shared';
 
-import { resolveHomeDir } from '../config/load.js';
+import { loadRepositoryConfig, resolveHomeDir } from '../config/load.js';
 import {
   ConfigWriteRefusedError,
   inspectMcpConfigRevision,
   prepareMcpRegistration,
   type McpRegistrationChange,
+  type PreparedMcpRegistration,
 } from '../config/write.js';
+import { discoverMcpRegistrationReferences } from '../workflows/catalog.js';
+import { readOperatorRegistrationAttachments } from './attachment-records.js';
+import { inspectMcpNetworkCredential, readMcpWithdrawalTarget } from './network-custody.js';
+import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { CliError } from '../process/cli-error.js';
 import {
   describeMcpConnection,
   projectMcpRegistration,
   readMcpRegistrations,
+  stdioCredentialNames,
   type McpRegistrationContext,
 } from './registrations.js';
 
@@ -31,13 +37,18 @@ export type McpRegistrationDraftRequest =
       readonly transport: McpServerRegistration['transport'];
       readonly target: string;
       readonly args?: readonly string[];
+      readonly bearerSecret?: string | null;
+      readonly stdioEnvironment?: Readonly<Record<string, string>>;
     }
   | {
       readonly action: 'edit';
       readonly selection: McpRegistrationSelection;
       readonly target: string;
       readonly args?: readonly string[];
+      readonly bearerSecret?: string | null;
+      readonly stdioEnvironment?: Readonly<Record<string, string>>;
     }
+  | { readonly action: 'copy'; readonly selection: McpRegistrationSelection; readonly name: string }
   | {
       readonly action: 'enable' | 'disable' | 'remove';
       readonly selection: McpRegistrationSelection;
@@ -53,6 +64,57 @@ export function findMcpSelection(
   );
 }
 
+export function describeMcpRegistrationImpact(
+  context: McpRegistrationContext,
+  draft: PreparedMcpRegistration,
+  action: McpRegistrationChange['action'],
+): readonly string[] {
+  const row = draft.previous;
+  if (row === undefined) return [];
+  const home = resolveHomeDir(context);
+  const project = loadRepositoryConfig(context.cwd, home).projectConfigDir;
+  const referenceLines =
+    project === undefined
+      ? []
+      : discoverMcpRegistrationReferences(
+          { projectConfigDir: project, cwd: context.cwd, homeDir: home },
+          row.name,
+        ).map((path) => 'Project reference: ' + path);
+  const scoped = readOperatorRegistrationAttachments(home, row.name);
+  const attachments = scoped.map(
+    ({ payload }) =>
+      `${payload.scope === 'operator' ? 'Operator' : 'Project'} attachment: ${payload.tools.map(({ id }) => id).join(', ')}`,
+  );
+  const custody =
+    row.auth === undefined
+      ? undefined
+      : readMcpWithdrawalTarget(context, row.name, row.auth.secret, 'operator');
+  const active = custody === undefined ? undefined : inspectMcpNetworkCredential(home, custody);
+  const stdio = stdioCredentialNames(row);
+  return [
+    ...referenceLines,
+    ...attachments,
+    ...(row.auth === undefined
+      ? []
+      : [
+          'Bearer credential reference: ' + row.auth.secret,
+          ...(active?.ready === true
+            ? ['The current destination binding will require review.']
+            : []),
+        ]),
+    ...stdio.map((name) => 'Shared stdio credential reference: ' + name),
+    ...(action === 'remove' && scoped.length > 0
+      ? ['Removing withdraws the listed attachments.']
+      : []),
+    ...(scoped.length === 0 || action === 'remove'
+      ? []
+      : ['Changing the registration suspends its reviewed tools pending a new approval.']),
+    ...(custody === undefined && stdio.length === 0
+      ? []
+      : ['Credential withdrawal is a separate action.']),
+  ];
+}
+
 export function prepareMcpRegistrationReview(
   context: McpRegistrationContext,
   request: McpRegistrationDraftRequest,
@@ -63,10 +125,28 @@ export function prepareMcpRegistrationReview(
   const policy = { home, cwd: context.cwd, ifRevision };
   const previous =
     'selection' in request ? findMcpSelection(context, request.selection) : undefined;
-  if ('selection' in request && previous?.source !== 'operator')
+  if ('selection' in request && request.action !== 'copy' && previous?.source !== 'operator')
     throw new ConfigWriteRefusedError();
+  if (
+    'name' in request &&
+    (request.name.length === 0 ||
+      request.name.length > 128 ||
+      /[\p{Cc}\p{Cf}]/u.test(request.name) ||
+      containsCredentialText(request.name))
+  )
+    throw new CliError('invalid_invocation', 'Use a visible, non-empty MCP registration name.');
   let change: McpRegistrationChange;
-  if (request.action === 'add' || request.action === 'edit') {
+  if (request.action === 'copy') {
+    if (
+      previous === undefined ||
+      previous.source === 'operator' ||
+      previous.source === 'operator-alternate'
+    )
+      throw new ConfigWriteRefusedError();
+    const fields = { ...previous.registration };
+    delete fields.env;
+    change = { action: 'add', registration: { ...fields, name: request.name } };
+  } else if (request.action === 'add' || request.action === 'edit') {
     const name = request.action === 'add' ? request.name : previous?.registration.name;
     const transport =
       request.action === 'add' ? request.transport : previous?.registration.transport;
@@ -77,11 +157,20 @@ export function prepareMcpRegistrationReview(
       /[\p{Cc}\p{Cf}]/u.test(name)
     )
       throw new CliError('invalid_invocation', 'Use a visible, non-empty MCP registration name.');
-    const current = request.action === 'add' ? {} : (previous?.registration ?? {});
+    const { auth: previousAuth, ...current } =
+      request.action === 'add' ? {} : (previous?.registration ?? {});
+    const auth =
+      request.bearerSecret === undefined
+        ? previousAuth
+        : request.bearerSecret === null
+          ? undefined
+          : { mode: 'bearer', secret: request.bearerSecret };
     const candidate = McpServerRegistrationSchema.safeParse({
       ...current,
       name,
       transport,
+      ...(auth === undefined ? {} : { auth }),
+      ...(request.stdioEnvironment === undefined ? {} : { env: request.stdioEnvironment }),
       ...(transport === 'stdio'
         ? { command: request.target, ...(request.args === undefined ? {} : { args: request.args }) }
         : { url: request.target }),
@@ -103,13 +192,19 @@ export function prepareMcpRegistrationReview(
     lines: [
       `${request.action} · ${safe.serverId} · operator · ${safe.transport}`,
       describeMcpConnection(row),
+      ...(request.action === 'copy'
+        ? [
+            'Operator copy from the ' +
+              previous?.source +
+              ' registration. Review its credentials and tools separately.',
+          ]
+        : []),
+      ...(row.auth === undefined ? [] : ['Bearer credential reference: ' + row.auth.secret]),
       ...(prepared.rewriteNeeded
         ? ['Saving reserializes the operator TOML and removes its comments.']
         : []),
-      ...(prepared.previous === undefined
-        ? []
-        : ['Existing approvals for changed registration details require review.']),
-      'Connection testing, credential review and tool attachment are separate actions.',
+      ...describeMcpRegistrationImpact(context, prepared, change.action),
+      ...stdioCredentialNames(row).map((name) => 'Stdio credential reference: ' + name),
     ],
     publish: (admit?: () => void) => prepared.publish(admit),
   };

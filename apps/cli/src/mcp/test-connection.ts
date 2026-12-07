@@ -8,7 +8,7 @@ import {
 } from '../engine/mcp-servers.js';
 import type { LocalMcpRegistration } from './registrations.js';
 
-interface McpConnectionTestResult {
+export interface McpConnectionTestResult {
   readonly discovery: 'complete' | 'partial';
   readonly authentication: 'none' | 'bearer_sent';
   readonly tools: number;
@@ -25,23 +25,20 @@ export async function testMcpConnection(
   const { registration } = selected;
   const client = await connectAgentMcp([{ ref: registration.name }], {
     ...options,
-    captureDiscovery: retain !== undefined,
+    captureDiscovery: true,
     registrations: [registration],
   });
   if (client === undefined) throw new Error('MCP connection preparation returned no client.');
   try {
     options.assertAdmitting?.();
     const read = () => client.readDiscovery?.(mcpServerNamespace(registration.name));
-    const live = retain === undefined ? undefined : read();
+    const live = read();
     const cached =
       live === undefined || retain === undefined
         ? false
         : await retain(live, () => read() === live);
     return {
-      discovery:
-        client.skipped.length === 0 && (retain === undefined || read() !== undefined)
-          ? 'complete'
-          : 'partial',
+      discovery: client.skipped.length === 0 && read() !== undefined ? 'complete' : 'partial',
       authentication: registration.auth === undefined ? 'none' : 'bearer_sent',
       tools: client.toolDefs.length,
       skipped: client.skipped.length,

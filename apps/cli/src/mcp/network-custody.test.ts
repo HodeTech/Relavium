@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -55,13 +55,13 @@ async function makeFixture(home: string) {
   const keychain = vi.fn<
     (service: string) => { get: typeof get; set: typeof set; delete: typeof remove }
   >(() => ({ get, set, delete: remove }));
-  const approve = () => approveMcpNetworkDestination(context, target);
+  const approve = () => approveMcpNetworkDestination(context, target, status().mutationVersion);
   const provision = (value: string) =>
     provisionMcpNetworkCredential(
       context,
       target,
       value,
-      status().revision,
+      status().mutationVersion,
       () => undefined,
       keychain,
     );
@@ -74,7 +74,7 @@ async function makeFixture(home: string) {
       dispose: () => undefined,
     }),
   );
-  const dial = (revision: number) =>
+  const dial = (revision: string) =>
     createMcpFetch({
       bearer: mcpNetworkAuthorization(context, target, revision, keychain),
       deps: { resolveHost: () => Promise.resolve(['93.184.216.34']), openConnection },
@@ -105,9 +105,9 @@ describe.skipIf(process.platform === 'win32')(
         expect(f.keychain).not.toHaveBeenCalled();
         f.approve();
         expect(f.status()).toMatchObject({ destinationApproved: true, ready: false });
-        const { revision } = f.provision(first);
+        const { revision, bindingVersion } = f.provision(first);
         expect(f.status()).toMatchObject({ destinationApproved: true, ready: true, revision });
-        const send = f.dial(revision);
+        const send = f.dial(bindingVersion);
         await expect(send(endpoint)).resolves.toMatchObject({ status: 204 });
         expect(f.openConnection.mock.calls[0]?.[0].headers).toEqual({
           authorization: 'Bearer ' + first,
@@ -137,23 +137,23 @@ describe.skipIf(process.platform === 'win32')(
     it('preserves active custody on failed rotation and fences a stale connection after commit or disable', async () => {
       await withFixture(async (f) => {
         f.approve();
-        const firstRevision = f.provision(first).revision;
-        const prior = f.dial(firstRevision);
+        const firstRevision = f.provision(first);
+        const prior = f.dial(firstRevision.bindingVersion);
         f.set.mockImplementationOnce(() => {
           throw new Error('fixture write failed');
         });
         expect(() => f.provision(second)).toThrow();
-        expect(f.status()).toMatchObject({ ready: true, revision: firstRevision });
+        expect(f.status()).toMatchObject({ ready: true, revision: firstRevision.revision });
         await expect(prior(endpoint)).resolves.toMatchObject({ status: 204 });
 
-        const nextRevision = f.provision(second).revision;
+        const nextRevision = f.provision(second);
         expect(
           [...f.accounts]
             .filter(([key]) => key.startsWith('mcp-secret:'))
             .map(([, value]) => value),
         ).toEqual([second]);
         await expect(prior(endpoint)).rejects.toMatchObject({ code: 'insecure_url' });
-        const current = f.dial(nextRevision);
+        const current = f.dial(nextRevision.bindingVersion);
         await expect(current(endpoint)).resolves.toMatchObject({ status: 204 });
         for (const action of ['disable', 'enable'] as const)
           prepareMcpRegistration(f.context, { action, name }).publish();
@@ -161,21 +161,41 @@ describe.skipIf(process.platform === 'win32')(
       });
     });
 
+    it('requires fresh authority after restoring an earlier decision in the same operator store', async () => {
+      await withFixture(async (f) => {
+        f.approve();
+        const reviewed = f.provision(first);
+        const file = join(f.context.home, '.relavium', 'mcp-authority.db');
+        const snapshot = readFileSync(file);
+        f.provision(second);
+        writeFileSync(file, snapshot);
+        expect(f.status().mutationVersion).not.toBe(reviewed.mutationVersion);
+        expect(f.status().ready).toBe(false);
+        await expect(f.dial(reviewed.bindingVersion)(endpoint)).rejects.toMatchObject({
+          code: 'insecure_url',
+        });
+        expect(f.openConnection).not.toHaveBeenCalled();
+        expect([...f.accounts.values()]).toContain(second);
+      });
+    });
+
     it('fences a withdrawn revision before deleting native custody and retries only the recorded account', async () => {
       await withFixture(async (f) => {
         f.approve();
-        const { revision } = f.provision(first);
+        const { revision, bindingVersion, mutationVersion } = f.provision(first);
         f.remove.mockImplementationOnce(() => {
           throw new Error('fixture keychain unavailable');
         });
-        const withdraw = (expected: number) =>
+        const withdraw = (expected: string) =>
           withdrawMcpNetworkCredential(f.context, f.target, expected, () => undefined, f.keychain);
-        const outcome = withdraw(revision);
-        expect(outcome).toEqual({ revision: revision + 1, cleanupPending: true });
-        await expect(f.dial(revision)(endpoint)).rejects.toMatchObject({ code: 'insecure_url' });
+        const outcome = withdraw(mutationVersion);
+        expect(outcome).toMatchObject({ revision: revision + 1, cleanupPending: true });
+        await expect(f.dial(bindingVersion)(endpoint)).rejects.toMatchObject({
+          code: 'insecure_url',
+        });
         expect(f.openConnection).not.toHaveBeenCalled();
-        expect(() => withdraw(revision)).toThrow('changed');
-        expect(withdraw(outcome.revision)).toEqual({
+        expect(() => withdraw(mutationVersion)).toThrow('changed');
+        expect(withdraw(outcome.mutationVersion)).toMatchObject({
           revision: outcome.revision,
           cleanupPending: false,
         });
@@ -195,8 +215,14 @@ describe.skipIf(process.platform === 'win32')(
         const pending = readMcpWithdrawalTarget(f.context, f.target.name, f.target.secretName);
         if (pending === undefined) throw new Error('Missing first provision recovery.');
         expect(
-          withdrawMcpNetworkCredential(f.context, pending, 0, () => undefined, f.keychain),
-        ).toEqual({ revision: 0, cleanupPending: false });
+          withdrawMcpNetworkCredential(
+            f.context,
+            pending,
+            f.status().mutationVersion,
+            () => undefined,
+            f.keychain,
+          ),
+        ).toMatchObject({ revision: 0, cleanupPending: false });
         expect([...f.accounts.values()]).toEqual(['withdrawn']);
       });
     });
@@ -214,18 +240,18 @@ describe.skipIf(process.platform === 'win32')(
         }).publish();
         const target = readMcpNetworkTarget(f.context, name);
         if (target === undefined) throw new Error('Missing test target.');
-        approveMcpNetworkDestination(f.context, target, '/messages');
-        const { revision } = provisionMcpNetworkCredential(
+        const expected = inspectMcpNetworkCredential(f.context.home, target).mutationVersion;
+        const { bindingVersion } = provisionMcpNetworkCredential(
           f.context,
           target,
           first,
-          0,
+          expected,
           () => undefined,
           f.keychain,
-          '/messages',
+          { continuationPath: '/messages' },
         );
         const send = createMcpFetch({
-          bearer: mcpNetworkAuthorization(f.context, target, revision, f.keychain),
+          bearer: mcpNetworkAuthorization(f.context, target, bindingVersion, f.keychain),
           deps: {
             resolveHost: () => Promise.resolve(['93.184.216.34']),
             openConnection: f.openConnection,

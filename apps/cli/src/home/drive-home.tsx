@@ -362,11 +362,18 @@ export const NO_USABLE_KEY_NOTICE = `This session’s provider has no usable key
 
 /** The agent a chat is built with: the session's own when it rebinds one, else the definition a `c` read (with its file for the consent prompt), else none. */
 function boundAgentOptions(
-  bound: Pick<BuiltChatSession, 'agent' | 'modelOrigin'> | undefined,
+  bound: Pick<BuiltChatSession, 'agent' | 'modelOrigin' | 'context'> | undefined,
   resolvedAgent: HomeChatAgent | undefined,
-): Pick<BuildChatSessionOptions, 'agent' | 'mcpArtifact' | 'boundModelOrigin'> {
+): Pick<
+  BuildChatSessionOptions,
+  'agent' | 'mcpArtifact' | 'boundModelOrigin' | 'boundBuiltInChat'
+> {
   if (bound !== undefined)
-    return { agent: bound.agent, boundModelOrigin: bound.modelOrigin ?? 'repository' };
+    return {
+      agent: bound.agent,
+      boundModelOrigin: bound.modelOrigin ?? 'repository',
+      ...(bound.context.builtInChat === true ? { boundBuiltInChat: true } : {}),
+    };
   if (resolvedAgent === undefined) return {};
   return { agent: resolvedAgent.agent, mcpArtifact: resolvedAgent.artifact };
 }
@@ -2710,6 +2717,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               db: opened.db,
               ...(ownership === undefined ? {} : { work: ownership.surface.work.work }),
               ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
+              mcpPrompts: promptFlow,
             },
           ),
           assertMaintenanceAdmitting: () => {

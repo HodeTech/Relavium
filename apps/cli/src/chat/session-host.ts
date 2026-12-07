@@ -260,6 +260,8 @@ export interface BuildChatSessionOptions {
   readonly agent?: AgentDefinition;
   /** Host-observed origin for the bound agent carried through `/clear`. */
   readonly boundModelOrigin?: ModelOrigin;
+  /** Trusted provenance from the prior host-owned session, used when rebinding on /clear. */
+  readonly boundBuiltInChat?: true;
   /** The session working directory (the launch cwd) — the `SessionContext.workingDir` + agent-discovery root. */
   readonly cwd: string;
   /** The resolved `.relavium/` project config dir (for bare-id `--agent` discovery), or `undefined`. */
@@ -2156,7 +2158,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     opts.oneShot !== true &&
     opts.noticeSurface === 'tui' &&
     opts.agentRef === undefined &&
-    opts.agent === undefined &&
+    (opts.agent === undefined || opts.boundBuiltInChat === true) &&
     isBuiltInChatAgent(agent);
   const context: SessionContext = {
     workingDir: opts.fsPolicy === undefined ? opts.cwd : fsPolicyWorkspace(opts.fsPolicy),
@@ -2392,6 +2394,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
 function attachedMcpAdvertisement(client: AttachedMcpClient) {
   const managed = new Set(client.toolDefs.map(({ id }) => id));
   return {
+    refreshToolAdvertisement: (signal: AbortSignalLike) => client.refreshToolDiscovery(signal),
     captureToolAdvertisement: () => {
       const available = client.availableToolIds();
       return (id: string) => !managed.has(id) || available.has(id);

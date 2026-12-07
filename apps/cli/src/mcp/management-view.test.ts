@@ -1,0 +1,56 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { stringify } from 'smol-toml';
+import { describe, expect, it } from 'vitest';
+
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
+import { readMcpManagementView } from './management-view.js';
+
+const reportTiming = process.env['RELAVIUM_MCP_VIEW_TIMING'] === '1';
+
+describe.skipIf(process.platform === 'win32')('local MCP management projection', () => {
+  it('lists 300 authenticated registrations from local facts without reading credentials', async () => {
+    await preparePermissionState();
+    const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-view-'));
+    try {
+      const root = join(home, '.relavium');
+      mkdirSync(root, { mode: 0o700 });
+      writeFileSync(
+        join(root, 'config.toml'),
+        stringify({
+          mcp_servers: Array.from({ length: 300 }, (_, i) => ({
+            name: 'fixture-' + i,
+            transport: 'http',
+            url: 'https://fixture.invalid/mcp/' + i,
+            auth: { mode: 'bearer', secret: 'review-' + i },
+          })),
+        }),
+        { mode: 0o600 },
+      );
+      // Exercise the populated authority store's local-read path without provisioning a credential.
+      withLocalMcpAuthority(home, true, () => mcpDigest(['fixture']));
+      const timings: number[] = [];
+      for (let i = 0; i < (reportTiming ? 31 : 1); i += 1) {
+        const start = performance.now();
+        const rows = await readMcpManagementView({ home, cwd: home });
+        timings.push(performance.now() - start);
+        expect(rows).toHaveLength(300);
+        expect(
+          rows.every((row) => row.credential === 'binding_required' && row.lastCheck === 'never'),
+        ).toBe(true);
+      }
+      if (reportTiming) {
+        const [first, ...repeat] = timings;
+        repeat.sort((left, right) => left - right);
+        process.stdout.write(
+          JSON.stringify({ first, warmP50: repeat[14], warmP95: repeat[28] }) + '\n',
+        );
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});

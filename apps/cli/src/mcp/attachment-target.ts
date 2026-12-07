@@ -24,6 +24,7 @@ import {
   type LocalMcpRegistration,
   type McpRegistrationContext,
 } from './registrations.js';
+import { operatorMcpRegistrationVersion } from './registration-version.js';
 import { inspectStdioSecret } from './stdio-custody.js';
 
 export type McpAttachmentScope = 'operator' | 'project';
@@ -33,15 +34,28 @@ function fileIdentity(path: string): string {
   return [stat.dev, stat.ino, stat.ctimeNs, stat.mode, stat.uid].join(':');
 }
 
+export function mcpAttachmentProjectIdentity(context: McpRegistrationContext): string | null {
+  return context.configPath === undefined
+    ? (projectModelKey(context.cwd, resolveHomeDir(context)) ?? null)
+    : null;
+}
+
 export function mcpAttachmentSubject(
   context: McpRegistrationContext,
   name: string,
   scope: McpAttachmentScope,
+  projectIdentity?: string | null,
 ): string | undefined {
   if (context.configPath !== undefined) return undefined;
   const project =
-    scope === 'project' ? projectModelKey(context.cwd, resolveHomeDir(context)) : null;
-  return project === undefined ? undefined : mcpDigest(['mcp-attachment-v1', scope, project, name]);
+    scope === 'operator'
+      ? null
+      : projectIdentity === undefined
+        ? mcpAttachmentProjectIdentity(context)
+        : projectIdentity;
+  return scope === 'project' && project === null
+    ? undefined
+    : mcpDigest(['mcp-attachment-v1', scope, project, name]);
 }
 
 function registrationSnapshot(
@@ -67,6 +81,7 @@ function registrationSnapshot(
   const current = config.mcp_servers?.find((row) => row.name === registration.name);
   if (current === undefined || canonicalJson(registration) !== canonicalJson(current))
     return undefined;
+  if (source === 'operator') return operatorMcpRegistrationVersion(home, current);
   const { dev, ino, ctimeNs } = revision.stat;
   return mcpDigest([
     path,
@@ -86,8 +101,9 @@ function credentialRevisions(
     const name = /^\{\{secrets\.([A-Za-z0-9._-]+)\}\}$/u.exec(authored)?.[1];
     if (name === undefined) return undefined;
     const custody = inspectStdioSecret(home, name);
-    if (custody?.state === 'pending') return undefined;
-    result.push([name, custody?.revision ?? 0]);
+    if (!custody.current || custody.state === 'pending' || custody.state === 'withdrawn')
+      return undefined;
+    result.push([name, custody.token]);
   }
   return result;
 }

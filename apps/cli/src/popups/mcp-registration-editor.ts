@@ -15,7 +15,8 @@ const TRANSPORT = 0;
 const NAME = 1;
 const TARGET = 2;
 const ARGS = 3;
-const REVIEW = 4;
+const CREDENTIAL = 4;
+const REVIEW = 5;
 const transports = [
   { id: 'http', label: 'Streamable HTTP', detail: 'HTTPS server URL' },
   {
@@ -32,7 +33,7 @@ type Existing = {
 };
 type Edit =
   | { readonly action: 'add' }
-  | ({ readonly action: 'edit' | 'enable' | 'disable' | 'remove' } & Existing);
+  | ({ readonly action: 'edit' | 'enable' | 'disable' | 'remove' | 'copy' } & Existing);
 
 function report(lines: readonly string[]): PopupContent {
   return {
@@ -58,6 +59,26 @@ function readArgs(text: string): readonly string[] | undefined {
   return undefined;
 }
 
+function readEnvironmentReferences(text: string): Record<string, string> | undefined {
+  try {
+    const value: unknown = JSON.parse(text);
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+    const refs: [string, string][] = [];
+    for (const [variable, name] of Object.entries(value)) {
+      if (
+        !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(variable) ||
+        typeof name !== 'string' ||
+        !/^[A-Za-z0-9._-]{1,64}$/u.test(name)
+      )
+        return undefined;
+      refs.push([variable, `{{secrets.${name}}}`]);
+    }
+    return Object.fromEntries(refs);
+  } catch {
+    return undefined;
+  }
+}
+
 export function openMcpRegistrationEditor(
   parent: PopupContext,
   origin: PopupOrigin,
@@ -69,6 +90,7 @@ export function openMcpRegistrationEditor(
   let transport = edit.action === 'add' ? undefined : edit.transport;
   let name: string | undefined;
   let target: string | undefined;
+  let args: readonly string[] | undefined;
   let selected: Awaited<ReturnType<typeof prepare>> | undefined;
   const formattedTarget = () =>
     report([
@@ -113,13 +135,22 @@ export function openMcpRegistrationEditor(
       id: 'mcp-registration-edit',
       title: edit.action === 'add' ? 'Add MCP server' : 'MCP registration',
       origin,
-      initialStep: edit.action === 'add' ? TRANSPORT : edit.action === 'edit' ? TARGET : REVIEW,
+      initialStep:
+        edit.action === 'add'
+          ? TRANSPORT
+          : edit.action === 'edit'
+            ? TARGET
+            : edit.action === 'copy'
+              ? NAME
+              : REVIEW,
       steps: [
         { name: 'Transport', content: { kind: 'list', rows: transports }, enter: 'choose' },
         {
           name: 'Name',
-          back: TRANSPORT,
-          content: report(['Registration name']),
+          ...(edit.action === 'copy' ? {} : { back: TRANSPORT }),
+          content: report([
+            edit.action === 'copy' ? 'New operator registration name' : 'Registration name',
+          ]),
           textEntry: true,
           enter: 'continue',
           deliberateEnter: true,
@@ -144,8 +175,20 @@ export function openMcpRegistrationEditor(
           enter: 'review',
         },
         {
+          name: 'Credential reference',
+          back: TARGET,
+          content: report([]),
+          textEntry: true,
+          enter: 'review',
+          deliberateEnter: true,
+        },
+        {
           name: 'Review',
-          ...(edit.action === 'add' || edit.action === 'edit' ? { back: TARGET } : {}),
+          ...(edit.action === 'add' || edit.action === 'edit'
+            ? { back: CREDENTIAL }
+            : edit.action === 'copy'
+              ? { back: NAME }
+              : {}),
           content: report([]),
           holds: 'chord',
           chordOnDemand: true,
@@ -172,45 +215,77 @@ export function openMcpRegistrationEditor(
             context.notify('Enter a registration name.');
             return;
           }
+          if (edit.action === 'copy') {
+            showReview(context, { action: 'copy', name, selection: edit.selection });
+            return;
+          }
           context.setContent(TARGET, formattedTarget());
           context.goToStep(TARGET);
           return;
         }
+        const nextCredential = () => {
+          context.setContent(
+            CREDENTIAL,
+            report(
+              transport === 'stdio'
+                ? [
+                    'Optional stdio references, as a JSON object of environment variable names to secret names.',
+                    'Use {} to clear references or leave blank to keep the current fields.',
+                  ]
+                : [
+                    'Optional bearer credential name. Enter - to remove the reference or leave blank to keep the current fields.',
+                  ],
+            ),
+          );
+          context.goToStep(CREDENTIAL);
+        };
         if (step === TARGET) {
           target = text?.trim();
           if (target === undefined || target.length === 0) {
             context.notify('Enter the connection destination.');
             return;
           }
-          if (transport === 'stdio') {
-            context.goToStep(ARGS);
-            return;
-          }
-        }
-        if (target === undefined || transport === undefined) return;
-        const args =
-          step === ARGS && (edit.action === 'add' || context.entryEdited())
-            ? readArgs(text?.trim() ?? '')
-            : undefined;
-        if (step === ARGS && (text?.trim().length ?? 0) > 0 && args === undefined) {
-          context.notify('Enter a JSON list of argument strings.');
+          if (transport === 'stdio') context.goToStep(ARGS);
+          else nextCredential();
           return;
         }
+        if (step === ARGS) {
+          const edited = text?.trim() ?? '';
+          args = edit.action === 'add' || context.entryEdited() ? readArgs(edited) : undefined;
+          if (edited.length > 0 && args === undefined) {
+            context.notify('Enter a JSON list of argument strings.');
+            return;
+          }
+          nextCredential();
+          return;
+        }
+        if (step !== CREDENTIAL || target === undefined || transport === undefined) return;
+        const reference = text?.trim() ?? '';
+        const credentials: {
+          bearerSecret?: string | null;
+          stdioEnvironment?: Record<string, string>;
+        } = {};
+        if (reference.length > 0) {
+          if (transport === 'stdio') {
+            const env = readEnvironmentReferences(reference);
+            if (env === undefined) {
+              context.notify('Enter a JSON object of environment variable names to secret names.');
+              return;
+            }
+            credentials.stdioEnvironment = env;
+          } else {
+            if (reference !== '-' && !/^[A-Za-z0-9._-]{1,64}$/u.test(reference)) {
+              context.notify('Enter a referenced secret name.');
+              return;
+            }
+            credentials.bearerSecret = reference === '-' ? null : reference;
+          }
+        }
+        const fields = { target, ...(args === undefined ? {} : { args }), ...credentials };
         if (edit.action === 'add' && name !== undefined)
-          showReview(context, {
-            action: 'add',
-            name,
-            transport,
-            target,
-            ...(args === undefined ? {} : { args }),
-          });
+          showReview(context, { action: 'add', name, transport, ...fields });
         if (edit.action === 'edit')
-          showReview(context, {
-            action: 'edit',
-            selection: edit.selection,
-            target,
-            ...(args === undefined ? {} : { args }),
-          });
+          showReview(context, { action: 'edit', selection: edit.selection, ...fields });
       },
       chord: (context) => {
         const change = selected;
@@ -235,6 +310,6 @@ export function openMcpRegistrationEditor(
       },
     },
   );
-  if (opened.opened && edit.action !== 'add' && edit.action !== 'edit')
+  if (opened.opened && edit.action !== 'add' && edit.action !== 'edit' && edit.action !== 'copy')
     showReview(opened.context, { action: edit.action, selection: edit.selection });
 }

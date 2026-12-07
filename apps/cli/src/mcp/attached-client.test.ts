@@ -1,21 +1,36 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { prepareMcpRegistration } from '../config/write.js';
 import { connectAgentMcp, type ConnectAgentMcpOptions } from '../engine/mcp-servers.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { connectAttachedMcp } from './attached-client.js';
-import { approveMcpAttachment, withdrawMcpAttachment } from './attachment-authority.js';
-import { prepareMcpAttachmentTarget } from './attachment-target.js';
+import {
+  approveMcpAttachment,
+  inspectMcpAttachment,
+  mcpAttachmentVersion,
+  mcpLiveToolProofs,
+  withdrawMcpAttachment,
+} from './attachment-authority.js';
+import { currentMcpAttachmentTarget, prepareMcpAttachmentTarget } from './attachment-target.js';
 import { readMcpRegistrations } from './registrations.js';
 
 describe.skipIf(process.platform === 'win32')(
   'attached MCP stdio capability through the SDK',
   () => {
+    it('uses the runtime namespace encoding for non-BMP tool names', () => {
+      expect(
+        mcpLiveToolProofs('server', {
+          identity: { protocolVersion: '2025-11-25', peerVersion: 'test', toolListRevision: 0 },
+          tools: [{ name: 'read😀', inputSchema: { type: 'object' } }],
+        }),
+      ).toMatchObject([{ id: 'mcp_server_read__', name: 'read😀' }]);
+    });
+
     it('requires live exact tool scope and fences the selected tool after a withdrawal', async () => {
       await preparePermissionState();
       const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-attachment-'));
@@ -24,13 +39,14 @@ describe.skipIf(process.platform === 'win32')(
         const script = fileURLToPath(
           new URL('../../../../packages/mcp/test-fixtures/echo-mcp-server.mjs', import.meta.url),
         );
+        const trigger = join(home, 'change-tool-list');
         prepareMcpRegistration(context, {
           action: 'add',
           registration: {
             name: 'fixture',
             transport: 'stdio',
             command: process.execPath,
-            args: [script],
+            args: [script, trigger],
           },
         }).publish();
         const entry = readMcpRegistrations(context)[0];
@@ -52,25 +68,60 @@ describe.skipIf(process.platform === 'win32')(
         try {
           const live = review.readDiscovery?.(target.id);
           if (live === undefined) throw new Error('Missing complete discovery.');
-          revision = approveMcpAttachment(target, live, ['mcp_fixture_echo'], 0, () => undefined);
+          revision = approveMcpAttachment(
+            target,
+            live,
+            ['mcp_fixture_echo', 'mcp_fixture_add'],
+            undefined,
+            () => undefined,
+          );
         } finally {
           await review.close();
         }
         const attached = await connectAttachedMcp(context, options);
         if (attached === undefined) throw new Error('Missing approved discovery.');
         try {
-          expect(attached.availableToolIds()).toEqual(new Set(['mcp_fixture_echo']));
-          expect(attached.toolDefs.map(({ id }) => id)).toEqual(['mcp_fixture_echo']);
+          expect(attached.availableToolIds()).toEqual(
+            new Set(['mcp_fixture_echo', 'mcp_fixture_add']),
+          );
+          expect(attached.toolDefs.map(({ id }) => id)).toEqual([
+            'mcp_fixture_echo',
+            'mcp_fixture_add',
+          ]);
           await expect(
-            attached.capability.call({ server: target.id, tool: 'add', args: { a: 1, b: 2 } }),
+            attached.capability.call({ server: target.id, tool: 'whoami', args: {} }),
           ).rejects.toThrow();
           const call = { server: target.id, tool: 'echo', args: { text: 'fixture' } };
           await expect(attached.capability.call(call)).resolves.toMatchObject({ isError: false });
-          expect(
+          prepareMcpRegistration(context, {
+            action: 'add',
+            registration: {
+              name: 'network-fixture',
+              transport: 'http',
+              url: 'https://example.invalid/mcp',
+            },
+          }).publish();
+          expect(currentMcpAttachmentTarget(target)).toBe(true);
+          writeFileSync(trigger, 'fixture');
+          await expect.poll(() => attached.availableToolIds()).toEqual(new Set());
+          await attached.refreshToolDiscovery(new AbortController().signal);
+          expect(attached.availableToolIds()).toEqual(new Set(['mcp_fixture_echo']));
+          await expect(
+            attached.capability.call({ server: target.id, tool: 'add', args: { a: 1, b: 2 } }),
+          ).rejects.toThrow();
+          prepareMcpRegistration(context, { action: 'remove', name: target.name }).publish();
+          expect(inspectMcpAttachment(context, target.name, 'operator')?.state).toBe('withdrawn');
+          expect(mcpAttachmentVersion(target)).not.toBe(revision);
+          expect(() =>
             withdrawMcpAttachment(context, target.name, 'operator', revision, () => undefined),
-          ).not.toBe(revision);
+          ).toThrow();
           expect(attached.availableToolIds()).toEqual(new Set());
           await expect(attached.capability.call(call)).rejects.toThrow();
+          const startMcpClient = vi.fn();
+          await expect(
+            connectAttachedMcp(context, { ...options, startMcpClient }),
+          ).resolves.toBeUndefined();
+          expect(startMcpClient).not.toHaveBeenCalled();
         } finally {
           await attached.close();
         }

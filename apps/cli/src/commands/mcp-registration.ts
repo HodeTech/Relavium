@@ -18,6 +18,8 @@ import {
   projectMcpRegistration,
   readMcpRegistrations,
 } from '../mcp/registrations.js';
+import { describeMcpRegistrationImpact } from '../mcp/registration-review.js';
+import { scrubPopupText } from '../popups/popup-text.js';
 import { readMcpManagementView } from '../mcp/management-view.js';
 import { withCommandLifetime } from '../process/command-lifetime.js';
 import { CliError } from '../process/cli-error.js';
@@ -96,7 +98,7 @@ function connectionCandidate(
   return parsed.data;
 }
 
-function registrationPreview(draft: PreparedMcpRegistration) {
+function registrationPreview(draft: PreparedMcpRegistration, impact: readonly string[]) {
   const row = draft.candidate ?? draft.previous;
   if (row === undefined) return undefined;
   const projection = projectMcpRegistration({ source: 'operator', registration: row });
@@ -104,6 +106,7 @@ function registrationPreview(draft: PreparedMcpRegistration) {
     ...projection,
     connection: describeMcpConnection(row),
     reserializes: draft.rewriteNeeded,
+    impact,
   };
 }
 
@@ -143,7 +146,7 @@ async function confirmMcpWrite(
       (preview.reserializes
         ? 'Saving rewrites the operator TOML and removes comments and key ordering.\n'
         : '') +
-      'Saving changes registration only. Connection and tool approval are separate.\n',
+      (preview.impact.length === 0 ? '' : preview.impact.join('\n') + '\n'),
   );
   return (
     (await runSessionPrompt(
@@ -272,12 +275,14 @@ export function mcpRegistrationCommand(
         { ...options, ifRevision: typeof supplied === 'string' ? supplied : snapshot },
         change,
       );
-      const preview = registrationPreview(draft);
+      const impact = describeMcpRegistrationImpact(options, draft, action).map(scrubPopupText);
+      const preview = registrationPreview(draft, impact);
       if (dryRun)
         return report(
           { status: 'ok', outcome: 'draft', revision: draft.revision, preview },
           `Revision ${draft.revision}\n${preview?.connection ?? ''}` +
-            (draft.rewriteNeeded ? '\nSaving removes TOML comments and key ordering.' : ''),
+            (draft.rewriteNeeded ? '\nSaving removes TOML comments and key ordering.' : '') +
+            (impact.length === 0 ? '' : '\n' + impact.join('\n')),
         );
       if (tty && !(await confirmMcpWrite(owned, preview)))
         return report({ status: 'ok', outcome: 'cancelled' }, 'Registration change cancelled.');

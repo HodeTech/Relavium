@@ -48,6 +48,17 @@ function safeText(value: string): string {
   return sanitizeInline(scrubSecrets(value)).slice(0, 1024);
 }
 
+export function stdioCredentialNames(registration: McpServerRegistration): readonly string[] {
+  return [
+    ...new Set(
+      Object.values(registration.env ?? {}).flatMap((ref) => {
+        const name = /^\{\{secrets\.([A-Za-z0-9._-]{1,64})\}\}$/u.exec(ref)?.[1];
+        return name === undefined ? [] : [name];
+      }),
+    ),
+  ];
+}
+
 export function projectMcpRegistration({ source, registration }: LocalMcpRegistration) {
   const { name, transport, disabled, auth, env } = registration;
   return {

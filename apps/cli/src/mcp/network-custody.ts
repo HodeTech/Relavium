@@ -11,6 +11,7 @@ import {
   canonicalJson,
   GlobalConfigSchema,
   ProjectConfigSchema,
+  type McpServerRegistration,
   permitsMcpNetworkBearer,
 } from '@relavium/shared';
 import { z } from 'zod';
@@ -25,6 +26,8 @@ import { projectModelKey } from '../config/project-model-default.js';
 import { globalConfigPath, withMcpOperatorClaim } from '../config/write.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
+import { publishMcpAttachmentAnchor, readMcpAttachmentAnchor } from './attachment-anchor.js';
+import { operatorMcpRegistrationVersion } from './registration-version.js';
 import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
 import {
   readMcpRegistrations,
@@ -35,6 +38,7 @@ import {
 const accountId = z.string().uuid();
 const destinationSchema = z
   .object({
+    decisionId: accountId,
     fingerprint: z.string().length(64),
     endpoint: z.string().url(),
     secretName: z.string().min(1).max(64),
@@ -49,11 +53,17 @@ const credentialSchema = z
   })
   .strict();
 
-const cleanupSchema = z.object({ ids: z.array(accountId).max(16) }).strict();
+const cleanupSchema = z
+  .object({
+    decisionId: accountId.optional(),
+    ids: z.array(accountId).max(16),
+    intentDestination: destinationSchema.optional(),
+  })
+  .strict();
 
 type Destination = z.infer<typeof destinationSchema>;
 
-export interface McpNetworkTarget extends Destination {
+export interface McpNetworkTarget extends Omit<Destination, 'decisionId'> {
   readonly subject: string;
   readonly name: string;
   readonly source: 'operator' | 'workspace' | 'project';
@@ -66,6 +76,8 @@ export interface McpNetworkCredentialState {
   readonly revision: number;
   readonly ready: boolean;
   readonly cleanupPending: boolean;
+  readonly bindingVersion: string;
+  readonly mutationVersion: string;
   readonly continuationPath?: string;
 }
 
@@ -118,7 +130,7 @@ function credentialSubject(target: McpNetworkTarget) {
   return { kind: 'credential' as const, subject: target.subject, schema: credentialSchema };
 }
 
-function cleanupSubject(target: McpNetworkTarget) {
+function cleanupSubject(target: Pick<McpNetworkTarget, 'subject'>) {
   return {
     kind: 'credential' as const,
     subject: mcpDigest([target.subject, 'cleanup']),
@@ -130,10 +142,6 @@ function bindingSubject(source: string, project: string | undefined, name: strin
   return mcpDigest(['mcp-bearer-v1', source, project ?? null, name]);
 }
 
-export function mcpCredentialRevision(subject: string, revision: number): string {
-  return mcpDigest(['mcp-credential-revision-v1', subject, revision]);
-}
-
 export function approvedMcpSsePath(value: string, endpoint: string): string | undefined {
   if (!/^\/[A-Za-z0-9._~!$&'()*+,;=:@/-]{0,1023}$/u.test(value) || value.startsWith('//'))
     return undefined;
@@ -141,77 +149,97 @@ export function approvedMcpSsePath(value: string, endpoint: string): string | un
   return url.pathname === value ? value : undefined;
 }
 
+function createNetworkTargetReader(context: McpRegistrationContext) {
+  const home = resolveHomeDir(context);
+  const files = new Map<
+    string,
+    {
+      readonly stat: string;
+      readonly rows: ReadonlyMap<string, McpServerRegistration>;
+    }
+  >();
+  let project: { readonly id: string | undefined; readonly dir: string | undefined } | undefined;
+  return (name: string, selection?: LocalMcpRegistration): McpNetworkTarget | undefined => {
+    if (context.configPath !== undefined) return undefined;
+    const found =
+      selection ??
+      readMcpRegistrations(context).find(({ registration }) => registration.name === name);
+    if (found === undefined || found.source === 'operator-alternate') return undefined;
+    const { registration, source } = found;
+    if (
+      registration.auth === undefined ||
+      (registration.transport !== 'http' && registration.transport !== 'sse') ||
+      registration.disabled === true ||
+      registration.url === undefined ||
+      !permitsMcpNetworkBearer(
+        registration.transport,
+        registration.url,
+        registration.allow_local_endpoint,
+      )
+    )
+      return undefined;
+    if (source !== 'operator' && project === undefined)
+      project = {
+        id: projectModelKey(context.cwd, home),
+        dir: loadRepositoryConfig(context.cwd, home).projectConfigDir,
+      };
+    const projectIdentity = source === 'operator' ? undefined : project?.id;
+    if (source !== 'operator' && (projectIdentity === undefined || project?.dir === undefined))
+      return undefined;
+    const file =
+      source === 'operator'
+        ? globalConfigPath(home)
+        : join(project?.dir ?? home, source === 'workspace' ? 'workspace.toml' : 'project.toml');
+    let snapshot = files.get(file);
+    if (snapshot === undefined) {
+      const config = readConfigRevision(file, false, true);
+      if (config === undefined) return undefined;
+      const parsed =
+        source === 'operator'
+          ? parseConfigRevision(file, GlobalConfigSchema, config)
+          : parseConfigRevision(file, ProjectConfigSchema, config, { projectLayer: true, home });
+      const { dev, ino, ctimeNs } = config.stat;
+      snapshot = {
+        stat: mcpDigest([
+          String(dev),
+          String(ino),
+          String(ctimeNs),
+          config.bytes.toString('base64'),
+        ]),
+        rows: new Map((parsed.mcp_servers ?? []).map((row) => [row.name, row])),
+      };
+      files.set(file, snapshot);
+    }
+    const exact = snapshot.rows.get(name);
+    if (exact === undefined || canonicalJson(exact) !== canonicalJson(registration))
+      return undefined;
+    const endpoint = new URL(registration.url).href;
+    // The approval must be able to display the complete authenticated destination.
+    if (/[?#]/u.test(endpoint)) return undefined;
+    const subject = bindingSubject(source, projectIdentity, name);
+    const fingerprint =
+      source === 'operator'
+        ? mcpDigest([subject, operatorMcpRegistrationVersion(home, exact), endpoint])
+        : mcpDigest([subject, file, snapshot.stat, canonicalJson(registration), endpoint]);
+    return {
+      subject,
+      name,
+      source,
+      transport: registration.transport,
+      configFile: file,
+      fingerprint,
+      endpoint,
+      secretName: registration.auth.secret,
+    };
+  };
+}
+
 export function readMcpNetworkTarget(
   context: McpRegistrationContext,
   name: string,
   selection?: LocalMcpRegistration,
 ): McpNetworkTarget | undefined {
-  if (context.configPath !== undefined) return undefined;
-  const home = resolveHomeDir(context);
-  const found =
-    selection ??
-    readMcpRegistrations(context).find(({ registration }) => registration.name === name);
-  if (found === undefined || found.source === 'operator-alternate') return undefined;
-  const { registration, source } = found;
-  if (
-    registration.auth === undefined ||
-    (registration.transport !== 'http' && registration.transport !== 'sse') ||
-    registration.disabled === true ||
-    registration.url === undefined ||
-    !permitsMcpNetworkBearer(
-      registration.transport,
-      registration.url,
-      registration.allow_local_endpoint,
-    )
-  )
-    return undefined;
-  const projectIdentity = source === 'operator' ? undefined : projectModelKey(context.cwd, home);
-  const project = source === 'operator' ? undefined : loadRepositoryConfig(context.cwd, home);
-  if (
-    source !== 'operator' &&
-    (projectIdentity === undefined || project?.projectConfigDir === undefined)
-  )
-    return undefined;
-  const file =
-    source === 'operator'
-      ? globalConfigPath(home)
-      : join(
-          project?.projectConfigDir ?? home,
-          source === 'workspace' ? 'workspace.toml' : 'project.toml',
-        );
-  const config = readConfigRevision(file, false, true);
-  if (config === undefined) return undefined;
-  const parsed =
-    source === 'operator'
-      ? parseConfigRevision(file, GlobalConfigSchema, config)
-      : parseConfigRevision(file, ProjectConfigSchema, config, { projectLayer: true, home });
-  const exact = parsed.mcp_servers?.find((row) => row.name === name);
-  if (exact === undefined || canonicalJson(exact) !== canonicalJson(registration)) return undefined;
-  const endpoint = new URL(registration.url).href;
-  // The approval must be able to display the complete authenticated destination.
-  if (/[?#]/u.test(endpoint)) return undefined;
-  const subject = bindingSubject(source, projectIdentity, name);
-  const { dev, ino } = config.stat;
-  const fingerprint = mcpDigest([
-    subject,
-    file,
-    String(dev),
-    String(ino),
-    String(config.stat.ctimeNs),
-    mcpDigest([config.bytes.toString('base64')]),
-    canonicalJson(registration),
-    endpoint,
-  ]);
-  return {
-    subject,
-    name,
-    source,
-    transport: registration.transport,
-    configFile: file,
-    fingerprint,
-    endpoint,
-    secretName: registration.auth.secret,
-  };
+  return createNetworkTargetReader(context)(name, selection);
 }
 
 /** A removed or disabled registration can still have explicitly withdrawable custody. */
@@ -228,25 +256,37 @@ export function readMcpWithdrawalTarget(
     const scopes: readonly McpNetworkTarget['source'][] =
       project === undefined ? ['operator'] : ['operator', 'workspace', 'project'];
     const choices = scopes.flatMap((source) => {
-      if (scope !== undefined && source !== scope) return [];
-      const subject = bindingSubject(source, source === 'operator' ? undefined : project, name);
-      const destination = store.read({ kind: 'destination', subject, schema: destinationSchema });
-      if (destination?.payload.secretName !== secretName) return [];
-      const target = {
-        ...destination.payload,
-        subject,
-        source,
-        name,
-        transport:
-          destination.payload.continuationPath === undefined ? ('http' as const) : ('sse' as const),
-      };
-      const credential = store.read(credentialSubject(target));
-      const pending = (store.read(cleanupSubject(target))?.payload.ids.length ?? 0) > 0;
-      return credential?.state === 'approved' || pending ? [target] : [];
+      if (scope !== undefined && scope !== source) return [];
+      const target = withdrawalTarget(store, name, secretName, source, project);
+      return target === undefined ? [] : [target];
     });
     if (choices.length > 1) throw new McpNetworkCustodyError('binding_ambiguous');
-    return choices.length === 1 ? choices[0] : undefined;
+    return choices[0];
   });
+}
+
+function withdrawalTarget(
+  store: McpAuthorityDatabase,
+  name: string,
+  secretName: string,
+  source: McpNetworkTarget['source'],
+  project: string | undefined,
+): McpNetworkTarget | undefined {
+  const subject = bindingSubject(source, source === 'operator' ? undefined : project, name);
+  const destination = store.read({ kind: 'destination', subject, schema: destinationSchema });
+  const pending = store.read(cleanupSubject({ subject }));
+  const payload = destination?.payload ?? pending?.payload.intentDestination;
+  if (payload?.secretName !== secretName) return undefined;
+  const target: McpNetworkTarget = {
+    ...payload,
+    subject,
+    source,
+    name,
+    transport: payload.continuationPath === undefined ? 'http' : 'sse',
+  };
+  const credential = store.read(credentialSubject(target));
+  const cleanupPending = (pending?.payload.ids.length ?? 0) > 0;
+  return credential?.state === 'approved' || cleanupPending ? target : undefined;
 }
 
 function assertTarget(context: McpRegistrationContext, target: McpNetworkTarget): void {
@@ -255,68 +295,187 @@ function assertTarget(context: McpRegistrationContext, target: McpNetworkTarget)
     throw new McpNetworkCustodyError('binding_changed');
 }
 
+function custodyAnchor(target: McpNetworkTarget): string {
+  return mcpDigest(['mcp-network-custody-control-v1', target.subject]);
+}
+
+function advanceCustodyAnchor(
+  home: string,
+  target: McpNetworkTarget,
+  decisionId: string,
+  verify: () => void,
+): void {
+  const anchor = custodyAnchor(target);
+  publishMcpAttachmentAnchor(home, anchor, mcpDigest([anchor, decisionId]), verify);
+}
+
+function readBinding(
+  home: string,
+  store: McpAuthorityDatabase | undefined,
+  target: McpNetworkTarget,
+) {
+  const destination = store?.read(destinationSubject(target));
+  const credential = store?.read(credentialSubject(target));
+  const cleanup = store?.read(cleanupSubject(target));
+  const anchorSubject = custodyAnchor(target);
+  const anchor = readMcpAttachmentAnchor(home, anchorSubject);
+  const active =
+    credential !== undefined && anchor === mcpDigest([anchorSubject, credential.payload.currentId]);
+  const bindingVersion = mcpDigest([
+    'mcp-network-binding-v1',
+    target.subject,
+    destination ?? null,
+    credential ?? null,
+    anchor ?? null,
+  ]);
+  const mutationVersion = mcpDigest([
+    'mcp-network-mutation-v1',
+    target.fingerprint,
+    bindingVersion,
+    cleanup ?? null,
+  ]);
+  return { destination, credential, cleanup, bindingVersion, mutationVersion, active };
+}
+
+function bindingStatus(
+  home: string,
+  store: McpAuthorityDatabase | undefined,
+  target: McpNetworkTarget,
+): McpNetworkCredentialState {
+  const { destination, credential, cleanup, bindingVersion, mutationVersion, active } = readBinding(
+    home,
+    store,
+    target,
+  );
+  const destinationApproved =
+    destination?.state === 'approved' && destination.payload.fingerprint === target.fingerprint;
+  return {
+    destinationApproved,
+    revision: credential?.revision ?? 0,
+    cleanupPending: (cleanup?.payload.ids.length ?? 0) > 0,
+    bindingVersion,
+    mutationVersion,
+    ...(destinationApproved && destination.payload.continuationPath !== undefined
+      ? { continuationPath: destination.payload.continuationPath }
+      : {}),
+    ready:
+      active &&
+      destinationApproved &&
+      credential?.state === 'approved' &&
+      credential.payload.fingerprint === target.fingerprint &&
+      credential.payload.destinationRevision === destination?.revision,
+  };
+}
+
 export function inspectMcpNetworkCredential(
   home: string,
   target: McpNetworkTarget,
 ): McpNetworkCredentialState {
   return (
-    withLocalMcpAuthority(home, false, (store) => {
-      const destination = store.read(destinationSubject(target));
-      const credential = store.read(credentialSubject(target));
-      const destinationApproved =
-        destination?.state === 'approved' && destination.payload.fingerprint === target.fingerprint;
-      return {
-        destinationApproved,
-        revision: credential?.revision ?? 0,
-        cleanupPending: (store.read(cleanupSubject(target))?.payload.ids.length ?? 0) > 0,
-        ...(destinationApproved && destination.payload.continuationPath !== undefined
-          ? { continuationPath: destination.payload.continuationPath }
-          : {}),
-        ready:
-          destinationApproved &&
-          credential?.state === 'approved' &&
-          credential.payload.fingerprint === target.fingerprint &&
-          credential.payload.destinationRevision === destination?.revision,
-      };
-    }) ?? { destinationApproved: false, revision: 0, ready: false, cleanupPending: false }
+    withLocalMcpAuthority(home, false, (store) => bindingStatus(home, store, target)) ??
+    bindingStatus(home, undefined, target)
   );
 }
 
-/** An explicit local review approves a destination. An imported reference cannot call this by itself. */
-export function approveMcpNetworkDestination(
+export function readMcpNetworkManagement(
   context: McpRegistrationContext,
-  target: McpNetworkTarget,
-  continuationPath?: string,
-): void {
+  rows: readonly LocalMcpRegistration[],
+) {
+  const home = resolveHomeDir(context);
+  const read = createNetworkTargetReader(context);
+  const authenticated = rows.filter(({ registration }) => registration.auth !== undefined);
+  const decisions = new Map<LocalMcpRegistration, { phase: string; revision?: string }>();
+  if (authenticated.length === 0) return decisions;
+  const project = projectModelKey(context.cwd, home);
+  const projectEnabled = context.configPath === undefined;
+  const inspect = (store?: McpAuthorityDatabase) => {
+    for (const row of authenticated) {
+      const { registration, source } = row;
+      const secret = registration.auth?.secret;
+      if (secret === undefined) continue;
+      try {
+        const target = read(registration.name, row);
+        const prior =
+          target ??
+          (store === undefined || source === 'operator-alternate' || !projectEnabled
+            ? undefined
+            : withdrawalTarget(store, registration.name, secret, source, project));
+        const binding = prior === undefined ? undefined : bindingStatus(home, store, prior);
+        decisions.set(row, {
+          phase:
+            target === undefined || binding?.destinationApproved !== true
+              ? 'binding_required'
+              : binding.ready
+                ? 'provisioned'
+                : 'secret_required',
+          ...(binding === undefined || (binding.revision === 0 && !binding.cleanupPending)
+            ? {}
+            : { revision: binding.mutationVersion }),
+        });
+      } catch {
+        decisions.set(row, { phase: 'custody_unavailable' });
+      }
+    }
+    return true;
+  };
+  try {
+    if (withLocalMcpAuthority(home, false, inspect) === undefined) inspect();
+  } catch {
+    for (const row of authenticated) decisions.set(row, { phase: 'custody_unavailable' });
+  }
+  return decisions;
+}
+
+function checkContinuation(target: McpNetworkTarget, continuationPath: string | undefined): void {
   if (
     continuationPath !== undefined &&
     (target.transport !== 'sse' ||
       approvedMcpSsePath(continuationPath, target.endpoint) !== continuationPath)
   )
     throw new McpNetworkCustodyError('binding_required');
+}
+
+function newDestination(
+  target: McpNetworkTarget,
+  continuationPath: string | undefined,
+): Destination {
+  return {
+    decisionId: randomUUID(),
+    fingerprint: target.fingerprint,
+    endpoint: target.endpoint,
+    secretName: target.secretName,
+    ...(continuationPath === undefined ? {} : { continuationPath }),
+  };
+}
+
+/** Provisioning may consume previously established destination authority. */
+export function approveMcpNetworkDestination(
+  context: McpRegistrationContext,
+  target: McpNetworkTarget,
+  expected: string,
+  continuationPath?: string,
+): void {
+  checkContinuation(target, continuationPath);
   const home = resolveHomeDir(context);
   withMcpOperatorClaim(
     home,
     (verify) =>
       withLocalMcpAuthority(home, true, (store) => {
-        const subject = destinationSubject(target);
-        const previous = store.read(subject);
+        const current = readBinding(home, store, target);
         verify();
         assertTarget(context, target);
+        if (current.mutationVersion !== expected) throw new McpAuthorityDatabaseError('conflict');
         if (
-          previous?.state === 'approved' &&
-          previous.payload.fingerprint === target.fingerprint &&
-          previous.payload.continuationPath === continuationPath
+          current.destination?.state === 'approved' &&
+          current.destination.payload.fingerprint === target.fingerprint &&
+          current.destination.payload.continuationPath === continuationPath
         )
           return;
-        store.append(subject, previous?.revision ?? 0, {
+        const payload = newDestination(target, continuationPath);
+        advanceCustodyAnchor(home, target, payload.decisionId, verify);
+        store.append(destinationSubject(target), current.destination?.revision ?? 0, {
           state: 'approved',
-          payload: {
-            fingerprint: target.fingerprint,
-            endpoint: target.endpoint,
-            secretName: target.secretName,
-            ...(continuationPath === undefined ? {} : { continuationPath }),
-          },
+          payload,
           recordedAt: Date.now(),
         });
       }),
@@ -336,9 +495,14 @@ function collectRetired(
   if (intent === undefined || intent.payload.ids.length === 0) return [];
   const credential = store.read(credentialSubject(target));
   const active = credential?.state === 'approved' ? credential.payload.currentId : undefined;
+  const nativeActive = keys.get(activeAccount(target));
   const pending: string[] = [];
   for (const id of intent.payload.ids) {
     if (id === active) continue;
+    if (id === nativeActive) {
+      pending.push(id);
+      continue;
+    }
     verify();
     // Recheck the physical store before releasing custody over each retired account.
     store.read(subject);
@@ -350,7 +514,13 @@ function collectRetired(
   }
   store.append(subject, intent.revision, {
     state: pending.length === 0 ? 'withdrawn' : 'pending',
-    payload: { ids: pending },
+    payload: {
+      decisionId: randomUUID(),
+      ids: pending,
+      ...(pending.length > 0 && intent.payload.intentDestination !== undefined
+        ? { intentDestination: intent.payload.intentDestination }
+        : {}),
+    },
     recordedAt: Date.now(),
   });
   return pending;
@@ -360,34 +530,40 @@ export function provisionMcpNetworkCredential(
   context: McpRegistrationContext,
   target: McpNetworkTarget,
   value: string,
-  expected: number,
+  expected: string,
   assertAdmitting: () => void,
   factory: KeychainFactory = createOsKeychainStore,
-  continuationPath?: string,
-): { readonly revision: number; readonly cleanupPending: boolean } {
+  approval?: { readonly continuationPath?: string },
+): McpNetworkCredentialState {
   if (!validBearer(value)) throw new McpNetworkCustodyError('credential_invalid');
+  checkContinuation(target, approval?.continuationPath);
   const home = resolveHomeDir(context);
-  const operation = withMcpOperatorClaim(home, (verify) =>
-    withLocalMcpAuthority(
-      home,
-      true,
-      (store, identity) => {
+  const operation = withMcpOperatorClaim(
+    home,
+    (verify) =>
+      withLocalMcpAuthority(home, true, (store, identity) => {
         const admit = () => {
           assertAdmitting();
           verify();
           assertTarget(context, target);
         };
         admit();
-        const destination = store.read(destinationSubject(target));
-        if (
-          destination?.state !== 'approved' ||
-          destination.payload.fingerprint !== target.fingerprint ||
-          destination.payload.continuationPath !== continuationPath
-        )
+        const current = readBinding(home, store, target);
+        if (current.mutationVersion !== expected) throw new McpAuthorityDatabaseError('conflict');
+        const { destination, credential: previous } = current;
+        const continuation =
+          approval === undefined
+            ? destination?.payload.continuationPath
+            : approval.continuationPath;
+        const retainDestination =
+          destination?.state === 'approved' &&
+          destination.payload.fingerprint === target.fingerprint &&
+          destination.payload.continuationPath === continuation;
+        if (!retainDestination && approval === undefined)
           throw new McpNetworkCustodyError('binding_required');
-        const subject = credentialSubject(target);
-        const previous = store.read(subject);
-        if ((previous?.revision ?? 0) !== expected) throw new McpAuthorityDatabaseError('conflict');
+        const preparedDestination = retainDestination
+          ? destination.payload
+          : newDestination(target, continuation);
         const keys = custodyKeychain(identity, factory);
         const pending = collectRetired(store, target, keys, admit);
         const currentId = randomUUID();
@@ -403,7 +579,7 @@ export function provisionMcpNetworkCredential(
         const intent = cleanupSubject(target);
         store.append(intent, store.read(intent)?.revision ?? 0, {
           state: 'pending',
-          payload: { ids },
+          payload: { decisionId: randomUUID(), ids, intentDestination: preparedDestination },
           recordedAt: Date.now(),
         });
         admit();
@@ -411,28 +587,33 @@ export function provisionMcpNetworkCredential(
         if (keys.get(account(currentId)) !== value)
           throw new McpNetworkCustodyError('credential_unavailable');
         admit();
-        // A fault between the native marker and DB commit leaves the binding inactive. A restored
-        // DB can never select a credential other than the one in the current native marker.
+        // The external marker precedes the atomic change to both database decisions. A partial publication
+        // disarms the old binding and its durable intent still owns each possibly written account.
+        advanceCustodyAnchor(home, target, currentId, admit);
         publishActiveAccount(keys, target, currentId);
-        const revision = store.append(subject, previous?.revision ?? 0, {
-          state: 'approved',
-          payload: {
-            currentId,
-            fingerprint: target.fingerprint,
-            destinationRevision: destination.revision,
-          },
-          recordedAt: Date.now(),
+        store.admit(() => {
+          const destinationRevision = retainDestination
+            ? destination.revision
+            : store.append(destinationSubject(target), destination?.revision ?? 0, {
+                state: 'approved',
+                payload: preparedDestination,
+                recordedAt: Date.now(),
+              });
+          store.append(credentialSubject(target), previous?.revision ?? 0, {
+            state: 'approved',
+            payload: { currentId, fingerprint: target.fingerprint, destinationRevision },
+            recordedAt: Date.now(),
+          });
         });
-        // A best-effort retirement cannot replace the committed outcome.
+        const committed = bindingStatus(home, store, target);
         try {
-          const cleanupPending = collectRetired(store, target, keys, verify).length > 0;
-          return { revision, cleanupPending };
+          collectRetired(store, target, keys, verify);
+          return bindingStatus(home, store, target);
         } catch {
-          return { revision, cleanupPending: true };
+          return { ...committed, cleanupPending: true };
         }
-      },
-      true,
-    ),
+      }),
+    true,
   );
   if (operation === undefined) throw new McpAuthorityDatabaseError('unavailable');
   return operation;
@@ -441,10 +622,10 @@ export function provisionMcpNetworkCredential(
 export function withdrawMcpNetworkCredential(
   context: McpRegistrationContext,
   target: McpNetworkTarget,
-  expected: number,
+  expected: string,
   assertAdmitting: () => void,
   factory: KeychainFactory = createOsKeychainStore,
-): { readonly revision: number; readonly cleanupPending: boolean } {
+): McpNetworkCredentialState {
   const home = resolveHomeDir(context);
   const result = withMcpOperatorClaim(home, (verify) =>
     withLocalMcpAuthority(
@@ -454,18 +635,20 @@ export function withdrawMcpNetworkCredential(
         assertAdmitting();
         verify();
         const subject = credentialSubject(target);
-        const destination = store.read(destinationSubject(target));
+        const {
+          destination,
+          credential,
+          cleanup: previous,
+          mutationVersion,
+        } = readBinding(home, store, target);
+        const retiring = destination?.payload ?? previous?.payload.intentDestination;
         if (
-          destination?.payload.fingerprint !== target.fingerprint ||
-          destination.payload.secretName !== target.secretName
+          retiring?.fingerprint !== target.fingerprint ||
+          retiring.secretName !== target.secretName
         )
           throw new McpAuthorityDatabaseError('conflict');
-        const credential = store.read(subject);
-        if ((credential?.revision ?? 0) !== expected)
-          throw new McpAuthorityDatabaseError('conflict');
-        let revision = expected;
+        if (mutationVersion !== expected) throw new McpAuthorityDatabaseError('conflict');
         const intent = cleanupSubject(target);
-        const previous = store.read(intent);
         const keys = custodyKeychain(identity, factory);
         const ids = [
           ...new Set([
@@ -476,25 +659,27 @@ export function withdrawMcpNetworkCredential(
         if (credential?.state === 'approved' || (credential === undefined && ids.length > 0)) {
           store.append(intent, previous?.revision ?? 0, {
             state: 'pending',
-            payload: { ids },
+            payload: { decisionId: randomUUID(), ids, intentDestination: retiring },
             recordedAt: Date.now(),
           });
           assertAdmitting();
           verify();
+          advanceCustodyAnchor(home, target, randomUUID(), verify);
           publishActiveAccount(keys, target, WITHDRAWN);
           if (credential !== undefined) {
-            revision = store.append(subject, expected, {
+            store.append(subject, credential.revision, {
               state: 'withdrawn',
               payload: credential.payload,
               recordedAt: Date.now(),
             });
           }
         }
+        const committed = bindingStatus(home, store, target);
         try {
-          const cleanupPending = collectRetired(store, target, keys, verify).length > 0;
-          return { revision, cleanupPending };
+          collectRetired(store, target, keys, verify);
+          return bindingStatus(home, store, target);
         } catch {
-          return { revision, cleanupPending: true };
+          return { ...committed, cleanupPending: true };
         }
       },
       true,
@@ -516,7 +701,7 @@ export interface McpBearerHopAuthorization {
 export function mcpNetworkAuthorization(
   context: McpRegistrationContext,
   target: McpNetworkTarget,
-  credentialRevision: number,
+  credentialVersion: string,
   factory: KeychainFactory = createOsKeychainStore,
 ): McpBearerHopAuthorization {
   function refused() {
@@ -536,12 +721,16 @@ export function mcpNetworkAuthorization(
             true,
             (store, identity) =>
               store.admit(() => {
-                const destination = store.read(destinationSubject(target));
-                const credential = store.read(credentialSubject(target));
+                const { destination, credential, bindingVersion, active } = readBinding(
+                  home,
+                  store,
+                  target,
+                );
                 if (
+                  !active ||
                   destination?.state !== 'approved' ||
                   credential?.state !== 'approved' ||
-                  credential.revision !== credentialRevision ||
+                  bindingVersion !== credentialVersion ||
                   destination.payload.fingerprint !== target.fingerprint ||
                   credential.payload.fingerprint !== target.fingerprint ||
                   credential.payload.destinationRevision !== destination.revision

@@ -122,7 +122,7 @@ export interface ConnectAgentMcpOptions {
   /** Retain complete live discovery evidence until the explicit check closes. */
   readonly captureDiscovery?: boolean;
   /** Check captured attachment authority at native stdio startup. */
-  readonly assertStdioStart?: (serverId: string) => void;
+  readonly guardStdioStart?: (serverId: string, start: () => void) => void;
   /**
    * The consent gate ([ADR-0084](../../../docs/decisions/0084-consent-before-a-local-mcp-spawn.md) §1) —
    * called with the RESOLVED inline refs, before any `McpServerConfig` is built, so a refused server's
@@ -326,7 +326,7 @@ export function resolveServerConfigs(
   consented?: ReadonlyMap<string, ResolvedStdioSpawn>,
   nativeProcesses?: NativeProcessController,
   authorizeBearer?: ConnectAgentMcpOptions['authorizeBearer'],
-  assertStdioStart?: ConnectAgentMcpOptions['assertStdioStart'],
+  guardStdioStart?: ConnectAgentMcpOptions['guardStdioStart'],
 ): McpServerConfig[] {
   const openStdio = openers.stdio ?? openStdioConnection;
   const makeFetch = openers.makeFetch ?? createMcpFetch;
@@ -355,7 +355,7 @@ export function resolveServerConfigs(
             openStdio,
             consented?.get(ref.id),
             nativeProcesses,
-            assertStdioStart,
+            guardStdioStart,
           )
         : buildNetworkConfig(
             ref.id,
@@ -387,7 +387,7 @@ function buildStdioConfig(
   openStdio: OpenStdioConnection,
   consented?: ResolvedStdioSpawn,
   nativeProcesses?: NativeProcessController,
-  assertStdioStart?: ConnectAgentMcpOptions['assertStdioStart'],
+  guardStdioStart?: ConnectAgentMcpOptions['guardStdioStart'],
 ): McpServerConfig {
   // The schema's `superRefine` already guarantees `command` for a stdio transport; re-assert so the spawn spec
   // is total without a non-null assertion (a defensive, typed failure rather than an undefined spawn).
@@ -436,16 +436,10 @@ function buildStdioConfig(
             command,
             env,
             cwd,
-            nativeObserver:
-              assertStdioStart === undefined
-                ? observer
-                : {
-                    attach: observer.attach,
-                    beforeStart: () => {
-                      assertStdioStart(serverId);
-                      observer.beforeStart();
-                    },
-                  },
+            nativeObserver: observer,
+            ...(guardStdioStart === undefined
+              ? {}
+              : { guardStart: (start: () => void) => guardStdioStart(serverId, start) }),
             ...(args === undefined ? {} : { args }),
             ...(ref.connect_timeout_ms === undefined
               ? {}
@@ -689,7 +683,7 @@ export async function connectAgentMcp(
     consented,
     opts.nativeProcesses,
     opts.authorizeBearer,
-    opts.assertStdioStart,
+    opts.guardStdioStart,
   );
   if (configs.length === 0) return undefined;
   opts.assertAdmitting?.();

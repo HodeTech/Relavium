@@ -7,10 +7,8 @@ import { resolveHomeDir } from '../config/load.js';
 import { ConfigRevisionChangedError, ConfigWriteRefusedError } from '../config/write.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import {
-  approveMcpNetworkDestination,
   approvedMcpSsePath,
   inspectMcpNetworkCredential,
-  mcpCredentialRevision,
   McpNetworkCustodyError,
   provisionMcpNetworkCredential,
   readMcpNetworkTarget,
@@ -112,14 +110,14 @@ export function mcpSecretCommand(
           'sse_continuation_review_required',
           'Review the exact same-origin SSE continuation path in an interactive terminal.',
         );
-      const previous =
-        target === undefined
-          ? (inspectStdioSecret(home, name)?.revision ?? 0)
-          : (state?.revision ?? 0);
-      const revisionOf = (revision: number) =>
-        mcpCredentialRevision(target?.subject ?? name, revision);
       const expected = input.options['ifRevision'];
-      if (expected !== undefined && expected !== revisionOf(previous))
+      const stdio = target === undefined ? inspectStdioSecret(home, name) : undefined;
+      const reviewedVersion = state?.mutationVersion ?? stdio?.token;
+      if (reviewedVersion === undefined)
+        return refuse('credential_unavailable', 'Review this credential.');
+      const credentialRecorded =
+        state === undefined ? stdio?.state !== undefined : state.revision > 0;
+      if (expected !== undefined && expected !== reviewedVersion)
         return refuse(
           'revision_changed',
           'Read the current credential revision and retry.',
@@ -134,12 +132,12 @@ export function mcpSecretCommand(
           'confirmation_required',
           'Use --force and the current --if-revision for headless removal.',
         );
-      if (remove && tty === undefined && previous === 0 && state?.cleanupPending !== true)
+      if (remove && tty === undefined && !credentialRecorded && state?.cleanupPending !== true)
         return refuse(
           'credential_unavailable',
           'Review the credential in an interactive terminal.',
         );
-      if (remove && target !== undefined && previous === 0 && state?.cleanupPending !== true)
+      if (remove && target !== undefined && !credentialRecorded && state?.cleanupPending !== true)
         return refuse('credential_unavailable', 'No credential is recorded for this destination.');
       if (tty !== undefined && (target !== undefined || remove)) {
         const details =
@@ -205,38 +203,39 @@ export function mcpSecretCommand(
           );
       }
       assertAdmitting();
-      let revision: number;
+      let revisionToken: string;
       let cleanupPending = false;
       if (target === undefined) {
-        revision = writeStdioSecret(
+        revisionToken = writeStdioSecret(
           home,
           name,
           secret,
-          previous,
+          reviewedVersion,
           createOsKeychainStore(),
           assertAdmitting,
         );
       } else {
-        if (
-          secret !== undefined &&
-          (state?.destinationApproved !== true || continuationPath !== state.continuationPath)
-        )
-          approveMcpNetworkDestination(context, target, continuationPath);
+        const approval =
+          tty === undefined
+            ? undefined
+            : continuationPath === undefined
+              ? {}
+              : { continuationPath };
         const result =
           secret === undefined
-            ? withdrawMcpNetworkCredential(context, target, previous, assertAdmitting)
+            ? withdrawMcpNetworkCredential(context, target, reviewedVersion, assertAdmitting)
             : provisionMcpNetworkCredential(
                 context,
                 target,
                 secret,
-                previous,
+                reviewedVersion,
                 assertAdmitting,
                 undefined,
-                continuationPath,
+                approval,
               );
-        ({ revision, cleanupPending } = result);
+        revisionToken = result.mutationVersion;
+        cleanupPending = result.cleanupPending;
       }
-      const revisionToken = revisionOf(revision);
       return report(
         { status: 'ok', outcome: 'committed', revision: revisionToken, cleanupPending },
         (remove ? 'MCP credential withdrawn.' : 'MCP credential stored.') +

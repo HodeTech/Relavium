@@ -2,13 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, opendirSync, realpathSync, renameSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { buildServerToolDefs, INGRESS_BOUNDS, type McpDiscovery } from '@relavium/mcp';
+import {
+  buildServerToolDefs,
+  INGRESS_BOUNDS,
+  isMcpProtocolVersion,
+  type McpDiscovery,
+} from '@relavium/mcp';
 import {
   canonicalJson,
   GlobalConfigSchema,
   mcpServerNamespace,
   ProjectConfigSchema,
-  stripTerminalControls,
 } from '@relavium/shared';
 import { z } from 'zod';
 
@@ -34,6 +38,9 @@ import {
 } from '../instructions/owned-state.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { mcpDigest } from './authority-store.js';
+import { inspectMcpNetworkCredential, readMcpNetworkTarget } from './network-custody.js';
+import { operatorMcpRegistrationVersion } from './registration-version.js';
+import { inspectStdioSecret } from './stdio-custody.js';
 import {
   readMcpRegistrations,
   type LocalMcpRegistration,
@@ -45,34 +52,24 @@ const MAX_RECORDS = 64;
 const MAX_DIRECTORY_ENTRIES = 256;
 const TTL_MS = 60 * 60 * 1_000;
 const HEX = /^[0-9a-f]{64}$/u;
-const VERSION = /^\d{4}-\d{2}-\d{2}$/u;
+const hash = z.string().regex(HEX);
 
 const recordSchema = z
   .object({
     v: z.literal(1),
-    connection: z.string().regex(HEX),
+    connection: hash,
+    registration: hash,
     startedAt: z.number().int().nonnegative(),
     observedAt: z.number().int().nonnegative(),
-    protocolVersion: z.string().regex(VERSION),
-    peerVersion: z.string().min(1).max(128),
-    server: z
-      .string()
-      .min(1)
-      .max(128)
-      .regex(/^[A-Za-z0-9_-]+$/u),
-    tools: z
-      .array(
-        z
-          .object({
-            name: z.string().min(1).max(128),
-            description: z.string().max(INGRESS_BOUNDS.transportMessageBytes).optional(),
-            inputSchema: z.record(z.string(), z.unknown()),
-          })
-          .strict(),
-      )
-      .max(INGRESS_BOUNDS.toolsPerServer),
+    protocolVersion: z.string().refine(isMcpProtocolVersion),
+    peer: hash,
+    tools: z.array(hash).max(INGRESS_BOUNDS.toolsPerServer),
   })
   .strict();
+
+function registrationCacheId(entry: LocalMcpRegistration): string {
+  return mcpDigest(['mcp-discovery-registration-v1', entry.source, entry.registration.name]);
+}
 
 type DiscoveryRecord = z.infer<typeof recordSchema>;
 
@@ -81,14 +78,6 @@ function cacheFolder(home: string, create: boolean) {
   const root =
     operator === undefined ? undefined : instructionStateChild(operator, 'mcp-cache', create);
   return root === undefined ? undefined : instructionStateChild(root, 'v1', create);
-}
-
-export function hasMcpDiscoveryCache(home: string): boolean {
-  try {
-    return cacheFolder(home, false) !== undefined;
-  } catch {
-    return false;
-  }
 }
 
 /** Compute a cache partition from one exact local declaration and its effective program or destination. */
@@ -100,8 +89,6 @@ export async function mcpDiscoveryKey(
   if (
     source === 'operator-alternate' ||
     registration.disabled === true ||
-    registration.auth !== undefined ||
-    Object.keys(registration.env ?? {}).length > 0 ||
     containsCredentialText(registration)
   )
     return undefined;
@@ -137,15 +124,33 @@ export async function mcpDiscoveryKey(
       context.cwd,
     );
     const executable = lstatSync(spawn.resolvedCommand, { bigint: true });
+    const credentials: string[] = [];
+    for (const ref of Object.values(registration.env ?? {})) {
+      const name = /^\{\{secrets\.([A-Za-z0-9._-]+)\}\}$/u.exec(ref)?.[1];
+      if (name === undefined) return undefined;
+      const credential = inspectStdioSecret(home, name);
+      if (!credential.current || credential.state === 'pending' || credential.state === 'withdrawn')
+        return undefined;
+      // Unmanaged environment fallback has no known credential revision to partition on.
+      if (credential.state !== 'approved') return undefined;
+      credentials.push(credential.token);
+    }
     proof = [
       fingerprint(spawn),
       String(executable.dev),
       String(executable.ino),
       String(executable.ctimeNs),
+      credentials,
     ];
   } else {
     if (registration.url === undefined) return undefined;
-    proof = new URL(registration.url).href;
+    if (registration.auth === undefined) proof = new URL(registration.url).href;
+    else {
+      const target = readMcpNetworkTarget(context, registration.name, entry);
+      const binding = target === undefined ? undefined : inspectMcpNetworkCredential(home, target);
+      if (binding?.ready !== true) return undefined;
+      proof = [target?.endpoint, binding.bindingVersion];
+    }
   }
   const { dev, ino, ctimeNs } = revision.stat;
   return mcpDigest([
@@ -153,10 +158,9 @@ export async function mcpDiscoveryKey(
     source,
     path,
     project ?? null,
-    String(dev),
-    String(ino),
-    String(ctimeNs),
-    canonicalJson(registration),
+    source === 'operator'
+      ? operatorMcpRegistrationVersion(home, registration)
+      : [String(dev), String(ino), String(ctimeNs), canonicalJson(registration)],
     proof,
     realpathSync.native(context.cwd),
   ]);
@@ -166,21 +170,8 @@ function checkedRecord(value: unknown): DiscoveryRecord | undefined {
   const parsed = recordSchema.safeParse(value);
   if (!parsed.success) return undefined;
   const record = parsed.data;
-  if (
-    record.observedAt < record.startedAt ||
-    stripTerminalControls(record.peerVersion) !== record.peerVersion ||
-    containsCredentialText(record)
-  )
+  if (record.observedAt < record.startedAt || new Set(record.tools).size !== record.tools.length)
     return undefined;
-  const admitted = buildServerToolDefs(
-    record.server,
-    record.tools.map(({ name, inputSchema, description }) => ({
-      name,
-      inputSchema,
-      ...(description === undefined ? {} : { description }),
-    })),
-  );
-  if (admitted.skipped.length > 0 || admitted.defs.length !== record.tools.length) return undefined;
   return record;
 }
 
@@ -242,26 +233,89 @@ function makeRoom(directory: InstructionStateDirectory, replacing: string): bool
   return false;
 }
 
-export function lastCompleteMcpCheck(
-  home: string,
-  key: string,
-  now: number,
-):
-  | { readonly status: 'complete' | 'stale'; readonly checkedAt: number; readonly tools: number }
-  | undefined {
-  if (!HEX.test(key)) return undefined;
+interface CacheSummary {
+  readonly status: 'complete' | 'stale';
+  readonly checkedAt: number;
+  readonly tools: number;
+}
+
+/** Read each bounded cache file once and verify connection proofs only for indexed registrations. */
+export function readMcpDiscoverySummaries(home: string, now = Date.now()) {
+  const indexed = new Map<string, Map<string, CacheSummary>>();
   try {
     const directory = cacheFolder(home, false);
-    const previous = directory === undefined ? undefined : readRecord(directory, key);
-    if (previous === undefined || previous.observedAt > now) return undefined;
-    return {
-      status: now - previous.observedAt > TTL_MS ? 'stale' : 'complete',
-      checkedAt: previous.observedAt,
-      tools: previous.tools.length,
-    };
+    if (directory !== undefined) {
+      const contents = opendirSync(directory.path);
+      try {
+        for (let inspected = 0; inspected < MAX_DIRECTORY_ENTRIES; inspected += 1) {
+          const entry = contents.readSync();
+          if (entry === null) break;
+          if (!HEX.test(entry.name)) continue;
+          const record = readRecord(directory, entry.name);
+          if (record === undefined || record.observedAt > now) continue;
+          const byKey = indexed.get(record.registration) ?? new Map<string, CacheSummary>();
+          byKey.set(entry.name, {
+            status: now - record.observedAt > TTL_MS ? 'stale' : 'complete',
+            checkedAt: record.observedAt,
+            tools: record.tools.length,
+          });
+          indexed.set(record.registration, byKey);
+        }
+      } finally {
+        contents.closeSync();
+      }
+    }
   } catch {
-    return undefined;
+    indexed.clear();
   }
+  return async (
+    context: McpRegistrationContext,
+    entry: LocalMcpRegistration,
+  ): Promise<CacheSummary | undefined> => {
+    const records = indexed.get(registrationCacheId(entry));
+    if (records === undefined) return undefined;
+    const key = await mcpDiscoveryKey(context, entry).catch(() => undefined);
+    return key === undefined ? undefined : records.get(key);
+  };
+}
+
+function toolDigests(server: string, live: McpDiscovery): readonly string[] | undefined {
+  const admitted = buildServerToolDefs(server, live.tools);
+  if (admitted.skipped.length !== 0 || admitted.defs.length !== live.tools.length) return undefined;
+  return admitted.defs.map((tool) => mcpDigest([tool.id, canonicalJson(tool.llmVisibleParams)]));
+}
+
+/** An invalidation from one connection never erases a different, newer observation. */
+export function mcpDiscoveryInvalidation(
+  home: string,
+  key: string,
+  server: string,
+  live: McpDiscovery,
+): () => void {
+  const expected = toolDigests(server, live);
+  const directory = cacheFolder(home, false);
+  const previous = directory === undefined ? undefined : readRecord(directory, key);
+  if (
+    directory === undefined ||
+    expected === undefined ||
+    previous === undefined ||
+    previous.protocolVersion !== live.identity.protocolVersion ||
+    previous.peer !== mcpDigest([live.identity.peerVersion]) ||
+    canonicalJson(previous.tools) !== canonicalJson(expected)
+  )
+    return () => undefined;
+  return () => {
+    try {
+      withMcpOperatorClaim(home, (verify) => {
+        verify();
+        const current = readRecord(directory, key);
+        if (current !== undefined && canonicalJson(current) === canonicalJson(previous))
+          removeVerified(directory, key);
+      });
+    } catch {
+      // A failed cache cleanup cannot restore runtime authority.
+    }
+  };
 }
 
 /** A checked copy of complete discovery is local display evidence only. */
@@ -277,19 +331,17 @@ export async function retainMcpDiscovery(
   if (!HEX.test(key)) return false;
   const home = resolveHomeDir(context);
   const server = mcpServerNamespace(entry.registration.name);
+  const tools = toolDigests(server, live);
+  if (tools === undefined) return false;
   const record = checkedRecord({
     v: 1,
     connection: key,
     startedAt,
     observedAt: Date.now(),
     protocolVersion: live.identity.protocolVersion,
-    peerVersion: stripTerminalControls(live.identity.peerVersion),
-    server,
-    tools: live.tools.map(({ name, description, inputSchema }) => ({
-      name,
-      ...(description === undefined ? {} : { description: stripTerminalControls(description) }),
-      inputSchema,
-    })),
+    peer: mcpDigest([live.identity.peerVersion]),
+    registration: registrationCacheId(entry),
+    tools,
   });
   if (record === undefined) return false;
   const bytes = Buffer.from(JSON.stringify(record), 'utf8');

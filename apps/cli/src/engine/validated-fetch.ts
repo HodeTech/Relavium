@@ -39,6 +39,7 @@ import { EgressWorkScope, egressWorkEntryFailure } from './egress-work.js';
 export interface FetchWorkOptions extends EgressWorkOptions {
   readonly signal?: AbortSignal;
   readonly markChatDispatched?: () => void;
+  readonly assertChatDispatch?: () => void;
   readonly protectResponseCredential?: (value: string) => void;
 }
 
@@ -118,6 +119,7 @@ export function createValidatedFetch(
                         );
                   const start = () => {
                     assertNotCancelled(signal);
+                    options?.assertChatDispatch?.();
                     markChatDispatched?.();
                     return deps.openConnection({ ...request, headers }, signal, work);
                   };

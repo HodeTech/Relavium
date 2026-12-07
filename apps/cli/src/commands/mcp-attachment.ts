@@ -3,7 +3,11 @@ import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 
 import { runSessionPrompt } from '../chat/session-prompt.js';
 import { resolveHomeDir } from '../config/load.js';
-import { ConfigRevisionChangedError, ConfigWriteRefusedError } from '../config/write.js';
+import {
+  ConfigRevisionChangedError,
+  ConfigWriteRefusedError,
+  withMcpOperatorClaim,
+} from '../config/write.js';
 import { createConsentGate } from '../engine/mcp-consent-gate.js';
 import { fingerprint, isMcpConsentDigest } from '../engine/mcp-consent.js';
 import { closePreparedMcp, connectAgentMcp } from '../engine/mcp-servers.js';
@@ -12,10 +16,14 @@ import {
   approveMcpAttachment,
   inspectMcpAttachment,
   mcpLiveToolProofs,
+  mcpAttachmentVersion,
   withdrawMcpAttachment,
   type McpAttachedTool,
 } from '../mcp/attachment-authority.js';
-import { prepareMcpAttachmentTarget } from '../mcp/attachment-target.js';
+import {
+  currentMcpAttachmentTarget,
+  prepareMcpAttachmentTarget,
+} from '../mcp/attachment-target.js';
 import { createBoundConsentPrompter } from '../mcp/consent-prompt.js';
 import { readMcpRegistrations } from '../mcp/registrations.js';
 import { mcpInteractiveTerminal, reviewMcpDecision } from '../mcp/terminal-review.js';
@@ -161,6 +169,7 @@ export function mcpAttachmentCommand(
           'attachment_target_unavailable',
           'Review the registration and choose its applicable scope.',
         );
+      const reviewedVersion = mcpAttachmentVersion(target);
       const suppliedTools = input.options['tool'];
       const tools = Array.isArray(suppliedTools)
         ? [...new Set(suppliedTools.filter((id): id is string => typeof id === 'string'))]
@@ -213,6 +222,18 @@ export function mcpAttachmentCommand(
         work: tty.lifetime.work.work,
         nativeProcesses: createNativeProcessController(owned.invocation?.registry),
         resolveSecret: (secret) => createMcpSecretResolver(io.env, createOsKeychainStore())(secret),
+        guardStdioStart: (_serverId, start) =>
+          withMcpOperatorClaim(
+            home,
+            (verify) => {
+              assertAdmitting();
+              verify();
+              if (!currentMcpAttachmentTarget(target))
+                throw new McpAuthorityDatabaseError('conflict');
+              start();
+            },
+            true,
+          ),
         consentGate: async (...args) => {
           const allowedSpawns = await gate(...args);
           const actual = allowedSpawns.get(target.id);
@@ -253,7 +274,7 @@ export function mcpAttachmentCommand(
         if (review === 'terminal_changed')
           return refuse('terminal_changed', 'Resize the terminal and review again.');
         if (review !== 'approved') return cancelled();
-        const revision = approveMcpAttachment(target, live, chosen, existing?.revision ?? 0, () => {
+        const revision = approveMcpAttachment(target, live, chosen, reviewedVersion, () => {
           assertAdmitting();
           if (client.readDiscovery?.(target.id) !== live)
             throw new McpAuthorityDatabaseError('conflict');

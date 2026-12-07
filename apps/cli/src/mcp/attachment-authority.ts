@@ -1,70 +1,69 @@
-import { McpAuthorityDatabaseError } from '@relavium/db';
-import { INGRESS_BOUNDS, type McpDiscovery } from '@relavium/mcp';
-import { canonicalJson, mcpServerNamespace } from '@relavium/shared';
-import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
+
+import { McpAuthorityDatabaseError, type McpAuthorityDatabase } from '@relavium/db';
+import { namespacedId, type McpDiscovery } from '@relavium/mcp';
+import { canonicalJson } from '@relavium/shared';
 
 import { resolveHomeDir } from '../config/load.js';
+import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { withMcpOperatorClaim } from '../config/write.js';
 import {
   currentMcpAttachmentTarget,
   mcpAttachmentSubject,
+  mcpAttachmentProjectIdentity,
   type McpAttachmentScope,
   type McpAttachmentTarget,
 } from './attachment-target.js';
 import { publishMcpAttachmentAnchor, readMcpAttachmentAnchor } from './attachment-anchor.js';
+import {
+  anchorDigest,
+  attachmentSchema,
+  attachmentSubject,
+  publishWithdrawal,
+  type McpAttachedTool,
+} from './attachment-records.js';
 import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
 import type { McpRegistrationContext } from './registrations.js';
 
-const HEX = /^[0-9a-f]{64}$/u;
-const toolSchema = z
-  .object({
-    id: z.string().min(1).max(128),
-    name: z.string().min(1).max(128),
-    schema: z.string().regex(HEX),
-  })
-  .strict();
-const attachmentSchema = z
-  .object({
-    proof: z.string().regex(HEX),
-    registrationRevision: z.string().regex(HEX),
-    protocolVersion: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u),
-    tools: z.array(toolSchema).min(1).max(INGRESS_BOUNDS.toolsPerServer),
-  })
-  .strict()
-  .refine(
-    ({ tools }) =>
-      new Set(tools.map(({ id }) => id)).size === tools.length &&
-      new Set(tools.map(({ name }) => name)).size === tools.length,
-  );
-export type McpAttachedTool = z.infer<typeof toolSchema>;
-
-function anchorDigest(
-  subject: string,
-  revision: number,
-  state: string,
-  payload: z.infer<typeof attachmentSchema>,
-) {
-  return mcpDigest(['mcp-attachment-anchor-v1', subject, revision, state, canonicalJson(payload)]);
-}
-
-function attachmentSubject(subject: string) {
-  return { kind: 'attachment' as const, subject, schema: attachmentSchema };
-}
-
-export function mcpAttachmentRevision(subject: string, revision: number): string {
-  return mcpDigest(['mcp-attachment-revision-v1', subject, revision]);
-}
+export type { McpAttachedTool } from './attachment-records.js';
 
 export function mcpLiveToolProofs(server: string, live: McpDiscovery): readonly McpAttachedTool[] {
-  return live.tools.map((tool) => ({
-    id: mcpAttachedToolId(server, tool.name),
-    name: tool.name,
-    schema: mcpDigest([canonicalJson(tool.inputSchema)]),
-  }));
+  return live.tools.flatMap((tool) => {
+    const id = namespacedId(server, tool.name);
+    return id === undefined || containsCredentialText(tool.name)
+      ? []
+      : [{ id, name: tool.name, schema: mcpDigest([canonicalJson(tool.inputSchema)]) }];
+  });
 }
 
-export function mcpAttachedToolId(server: string, name: string): string {
-  return 'mcp_' + server + '_' + mcpServerNamespace(name);
+function reviewToken(decision: string | undefined, marker: string | undefined): string | undefined {
+  return decision === undefined && marker === undefined
+    ? undefined
+    : mcpDigest(['mcp-attachment-review-v1', decision ?? null, marker ?? null]);
+}
+
+function inspectSubject(home: string, store: McpAuthorityDatabase, subject: string) {
+  const row = store.read(attachmentSubject(subject));
+  if (row === undefined) return undefined;
+  const digest = anchorDigest(subject, row.revision, row.state, row.payload);
+  const marker = readMcpAttachmentAnchor(home, subject);
+  return {
+    ...row,
+    subject,
+    token: mcpDigest(['mcp-attachment-review-v1', digest, marker ?? null]),
+    current: marker === digest,
+  };
+}
+
+export function mcpAttachmentVersion(target: McpAttachmentTarget): string | undefined {
+  const home = resolveHomeDir(target.context);
+  return (
+    withLocalMcpAuthority(
+      home,
+      false,
+      (store) => inspectSubject(home, store, target.subject)?.token,
+    ) ?? reviewToken(undefined, readMcpAttachmentAnchor(home, target.subject))
+  );
 }
 
 export function inspectMcpAttachment(
@@ -74,26 +73,42 @@ export function inspectMcpAttachment(
 ) {
   const subject = mcpAttachmentSubject(context, name, scope);
   if (subject === undefined) return undefined;
-  const row = withLocalMcpAuthority(resolveHomeDir(context), false, (store) =>
-    store.read(attachmentSubject(subject)),
+  const home = resolveHomeDir(context);
+  return withLocalMcpAuthority(home, false, (store) => inspectSubject(home, store, subject));
+}
+
+export function readMcpAttachmentDecisions(
+  context: McpRegistrationContext,
+  names: readonly string[],
+) {
+  const home = resolveHomeDir(context);
+  const projectKey = mcpAttachmentProjectIdentity(context);
+  type Decisions = Partial<
+    Record<McpAttachmentScope, NonNullable<ReturnType<typeof inspectSubject>>>
+  >;
+  const result = new Map<string, Decisions>();
+  return (
+    withLocalMcpAuthority(home, false, (store) => {
+      for (const name of names) {
+        const scopes: Decisions = {};
+        for (const scope of ['operator', 'project'] as const) {
+          const subject = mcpAttachmentSubject(context, name, scope, projectKey);
+          if (subject === undefined) continue;
+          const row = inspectSubject(home, store, subject);
+          if (row !== undefined) scopes[scope] = row;
+        }
+        result.set(name, scopes);
+      }
+      return result;
+    }) ?? result
   );
-  return row === undefined
-    ? undefined
-    : {
-        ...row,
-        subject,
-        token: mcpAttachmentRevision(subject, row.revision),
-        current:
-          readMcpAttachmentAnchor(resolveHomeDir(context), subject) ===
-          anchorDigest(subject, row.revision, row.state, row.payload),
-      };
 }
 
 export function approveMcpAttachment(
   target: McpAttachmentTarget,
   live: McpDiscovery,
   toolIds: readonly string[],
-  expected: number,
+  expected: string | undefined,
   assertCurrent: () => void,
 ): string {
   const home = resolveHomeDir(target.context);
@@ -109,28 +124,32 @@ export function approveMcpAttachment(
         assertCurrent();
         verify();
         if (!currentMcpAttachmentTarget(target)) throw new McpAuthorityDatabaseError('conflict');
-        if ((store.read(subject)?.revision ?? 0) !== expected)
-          throw new McpAuthorityDatabaseError('conflict');
+        const current = inspectSubject(home, store, target.subject);
+        const token =
+          current?.token ?? reviewToken(undefined, readMcpAttachmentAnchor(home, target.subject));
+        if (token !== expected) throw new McpAuthorityDatabaseError('conflict');
+        const previousRevision = current?.revision ?? 0;
         const payload = attachmentSchema.parse({
+          decisionId: randomUUID(),
+          registrationName: target.name,
+          registrationSource: target.entry.source,
+          scope: target.scope,
           proof: target.proof,
           registrationRevision: target.registrationRevision,
           protocolVersion: live.identity.protocolVersion,
           tools: [...tools],
         });
-        publishMcpAttachmentAnchor(
-          home,
-          target.subject,
-          anchorDigest(target.subject, expected + 1, 'approved', payload),
-          verify,
-        );
-        return store.append(subject, expected, {
+        const anchor = anchorDigest(target.subject, previousRevision + 1, 'approved', payload);
+        publishMcpAttachmentAnchor(home, target.subject, anchor, verify);
+        store.append(subject, previousRevision, {
           state: 'approved',
           recordedAt: Date.now(),
           payload,
         });
+        return mcpDigest(['mcp-attachment-review-v1', anchor, anchor]);
       });
       if (result === undefined) throw new McpAuthorityDatabaseError('unavailable');
-      return mcpAttachmentRevision(target.subject, result);
+      return result;
     },
     true,
   );
@@ -154,22 +173,12 @@ export function withdrawMcpAttachment(
       (store) => {
         verify();
         assertAdmitting();
-        if (current.state === 'withdrawn' && current.current) return current.revision;
-        publishMcpAttachmentAnchor(
-          home,
-          current.subject,
-          anchorDigest(current.subject, current.revision + 1, 'withdrawn', current.payload),
-          verify,
-        );
-        return store.append(attachmentSubject(current.subject), current.revision, {
-          state: 'withdrawn',
-          payload: current.payload,
-          recordedAt: Date.now(),
-        });
+        if (current.state === 'withdrawn' && current.current) return current.token;
+        return publishWithdrawal(home, store, current, verify);
       },
       true,
     );
     if (result === undefined) throw new McpAuthorityDatabaseError('unavailable');
-    return mcpAttachmentRevision(current.subject, result);
+    return result;
   });
 }

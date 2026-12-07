@@ -13,10 +13,14 @@ import type {
   McpRegistrationDraftRequest,
   prepareMcpRegistrationReview,
 } from '../mcp/registration-review.js';
+import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
+import type { prepareMcpCredentialReview } from '../mcp/credential-review.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
+import type { prepareMcpAttachmentReview } from '../mcp/attachment-review.js';
 import type { prepareMcpConnectionReview } from '../mcp/connection-review.js';
 import type { McpRegistrationSelection } from '../mcp/registration-review.js';
 import type { McpAttachmentScope } from '../mcp/attachment-target.js';
+import type { PopupOrigin } from './frame-model.js';
 import type { GlobalOptions } from '../process/options.js';
 import {
   prepareOperatorSetting,
@@ -55,6 +59,18 @@ export interface OperatorSettingsPort {
     selection: McpRegistrationSelection,
     signal: AbortSignal,
   ) => ReturnType<typeof prepareMcpConnectionReview>;
+  readonly mcpAttach?: (
+    selection: McpRegistrationSelection,
+    scope: McpAttachmentScope,
+    signal: AbortSignal,
+  ) => ReturnType<typeof prepareMcpAttachmentReview>;
+  readonly mcpCredential?: (
+    selection: McpRegistrationSelection,
+    name: string,
+    remove: boolean,
+    origin: PopupOrigin,
+    signal: AbortSignal,
+  ) => Promise<ReturnType<typeof prepareMcpCredentialReview>>;
   readonly mcpPrepare?: (
     request: McpRegistrationDraftRequest,
     signal: AbortSignal,
@@ -86,6 +102,7 @@ export function createOperatorSettingsPort(
   catalogOptions?: Pick<CatalogOperationAccess, 'db'> & {
     readonly work?: EgressWorkOptions;
     readonly nativeProcesses?: NativeProcessController;
+    readonly mcpPrompts?: NativePromptFlow;
   },
 ): OperatorSettingsPort {
   const observer = startingModeConfigObserver(runtime.authority);
@@ -136,6 +153,43 @@ export function createOperatorSettingsPort(
                 : { native: catalogOptions.nativeProcesses }),
             });
           },
+          mcpAttach: async (selection, scope, signal) => {
+            const { prepareMcpAttachmentReview } = await import('../mcp/attachment-review.js');
+            signal.throwIfAborted();
+            return prepareMcpAttachmentReview({ home: runtime.homeDir, cwd }, selection, scope, {
+              assertAdmitting,
+              ...(catalogOptions?.work === undefined ? {} : { work: catalogOptions.work }),
+              ...(catalogOptions?.nativeProcesses === undefined
+                ? {}
+                : { native: catalogOptions.nativeProcesses }),
+            });
+          },
+          ...(catalogOptions?.mcpPrompts === undefined
+            ? {}
+            : {
+                mcpCredential: async (
+                  selection: McpRegistrationSelection,
+                  name: string,
+                  remove: boolean,
+                  origin: PopupOrigin,
+                  signal: AbortSignal,
+                ) => {
+                  const flow = catalogOptions.mcpPrompts;
+                  if (flow === undefined) throw new Error('Masked input unavailable.');
+                  const { prepareMcpCredentialReview } =
+                    await import('../mcp/credential-review.js');
+                  signal.throwIfAborted();
+                  return prepareMcpCredentialReview(
+                    { home: runtime.homeDir, cwd },
+                    selection,
+                    name,
+                    remove,
+                    flow,
+                    origin,
+                    assertAdmitting,
+                  );
+                },
+              }),
           mcpPrepare: async (request, signal) => {
             const { prepareMcpRegistrationReview } = await import('../mcp/registration-review.js');
             signal.throwIfAborted();

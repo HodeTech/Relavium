@@ -37,6 +37,11 @@ import type { ZodError } from 'zod';
 
 import { CliError } from '../process/errors.js';
 import { assertSafeNetworkEndpoint } from '../mcp/endpoint.js';
+import {
+  readOperatorRegistrationAttachments,
+  withdrawOperatorRegistrationAttachments,
+} from '../mcp/attachment-records.js';
+import { advanceOperatorMcpRegistration } from '../mcp/registration-version.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import {
   assertStateDirectory,
@@ -742,9 +747,11 @@ export function prepareMcpRegistration(
     );
   let candidate: McpServerRegistration | undefined;
   if ('registration' in change) {
+    const fields = { ...change.registration };
+    delete fields.disabled;
     const checked = McpServerRegistrationSchema.safeParse({
-      ...change.registration,
-      disabled: previous?.disabled,
+      ...fields,
+      ...(previous?.disabled === undefined ? {} : { disabled: previous.disabled }),
     });
     if (!checked.success)
       throw new ConfigError(target, 'Invalid MCP connection fields.', { cause: checked.error });
@@ -768,6 +775,16 @@ export function prepareMcpRegistration(
     if (current.dev !== homeIdentity.dev || current.ino !== homeIdentity.ino)
       throw new ConfigWriteRefusedError();
   };
+  const affectedAttachments = () =>
+    JSON.stringify(
+      readOperatorRegistrationAttachments(home, name)
+        .map(({ subject, revision, payload }) => [subject, revision, payload.decisionId] as const)
+        .sort(([left], [right]) => left.localeCompare(right)),
+    );
+  const impacted = change.action === 'add' ? undefined : affectedAttachments();
+  const changed =
+    stringifyToml({ mcp_servers: previous === undefined ? [] : [previous] }) !==
+    stringifyToml({ mcp_servers: candidate === undefined ? [] : [candidate] });
   let published = false;
   return {
     revision,
@@ -806,7 +823,14 @@ export function prepareMcpRegistration(
           verified.path,
           target,
           text,
-          admit,
+          () => {
+            admit();
+            if (impacted !== undefined && impacted !== affectedAttachments())
+              throw new ConfigRevisionChangedError(target);
+            if (changed) advanceOperatorMcpRegistration(home, name, admit);
+            if (change.action === 'remove')
+              withdrawOperatorRegistrationAttachments(home, name, admit);
+          },
           verifyPreferenceStage,
           before === undefined ? 'create' : 'replace',
         );
