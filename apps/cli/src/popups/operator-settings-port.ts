@@ -9,6 +9,14 @@ import type { CatalogOperationAccess, runCatalogOperation } from '../commands/si
 import type { OperatorAutoRisksPort } from './auto-risks-settings.js';
 import type { SettingValue, SettingsSection } from '../config/operator-settings.js';
 import type { readMcpManagementView } from '../mcp/management-view.js';
+import type {
+  McpRegistrationDraftRequest,
+  prepareMcpRegistrationReview,
+} from '../mcp/registration-review.js';
+import type { NativeProcessController } from '../process/native-process-owner.js';
+import type { prepareMcpConnectionReview } from '../mcp/connection-review.js';
+import type { McpRegistrationSelection } from '../mcp/registration-review.js';
+import type { McpAttachmentScope } from '../mcp/attachment-target.js';
 import type { GlobalOptions } from '../process/options.js';
 import {
   prepareOperatorSetting,
@@ -43,6 +51,23 @@ export interface OperatorSettingsPort {
     signal: AbortSignal,
   ) => ReturnType<typeof runCatalogOperation>;
   readonly mcp?: (signal: AbortSignal) => ReturnType<typeof readMcpManagementView>;
+  readonly mcpTest?: (
+    selection: McpRegistrationSelection,
+    signal: AbortSignal,
+  ) => ReturnType<typeof prepareMcpConnectionReview>;
+  readonly mcpPrepare?: (
+    request: McpRegistrationDraftRequest,
+    signal: AbortSignal,
+  ) => Promise<ReturnType<typeof prepareMcpRegistrationReview>>;
+  readonly mcpDetach?: (
+    selection: {
+      readonly namespace: string;
+      readonly source: string;
+      readonly scope: McpAttachmentScope;
+      readonly revision: string;
+    },
+    signal: AbortSignal,
+  ) => Promise<void>;
   readonly assertAdmitting: () => void;
   readonly assertMaintenanceAdmitting?: () => void;
   readonly activeLimits?: () => Readonly<Record<ChatLimitKey, number | undefined>>;
@@ -58,7 +83,10 @@ export function createOperatorSettingsPort(
   assertAdmitting: () => void,
   /** The chat in front moves out of `auto` now when the acceptance is withdrawn (its per-turn step); other chats follow before their next action. */
   afterWithdrawn?: () => void,
-  catalogOptions?: Pick<CatalogOperationAccess, 'db'> & { readonly work?: EgressWorkOptions },
+  catalogOptions?: Pick<CatalogOperationAccess, 'db'> & {
+    readonly work?: EgressWorkOptions;
+    readonly nativeProcesses?: NativeProcessController;
+  },
 ): OperatorSettingsPort {
   const observer = startingModeConfigObserver(runtime.authority);
   const explicit = global.configPath !== undefined;
@@ -94,6 +122,62 @@ export function createOperatorSettingsPort(
         ...(explicit ? { configPath: runtime.configPath } : {}),
       });
     },
+    ...(explicit
+      ? {}
+      : {
+          mcpTest: async (selection, signal) => {
+            const { prepareMcpConnectionReview } = await import('../mcp/connection-review.js');
+            signal.throwIfAborted();
+            return prepareMcpConnectionReview({ home: runtime.homeDir, cwd }, selection, {
+              assertAdmitting,
+              ...(catalogOptions?.work === undefined ? {} : { work: catalogOptions.work }),
+              ...(catalogOptions?.nativeProcesses === undefined
+                ? {}
+                : { native: catalogOptions.nativeProcesses }),
+            });
+          },
+          mcpPrepare: async (request, signal) => {
+            const { prepareMcpRegistrationReview } = await import('../mcp/registration-review.js');
+            signal.throwIfAborted();
+            assertAdmitting();
+            const prepared = prepareMcpRegistrationReview({ home: runtime.homeDir, cwd }, request);
+            return {
+              ...prepared,
+              publish(admit) {
+                signal.throwIfAborted();
+                assertAdmitting();
+                return prepared.publish(admit);
+              },
+            };
+          },
+          mcpDetach: async (selection, signal) => {
+            const [{ readMcpRegistrations }, { withdrawMcpAttachment }, { mcpServerNamespace }] =
+              await Promise.all([
+                import('../mcp/registrations.js'),
+                import('../mcp/attachment-authority.js'),
+                import('@relavium/shared'),
+              ]);
+            const admitted = () => {
+              signal.throwIfAborted();
+              assertAdmitting();
+            };
+            admitted();
+            const context = { home: runtime.homeDir, cwd };
+            const record = readMcpRegistrations(context).find(
+              ({ source, registration }) =>
+                source === selection.source &&
+                mcpServerNamespace(registration.name) === selection.namespace,
+            );
+            if (record === undefined) throw new Error('MCP registration changed.');
+            withdrawMcpAttachment(
+              context,
+              record.registration.name,
+              selection.scope,
+              selection.revision,
+              admitted,
+            );
+          },
+        }),
     catalog: async (action, value, signal) => {
       const [{ runCatalogOperation }, { catalogChannelProfile }] = await Promise.all([
         import('../commands/signed-catalog.js'),

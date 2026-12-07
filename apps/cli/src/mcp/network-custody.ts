@@ -38,6 +38,7 @@ const destinationSchema = z
     fingerprint: z.string().length(64),
     endpoint: z.string().url(),
     secretName: z.string().min(1).max(64),
+    continuationPath: z.string().min(1).max(1024).optional(),
   })
   .strict();
 const credentialSchema = z
@@ -56,6 +57,7 @@ export interface McpNetworkTarget extends Destination {
   readonly subject: string;
   readonly name: string;
   readonly source: 'operator' | 'workspace' | 'project';
+  readonly transport: 'http' | 'sse';
   readonly configFile?: string;
 }
 
@@ -64,6 +66,7 @@ export interface McpNetworkCredentialState {
   readonly revision: number;
   readonly ready: boolean;
   readonly cleanupPending: boolean;
+  readonly continuationPath?: string;
 }
 
 type KeychainFactory = (service: string) => KeychainStore;
@@ -131,6 +134,13 @@ export function mcpCredentialRevision(subject: string, revision: number): string
   return mcpDigest(['mcp-credential-revision-v1', subject, revision]);
 }
 
+export function approvedMcpSsePath(value: string, endpoint: string): string | undefined {
+  if (!/^\/[A-Za-z0-9._~!$&'()*+,;=:@/-]{0,1023}$/u.test(value) || value.startsWith('//'))
+    return undefined;
+  const url = new URL(value, endpoint);
+  return url.pathname === value ? value : undefined;
+}
+
 export function readMcpNetworkTarget(
   context: McpRegistrationContext,
   name: string,
@@ -145,6 +155,7 @@ export function readMcpNetworkTarget(
   const { registration, source } = found;
   if (
     registration.auth === undefined ||
+    (registration.transport !== 'http' && registration.transport !== 'sse') ||
     registration.disabled === true ||
     registration.url === undefined ||
     !permitsMcpNetworkBearer(
@@ -195,6 +206,7 @@ export function readMcpNetworkTarget(
     subject,
     name,
     source,
+    transport: registration.transport,
     configFile: file,
     fingerprint,
     endpoint,
@@ -220,7 +232,14 @@ export function readMcpWithdrawalTarget(
       const subject = bindingSubject(source, source === 'operator' ? undefined : project, name);
       const destination = store.read({ kind: 'destination', subject, schema: destinationSchema });
       if (destination?.payload.secretName !== secretName) return [];
-      const target = { ...destination.payload, subject, source, name };
+      const target = {
+        ...destination.payload,
+        subject,
+        source,
+        name,
+        transport:
+          destination.payload.continuationPath === undefined ? ('http' as const) : ('sse' as const),
+      };
       const credential = store.read(credentialSubject(target));
       const pending = (store.read(cleanupSubject(target))?.payload.ids.length ?? 0) > 0;
       return credential?.state === 'approved' || pending ? [target] : [];
@@ -250,6 +269,9 @@ export function inspectMcpNetworkCredential(
         destinationApproved,
         revision: credential?.revision ?? 0,
         cleanupPending: (store.read(cleanupSubject(target))?.payload.ids.length ?? 0) > 0,
+        ...(destinationApproved && destination.payload.continuationPath !== undefined
+          ? { continuationPath: destination.payload.continuationPath }
+          : {}),
         ready:
           destinationApproved &&
           credential?.state === 'approved' &&
@@ -264,7 +286,14 @@ export function inspectMcpNetworkCredential(
 export function approveMcpNetworkDestination(
   context: McpRegistrationContext,
   target: McpNetworkTarget,
+  continuationPath?: string,
 ): void {
+  if (
+    continuationPath !== undefined &&
+    (target.transport !== 'sse' ||
+      approvedMcpSsePath(continuationPath, target.endpoint) !== continuationPath)
+  )
+    throw new McpNetworkCustodyError('binding_required');
   const home = resolveHomeDir(context);
   withMcpOperatorClaim(
     home,
@@ -274,7 +303,11 @@ export function approveMcpNetworkDestination(
         const previous = store.read(subject);
         verify();
         assertTarget(context, target);
-        if (previous?.state === 'approved' && previous.payload.fingerprint === target.fingerprint)
+        if (
+          previous?.state === 'approved' &&
+          previous.payload.fingerprint === target.fingerprint &&
+          previous.payload.continuationPath === continuationPath
+        )
           return;
         store.append(subject, previous?.revision ?? 0, {
           state: 'approved',
@@ -282,6 +315,7 @@ export function approveMcpNetworkDestination(
             fingerprint: target.fingerprint,
             endpoint: target.endpoint,
             secretName: target.secretName,
+            ...(continuationPath === undefined ? {} : { continuationPath }),
           },
           recordedAt: Date.now(),
         });
@@ -329,6 +363,7 @@ export function provisionMcpNetworkCredential(
   expected: number,
   assertAdmitting: () => void,
   factory: KeychainFactory = createOsKeychainStore,
+  continuationPath?: string,
 ): { readonly revision: number; readonly cleanupPending: boolean } {
   if (!validBearer(value)) throw new McpNetworkCustodyError('credential_invalid');
   const home = resolveHomeDir(context);
@@ -346,7 +381,8 @@ export function provisionMcpNetworkCredential(
         const destination = store.read(destinationSubject(target));
         if (
           destination?.state !== 'approved' ||
-          destination.payload.fingerprint !== target.fingerprint
+          destination.payload.fingerprint !== target.fingerprint ||
+          destination.payload.continuationPath !== continuationPath
         )
           throw new McpNetworkCustodyError('binding_required');
         const subject = credentialSubject(target);
@@ -489,7 +525,8 @@ export function mcpNetworkAuthorization(
   return {
     start(request, signal, send) {
       signal.throwIfAborted();
-      if (request.scheme !== 'https' || new URL(request.url).href !== target.endpoint)
+      const url = new URL(request.url);
+      if (request.scheme !== 'https' || url.origin !== new URL(target.endpoint).origin)
         throw refused();
       const home = resolveHomeDir(context);
       try {
@@ -508,6 +545,15 @@ export function mcpNetworkAuthorization(
                   destination.payload.fingerprint !== target.fingerprint ||
                   credential.payload.fingerprint !== target.fingerprint ||
                   credential.payload.destinationRevision !== destination.revision
+                )
+                  throw refused();
+                const continuation = destination.payload.continuationPath;
+                if (
+                  url.href !== target.endpoint &&
+                  (target.transport !== 'sse' ||
+                    request.method !== 'POST' ||
+                    continuation === undefined ||
+                    approvedMcpSsePath(continuation, target.endpoint) !== url.pathname)
                 )
                   throw refused();
                 assertTarget(context, target);

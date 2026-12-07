@@ -1,12 +1,19 @@
 import { wrapRows, type PopupContent } from './frame-model.js';
-import type { PopupOpenResult } from './popup-host.js';
+import type { PopupContext, PopupOpenResult } from './popup-host.js';
+import { openMcpRegistrationEditor } from './mcp-registration-editor.js';
 import { scrubPopupText } from './popup-text.js';
 import { macrotask, startPopupWork } from './popup-work.js';
 import type { SettingsOpenRequest } from './settings-port.js';
 import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
 
 const REFRESH = 'refresh';
-const title = 'MCP servers';
+const OVERVIEW = 'overview';
+const LIST = 0;
+const ACTIONS = 1;
+const DETAIL = 2;
+const WITHDRAW = 3;
+const TEST = 4;
+const TEST_RESULT = 5;
 
 function report(lines: readonly string[]): PopupContent {
   return {
@@ -16,17 +23,32 @@ function report(lines: readonly string[]): PopupContent {
   };
 }
 
-export function openMcpManagement(request: SettingsOpenRequest): PopupOpenResult {
+export function openMcpManagement(
+  request: SettingsOpenRequest,
+  parent?: PopupContext,
+): PopupOpenResult {
   const { host, origin, port } = request;
   const read = port.operator?.mcp;
+  const detach = port.operator?.mcpDetach;
+  const prepareTest = parent === undefined ? port.operator?.mcpTest : undefined;
+  const prepare = parent === undefined ? port.operator?.mcpPrepare : undefined;
   if (read === undefined) return { opened: false, reason: 'closed' };
   let items: Awaited<ReturnType<typeof read>> = [];
+  type Item = (typeof items)[number];
   let generation = 0;
   let selected: string | undefined;
-  const idFor = (item: (typeof items)[number]) => 'server/' + item.source + '/' + item.namespace;
-  const show = (context: import('./popup-host.js').PopupContext) => {
+  let testSignal: AbortController | undefined;
+  let preparedTest: Awaited<ReturnType<NonNullable<typeof prepareTest>>> | undefined;
+  let withdrawal: { item: Item; attachment: Item['attachments'][number] } | undefined;
+  const idFor = (item: Item) => 'server/' + item.source + '/' + item.namespace;
+  const show = (context: PopupContext) => {
     const version = ++generation;
-    context.setContent(0, { kind: 'loading', what: 'Reading local MCP registrations' }, [], false);
+    context.setContent(
+      LIST,
+      { kind: 'loading', what: 'Reading local MCP registrations' },
+      [],
+      false,
+    );
     startPopupWork(
       port.workOwner,
       async () => {
@@ -34,7 +56,7 @@ export function openMcpManagement(request: SettingsOpenRequest): PopupOpenResult
         const result = await read(context.signal);
         if (context.signal.aborted || version !== generation) return;
         items = result;
-        context.setContent(0, {
+        context.setContent(LIST, {
           kind: 'list',
           lead:
             items.length === 0
@@ -49,17 +71,22 @@ export function openMcpManagement(request: SettingsOpenRequest): PopupOpenResult
               tag:
                 item.state === 'disabled'
                   ? 'disabled'
-                  : item.lastCheck === 'complete'
-                    ? 'checked'
-                    : undefined,
+                  : item.attachment === 'approved'
+                    ? 'attached'
+                    : item.lastCheck === 'complete'
+                      ? 'checked'
+                      : undefined,
             })),
+            ...(prepare === undefined
+              ? []
+              : [{ id: 'add', label: 'Add MCP server', pinned: true as const }]),
             { id: REFRESH, label: 'Reload local records', pinned: true },
           ],
         });
       },
       () => {
         if (!context.signal.aborted && version === generation)
-          context.setContent(0, {
+          context.setContent(LIST, {
             kind: 'list',
             lead: 'Local MCP records could not be read.',
             rows: [{ id: REFRESH, label: 'Retry', pinned: true }],
@@ -67,7 +94,9 @@ export function openMcpManagement(request: SettingsOpenRequest): PopupOpenResult
       },
     );
   };
-  const opened = host.openForUser(
+  const title = parent === undefined ? 'MCP servers' : 'MCP permissions';
+  const open = parent === undefined ? host.openForUser.bind(host) : parent.openChild.bind(parent);
+  const opened = open(
     {
       id: 'mcp-management',
       title,
@@ -79,31 +108,292 @@ export function openMcpManagement(request: SettingsOpenRequest): PopupOpenResult
           filter: true,
           enter: 'open',
         },
-        { name: 'Registration', back: 0, content: report([]) },
+        { name: 'Registration', back: LIST, content: { kind: 'list', rows: [] }, enter: 'open' },
+        { name: 'Details', back: ACTIONS, content: report([]) },
+        {
+          name: 'Withdraw',
+          back: ACTIONS,
+          content: report([]),
+          holds: 'chord',
+          chordOnDemand: true,
+          chord: { verb: 'detach' },
+          enter: 'review',
+        },
+        {
+          name: 'Connection test',
+          back: ACTIONS,
+          content: report([]),
+          holds: 'chord',
+          chordOnDemand: true,
+          chord: { verb: 'test' },
+          enter: 'review',
+        },
+        { name: 'Test result', back: ACTIONS, content: report([]) },
       ],
     },
     {
       enter: (context, row) => {
+        if (context.stepIndex() === TEST && preparedTest !== undefined) {
+          if (context.reportRead()) context.armReviewedChord();
+          else context.notify('Read the full connection review before testing.');
+          return;
+        }
+        if (context.stepIndex() === WITHDRAW && withdrawal !== undefined) {
+          if (context.reportRead()) context.armReviewedChord();
+          else context.notify('Read the full withdrawal before confirming.');
+          return;
+        }
+        if (context.stepIndex() === ACTIONS) {
+          const item = items.find((candidate) => idFor(candidate) === selected);
+          if (item === undefined) return;
+          const mutation = row?.id;
+          if (mutation === 'test' && prepareTest !== undefined) {
+            const version = ++generation;
+            context.setContent(
+              TEST,
+              { kind: 'loading', what: 'Preparing connection review' },
+              [],
+              false,
+            );
+            context.goToStep(TEST);
+            startPopupWork(
+              port.workOwner,
+              async () => {
+                const test = await prepareTest(
+                  { namespace: item.namespace, source: item.source },
+                  context.signal,
+                );
+                if (
+                  context.signal.aborted ||
+                  context.stepIndex() !== TEST ||
+                  version !== generation
+                )
+                  return;
+                preparedTest = test;
+                context.setContent(TEST, report(test.lines), [], 'review');
+              },
+              () => {
+                if (
+                  context.signal.aborted ||
+                  context.stepIndex() !== TEST ||
+                  version !== generation
+                )
+                  return;
+                context.setContent(
+                  TEST,
+                  report([
+                    'This connection is not ready to test.',
+                    'Review the server details and credential status.',
+                  ]),
+                  [],
+                  false,
+                );
+              },
+            );
+            return;
+          }
+          if (
+            prepare !== undefined &&
+            (mutation === 'edit' ||
+              mutation === 'enable' ||
+              mutation === 'disable' ||
+              mutation === 'remove')
+          ) {
+            openMcpRegistrationEditor(
+              context,
+              origin,
+              {
+                action: mutation,
+                selection: { namespace: item.namespace, source: item.source },
+                transport: item.transport,
+              },
+              prepare,
+              port.workOwner,
+              () => {
+                context.goToStep(LIST);
+                show(context);
+              },
+            );
+            return;
+          }
+          if (row?.id === OVERVIEW) {
+            context.setContent(
+              DETAIL,
+              report([
+                item.serverId + ' · ' + item.source + ' · ' + item.transport,
+                item.connection,
+                'State: ' + item.state,
+                'Discovery: ' + (item.lastCheck === 'never' ? 'no complete check' : item.lastCheck),
+                ...(item.tools === undefined ? [] : ['Discovered tools: ' + item.tools]),
+                'Credential: ' + item.credential.replaceAll('_', ' '),
+                'Chat attachment: ' + item.attachment.replaceAll('_', ' '),
+                ...(item.transport === 'stdio'
+                  ? []
+                  : ['Network attachment is awaiting the MCP policy review.']),
+              ]),
+            );
+            context.goToStep(DETAIL);
+            return;
+          }
+          const attachment = item.attachments.find(({ scope }) => row?.id === 'detach/' + scope);
+          if (detach === undefined || attachment === undefined) return;
+          withdrawal = { item, attachment };
+          context.setContent(
+            WITHDRAW,
+            report([
+              'Detach tools from ' + item.serverId,
+              'Scope: ' + attachment.scope,
+              'Selected tools: ' + attachment.tools,
+              'The current grant ends for new calls. Any call already dispatched keeps its outcome.',
+            ]),
+          );
+          context.goToStep(WITHDRAW);
+          return;
+        }
         if (row?.id === REFRESH) return show(context);
+        if (row?.id === 'add' && prepare !== undefined) {
+          openMcpRegistrationEditor(
+            context,
+            origin,
+            { action: 'add' },
+            prepare,
+            port.workOwner,
+            (namespace) => {
+              selected = 'server/operator/' + namespace;
+              show(context);
+            },
+          );
+          return;
+        }
         const item = items.find((candidate) => idFor(candidate) === row?.id);
         if (item === undefined) return;
         selected = idFor(item);
-        context.setContent(
-          1,
-          report([
-            item.serverId + ' · ' + item.source + ' · ' + item.transport,
-            item.connection,
-            'State: ' + item.state,
-            'Discovery: ' + (item.lastCheck === 'never' ? 'no complete check' : item.lastCheck),
-            ...(item.tools === undefined ? [] : ['Discovered tools: ' + item.tools]),
-            'Credential: ' + item.credential.replaceAll('_', ' '),
-            'Chat attachment: ' + item.attachment,
-            ...(item.transport === 'stdio'
+        context.setContent(ACTIONS, {
+          kind: 'list',
+          lead: item.serverId,
+          rows: [
+            { id: OVERVIEW, label: 'Connection and discovery details' },
+            ...(prepareTest === undefined || item.state === 'disabled'
               ? []
-              : ['Network attachment is awaiting the MCP policy review.']),
-          ]),
+              : [
+                  {
+                    id: 'test',
+                    label: 'Test connection',
+                    effect: 'Discover tools without running them.',
+                  },
+                ]),
+            ...(prepare === undefined || item.source !== 'operator'
+              ? []
+              : [
+                  { id: 'edit', label: 'Edit connection' },
+                  {
+                    id: item.state === 'disabled' ? 'enable' : 'disable',
+                    label:
+                      item.state === 'disabled' ? 'Enable registration' : 'Disable registration',
+                  },
+                  { id: 'remove', label: 'Remove registration' },
+                ]),
+            ...(detach === undefined
+              ? []
+              : item.attachments.map(({ scope, tools }) => ({
+                  id: 'detach/' + scope,
+                  label: 'Detach ' + scope + ' tools',
+                  detail: String(tools) + ' selected',
+                  effect: 'End this scoped attachment for new calls.',
+                }))),
+          ],
+        });
+        context.goToStep(ACTIONS);
+      },
+      chord: (context) => {
+        if (context.stepIndex() === TEST && preparedTest !== undefined) {
+          const test = preparedTest;
+          preparedTest = undefined;
+          context.setContent(
+            TEST_RESULT,
+            { kind: 'loading', what: 'Testing MCP connection' },
+            [],
+            false,
+          );
+          context.goToStep(TEST_RESULT);
+          const controller = new AbortController();
+          testSignal = controller;
+          const signal = AbortSignal.any([context.signal, controller.signal]);
+          startPopupWork(
+            port.workOwner,
+            async () => {
+              const outcome = await test.run(signal);
+              if (signal.aborted || context.stepIndex() !== TEST_RESULT) return;
+              context.setContent(
+                TEST_RESULT,
+                report([
+                  'Discovery: ' + outcome.discovery,
+                  'Authentication: ' + (outcome.authentication === 'none' ? 'none' : 'Bearer sent'),
+                  'Tools available: ' + outcome.tools,
+                  'Tools skipped: ' + outcome.skipped,
+                  ...(outcome.cached ? ['Complete discovery saved locally.'] : []),
+                ]),
+                [],
+                false,
+              );
+            },
+            () => {
+              if (!signal.aborted && context.stepIndex() === TEST_RESULT)
+                context.setContent(
+                  TEST_RESULT,
+                  report([
+                    'The connection test could not complete.',
+                    'Review the server and try again.',
+                  ]),
+                  [],
+                  false,
+                );
+            },
+          );
+          return;
+        }
+        const picked = withdrawal;
+        withdrawal = undefined;
+        if (picked === undefined || detach === undefined || context.stepIndex() !== WITHDRAW)
+          return;
+        const { item, attachment } = picked;
+        context.goToStep(LIST);
+        context.setContent(
+          LIST,
+          { kind: 'loading', what: 'Withdrawing MCP attachment' },
+          [],
+          false,
         );
-        context.goToStep(1);
+        startPopupWork(
+          port.workOwner,
+          async () => {
+            await detach(
+              {
+                namespace: item.namespace,
+                source: item.source,
+                scope: attachment.scope,
+                revision: attachment.revision,
+              },
+              context.signal,
+            );
+            if (context.signal.aborted) return;
+            show(context);
+            context.notify('MCP tools detached.');
+          },
+          () => {
+            if (context.signal.aborted) return;
+            show(context);
+            context.notify('The MCP attachment changed or could not be withdrawn.');
+          },
+        );
+      },
+      stepChanged: (_context, from) => {
+        if (from === WITHDRAW) withdrawal = undefined;
+        if (from === TEST) preparedTest = undefined;
+        if (from === TEST_RESULT) {
+          testSignal?.abort();
+          testSignal = undefined;
+        }
       },
     },
   );

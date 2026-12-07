@@ -2708,6 +2708,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             {
               db: opened.db,
               ...(ownership === undefined ? {} : { work: ownership.surface.work.work }),
+              ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
             },
           ),
           assertMaintenanceAdmitting: () => {

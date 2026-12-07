@@ -42,6 +42,7 @@ import {
   withdrawnAnnouncement,
   withdrawRefusedText,
 } from './permissions-popup.js';
+import { openMcpManagement } from './mcp-management-session.js';
 import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
 import { faultCode, startPopupWork } from './popup-work.js';
 import type { SettingsOpenRequest } from './settings-port.js';
@@ -63,6 +64,7 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
   let armed: PermissionEntry | undefined;
   /** The bare Home has no chat: a `project` port draws the Home's read-only report (the repository's allowlist), which has no row and no key. */
   const forHome = permissions.port.surface === 'project';
+  const mcp = port.operator?.mcp === undefined ? [] : [{ key: 'm', verb: 'MCP permissions' }];
 
   /** The lists read now, or `undefined` when the port threw (a defect: nothing it could not read is shown). */
   const read = (): PermissionsSnapshot | undefined => {
@@ -82,7 +84,7 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
         result === undefined
           ? PERMISSIONS_UNREADABLE_CONTENT
           : PERMISSIONS_UNREADABLE_AGAIN_CONTENT,
-        [],
+        mcp,
       );
       return;
     }
@@ -99,13 +101,17 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
             permissions.confinement?.peek(),
             permissions.autoAccepted?.(),
           ),
-      forHome ? [] : permissionsControls(snapshot),
+      [...(forHome ? [] : permissionsControls(snapshot)), ...mcp],
     );
   };
 
   const handlers: PopupHandlers = {
     control: (context, key, row) => {
       if (context.stepIndex() !== PERMISSIONS_STEP.list) return;
+      if (key === 'm' && mcp.length > 0) {
+        openMcpManagement(request, context);
+        return;
+      }
       if (key === DECISIONS_CONTROL.key && snapshot?.decisions !== undefined) {
         context.setContent(PERMISSIONS_STEP.decisions, recentDecisionsContent(snapshot.decisions));
         context.goToStep(PERMISSIONS_STEP.decisions);

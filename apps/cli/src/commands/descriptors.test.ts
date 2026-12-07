@@ -513,6 +513,36 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
         ],
       },
     );
+    expected.push(
+      {
+        id: 'mcp.attach',
+        label: 'Attach MCP tools',
+        description: 'Review an exact tool selection for the built-in chat agent.',
+        effect: 'write',
+        args: [
+          {
+            name: 'name',
+            type: 'string',
+            required: true,
+            description: 'registered MCP server name',
+          },
+        ],
+      },
+      {
+        id: 'mcp.detach',
+        label: 'Detach MCP tools',
+        description: 'Withdraw an existing scoped MCP attachment.',
+        effect: 'destructive',
+        args: [
+          {
+            name: 'name',
+            type: 'string',
+            required: true,
+            description: 'registered MCP server name',
+          },
+        ],
+      },
+    );
     expect(legacyManifestEntries().slice(0, 24)).toEqual(revisedLegacy);
     expect(legacyManifestEntries()).toEqual(expected);
     expect(COMMAND_MANIFEST).toEqual(expected);
@@ -539,7 +569,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
     const ids = COMMAND_DESCRIPTORS.flatMap((entry) =>
       entry.executorId === undefined ? [] : [entry.executorId],
     );
-    expect(ids).toHaveLength(62);
+    expect(ids).toHaveLength(64);
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual([...DISPATCHABLE_COMMAND_IDS].sort());
     expect(

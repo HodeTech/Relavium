@@ -105,12 +105,6 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
           'Review the destination and store an MCP credential before testing.',
           EXIT_CODES.invalidInvocation,
         );
-      if (entry.registration.auth !== undefined && entry.registration.transport === 'sse')
-        return report(
-          { status: 'refused', reason: 'bearer_continuation_unqualified', transport: 'sse' },
-          'Use Streamable HTTP for Bearer authentication until this SSE continuation is approved.',
-          EXIT_CODES.invalidInvocation,
-        );
       const cacheKey = await mcpDiscoveryKey(context, entry).catch(() => undefined);
       const result = await testMcpConnection(
         entry,

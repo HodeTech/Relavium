@@ -37,6 +37,15 @@ tool arguments and results, secret values and unvalidated URLs. The
 [canonical permissions view](command-permissions.md) owns the management
 popup framework.
 
+Select a registration to inspect its connection, credential and discovery
+status, run a bounded test, or review its attachments. The list keeps the
+last complete local discovery through a failed or partial test. Review
+credential provisioning and the exact tool selection through the
+interactive shell commands. The MCP permissions view uses the same scoped
+revision for a withdrawal as the shell. A successful withdrawal fences
+new calls in an open chat. Fresh and resumed built-in chats verify the
+current local decisions when establishing their live tool registry.
+
 ## Acceptance through the normal entry points
 
 - In the Home, add and test stdio and HTTPS fixtures, select and attach one

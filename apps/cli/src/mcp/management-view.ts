@@ -1,4 +1,6 @@
 import { resolveHomeDir } from '../config/load.js';
+import { inspectMcpAttachment } from './attachment-authority.js';
+import { prepareMcpAttachmentTarget } from './attachment-target.js';
 import { hasMcpDiscoveryCache, lastCompleteMcpCheck, mcpDiscoveryKey } from './discovery-cache.js';
 import {
   inspectMcpNetworkCredential,
@@ -63,10 +65,40 @@ export async function readMcpManagementView(context: McpRegistrationContext) {
         ? await mcpDiscoveryKey(context, row).catch(() => undefined)
         : undefined;
       const check = key === undefined ? undefined : lastCompleteMcpCheck(home, key, now);
+      const attachments = await Promise.all(
+        (['operator', 'project'] as const).map(async (scope) => {
+          try {
+            const decision = inspectMcpAttachment(context, row.registration.name, scope);
+            if (decision?.state !== 'approved') return undefined;
+            const target = await prepareMcpAttachmentTarget(context, row, scope);
+            return {
+              scope,
+              revision: decision.token,
+              tools: decision.payload.tools.length,
+              state:
+                decision.current &&
+                target?.proof === decision.payload.proof &&
+                target.registrationRevision === decision.payload.registrationRevision
+                  ? 'approved'
+                  : 'review_required',
+            };
+          } catch {
+            return undefined;
+          }
+        }),
+      );
+      const attached = attachments.filter((item) => item !== undefined);
       return {
         ...safe,
         connection: describeMcpConnection(row.registration),
         lastCheck: check?.status ?? safe.lastCheck,
+        attachment:
+          attached.length === 0
+            ? 'detached'
+            : attached.some(({ state }) => state === 'approved')
+              ? 'approved'
+              : 'review_required',
+        attachments: attached,
         ...(check === undefined ? {} : { checkedAt: check.checkedAt, tools: check.tools }),
         credential: state?.phase ?? safe.credential,
         ...(state?.revision === undefined ? {} : { credentialRevision: state.revision }),

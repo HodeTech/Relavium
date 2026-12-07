@@ -453,6 +453,8 @@ export interface SessionDeps {
   readonly promptCache?: { readonly enabled: boolean };
   /** The workflow-wide tool policy threaded into dispatch (default `{}` ⇒ deny-all for gated tools). */
   readonly toolPolicy?: ToolPolicy;
+  /** Capture host-managed tool visibility before constructing a provider request. */
+  readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
   /**
    * The host's question card for `ask_user` ([ADR-0132](../../../../docs/decisions/0132-the-model-can-ask-the-user-a-structured-question.md)).
    * Optional capability: a surface with a person at it wires it; absent ⇒ the tool is never offered (`CR-73`). Each
@@ -2541,11 +2543,15 @@ export class AgentSession {
     const dispatchContext = this.#buildDispatchContext(grantedToolIds, turnPolicy);
     // Advertise-filter (ADR-0057): narrow the model-visible tool set per the host's mode (best-effort; the
     // confirm floor stays authoritative). No policy / no filter ⇒ advertise every granted tool.
+    const hostAdvertise = this.#deps.captureToolAdvertisement?.();
+    const advertise = turnPolicy?.advertise;
     let llmTools = buildLlmTools(
       this.#deps.tools,
       grantedToolIds,
       dispatchContext,
-      turnPolicy?.advertise,
+      hostAdvertise === undefined
+        ? advertise
+        : (id) => hostAdvertise(id) && (advertise?.(id) ?? true),
     );
     // ADR-0066/0071: resolve the effective reasoning-effort tier (session override → agent's authored tier) and
     // gate it on WHICH TIERS the bound model accepts. Read at turn start so a mid-session setReasoningEffort
@@ -2618,6 +2624,11 @@ export class AgentSession {
       system: this.#systemPrompt(),
       messages,
       ...(llmTools.length > 0 ? { tools: llmTools } : {}),
+      ...(this.#deps.captureToolAdvertisement === undefined
+        ? {}
+        : {
+            captureToolAdvertisement: this.#deps.captureToolAdvertisement,
+          }),
       planEntries: plan.entries,
       chainCapabilities: this.#chainCapabilities(),
       scopedSpendOwner: {

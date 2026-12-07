@@ -280,6 +280,7 @@ const BUILT_BY: Readonly<
     | 'MVP-5 Unit 10'
     | 'MVP-6 Step 2'
     | 'MVP-6 follow-up Step 2'
+    | 'MVP-9 Step 6'
     | '2.6.N activity'
   >
 > = {

@@ -1,0 +1,294 @@
+import { multiselect } from '@clack/prompts';
+import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
+
+import { runSessionPrompt } from '../chat/session-prompt.js';
+import { resolveHomeDir } from '../config/load.js';
+import { ConfigRevisionChangedError, ConfigWriteRefusedError } from '../config/write.js';
+import { createConsentGate } from '../engine/mcp-consent-gate.js';
+import { fingerprint, isMcpConsentDigest } from '../engine/mcp-consent.js';
+import { closePreparedMcp, connectAgentMcp } from '../engine/mcp-servers.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import {
+  approveMcpAttachment,
+  inspectMcpAttachment,
+  mcpLiveToolProofs,
+  withdrawMcpAttachment,
+  type McpAttachedTool,
+} from '../mcp/attachment-authority.js';
+import { prepareMcpAttachmentTarget } from '../mcp/attachment-target.js';
+import { createBoundConsentPrompter } from '../mcp/consent-prompt.js';
+import { readMcpRegistrations } from '../mcp/registrations.js';
+import { mcpInteractiveTerminal, reviewMcpDecision } from '../mcp/terminal-review.js';
+import { CliError } from '../process/cli-error.js';
+import { withCommandLifetime } from '../process/command-lifetime.js';
+import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
+import { createNativeProcessController } from '../process/native-process-owner.js';
+import { writeRecordLines } from '../render/records.js';
+import { createMcpSecretResolver } from '../secrets/mcp-secret.js';
+import { createOsKeychainStore } from '../secrets/os-keychain.js';
+import type { McpAttachmentAction } from './descriptors.js';
+import type { CommandInput, DispatchContext } from './input.js';
+
+async function selectTools(
+  tty: NonNullable<ReturnType<typeof mcpInteractiveTerminal>>,
+  tools: readonly McpAttachedTool[],
+): Promise<readonly string[]> {
+  const { lifetime, input, output } = tty;
+  const { work, terminalIo } = lifetime;
+  const result = await runSessionPrompt(
+    work.invocation,
+    terminalIo,
+    work.assertAdmitting,
+    work.failure,
+    (signal) =>
+      multiselect({
+        message: 'Choose the tools to attach',
+        options: tools.map(({ id }) => ({ value: id, label: id })),
+        required: true,
+        maxItems: Math.max(2, Math.min(12, (output.rows || 14) - 10)),
+        input,
+        output,
+        signal,
+      }),
+    work.signal,
+  );
+  return Array.isArray(result) ? result : [];
+}
+
+export function mcpAttachmentCommand(
+  action: McpAttachmentAction,
+  input: CommandInput,
+  ctx: DispatchContext,
+): Promise<ExitCode> {
+  return withCommandLifetime(ctx, async (owned) => {
+    const { global, io, commandLifetime } = owned;
+    const scope = input.options['scope'];
+    const name = input.positionals[0];
+    const work = commandLifetime?.work;
+    const assertAdmitting = () => work?.assertAdmitting();
+    const report = (
+      fields: Record<string, unknown>,
+      message: string,
+      code: ExitCode = EXIT_CODES.success,
+    ) => {
+      if (global.json)
+        writeRecordLines(io, [{ schemaVersion: 1, action: 'mcp ' + action, ...fields }]);
+      else if (code === EXIT_CODES.success) io.writeOut(message + '\n');
+      else io.writeErr(message + '\n');
+      return code;
+    };
+    const refuse = (reason: string, message: string, conflict = false) =>
+      report(
+        { status: 'refused', reason, ...(conflict ? { outcome: 'conflict' } : {}) },
+        message,
+        EXIT_CODES.invalidInvocation,
+      );
+    const cancelled = () =>
+      report({ status: 'ok', outcome: 'cancelled' }, 'MCP attachment review cancelled.');
+    const committed = (revision: string, message: string) =>
+      report(
+        { status: 'ok', outcome: 'committed', scope, revision },
+        message + '\nAttachment revision: ' + revision,
+      );
+    if (scope !== 'operator' && scope !== 'project')
+      return refuse('invalid_scope', 'Choose --scope operator or --scope project.');
+    if (
+      name === undefined ||
+      name.length === 0 ||
+      name.length > 128 ||
+      /[\p{Cc}\p{Cf}]/u.test(name)
+    )
+      return refuse('invalid_name', 'Choose a valid MCP registration name.');
+    if (global.configPath !== undefined)
+      return refuse(
+        'operator_target_required',
+        'Use the canonical operator state for MCP attachments.',
+      );
+    const home = resolveHomeDir({});
+    const context = { home, cwd: global.cwd };
+    const tty = mcpInteractiveTerminal(owned);
+    try {
+      await preparePermissionState();
+      assertAdmitting();
+      const existing = inspectMcpAttachment(context, name, scope);
+      if (action === 'detach') {
+        if (existing === undefined)
+          return refuse('attachment_unknown', 'No attachment is recorded for that name and scope.');
+        const supplied = input.options['ifRevision'];
+        if (supplied !== undefined && supplied !== existing.token)
+          return refuse('revision_changed', 'Refresh the attachment revision and retry.', true);
+        if (tty === undefined && (supplied === undefined || input.options['force'] !== true))
+          return refuse(
+            'confirmation_required',
+            'Use --force and the current --if-revision in headless use.',
+          );
+        if (tty !== undefined) {
+          const reviewed = await reviewMcpDecision(
+            tty,
+            [
+              'Registration: ' + name,
+              'Attachment scope: ' + scope,
+              ...existing.payload.tools.map(({ id }) => id),
+            ],
+            {
+              title: 'MCP attachment review',
+              question: 'Detach these tools from built-in chat?',
+              label: 'Detach tools',
+            },
+          );
+          if (reviewed === 'terminal_changed')
+            return refuse('terminal_changed', 'Resize the terminal and review again.');
+          if (reviewed !== 'approved') return cancelled();
+        }
+        return committed(
+          withdrawMcpAttachment(context, name, scope, existing.token, assertAdmitting),
+          'MCP tools detached.',
+        );
+      }
+      const entry = readMcpRegistrations(context).find(
+        ({ registration }) => registration.name === name,
+      );
+      if (entry === undefined || entry.registration.disabled === true)
+        return refuse('registration_unavailable', 'Choose an enabled MCP registration.');
+      if (entry.registration.transport !== 'stdio')
+        return refuse(
+          'network_activation_gated',
+          'Built-in network MCP attachment awaits the network policy review.',
+        );
+      const target = await prepareMcpAttachmentTarget(context, entry, scope);
+      if (target === undefined)
+        return refuse(
+          'attachment_target_unavailable',
+          'Review the registration and choose its applicable scope.',
+        );
+      const suppliedTools = input.options['tool'];
+      const tools = Array.isArray(suppliedTools)
+        ? [...new Set(suppliedTools.filter((id): id is string => typeof id === 'string'))]
+        : [];
+      if (tty === undefined) {
+        if (
+          existing?.state === 'approved' &&
+          existing.current &&
+          existing.payload.proof === target.proof &&
+          existing.payload.registrationRevision === target.registrationRevision &&
+          tools.length === existing.payload.tools.length &&
+          existing.payload.tools.every(({ id }) => tools.includes(id))
+        )
+          return committed(existing.token, 'The exact MCP attachment is already approved.');
+        return refuse(
+          'interactive_approval_required',
+          'Approve an exact tool selection in an interactive terminal.',
+        );
+      }
+      const supplied = input.options['allowMcpStdio'];
+      const allowed = Array.isArray(supplied) ? supplied.filter(isMcpConsentDigest) : [];
+      if (Array.isArray(supplied) && supplied.length !== allowed.length)
+        return refuse(
+          'invalid_stdio_digest',
+          'Use the exact stdio consent digest from a connection review.',
+        );
+      const prompt = createBoundConsentPrompter(tty.lifetime.terminalIo);
+      const gate = createConsentGate({
+        homeDir: home,
+        global,
+        io,
+        allowedDigests: allowed,
+        signal: tty.lifetime.work.signal,
+        prompt: (subject, options) =>
+          runSessionPrompt(
+            tty.lifetime.invocation,
+            tty.lifetime.terminalIo,
+            tty.lifetime.work.assertAdmitting,
+            tty.lifetime.work.failure,
+            () => prompt(subject, options),
+            tty.lifetime.work.signal,
+          ),
+      });
+      const client = await connectAgentMcp([{ ref: name }], {
+        cwd: context.cwd,
+        registrations: [entry.registration],
+        captureDiscovery: true,
+        connectSignal: tty.lifetime.work.signal,
+        assertAdmitting,
+        work: tty.lifetime.work.work,
+        nativeProcesses: createNativeProcessController(owned.invocation?.registry),
+        resolveSecret: (secret) => createMcpSecretResolver(io.env, createOsKeychainStore())(secret),
+        consentGate: async (...args) => {
+          const allowedSpawns = await gate(...args);
+          const actual = allowedSpawns.get(target.id);
+          if (actual === undefined || fingerprint(actual) !== fingerprint(target.spawn))
+            throw new McpAuthorityDatabaseError('conflict');
+          return allowedSpawns;
+        },
+      });
+      if (client === undefined)
+        return refuse('discovery_unavailable', 'Test the registration and retry attachment.');
+      try {
+        const live = client.readDiscovery?.(target.id);
+        if (live === undefined)
+          return refuse('discovery_unavailable', 'A complete, unchanged tool listing is required.');
+        const available = mcpLiveToolProofs(target.id, live);
+        if (available.length === 0) return refuse('no_tools', 'This server has no eligible tools.');
+        const chosen = tools.length === 0 ? await selectTools(tty, available) : tools;
+        if (chosen.length === 0) return cancelled();
+        if (chosen.some((id) => !available.some((tool) => tool.id === id)))
+          return refuse('tool_unknown', 'Choose tool IDs from the current live listing.');
+        const review = await reviewMcpDecision(
+          tty,
+          [
+            'Registration: ' + target.name + ' (' + entry.source + ')',
+            'Attachment scope: ' + scope,
+            'Executable: ' + target.spawn.resolvedCommand,
+            'Working directory: ' + target.spawn.cwd,
+            'Stdio consent: ' + fingerprint(target.spawn),
+            'Selected tool IDs:',
+            ...chosen,
+          ],
+          {
+            title: 'MCP attachment review',
+            question: 'Attach these tools to built-in chat?',
+            label: 'Attach tools',
+          },
+        );
+        if (review === 'terminal_changed')
+          return refuse('terminal_changed', 'Resize the terminal and review again.');
+        if (review !== 'approved') return cancelled();
+        const revision = approveMcpAttachment(target, live, chosen, existing?.revision ?? 0, () => {
+          assertAdmitting();
+          if (client.readDiscovery?.(target.id) !== live)
+            throw new McpAuthorityDatabaseError('conflict');
+        });
+        return committed(revision, 'MCP tools attached for the next eligible chat session.');
+      } finally {
+        await closePreparedMcp(client, (_server, cause) => work?.cleanupUncertain(cause));
+      }
+    } catch (error) {
+      if (work?.signal.aborted === true) return cancelled();
+      if (
+        error instanceof ConfigRevisionChangedError ||
+        (error instanceof McpAuthorityDatabaseError && error.reason === 'conflict')
+      )
+        return refuse(
+          'revision_changed',
+          'Refresh the attachment and live discovery before retrying.',
+          true,
+        );
+      if (error instanceof CliError && error.code === 'invalid_invocation')
+        return refuse(
+          'attachment_unavailable',
+          'Review the stdio program, consent and requested scope.',
+        );
+      if (
+        error instanceof McpAuthorityDatabaseError ||
+        error instanceof ConfigWriteRefusedError ||
+        isOwnedStorageFailure(error)
+      )
+        return report(
+          { status: 'failed', reason: 'authority_unavailable', outcome: 'failed' },
+          'Repair the local MCP authority store and retry.',
+          EXIT_CODES.workflowFailed,
+        );
+      throw error;
+    }
+  });
+}

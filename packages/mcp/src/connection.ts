@@ -23,6 +23,9 @@ export interface McpDiscoveryIdentity {
   readonly toolListRevision: number;
 }
 
+/** A host can narrow stdio tool sends at native transport entry. */
+export type McpStdioToolAdmission = (name: string, send: () => Promise<void>) => Promise<void>;
+
 /** A text content part of a `tools/call` result. */
 export interface McpTextContent {
   readonly type: 'text';
@@ -56,6 +59,7 @@ export interface McpConnection {
   listTools(signal?: AbortSignalLike): Promise<readonly DiscoveredTool[]>;
   /** Live initialization and change-notification state. Absent on synthetic connections. */
   discoveryIdentity?(): McpDiscoveryIdentity | undefined;
+  installStdioToolAdmission?(admission: McpStdioToolAdmission): boolean;
   /** Invoke one tool by its ORIGINAL (server) name with already-validated arguments. */
   callTool(
     name: string,

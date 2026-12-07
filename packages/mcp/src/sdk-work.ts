@@ -16,6 +16,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { McpLifetimeError, McpWorkScope } from './work-scope.js';
 import type { McpFetch } from './sdk-http.js';
+import type { McpStdioToolAdmission } from './connection.js';
 
 /** SDK-fenced delegation only: the actual transport and protocol remain the installed SDK's. */
 type Target = Omit<Transport, 'sessionId'> & { readonly sessionId?: string | undefined };
@@ -258,6 +259,13 @@ export interface SdkRequestInvocation<T> {
  * Frames NEVER survive an await; incoming server IDs cannot mint outgoing request authority.
  */
 export class SdkTransportOwner {
+  #stdioToolAdmission: McpStdioToolAdmission | undefined;
+
+  installStdioToolAdmission(admission: McpStdioToolAdmission): boolean {
+    if (this.#closed || this.#stdioToolAdmission !== undefined) return false;
+    this.#stdioToolAdmission = admission;
+    return true;
+  }
   onclose?: Transport['onclose'];
   onerror?: Transport['onerror'];
   onmessage?: Transport['onmessage'];
@@ -543,7 +551,20 @@ export class SdkTransportOwner {
     });
     let raw: Promise<void>;
     try /* NOSONAR — S4822: sync base-send entry; both raw settlement arms below retire this exact child. */ {
-      raw = send.work.retainWork(() => this.#base.send(message, options));
+      raw = send.work.retainWork(() => {
+        const dispatch = () => this.#base.send(message, options);
+        const admission = this.#stdioToolAdmission;
+        if (
+          admission === undefined ||
+          !ordinary ||
+          !isJSONRPCRequest(message) ||
+          message.method !== 'tools/call'
+        )
+          return dispatch();
+        const name = message.params?.['name'];
+        if (typeof name !== 'string') throw new McpLifetimeError('unreadable');
+        return admission(name, dispatch);
+      });
     } catch (error) {
       send.retire();
       throw error;

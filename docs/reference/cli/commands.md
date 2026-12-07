@@ -2221,6 +2221,17 @@ never change authored project files. Unattended permission is available from
 the management surface after the network policy gate and has its own TTY
 confirmation.
 
+For legacy SSE with a separate POST destination, include
+`--sse-continuation-path /messages` when reviewing the credential with
+`mcp set-secret`. The review shows the entry URL and exact same-origin POST
+path. The transport accepts the live continuation query on that path.
+Reusing a reviewed binding headlessly cannot change its continuation path.
+For historical credentials with the same registration name, use
+`mcp remove-secret … --scope operator|workspace|project` to select the
+source. Read the scoped attachment revision in `mcp list --json` before
+scripted withdrawal. A completed connection test reports `bearer_sent`
+when the host used the approved token.
+
 ### MCP machine outcomes
 
 Use [the new management envelope](#machine-outcomes-and-exits) with

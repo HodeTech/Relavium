@@ -87,6 +87,13 @@ authority store, require new local review and fresh provisioning. Follow the
 existing [credential lifecycle and recovery controls](../shared-core/provider-and-model-resolution.md#approval-and-credential-lifecycle)
 where applicable. Stdio keeps its own consent and resolution chain.
 
+The native service also holds a binding marker with the current opaque
+account ID or a withdrawal marker. Admission compares it with the SQLite
+decision before reading the value. Publish and verify the native marker
+before the corresponding database decision. This keeps an older database
+snapshot from reviving an earlier key when the previous account still owes
+cleanup. An interrupted transition is handled through the recorded intent.
+
 ## Encrypted-file fallback — deferred past v1.0
 
 There is **no** encrypted-file key store in v1.0. A headless/CI fallback for environments without an OS keychain is **reserved** for a later release, and when it lands it must use a **proper KDF** (e.g. Argon2id over a user passphrase) — Relavium does **not** hand-roll key derivation, so the earlier machine-secret-XOR scheme is explicitly off the table. For v1.0 the OS keychain is the only key store; where no Secret Service / keychain is available, the app surfaces an error rather than falling back to a hand-rolled file format (see [No silent plaintext fallback](#operational-notes)).

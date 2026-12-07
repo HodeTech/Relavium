@@ -9,6 +9,7 @@ import type {
   DiscoveredTool,
   McpConnection,
   McpDiscoveryIdentity,
+  McpStdioToolAdmission,
   McpToolResult,
 } from './connection.js';
 import {
@@ -451,7 +452,13 @@ export async function connectSdkTransport(
   } finally {
     bridged.dispose();
   }
-  return new SdkConnection(serverId, client, bound.childPid?.(), owner);
+  return new SdkConnection(
+    serverId,
+    client,
+    bound.childPid?.(),
+    owner,
+    bound.childPid !== undefined,
+  );
 }
 
 class SdkConnection implements McpConnection {
@@ -459,17 +466,20 @@ class SdkConnection implements McpConnection {
   readonly #client: OwnedSdkClient;
   readonly #owner: SdkTransportOwner;
   readonly #childPid: number | undefined;
+  readonly #stdio: boolean;
 
   constructor(
     serverId: string,
     client: OwnedSdkClient,
     childPid: number | undefined,
     owner: SdkTransportOwner,
+    stdio: boolean,
   ) {
     this.#serverId = serverId;
     this.#client = client;
     this.#owner = owner;
     this.#childPid = childPid;
+    this.#stdio = stdio;
   }
 
   get childPid(): number | undefined {
@@ -482,6 +492,10 @@ class SdkConnection implements McpConnection {
     if (this.#owner.retired || protocolVersion === undefined || peerVersion === undefined)
       return undefined;
     return { protocolVersion, peerVersion, toolListRevision: this.#client.toolListRevision };
+  }
+
+  installStdioToolAdmission(admission: McpStdioToolAdmission): boolean {
+    return this.#stdio && this.#owner.installStdioToolAdmission(admission);
   }
 
   /**

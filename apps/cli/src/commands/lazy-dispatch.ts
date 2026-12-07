@@ -1,6 +1,7 @@
 import {
   CATALOG_COMMANDS,
   COMMAND_DESCRIPTORS,
+  MCP_ATTACHMENT_ACTIONS,
   MCP_REGISTRATION_ACTIONS,
   MCP_SECRET_ACTIONS,
   MODEL_PREFERENCE_COMMANDS,
@@ -89,6 +90,13 @@ routes.set('mcp.test', async (_id, input, ctx) => {
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return mcpTestCommand(input, ctx);
 });
+for (const action of MCP_ATTACHMENT_ACTIONS) {
+  routes.set('mcp.' + action, async (_id, input, ctx) => {
+    const { mcpAttachmentCommand } = await import('./mcp-attachment.js');
+    if (ctx.invocation?.registry.termination !== undefined) return 0;
+    return mcpAttachmentCommand(action, input, ctx);
+  });
+}
 for (const action of MCP_SECRET_ACTIONS) {
   routes.set('mcp.' + action, async (_id, input, ctx) => {
     const { mcpSecretCommand } = await import('./mcp-secret.js');

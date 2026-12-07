@@ -14,6 +14,7 @@ import {
   mcpNetworkAuthorization,
   provisionMcpNetworkCredential,
   readMcpNetworkTarget,
+  readMcpWithdrawalTarget,
   withdrawMcpNetworkCredential,
 } from './network-custody.js';
 
@@ -23,7 +24,7 @@ const first = 'mcp-fixture-token-alpha';
 const second = 'mcp-fixture-token-beta';
 
 async function withFixture<T>(
-  operation: (fixture: Awaited<ReturnType<typeof makeFixture>>) => Promise<T>,
+  operation: (fixture: Awaited<ReturnType<typeof makeFixture>>) => Promise<T> | T,
 ): Promise<T> {
   const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-custody-'));
   try {
@@ -179,6 +180,68 @@ describe.skipIf(process.platform === 'win32')(
           cleanupPending: false,
         });
         expect([...f.accounts.values()]).toEqual(['withdrawn']);
+      });
+    });
+
+    it('can retire an interrupted first write with only the durable cleanup intent', async () => {
+      await withFixture((f) => {
+        f.approve();
+        f.set.mockImplementationOnce((key, value) => {
+          f.accounts.set(key, value);
+          throw new Error('fixture denied acknowledgement');
+        });
+        expect(() => f.provision(first)).toThrow();
+        expect(f.status()).toMatchObject({ ready: false, revision: 0, cleanupPending: true });
+        const pending = readMcpWithdrawalTarget(f.context, f.target.name, f.target.secretName);
+        if (pending === undefined) throw new Error('Missing first provision recovery.');
+        expect(
+          withdrawMcpNetworkCredential(f.context, pending, 0, () => undefined, f.keychain),
+        ).toEqual({ revision: 0, cleanupPending: false });
+        expect([...f.accounts.values()]).toEqual(['withdrawn']);
+      });
+    });
+
+    it('permits an approved same-origin SSE POST path with the live connection’s query', async () => {
+      await withFixture(async (f) => {
+        prepareMcpRegistration(f.context, {
+          action: 'edit',
+          registration: {
+            name,
+            transport: 'sse',
+            url: endpoint,
+            auth: { mode: 'bearer', secret: 'test' },
+          },
+        }).publish();
+        const target = readMcpNetworkTarget(f.context, name);
+        if (target === undefined) throw new Error('Missing test target.');
+        approveMcpNetworkDestination(f.context, target, '/messages');
+        const { revision } = provisionMcpNetworkCredential(
+          f.context,
+          target,
+          first,
+          0,
+          () => undefined,
+          f.keychain,
+          '/messages',
+        );
+        const send = createMcpFetch({
+          bearer: mcpNetworkAuthorization(f.context, target, revision, f.keychain),
+          deps: {
+            resolveHost: () => Promise.resolve(['93.184.216.34']),
+            openConnection: f.openConnection,
+          },
+        });
+        await expect(
+          send('https://tools.example/messages?session=fixture', { method: 'POST' }),
+        ).resolves.toMatchObject({ status: 204 });
+        expect(f.openConnection.mock.calls[0]?.[0].headers).toHaveProperty(
+          'authorization',
+          'Bearer ' + first,
+        );
+        await expect(send('https://tools.example/messages?session=fixture')).rejects.toMatchObject({
+          code: 'insecure_url',
+        });
+        expect(f.openConnection).toHaveBeenCalledTimes(1);
       });
     });
   },

@@ -229,6 +229,8 @@ export const MCP_REGISTRATION_ACTIONS = [
 export type McpRegistrationAction = (typeof MCP_REGISTRATION_ACTIONS)[number]['action'];
 export const MCP_SECRET_ACTIONS = ['set-secret', 'remove-secret'] as const;
 export type McpSecretAction = (typeof MCP_SECRET_ACTIONS)[number];
+export const MCP_ATTACHMENT_ACTIONS = ['attach', 'detach'] as const;
+export type McpAttachmentAction = (typeof MCP_ATTACHMENT_ACTIONS)[number];
 
 function mcpFlag(binding: string, spelling: string, description: string): AuthoredOption {
   return {
@@ -1540,7 +1542,14 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
               ),
               mcpFlag('force', '--force', 'confirm credential removal in non-TTY use'),
             ]
-          : []),
+          : [
+              managedOption(
+                'sseContinuationPath',
+                '--sse-continuation-path',
+                'path',
+                'review an exact same-origin SSE continuation path',
+              ),
+            ]),
       ],
       executorId: 'mcp.' + action,
       legacyModelOrder:
@@ -1549,6 +1558,66 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         MODEL_PREFERENCE_COMMANDS.length +
         PROVIDER_LIFECYCLE_COMMANDS.length +
         MCP_REGISTRATION_ACTIONS.length +
+        index,
+    }),
+  ),
+  ...MCP_ATTACHMENT_ACTIONS.map(
+    (action, index): CommandDescriptor => ({
+      path: ['mcp', action],
+      label: action === 'attach' ? 'Attach MCP tools' : 'Detach MCP tools',
+      description:
+        action === 'attach'
+          ? 'Review an exact tool selection for the built-in chat agent.'
+          : 'Withdraw an existing scoped MCP attachment.',
+      effect: action === 'attach' ? 'write' : 'destructive',
+      availability: 'implemented',
+      aliases: [],
+      positionals: [
+        {
+          name: 'name',
+          binding: 'name',
+          type: 'string',
+          required: true,
+          variadic: false,
+          description: 'registered MCP server name',
+        },
+      ],
+      options: [
+        managedOption('scope', '--scope', 'scope', 'choose operator or project scope'),
+        ...(action === 'attach'
+          ? [
+              {
+                ...managedOption('tool', '--tool', 'id', 'choose one exact tool ID'),
+                repetition: 'repeatable' as const,
+              },
+              {
+                ...managedOption(
+                  'allowMcpStdio',
+                  '--allow-mcp-stdio',
+                  'digest',
+                  'approve the exact stdio program for this invocation',
+                ),
+                repetition: 'repeatable' as const,
+              },
+            ]
+          : [
+              managedOption(
+                'ifRevision',
+                '--if-revision',
+                'revision',
+                'compare the current attachment revision',
+              ),
+              mcpFlag('force', '--force', 'confirm attachment withdrawal in non-TTY use'),
+            ]),
+      ],
+      executorId: 'mcp.' + action,
+      legacyModelOrder:
+        38 +
+        CATALOG_COMMANDS.length +
+        MODEL_PREFERENCE_COMMANDS.length +
+        PROVIDER_LIFECYCLE_COMMANDS.length +
+        MCP_REGISTRATION_ACTIONS.length +
+        MCP_SECRET_ACTIONS.length +
         index,
     }),
   ),

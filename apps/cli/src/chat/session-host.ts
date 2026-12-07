@@ -87,6 +87,8 @@ import {
   type ConnectAgentMcpOptions,
   type StdioConsentGate,
 } from '../engine/mcp-servers.js';
+import type { AttachedMcpClient } from '../mcp/attached-client.js';
+import { globalConfigPath } from '../config/write.js';
 import {
   createProviderResolver,
   missingKeyMessage,
@@ -2150,12 +2152,19 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     );
   assertProviderKey(agent, hasKey, providers.credentialSurface);
   const mcpArtifact = opts.mcpArtifact ?? artifact;
+  const builtInChat =
+    opts.oneShot !== true &&
+    opts.noticeSurface === 'tui' &&
+    opts.agentRef === undefined &&
+    opts.agent === undefined &&
+    isBuiltInChatAgent(agent);
   const context: SessionContext = {
     workingDir: opts.fsPolicy === undefined ? opts.cwd : fsPolicyWorkspace(opts.fsPolicy),
     // The EFFECTIVE tier (full→project clamped for the chat surface — a chat READ can exfiltrate) — the SAME value the factory
     // jails the host to, so the dispatch-context `fsScope` and the host jail stay consistent (ADR-0055), and
     // the persisted `SessionContext.fsScope` records what the session actually ran at (a resume re-reads it).
     fsScopeTier: clampChatTier(opts.chat.fsScope ?? DEFAULT_FS_SCOPE),
+    ...(builtInChat ? { builtInChat: true } : {}),
     ...(deployment === undefined ? {} : { modelDeployment: deployment }),
   };
   let workflowGovernor: GovernorWiring | undefined;
@@ -2218,12 +2227,13 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   // typed exit-2 CliError). `undefined` when none are declared (no client, nothing to tear down). The spawn
   // cwd is the session working dir, so a relative server path resolves against the workspace. `disableMcp`
   // (fixture/offline replay) bypasses the path entirely — no config build, no spawn, no dial.
-  const mcp = opts.disableMcp
-    ? undefined
-    : await connectAgentMcp(
-        agent.mcp_servers,
-        mcpOptionsFor(opts, mcpArtifact, context.workingDir),
-      );
+  const mcpOptions = mcpOptionsFor(opts, mcpArtifact, context.workingDir);
+  const attachedMcp =
+    opts.disableMcp !== true && builtInChat ? await managedChatMcp(opts, mcpOptions) : undefined;
+  const mcp =
+    opts.disableMcp === true
+      ? undefined
+      : (attachedMcp ?? (await connectAgentMcp(agent.mcp_servers, mcpOptions)));
 
   let outputStore: SessionOutputStore | undefined;
   try {
@@ -2311,6 +2321,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       invocationInputs,
       deps: {
         ...deps,
+        ...(attachedMcp === undefined ? {} : attachedMcpAdvertisement(attachedMcp)),
         ...(opts.oneShot === true ? {} : chatAttemptDeadline(sessionAgent)),
         whenReady,
       },
@@ -2376,6 +2387,35 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     await cleanupFailedSessionBuild(opts, outputStore, mcp, err);
     throw err;
   }
+}
+
+function attachedMcpAdvertisement(client: AttachedMcpClient) {
+  const managed = new Set(client.toolDefs.map(({ id }) => id));
+  return {
+    captureToolAdvertisement: () => {
+      const available = client.availableToolIds();
+      return (id: string) => !managed.has(id) || available.has(id);
+    },
+  };
+}
+
+async function managedChatMcp(
+  opts: Pick<
+    BuildChatSessionOptions,
+    'toolHost' | 'operatorHomeDir' | 'operatorConfigPath' | 'noticeSurface'
+  >,
+  options: ConnectAgentMcpOptions,
+): Promise<AttachedMcpClient | undefined> {
+  const { operatorHomeDir: home } = opts;
+  if (
+    home === undefined ||
+    opts.noticeSurface !== 'tui' ||
+    opts.toolHost !== undefined ||
+    (opts.operatorConfigPath !== undefined && opts.operatorConfigPath !== globalConfigPath(home))
+  )
+    return undefined;
+  const { connectAttachedMcp } = await import('../mcp/attached-client.js');
+  return connectAttachedMcp({ home, cwd: options.cwd }, options);
 }
 
 /** Report uncertain output cleanup without exposing native errors or replacing the build failure. */
@@ -2845,16 +2885,18 @@ export async function buildResumedChatSession(
   // The artifact label is the SESSION, not a file. A resume runs the agent SNAPSHOT frozen at session start,
   // so the file the agent originally came from may have changed or be gone — naming it would tell the user to
   // go review bytes that are not what is about to run (ADR-0084 §7).
+  const mcpOptions = mcpOptionsFor(
+    opts,
+    opts.mcpArtifact ?? `resumed session ${record.id}`,
+    context.workingDir,
+  );
+  const attachedMcp =
+    unavailable === undefined && record.context.builtInChat === true && isBuiltInChatAgent(agent)
+      ? await managedChatMcp(opts, mcpOptions)
+      : undefined;
   const mcp =
     unavailable === undefined
-      ? await connectAgentMcp(
-          agent.mcp_servers,
-          mcpOptionsFor(
-            opts,
-            opts.mcpArtifact ?? `resumed session ${record.id}`,
-            context.workingDir,
-          ),
-        )
+      ? (attachedMcp ?? (await connectAgentMcp(agent.mcp_servers, mcpOptions)))
       : undefined;
 
   let outputStore: SessionOutputStore | undefined;
@@ -2942,6 +2984,7 @@ export async function buildResumedChatSession(
         context,
         deps: {
           ...deps,
+          ...(attachedMcp === undefined ? {} : attachedMcpAdvertisement(attachedMcp)),
           ...chatAttemptDeadline(sessionAgent),
           whenReady: () => attached.handle?.whenConsumersReady() ?? Promise.resolve(),
         },

@@ -2,7 +2,12 @@ import type { McpCapability, ToolDef, ToolHostCallOptions } from '@relavium/core
 import type { AbortSignalLike } from '@relavium/shared';
 
 import { McpWorkScope } from './work-scope.js';
-import type { DiscoveredTool, McpConnection, McpDiscoveryIdentity } from './connection.js';
+import type {
+  DiscoveredTool,
+  McpConnection,
+  McpDiscoveryIdentity,
+  McpStdioToolAdmission,
+} from './connection.js';
 import {
   McpConnectError,
   McpDuplicateServerError,
@@ -70,6 +75,7 @@ export interface McpClient {
   readonly skipped: readonly ManagerSkippedTool[];
   /** Available only after complete, unchanged live discovery on a capture-enabled connection. */
   readDiscovery?(serverId: string): McpDiscovery | undefined;
+  installStdioToolAdmission?(server: string, admission: McpStdioToolAdmission): boolean;
   /**
    * Tear down every connection (idempotent).
    *
@@ -309,6 +315,9 @@ export async function startMcpClient(
         current.toolListRevision === discovery.identity.toolListRevision
         ? discovery
         : undefined;
+    },
+    installStdioToolAdmission(server, admission) {
+      return connections.get(server)?.installStdioToolAdmission?.(admission) === true;
     },
     // Keep pending/failed handles visible, but never retain an acknowledged stale PID.
     get childPids() {

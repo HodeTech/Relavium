@@ -182,6 +182,8 @@ const eventErrorFields = {
  * would invert the package dependency.
  */
 export const SessionContextSchema = z.object({
+  /** Set by the CLI when it creates an interactive session from the built-in chat agent. */
+  builtInChat: z.literal(true).optional(),
   workingDir: nonEmptyString,
   activeFile: nonEmptyString.optional(),
   selection: z

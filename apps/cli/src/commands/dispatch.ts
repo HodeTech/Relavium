@@ -68,6 +68,7 @@ import { HostDeniedError } from '../engine/tool-host/errors.js';
 import { agentRunCommand, type AgentRunCommandArgs } from './agent-run.js';
 import {
   CATALOG_COMMANDS,
+  MCP_ATTACHMENT_ACTIONS,
   MCP_REGISTRATION_ACTIONS,
   MCP_SECRET_ACTIONS,
   MODEL_PREFERENCE_COMMANDS,
@@ -1135,6 +1136,13 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
     async (input, ctx) => {
       const { mcpRegistrationCommand } = await import('./mcp-registration.js');
       return mcpRegistrationCommand(action, input, ctx);
+    },
+  ]),
+  ...MCP_ATTACHMENT_ACTIONS.map((action): [string, CommandExecutor] => [
+    'mcp.' + action,
+    async (input, ctx) => {
+      const { mcpAttachmentCommand } = await import('./mcp-attachment.js');
+      return mcpAttachmentCommand(action, input, ctx);
     },
   ]),
   ...MCP_SECRET_ACTIONS.map((action): [string, CommandExecutor] => [

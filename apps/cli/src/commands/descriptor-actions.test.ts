@@ -399,15 +399,41 @@ const cases: readonly Case[] = [
       'fixture',
       '--if-revision',
       'opaque',
-      ...(action === 'remove-secret' ? ['--scope', 'project', '--force'] : []),
+      ...(action === 'remove-secret'
+        ? ['--scope', 'project', '--force']
+        : ['--sse-continuation-path', '/messages']),
     ],
     positionals: ['named'],
     options: {
       server: 'fixture',
       ifRevision: 'opaque',
-      ...(action === 'remove-secret' ? { scope: 'project', force: true } : {}),
+      ...(action === 'remove-secret'
+        ? { scope: 'project', force: true }
+        : { sseContinuationPath: '/messages' }),
     },
   })),
+  {
+    id: 'mcp.attach',
+    argv: [
+      'mcp',
+      'attach',
+      'fixture',
+      '--scope',
+      'project',
+      '--tool',
+      'mcp_fixture_read',
+      '--allow-mcp-stdio',
+      'proof',
+    ],
+    positionals: ['fixture'],
+    options: { scope: 'project', tool: ['mcp_fixture_read'], allowMcpStdio: ['proof'] },
+  },
+  {
+    id: 'mcp.detach',
+    argv: ['mcp', 'detach', 'fixture', '--scope', 'project', '--if-revision', 'opaque', '--force'],
+    positionals: ['fixture'],
+    options: { scope: 'project', ifRevision: 'opaque', force: true },
+  },
   { id: 'catalog.status', argv: ['catalog', 'status'], positionals: [], options: {} },
   { id: 'catalog.verify', argv: ['catalog', 'verify'], positionals: [], options: {} },
   { id: 'catalog.update', argv: ['catalog', 'update'], positionals: [], options: {} },
@@ -778,6 +804,8 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
             'mcp.test': 'name',
             'mcp.set-secret': 'name',
             'mcp.remove-secret': 'name',
+            'mcp.attach': 'name',
+            'mcp.detach': 'name',
             'catalog.import': 'file',
             'catalog.export': 'file',
             'catalog.pin': 'generation',

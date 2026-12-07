@@ -281,6 +281,8 @@ export interface AgentTurnParams {
   readonly messages: readonly LlmMessage[];
   /** LLM-visible tool defs for the request (already normalized + narrowed to the node's grant). */
   readonly tools?: readonly LlmToolDef[];
+  /** Recheck host-owned visibility for provider requests made after the first tool round. */
+  readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
   /** The ordered fallback plan (primary + fallbacks), providers already resolved to instances. */
   readonly planEntries: readonly FallbackPlanEntry[];
   /** The host-supplied chain capabilities; the core adds its own `costTracker` + `onAttempt`. */
@@ -2896,6 +2898,12 @@ async function driveAgentTurn(
         // belong to the first owned construction, never to mutable caller containers.
         const nextRequest = { ...firstRequest, messages };
         delete nextRequest.preparedOutputCaps;
+        const advertise = params.captureToolAdvertisement?.();
+        if (advertise !== undefined && nextRequest.tools !== undefined) {
+          const tools = nextRequest.tools.filter(({ name }) => advertise(name));
+          if (tools.length === 0) delete nextRequest.tools;
+          else nextRequest.tools = tools;
+        }
         round = ownRoundRequest(nextRequest, params.planEntries);
       }
       // The FallbackChain hook is the sole true provider-attempt gate (including each failover). It performs its

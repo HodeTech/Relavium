@@ -51,6 +51,7 @@ import type { SessionHostOwner } from '../chat/session-host-owner.js';
 import type { OwnedMacosAttachment } from '../engine/tool-host/confinement/macos-managed-attachment.js';
 import { SessionChatLifetime } from '../chat/session-chat-lifetime.js';
 import {
+  createNativeProcessController,
   nativeProcessesForInvocation,
   type NativeProcessController,
 } from '../process/native-process-owner.js';
@@ -4479,7 +4480,14 @@ export function createChatLineHandler(
                     deps.global,
                     () => built.workOwner?.assertAdmitting(),
                     modeControl.beforeTurn,
-                    built.workOwner === undefined ? undefined : { work: built.workOwner.work },
+                    built.workOwner === undefined
+                      ? undefined
+                      : {
+                          work: built.workOwner.work,
+                          nativeProcesses: createNativeProcessController(
+                            built.workOwner.invocation.registry,
+                          ),
+                        },
                   ),
                   activeLimits: () => ({
                     ...built.session.turnLimits,

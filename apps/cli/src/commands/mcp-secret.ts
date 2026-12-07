@@ -1,7 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { setImmediate } from 'node:timers/promises';
 
-import { select } from '@clack/prompts';
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 
 import { runSessionPrompt } from '../chat/session-prompt.js';
@@ -10,6 +8,7 @@ import { ConfigRevisionChangedError, ConfigWriteRefusedError } from '../config/w
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import {
   approveMcpNetworkDestination,
+  approvedMcpSsePath,
   inspectMcpNetworkCredential,
   mcpCredentialRevision,
   McpNetworkCustodyError,
@@ -19,130 +18,18 @@ import {
   withdrawMcpNetworkCredential,
 } from '../mcp/network-custody.js';
 import { inspectStdioSecret, writeStdioSecret } from '../mcp/stdio-custody.js';
+import { mcpInteractiveTerminal, reviewMcpDecision } from '../mcp/terminal-review.js';
 import { withCommandLifetime } from '../process/command-lifetime.js';
 import { CliError } from '../process/cli-error.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
-import { isInteractiveTerminal } from '../process/output-mode.js';
 import { writeRecordLines } from '../render/records.js';
 import { sanitizeInline } from '../render/sanitize.js';
 import { KeychainUnavailableError } from '../secrets/keychain.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import { readSecretFromStdin } from '../secrets/read-secret.js';
-import {
-  isSameSecretTerminal,
-  readTerminalSecret,
-  TERMINAL_SECRET_CANCELLED,
-} from '../secrets/terminal-secret.js';
+import { readTerminalSecret, TERMINAL_SECRET_CANCELLED } from '../secrets/terminal-secret.js';
 import type { McpSecretAction } from './descriptors.js';
 import type { CommandInput, DispatchContext } from './input.js';
-
-function interactiveTerminal(ctx: DispatchContext) {
-  const lifetime = ctx.commandLifetime;
-  const input = lifetime?.terminalIo.nativeStdin;
-  const output = lifetime?.terminalIo.nativeStdout;
-  if (
-    lifetime === undefined ||
-    input === undefined ||
-    output === undefined ||
-    !isInteractiveTerminal({
-      stdoutIsTty: ctx.io.stdoutIsTty,
-      stdinIsTty: ctx.io.stdinIsTty,
-      env: ctx.io.env,
-      json: ctx.global.json,
-    }) ||
-    !isSameSecretTerminal(input, output)
-  )
-    return undefined;
-  return { lifetime, input, output };
-}
-
-async function confirm(
-  tty: NonNullable<ReturnType<typeof interactiveTerminal>>,
-  message: string,
-  label: string,
-): Promise<boolean> {
-  const { lifetime, input, output } = tty;
-  const { work, terminalIo } = lifetime;
-  return (
-    (await runSessionPrompt(
-      work.invocation,
-      terminalIo,
-      work.assertAdmitting,
-      work.failure,
-      (signal) =>
-        select({
-          message,
-          initialValue: 'cancel',
-          options: [
-            { value: 'cancel', label: 'Cancel' },
-            { value: 'apply', label },
-          ],
-          input,
-          output,
-          signal,
-        }),
-      work.signal,
-    )) === 'apply'
-  );
-}
-
-async function reviewCredential(
-  tty: NonNullable<ReturnType<typeof interactiveTerminal>>,
-  details: readonly string[],
-  remove: boolean,
-): Promise<'approved' | 'cancelled' | 'terminal_changed'> {
-  const { output, lifetime } = tty;
-  const { columns, rows } = output;
-  if (!Number.isInteger(columns) || columns < 36 || !Number.isInteger(rows) || rows < 13)
-    return 'terminal_changed';
-  const width = columns - 1;
-  const pageSize = rows - 10;
-  const lines = details.flatMap((line) => {
-    // Use explicit code points for characters whose rendering changes terminal width.
-    const printable = line.replace(
-      /[^ -~]/gu,
-      (value) => '\\u{' + (value.codePointAt(0) ?? 0).toString(16) + '}',
-    );
-    const result: string[] = [];
-    for (let offset = 0; offset < printable.length; offset += width)
-      result.push(printable.slice(offset, offset + width));
-    return result;
-  });
-  let resized = false;
-  const resize = () => {
-    resized = true;
-  };
-  const changed = () => resized || columns !== output.columns || rows !== output.rows;
-  output.on('resize', resize);
-  try {
-    const count = Math.ceil(lines.length / pageSize);
-    for (let index = 0; index < count; index += 1) {
-      if (changed()) return 'terminal_changed';
-      const page = lines.slice(index * pageSize, (index + 1) * pageSize);
-      await lifetime.io.writeOutAcknowledged(
-        `MCP credential review ${index + 1}/${count}\n${page.join('\n')}\n`,
-      );
-      if (changed()) return 'terminal_changed';
-      const last = index === count - 1;
-      const answer = await confirm(
-        tty,
-        last
-          ? remove
-            ? 'Withdraw this credential?'
-            : 'Approve this HTTPS destination?'
-          : 'Continue reviewing?',
-        last ? (remove ? 'Remove credential' : 'Approve destination') : 'Continue review',
-      );
-      await setImmediate();
-      lifetime.work.assertAdmitting();
-      if (changed()) return 'terminal_changed';
-      if (!answer) return 'cancelled';
-    }
-    return 'approved';
-  } finally {
-    output.off('resize', resize);
-  }
-}
 
 export function mcpSecretCommand(
   action: McpSecretAction,
@@ -192,7 +79,7 @@ export function mcpSecretCommand(
         'invalid_scope',
         'Choose operator, workspace or project scope for the named server.',
       );
-    const tty = interactiveTerminal(owned);
+    const tty = mcpInteractiveTerminal(owned);
     const work = commandLifetime?.work;
     const assertAdmitting = () => work?.assertAdmitting();
     try {
@@ -210,6 +97,21 @@ export function mcpSecretCommand(
           'Choose a declared HTTPS server and its exact secret name.',
         );
       const state = target === undefined ? undefined : inspectMcpNetworkCredential(home, target);
+      const declaredPath = input.options['sseContinuationPath'];
+      const continuationPath =
+        typeof declaredPath === 'string' && target?.transport === 'sse'
+          ? approvedMcpSsePath(declaredPath, target.endpoint)
+          : state?.continuationPath;
+      if (
+        declaredPath !== undefined &&
+        (target?.transport !== 'sse' ||
+          continuationPath === undefined ||
+          (tty === undefined && continuationPath !== state?.continuationPath))
+      )
+        return refuse(
+          'sse_continuation_review_required',
+          'Review the exact same-origin SSE continuation path in an interactive terminal.',
+        );
       const previous =
         target === undefined
           ? (inspectStdioSecret(home, name)?.revision ?? 0)
@@ -252,8 +154,15 @@ export function mcpSecretCommand(
                     ? []
                     : [`Reviewed from: ${realpathSync.native(context.cwd)}`]),
                 `HTTPS destination: ${target.endpoint}`,
+                ...(continuationPath === undefined
+                  ? []
+                  : [`Approved POST path: ${continuationPath}`]),
               ];
-        const reviewed = await reviewCredential(tty, [...details, `Secret name: ${name}`], remove);
+        const reviewed = await reviewMcpDecision(tty, [...details, `Secret name: ${name}`], {
+          title: 'MCP credential review',
+          question: remove ? 'Withdraw this credential?' : 'Approve this HTTPS destination?',
+          label: remove ? 'Remove credential' : 'Approve destination',
+        });
         if (reviewed === 'terminal_changed')
           return refuse(
             'terminal_changed',
@@ -308,12 +217,23 @@ export function mcpSecretCommand(
           assertAdmitting,
         );
       } else {
-        if (secret !== undefined && state?.destinationApproved !== true)
-          approveMcpNetworkDestination(context, target);
+        if (
+          secret !== undefined &&
+          (state?.destinationApproved !== true || continuationPath !== state.continuationPath)
+        )
+          approveMcpNetworkDestination(context, target, continuationPath);
         const result =
           secret === undefined
             ? withdrawMcpNetworkCredential(context, target, previous, assertAdmitting)
-            : provisionMcpNetworkCredential(context, target, secret, previous, assertAdmitting);
+            : provisionMcpNetworkCredential(
+                context,
+                target,
+                secret,
+                previous,
+                assertAdmitting,
+                undefined,
+                continuationPath,
+              );
         ({ revision, cleanupPending } = result);
       }
       const revisionToken = revisionOf(revision);

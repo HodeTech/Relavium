@@ -1,0 +1,184 @@
+import { lstatSync } from 'node:fs';
+import { join } from 'node:path';
+
+import {
+  canonicalJson,
+  GlobalConfigSchema,
+  mcpServerNamespace,
+  ProjectConfigSchema,
+} from '@relavium/shared';
+
+import {
+  loadRepositoryConfig,
+  parseConfigRevision,
+  readConfigRevision,
+  resolveHomeDir,
+} from '../config/load.js';
+import { projectModelKey } from '../config/project-model-default.js';
+import { globalConfigPath } from '../config/write.js';
+import { fingerprint, resolveStdioSpawn, type ResolvedStdioSpawn } from '../engine/mcp-consent.js';
+import { containsCredentialText } from '../providers/definition-text-safety.js';
+import { mcpDigest } from './authority-store.js';
+import {
+  readMcpRegistrations,
+  type LocalMcpRegistration,
+  type McpRegistrationContext,
+} from './registrations.js';
+import { inspectStdioSecret } from './stdio-custody.js';
+
+export type McpAttachmentScope = 'operator' | 'project';
+
+function fileIdentity(path: string): string {
+  const stat = lstatSync(path, { bigint: true });
+  return [stat.dev, stat.ino, stat.ctimeNs, stat.mode, stat.uid].join(':');
+}
+
+export function mcpAttachmentSubject(
+  context: McpRegistrationContext,
+  name: string,
+  scope: McpAttachmentScope,
+): string | undefined {
+  if (context.configPath !== undefined) return undefined;
+  const project =
+    scope === 'project' ? projectModelKey(context.cwd, resolveHomeDir(context)) : null;
+  return project === undefined ? undefined : mcpDigest(['mcp-attachment-v1', scope, project, name]);
+}
+
+function registrationSnapshot(
+  context: McpRegistrationContext,
+  entry: LocalMcpRegistration,
+): string | undefined {
+  const { registration, source } = entry;
+  if (source === 'operator-alternate' || registration.disabled === true) return undefined;
+  const home = resolveHomeDir(context);
+  const projectDir =
+    source === 'operator' ? undefined : loadRepositoryConfig(context.cwd, home).projectConfigDir;
+  if (source !== 'operator' && projectDir === undefined) return undefined;
+  const path =
+    projectDir === undefined
+      ? globalConfigPath(home)
+      : join(projectDir, source === 'workspace' ? 'workspace.toml' : 'project.toml');
+  const revision = readConfigRevision(path, false, true);
+  if (revision === undefined) return undefined;
+  const config =
+    projectDir === undefined
+      ? parseConfigRevision(path, GlobalConfigSchema, revision)
+      : parseConfigRevision(path, ProjectConfigSchema, revision, { projectLayer: true, home });
+  const current = config.mcp_servers?.find((row) => row.name === registration.name);
+  if (current === undefined || canonicalJson(registration) !== canonicalJson(current))
+    return undefined;
+  const { dev, ino, ctimeNs } = revision.stat;
+  return mcpDigest([
+    path,
+    String(dev),
+    String(ino),
+    String(ctimeNs),
+    revision.bytes.toString('base64'),
+  ]);
+}
+
+function credentialRevisions(
+  home: string,
+  entry: LocalMcpRegistration,
+): readonly unknown[] | undefined {
+  const result: unknown[] = [];
+  for (const authored of Object.values(entry.registration.env ?? {}).sort()) {
+    const name = /^\{\{secrets\.([A-Za-z0-9._-]+)\}\}$/u.exec(authored)?.[1];
+    if (name === undefined) return undefined;
+    const custody = inspectStdioSecret(home, name);
+    if (custody?.state === 'pending') return undefined;
+    result.push([name, custody?.revision ?? 0]);
+  }
+  return result;
+}
+
+export interface McpAttachmentTarget {
+  readonly context: McpRegistrationContext;
+  readonly name: string;
+  readonly id: string;
+  readonly scope: McpAttachmentScope;
+  readonly subject: string;
+  readonly entry: LocalMcpRegistration;
+  readonly spawn: ResolvedStdioSpawn;
+  readonly registrationRevision: string;
+  readonly proof: string;
+}
+
+export async function prepareMcpAttachmentTarget(
+  context: McpRegistrationContext,
+  entry: LocalMcpRegistration,
+  scope: McpAttachmentScope,
+): Promise<McpAttachmentTarget | undefined> {
+  const { registration, source } = entry;
+  if (
+    registration.transport !== 'stdio' ||
+    registration.command === undefined ||
+    registration.disabled === true ||
+    (scope === 'operator' && source !== 'operator') ||
+    containsCredentialText(registration)
+  )
+    return undefined;
+  const id = mcpServerNamespace(registration.name);
+  const subject = mcpAttachmentSubject(context, registration.name, scope);
+  const registrationRevision = registrationSnapshot(context, entry);
+  if (subject === undefined || registrationRevision === undefined) return undefined;
+  const spawn = await resolveStdioSpawn(
+    {
+      serverId: id,
+      provenance: { kind: 'registration', name: registration.name },
+      command: registration.command,
+      args: registration.args,
+      env: registration.env,
+    },
+    context.cwd,
+  );
+  const proof = spawnProof(resolveHomeDir(context), entry, spawn);
+  if (proof === undefined) return undefined;
+  return {
+    context,
+    name: registration.name,
+    id,
+    scope,
+    subject,
+    entry,
+    spawn,
+    registrationRevision,
+    proof,
+  };
+}
+
+function spawnProof(
+  home: string,
+  entry: LocalMcpRegistration,
+  spawn: ResolvedStdioSpawn,
+): string | undefined {
+  const credentials = credentialRevisions(home, entry);
+  if (credentials === undefined) return undefined;
+  const cwd = lstatSync(spawn.cwd, { bigint: true });
+  return mcpDigest([
+    fingerprint(spawn),
+    fileIdentity(spawn.resolvedCommand),
+    String(cwd.dev),
+    String(cwd.ino),
+    credentials,
+  ]);
+}
+
+/** Synchronous final check while holding the cooperating operator claim. */
+export function currentMcpAttachmentTarget(target: McpAttachmentTarget): boolean {
+  try {
+    const { context, name, scope, entry, spawn } = target;
+    const current = readMcpRegistrations(context).find(
+      ({ registration }) => registration.name === name,
+    );
+    return (
+      current !== undefined &&
+      current.source === entry.source &&
+      mcpAttachmentSubject(context, name, scope) === target.subject &&
+      registrationSnapshot(context, current) === target.registrationRevision &&
+      spawnProof(resolveHomeDir(context), current, spawn) === target.proof
+    );
+  } catch {
+    return false;
+  }
+}

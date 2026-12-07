@@ -571,6 +571,14 @@ one-shot policy retain their existing limits. The global Auto risk
 acceptance and reviewer supply no server-specific authority. Apply the final
 MVP-7/D90 policy if it adds a stronger rule.
 
+Record each local stdio attachment decision with an independent marker
+bound to its subject, revision, state and exact approval payload. The host
+publishes the private marker before the SQLite decision under the same
+operator claim. Missing or mismatched markers require review and clear
+live authority. At native stdio send, check the current scoped decision,
+registration and live tool listing under that claim. After a restrictive
+change, leave already dispatched calls on their normal outcome path.
+
 ### Discovery cache and registry boundaries
 
 Store complete normalized discovery evidence under the private operator
