@@ -226,7 +226,7 @@ describe('the line above the rows (the refresh never blocks, and says so: ADR-00
     expect(catalogHeading(view, { kind: 'idle' }, NOW, NAME)).toEqual({
       status: 'completed',
       statusWord: 'completed',
-      text: '4 available · 5 models · 3 providers · Last account check 3m ago',
+      text: '4 available · 5 models · 3 providers · Checked 3m ago',
     });
     expect(catalogHeading(view, { kind: 'refreshing' }, NOW, NAME)).toEqual({
       status: 'running',

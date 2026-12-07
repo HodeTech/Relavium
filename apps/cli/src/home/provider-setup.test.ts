@@ -149,6 +149,43 @@ describe('provider setup coordinator', () => {
     expect(f.messages.join(' ')).not.toContain('never-display-this');
   });
 
+  it('checks only the selected native account and offers its current models', async () => {
+    const f = fixture(['openai', 'refresh_models', 'choose_model', 'gpt-5'], {
+      env: { RELAVIUM_OPENAI_API_KEY: 'fixture-key' },
+    });
+    const refreshNative = vi.fn(() =>
+      Promise.resolve({ providers: [{ provider: 'openai', status: 'refreshed' as const }] }),
+    );
+    const saveDefault = vi.fn(() => Promise.resolve({ kind: 'ephemeral' as const }));
+    const coordinator = createProviderSetupCoordinator({
+      ...f.deps,
+      nativeModels: {
+        refreshNative,
+        saveDefault,
+        load: () => ({
+          refreshedAt: undefined,
+          entries: [
+            {
+              provider: 'openai',
+              modelId: 'gpt-5',
+              displayName: 'GPT-5',
+              available: true,
+              priceKnown: true,
+              pricingSource: 'catalog',
+              deprecated: false,
+            },
+          ],
+        }),
+      },
+    });
+    expect(await coordinator.run('explicit')).toEqual({ status: 'ready', changed: true });
+    expect(refreshNative).toHaveBeenCalledOnce();
+    expect(refreshNative).toHaveBeenCalledWith('openai', expect.any(AbortSignal));
+    expect(saveDefault).toHaveBeenCalledWith('gpt-5', 'openai', expect.any(Function));
+    expect(f.messages).toContain('Account model check completed.');
+    expect(f.messages.join('\n')).not.toContain('fixture-key');
+  });
+
   it('defers cancellation and allows explicit provider selection to reoffer consent', async () => {
     const f = fixture([NATIVE_PROMPT_CANCEL, 'openai', 'use'], {
       env: { OPENAI_API_KEY: 'never-display-this' },

@@ -207,7 +207,12 @@ export function readReviewedModelChoices(
           lifecycle: retired ? 'retired' : model.status === 'deprecated' ? 'deprecated' : 'active',
           ...(account?.refresh.lastCompleteAt == null
             ? {}
-            : { observedAt: account.refresh.lastCompleteAt }),
+            : {
+                observedAt:
+                  account.refresh.lastCompleteFinishedAt ?? account.refresh.lastCompleteAt,
+                accountListing:
+                  observed === undefined ? ('not-listed' as const) : ('listed' as const),
+              }),
           available: connectionStatus === undefined && onAccount,
           ...(!onAccount && connectionStatus === undefined
             ? { unavailableReason: 'not-on-key' as const }

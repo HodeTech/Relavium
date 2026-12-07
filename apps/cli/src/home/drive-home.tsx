@@ -929,6 +929,22 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         }
       }
     };
+    const modelCatalog = createModelCatalogPort({
+      db: opened.db,
+      providers,
+      now,
+      directory: globalConfigDir(homeDir),
+      requiresVerifiedPricing: () => {
+        try {
+          return requiresVerifiedChatPricing(selectedChat());
+        } catch (error) {
+          if (!(error instanceof ConfigError)) throw error;
+          return requiresVerifiedChatPricing(config.chat);
+        }
+      },
+      uuid,
+      ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
+    });
     const providerSetup = createProviderSetupCoordinator({
       configReadObserver,
       cwd: deps.global.cwd,
@@ -960,6 +976,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       popup: true,
       rememberSkip: true,
       archiveNativeConnection: providerStore.archive,
+      nativeModels: { ...modelCatalog, saveDefault: writeStarterDefault },
       wizard: {
         store: providerStore,
         keychain,
@@ -1081,22 +1098,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // accept action on top: `currentDefault`/`currentEffort` (the ✓ markers) + `writeDefault` (the next-session
     // default model + its effort tier, ADR-0063 §1 · ADR-0066 §6).
     const models: HomeModelsPort = {
-      ...createModelCatalogPort({
-        db: opened.db,
-        providers,
-        now,
-        directory: globalConfigDir(homeDir),
-        requiresVerifiedPricing: () => {
-          try {
-            return requiresVerifiedChatPricing(readEffectiveChat());
-          } catch (error) {
-            if (!(error instanceof ConfigError)) throw error;
-            return requiresVerifiedChatPricing(config.chat);
-          }
-        },
-        uuid,
-        ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
-      }),
+      ...modelCatalog,
       currentDefault: readEffectiveDefault,
       operatorDefault: () => operatorModelDefault(startingModes.read(deps.global.cwd)),
       notesForNewChats: () => startingModes.read(deps.global.cwd).config.notes.indexTokens > 0,

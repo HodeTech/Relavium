@@ -52,6 +52,8 @@ export interface RefreshProviderResult {
   readonly provider: string;
   readonly route?: string;
   readonly status: RefreshProviderStatus;
+  /** When this native refresh committed, including an empty response. */
+  readonly checkedAt?: number;
   /** Live model ids newly added this refresh (present only on `refreshed`). */
   readonly added?: number;
   /** Live model ids that already existed and were refreshed in place (present only on `refreshed`). */
@@ -379,8 +381,9 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
               baseUrl: meta.baseUrl,
             }).id;
           deps.assertAdmitting?.();
-          const tally = deps.catalogStore.replaceProviderModels(providerUuid, rows, deps.now());
-          return { provider: id, status: 'refreshed', ...tally };
+          const checkedAt = deps.now();
+          const tally = deps.catalogStore.replaceProviderModels(providerUuid, rows, checkedAt);
+          return { provider: id, status: 'refreshed', checkedAt, ...tally };
         });
       } catch (cause) {
         deps.onHostFailure?.(cause);

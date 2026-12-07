@@ -161,8 +161,9 @@ export interface CatalogView {
 }
 
 export function modelRowId(entry: ModelPickerEntry): string {
-  if (entry.routeId === undefined) return entry.modelId;
-  return '\u0000' + JSON.stringify([entry.provider, entry.routeId, entry.modelId]);
+  const route = entry.routeId ?? entry.catalogRouteId;
+  if (route === undefined) return entry.modelId;
+  return '\u0000' + JSON.stringify([entry.provider, route, entry.modelId]);
 }
 
 export function currentModelEntry(
@@ -354,7 +355,7 @@ export function catalogHeading(
     : {
         status: 'completed',
         statusWord: 'completed',
-        text: `${size} · Last account check ${formatAge(nowMs - view.refreshedAt)}`,
+        text: `${size} · Checked ${formatAge(nowMs - view.refreshedAt)}`,
       };
 }
 
@@ -408,7 +409,11 @@ export function modelsListContent(
     status.kind === 'skipped'
       ? `Account listing unavailable · ${status.providers.map((id) => scrubPopupText(providerName(id))).join(', ')}`
       : undefined;
-  const lead = recovery ?? skipped ?? accountHint;
+  const failures =
+    status.kind === 'failed'
+      ? partialFailureBanner(status.providers, (id) => scrubPopupText(providerName(id)))
+      : undefined;
+  const lead = recovery ?? failures ?? skipped ?? accountHint;
   if (view.entries.length === 0 && preferenceView === undefined) {
     if (status.kind === 'refreshing') return MODELS_LOADING;
     return recovery === undefined
@@ -445,12 +450,16 @@ export function modelsListContent(
       },
     );
   }
+  const summary = catalogHeading(
+    view,
+    status.kind === 'failed' ? { kind: 'idle' } : status,
+    nowMs,
+    providerName,
+  );
   return {
     kind: 'list',
     heading:
-      recovery === undefined
-        ? catalogHeading(view, status, nowMs, providerName)
-        : { status: 'warning', statusWord: 'warning', text: 'Showing last-known models' },
+      status.kind === 'failed' ? { ...summary, status: 'warning', statusWord: 'warning' } : summary,
     ...(lead === undefined ? {} : { lead }),
     rows,
   };
@@ -715,6 +724,7 @@ export function modelsSpec(
   content: PopupContent,
   initialRow: string | undefined,
   preferences = false,
+  initialFilter?: string,
 ): PopupSpec {
   return {
     id: 'models',
@@ -727,6 +737,7 @@ export function modelsSpec(
         enter: 'next',
         filter: true,
         initialRow,
+        ...(initialFilter === undefined ? {} : { initialFilter }),
         legendKeep: ['Enter'],
       },
       {

@@ -291,6 +291,7 @@ export function admitProviderRoute(
       current.lifecycle.revision !== snapshot.lifecycle.revision ||
       current.providerUuid !== providerUuid ||
       current.draft.revision !== draft.revision ||
+      current.draft.catalogManaged !== draft.catalogManaged ||
       current.draft.definitionSha256 !== draft.definitionSha256 ||
       current.approval?.revision !== approval.revision ||
       current.approval.routeKey !== approval.routeKey ||

@@ -39,6 +39,15 @@ source qualification. Keep attribution from every imported upstream and publish
 a public correction and removal procedure. Terminal and support output uses
 bounded sanitized fields. No raw vendor payload becomes trusted copy.
 
+An installed signed generation reserves its provider IDs in the operator
+registry. Catalog activation records those claims with its trust checkpoint,
+and local registration checks the claims in the draft write transaction.
+Revalidating an earlier installation can backfill the claims from its verified
+object. An unreadable selected generation suspends the affected catalog routes,
+regardless of tariff source. Previously verified withdrawals still apply.
+A generation installed before the provider scope was recorded must be
+reverified before requests can rely on knowing which providers it covers.
+
 ## Publisher source and validation
 
 Catalog source lives in a separate publication repository. Use

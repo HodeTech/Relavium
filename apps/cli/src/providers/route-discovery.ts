@@ -145,6 +145,7 @@ export function recordReviewedProviderModels(
   result: RouteDiscovery,
   checkedAt: number,
   signal: AbortSignal,
+  finishedAt = checkedAt,
 ): boolean {
   return (
     createProviderObservationStore(db).record(
@@ -156,6 +157,7 @@ export function recordReviewedProviderModels(
       },
       {
         checkedAt,
+        finishedAt,
         status: result.kind,
         ...('reason' in result ? { reason: result.reason } : {}),
         models: result.kind === 'unsupported' ? [] : result.models,

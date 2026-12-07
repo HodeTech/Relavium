@@ -26,7 +26,7 @@ import {
 } from '../../commands/repl-commands.js';
 import { isSlashCommandLine } from '../../commands/slash-line.js';
 import { directAuthoringRequest } from '../../authoring/direct-request.js';
-import type { RefreshReport } from '../../engine/model-refresh.js';
+import type { ModelCatalogPort } from '../../engine/model-catalog-port.js';
 import { providerDisplayName } from '../../engine/providers.js';
 import { saveDefaultModel } from '../../chat/default-model-save.js';
 import { createActivePoll, type ActivePoll } from '../../history/active-poll.js';
@@ -673,9 +673,9 @@ export interface HomeModelsPort {
   /** The selected catalog scope and its newest live-refresh stamp. Sync read and merge. */
   load: import('../../engine/model-catalog-port.js').ModelCatalogPort['load'];
   /** TTL-bounded background refresh (ADR-0064 §5c) — refreshes empty/stale providers; `undefined` when none were. */
-  refreshIfStale: () => Promise<RefreshReport | undefined>;
+  refreshIfStale: ModelCatalogPort['refreshIfStale'];
   /** User-initiated refresh (the popup's `Refresh the list` row), regardless of TTL. Provider faults are isolated; owned stop can reject. */
-  refresh: () => Promise<RefreshReport>;
+  refresh: ModelCatalogPort['refresh'];
   /** The current `[preferences].default_model` (the picker's `✓` marker), or `undefined` when none is set. */
   currentDefault: () => string | undefined;
   /** The provider the default is persisted with (`[chat].default_provider`), when one is set (the chat's `/models` judges "New chats" by it). */
@@ -2884,6 +2884,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     readonly patch?: Partial<HomeControllerState>;
     readonly announce?: string;
     readonly provider?: string;
+    readonly after?: () => void;
   }): void => {
     const port = deps.providerSetup;
     if (port === undefined) {
@@ -2898,6 +2899,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       () => port.open(options?.provider === undefined ? undefined : { provider: options.provider }),
       'Provider setup',
       options?.patch,
+      options?.after,
     );
     // The reason a key-shaped draft was cleared is said only when the setup opened: a refused open says its refusal, and only that.
     if (options?.announce !== undefined && opening && state.nativeActionBusy)
@@ -4173,8 +4175,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               ...(deps.providerSetup === undefined
                 ? {}
                 : {
-                    repairConnection: (provider) =>
-                      openProviderSetup(provider === undefined ? undefined : { provider }),
+                    repairConnection: (provider, after) =>
+                      openProviderSetup({ provider, ...(after === undefined ? {} : { after }) }),
                   }),
               current: () => port.currentDefault() ?? state.status?.model,
               currentProvider: () =>

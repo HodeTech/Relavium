@@ -6,6 +6,7 @@ import {
   type Db,
   type ModelPickerPreferencePatch,
 } from '@relavium/db';
+import type { BuiltInProviderId } from '@relavium/llm';
 
 import {
   buildUserPricing,
@@ -41,6 +42,10 @@ export interface ModelCatalogPort {
   readonly refreshIfStale: (signal?: AbortSignal) => Promise<RefreshReport | undefined>;
   /** User-initiated refresh, per-provider-isolated; an owned invocation can refuse entry after stop. */
   readonly refresh: (signal?: AbortSignal) => Promise<RefreshReport>;
+  readonly refreshNative: (
+    provider: BuiltInProviderId,
+    signal: AbortSignal,
+  ) => Promise<RefreshReport>;
   readonly inspectPrice?: ProviderResolver['inspectModelPrice'];
   readonly changePreference: (
     entry: ModelPickerEntry,
@@ -182,6 +187,10 @@ export function createModelCatalogPort(params: {
     },
     refreshIfStale: (popupSignal) =>
       retain(() => refreshService.refreshIfStale({ signal: refreshSignal(popupSignal) })),
+    refreshNative: (provider, signal) =>
+      retain(() =>
+        refreshService.refresh({ providers: [provider], signal: refreshSignal(signal) }),
+      ),
     refresh: (popupSignal) =>
       retain(async () => {
         const signal = refreshSignal(popupSignal);

@@ -479,7 +479,10 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       .slice(0, 24)
       .replace(/-+$/u, '');
     const base = CustomProviderIdentitySchema.safeParse(slug).success ? slug : fallback;
-    const taken = new Set(list().map(({ name }) => name));
+    const taken = new Set([
+      ...list().map(({ name }) => name),
+      ...readPublishedModelRoster(ports.db, directory, ports.now()).catalogProviderIds,
+    ]);
     if (!taken.has(base)) return base;
     for (let index = 2; index <= taken.size + 2; index += 1) {
       const id = base + '-' + index;
@@ -1003,11 +1006,12 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     }
     const source = review.authMode === 'none' ? 'none' : 'keychain';
     const { cols, rows } = ports.size();
+    // Fit the shared 80 × 24 popup even when a larger terminal shrinks during review.
     const pages = routeReviewPages(
       provider,
       review,
-      Math.min(cols - 8, 76),
-      rows - 3,
+      Math.min(cols - 14, 66),
+      Math.min(rows - 7, 17),
       setup ? 'guided' : 'technical',
     );
     if (pages === undefined) {
@@ -1244,7 +1248,14 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       const matched = matchPublishedDiscovery(result, rosterIds());
       const saved =
         connection.credentialSource !== 'environment' &&
-        recordReviewedProviderModels(ports.db, connection, result, checkedAt, ui.signal);
+        recordReviewedProviderModels(
+          ports.db,
+          connection,
+          result,
+          checkedAt,
+          ui.signal,
+          Math.max(checkedAt, ports.now()),
+        );
       if (matched.kind === 'complete') {
         ui.flow.note(
           saved
@@ -1492,8 +1503,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           return;
         }
         observation = await discoverLocalModel(connection.definition, ui, connection);
+        if (observation === undefined) return;
       }
-      if (observation === undefined) return;
     }
     const model = await askModel(ui, observation ?? undefined);
     if (model === undefined) return;
@@ -1738,8 +1749,24 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       else if (choice === 'key')
         await changePortableProviderKey(directory, provider, route, choice, ui);
       else if (choice === 'remove_key') await removeKey(provider, route, ui);
-      else if (choice === 'refresh') await refreshRoute(provider, route, ui);
-      else if (choice === 'account_usage') await viewAccountUsage(provider, route, displayName, ui);
+      else if (choice === 'refresh') {
+        const stop = new AbortController();
+        const signal = AbortSignal.any([stop.signal, ui.signal]);
+        ui.flow.busy('Checking account models', { onBack: () => stop.abort() });
+        try {
+          await refreshRoute(provider, route, {
+            ...ui,
+            signal,
+            assertAdmitting() {
+              ui.assertAdmitting();
+              signal.throwIfAborted();
+            },
+          });
+        } catch (cause) {
+          if (!stop.signal.aborted || cause !== signal.reason) throw cause;
+        }
+      } else if (choice === 'account_usage')
+        await viewAccountUsage(provider, route, displayName, ui);
       else if (choice === 'add_model') await addModel(provider, route, ui);
       else if (choice === 'default') {
         const result = await chooseDefault(provider, route, ui);
@@ -2081,9 +2108,11 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       }
       if (route === '\u0000reconnect') {
         const selected = await connectFromCatalog(provider, ui);
-        return selected === undefined || 'kind' in selected
-          ? selected
-          : connectReviewedAccount(selected, ui);
+        if (selected === undefined) continue;
+        if ('kind' in selected) return selected;
+        const result = await connectReviewedAccount(selected, ui);
+        if (result !== undefined) return result;
+        continue;
       }
       if (route === '\u0000export') {
         if ((await exportDefinition(provider, ui)) === NATIVE_PROMPT_BACK) continue;
@@ -2142,10 +2171,91 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     }
   };
 
-  const open = (initialChoice: string, ui: PortableProviderPrompt) =>
+  const openChoice = async (choice: string, ui: PortableProviderPrompt) => {
+    if (choice === BROWSE_CATALOG_PROVIDERS) {
+      const id = await browseCatalog(ui);
+      if (id === undefined) return undefined;
+      const provider = await connectFromCatalog(id, ui);
+      return provider === undefined || 'kind' in provider
+        ? provider
+        : connectReviewedAccount(provider, ui);
+    }
+    if (choice === MANAGE_PROVIDER_CONNECTIONS) {
+      let previous: string | undefined;
+      for (;;) {
+        const selected = await ui.prompt.select({
+          message: 'Saved connections',
+          options: list()
+            .filter(isSavedConnection)
+            .map(({ name, displayName, routes, state }) => ({
+              value: name,
+              label: displayName,
+              hint:
+                state === 'enabled'
+                  ? `${routes.length} ${routes.length === 1 ? 'route' : 'routes'}`
+                  : state === 'disabled'
+                    ? 'Disabled'
+                    : 'Removed',
+            })),
+          ...(previous === undefined ? {} : { initialValue: previous }),
+          escape: 'back',
+        });
+        if (typeof selected !== 'string' || ui.signal.aborted) return undefined;
+        previous = selected;
+        const result = await manageConnection(selected, ui);
+        if (result !== NATIVE_PROMPT_BACK) return result;
+      }
+    }
+    if (choice === ADD_LOCAL_PROVIDER) {
+      const provider = await addLocal(ui);
+      if (provider === undefined) return undefined;
+      if ((await reviewRoute(provider, 'default', ui)) === undefined) {
+        if (!ui.signal.aborted)
+          ui.flow.note('Local setup saved as a draft. Continue from Manage saved connections.');
+        return undefined;
+      }
+      return chooseDefault(provider, 'default', ui);
+    }
+    if (choice === REFRESH_CATALOG_DIRECTORY) {
+      ui.flow.busy('Checking the public catalog directory');
+      const mirror = ports.catalogMirror?.();
+      const fresh = await refreshCatalogDirectory(mirror, ui.signal, ports.egressWork);
+      ui.assertAdmitting();
+      if (fresh === undefined)
+        ui.flow.note(
+          'The public directory could not be refreshed. The local list is still available.',
+        );
+      else {
+        const published = new Set(fresh.map(({ id }) => id));
+        refreshedDirectory = {
+          mirror,
+          rows: [
+            ...fresh,
+            ...localCatalogDirectory().filter(
+              ({ id, publishedModels }) => publishedModels === 0 && !published.has(id),
+            ),
+          ],
+        };
+        ui.flow.note('Public provider directory refreshed.');
+      }
+      return undefined;
+    }
+    const provider =
+      choice === IMPORT_PROVIDER
+        ? await importDefinition(ui)
+        : choice === ADD_CUSTOM_PROVIDER
+          ? await addCustom(ui)
+          : choice;
+    if (provider === undefined || ui.signal.aborted) return;
+    const result = await manageConnection(provider, ui);
+    return result === NATIVE_PROMPT_BACK ? undefined : result;
+  };
+
+  const open = (choice: string, ui: PortableProviderPrompt) =>
     safe(async () => {
-      let choice = initialChoice;
-      if (choice === PROVIDER_CONNECTION_OPTIONS) {
+      if (choice !== PROVIDER_CONNECTION_OPTIONS) return openChoice(choice, ui);
+      let previous: string | undefined;
+      while (!ui.signal.aborted) {
         const selected = await ui.prompt.select({
           message: 'Other connection options',
           options: [
@@ -2153,88 +2263,15 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             { value: IMPORT_PROVIDER, label: 'Import a provider definition', hint: 'TOML or YAML' },
             { value: REFRESH_CATALOG_DIRECTORY, label: 'Refresh the public catalog' },
           ],
+          ...(previous === undefined ? {} : { initialValue: previous }),
           escape: 'back',
         });
         if (typeof selected !== 'string') return undefined;
-        choice = selected;
+        previous = selected;
+        const result = await openChoice(selected, ui);
+        if (result !== undefined) return result;
       }
-      if (choice === BROWSE_CATALOG_PROVIDERS) {
-        const id = await browseCatalog(ui);
-        if (id === undefined) return undefined;
-        const provider = await connectFromCatalog(id, ui);
-        return provider === undefined || 'kind' in provider
-          ? provider
-          : connectReviewedAccount(provider, ui);
-      }
-      if (choice === MANAGE_PROVIDER_CONNECTIONS) {
-        let previous: string | undefined;
-        for (;;) {
-          const selected = await ui.prompt.select({
-            message: 'Saved connections',
-            options: list()
-              .filter(isSavedConnection)
-              .map(({ name, displayName, routes, state }) => ({
-                value: name,
-                label: displayName,
-                hint:
-                  state === 'enabled'
-                    ? `${routes.length} ${routes.length === 1 ? 'route' : 'routes'}`
-                    : state === 'disabled'
-                      ? 'Disabled'
-                      : 'Removed',
-              })),
-            ...(previous === undefined ? {} : { initialValue: previous }),
-            escape: 'back',
-          });
-          if (typeof selected !== 'string' || ui.signal.aborted) return undefined;
-          previous = selected;
-          const result = await manageConnection(selected, ui);
-          if (result !== NATIVE_PROMPT_BACK) return result;
-        }
-      }
-      if (choice === ADD_LOCAL_PROVIDER) {
-        const provider = await addLocal(ui);
-        if (provider === undefined) return undefined;
-        if ((await reviewRoute(provider, 'default', ui)) === undefined) {
-          if (!ui.signal.aborted)
-            ui.flow.note('Local setup saved as a draft. Continue from Manage saved connections.');
-          return undefined;
-        }
-        return chooseDefault(provider, 'default', ui);
-      }
-      if (choice === REFRESH_CATALOG_DIRECTORY) {
-        ui.flow.busy('Checking the public catalog directory');
-        const mirror = ports.catalogMirror?.();
-        const fresh = await refreshCatalogDirectory(mirror, ui.signal, ports.egressWork);
-        ui.assertAdmitting();
-        if (fresh === undefined)
-          ui.flow.note(
-            'The public directory could not be refreshed. The local list is still available.',
-          );
-        else {
-          const published = new Set(fresh.map(({ id }) => id));
-          refreshedDirectory = {
-            mirror,
-            rows: [
-              ...fresh,
-              ...localCatalogDirectory().filter(
-                ({ id, publishedModels }) => publishedModels === 0 && !published.has(id),
-              ),
-            ],
-          };
-          ui.flow.note('Public provider directory refreshed.');
-        }
-        return undefined;
-      }
-      const provider =
-        choice === IMPORT_PROVIDER
-          ? await importDefinition(ui)
-          : choice === ADD_CUSTOM_PROVIDER
-            ? await addCustom(ui)
-            : choice;
-      if (provider === undefined || ui.signal.aborted) return;
-      const result = await manageConnection(provider, ui);
-      return result === NATIVE_PROMPT_BACK ? undefined : result;
+      return undefined;
     }, ui.flow);
 
   return { list, open };

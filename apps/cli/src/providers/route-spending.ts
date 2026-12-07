@@ -599,6 +599,7 @@ function blocksCatalogDependentRoute(
   if (authority?.executionBlocked !== true) return false;
   const { provider, route } = connection.route;
   return (
+    authority.unknownProviderScope ||
     connection.catalogManaged === true ||
     bundledProviderSetup(provider) !== undefined ||
     authority.hasRetainedRoute(connection.routeKey, catalogDeploymentId(provider, route, model))

@@ -358,6 +358,13 @@
       "when": 1796662884437,
       "tag": "0050_provider_catalog_origin",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1796670024500,
+      "tag": "0051_catalog_ownership_and_account_checks",
+      "breakpoints": true
     }
   ]
 }

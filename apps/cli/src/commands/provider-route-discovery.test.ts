@@ -300,6 +300,7 @@ allow_operations = ["bind", "discover"]
         previous.sqlite.exec('DROP TABLE route_price_overrides');
         previous.sqlite.exec('DROP TABLE route_spend_attempts');
         previous.sqlite.exec('DROP TABLE signed_catalog_heads');
+        previous.sqlite.exec('DROP TABLE signed_catalog_provider_ids');
         previous.sqlite.exec('DROP TABLE signed_catalog_receipts');
         previous.sqlite.exec('DROP TABLE signed_catalog_key_sets');
         previous.sqlite.exec('DROP TABLE provider_model_observations');

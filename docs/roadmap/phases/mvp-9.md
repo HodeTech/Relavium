@@ -805,6 +805,23 @@ them, inventory explicit grants, define the disposition of their audit
 records, and verify registry and policy compatibility under a separate
 approved decision. Existing explicit grants remain supported in MVP-9.
 
+#### Connected model picker and provider settings follow-up
+
+The model picker checks connected accounts directly, reports the latest saved
+list alongside any refresh failures, and preserves catalog-defined model
+metadata. The Home guides the operator back from an unavailable deployment
+to the relevant connection. Connected native and reviewed providers expose
+account checks and model selection. The custom and local paths retain manual
+entry and use discovered choices when the connection supports them.
+
+Two independent reviews covered cancellation and custody, terminal layout,
+model selection, account refresh ordering, and local registration. The
+compiled CLI was exercised with a continuously drained terminal at 80×24
+and 120×30 in overlay and inline modes. A separate 80×24 test used an
+isolated loopback listing and verified that one explicit refresh persisted
+the account check. No real provider credential was used in these terminal
+tests.
+
 #### Step 6 large local catalog measurements — 2026-12-07
 
 An independent 80×24 alternate-screen run on Apple M5 Max, Darwin 27.0.0,

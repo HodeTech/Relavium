@@ -74,11 +74,12 @@ reach the same actions, including escape and recovery.
 
 `/providers` puts **Connected** first with saved credentials and reviewed
 keyless local servers. The status identifies how each connection is set
-up or how many routes it has. Select it for account and model actions
-and connection settings. **Needs attention** includes configured credential
-sources that need a review or a keychain repair. **Manage saved connections**
-contains drafts, disabled connections and removals awaiting keychain
-cleanup. **Add from catalog** offers hosted providers that are available to
+up or how many routes it has. **Choose a model for new chats** and
+**Refresh account models** are available inside a connected account. The
+refresh stays in that account and Esc returns to its actions. **Needs attention**
+surfaces saved connections and credential sources that need review or repair.
+**Manage saved connections** also gives access to disabled connections and
+removals awaiting keychain cleanup. **Add from catalog** offers hosted providers that are available to
 connect. To update a connected catalog provider, open it from **Connected**
 and choose **Review catalog setup**. The menu displays these groups using
 the local registry without a provider request. Titled dividers mark the
@@ -131,6 +132,7 @@ and providers without a listing endpoint are identified separately. On a
 reviewed connection, a complete response is saved against the exact connection
 and credential revision. If a subsequent check fails, the last complete list
 remains available and the picker shows which connection needs attention.
+Reviewed routes keep the completion time of the latest saved account list.
 The built-in adapters can confirm model IDs they have seen. An omitted ID
 on a built-in connection has unverified access. Catalog metadata and route
 approval come from the catalog and connection review.
@@ -138,8 +140,10 @@ approval come from the catalog and connection review.
 Available models open **Effort & scope**. An unavailable model opens a
 read-only availability report. This report distinguishes missing support,
 an account that did not list the model, and a newer catalog definition that
-needs review. On the Home, connection problems can return to the matching
-provider. Use **Review catalog update** in that provider's settings to review
+needs review. The account listing result and streaming qualification appear
+as separate facts. On the Home, the **Providers** shortcut opens the matching
+connection and returns to the model list with its filter and selection intact.
+Use **Review catalog update** in that provider's settings to review
 the newer definition and reauthorize its route.
 
 Open **Account usage** on a connected route to inspect provider-reported

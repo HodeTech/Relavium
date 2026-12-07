@@ -220,6 +220,13 @@ export async function installCatalogParts(
     );
     const view = await readInstalledCatalog(ctx, previous.active.sha256);
     wireCheck(view?.canExecute === true, 'A full catalog response is required');
+    if (!store.providerScopeRecorded(channel, view.manifest.identity.manifestSha256))
+      store.backfillProviderScope(
+        channel,
+        anchor,
+        view.manifest.identity.manifestSha256,
+        view.bundle.providers.map(({ id }) => id),
+      );
     return view.manifest.identity;
   }
   const manifest = readManifest(received.envelope, keys, { ...policy, now: ctx.now() });
@@ -274,6 +281,7 @@ export async function installCatalogParts(
               }
             : {}),
         },
+    bundle.data.providers.map(({ id }) => id),
   );
   return manifest.identity;
 }
@@ -518,8 +526,10 @@ export function readCatalogExecutionAuthority(ctx: CatalogInstallContext, prepar
       : clockValid
         ? availableObject(ctx, prepared.pinned, preparedOnly)
         : undefined;
-  const executionBlocked =
-    (current.pinnedSha256 ?? current.activeSha256) !== null && selected === undefined;
+  const selectedDigest = current.pinnedSha256 ?? current.activeSha256;
+  const executionBlocked = selectedDigest !== null && selected === undefined;
+  const unknownProviderScope =
+    executionBlocked && !ctx.store.providerScopeRecorded(ctx.policy.channel, selectedDigest);
   // A prior verified route can identify which connection depends on this catalog.
   // This information cannot admit a request or provide a price from unavailable bytes.
   const hasRetainedRoute = (routeKey: string, deployment: string) => {
@@ -534,6 +544,7 @@ export function readCatalogExecutionAuthority(ctx: CatalogInstallContext, prepar
     active,
     selected,
     executionBlocked,
+    unknownProviderScope,
     hasRetainedRoute,
   };
 }

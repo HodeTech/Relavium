@@ -70,7 +70,12 @@ describe('provider draft registry', () => {
     await withRegistry((left, right) => {
       const writer = createProviderDraftStore(left.db, now);
       expect(writer.stage(proposal).kind).toBe('created');
-      left.sqlite.exec('ALTER TABLE provider_definition_drafts DROP COLUMN catalog_managed');
+      left.sqlite.exec(`
+        DROP TABLE signed_catalog_provider_ids;
+        ALTER TABLE signed_catalog_receipts DROP COLUMN provider_scope_recorded;
+        ALTER TABLE provider_discovery_refreshes DROP COLUMN last_complete_finished_at;
+        ALTER TABLE provider_definition_drafts DROP COLUMN catalog_managed;
+      `);
       left.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796662884437');
       const reader = createProviderDraftStore(right.db, now);
       expect(reader.get(proposal.id)).toMatchObject({ catalogManaged: false });
@@ -254,6 +259,7 @@ describe('provider draft registry', () => {
       first.sqlite.exec('DROP TABLE catalog_price_admissions');
       first.sqlite.exec('DROP TABLE route_price_overrides');
       first.sqlite.exec('DROP TABLE route_spend_attempts');
+      first.sqlite.exec('DROP TABLE signed_catalog_provider_ids');
       first.sqlite.exec('DROP TABLE signed_catalog_withdrawals');
       first.sqlite.exec('DROP TABLE catalog_retry_windows');
       first.sqlite.exec('DROP TABLE signed_catalog_heads');

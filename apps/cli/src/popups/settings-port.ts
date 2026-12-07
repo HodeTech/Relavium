@@ -27,7 +27,7 @@ import type { ChatMode, ReasoningEffort } from '@relavium/shared';
 import type { ProviderId } from '@relavium/llm';
 
 import type { ConfinementAvailability } from '../engine/tool-host/confinement/state.js';
-import type { RefreshReport } from '../engine/model-refresh.js';
+import type { ModelCatalogPort } from '../engine/model-catalog-port.js';
 import type { PermissionsPort } from '../permissions/chat-permissions.js';
 import type { AutoRisksMember } from '../chat/auto-risks-text.js';
 import type { Surface } from '../render/surface.js';
@@ -169,9 +169,9 @@ export interface ModelsSettingsPort {
   /** The merged catalog and its newest live refresh (a synchronous read and merge): read when the popup opens and after a refresh. May throw. */
   readonly load: import('../engine/model-catalog-port.js').ModelCatalogPort['load'];
   /** The refresh of empty or stale providers (ADR-0064 §5c), started as the popup's work when it opens; `undefined` when none was due. */
-  readonly refreshIfStale: () => Promise<RefreshReport | undefined>;
-  /** The refresh the person asks for: built-in model lists, whatever their age. */
-  readonly refresh: () => Promise<RefreshReport>;
+  readonly refreshIfStale: ModelCatalogPort['refreshIfStale'];
+  /** Check the connected accounts now, regardless of cache age. */
+  readonly refresh: ModelCatalogPort['refresh'];
   /** The model in force: the chat's bound model, or the Home's effective default (`undefined`: none set). May throw (a config read). */
   readonly current: () => string | undefined;
   /** The provider of the model in force, when the host knows it (`undefined`: the catalog row of {@link current} says it, else it is unknown). */
@@ -191,7 +191,7 @@ export interface ModelsSettingsPort {
   readonly operatorDefault?: () => ModelChoice | undefined;
   readonly currentDeployment?: () => ModelChoice['deployment'];
   readonly defaultDeployment?: () => ModelChoice['deployment'];
-  readonly repairConnection?: (provider?: string) => void;
+  readonly repairConnection?: (provider: string, after?: () => void) => void;
   readonly inspectPrice?: import('../engine/model-catalog-port.js').ModelCatalogPort['inspectPrice'];
   readonly changePreference?: import('../engine/model-catalog-port.js').ModelCatalogPort['changePreference'];
   /**

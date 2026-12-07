@@ -165,6 +165,7 @@ describe.skipIf(process.platform === 'win32')('provider rebind', () => {
       db.sqlite.exec('DROP TABLE route_price_overrides');
       db.sqlite.exec('DROP TABLE route_spend_attempts');
       db.sqlite.exec('DROP TABLE signed_catalog_heads');
+      db.sqlite.exec('DROP TABLE signed_catalog_provider_ids');
       db.sqlite.exec('DROP TABLE signed_catalog_receipts');
       db.sqlite.exec('DROP TABLE signed_catalog_key_sets');
       db.sqlite.exec('DROP TABLE provider_model_observations');

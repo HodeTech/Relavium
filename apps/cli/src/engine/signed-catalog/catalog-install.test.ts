@@ -16,6 +16,7 @@ import {
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import { CostTracker, FallbackChain } from '@relavium/llm';
 import { canonicalJson } from '@relavium/shared';
+import { CatalogBundleV1Schema } from '@relavium/shared/signed-catalog';
 import {
   ProviderDefinitionV1Schema,
   providerRouteCoordinates,
@@ -373,6 +374,13 @@ describe('verified catalog install', () => {
     }
     try {
       runMigrations(db.db);
+      const pending = CatalogBundleV1Schema.parse(JSON.parse(binary.toString('utf8'))).providers[0];
+      if (pending === undefined) throw new Error('Missing publisher provider definition.');
+      const drafts = createProviderDraftStore(db.db);
+      expect(drafts.stage(pending)).toMatchObject({
+        kind: 'created',
+        draft: { catalogManaged: false },
+      });
       const context: CatalogInstallContext = {
         directory: join(directory, 'catalog-objects'),
         store: createSignedCatalogStore(db.db),
@@ -393,6 +401,9 @@ describe('verified catalog install', () => {
       clock += 30_000;
       elapsed += 30_000;
       await expect(updateSignedCatalog(context, source)).resolves.toMatchObject({ manifestSha256 });
+      expect(drafts.get(pending.id)?.catalogManaged).toBe(true);
+      expect(context.store.providerScopeRecorded(profile.channel, manifestSha256)).toBe(true);
+      expect(drafts.stage(pending).kind).toBe('conflict');
       const complete = await readInstalledCatalog(context);
       const definition = complete?.bundle.providers[0];
       if (complete === undefined || definition === undefined)
@@ -512,9 +523,6 @@ describe('verified catalog install', () => {
       await writeFile(join(context.directory, hash), 'torn');
       await expect(chain.generate(request)).rejects.toThrow();
       expect(calls).toBe(1);
-      expect(createProviderDraftStore(db.db).stage(definition, { catalogManaged: true }).kind).toBe(
-        'created',
-      );
       const providerUuid = randomUUID();
       db.sqlite
         .prepare(
@@ -523,7 +531,11 @@ describe('verified catalog install', () => {
         .run(providerUuid, definition.id, clock);
       const price = complete.bundle.prices[0];
       if (price === undefined) throw new Error('Missing tariff fixture.');
-      const managed = { ...common, providerUuid, catalogManaged: true };
+      const managed = {
+        ...common,
+        providerUuid,
+        catalogManaged: drafts.get(definition.id)?.catalogManaged === true,
+      };
       createRoutePriceOverrideStore(db.db).replace(
         approvedPriceScope(managed, request.model),
         price,

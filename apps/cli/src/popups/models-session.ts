@@ -267,7 +267,10 @@ function handOffDefault(port: SettingsPort, models: ModelsSettingsPort, choice: 
 }
 
 /** `/models`: see the module header. A refused open is said by the host in one notification. */
-export function openModels(request: SettingsOpenRequest): PopupOpenResult {
+export function openModels(
+  request: SettingsOpenRequest,
+  position?: { viewIndex: number; filters: ModelViewFilters; row: string; filter: string },
+): PopupOpenResult {
   const { host, port, origin } = request;
   const models = port.models;
   if (models === undefined) return MISSING;
@@ -279,18 +282,22 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
     return MISSING;
   const now = models.now ?? ((): number => Date.now());
   const inForce = readInForce(models);
-  const first = inForce === undefined ? undefined : readCatalog(models);
+  let viewIndex = position?.viewIndex ?? 0;
+  const first =
+    inForce === undefined
+      ? undefined
+      : readCatalog(models, MODEL_VIEWS[viewIndex] === 'Models' ? 'connected' : 'all');
   let view: CatalogView = first ?? { entries: [], refreshedAt: undefined };
-  let viewIndex = 0;
-  let lastCompletedCheck: number | undefined;
+  let lastNativeCheck: number | undefined;
+  let refreshStatus: CatalogStatus = { kind: 'refreshing' };
   let refreshing = false;
   let automaticRefresh = false;
   let checkRequested = false;
   let savingPreference = false;
   let chosen: Chosen | undefined;
-  const filters = new ModelViewFilters();
+  const filters = position?.filters ?? new ModelViewFilters();
 
-  const listed = (status: CatalogStatus): PopupContent => {
+  const listed = (status: CatalogStatus = refreshStatus): PopupContent => {
     const presentation = models.changePreference === undefined ? undefined : MODEL_VIEWS[viewIndex];
     const entries =
       presentation === undefined
@@ -325,15 +332,16 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
   /** The first step drawn again from the catalog as it is read now, the line above it saying `status`; a read that fails is the error state. */
   const reload = (context: PopupContext, status: CatalogStatus): void => {
     if (context.signal.aborted) return;
+    refreshStatus = status;
     const read = readCatalog(models, MODEL_VIEWS[viewIndex] === 'Models' ? 'connected' : 'all');
     if (read === undefined) {
       context.setContent(MODELS_STEP.model, MODELS_READ_FAILED);
       return;
     }
     const refreshedAt =
-      lastCompletedCheck === undefined
+      lastNativeCheck === undefined
         ? read.refreshedAt
-        : Math.max(read.refreshedAt ?? lastCompletedCheck, lastCompletedCheck);
+        : Math.max(read.refreshedAt ?? lastNativeCheck, lastNativeCheck);
     view = { ...read, refreshedAt };
     context.setContent(MODELS_STEP.model, listed(status));
   };
@@ -357,7 +365,7 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
         const result = change(entry, patch);
         savingPreference = false;
         if (result === 'saved') {
-          reload(context, { kind: 'idle' });
+          reload(context, refreshStatus);
           context.goToStep(MODELS_STEP.model);
           context.notify('Model preferences saved.');
         } else
@@ -391,7 +399,8 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
       checkRequested = false;
       runRefresh(context, models.refresh, false);
     };
-    if (!shown) context.setContent(MODELS_STEP.model, listed({ kind: 'refreshing' }));
+    refreshStatus = { kind: 'refreshing' };
+    if (!shown) context.setContent(MODELS_STEP.model, listed());
     startPopupWork(
       port.workOwner,
       async () => {
@@ -410,14 +419,15 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
         }
         refreshing = false;
         if (report !== undefined) {
-          if (
-            !context.signal.aborted &&
-            report.providers.some(({ status }) => status === 'refreshed')
-          )
-            lastCompletedCheck = now();
+          for (const { checkedAt } of report.providers) {
+            if (checkedAt !== undefined)
+              lastNativeCheck = Math.max(lastNativeCheck ?? checkedAt, checkedAt);
+          }
           reload(context, statusAfter(report));
-        } else if (!context.signal.aborted)
-          context.setContent(MODELS_STEP.model, listed({ kind: 'idle' }));
+        } else if (!context.signal.aborted) {
+          refreshStatus = { kind: 'idle' };
+          context.setContent(MODELS_STEP.model, listed());
+        }
         beginRequestedCheck();
       },
       () => {
@@ -425,7 +435,8 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
         // without the line saying a refresh is in flight, and nothing is read again for it.
         refreshing = false;
         if (!context.signal.aborted) {
-          context.setContent(MODELS_STEP.model, listed({ kind: 'idle' }));
+          refreshStatus = { kind: 'idle' };
+          context.setContent(MODELS_STEP.model, listed());
           if (!shown) context.notify('The account check could not finish.');
         }
         beginRequestedCheck();
@@ -463,7 +474,8 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
     marked?.available === true && marked.hidden !== true
       ? marked
       : (firstAvailable ?? pendingCredit);
-  const initialRow = initialEntry === undefined ? MODELS_REFRESH_ROW : modelRowId(initialEntry);
+  const initialRow =
+    position?.row ?? (initialEntry === undefined ? MODELS_REFRESH_ROW : modelRowId(initialEntry));
   const repairHint = (): string =>
     port.surface === 'standalone-chat'
       ? 'Open Relavium without arguments, then choose /providers.'
@@ -507,11 +519,15 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
       ...(entry.rateEffectiveFrom === undefined ? [] : [`Effective ${entry.rateEffectiveFrom}`]),
       ...(entry.observedAt === undefined
         ? []
-        : [`Account listing ${new Date(entry.observedAt).toISOString()}`]),
+        : [
+            `Account list ${entry.accountListing === 'not-listed' ? 'omitted this model' : 'confirmed this model'}`,
+            `Checked ${new Date(entry.observedAt).toISOString()}`,
+          ]),
     ].flatMap((label) => wrapRows(scrubPopupText(label), 56));
   };
   const inspectUnavailable = (context: PopupContext, entry: ModelPickerEntry): void => {
     const repair = canRepair(entry);
+    const filter = host.getSnapshot().frame?.steps[MODELS_STEP.model]?.filter ?? '';
     const aliasBody: PopupContent = {
       kind: 'report',
       lines: ['Enter a local label. Leave the field empty to clear it.'],
@@ -560,7 +576,9 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
           if (key === 'p' && repair && models.repairConnection !== undefined) {
             child.close();
             context.close();
-            models.repairConnection(entry.provider);
+            models.repairConnection(entry.provider, () => {
+              openModels(request, { viewIndex, filters, row: modelRowId(entry), filter });
+            });
           } else if (key === 'a') {
             if (child.setContent(1, aliasBody, [], 'save', { value: entry.alias ?? '' }))
               child.goToStep(1);
@@ -632,7 +650,14 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
   };
 
   const opened = host.openForUser(
-    modelsSpec(origin, models.scope, content, initialRow, models.changePreference !== undefined),
+    modelsSpec(
+      origin,
+      models.scope,
+      content,
+      initialRow,
+      models.changePreference !== undefined,
+      position?.filter,
+    ),
     {
       enter: (context, row, typed) => {
         if (
@@ -647,7 +672,7 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
 
         if (context.stepIndex() === MODELS_STEP.filters && row !== undefined) {
           filters.choose(row.id, filters.options(view.entries, models.providerName).byId);
-          context.setContent(MODELS_STEP.model, listed({ kind: 'idle' }));
+          context.setContent(MODELS_STEP.model, listed());
           context.goToStep(MODELS_STEP.model);
           return;
         }
@@ -677,8 +702,8 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
         if (row?.id === MODELS_VIEW_ROW) {
           const wasConnected = viewIndex === 0;
           viewIndex = (viewIndex + 1) % MODEL_VIEWS.length;
-          if (wasConnected || viewIndex === 0) reload(context, { kind: 'idle' });
-          else context.setContent(MODELS_STEP.model, listed({ kind: 'idle' }));
+          if (wasConnected || viewIndex === 0) reload(context, refreshStatus);
+          else context.setContent(MODELS_STEP.model, listed());
           return;
         }
         const rowEntry = view.entries.find((candidate) => modelRowId(candidate) === row?.id);
@@ -768,7 +793,9 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
         const picked = chosen;
         if (picked === undefined || !picked.entry.available || picked.entry.hidden === true) return;
         const current = readCatalog(models)?.entries.find(
-          (entry) => modelRowId(entry) === modelRowId(picked.entry),
+          (entry) =>
+            entry.provider === picked.entry.provider &&
+            modelRowId(entry) === modelRowId(picked.entry),
         );
         const choice = current === undefined ? undefined : choiceOf(current, values);
         if (
@@ -779,7 +806,7 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
           choice.reasoningEffort !== choiceOf(picked.entry, values).reasoningEffort
         ) {
           chosen = undefined;
-          reload(context, { kind: 'idle' });
+          reload(context, refreshStatus);
           context.goToStep(MODELS_STEP.model);
           context.notify('Model availability changed. Choose a current model and effort.');
           return;

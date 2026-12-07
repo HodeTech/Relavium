@@ -44,6 +44,7 @@ it('orders refresh status and complete model snapshots independently', () => {
         {
           status: 'complete',
           checkedAt: 100,
+          finishedAt: 240,
           models: [{ id: 'LastComplete', contextTokens: 1024, capabilities: {} }],
         },
         () => undefined,
@@ -61,7 +62,12 @@ it('orders refresh status and complete model snapshots independently', () => {
       ),
     ).toBe('superseded');
     expect(store.load(key)).toMatchObject({
-      refresh: { checkedAt: 200, status: 'partial', lastCompleteAt: 100 },
+      refresh: {
+        checkedAt: 200,
+        status: 'partial',
+        lastCompleteAt: 100,
+        lastCompleteFinishedAt: 240,
+      },
       models: [{ id: 'LastComplete', contextTokens: 1024 }],
     });
   } finally {

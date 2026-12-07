@@ -22,6 +22,7 @@ import {
   providerRowHint,
   type ProviderResolver,
 } from '../engine/providers.js';
+import type { ModelCatalogPort } from '../engine/model-catalog-port.js';
 import type { StandardEnvKeyPolicy } from '../engine/standard-env-policy.js';
 import {
   FIRST_RUN_SENTENCE,
@@ -29,6 +30,7 @@ import {
   scrubSetupText,
   type NativeSetupResult,
   type OnboardingDeps,
+  type OnboardingDefaultResult,
   type SetupPrompts,
   type SetupStages,
 } from '../onboarding/wizard.js';
@@ -92,6 +94,13 @@ export interface ProviderSetupDeps {
   ) => Promise<ConfigWriteResult>;
   readonly wizard: Omit<OnboardingDeps, 'resolver' | 'initialProvider'>;
   readonly archiveNativeConnection?: (id: BuiltInProviderId) => void;
+  readonly nativeModels?: Pick<ModelCatalogPort, 'load' | 'refreshNative'> & {
+    readonly saveDefault: (
+      model: string,
+      provider: BuiltInProviderId,
+      assertAdmitting: () => void,
+    ) => Promise<OnboardingDefaultResult>;
+  };
   readonly portable?: ReturnType<typeof createPortableProviderSetup>;
   /**
    * Draw the setup as the Home's `/providers` POPUP (ADR-0148 §1, ADR-0146 §6): the rail `Provider · Key · Done`, `Esc` steps back, a persistent
@@ -536,20 +545,20 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           ? []
           : native.filter(({ availability }) => availability.status !== 'usable');
       const saved = connections.filter(isSavedConnection);
-      const targeted = saved.find(
-        ({ name, state }) => name === preferredProvider && state !== 'removed',
+      const attention = saved.filter(
+        ({ name, state, routes }) =>
+          state !== 'removed' &&
+          (name === preferredProvider || (state === 'enabled' && routes.length > 0)),
       );
+      const attentionNames = new Set(attention.map(({ name }) => name));
+      const managed = saved.filter(({ name }) => !attentionNames.has(name));
       const attentionOptions = [
         ...needsAttention.map(nativeOption),
-        ...(targeted === undefined
-          ? []
-          : [
-              {
-                value: targeted.name,
-                label: targeted.displayName,
-                hint: 'Review this connection',
-              },
-            ]),
+        ...attention.map(({ name, displayName }) => ({
+          value: name,
+          label: displayName,
+          hint: 'Review this connection',
+        })),
       ];
       const showSections = popup && deps.portable !== undefined;
       const connectedOptions = [
@@ -591,13 +600,13 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         },
       ];
       const managementOptions = [
-        ...(saved.length === 0
+        ...(managed.length === 0
           ? []
           : [
               {
                 value: MANAGE_PROVIDER_CONNECTIONS,
                 label: 'Manage saved connections',
-                hint: `${saved.length} ${saved.length === 1 ? 'connection' : 'connections'} to review`,
+                hint: `${managed.length} ${managed.length === 1 ? 'connection' : 'connections'} to review`,
               },
             ]),
         {
@@ -660,6 +669,62 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       return await unavailable(steps, id, exit);
     };
 
+    const nativeAccountActions = async (id: BuiltInProviderId, action: string) => {
+      const models = deps.nativeModels;
+      if (models === undefined) return undefined;
+      if (action === 'refresh_models') {
+        const stop = new AbortController();
+        const refreshSignal = AbortSignal.any([signal, stop.signal]);
+        flow.busy('Checking account models', { onBack: () => stop.abort() });
+        try {
+          assertAdmitting();
+          const report = await models.refreshNative(id, refreshSignal);
+          const status = report.providers[0]?.status;
+          flow.note(
+            status === 'refreshed'
+              ? 'Account model check completed.'
+              : status === 'skipped-unsupported'
+                ? 'This provider has no supported account model-list endpoint.'
+                : status === 'skipped-no-key'
+                  ? 'The key is no longer available. Reopen this connection to review it.'
+                  : 'The account check could not finish. You can retry.',
+          );
+        } catch (cause) {
+          if (!stop.signal.aborted || cause !== refreshSignal.reason) throw cause;
+        }
+        return undefined;
+      }
+      const choices = () =>
+        models
+          .load('connected')
+          .entries.filter((row) => row.provider === id && row.available && row.hidden !== true);
+      const ready = choices();
+      if (ready.length === 0) {
+        flow.note('No model is ready for this account. Open /models for availability.');
+        return undefined;
+      }
+      const model = await entry.select({
+        message: 'Choose a model for new chats',
+        options: ready.map((row) => ({ value: row.modelId, label: row.displayName })),
+        escape: 'back',
+      });
+      if (typeof model !== 'string') return undefined;
+      if (!choices().some(({ modelId }) => modelId === model)) {
+        flow.note('The model is no longer available. Choose a current model.');
+        return undefined;
+      }
+      const result = await models.saveDefault(model, id, assertAdmitting);
+      if (result.kind === 'cancelled') return undefined;
+      await showDone({
+        message:
+          result.kind === 'ephemeral'
+            ? 'Model selected for this invocation.'
+            : 'Default model saved.',
+        skipped: [KEY_STEP],
+      });
+      return { status: 'ready' as const, changed: true };
+    };
+
     /** A key that already works: say so, and offer to replace it. */
     const settleUsable = async (
       id: BuiltInProviderId,
@@ -668,22 +733,39 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       flow.note(
         `${KNOWN_PROVIDERS[id].displayName}: ${providerKeyAvailabilityMessage(id, availability, deps.credentialSurface ?? 'home')} ${scrubSetupText(deps.endpointContext(id))}`,
       );
-      const answer = await entry.select({
-        message: deps.portable === undefined ? 'Provider action' : KNOWN_PROVIDERS[id].displayName,
-        options: [
-          ...(availability.status === 'present-standard-not-allowed'
-            ? [{ value: 'environment', label: 'Review environment key' }]
-            : []),
-          ...(keychainDown() ? [] : [{ value: 'manual', label: 'Enter a different key' }]),
-          ...(popup &&
-          ((availability.status === 'usable' && availability.source.kind === 'keychain') ||
-            deps.wizard.store.get(id)?.apiKeyKeychainRef !== undefined)
-            ? [{ value: 'remove_key', label: 'Remove connection and keys' }]
-            : []),
-          { value: 'cancel', label: 'Done' },
-        ],
-        escape: fromList === 'cancel' ? 'cancel' : 'back',
-      });
+      let answer: Awaited<ReturnType<typeof entry.select>>;
+      let previous: string | undefined;
+      for (;;) {
+        answer = await entry.select({
+          message:
+            deps.portable === undefined ? 'Provider action' : KNOWN_PROVIDERS[id].displayName,
+          options: [
+            ...(deps.nativeModels !== undefined && availability.status === 'usable'
+              ? promptSection('Account and models', [
+                  { value: 'choose_model', label: 'Choose a model for new chats' },
+                  { value: 'refresh_models', label: 'Refresh account models' },
+                ])
+              : []),
+            ...(availability.status === 'present-standard-not-allowed'
+              ? [{ value: 'environment', label: 'Review environment key' }]
+              : []),
+            ...(keychainDown() ? [] : [{ value: 'manual', label: 'Enter a different key' }]),
+            ...(popup &&
+            ((availability.status === 'usable' && availability.source.kind === 'keychain') ||
+              deps.wizard.store.get(id)?.apiKeyKeychainRef !== undefined)
+              ? [{ value: 'remove_key', label: 'Remove connection and keys' }]
+              : []),
+            { value: 'cancel', label: 'Done' },
+          ],
+          ...(previous === undefined ? {} : { initialValue: previous }),
+          escape: fromList === 'cancel' ? 'cancel' : 'back',
+        });
+        if (answer !== 'refresh_models' && answer !== 'choose_model') break;
+        const result = await nativeAccountActions(id, answer);
+        if (result !== undefined) return result;
+        if (signal.aborted) return CANCELLED;
+        previous = answer;
+      }
       if (answer === NATIVE_PROMPT_BACK) return NATIVE_PROMPT_BACK;
       if (answer === 'environment' && availability.status === 'present-standard-not-allowed')
         return await consent(steps, id, availability.source.name, fromList);

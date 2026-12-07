@@ -1,6 +1,6 @@
 import { RelaviumError } from '@relavium/shared/relavium-error';
 import type { CatalogRevocation, SignedCatalogChannel } from '@relavium/shared/signed-catalog';
-import { and, asc, desc, eq, isNotNull, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, lt, lte, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import {
@@ -11,8 +11,10 @@ import {
 import { withBusyRetry } from './retry.js';
 import {
   catalogRetryWindows,
+  providerDefinitionDrafts,
   signedCatalogHeads,
   signedCatalogKeySets,
+  signedCatalogProviderIds,
   signedCatalogReceipts,
   signedCatalogWithdrawals,
 } from './schema.js';
@@ -60,6 +62,35 @@ function validateClock(prior: SignedCatalogHead | undefined, now: number): void 
     throw new SignedCatalogStateError('clock_changed');
 }
 
+function recordProviderScope(
+  tx: TxDb,
+  channel: SignedCatalogChannel,
+  digest: string,
+  providers: readonly string[],
+): void {
+  if (providers.length > 0) {
+    tx.insert(signedCatalogProviderIds)
+      .values(providers.map((providerId) => ({ providerId })))
+      .onConflictDoNothing()
+      .run();
+    tx.update(providerDefinitionDrafts)
+      .set({ catalogManaged: true })
+      .where(
+        and(
+          inArray(providerDefinitionDrafts.providerId, providers),
+          eq(providerDefinitionDrafts.catalogManaged, false),
+        ),
+      )
+      .run();
+  }
+  tx.update(signedCatalogReceipts)
+    .set({ providerScopeRecorded: true })
+    .where(
+      and(eq(signedCatalogReceipts.channel, channel), eq(signedCatalogReceipts.sha256, digest)),
+    )
+    .run();
+}
+
 /** Share the retained trust read with routes inside their dispatch transaction. */
 export function createSignedCatalogTrustReader(db: Db | TxDb) {
   return {
@@ -96,6 +127,9 @@ export function createSignedCatalogTrustReader(db: Db | TxDb) {
           };
         }),
       );
+    },
+    providerScopeRecorded(channel: SignedCatalogChannel, digest: string): boolean {
+      return withOwnedSqlite(() => receipt(db, channel, digest)?.providerScopeRecorded === true);
     },
     head(channel: SignedCatalogChannel) {
       return withOwnedSqlite(() => head(db, channel));
@@ -228,7 +262,7 @@ export function createSignedCatalogStore(db: Db) {
 
     /** Keep manifest lineage and scoped withdrawals even when object staging is interrupted. */
     acceptManifest(
-      candidate: Omit<SignedCatalogReceipt, 'installedAt'>,
+      candidate: Omit<SignedCatalogReceipt, 'installedAt' | 'providerScopeRecorded'>,
       expected: TrustAnchor,
       validator?: { readonly etag: string | null; readonly checkedAt: number },
       revocations: readonly CatalogRevocation[] = [],
@@ -281,6 +315,7 @@ export function createSignedCatalogStore(db: Db) {
         readonly previousObservedAt?: number;
         readonly restartPriceDwell?: true;
       },
+      verifiedProviders?: readonly string[],
     ) {
       return write((tx) => {
         const prior = head(tx, channel);
@@ -313,6 +348,8 @@ export function createSignedCatalogStore(db: Db) {
             ? (observation.previousObservedAt ?? now)
             : undefined,
         );
+        if (verifiedProviders !== undefined)
+          recordProviderScope(tx, channel, candidate.sha256, verifiedProviders);
         tx.delete(signedCatalogWithdrawals)
           .where(
             and(
@@ -331,6 +368,23 @@ export function createSignedCatalogStore(db: Db) {
           })
           .where(eq(signedCatalogHeads.channel, channel))
           .run();
+      });
+    },
+
+    /** Backfill a previous installation from a fully reverified installed object. */
+    backfillProviderScope(
+      channel: SignedCatalogChannel,
+      expected: TrustAnchor,
+      digest: string,
+      verifiedProviders: readonly string[],
+    ): void {
+      write((tx) => {
+        const current = head(tx, channel);
+        assertAnchor(current, expected);
+        if (current?.activeSha256 !== digest && current?.pinnedSha256 !== digest)
+          throw new SignedCatalogStateError('stale_candidate');
+        if (receipt(tx, channel, digest)?.providerScopeRecorded !== true)
+          recordProviderScope(tx, channel, digest, verifiedProviders);
       });
     },
 

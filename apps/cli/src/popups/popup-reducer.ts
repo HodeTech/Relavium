@@ -97,6 +97,7 @@ export interface PopupStep {
   readonly deliberateEnter?: true | undefined;
   /** The row a list step opens on: the CURRENT value, so a bare `Enter` changes nothing (§3). Absent ⇒ the first row that can act. */
   readonly initialRow?: string | undefined;
+  readonly initialFilter?: string;
   /**
    * The step holds a chord answer or a secret: a sheet that arrives, or a resize below the floor, closes it unanswered and clears what it
    * holds (§2, §4), and the notification channel is held while it is shown. The doctor's and `/cost`'s confirmation lines set `holds: 'chord'`
@@ -352,7 +353,12 @@ function formChoices(
 
 /** The state a step opens in: on its current value when it names one, else on the first row that can act; a form on its fields' initial options. */
 export function initialStepState(step: PopupStep): PopupStepState {
-  const base: PopupStepState = { content: step.content, selected: 0, offset: 0, filter: '' };
+  const base: PopupStepState = {
+    content: step.content,
+    selected: 0,
+    offset: 0,
+    filter: step.filter === true ? (step.initialFilter ?? '').slice(0, 32) : '',
+  };
   if (step.content.kind === 'form') return { ...base, ...formChoices(step.content, undefined) };
   const rows = visibleRows(base);
   const current =

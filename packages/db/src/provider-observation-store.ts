@@ -19,6 +19,7 @@ export interface ProviderObservationKey {
 type RefreshStatus = typeof providerDiscoveryRefreshes.$inferSelect.status;
 type Refresh = {
   readonly checkedAt: number;
+  readonly finishedAt?: number;
   readonly status: RefreshStatus;
   readonly reason?: string;
   readonly models: readonly ProviderModelObservation[];
@@ -135,7 +136,10 @@ export function createProviderObservationStore(db: Db) {
       result: Refresh,
       assertCurrent: (tx: TxDb) => void,
     ): 'stored' | 'superseded' {
+      const finishedAt = result.finishedAt ?? result.checkedAt;
       if (
+        !Number.isSafeInteger(finishedAt) ||
+        finishedAt < result.checkedAt ||
         !Number.isSafeInteger(result.checkedAt) ||
         result.checkedAt < 0 ||
         result.models.length > MAX_MODELS
@@ -182,6 +186,9 @@ export function createProviderObservationStore(db: Db) {
               lastCompleteAt: replacesModels
                 ? result.checkedAt
                 : (previous?.lastCompleteAt ?? null),
+              lastCompleteFinishedAt: replacesModels
+                ? finishedAt
+                : (previous?.lastCompleteFinishedAt ?? null),
             };
             tx.insert(providerDiscoveryRefreshes)
               .values({ ...key, ...state })

@@ -219,6 +219,7 @@ export const providerDiscoveryRefreshes = sqliteTable(
     status: text('status', { enum: ['complete', 'partial', 'failed', 'unsupported'] }).notNull(),
     reason: text('reason'),
     lastCompleteAt: integer('last_complete_at'),
+    lastCompleteFinishedAt: integer('last_complete_finished_at'),
   },
   (t) => [
     primaryKey({ columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision] }),
@@ -297,6 +298,9 @@ export const signedCatalogReceipts = sqliteTable(
     bundleSha256: text('bundle_sha256').notNull(),
     admittedAt: epochMs('admitted_at').notNull(),
     installedAt: epochMs('installed_at'),
+    providerScopeRecorded: integer('provider_scope_recorded', { mode: 'boolean' })
+      .notNull()
+      .default(false),
   },
   (t) => [
     primaryKey({ columns: [t.channel, t.sha256] }),
@@ -349,6 +353,11 @@ export const signedCatalogHeads = sqliteTable(
     ),
   ],
 );
+
+/** A provider ID verified in an installed catalog cannot be claimed by an operator draft. */
+export const signedCatalogProviderIds = sqliteTable('signed_catalog_provider_ids', {
+  providerId: text('provider_id').primaryKey(),
+});
 
 /** A verified withdrawal persists through incomplete successor installations. */
 export const signedCatalogWithdrawals = sqliteTable(

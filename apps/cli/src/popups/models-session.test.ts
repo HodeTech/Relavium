@@ -239,7 +239,7 @@ describe('the refresh (popup work; the list keeps its rows meanwhile)', () => {
     const after = rig.step()?.content;
     if (after?.kind !== 'list') throw new Error('a list');
     expect(after.heading).toMatchObject({ status: 'warning' });
-    expect(after.heading?.text).toContain("couldn't refresh OpenAI");
+    expect(after.lead).toContain("couldn't refresh OpenAI");
     expect(after.rows.map((row) => row.id)).toContain('o3');
   });
 

@@ -26,6 +26,7 @@ import {
   providerDefinitionDrafts,
   providerRouteApprovals,
   providerRouteBindings,
+  signedCatalogProviderIds,
 } from './schema.js';
 import { hasOwnedClient, withOwnedSqlite } from './storage-failure-facts.js';
 import { epochMsToIso } from './time.js';
@@ -347,6 +348,19 @@ function hasApprovalTable(db: Db | TxDb): boolean {
   return false;
 }
 
+const CATALOG_SCOPE_MIGRATION = 1796670024500;
+
+function hasSignedProviderScope(db: Db | TxDb): boolean {
+  const table = 'signed_catalog_provider_ids';
+  if (tableExists(db, table)) {
+    requireTableColumns(db, table, [signedCatalogProviderIds.providerId.name]);
+    return true;
+  }
+  if (tableExists(db, '__drizzle_migrations') && recordedMigration(db, CATALOG_SCOPE_MIGRATION))
+    throw new ProviderDraftStorageError();
+  return false;
+}
+
 function draftTableState(db: Db | TxDb): 'missing' | 'operator-only' | 'current' {
   if (!tableExists(db, 'provider_definition_drafts')) {
     if (tableExists(db, '__drizzle_migrations') && recordedMigration(db, DRAFT_MIGRATION))
@@ -506,6 +520,16 @@ function prepareDraftWrite(
         if (verifyRegistry?.() === false) return { kind: 'registry_changed' };
         const table = draftTableState(tx);
         if (catalogManaged && table !== 'current') throw new ProviderDraftStorageError();
+        if (
+          !catalogManaged &&
+          hasSignedProviderScope(tx) &&
+          tx
+            .select({ id: signedCatalogProviderIds.providerId })
+            .from(signedCatalogProviderIds)
+            .where(eq(signedCatalogProviderIds.providerId, providerId))
+            .get() !== undefined
+        )
+          return { kind: 'conflict' };
         const existing = currentDraftRow(tx, providerId, table);
         if (existing === undefined && expected !== undefined) return { kind: 'draft_not_found' };
         requireTableColumns(tx, 'llm_providers', ['id', 'name']);
@@ -826,16 +850,23 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
       });
     },
     catalogManagedIds(): readonly string[] {
-      return owned(() =>
-        draftTableState(db) === 'current'
+      return owned(() => {
+        const local =
+          draftTableState(db) === 'current'
+            ? db
+                .select({ id: providerDefinitionDrafts.providerId })
+                .from(providerDefinitionDrafts)
+                .where(eq(providerDefinitionDrafts.catalogManaged, true))
+                .all()
+            : [];
+        const signed = hasSignedProviderScope(db)
           ? db
-              .select({ id: providerDefinitionDrafts.providerId })
-              .from(providerDefinitionDrafts)
-              .where(eq(providerDefinitionDrafts.catalogManaged, true))
+              .select({ id: signedCatalogProviderIds.providerId })
+              .from(signedCatalogProviderIds)
               .all()
-              .map(({ id }) => id)
-          : [],
-      );
+          : [];
+        return [...new Set([...local, ...signed].map(({ id }) => id))];
+      });
     },
     stage(input: unknown, options?: { readonly catalogManaged: true }): StageProviderDraftResult {
       const attempt = prepareDraftWrite(db, input, now(), options);

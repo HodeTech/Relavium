@@ -361,7 +361,16 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         const result = await discoverApprovedProviderModels(connection, signal, work, ids);
         signal.throwIfAborted();
         if (result.kind === 'unsupported') return { ...target, status: 'skipped-unsupported' };
-        if (!recordReviewedProviderModels(db, connection, result, checkedAt, signal))
+        if (
+          !recordReviewedProviderModels(
+            db,
+            connection,
+            result,
+            checkedAt,
+            signal,
+            Math.max(checkedAt, now()),
+          )
+        )
           return { ...target, status: 'superseded' };
         if (result.kind === 'complete') return { ...target, status: 'refreshed' };
         return {
