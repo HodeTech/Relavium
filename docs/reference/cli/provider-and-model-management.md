@@ -82,7 +82,8 @@ configured catalog host.
 Choose a connection-ready provider, review the supplied destination and enter
 the API key in the masked field. Relavium checks account models and reports the
 result. Escape from the key field returns to destination review. A rejected key
-opens **Replace API key**. A temporary check failure offers a guarded retry.
+offers **Replace API key**. Restore access to the OS keychain before retrying
+a local custody failure. A temporary provider failure offers a guarded retry.
 Choose **Finish later** to keep the saved connection and resume it from **Manage
 saved connections**.
 The approved provider definition supplies the address and protocol.
@@ -90,6 +91,9 @@ EVREN has a shipped setup template taken from the reviewed publisher definition
 for account setup before the signed profile is provisioned. Connection review,
 keychain custody and qualified pricing still apply. An installed signed
 catalog owns offers and withdrawals once its trust profile is provisioned.
+If a withdrawal arrives during setup, Relavium stops approval, key custody
+and account discovery for that connection. A key saved in another session
+requires a new review before this setup can replace it.
 
 Under **Other connection options**, choose **Use a custom HTTPS address** to
 enter an API address and choose the connection type described by its setup
@@ -229,7 +233,8 @@ uses the new destination only after the operator selects it again.
   focus by provider-qualified identity through refresh or filter, with a stable
   nearest-row fallback when it disappears. The first frame is usable with cached
   results. Provider fetch and public catalog fetch have separate actions and
-  independent status.
+  independent status. A skipped automatic refresh keeps the current rows and
+  filter.
 - Search display name, exact model id, provider and alias. Exact qualified matches
   rank first, followed by visible favorites, recent and stable local ranking.
   Provide discoverable filters by provider, availability, reasoning, tools,

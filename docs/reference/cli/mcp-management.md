@@ -17,11 +17,15 @@ needed and use masked input to store its value separately. A saved Bearer
 reference still requires public HTTPS without a query or fragment after an
 edit. Moving to an approved local endpoint removes the reference and keeps
 the stored value. Leave the timeout blank to use the transport default or
-keep the saved timeout when editing. Review the complete destination or
-executable, each argument, and each environment reference before saving.
-Before enabling a legacy registration with embedded credentials, edit it
-to use named secret references. Its disable and remove actions remain
-available.
+keep the saved timeout when editing. If a paste exceeds the field limit,
+Relavium keeps the previous input and shows the limit notice. Replace
+credential-shaped text with its named reference in the registration.
+Page through the complete destination or executable, arguments and
+environment references before confirming the save.
+
+For a legacy registration with embedded credentials, edit it to use named
+secret references before enabling, testing or attaching it. Its disable and
+remove actions remain available.
 [Commands](commands.md#mvp-9-mcp-commands) owns shell grammar and machine
 output. [MCP integration](../shared-core/mcp-integration.md#mvp-9-credential-discovery-and-authority-contract)
 owns credential, discovery and dispatch authority.

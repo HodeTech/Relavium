@@ -1,6 +1,6 @@
 # MVP-9 — Provider, model and MCP management
 
-- **Status**: Steps 1–5 passed local acceptance on `development`. Step 6 is in integrated acceptance and separate security review. Production qualifications remain in V7.
+- **Status**: Steps 1–5 passed local acceptance on `development`. Step 6 passed the integrated local checks and separate security reviews. Production and performance qualifications remain in V7.
 - **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
 - **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
 
@@ -572,10 +572,12 @@ pre-MVP-9 checkout with the provider review candidate in an 80×24
 monochrome pseudo-terminal under an empty operator registry. Cold Home
 frame p95 was 628 ms, from 602 ms. First `/providers` open was 45 ms,
 from 39 ms. Reopening in the same Home was 23 ms, from 12 ms. RSS after
-the popup was 222 MiB p95, from 170 MiB. The integrated packaged Home
-entry loads a larger static import graph than the baseline. These readings
-measure the whole binary and do not attribute the memory increase to one
-component. V7 retains the 10,000-model, 300-provider and platform checks.
+the popup was 222 MiB p95, from 170 MiB. A separate startup snapshot measured
+the Home's physical footprint at 194 MiB, from 155 MiB, before opening the
+selector. The integrated packaged entry loads a larger static import graph
+than the baseline. These readings measure the whole binary. V7 retains
+component attribution, the 10,000-model and 300-provider fixture, and the
+remaining platform checks.
 
 #### Step 6 MCP implementation and review — 2026-12-07
 
@@ -600,6 +602,87 @@ connection that stays open. Canonical launch and resume, withdrawal,
 and cross-agent refusal were covered. The
 [ADR-0193 D90 gate](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate)
 continues to govern activation.
+
+#### Step 6 integrated local checks — 2026-12-07
+
+The integrated candidate at `2af82e044` passed all 21 lint, typecheck and
+build tasks and all 14 test tasks. The CLI passed 32,749 tests with 83 skips.
+Database migration consistency, the bundle closure and the compiled CLI
+smoke passed. The complete package producer requires the source-bound native
+asset matrix. The local attempt returned `INCOMPLETE` with only the macOS
+ARM64 asset staged.
+
+At `ec03b20f7` the provider picker keeps its whole frame inside the Home
+overlay after loading, including when opening at 120×30. The independent
+review passed 505 targeted geometry, prompt and acknowledgement tests.
+Packaged terminal runs verified search, EVREN selection, Escape and live
+refresh at 80×24 and 120×30, in alternate screen and inline. A Linux ARM64
+container using Node 22.23.2 passed 197 focused provider, catalog, MCP and
+framed terminal tests. The stable signed operating trial, representative
+participant sessions, Windows and the complete installed package matrix
+remain in V7.
+
+#### Step 6 guided setup and registration correction — 2026-12-07
+
+`/providers` separates catalog setup, local servers, saved connections and
+other connection options. A connection-ready catalog entry supplies the API
+address and protocol. The EVREN account wizard uses the pinned publisher
+setup before the signed profile is provisioned. It shows the destination,
+opens a masked key field and reports the account listing separately from
+pricing qualification. Escape returns from key entry to destination review.
+An account check can be retried deliberately, or resumed later from the
+saved connection. An identical local draft is reused on retry.
+
+Two independent usability reviews exercised both flows. Their corrections
+keep the provider review and key binding current through discovery, and
+protect another session's newly assigned key. The separate D64 pass at
+`df8c0af3f` passed 59 focused CLI and DB tests. With a retained signed
+withdrawal, the wizard refuses approval, credential publication and new
+account checks. Local keychain failures give a separate repair action.
+
+MCP add and edit expose labeled input fields, keep the prior value on an
+over-limit paste and require complete paging before the save chord.
+Reviews preserve exact safe addresses and arguments, show each environment
+reference and mask credential-shaped drafts. Restrictive changes remain
+available for legacy registrations. The separate D64 check closed at
+`b48f338e3` after managed Test and Attach were also fenced before showing
+legacy credential arguments. Model Alias and signed Catalog input use
+labeled fields in the same Home popup frame.
+
+Packaged macOS runs reached the EVREN destination, masked key field and
+previous review at 80×24 and 120×30 in alternate and inline modes. At
+80×24 alternate and 120×30 inline, packaged MCP runs rejected an oversized
+paste, showed the remaining-review instruction, saved the corrected exact
+URL after the chord and withheld sensitive drafts. The runs used isolated
+registries and synthetic account values. The final executable also saved
+and listed stdio, Streamable HTTP, SSE and local WebSocket registrations
+across the two terminal sizes and render modes.
+
+The application candidate at `b27c8f1b8` passed all 21 lint, typecheck and
+build tasks and all 14 package test tasks. The CLI passed 32,806 tests with
+83 skips. The database migration consistency check, compiled CLI smoke and
+bundle closure passed on the same candidate. Linux ARM64 with Node 22.23.2
+passed 130 focused provider, catalog, model and MCP tests at that commit.
+
+#### Step 6 large local catalog measurements — 2026-12-07
+
+An independent 80×24 alternate-screen run on Apple M5 Max, Darwin 27.0.0,
+and Node 22.23.1 used 300 synthetic provider drafts and 10,000 declared
+models in the operator registry. The terminal rendered 10,081 models from
+304 providers, including built-ins. Over 30 warm trials, p95 was 73 ms from
+`/providers` submission to first options, 1,336 ms from `/models` submission
+to first rows, 2,679 ms to settled rows, 10 ms for a typed filter and 11 ms
+for a pasted exact match. The keyboard journey also passed inline.
+
+`b27c8f1b8` avoids reading the catalog again when automatic refresh finds no
+stale connected provider. It retains the current filter and row. A five-trial
+follow-up, with other Node work running, measured 1,016 ms median from first
+model rows to settled rows, from 1,289 ms in the earlier run. The 50 ms
+filter target passed in the independent run. The 150 ms model opening target
+still requires V7 projection profiling and tuning. The synthetic trial covers
+local registry and rendering behavior. The signed operating trial, slow
+provider isolation, cross-platform trials and memory attribution remain
+separate V7 qualifications.
 
 ### Units and dependencies
 
