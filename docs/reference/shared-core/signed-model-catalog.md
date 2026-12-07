@@ -161,6 +161,17 @@ Each price and time-rule evidence reference has `appliesTo` equal to this
 exact deployment ID. Different deployments can cite the same official source
 with separately scoped evidence IDs.
 
+A model's published reasoning controls come from its exact provider, route
+and model TOML. Record the native effort values, a supported independent
+toggle or budget controls only with evidence from the serving API. Native
+values and per-route evidence travel in the verified bundle. The CLI derives
+which normalized effort options it can actually send through the reviewed
+adapter. An account listing, similarly named model or reasoning-token rate
+adds no permission to send an effort parameter. Local and manually defined
+models use their reviewed local definition. Until the built-in routes are
+qualified for signed catalog activation, they use the existing bundled
+capability metadata for their current protocol.
+
 Use payload types `application/vnd.relavium.catalog.keys.v1+json` and
 `application/vnd.relavium.catalog.manifest.v1+json`, bound to the channel
 in the signed payload and path. Apply DSSE PAE and the platform Ed25519

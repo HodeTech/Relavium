@@ -1,6 +1,6 @@
 # MVP-9 — Provider, model and MCP management
 
-- **Status**: Steps 1–3 passed local acceptance. Verified catalog installation and route-scoped spending are in progress in Step 4 on `development`.
+- **Status**: Steps 1–5 passed local acceptance on `development`. Step 6 covers MCP and milestone integration. Production qualifications remain in V7.
 - **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
 - **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
 
@@ -490,6 +490,36 @@ release seed and built-in priced-route cutover. Its operating trial must also
 qualify evidenced same-provider family comparisons, per-cell price provenance,
 retention and recovery from a newer trust checkpoint before activating the
 affected capabilities.
+
+#### Step 5 local acceptance — 2026-12-07
+
+Home and shell share the connection and model inventories. The operator can
+connect a local server or a public HTTPS API, import a portable definition,
+select a verified catalog proposal, review a route, manage a credential and
+disable or remove a provider. The picker shows route-specific capability,
+limits, price and recovery actions. Model selection distinguishes the next
+chat, project defaults, new chats and the current conversation. Settings
+uses the same local catalog operations as the shell.
+
+The two independent review rounds checked the normal Home and chat flows,
+project precedence, exact route restoration, scoped effort and model-list
+performance. Corrections through `5d24c8ac9` preserve scoped choices, open
+unbound historical custom chats for inspection, fence retired models and
+keep inspection and repair actions reachable at 80×24. The separate D64
+sitting closed at `c0671d08b`. It verified that the shown recipient and
+selected deployment come from the same registry snapshot and that priced
+and one-use unpriced generation recheck retirement after spending
+qualification. The controlled unpriced test reused the released grant
+exactly once after a refused call. Unavailability, route withdrawal and
+custody remain independent of the display projection.
+
+All 28 repository lint, typecheck, build and test tasks completed at
+`c0671d08b`. The CLI recorded 32,672 passes and 83 skips. Thirty paired
+rendering trials with 10,000 models and 300 providers on Apple M5 Max,
+Darwin 27.0.0 and Node 22.23.1 measured warm filter and popup composition at
+1.014 ms p95, from 6.159 ms at the Step 5 base. Cold composition measured
+7.424 ms p95, from 7.415 ms. This fixture measures the renderer. V7 retains
+the integrated terminal, usability and platform evidence.
 
 ### Units and dependencies
 
