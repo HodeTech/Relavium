@@ -293,9 +293,10 @@ describe.skipIf(process.platform === 'win32')(
             fetch: f.dial(bindingVersion, { transport: 'http' }),
           });
           try {
-            await expect
-              .poll(() => connection.discoveryIdentity()?.toolListRevision, { timeout: 2_000 })
-              .toBe(1);
+            await vi.waitFor(
+              () => expect(connection.discoveryIdentity?.()?.toolListRevision).toBe(1),
+              { timeout: 2_000 },
+            );
             expect(dispose).not.toHaveBeenCalled();
           } finally {
             release();
