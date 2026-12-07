@@ -73,6 +73,7 @@ export interface ResolvedChatConfig {
    *  built-in default chat agent skips id inference. Resolves like `default_model` (project → workspace → global
    *  `[preferences].default_provider`). Absent ⇒ inference from the id. */
   readonly defaultProvider: ChatConfig['default_provider'];
+  readonly defaultDeployment?: NonNullable<GlobalConfig['preferences']>['default_model_deployment'];
   /** `[reviewer]` (ADR-0158 §9), global-only: the optional second model that may approve what `auto` would ask about. Off by default; absent keys take their defaults here, in code. Optional only so a hand-built config of a test stays constructible; the resolver always sets it. */
   readonly reviewer?: ReviewerSettings | undefined;
   /** Which layer set {@link ResolvedChatConfig.defaultModel}: a repository layer (`project`, `workspace`) or the operator's own (`global`); `none` when no layer sets one. The reviewer reads it (ADR-0158 §9). */
@@ -460,6 +461,10 @@ function resolveChat(
   return {
     defaultModel,
     defaultProvider,
+    ...(defaultModelSource === 'global' &&
+    global?.preferences?.default_model_deployment !== undefined
+      ? { defaultDeployment: global.preferences.default_model_deployment }
+      : {}),
     defaultModelSource,
     reviewer: resolveReviewerSettings(global?.reviewer),
     defaultMode: resolveChatStartingMode(p, w, global),

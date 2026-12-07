@@ -129,6 +129,7 @@ import {
   providerEndpointContext,
   providerHasKey,
   providerModelAvailable,
+  bindSessionModelDeployment,
   type ProviderResolver,
 } from '../engine/providers.js';
 import { loadSessionSpendSnapshot } from '../providers/route-spend-replay.js';
@@ -148,6 +149,7 @@ import { createNotificationChannel, type NotificationSource } from '../popups/no
 import { createPopupHost, type PopupHost } from '../popups/popup-host.js';
 import { nativePromptFits } from '../render/tui/native-prompt-acknowledgement.js';
 import { createProviderSetupCoordinator, sampleProviderSetup } from './provider-setup.js';
+import { createPortableProviderSetup } from './portable-provider-setup.js';
 import type { OnboardingDefaultResult } from '../onboarding/wizard.js';
 import {
   openSessionStore,
@@ -754,12 +756,28 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // The key presence the Home last sampled (when it opened, and after a provider run): the `/doctor` popup falls back on it for a key it could
     // not read in time. Booleans only, never a value.
     let keySample: readonly DoctorKeySample[] = [];
+    let selectedChat = () => config.chat;
     const sampleKeys = (): boolean => {
       keySample = sampleProviderSetup(providers).map(({ id, availability }) => ({
         id,
         usable: availability.status === 'usable',
       }));
-      return !keySample.some((entry) => entry.usable);
+      if (keySample.some((entry) => entry.usable)) return false;
+      try {
+        const { defaultProvider, defaultModel, defaultDeployment } = selectedChat();
+        return (
+          defaultProvider === undefined ||
+          defaultModel === undefined ||
+          !providerModelAvailable(
+            bindSessionModelDeployment(providers, defaultDeployment),
+            defaultProvider,
+            defaultModel,
+          )
+        );
+      } catch (cause) {
+        if (cause instanceof ConfigError) return true;
+        throw cause;
+      }
     };
     let keyless = sampleKeys();
     const refreshKeyless = (): boolean => {
@@ -813,6 +831,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       assertAdmitting: () => void = assertHomeAdmitting,
       // The setup run's view of its own writes: a config the run created a moment before draws no rewrite notice (W7 item 5).
       runWrite: (prepared: PreparedConfigWrite) => PreparedConfigWrite = (prepared) => prepared,
+      deployment?: ReseatTarget['deployment'],
     ): Promise<OnboardingDefaultResult> => {
       for (;;) {
         try {
@@ -822,6 +841,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 {
                   defaultModel: model,
                   defaultProvider: provider,
+                  ...(deployment === undefined ? {} : { defaultDeployment: deployment }),
                 },
                 homeDir,
                 deps.global.configPath === undefined ? undefined : globalConfigPath,
@@ -854,7 +874,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           if (choice === 'retry') continue;
           if (choice === 'once') {
             assertAdmitting();
-            invocationDefault = { model, provider };
+            invocationDefault = {
+              model,
+              provider,
+              ...(deployment === undefined ? {} : { deployment }),
+            };
             return { kind: 'ephemeral' };
           }
           promptFlow.cancel();
@@ -874,6 +898,17 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       home: homeDir,
       assertAdmitting: assertHomeAdmitting,
       endpointContext: (id) => providerEndpointContext(providers, id),
+      portable: createPortableProviderSetup({
+        db: opened.db,
+        home: homeDir,
+        cwd: deps.global.cwd,
+        now,
+        env: deps.io.env,
+        providers,
+        writeDefault: (model, provider, admit, deployment) =>
+          writeStarterDefault(model, provider, admit, undefined, deployment),
+        size: () => getSize(),
+      }),
       publishPreference,
       // The Home draws the setup as its `/providers` popup (ADR-0148 §1, ADR-0146 §6) and remembers a skip of the automatic first run.
       popup: true,
@@ -972,6 +1007,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // currentEffort), never per-keystroke. A strict reload failure revokes startup auto and is shown by its owner.
     const readEffectiveChat = (): ReturnType<typeof loadResolvedConfig>['config']['chat'] =>
       applyInvocationDefault(startingModes.read(deps.global.cwd), invocationDefault).config.chat;
+    selectedChat = readEffectiveChat;
     const readEffectiveDefault = (): string | undefined => readEffectiveChat().defaultModel;
     const readEffectiveEffort = (): ReasoningEffort | undefined =>
       readEffectiveChat().reasoningEffort;
@@ -990,17 +1026,19 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       currentDefault: readEffectiveDefault,
       notesForNewChats: () => startingModes.read(deps.global.cwd).config.notes.indexTokens > 0,
       currentDefaultProvider: () => readEffectiveChat().defaultProvider,
+      currentDefaultDeployment: () => readEffectiveChat().defaultDeployment,
       currentEffort: readEffectiveEffort,
       // Write to the SAME file the picker re-reads + the started session resolves (honors `--config`), so a `/models`
       // write is never a silent no-op to a different file (2.5.G S7). The effort rides the SAME atomic write; an
       // absent `reasoningEffort` (a non-reasoning model) leaves any prior effort default unchanged.
-      writeDefault: async (modelId, provider, reasoningEffort, chatDirectory) => {
+      writeDefault: async (modelId, provider, reasoningEffort, chatDirectory, deployment) => {
         ownership?.surface.work.assertAdmitting();
         try {
           const prepared = prepareGlobalPreferences(
             {
               defaultModel: modelId,
               defaultProvider: provider,
+              ...(deployment === undefined ? {} : { defaultDeployment: deployment }),
               ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
             },
             homeDir,
@@ -1135,7 +1173,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           built.workOwner?.assertAdmitting();
           ownership?.surface.work.assertAdmitting();
           if (built.connectionNotice !== undefined) return built.connectionNotice;
-          return providerModelAvailable(providers, built.agent.provider, built.agent.model)
+          return providerModelAvailable(
+            bindSessionModelDeployment(providers, built.context.modelDeployment),
+            built.agent.provider,
+            built.agent.model,
+          )
             ? undefined
             : NO_USABLE_KEY_NOTICE;
         };
@@ -1433,6 +1475,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ? {}
             : { projectConfinementObservation: built.projectConfinementObservation }),
           provider: built.agent.provider,
+          ...(built.context.modelDeployment === undefined
+            ? {}
+            : { modelDeployment: built.context.modelDeployment }),
           teardown,
           ...(retainForReseat === undefined
             ? {}
@@ -1695,6 +1740,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               ...(bound === undefined ? {} : { fsScope: bound.context.fsScopeTier }),
               defaultModel,
               defaultProvider,
+              defaultDeployment: nextChat.defaultDeployment,
               defaultModelSource,
               reviewer: effectiveChat.reviewer,
               reasoningEffort: nextChat.reasoningEffort,
@@ -1703,6 +1749,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               ? {}
               : { maxTokensEstimate: config.maxTokensEstimate }),
             ...boundAgent,
+            ...(bound?.context.modelDeployment === undefined
+              ? {}
+              : { modelDeployment: bound.context.modelDeployment }),
             agentRef: undefined,
             cwd,
             projectConfigDir,
@@ -1812,7 +1861,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 target.provider,
                 target.reasoningEffort,
               );
-        const record: AgentSessionRecord = { ...loaded.session, agentSnapshot: newAgent };
+        const record: AgentSessionRecord = {
+          ...loaded.session,
+          agentSnapshot: newAgent,
+          context:
+            target === undefined
+              ? loaded.session.context
+              : { ...loaded.session.context, modelDeployment: target.deployment },
+        };
         if (record.context.workingDir !== deps.global.cwd)
           start = startingModes.resolve(record.context.workingDir);
         const resolvePrice = readUserPricingOverlay(opened.db);

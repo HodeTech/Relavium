@@ -16,6 +16,7 @@
 
 import type { ProviderId } from '@relavium/llm';
 import type { ReasoningEffort } from '@relavium/shared';
+import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 
 import {
   ConfigWriteRefusedError,
@@ -36,6 +37,7 @@ export type DefaultModelWrite = (
   modelId: string,
   provider: ProviderId,
   reasoningEffort?: ReasoningEffort,
+  deployment?: ReviewedModelDeployment,
 ) => void | ConfigWriteResult | Promise<void | ConfigWriteResult>;
 
 /** What {@link saveDefaultModel} is given besides the choice. */
@@ -44,6 +46,7 @@ export interface DefaultModelSaveOptions {
   readonly write: DefaultModelWrite;
   /** The effective default model, read again after the write (project → workspace → global); it may throw. */
   readonly readEffective: () => string | undefined;
+  readonly readEffectiveDeployment?: () => ReviewedModelDeployment | undefined;
   /** Whether the host is closing: then nothing is said, whatever the writer did. */
   readonly closing: () => boolean;
   /** Where a fault of the writer is reported first (the host's work owner), before it is told as a failed save. */
@@ -67,7 +70,15 @@ export async function saveDefaultModel(
 ): Promise<DefaultModelSaveResult> {
   let written: void | ConfigWriteResult;
   try {
-    written = await options.write(choice.modelId, choice.provider, choice.reasoningEffort);
+    written =
+      choice.deployment === undefined
+        ? await options.write(choice.modelId, choice.provider, choice.reasoningEffort)
+        : await options.write(
+            choice.modelId,
+            choice.provider,
+            choice.reasoningEffort,
+            choice.deployment,
+          );
   } catch (cause) {
     if (options.closing()) return { kind: 'refused', reason: 'closing' };
     // A card that could not be shown published nothing: the save is refused, and the session goes on (it is no fault of the terminal).
@@ -77,8 +88,10 @@ export async function saveDefaultModel(
   if (options.closing()) return { kind: 'refused', reason: 'closing' };
   const durability = written === undefined ? 'confirmed' : written.durability;
   let effective: string | undefined;
+  let deployment: ReviewedModelDeployment | undefined;
   try {
     effective = options.readEffective();
+    deployment = options.readEffectiveDeployment?.();
   } catch {
     // The write was published: a read that fails afterwards does not make it unsaved, only unconfirmed here.
     return { kind: 'saved', durability, effect: 'unknown' };
@@ -87,7 +100,10 @@ export async function saveDefaultModel(
   return {
     kind: 'saved',
     durability,
-    effect: effective === choice.modelId ? 'applies' : 'overridden',
+    effect:
+      effective === choice.modelId && deployment?.routeKey === choice.deployment?.routeKey
+        ? 'applies'
+        : 'overridden',
   };
 }
 
@@ -148,14 +164,16 @@ export function createChatDefaultModelWriter(
   modelId: string,
   provider: ProviderId,
   reasoningEffort?: ReasoningEffort,
+  deployment?: ReviewedModelDeployment,
 ) => Promise<ConfigWriteResult> {
   const { runtime, flow } = options;
-  return async (modelId, provider, reasoningEffort) => {
+  return async (modelId, provider, reasoningEffort, deployment) => {
     options.assertAdmitting();
     const prepared = prepareGlobalPreferences(
       {
         defaultModel: modelId,
         defaultProvider: provider,
+        ...(deployment === undefined ? {} : { defaultDeployment: deployment }),
         ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       },
       runtime.homeDir,

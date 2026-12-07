@@ -12,6 +12,21 @@ import {
   type ProviderId,
 } from '@relavium/llm';
 import { LLM_PROVIDERS, type MediaBilledModality } from '@relavium/shared';
+import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
+
+export interface ModelPickerEntry extends ModelCatalogEntry {
+  readonly routeId?: string;
+  readonly alias?: string;
+  readonly deployment?: ReviewedModelDeployment;
+  readonly destination?: string;
+  readonly connectionStatus?:
+    | 'review'
+    | 'connect'
+    | 'retired'
+    | 'unsupported'
+    | 'declare_model'
+    | 'limits_required';
+}
 
 /**
  * The host projection that turns the durable `model_catalog` cache rows into the merged, display-ready catalog the
@@ -34,7 +49,7 @@ import { LLM_PROVIDERS, type MediaBilledModality } from '@relavium/shared';
 
 /** The merged catalog for the picker + the newest live-refresh stamp (the "last updated" freshness badge). */
 export interface MergedCatalogView {
-  readonly entries: readonly ModelCatalogEntry[];
+  readonly entries: readonly ModelPickerEntry[];
   /** The newest `lastRefreshedAt` across the `source='live'` rows (epoch-ms), or `undefined` when never refreshed. */
   readonly refreshedAt: number | undefined;
 }

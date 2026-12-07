@@ -10,7 +10,6 @@ import {
   createProviderKeyStore,
   ProviderKeyStorageUpgradeRequired,
   type ProviderKeyRoute,
-  type ProviderKeyTarget,
 } from '@relavium/db/provider-keys';
 import {
   CustomProviderIdentitySchema,
@@ -38,18 +37,14 @@ import {
   sameRegistry,
 } from '../providers/draft-registry.js';
 import { claimProviderKeys } from '../providers/provider-key-claim.js';
+import { cleanKeys, persistKey, validKey } from '../providers/provider-key-operations.js';
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
 import { writeRecordLines } from '../render/records.js';
 import { stringifyJsonLine } from '../render/sanitize.js';
-import {
-  keychainAccount,
-  KeychainUnavailableError,
-  type KeychainStore,
-} from '../secrets/keychain.js';
+import { type KeychainStore } from '../secrets/keychain.js';
 import { readSecretFromStdin } from '../secrets/read-secret.js';
 import {
   readTerminalSecret,
-  MAX_TERMINAL_SECRET_BYTES,
   TERMINAL_SECRET_CANCELLED,
   TERMINAL_SECRET_UNSUPPORTED,
   isSameSecretTerminal,
@@ -149,15 +144,6 @@ function interactiveOutput(ctx: DispatchContext) {
   return { lifetime, input: io.nativeStdin, output: io.nativeStdout };
 }
 
-function validKey(raw: string): boolean {
-  const trimmed = raw.trim();
-  return (
-    trimmed !== '' &&
-    Buffer.byteLength(trimmed, 'utf8') <= MAX_TERMINAL_SECRET_BYTES &&
-    !/\p{Cc}/u.test(trimmed)
-  );
-}
-
 async function readKey(
   ctx: DispatchContext,
   label: string,
@@ -226,31 +212,6 @@ async function confirmRemoval(ctx: DispatchContext, route: ProviderKeyRoute) {
   return answer === 'remove' ? 'confirmed' : 'cancelled';
 }
 
-async function cleanKeys(
-  store: KeyStore,
-  route: ProviderKeyRoute,
-  keychain: KeychainStore,
-  guards: KeyGuards,
-): Promise<boolean> {
-  const ready = await store.collectCleanup(route, guards);
-  if (ready.kind !== 'collected') return false;
-  let completed = !ready.remaining;
-  for (const item of ready.items) {
-    await setImmediate();
-    guards.assertAdmitting?.();
-    if (!guards.verifyRegistry() || !guards.verifyClaim()) return false;
-    try {
-      keychain.delete(keychainAccount(route.provider, item.keyId));
-      const result = await store.acknowledgeCleanup(item, guards);
-      completed &&= result.kind === 'done';
-    } catch (cause) {
-      if (!(cause instanceof KeychainUnavailableError)) throw cause;
-      return false;
-    }
-  }
-  return completed;
-}
-
 async function cleanAfterCommit(
   store: KeyStore,
   route: ProviderKeyRoute,
@@ -311,40 +272,6 @@ async function reportKeyChange(
       );
   }
   return EXIT_CODES.success;
-}
-
-async function persistKey(
-  store: KeyStore,
-  target: ProviderKeyTarget,
-  raw: string,
-  keychain: KeychainStore,
-  guards: KeyGuards,
-) {
-  guards.assertAdmitting?.();
-  await cleanKeys(store, target, keychain, guards);
-  const reserved = await store.reserve(target, guards);
-  if (reserved.kind !== 'reserved') return reserved;
-  const { write } = reserved;
-  let published = false;
-  try {
-    guards.assertAdmitting?.();
-    if (!guards.verifyRegistry() || !guards.verifyClaim()) return { kind: 'conflict' as const };
-    const ref = keychainAccount(target.provider, write.keyId);
-    keychain.set(ref, raw);
-    if (keychain.get(ref) !== raw) return { kind: 'credential_unavailable' as const };
-    // Deliver queued stop signals before a native keychain call can lead to a commit.
-    await setImmediate();
-    const result = await store.publish(write, guards);
-    published = result.kind === 'published';
-    return result;
-  } catch (cause) {
-    if (!(cause instanceof KeychainUnavailableError)) throw cause;
-    return { kind: 'credential_unavailable' as const };
-  } finally {
-    // A missing intent may mean commit succeeded. Only the surviving, owned
-    // intent can enter cleanup. A stop keeps it for process-death recovery.
-    if (!published) await store.abandon(write, guards);
-  }
 }
 
 type PolicyAuthority = Extract<ProviderRouteApproval['authority'], { kind: 'policy' }>;

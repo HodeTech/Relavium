@@ -144,6 +144,19 @@ wait clock specified by the surface language.
 
 ## Model picker and preferences
 
+For a local server, select **Connect a local server** in `/providers`.
+Supply a new provider ID, the literal loopback API base, the exact
+chat model ID and its context and output limits. Review the destination
+before approving it. **Refresh account models** asks the approved
+endpoint for its account listing. **Choose a default model** records the
+specific reviewed deployment for new chats. Portable definitions support
+additional profiles and named routes through **Import a provider definition**.
+
+An approved custom route keeps its own key binding and account observations.
+The model picker distinguishes matching upstream IDs on different routes.
+An active chat keeps its reviewed destination fingerprint over restart and
+uses the new destination only after the operator selects it again.
+
 - Open from the prepared local projection on the current or default model. Keep
   focus by provider-qualified identity through refresh or filter, with a stable
   nearest-row fallback when it disappears. The first frame is usable with cached

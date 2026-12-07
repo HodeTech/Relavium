@@ -17,6 +17,7 @@ import { FS_ROOT_LIMITS } from './fs-root-limits.js';
 import { foldPathComponent } from './fs-path-component.js';
 import { OperatorNotesSchema } from './notes.js';
 import { OperatorSkillsSchema } from './skills.js';
+import { ReviewedModelDeploymentSchema } from './reviewed-model-deployment.js';
 export { FS_ROOT_LIMITS } from './fs-root-limits.js';
 import { CHAT_MODES, FS_SCOPE_TIERS, ON_EXCEED_ACTIONS, REASONING_EFFORTS } from './constants.js';
 
@@ -304,6 +305,7 @@ export const GlobalConfigSchema = z
         // wizard so a next-session chat over a live-discovered id whose spelling the prefix map cannot place (e.g.
         // `chatgpt-4o-latest`) still resolves its provider. Absent ⇒ fall back to prefix/catalog inference.
         default_provider: ProviderSchema.optional(),
+        default_model_deployment: ReviewedModelDeploymentSchema.optional(),
         standard_env_key_consent: z
           .object({
             anthropic: z.literal('ANTHROPIC_API_KEY').optional(),
@@ -367,6 +369,16 @@ export const GlobalConfigSchema = z
         delegation_child_max_total_tokens: nonNegativeInt.optional(),
       })
       .strict()
+      .refine(
+        (prefs) =>
+          prefs.default_model_deployment === undefined ||
+          (prefs.default_model_deployment.model === prefs.default_model &&
+            prefs.default_model_deployment.provider === prefs.default_provider),
+        {
+          path: ['default_model_deployment'],
+          message: 'Select the deployment for the configured default provider and model.',
+        },
+      )
       .optional(),
     // The optional second-model reviewer (ADR-0158 section 9): operator-only. It is declared in no other schema, so a project or workspace file that
     // names it fails the strict parse; no flag, environment variable, tool or model reads or changes it.

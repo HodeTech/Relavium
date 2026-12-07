@@ -173,6 +173,34 @@ describe('the rows of the first step', () => {
     expect(rows.at(-1)?.reason).toBe('current · no key for Gemini');
   });
 
+  it('keeps equal upstream IDs separate and marks only the selected route fingerprint', () => {
+    const base = model('Lab/Model', 'local-lab');
+    const east = {
+      ...base,
+      routeId: 'east',
+      deployment: {
+        provider: 'local-lab',
+        model: base.modelId,
+        route: 'east',
+        routeKey: 'a'.repeat(64),
+      },
+    };
+    const west = {
+      ...base,
+      routeId: 'west',
+      deployment: { ...east.deployment, route: 'west', routeKey: 'b'.repeat(64) },
+    };
+    const entries = [east, west];
+    const rows = modelRows(entries, base.modelId, NAME, base.provider, west.deployment);
+    expect(rows[0]?.id).not.toBe(rows[1]?.id);
+    expect(rows[0]?.detail).not.toContain('current');
+    expect(rows[1]?.detail).toContain('current');
+    const changed = { ...west.deployment, routeKey: 'c'.repeat(64) };
+    const stale = modelRows(entries, base.modelId, NAME, base.provider, changed);
+    expect(stale.some(({ detail }) => detail?.includes('current'))).toBe(false);
+    expect(choiceOf(west, {})).toMatchObject({ deployment: west.deployment });
+  });
+
   it('a dated pin whose row the catalog collapsed onto its rolling alias is marked on the alias; an id that is not listed marks nothing', () => {
     const entries = [model('claude-sonnet-4-5', 'anthropic')];
     expect(markedCurrent(entries, 'claude-sonnet-4-5-20250929')).toBe('claude-sonnet-4-5');

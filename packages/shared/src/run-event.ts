@@ -26,6 +26,7 @@ import {
   TOOL_ACTION_CLASSES,
 } from './constants.js';
 import { SessionToolHistorySchema } from './session-content.js';
+import { ReviewedModelDeploymentSchema } from './reviewed-model-deployment.js';
 import { GateTypeSchema, TimeoutActionSchema } from './node.js';
 
 /**
@@ -192,6 +193,7 @@ export const SessionContextSchema = z.object({
     .optional(),
   gitRef: nonEmptyString.optional(),
   fsScopeTier: z.enum(FS_SCOPE_TIERS),
+  modelDeployment: ReviewedModelDeploymentSchema.optional(),
   // Legacy durable contexts remain readable; new invocation data is transient (ADR-0060).
   variables: z.record(z.string(), z.string()).optional(),
 });

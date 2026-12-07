@@ -11,7 +11,7 @@ import {
   type ProviderDefinitionV1,
   type ProviderRouteApprovalAuthority,
 } from '@relavium/shared/provider-definition';
-import { and, desc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import { ProviderDraftStorageError, verifyRegistryUuid } from './provider-registry-error.js';
@@ -299,17 +299,22 @@ function hasApprovalTable(db: Db | TxDb): boolean {
   return false;
 }
 
-function currentDraftRow(db: Db | TxDb, provider: string): DraftRow | undefined {
+function hasDraftTable(db: Db | TxDb): boolean {
   if (!tableExists(db, 'provider_definition_drafts')) {
     if (tableExists(db, '__drizzle_migrations') && recordedMigration(db, DRAFT_MIGRATION))
       throw new ProviderDraftStorageError();
-    return undefined;
+    return false;
   }
   requireTableColumns(
     db,
     'provider_definition_drafts',
     Object.values(getTableColumns(providerDefinitionDrafts)).map(({ name }) => name),
   );
+  return true;
+}
+
+function currentDraftRow(db: Db | TxDb, provider: string): DraftRow | undefined {
+  if (!hasDraftTable(db)) return undefined;
   return db
     .select(draftColumns)
     .from(providerDefinitionDrafts)
@@ -530,6 +535,60 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
     hasOwnedClient(db) ? withOwnedSqlite(operation) : operation();
 
   return {
+    /** One local snapshot for the connection and model browsers. Approvals are evidence, not a live key check. */
+    list() {
+      return owned(() =>
+        db.transaction((tx) => {
+          if (!hasDraftTable(tx)) return [];
+          const drafts = tx
+            .select(draftColumns)
+            .from(providerDefinitionDrafts)
+            .orderBy(asc(providerDefinitionDrafts.providerId))
+            .all()
+            .map(readDraft);
+          const approvals = new Map<string, Map<string, ProviderRouteApproval>>();
+          if (drafts.length > 0 && hasApprovalTable(tx)) {
+            const draftById = new Map(drafts.map((draft) => [draft.definition.id, draft]));
+            const newest = tx
+              .select({
+                providerId: providerRouteApprovals.providerId,
+                routeId: providerRouteApprovals.routeId,
+                revision: sql<number>`max(${providerRouteApprovals.revision})`.as(
+                  'latest_revision',
+                ),
+              })
+              .from(providerRouteApprovals)
+              .groupBy(providerRouteApprovals.providerId, providerRouteApprovals.routeId)
+              .as('latest');
+            const rows = tx
+              .select(approvalColumns)
+              .from(providerRouteApprovals)
+              .innerJoin(
+                newest,
+                and(
+                  eq(providerRouteApprovals.providerId, newest.providerId),
+                  eq(providerRouteApprovals.routeId, newest.routeId),
+                  eq(providerRouteApprovals.revision, newest.revision),
+                ),
+              )
+              .all();
+            for (const row of rows) {
+              const draft = draftById.get(row.providerId);
+              if (draft === undefined) throw new ProviderDraftStorageError();
+              const routes =
+                approvals.get(row.providerId) ?? new Map<string, ProviderRouteApproval>();
+              routes.set(row.routeId, readApproval(row, draft));
+              approvals.set(row.providerId, routes);
+            }
+          }
+          return drafts.map((draft) => ({
+            draft,
+            approvals:
+              approvals.get(draft.definition.id) ?? new Map<string, ProviderRouteApproval>(),
+          }));
+        }),
+      );
+    },
     inspect(provider: string, route?: string, registryScope?: string) {
       const snapshot = owned(() =>
         db.transaction((tx) =>

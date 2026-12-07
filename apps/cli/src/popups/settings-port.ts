@@ -133,6 +133,7 @@ export type ModeSettingsPort = ChatModeMember | HomeModeMember;
 export interface ModelChoice {
   readonly modelId: string;
   readonly provider: ProviderId;
+  readonly deployment?: import('@relavium/shared/provider-definition').ReviewedModelDeployment;
   readonly reasoningEffort?: ReasoningEffort;
 }
 
@@ -190,6 +191,8 @@ export interface ModelsSettingsPort {
    * the catalog says of the model (ADR-0059). Absent or `undefined` ⇒ the provider is the one the default model's catalog row names.
    */
   readonly defaultProvider?: (() => string | undefined) | undefined;
+  readonly currentDeployment?: () => ModelChoice['deployment'];
+  readonly defaultDeployment?: () => ModelChoice['deployment'];
   /**
    * A chat's: the reasoning tier new chats start with today (`undefined`: the provider's default). With {@link defaultModel} and
    * {@link defaultProvider} it lets the second step know that `New chats` would save what is already the default, which changes nothing: the popup

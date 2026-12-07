@@ -78,6 +78,7 @@ import {
   AUTO_RISKS_VERSION,
   DELEGATION_DELIVERY_MAX_CHARS,
   REASONING_EFFORTS,
+  isBuiltInLlmProviderId,
   type AgentSessionRecord,
   type Memory,
   type ReasoningEffort,
@@ -114,6 +115,7 @@ import {
   type ModelsSettingsPort,
   type SettingsMembers,
   type SettingsPort,
+  type ModelChoice,
 } from '../popups/settings-port.js';
 import { releaseHeldEstimates } from '../chat/cost-release.js';
 import {
@@ -245,6 +247,7 @@ import { loadUserPricingOverlay, readUserPricingOverlay } from '../engine/pricin
 import { mcpSkippedLines, surfaceMcpSkipped } from '../engine/mcp-servers.js';
 import {
   createProviderResolver,
+  bindSessionModelDeployment,
   missingKeyMessage,
   providerDisplayName,
   providerHasKey,
@@ -353,6 +356,7 @@ export interface ChatCommandArgs extends InstructionFlags {
   readonly agent: string | undefined;
   readonly model?: string;
   readonly provider?: ProviderId;
+  readonly route?: string;
   readonly print?: string;
   /** `--mode` of a one-shot run (ADR-0174 §3.5): absent or `ask` is the read-only turn; `auto` acts on its own with every hard stop refused. */
   readonly mode?: 'ask' | 'auto';
@@ -369,6 +373,7 @@ export interface ChatCommandArgs extends InstructionFlags {
 export interface ReseatTarget {
   readonly modelId: string;
   readonly provider: ProviderId;
+  readonly deployment?: import('@relavium/shared/provider-definition').ReviewedModelDeployment;
   /**
    * The reasoning-effort tier the picker's effort sub-step chose ([ADR-0066](../../../../docs/decisions/0066-normalized-reasoning-effort-control.md)),
    * bound onto the reseated agent. Present only when the picked model supports reasoning; absent ⇒ the reseat drops
@@ -403,6 +408,7 @@ export interface ChatModelsPort extends ModelCatalogPort {
     modelId: string,
     provider: ProviderId,
     reasoningEffort?: ReasoningEffort,
+    deployment?: ModelChoice['deployment'],
   ) => Promise<{ readonly durability: 'confirmed' | 'unconfirmed' }>;
 }
 
@@ -438,7 +444,7 @@ function buildChatModelsPort(
  */
 function chatModelsSettings(
   picker: ChatModelsPort | undefined,
-  built: Pick<BuiltChatSession, 'agent' | 'notes'>,
+  built: Pick<BuiltChatSession, 'agent' | 'notes' | 'context'>,
   store: Pick<ChatStoreController, 'getSnapshot'>,
   setEffort: (effort: ReasoningEffort) => void,
   save: Omit<DefaultModelSaveOptions, 'write'>,
@@ -455,9 +461,13 @@ function chatModelsSettings(
     refresh: picker.refresh,
     current: () => built.agent.model,
     currentProvider: () => built.agent.provider,
+    currentDeployment: () => built.context.modelDeployment,
     currentEffort: () => store.getSnapshot().reasoningEffort,
     defaultModel: save.readEffective,
     defaultProvider: readDefaultProvider,
+    ...(save.readEffectiveDeployment === undefined
+      ? {}
+      : { defaultDeployment: save.readEffectiveDeployment }),
     defaultEffort: readDefaultEffort,
     providerName: providerDisplayName,
     notesForThisChat: () => built.notes?.modelContextEnabled === true,
@@ -1085,7 +1095,7 @@ async function chatCommandBody(
   // Credential construction/admission precedes session history, including native binding refusals.
   const keys = deps.resolveKeys?.(undefined, loadedConfig, interactive);
   const providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
-  const selected = resolveEntryModel(candidates, providers);
+  const selected = resolveEntryModel(candidates, providers, args.route);
   const setupNeeded =
     interactive && selected === undefined && keys?.prepareInteractiveSetup !== undefined;
   // An explicit agent or saved model must resolve before the automatic
@@ -1103,7 +1113,13 @@ async function chatCommandBody(
         })
       : undefined;
   if (startupAgent !== undefined) {
-    const unavailable = unavailableProviderConnection(startupAgent.agent, providers);
+    const unavailable = unavailableProviderConnection(
+      startupAgent.agent,
+      bindSessionModelDeployment(
+        providers,
+        args.agent === undefined ? config.chat.defaultDeployment : undefined,
+      ),
+    );
     if (unavailable !== undefined)
       throw new CliError(
         'invalid_invocation',
@@ -1129,7 +1145,11 @@ async function chatCommandBody(
   try {
     const mcpSecretResolver =
       deps.mcpSecretResolver ?? keys?.mcpSecretResolver ?? createMcpSecretResolver(deps.io.env);
-    if (setupNeeded && keys?.prepareInteractiveSetup !== undefined) {
+    if (
+      setupNeeded &&
+      keys?.prepareInteractiveSetup !== undefined &&
+      config.chat.defaultDeployment === undefined
+    ) {
       const setup = await keys.prepareInteractiveSetup(
         ownership,
         earlyOpened?.db,
@@ -1156,7 +1176,7 @@ async function chatCommandBody(
       earlyOpened === undefined
         ? loadUserPricingOverlay(homeDir, deps.io, deps.invocation)
         : readUserPricingOverlay(earlyOpened.db);
-    if (selected !== undefined) {
+    if (selected !== undefined && isBuiltInLlmProviderId(selected.provider)) {
       const current = catalogModel(selected.modelId);
       if (current !== undefined && current.provider !== selected.provider)
         throw new CliError(
@@ -1214,6 +1234,7 @@ async function chatCommandBody(
               : {
                   defaultModel: selected.modelId,
                   defaultProvider: selected.provider,
+                  defaultDeployment: selected.deployment,
                   defaultModelSource: 'none',
                 }),
             defaultMode: start.loaded.config.chat.defaultMode,
@@ -1754,6 +1775,7 @@ async function chatResumeCommandBody(
       if (
         chatIsInteractive(deps.io, deps.global) &&
         keys?.prepareInteractiveSetup !== undefined &&
+        loaded.session.context.modelDeployment === undefined &&
         unavailableProviderConnection(savedAgent, providers) === undefined
       ) {
         await keys.prepareInteractiveSetup(
@@ -4456,6 +4478,7 @@ export function createChatLineHandler(
             modeControl.onSetEffort,
             {
               readEffective: () => readLiveConfig().config.chat.defaultModel,
+              readEffectiveDeployment: () => readLiveConfig().config.chat.defaultDeployment,
               closing: noticesStopped,
               failure: (cause) => workOwner?.failure(cause),
             },
@@ -4540,7 +4563,7 @@ interface FreshChatWiringDeps {
   readonly altScreen?: boolean | undefined;
 }
 
-type ClearAgentBinding = Pick<BuiltChatSession, 'agent' | 'modelOrigin'>;
+type ClearAgentBinding = Pick<BuiltChatSession, 'agent' | 'modelOrigin' | 'context'>;
 
 async function buildFreshChatWiring(
   deps: FreshChatWiringDeps,
@@ -4600,6 +4623,9 @@ async function buildFreshChatWiring(
         ? {}
         : { maxTokensEstimate: deps.maxTokensEstimate }),
       agent: binding.agent,
+      ...(binding.context.modelDeployment === undefined
+        ? {}
+        : { modelDeployment: binding.context.modelDeployment }),
       boundModelOrigin: binding.modelOrigin ?? 'repository',
       agentRef: undefined,
       cwd: deps.cwd,
@@ -4993,7 +5019,11 @@ async function buildReseatWiring(
   // The record the resumed session rebinds from: the just-ended row with the model-swapped agent snapshot.
   // (The row's own `modelId` FK column stays as-is — per-message/session `modelId` attribution is deferred with
   // the 2.6.C cost breakdown; see persister.ts. `reconstructSessionState` reads only the transcript + cost here.)
-  const record: AgentSessionRecord = { ...loaded.session, agentSnapshot: newAgent };
+  const record: AgentSessionRecord = {
+    ...loaded.session,
+    agentSnapshot: newAgent,
+    context: { ...loaded.session.context, modelDeployment: target.deployment },
+  };
   if (record.context.workingDir !== deps.global.cwd)
     start = deps.startingModes.resolve(record.context.workingDir);
   // Re-read the user-pricing overlay FRESH from the shared db (mirrors buildFreshChatWiring) so a mid-session

@@ -13,6 +13,10 @@ import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
 import type { InvocationWorkOwner } from '../process/invocation-work-owner.js';
+import {
+  connectionRouteLabel,
+  type ProviderConnectionInventory,
+} from '../providers/connection-inventory.js';
 import { writeRecordLines } from '../render/records.js';
 import { stripTerminalControls } from '../render/tui/chat-projection.js';
 import {
@@ -56,6 +60,7 @@ export interface ProviderCommandDeps {
   readonly store: ProviderStore;
   readonly keychain: KeychainStore;
   readonly resolver: ProviderResolver;
+  readonly listConnections?: () => readonly ProviderConnectionInventory[];
   /** Read the API key (from stdin in production) — injected so tests supply a fixed key, never a real one. */
   readonly readSecret: () => Promise<string>;
   /** The invocation's global options — read by `provider list` for the `--json` machine-output contract (2.5.G S11,
@@ -171,6 +176,7 @@ function cleanDetail(text: string): string {
 
 async function providerList(args: ProviderCommandArgs, deps: ProviderCommandDeps): Promise<void> {
   const providers = deps.store.list();
+  const connections = deps.listConnections?.() ?? [];
   // Probe each provider up front (only when --verify) so the human + --json branches share one outcome set. Run the
   // probes CONCURRENTLY (each bounded by validateProviderKey's own timeout + AbortController) so the worst case is
   // ONE timeout, not N serialized — the output order is still the deterministic `providers` order (the outcomes are
@@ -188,23 +194,30 @@ async function providerList(args: ProviderCommandArgs, deps: ProviderCommandDeps
   if (deps.global.json) {
     // ADR-0049 read-command NDJSON, key-free by construction (only the keychain-ref-derived `keySet` + the
     // redacted verify state, NEVER the key). `verified`/`verifyDetail` are `null` unless --verify was passed.
-    writeRecordLines(
-      deps.io,
-      providers.map((p) => {
-        const outcome = outcomes.get(p.name);
-        return {
-          name: p.name,
-          baseUrl: p.baseUrl,
-          keySet: p.apiKeyKeychainRef !== undefined,
-          verified: outcome?.verified ?? null,
-          verifyDetail: outcome?.detail ?? null,
-        };
-      }),
-    );
+    const legacy = providers.map((provider) => {
+      const outcome = outcomes.get(provider.name);
+      return {
+        name: provider.name,
+        baseUrl: provider.baseUrl,
+        keySet: provider.apiKeyKeychainRef !== undefined,
+        verified: outcome?.verified ?? null,
+        verifyDetail: outcome?.detail ?? null,
+      };
+    });
+    writeRecordLines(deps.io, [
+      ...legacy,
+      ...connections.map((provider) => ({
+        ...provider,
+        baseUrl: null,
+        keySet: null,
+        verified: null,
+        verifyDetail: null,
+      })),
+    ]);
     return;
   }
 
-  if (providers.length === 0) {
+  if (providers.length === 0 && connections.length === 0) {
     deps.io.writeOut(
       'No providers registered. Add a key with `relavium provider set-key <name>`.\n',
     );
@@ -218,6 +231,17 @@ async function providerList(args: ProviderCommandArgs, deps: ProviderCommandDeps
     const status = statusColumn(p, args.verify === true, outcomes.get(p.name));
     deps.io.writeOut(`${p.name}\t${stripInline(p.baseUrl)}\t[${status}]\n`);
   }
+  for (const provider of connections) {
+    for (const route of provider.routes) {
+      deps.io.writeOut(
+        `${provider.name}\t${route.id} · ${route.protocol}\t[${connectionRouteLabel(route.state)}]\n`,
+      );
+    }
+  }
+  if (args.verify === true && connections.length > 0)
+    deps.io.writeOut(
+      'Check an imported route with `relavium provider test <name> --route <route>`.\n',
+    );
 }
 
 /** The bracketed status column of a `provider list` row: the offline key-set marker, or — under `--verify` — the

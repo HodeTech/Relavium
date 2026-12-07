@@ -42,6 +42,11 @@ import {
 import { NATIVE_PROMPT_BACK, type NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { framedFlow, type FramedDone, type FramedFlow } from './framed-flow.js';
 import {
+  ADD_LOCAL_PROVIDER,
+  IMPORT_PROVIDER,
+  type createPortableProviderSetup,
+} from './portable-provider-setup.js';
+import {
   CANCELLED,
   consent,
   unavailable,
@@ -74,6 +79,7 @@ export interface ProviderSetupDeps {
     assertAdmitting: () => void,
   ) => Promise<ConfigWriteResult>;
   readonly wizard: Omit<OnboardingDeps, 'resolver' | 'initialProvider'>;
+  readonly portable?: ReturnType<typeof createPortableProviderSetup>;
   /**
    * Draw the setup as the Home's `/providers` POPUP (ADR-0148 §1, ADR-0146 §6): the rail `Provider · Key · Done`, `Esc` steps back, a persistent
    * Done step, the environment-key consent's `Use it` guarded, the words of the popup. Absent ⇒ the CARD: the stand-alone chat's pre-chat mount,
@@ -474,18 +480,40 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     };
 
     /** The row the person picked in the explicit list; `undefined` when they closed it, or the row is gone. */
-    const pickFromList = async (): Promise<Observation | undefined> => {
-      const selected = await entry.select({
+    const pickFromList = () => {
+      const connections = deps.portable?.list() ?? [];
+      const prompts = firstRun ? skipEntry : entry;
+      return prompts.select({
         // The popup's list reads as the first run's first screen (ADR-0146 §6, "one first screen, not two"); a card keeps its title.
         message: popup ? 'Which provider?' : 'Providers',
-        options: observations.map(({ id, availability }) => ({
-          value: id,
-          label: KNOWN_PROVIDERS[id].displayName,
-          hint: providerRowHint(availability),
-        })),
+        options: [
+          ...observations.map(({ id, availability }) => ({
+            value: id,
+            label: KNOWN_PROVIDERS[id].displayName,
+            hint: providerRowHint(availability),
+          })),
+          ...connections.map(({ name, displayName, routes }) => ({
+            value: name,
+            label: displayName,
+            hint: `${routes.length} ${routes.length === 1 ? 'route' : 'routes'}`,
+          })),
+          ...(deps.portable === undefined
+            ? []
+            : [
+                {
+                  value: ADD_LOCAL_PROVIDER,
+                  label: 'Connect a local server',
+                  hint: 'OpenAI-compatible API',
+                },
+                {
+                  value: IMPORT_PROVIDER,
+                  label: 'Import a provider definition',
+                  hint: 'TOML or YAML',
+                },
+              ]),
+        ],
+        ...(firstRun ? { escape: 'back' as const } : {}),
       });
-      if (typeof selected !== 'string' || signal.aborted) return undefined;
-      return observations.find(({ id }) => id === selected);
     };
 
     /** An environment source that is present and not yet allowed, by whether the person already said `Not now` to it this process. */
@@ -557,14 +585,42 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       }
       if (availability.status === 'unavailable') return await settleKeychainDown(id, exit);
       if (availability.status === 'usable') return await settleUsable(id, availability);
-      return await manual(mode === 'automatic' ? undefined : id, exit);
+      return await manual(
+        mode === 'automatic' && deps.portable === undefined ? undefined : id,
+        exit,
+      );
     };
 
     /** The explicit list: a row's step, and back to the list when that step steps back. */
     const fromTheList = async (): Promise<ProviderSetupOutcome> => {
       for (;;) {
-        const chosen = await pickFromList();
-        if (chosen === undefined) return CANCELLED;
+        const selected = await pickFromList();
+        if (typeof selected !== 'string' || signal.aborted) {
+          if (firstRun && selected === NATIVE_PROMPT_BACK) personSkipped = true;
+          return CANCELLED;
+        }
+        const chosen = observations.find(({ id }) => id === selected);
+        if (chosen === undefined) {
+          if (deps.portable === undefined) return CANCELLED;
+          const result = await deps.portable.open(selected, {
+            flow,
+            prompt: framed?.at(0) ?? deps.flow,
+            signal,
+            assertAdmitting,
+          });
+          if (result !== undefined && result.kind !== 'cancelled') {
+            await showDone({
+              message:
+                result.kind === 'ephemeral'
+                  ? 'Model selected for this invocation.'
+                  : 'Default model saved.',
+              skipped: [KEY_STEP],
+            });
+            return { status: 'ready', changed: true };
+          }
+          if (signal.aborted) return CANCELLED;
+          continue;
+        }
         const outcome = await settle(chosen, fromList);
         if (outcome !== NATIVE_PROMPT_BACK) return outcome;
       }
@@ -581,6 +637,8 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       if (mode === 'explicit') return await fromTheList();
       const chosen = firstNeedingAttention();
       if (chosen === undefined) return CANCELLED;
+      if (deps.portable !== undefined && chosen.availability.status === 'missing')
+        return await fromTheList();
       const outcome = await settle(chosen, first);
       if (outcome !== NATIVE_PROMPT_BACK) return outcome;
       // A step back from the first step, where there is nothing before it (the consent, the keychain step, or a custom endpoint's key asked

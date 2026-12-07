@@ -1,0 +1,148 @@
+import { join } from 'node:path';
+import { setImmediate, setTimeout } from 'node:timers/promises';
+import { openExistingRegistryWriter } from '@relavium/db';
+import {
+  createProviderKeyStore,
+  ProviderKeyStorageUpgradeRequired,
+} from '@relavium/db/provider-keys';
+
+import { approvalRegistryState } from '../providers/approval-registry.js';
+import { containsCredentialText } from '../providers/definition-text-safety.js';
+import {
+  hasSupportedKeyStorage,
+  providerKeyRegistryScope,
+  sameRegistry,
+} from '../providers/draft-registry.js';
+import { claimProviderKeys } from '../providers/provider-key-claim.js';
+import { cleanKeys, persistKey, validKey } from '../providers/provider-key-operations.js';
+import { prepareProviderRouteReview } from '../providers/route-preview.js';
+import type { PortableProviderPrompt } from './portable-provider-setup.js';
+
+export async function changePortableProviderKey(
+  directory: string,
+  provider: string,
+  route: string,
+  action: 'key' | 'remove_key',
+  ui: PortableProviderPrompt,
+): Promise<void> {
+  ui.assertAdmitting();
+  const registry = approvalRegistryState(directory);
+  if (registry.kind !== 'regular') {
+    ui.flow.note('The provider registry is unavailable.');
+    return;
+  }
+  const scope = providerKeyRegistryScope(registry);
+  if (scope === undefined || !hasSupportedKeyStorage(directory)) {
+    ui.flow.note('Keychain custody is unavailable for this registry.');
+    return;
+  }
+  const verifyRegistry = () => sameRegistry(registry, approvalRegistryState(directory));
+  const opened = openExistingRegistryWriter(join(directory, 'history.db'));
+  const store = createProviderKeyStore(opened.db, scope);
+  const subject = { provider, route };
+  try {
+    if (!verifyRegistry()) return;
+    const { snapshot, binding, latestRevision } = store.inspect(subject);
+    const { draft, approval } = snapshot ?? {};
+    const preview =
+      draft === undefined ? undefined : prepareProviderRouteReview(draft.definition, route);
+    if (draft === undefined || preview === undefined || containsCredentialText(draft.definition)) {
+      ui.flow.note('The saved destination could not be read. Reopen this connection.');
+      return;
+    }
+    if (
+      action === 'key' &&
+      (approval?.draftRevision !== draft.revision ||
+        approval.routeKey !== preview.routeKey ||
+        approval.authority.kind !== 'interactive' ||
+        approval.authority.credentialSource !== 'keychain')
+    ) {
+      ui.flow.note('Approve this route for OS keychain custody before setting its key.');
+      return;
+    }
+    let key: string | undefined;
+    if (action === 'key') {
+      const answer = await ui.prompt.password({
+        message: `API key for ${provider} / ${route} (${preview.origin})`,
+        validate: (value) => (validKey(value) ? undefined : 'Enter a valid API key.'),
+        escape: 'back',
+      });
+      if (typeof answer !== 'string' || !validKey(answer)) return;
+      key = answer.trim();
+    } else {
+      const answer = await ui.prompt.select({
+        message: `Remove the saved key for ${provider} / ${route}?`,
+        initialValue: 'cancel',
+        options: [
+          { value: 'cancel', label: 'Keep key' },
+          { value: 'remove', label: 'Remove key', guarded: true },
+        ],
+        escape: 'back',
+      });
+      if (answer !== 'remove') return;
+    }
+    await setImmediate();
+    ui.assertAdmitting();
+    const claim = claimProviderKeys(directory, undefined, verifyRegistry);
+    if (claim.kind !== 'held') {
+      ui.flow.note('Could not acquire key custody. Wait for the current change and retry.');
+      return;
+    }
+    try {
+      const { createOsKeychainStore } = await import('../secrets/os-keychain.js');
+      const keychain = createOsKeychainStore(`relavium-provider-${scope}`);
+      const guards = {
+        verifyRegistry,
+        verifyClaim: claim.verify,
+        assertAdmitting: ui.assertAdmitting,
+        sleep: (ms: number) => setTimeout(ms, undefined, { signal: ui.signal }),
+      };
+      const version = {
+        ...subject,
+        expectedBindingRevision: binding?.revision ?? null,
+        expectedLatestRevision: latestRevision,
+      };
+      if (key !== undefined && approval !== undefined) {
+        const outcome = await persistKey(
+          store,
+          {
+            ...version,
+            routeKey: preview.routeKey,
+            definitionSha256: draft.definitionSha256,
+            draftRevision: draft.revision,
+            approvalRevision: approval.revision,
+            authority: approval.authority,
+          },
+          key,
+          keychain,
+          guards,
+        );
+        if (outcome.kind !== 'published') {
+          ui.flow.note('The key could not be saved. Check the keychain and review the route.');
+          return;
+        }
+        ui.flow.committedNote?.('API key saved in the OS keychain.');
+      } else {
+        const outcome = await store.revoke(version, guards, draft);
+        if (outcome.kind !== 'revoked' && outcome.kind !== 'unchanged') {
+          ui.flow.note('The key binding changed. Reopen this connection and try again.');
+          return;
+        }
+        ui.flow.committedNote?.(
+          outcome.kind === 'revoked'
+            ? 'API key binding removed.'
+            : 'No key is bound to this route.',
+        );
+      }
+      if (!ui.signal.aborted && !(await cleanKeys(store, subject, keychain, guards)))
+        ui.flow.note('Keychain cleanup is pending. Check keychain access and retry.');
+    } finally {
+      claim.close();
+    }
+  } catch (error) {
+    if (!(error instanceof ProviderKeyStorageUpgradeRequired)) throw error;
+    ui.flow.note('The registry needs a schema upgrade before it can store a key.');
+  } finally {
+    opened.sqlite.close();
+  }
+}

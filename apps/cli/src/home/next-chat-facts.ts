@@ -19,7 +19,11 @@ import type { HomeStatusFacts } from './home-status-facts.js';
 /** The three settings a chat's agent and its reasoning tier come from, in the shape the resolved `[chat]` block has them. */
 export type NextChatSettings = Pick<
   ResolvedChatConfig,
-  'defaultModel' | 'defaultProvider' | 'defaultModelSource' | 'reasoningEffort'
+  | 'defaultModel'
+  | 'defaultProvider'
+  | 'defaultDeployment'
+  | 'defaultModelSource'
+  | 'reasoningEffort'
 >;
 
 /**
@@ -39,9 +43,11 @@ export function nextChatSettings(
     fresh === undefined
       ? [startup.defaultModel, startup.defaultProvider]
       : [fresh, effective?.defaultProvider];
+  const deployment = fresh === undefined ? startup.defaultDeployment : effective?.defaultDeployment;
   return {
     defaultModel,
     defaultProvider,
+    ...(deployment === undefined ? {} : { defaultDeployment: deployment }),
     defaultModelSource:
       fresh === undefined ? startup.defaultModelSource : effective?.defaultModelSource,
     reasoningEffort: effective?.reasoningEffort ?? startup.reasoningEffort,

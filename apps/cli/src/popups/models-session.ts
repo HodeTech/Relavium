@@ -24,19 +24,20 @@
  * Nothing is written into the transcript or a Home notice: what applied is said on the host's channel (`SettingsPort.announce`).
  */
 
-import type { ModelCatalogEntry } from '@relavium/llm';
 import type { ReasoningEffort } from '@relavium/shared';
 
 import { ConfigError } from '../config/errors.js';
 import type { RefreshReport } from '../engine/model-refresh.js';
+import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import type { PopupContent, PopupForm } from './frame-model.js';
 import {
   alreadyDefaultAnnouncement,
   alreadyOnAnnouncement,
   choiceOf,
+  currentModelEntry,
   currentProviderOf,
   defaultModelAnnouncement,
-  markedCurrent,
+  modelRowId,
   MODELS_READ_FAILED,
   MODELS_REFRESH_ROW,
   MODELS_SETTINGS_FAILED,
@@ -67,12 +68,13 @@ const MISSING: PopupOpenResult = { opened: false, reason: 'closed' };
 interface InForce {
   readonly current: string | undefined;
   readonly provider: string | undefined;
+  readonly deployment: ModelChoice['deployment'];
   readonly effort: ReasoningEffort | undefined;
 }
 
 /** What the person chose on the first step: the model, the form the second step drew for it, and whether it is the model in force. */
 interface Chosen {
-  readonly entry: ModelCatalogEntry;
+  readonly entry: ModelPickerEntry;
   readonly form: PopupForm;
   readonly sameModel: boolean;
 }
@@ -82,6 +84,7 @@ function readInForce(models: ModelsSettingsPort): InForce | undefined {
     return {
       current: models.current(),
       provider: models.currentProvider(),
+      deployment: models.currentDeployment?.(),
       effort: models.currentEffort(),
     };
   } catch {
@@ -192,6 +195,7 @@ function savesNothing(
   try {
     if (models.defaultModel?.() !== choice.modelId) return false;
     if (defaultProviderOf(models, view, own) !== choice.provider) return false;
+    if (models.defaultDeployment?.()?.routeKey !== choice.deployment?.routeKey) return false;
     return choice.reasoningEffort === undefined
       ? true
       : models.defaultEffort !== undefined && models.defaultEffort() === choice.reasoningEffort;
@@ -240,7 +244,15 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
   let refreshing = false;
   let chosen: Chosen | undefined;
   const listed = (status: CatalogStatus): PopupContent =>
-    modelsListContent(view, inForce?.current, status, now(), models.providerName);
+    modelsListContent(
+      view,
+      inForce?.current,
+      status,
+      now(),
+      models.providerName,
+      inForce?.provider,
+      inForce?.deployment,
+    );
 
   /** The first step drawn again from the catalog as it is read now, the line above it saying `status`; a read that fails is the error state. */
   const reload = (context: PopupContext, status: CatalogStatus): void => {
@@ -289,74 +301,87 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
   // The popup opens on the model in force (ADR-0148 §3: a bare `Enter` chain changes nothing). A model that is in force but cannot be used now (its
   // key is gone) or is not listed has no row to stand on, and the first usable model must not stand in for it: the next `Enter` would open that
   // model's second step. It opens on the row that refreshes the list, which changes no setting.
-  const marked = markedCurrent(view.entries, inForce?.current);
-  const markedIsUsable = view.entries.some((entry) => entry.available && entry.modelId === marked);
-  const opened = host.openForUser(
-    modelsSpec(origin, models.scope, content, markedIsUsable ? marked : MODELS_REFRESH_ROW),
-    {
-      enter: (context, row) => {
-        if (inForce === undefined || context.stepIndex() !== MODELS_STEP.model) return;
-        // The list's own refresh row: every connected provider, now (one refresh at a time).
-        if (row?.id === MODELS_REFRESH_ROW) {
-          runRefresh(context, models.refresh, false);
-          return;
-        }
-        const entry = view.entries.find(
-          (candidate) => candidate.available && candidate.modelId === row?.id,
-        );
-        if (entry === undefined) return;
-        const marked = markedCurrent(view.entries, inForce.current);
-        const currentProvider = currentProviderOf(view.entries, inForce.current, inForce.provider);
-        const form = scopeForm({
-          entry,
-          scope: models.scope,
-          current: marked,
-          currentProvider,
-          defaultProvider:
-            models.scope === 'home'
-              ? currentProvider
-              : defaultProviderOf(models, view, currentProvider),
-          currentEffort: inForce.effort,
-          canSaveDefault: models.saveDefault !== undefined,
-          providerName: models.providerName,
-          notesForThisChat: models.notesForThisChat?.(),
-          notesForNewChats: notesForNewChatsOf(models),
-        });
-        chosen = { entry, form, sameModel: entry.modelId === marked };
-        if (context.setContent(MODELS_STEP.scope, form)) context.goToStep(MODELS_STEP.scope);
-      },
-      apply: (context, values) => {
-        const picked = chosen;
-        if (picked === undefined) return;
-        const choice = choiceOf(picked.entry, values);
-        // With no tier in force (the provider's own default) the form opens on a stand-in tier; for ANOTHER model the tier the form shows is
-        // the one that applies (ADR-0066 §6), but for the model in force a stand-in left alone changes nothing, and must not be said as a tier.
-        const standIn =
-          inForce?.effort === undefined &&
-          picked.form.tabs !== undefined &&
-          values.tab === picked.form.tabs.initial;
-        const same = unchanged(picked, values);
-        // Closed first: a reseat, a tier or a writer's card then has the screen, and the word on the hint row is drawn at once.
-        context.close();
-        if (scopeOfValues(models.scope, values) === 'this-chat') {
-          applyToThisChat(port, models, picked, choice, same, standIn);
-          return;
-        }
-        if (models.scope === 'home' && same) {
-          port.announce(alreadyDefaultAnnouncement(choice.modelId));
-          return;
-        }
-        // A chat's `New chats` for what already is the default of new chats changes nothing either: no write, no card, said so (OD-25).
-        const own = currentProviderOf(view.entries, inForce?.current, inForce?.provider);
-        if (models.scope === 'chat' && savesNothing(models, view, own, choice)) {
-          port.announce(alreadyDefaultAnnouncement(choice.modelId));
-          return;
-        }
-        // What the form shows is what is saved (ADR-0066 §6: the default model and its tier in one write), the stand-in tier included.
-        handOffDefault(port, models, choice);
-      },
-    },
+  const marked = currentModelEntry(
+    view.entries,
+    inForce?.current,
+    inForce?.provider,
+    inForce?.deployment,
   );
+  const initialRow = marked?.available === true ? modelRowId(marked) : MODELS_REFRESH_ROW;
+  const opened = host.openForUser(modelsSpec(origin, models.scope, content, initialRow), {
+    enter: (context, row) => {
+      if (inForce === undefined || context.stepIndex() !== MODELS_STEP.model) return;
+      // The list's own refresh row: every connected provider, now (one refresh at a time).
+      if (row?.id === MODELS_REFRESH_ROW) {
+        runRefresh(context, models.refresh, false);
+        return;
+      }
+      const entry = view.entries.find(
+        (candidate) => candidate.available && modelRowId(candidate) === row?.id,
+      );
+      if (entry === undefined) return;
+      const marked = currentModelEntry(
+        view.entries,
+        inForce.current,
+        inForce.provider,
+        inForce.deployment,
+      );
+      const currentProvider = currentProviderOf(view.entries, inForce.current, inForce.provider);
+      const form = scopeForm({
+        entry,
+        scope: models.scope,
+        current: marked?.modelId,
+        currentProvider,
+        currentDeployment: inForce.deployment,
+        defaultDeployment: models.defaultDeployment?.(),
+        defaultProvider:
+          models.scope === 'home'
+            ? currentProvider
+            : defaultProviderOf(models, view, currentProvider),
+        currentEffort: inForce.effort,
+        canSaveDefault: models.saveDefault !== undefined,
+        providerName: models.providerName,
+        notesForThisChat: models.notesForThisChat?.(),
+        notesForNewChats: notesForNewChatsOf(models),
+      });
+      chosen = {
+        entry,
+        form,
+        sameModel: marked !== undefined && modelRowId(entry) === modelRowId(marked),
+      };
+      if (context.setContent(MODELS_STEP.scope, form)) context.goToStep(MODELS_STEP.scope);
+    },
+    apply: (context, values) => {
+      const picked = chosen;
+      if (picked === undefined) return;
+      const choice = choiceOf(picked.entry, values);
+      // With no tier in force (the provider's own default) the form opens on a stand-in tier; for ANOTHER model the tier the form shows is
+      // the one that applies (ADR-0066 §6), but for the model in force a stand-in left alone changes nothing, and must not be said as a tier.
+      const standIn =
+        inForce?.effort === undefined &&
+        picked.form.tabs !== undefined &&
+        values.tab === picked.form.tabs.initial;
+      const same = unchanged(picked, values);
+      // Closed first: a reseat, a tier or a writer's card then has the screen, and the word on the hint row is drawn at once.
+      context.close();
+      if (scopeOfValues(models.scope, values) === 'this-chat') {
+        applyToThisChat(port, models, picked, choice, same, standIn);
+        return;
+      }
+      if (models.scope === 'home' && same) {
+        port.announce(alreadyDefaultAnnouncement(choice.modelId));
+        return;
+      }
+      // A chat's `New chats` for what already is the default of new chats changes nothing either: no write, no card, said so (OD-25).
+      const own = currentProviderOf(view.entries, inForce?.current, inForce?.provider);
+      if (models.scope === 'chat' && savesNothing(models, view, own, choice)) {
+        port.announce(alreadyDefaultAnnouncement(choice.modelId));
+        return;
+      }
+      // What the form shows is what is saved (ADR-0066 §6: the default model and its tier in one write), the stand-in tier included.
+      handOffDefault(port, models, choice);
+    },
+  });
   if (opened.opened && inForce !== undefined && first !== undefined)
     runRefresh(opened.context, models.refreshIfStale, true);
   return opened;

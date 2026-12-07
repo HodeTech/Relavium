@@ -532,6 +532,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
 export const OTHER_OPERATOR_SETTINGS = {
   'preferences.default_model': 'Models popup',
   'preferences.default_provider': 'Models popup',
+  'preferences.default_model_deployment': 'Models popup',
   'preferences.default_mode': 'Mode popup',
   'preferences.reasoning_effort': 'Models or Effort popup',
   'preferences.confinement': 'Permissions readout and file-only policy',

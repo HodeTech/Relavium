@@ -3,11 +3,16 @@ import {
   type ProviderDefinitionV1,
   type ProviderModelObservation,
 } from '@relavium/shared/provider-definition';
-import { SafeEgressError, type EgressDeps } from '@relavium/db';
+import {
+  createProviderObservationStore,
+  SafeEgressError,
+  type Db,
+  type EgressDeps,
+} from '@relavium/db';
 import { containsResolvedCredential } from '@relavium/llm/scrub-secrets';
 
 import { containsCredentialText } from './definition-text-safety.js';
-import { ProviderRouteAdmissionError } from './approved-route.js';
+import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './approved-route.js';
 import {
   createProviderRouteTransport,
   ProviderRouteCapacityError,
@@ -75,6 +80,53 @@ interface DiscoveryInput {
   readonly limits?: Exclude<Transport['limits'], undefined>;
   readonly signal?: AbortSignal;
   readonly work?: FetchWorkOptions;
+}
+
+export function discoverApprovedProviderModels(
+  connection: AdmittedProviderRoute,
+  signal: AbortSignal,
+  work?: FetchWorkOptions,
+) {
+  const limits = connection.limits;
+  return discoverRouteModels({
+    ...connection,
+    limits: {
+      ...(limits?.max_concurrency === undefined ? {} : { maxConcurrency: limits.max_concurrency }),
+      ...(limits?.request_timeout_ms === undefined
+        ? {}
+        : { deadlineMs: limits.request_timeout_ms }),
+      ...(limits?.stream_idle_ms === undefined ? {} : { idleMs: limits.stream_idle_ms }),
+      ...(limits?.max_response_bytes === undefined ? {} : { maxBytes: limits.max_response_bytes }),
+    },
+    signal,
+    ...(work === undefined ? {} : { work }),
+  });
+}
+
+export function recordReviewedProviderModels(
+  db: Db,
+  connection: AdmittedProviderRoute,
+  result: RouteDiscovery,
+  checkedAt: number,
+  signal: AbortSignal,
+): boolean {
+  return (
+    createProviderObservationStore(db).record(
+      {
+        providerUuid: connection.providerUuid,
+        routeId: connection.route.route,
+        approvalRevision: connection.approvalRevision,
+        bindingRevision: connection.keyBindingRevision ?? 0,
+      },
+      {
+        checkedAt,
+        status: result.kind,
+        ...('reason' in result ? { reason: result.reason } : {}),
+        models: result.kind === 'unsupported' ? [] : result.models,
+      },
+      (tx) => connection.assertSnapshot(tx, signal),
+    ) === 'stored'
+  );
 }
 
 class DiscoveryFailure extends Error {

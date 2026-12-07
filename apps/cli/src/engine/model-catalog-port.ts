@@ -1,6 +1,7 @@
 import { createModelCatalogStore, createProviderStore, type Db } from '@relavium/db';
 
 import { buildMergedCatalog, type MergedCatalogView } from './model-catalog-view.js';
+import { readReviewedModelChoices } from './reviewed-model-catalog-view.js';
 import { createModelRefreshService, type RefreshReport } from './model-refresh.js';
 import type { SessionWorkOwner } from '../chat/session-work-owner.js';
 import {
@@ -76,12 +77,15 @@ export function createModelCatalogPort(params: {
       const keyedProviders = new Set(
         KNOWN_PROVIDER_IDS.filter((id) => providerHasKey(params.providers, id)),
       );
-      return buildMergedCatalog({
+      const now = params.now();
+      const builtIn = buildMergedCatalog({
         rows: catalogStore.listAll(),
         providerSlug: (uuid) => slugByUuid.get(uuid) ?? uuid,
         keyedProviders,
-        now: params.now(),
+        now,
       });
+      const reviewed = readReviewedModelChoices(params.db, params.providers, now);
+      return { ...builtIn, entries: [...builtIn.entries, ...reviewed] };
     },
     refreshIfStale: () =>
       retain(() =>

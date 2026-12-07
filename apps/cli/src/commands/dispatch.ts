@@ -30,6 +30,7 @@ import { CliError, toCliError } from '../process/errors.js';
 import { assertInstructionFlags, type InstructionFlags } from '../instructions/options.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import { AUTO_RISKS_VERSION } from '@relavium/shared';
+import { ProviderRouteIdSchema } from '@relavium/shared/provider-definition';
 import { autoRisksCanonicalText } from '../chat/auto-risks-text.js';
 import { entryProvider } from './chat-entry-model.js';
 import { EMPTY_PRINT_PROMPT } from './chat-print.js';
@@ -43,6 +44,7 @@ import { Readable } from 'node:stream';
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
 import { InvocationWorkOwner } from '../process/invocation-work-owner.js';
 import { reviewedRouteOptions } from '../providers/reviewed-model-resolver.js';
+import { readConnectionInventory } from '../providers/connection-inventory.js';
 import { withSynchronousResource } from '../process/synchronous-resource.js';
 import {
   createNativeProcessController,
@@ -181,6 +183,7 @@ export function buildChatArgs(input: CommandInput): ChatCommandArgs {
   const agent = optString(input.options['agent']);
   const model = optString(input.options['model'])?.trim();
   const provider = optString(input.options['provider']);
+  const route = optString(input.options['route']);
   const print = optString(input.options['print']);
   const resume = boolFlag(input.options['continue']);
   if (resume && agent !== undefined)
@@ -193,12 +196,25 @@ export function buildChatArgs(input: CommandInput): ChatCommandArgs {
   if (resume && print !== undefined)
     throw new CliError('invalid_invocation', 'chat: --print cannot be combined with --continue.');
   if (model === '') throw new CliError('invalid_invocation', 'chat: --model needs a model id.');
+  if (
+    route !== undefined &&
+    (agent !== undefined ||
+      resume ||
+      model === undefined ||
+      provider === undefined ||
+      !ProviderRouteIdSchema.safeParse(route).success)
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'chat: --route needs a route ID with --provider and --model.',
+    );
   if (print?.trim() === '') throw new CliError('invalid_invocation', EMPTY_PRINT_PROMPT);
   const oneShotMode = oneShotModeArgs(input, print !== undefined);
   return {
     agent,
     ...(model === undefined ? {} : { model }),
     ...(provider === undefined ? {} : { provider: entryProvider(provider) }),
+    ...(route === undefined ? {} : { route }),
     ...(print === undefined ? {} : { print }),
     ...oneShotMode,
     ...instructionFlags(input),
@@ -962,6 +978,7 @@ async function withProviderDepsOwned(
       keychain,
       // Store-aware so `provider test` pings a custom `base_url` provider at its CUSTOM endpoint (2.5.G S9).
       resolver: createProviderResolver(ctx.io.env, keychain, { providerStore: store }),
+      listConnections: () => readConnectionInventory(db, Date.now()),
       readSecret:
         owner === undefined
           ? readSecretFromStdin

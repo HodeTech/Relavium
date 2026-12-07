@@ -380,6 +380,8 @@ export function providerRouteIdentity(route: ProviderRouteCoordinates) {
 }
 
 export const ProviderDigestSchema = z.string().regex(/^[a-f0-9]{64}$/u);
+export type { ReviewedModelDeployment } from './reviewed-model-deployment.js';
+
 export const ProviderCreditCapSchema = z
   .strictObject({
     provider: ProviderIdentitySchema,

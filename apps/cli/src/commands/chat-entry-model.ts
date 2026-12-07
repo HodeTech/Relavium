@@ -3,6 +3,7 @@ import { isBuiltInLlmProviderId } from '@relavium/shared';
 import {
   parseQualifiedModelReference,
   ProviderIdentitySchema,
+  ProviderRouteIdSchema,
   UpstreamModelIdSchema,
 } from '@relavium/shared/provider-definition';
 
@@ -22,6 +23,7 @@ import {
   providerKeyAvailability,
   providerKeyAvailabilityMessage,
   providerModelAvailable,
+  bindSessionModelDeployment,
   unavailableProviderMessage,
   type ProviderResolver,
 } from '../engine/providers.js';
@@ -117,7 +119,41 @@ export function entryModelCandidates(
 export function resolveEntryModel(
   candidates: readonly EntryModelSelection[] | undefined,
   providers: ProviderResolver,
+  route?: string,
 ): EntryModelSelection | undefined {
+  if (route !== undefined) {
+    const candidate = candidates?.length === 1 ? candidates[0] : undefined;
+    if (
+      candidate === undefined ||
+      isBuiltInLlmProviderId(candidate.provider) ||
+      !ProviderRouteIdSchema.safeParse(route).success
+    )
+      throw new CliError(
+        'invalid_invocation',
+        'chat: choose an exact custom provider, model and route.',
+      );
+    const reference = providers.inspectReviewedRoute?.(candidate.provider, route);
+    if (reference !== undefined) {
+      const deployment = {
+        provider: candidate.provider,
+        model: candidate.modelId,
+        route,
+        routeKey: reference.routeKey,
+      };
+      if (
+        providerModelAvailable(
+          bindSessionModelDeployment(providers, deployment),
+          candidate.provider,
+          candidate.modelId,
+        )
+      )
+        return { ...candidate, deployment };
+    }
+    throw new CliError(
+      'invalid_invocation',
+      'chat: this model has no usable connection on the selected route. Inspect the route with relavium provider explain.',
+    );
+  }
   if (candidates === undefined) return undefined;
   const observations = candidates.map((candidate) => {
     const availability = isBuiltInLlmProviderId(candidate.provider)

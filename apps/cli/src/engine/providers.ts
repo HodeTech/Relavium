@@ -4,7 +4,7 @@ import {
   type WorkflowDefinition,
   type WorkflowIssue,
 } from '@relavium/core';
-import type { EgressWorkOptions, ProviderStore } from '@relavium/db';
+import type { EgressWorkOptions, ProviderObservationKey, ProviderStore } from '@relavium/db';
 import {
   createCustomOpenAiProvider,
   defaultProviders,
@@ -19,6 +19,7 @@ import {
   type ProviderId,
 } from '@relavium/llm';
 import { isBuiltInLlmProviderId, type Agent } from '@relavium/shared';
+import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 
 import { CliError } from '../process/errors.js';
 import type { Surface } from '../render/surface.js';
@@ -51,7 +52,20 @@ import {
  * real `@napi-rs/keyring` store.
  */
 export interface ProviderResolver {
-  readonly resolveProvider: (id: ProviderId, model?: string) => LlmProvider | undefined;
+  readonly resolveProvider: (
+    id: ProviderId,
+    model?: string,
+    selected?: ReviewedModelDeployment,
+  ) => LlmProvider | undefined;
+  /** Local route and binding evidence only. The model browser never reads the credential. */
+  readonly inspectReviewedRoute?: (
+    id: ProviderId,
+    route: string,
+  ) => (ProviderObservationKey & { readonly routeKey: string }) | undefined;
+  readonly inspectModelDeployment?: (
+    id: ProviderId,
+    model: string,
+  ) => ReviewedModelDeployment | undefined;
   readonly keyFor: (id: ProviderId) => string;
   /** Boolean-only per-lookup resolution; unexpected native faults propagate. */
   readonly hasKey?: (id: ProviderId) => boolean;
@@ -147,6 +161,21 @@ export function providerModelAvailable(
   return isBuiltInLlmProviderId(provider)
     ? providerHasKey(resolver, provider)
     : resolver.resolveProvider(provider, model)?.id === provider;
+}
+
+/** Bind one exact deployment for the session. Other model references retain their own resolution. */
+export function bindSessionModelDeployment(
+  resolver: ProviderResolver,
+  deployment: ReviewedModelDeployment | undefined,
+): ProviderResolver {
+  if (deployment === undefined) return resolver;
+  return {
+    ...resolver,
+    resolveProvider: (provider, model) =>
+      provider === deployment.provider && model === deployment.model
+        ? resolver.resolveProvider(provider, model, deployment)
+        : resolver.resolveProvider(provider, model),
+  };
 }
 
 const RELAVIUM_PROVIDER_KEY_ENV_VARS = {
@@ -710,10 +739,10 @@ export function retainUnavailableProviders(
   if (unavailable.size === 0) return resolver;
   return {
     ...resolver,
-    resolveProvider: (provider, model) =>
+    resolveProvider: (provider, model, selected) =>
       unavailable.has(JSON.stringify([provider, model]))
         ? undefined
-        : resolver.resolveProvider(provider, model),
+        : resolver.resolveProvider(provider, model, selected),
   };
 }
 
@@ -890,8 +919,14 @@ export function createProviderResolver(
     };
   };
   return {
-    resolveProvider: (id, model) =>
-      isBuiltInLlmProviderId(id) ? adapters[id] : reviewed?.(id, model),
+    resolveProvider: (id, model, selected) =>
+      isBuiltInLlmProviderId(id) ? adapters[id] : reviewed?.(id, model, selected),
+    ...(reviewed === undefined
+      ? {}
+      : {
+          inspectReviewedRoute: reviewed.inspectRoute,
+          inspectModelDeployment: reviewed.inspectModel,
+        }),
     endpointKind: (id) =>
       !isBuiltInLlmProviderId(id) || adapters[id].customEndpoint === true ? 'custom' : 'official',
     endpointContext: (id) =>

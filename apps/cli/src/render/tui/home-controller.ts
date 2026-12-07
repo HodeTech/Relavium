@@ -324,6 +324,7 @@ export interface HomeChatSession {
    * catalog's row of the model in force can name another provider when two list the same id). Absent ⇒ the popup reads the catalog's.
    */
   readonly provider?: string;
+  readonly modelDeployment?: ReseatTarget['deployment'];
   /** Set the reasoning-effort tier (ADR-0066 §5) — the in-Home `/models` effort sub-step calls it on a SAME-model
    *  pick (a per-turn session override, NO reseat) + the `/effort` command. Absent ⇒ the effort sub-step is not
    *  offered. The current tier is read live from `store` (`ChatStoreSnapshot.reasoningEffort`), not tracked here. */
@@ -682,6 +683,7 @@ export interface HomeModelsPort {
   currentDefault: () => string | undefined;
   /** The provider the default is persisted with (`[chat].default_provider`), when one is set (the chat's `/models` judges "New chats" by it). */
   currentDefaultProvider?: (() => string | undefined) | undefined;
+  currentDefaultDeployment?: () => ReseatTarget['deployment'];
   /** The current resolved default reasoning-effort tier (ADR-0066 §6) — the `✓`/opening highlight of the bare-Home
    *  effort sub-step; `undefined` ⇒ none set (the sub-list opens on a neutral middle tier). */
   currentEffort: () => ReasoningEffort | undefined;
@@ -695,6 +697,7 @@ export interface HomeModelsPort {
     provider: ReseatTarget['provider'],
     reasoningEffort?: ReasoningEffort,
     chatDirectory?: string,
+    deployment?: ReseatTarget['deployment'],
   ) =>
     | void
     | { readonly durability: 'confirmed' | 'unconfirmed' }
@@ -4012,12 +4015,17 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (!present({ submitBusy: true })) return { kind: 'refused', reason: 'closing' };
     const result = await saveDefaultModel(
       {
-        write:
-          chatDirectory === undefined
-            ? port.writeDefault
-            : (model, provider, effort) =>
-                port.writeDefault(model, provider, effort, chatDirectory),
+        write: (model, provider, effort, deployment) => {
+          if (deployment !== undefined)
+            return port.writeDefault(model, provider, effort, chatDirectory, deployment);
+          return chatDirectory === undefined
+            ? port.writeDefault(model, provider, effort)
+            : port.writeDefault(model, provider, effort, chatDirectory);
+        },
         readEffective: port.currentDefault,
+        ...(port.currentDefaultDeployment === undefined
+          ? {}
+          : { readEffectiveDeployment: port.currentDefaultDeployment }),
         closing: () => exiting,
         failure: (cause) => deps.workOwner?.failure(cause),
       },
@@ -4104,6 +4112,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
                   ? state.status?.provider
                   : port.currentDefaultProvider?.(),
               currentEffort: port.currentEffort,
+              ...(port.currentDefaultDeployment === undefined
+                ? {}
+                : {
+                    currentDeployment: port.currentDefaultDeployment,
+                    defaultDeployment: port.currentDefaultDeployment,
+                  }),
               saveDefault: saveNextSessionDefault,
             },
           }),
@@ -4151,9 +4165,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         ...catalogOf(port),
         current: () => active.store.getSnapshot().state.model,
         currentProvider: () => active.provider,
+        currentDeployment: () => active.modelDeployment,
         notesForThisChat: () => active.reports?.notes?.notes.modelContextEnabled === true,
         defaultModel: port.currentDefault,
         defaultProvider: port.currentDefaultProvider,
+        ...(port.currentDefaultDeployment === undefined
+          ? {}
+          : { defaultDeployment: port.currentDefaultDeployment }),
         defaultEffort: port.currentEffort,
         currentEffort: () => active.store.getSnapshot().reasoningEffort,
         setEffort: active.onSetEffort,

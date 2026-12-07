@@ -721,7 +721,9 @@ export function createSessionPersister(
           // not stop a resume, and the first completed turn writes the same row.
           if (
             existing.agentSnapshot?.model !== deps.agent.model ||
-            existing.agentSnapshot?.provider !== deps.agent.provider
+            existing.agentSnapshot?.provider !== deps.agent.provider ||
+            existing.context.modelDeployment?.routeKey !==
+              persistenceContext.modelDeployment?.routeKey
           ) {
             try {
               deps.store.updateSession(record('active'));

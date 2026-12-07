@@ -26,6 +26,7 @@ import {
   type ReasoningEffort,
 } from '@relavium/shared';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
+import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 import type { ZodError } from 'zod';
 
 import { CliError } from '../process/errors.js';
@@ -115,6 +116,7 @@ export interface GlobalPreferenceWrite {
    *  (ADR-0059). The picker + wizard always write it TOGETHER with `defaultModel`; on its own it is still a real
    *  partial write (it updates just the provider, leaving the model unchanged), not a no-op. */
   readonly defaultProvider?: LlmProviderId;
+  readonly defaultDeployment?: ReviewedModelDeployment;
   readonly reasoningEffort?: ReasoningEffort;
 }
 
@@ -215,6 +217,7 @@ export function prepareGlobalPreferences(
   if (
     prefs.defaultModel === undefined &&
     prefs.defaultProvider === undefined &&
+    prefs.defaultDeployment === undefined &&
     prefs.reasoningEffort === undefined
   ) {
     return {
@@ -226,12 +229,17 @@ export function prepareGlobalPreferences(
     };
   }
   return preparePreferenceWrite(
-    (existing) => ({
-      ...existing.preferences,
-      ...(prefs.defaultModel === undefined ? {} : { default_model: prefs.defaultModel }),
-      ...(prefs.defaultProvider === undefined ? {} : { default_provider: prefs.defaultProvider }),
-      ...(prefs.reasoningEffort === undefined ? {} : { reasoning_effort: prefs.reasoningEffort }),
-    }),
+    (existing) => {
+      const next = { ...existing.preferences };
+      if (prefs.defaultModel !== undefined) next.default_model = prefs.defaultModel;
+      if (prefs.defaultProvider !== undefined) next.default_provider = prefs.defaultProvider;
+      if (prefs.defaultDeployment !== undefined)
+        next.default_model_deployment = prefs.defaultDeployment;
+      else if (prefs.defaultModel !== undefined || prefs.defaultProvider !== undefined)
+        delete next.default_model_deployment;
+      if (prefs.reasoningEffort !== undefined) next.reasoning_effort = prefs.reasoningEffort;
+      return next;
+    },
     home,
     targetPath,
     observer,

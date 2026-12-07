@@ -176,6 +176,9 @@ describe('provider draft registry', () => {
         revision: 2,
         authority: { credentialSource: 'environment' },
       });
+      const [listed] = second.list();
+      expect(listed?.draft).toEqual(staged.draft);
+      expect(listed?.approvals.get('default')).toMatchObject({ revision: 2 });
       expect(
         createProviderStore(left.db, { uuid: () => 'legacy-id', now }).get(proposal.id),
       ).toBeUndefined();
@@ -194,6 +197,7 @@ describe('provider draft registry', () => {
           })
           .run();
         expect(() => first.inspect(proposal.id, 'default')).toThrow(ProviderDraftStorageError);
+        expect(() => first.list()).toThrow(ProviderDraftStorageError);
         await expect(
           first.approveRoute({ ...candidate, expectedApprovalRevision: 2 }),
         ).rejects.toThrow(ProviderDraftStorageError);

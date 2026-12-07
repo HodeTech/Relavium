@@ -18,7 +18,11 @@ import { acquireCommandResource, withCommandLifetime } from '../process/command-
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from '../providers/approved-route.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
-import { discoverRouteModels, type RouteDiscovery } from '../providers/route-discovery.js';
+import {
+  discoverApprovedProviderModels,
+  recordReviewedProviderModels,
+  type RouteDiscovery,
+} from '../providers/route-discovery.js';
 import { writeRecordLines } from '../render/records.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import type { CommandInput, DispatchContext } from './input.js';
@@ -179,28 +183,7 @@ export async function providerRouteDiscoveryCommand(
         throw cause;
       }
     }
-    const limits = connection.limits;
-    const discover = () =>
-      discoverRouteModels({
-        ...connection,
-        ...(limits === undefined
-          ? { limits: {} }
-          : {
-              limits: {
-                ...(limits.max_concurrency === undefined
-                  ? {}
-                  : { maxConcurrency: limits.max_concurrency }),
-                ...(limits.request_timeout_ms === undefined
-                  ? {}
-                  : { deadlineMs: limits.request_timeout_ms }),
-                ...(limits.stream_idle_ms === undefined ? {} : { idleMs: limits.stream_idle_ms }),
-                ...(limits.max_response_bytes === undefined
-                  ? {}
-                  : { maxBytes: limits.max_response_bytes }),
-              },
-            }),
-        ...(owner === undefined ? {} : { signal: owner.signal, work: owner.work }),
-      });
+    const discover = () => discoverApprovedProviderModels(connection, signal, owner?.work);
     const startedAt = Date.now();
     const result = await (owner === undefined ? discover() : owner.work.retainWork(discover));
     owner?.assertAdmitting();
@@ -223,22 +206,7 @@ export async function providerRouteDiscoveryCommand(
           return { db: opened.db, close: () => opened.sqlite.close() };
         });
         try {
-          saved =
-            createProviderObservationStore(resource.db).record(
-              {
-                providerUuid: connection.providerUuid,
-                routeId: connection.route.route,
-                approvalRevision: connection.approvalRevision,
-                bindingRevision: connection.keyBindingRevision ?? 0,
-              },
-              {
-                checkedAt: startedAt,
-                status: result.kind,
-                ...('reason' in result ? { reason: result.reason } : {}),
-                models: result.kind === 'unsupported' ? [] : result.models,
-              },
-              (tx) => connection.assertSnapshot(tx, signal),
-            ) === 'stored';
+          saved = recordReviewedProviderModels(resource.db, connection, result, startedAt, signal);
         } finally {
           if (owned.commandLifetime === undefined) resource.close();
         }

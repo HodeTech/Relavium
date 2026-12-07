@@ -20,10 +20,11 @@
  * glyphs, answer chords and key tokens), whether it is drawn, filtered on or announced: a live model id or display name is a provider's text.
  */
 
-import { datedPinBase, type ModelCatalogEntry } from '@relavium/llm';
+import { datedPinBase } from '@relavium/llm';
 import type { ReasoningEffort } from '@relavium/shared';
 
 import { effortRowLabel, effortTiersFor, projectEffortToRow } from '../chat/effort-notice.js';
+import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import { formatPricePair, formatRefreshed } from '../render/notation.js';
 import type {
   PopupContent,
@@ -56,7 +57,8 @@ const UNAVAILABLE_SECTION_ID = 'unavailable-section';
  * A model's price: `$in / $out per M` (the one per-million notation of `render/notation.ts`, every digit the price has) from the effective
  * (user or catalog) pricing, or ADR-0064 §6's honest `no price — cost cap will not apply` when it is unknown: a session cap cannot bound it.
  */
-export function formatModelPrice(entry: ModelCatalogEntry): string {
+export function formatModelPrice(entry: ModelPickerEntry): string {
+  if (entry.routeId !== undefined && !entry.priceKnown) return 'price unverified';
   if (!entry.priceKnown || entry.pricing === undefined) return 'no price — cost cap will not apply';
   const { inputPerMtokMicrocents, outputPerMtokMicrocents } = entry.pricing;
   return formatPricePair(inputPerMtokMicrocents, outputPerMtokMicrocents);
@@ -135,8 +137,33 @@ function refreshRecoveryDetail(
 
 /** The catalog as the port reads it. */
 export interface CatalogView {
-  readonly entries: readonly ModelCatalogEntry[];
+  readonly entries: readonly ModelPickerEntry[];
   readonly refreshedAt: number | undefined;
+}
+
+export function modelRowId(entry: ModelPickerEntry): string {
+  if (entry.routeId === undefined) return entry.modelId;
+  return '\u0000' + JSON.stringify([entry.provider, entry.routeId, entry.modelId]);
+}
+
+export function currentModelEntry(
+  entries: readonly ModelPickerEntry[],
+  current: string | undefined,
+  provider?: string,
+  deployment?: ModelChoice['deployment'],
+): ModelPickerEntry | undefined {
+  if (current === undefined) return undefined;
+  const belongs = (entry: ModelPickerEntry): boolean =>
+    (provider === undefined || entry.provider === provider) &&
+    (deployment === undefined || entry.deployment?.routeKey === deployment.routeKey);
+  const exact = entries.filter((entry) => entry.modelId === current && belongs(entry));
+  if (exact.length > 0) return exact.length === 1 ? exact[0] : undefined;
+  const alias = datedPinBase(current);
+  if (alias === undefined) return undefined;
+  const pins = entries.filter(
+    (entry) => entry.provider === 'anthropic' && entry.modelId === alias && belongs(entry),
+  );
+  return pins.length === 1 ? pins[0] : undefined;
 }
 
 /**
@@ -144,30 +171,25 @@ export interface CatalogView {
  * alias/pin dedup: one model, resolved by either id), the alias. `undefined` when neither is listed (or nothing is in force).
  */
 export function markedCurrent(
-  entries: readonly ModelCatalogEntry[],
+  entries: readonly ModelPickerEntry[],
   current: string | undefined,
 ): string | undefined {
-  if (current === undefined) return undefined;
-  const ids = new Set(entries.map((entry) => entry.modelId));
-  if (ids.has(current)) return current;
-  const alias = datedPinBase(current);
-  return alias !== undefined && ids.has(alias) ? alias : undefined;
+  return currentModelEntry(entries, current)?.modelId;
 }
 
 /** The provider of the model in force: what the host knows, else the provider of its row. `undefined`: neither says. */
 export function currentProviderOf(
-  entries: readonly ModelCatalogEntry[],
+  entries: readonly ModelPickerEntry[],
   current: string | undefined,
   known: string | undefined,
 ): string | undefined {
   if (known !== undefined) return known;
-  const marked = markedCurrent(entries, current);
-  return entries.find((entry) => entry.modelId === marked)?.provider;
+  return currentModelEntry(entries, current)?.provider;
 }
 
 /** The words of a row after its id: the model in force first (never cut), then its size, its price, its provider and a deprecated flag. */
 function rowFacts(
-  entry: ModelCatalogEntry,
+  entry: ModelPickerEntry,
   isCurrent: boolean,
   providerName: (id: string) => string,
 ): string[] {
@@ -177,13 +199,28 @@ function rowFacts(
     ...(ctx.length > 0 ? [ctx] : []),
     formatModelPrice(entry),
     scrubPopupText(providerName(entry.provider)),
+    ...(entry.routeId === undefined ? [] : [scrubPopupText(entry.routeId)]),
     ...(entry.deprecated ? ['deprecated'] : []),
   ];
 }
 
 /** Why a model this person cannot use is dim: its provider has no key (`no key for OpenAI`), or the key's own list does not have it. */
-function unavailableReason(entry: ModelCatalogEntry, providerName: (id: string) => string): string {
+function unavailableReason(entry: ModelPickerEntry, providerName: (id: string) => string): string {
   const provider = scrubPopupText(providerName(entry.provider));
+  switch (entry.connectionStatus) {
+    case 'review':
+      return `${provider} · review the route`;
+    case 'connect':
+      return `${provider} · connect this route`;
+    case 'retired':
+      return `${provider} · retired`;
+    case 'unsupported':
+      return `${provider} · unsupported for chat`;
+    case 'limits_required':
+      return `${provider} · review token limits`;
+    case 'declare_model':
+      return `${provider} · review this discovered model`;
+  }
   return entry.unavailableReason === 'no-key'
     ? `no key for ${provider}`
     : `${provider} · unavailable on your key`;
@@ -196,19 +233,27 @@ function unavailableReason(entry: ModelCatalogEntry, providerName: (id: string) 
  * row's `id` is the model's own id, never drawn.
  */
 export function modelRows(
-  entries: readonly ModelCatalogEntry[],
+  entries: readonly ModelPickerEntry[],
   current: string | undefined,
   providerName: (id: string) => string,
+  currentProvider?: string,
+  currentDeployment?: ModelChoice['deployment'],
 ): PopupListRow[] {
-  const marked = markedCurrent(entries, current);
+  const marked = currentModelEntry(entries, current, currentProvider, currentDeployment);
+  const search = (entry: ModelPickerEntry): string =>
+    scrubPopupText(
+      [entry.displayName, entry.alias, entry.provider + '/' + entry.modelId]
+        .filter((part) => part !== undefined)
+        .join(' '),
+    );
   const usable = entries.filter((entry) => entry.available);
   const unusable = entries.filter((entry) => !entry.available);
   const rows: PopupListRow[] = usable.map((entry) => ({
-    id: entry.modelId,
+    id: modelRowId(entry),
     label: scrubPopupText(entry.modelId),
-    detail: rowFacts(entry, entry.modelId === marked, providerName).join(' · '),
+    detail: rowFacts(entry, entry === marked, providerName).join(' · '),
     // A model is also found by the name its provider gives it (`Sonnet 4.6`), which the row does not draw.
-    match: scrubPopupText(entry.displayName),
+    match: search(entry),
   }));
   // Pinned: the row that refreshes the list stays reachable while a filter is typed (it was `Ctrl+R` on the picker this popup replaced).
   rows.push({
@@ -225,13 +270,13 @@ export function modelRows(
       enabled: false,
     });
   for (const entry of unusable) {
-    const isCurrent = entry.modelId === marked;
+    const isCurrent = entry === marked;
     rows.push({
-      id: entry.modelId,
+      id: modelRowId(entry),
       label: scrubPopupText(entry.modelId),
       // The facts stay on the row for the filter (a provider's name finds its models), and the reason is what is drawn.
       detail: rowFacts(entry, isCurrent, providerName).join(' · '),
-      match: scrubPopupText(entry.displayName),
+      match: search(entry),
       enabled: false,
       reason: `${isCurrent ? 'current · ' : ''}${unavailableReason(entry, providerName)}`,
     });
@@ -302,6 +347,8 @@ export function modelsListContent(
   status: CatalogStatus,
   nowMs: number,
   providerName: (id: string) => string,
+  currentProvider?: string,
+  currentDeployment?: ModelChoice['deployment'],
 ): PopupContent {
   const recovery = refreshRecoveryDetail(status, providerName);
   if (view.entries.length === 0) {
@@ -321,7 +368,7 @@ export function modelsListContent(
         ? catalogHeading(view, status, nowMs, providerName)
         : { status: 'warning', statusWord: 'warning', text: 'Showing last-known models' },
     ...(recovery === undefined ? {} : { lead: recovery }),
-    rows: modelRows(view.entries, current, providerName),
+    rows: modelRows(view.entries, current, providerName, currentProvider, currentDeployment),
   };
 }
 
@@ -329,13 +376,15 @@ export function modelsListContent(
 
 /** What the second step is built from: the model chosen, where the popup runs, and what is in force. */
 export interface ScopeFacts {
-  readonly entry: ModelCatalogEntry;
+  readonly entry: ModelPickerEntry;
   /** `chat`: a live chat (the radio, when the chat can save a default); `home`: the bare Home (the choice is the default of new chats). */
   readonly scope: 'chat' | 'home';
   /** The model in force, as its row is marked ({@link markedCurrent}). */
   readonly current: string | undefined;
   /** The provider of the model in force ({@link currentProviderOf}); `undefined`: unknown, and the warning says where the data goes anyway. */
   readonly currentProvider: string | undefined;
+  readonly currentDeployment?: ModelChoice['deployment'];
+  readonly defaultDeployment?: ModelChoice['deployment'];
   /**
    * The provider new chats start on today (the provider of the default model, not of this chat: a chat bound to another agent runs on a
    * provider that is not the default's); `undefined`: unknown, and the warning says where new chats go without saying where from.
@@ -354,12 +403,13 @@ export const SCOPE_THIS_CHAT = 'chat';
 export const SCOPE_NEW_CHATS = 'new';
 
 /** One line that names the model chosen: its id, its size, its price and its provider. */
-function summaryOf(entry: ModelCatalogEntry, providerName: (id: string) => string): string {
+function summaryOf(entry: ModelPickerEntry, providerName: (id: string) => string): string {
   const ctx = formatContextWindow(entry.contextWindowTokens);
   const facts = [
     ...(ctx.length > 0 ? [ctx] : []),
     formatModelPrice(entry),
     scrubPopupText(providerName(entry.provider)),
+    ...(entry.routeId === undefined ? [] : [scrubPopupText(entry.routeId)]),
   ];
   return `${scrubPopupText(entry.modelId)}  ${facts.join(' · ')}`;
 }
@@ -412,11 +462,18 @@ export function dataLeavesWarning(
 
 /** What `This chat` does with the model chosen: switch to it, set its tier, or, for the model in force with no tier, nothing. */
 function thisChatDetail(facts: ScopeFacts, hasTiers: boolean): string {
-  if (facts.entry.modelId !== facts.current)
-    return 'switches the model now; the conversation stays';
+  if (!sameScopeModel(facts)) return 'switches the model now; the conversation stays';
   return hasTiers
     ? 'applies the effort now; the conversation stays'
     : 'keeps this model; nothing changes';
+}
+
+function sameScopeModel(facts: ScopeFacts): boolean {
+  return (
+    facts.entry.modelId === facts.current &&
+    facts.entry.provider === facts.currentProvider &&
+    facts.entry.deployment?.routeKey === facts.currentDeployment?.routeKey
+  );
 }
 
 /**
@@ -427,54 +484,61 @@ function thisChatDetail(facts: ScopeFacts, hasTiers: boolean): string {
 export function scopeForm(facts: ScopeFacts): PopupForm {
   const tabs = tiersField(facts);
   const summary = summaryOf(facts.entry, facts.providerName);
+  const routeWarning = (deployment: ModelChoice['deployment']): string | undefined =>
+    facts.entry.deployment === undefined || deployment?.routeKey === facts.entry.deployment.routeKey
+      ? undefined
+      : `Messages can be sent to ${scrubPopupText(facts.entry.destination ?? facts.entry.deployment.route)}.`;
   // Another provider (or one not known to be the same), for this chat or, where the form can save the default, for the chats to come: the
   // form sends data elsewhere, so its `Enter` is guarded (`PopupForm.guarded`).
   const moves =
     facts.currentProvider !== facts.entry.provider ||
+    routeWarning(facts.currentDeployment) !== undefined ||
     ((facts.scope === 'home' || facts.canSaveDefault) &&
-      facts.defaultProvider !== facts.entry.provider);
+      (facts.defaultProvider !== facts.entry.provider ||
+        routeWarning(facts.defaultDeployment) !== undefined));
   const guarded = moves ? { guarded: true as const } : {};
   if (facts.scope === 'home')
     return {
       kind: 'form',
       summary,
       tabs,
-      warning: dataLeavesWarning(
-        'new-chats',
-        facts.defaultProvider,
-        facts.entry.provider,
-        facts.providerName,
-        facts.notesForNewChats,
-      ),
+      warning:
+        dataLeavesWarning(
+          'new-chats',
+          facts.defaultProvider,
+          facts.entry.provider,
+          facts.providerName,
+          facts.notesForNewChats,
+        ) ?? routeWarning(facts.defaultDeployment),
       ...guarded,
     };
   const thisChat: PopupFormOption = {
     id: SCOPE_THIS_CHAT,
     label: 'This chat',
     detail: thisChatDetail(facts, tabs !== undefined),
-    warning:
-      facts.entry.modelId === facts.current
-        ? undefined
-        : dataLeavesWarning(
-            'this-chat',
-            facts.currentProvider,
-            facts.entry.provider,
-            facts.providerName,
-            facts.notesForThisChat,
-          ),
+    warning: sameScopeModel(facts)
+      ? undefined
+      : (dataLeavesWarning(
+          'this-chat',
+          facts.currentProvider,
+          facts.entry.provider,
+          facts.providerName,
+          facts.notesForThisChat,
+        ) ?? routeWarning(facts.currentDeployment)),
   };
   const newChats: PopupFormOption = {
     id: SCOPE_NEW_CHATS,
     label: 'New chats',
     detail: 'saves it as your default; this chat stays',
     // The chats to come start on the other provider: said as the Home says it (it is the scope a provider change opens on).
-    warning: dataLeavesWarning(
-      'new-chats',
-      facts.defaultProvider,
-      facts.entry.provider,
-      facts.providerName,
-      facts.notesForNewChats,
-    ),
+    warning:
+      dataLeavesWarning(
+        'new-chats',
+        facts.defaultProvider,
+        facts.entry.provider,
+        facts.providerName,
+        facts.notesForNewChats,
+      ) ?? routeWarning(facts.defaultDeployment),
   };
   return {
     kind: 'form',
@@ -541,12 +605,13 @@ export function modelsSpec(
 }
 
 /** What the form was answered with: the model chosen, and the tier when its tabs offered one. */
-export function choiceOf(entry: ModelCatalogEntry, values: PopupFormValues): ModelChoice {
+export function choiceOf(entry: ModelPickerEntry, values: PopupFormValues): ModelChoice {
   const tiers = effortTiersFor(entry.modelId);
   const tier = tiers.find((candidate) => candidate === values.tab);
   return {
     modelId: entry.modelId,
     provider: entry.provider,
+    ...(entry.deployment === undefined ? {} : { deployment: entry.deployment }),
     ...(tier === undefined ? {} : { reasoningEffort: tier }),
   };
 }

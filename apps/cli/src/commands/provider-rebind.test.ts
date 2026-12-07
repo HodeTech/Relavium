@@ -88,6 +88,10 @@ function savePolicy(path: string, text: string) {
 describe.skipIf(process.platform === 'win32')('provider rebind', () => {
   it('requires an explicit policy in a pipe and records a named local route idempotently', async () => {
     await run('provider.import', 'provider.toml');
+    expect(await run('provider.list', '')).toMatchObject({
+      code: 0,
+      result: { name: 'example-ai', routes: [{ state: 'draft' }, { state: 'draft' }] },
+    });
     expect(await run('provider.rebind', 'example-ai')).toMatchObject({
       code: 2,
       result: { reason: 'binding_policy_required' },
@@ -132,6 +136,18 @@ describe.skipIf(process.platform === 'win32')('provider rebind', () => {
     const unapproved = await run('provider.explain', 'example-ai');
     expect(unapproved.result).toHaveProperty('providerUuid', recorded.providerUuid);
     expect(unapproved.result).not.toHaveProperty('routeApproval');
+    expect(await run('provider.list', '', { verify: true })).toMatchObject({
+      code: 0,
+      result: {
+        name: 'example-ai',
+        keySet: null,
+        verified: null,
+        routes: [
+          { id: 'default', state: 'draft' },
+          { id: 'local', state: 'reviewed' },
+        ],
+      },
+    });
   });
 
   it('requires the current identity migration before approving an older registry', async () => {

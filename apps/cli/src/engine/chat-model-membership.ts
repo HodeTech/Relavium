@@ -19,7 +19,10 @@ import {
   type ProviderId,
 } from '@relavium/llm';
 import { isBuiltInLlmProviderId, UsageModelSchema } from '@relavium/shared';
-import type { QualifiedModelReference } from '@relavium/shared/provider-definition';
+import type {
+  QualifiedModelReference,
+  ReviewedModelDeployment,
+} from '@relavium/shared/provider-definition';
 
 import { modelIdFault } from '../commands/pricing-fields.js';
 import { globalConfigDir } from '../config/paths.js';
@@ -32,6 +35,7 @@ import { KNOWN_PROVIDER_IDS } from './providers.js';
 export interface EntryModelSelection {
   readonly modelId: string;
   readonly provider: ProviderId;
+  readonly deployment?: ReviewedModelDeployment;
 }
 
 type MembershipRow = {

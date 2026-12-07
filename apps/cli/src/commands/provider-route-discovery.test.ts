@@ -478,7 +478,7 @@ workflow:
 
       const chat = await enter('chat', {
         positionals: [],
-        options: { model, provider, print: 'hello', instructions: false },
+        options: { model, provider, route: 'default', print: 'hello', instructions: false },
       });
       expect(chat.code, chat.diagnostic).toBe(0);
       expect(requests).toHaveLength(6);

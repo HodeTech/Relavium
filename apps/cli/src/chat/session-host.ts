@@ -92,6 +92,7 @@ import {
   missingKeyMessage,
   providerHasKey,
   providerModelAvailable,
+  bindSessionModelDeployment,
   retainUnavailableProviders,
   unavailableProviderConnection,
   unavailableProviderMessage,
@@ -247,6 +248,7 @@ export interface BuildChatSessionOptions {
   readonly fsPolicy?: FsPathPolicy;
   /** `--agent <ref>` (path or bare id); `undefined` ⇒ the built-in default agent over `[chat].default_model`. */
   readonly agentRef: string | undefined;
+  readonly modelDeployment?: SessionContext['modelDeployment'];
   /**
    * A pre-resolved agent to bind directly, bypassing `agentRef` resolution. `/clear` (ADR-0062 §7) passes the
    * CURRENT session's bound agent so the fresh session keeps the exact same agent with **no disk re-read** — robust
@@ -2101,11 +2103,25 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   assertSessionFsPolicy(opts.fsPolicy, opts.cwd, opts.chat);
   const sessionId = opts.uuid();
   // One resolver for the default-model choice, the key pre-flight and the session runtime.
-  const providers = opts.providers ?? createProviderResolver();
+  const resolver = opts.providers ?? createProviderResolver();
   // The default-model choice and the pre-flight ask the same question of the same provider; one answer per
   // provider per build keeps them agreeing by construction and keeps the build at one keychain read per provider.
-  const hasKey = memoizedHasKey(providers);
+  const hasKey = memoizedHasKey(resolver);
   const { agent, artifact } = bindChatAgent(opts, hasKey);
+  const deployment =
+    opts.modelDeployment ??
+    (opts.agent === undefined && opts.agentRef === undefined
+      ? opts.chat.defaultDeployment
+      : undefined) ??
+    (isBuiltInLlmProviderId(agent.provider)
+      ? undefined
+      : resolver.inspectModelDeployment?.(agent.provider, agent.model));
+  if (
+    deployment !== undefined &&
+    (deployment.provider !== agent.provider || deployment.model !== agent.model)
+  )
+    throw new CliError('invalid_invocation', 'The selected model and reviewed route disagree.');
+  const providers = bindSessionModelDeployment(resolver, deployment);
   validateSessionAgentPrompt(agent);
   const invocationInputs = admitInvocationInputs(agent, input.invocationInputs, input.variables);
   assertPrintAgentMcpAdmission(opts, agent);
@@ -2126,6 +2142,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     // jails the host to, so the dispatch-context `fsScope` and the host jail stay consistent (ADR-0055), and
     // the persisted `SessionContext.fsScope` records what the session actually ran at (a resume re-reads it).
     fsScopeTier: clampChatTier(opts.chat.fsScope ?? DEFAULT_FS_SCOPE),
+    ...(deployment === undefined ? {} : { modelDeployment: deployment }),
   };
   let workflowGovernor: GovernorWiring | undefined;
   let recordInlineCost: ((cost: InlineWorkflowCost) => Promise<void>) | undefined;
@@ -2684,7 +2701,16 @@ export async function buildResumedChatSession(
     );
   }
   validateSessionAgentPrompt(agent);
-  const resolver = opts.providers ?? createProviderResolver();
+  const deployment = record.context.modelDeployment;
+  if (
+    deployment !== undefined &&
+    (deployment.provider !== agent.provider || deployment.model !== agent.model)
+  )
+    throw new CliError('invalid_invocation', 'The saved model and reviewed route disagree.');
+  const resolver = bindSessionModelDeployment(
+    opts.providers ?? createProviderResolver(),
+    deployment,
+  );
   const unavailable = unavailableProviderConnection(agent, resolver);
   const connectionNotice =
     unavailable === undefined
