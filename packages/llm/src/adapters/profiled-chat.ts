@@ -24,7 +24,7 @@ import {
 } from './native-usage.js';
 import { mapStopReason, profiledChatMessages } from './openai.js';
 import {
-  assertReportedInputLimit,
+  assertReportedUsageLimits,
   decodeRouteJson,
   failedRouteCall,
   postProfiledRoute,
@@ -230,6 +230,7 @@ function requestPayload(request: LlmRequest, binding: ProfiledRouteBinding, stre
           };
   return {
     req,
+    cap,
     body: {
       model: binding.model,
       messages: profiledChatMessages(
@@ -387,9 +388,10 @@ function chatUsage(
   req: LlmRequest,
   authoritative: boolean,
   guard: ProviderOutputGuard,
+  outputLimit: number,
 ): UsageEvidence {
   guard.assertClean(raw);
-  assertReportedInputLimit(binding, raw, 'chat');
+  assertReportedUsageLimits(binding, raw, 'chat', outputLimit);
   const applicable = usageApplicability(req, req.reasoningEffort !== undefined);
   const usage = openAiUsage(
     raw,
@@ -421,7 +423,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
               model === binding.model ? binding.contextLimit : undefined,
           }),
       async generate(request, _key, options) {
-        const { req, body } = requestPayload(request, binding, false);
+        const { req, body, cap } = requestPayload(request, binding, false);
         const work = new ProviderInvocationWork(options, req.signal);
         const output = new ProviderOutputGuard(binding.id);
         let usage: UsageEvidence | undefined;
@@ -436,7 +438,8 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
           );
           const value: unknown = await work.retainWork(() => response.json());
           const observed = usageFrame.safeParse(value);
-          if (observed.success) usage = chatUsage(observed.data.usage, binding, req, false, output);
+          if (observed.success)
+            usage = chatUsage(observed.data.usage, binding, req, false, output, cap);
           const reply = completion(value, binding);
           const choice = reply.choices[0];
           if (
@@ -458,7 +461,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
           if (part.text !== undefined) content.push({ type: 'text', text: part.text });
           content.push(...fold.tools());
           output.assertClean(content);
-          usage = chatUsage(reply.usage, binding, req, true, output);
+          usage = chatUsage(reply.usage, binding, req, true, output, cap);
           return { content, stopReason: fold.stop ?? 'error', usage, raw: undefined };
         } catch (error) {
           throw failedRouteCall(binding.id, error, work, usage);
@@ -475,7 +478,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
           let finalReport: ReturnType<typeof terminalOpenAiUsage>;
           const output = new ProviderOutputGuard(binding.id);
           try {
-            const { req, body } = requestPayload(request, binding, true);
+            const { req, body, cap } = requestPayload(request, binding, true);
             const active = new ProviderInvocationWork(options, req.signal);
             work = active;
             setWork(active);
@@ -489,7 +492,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
             );
             const fold = new ChatFold(binding, req);
             const recordTerminalUsage = (raw: unknown, mayConfirm = true) => {
-              const candidate = chatUsage(raw, binding, req, true, output);
+              const candidate = chatUsage(raw, binding, req, true, output, cap);
               const report = terminalOpenAiUsage(candidate, raw, 'chat');
               if (finalUsage !== undefined && terminalUsageConflicts(finalReport, report)) {
                 usage = contradictoryTerminalUsage(finalUsage);
@@ -531,7 +534,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
               if (finalUsage === undefined && observed.success && observed.data.usage != null)
                 usage = retainUsageObservation(
                   usage,
-                  chatUsage(observed.data.usage, binding, req, false, output),
+                  chatUsage(observed.data.usage, binding, req, false, output, cap),
                 );
               const reply = completion(wire, binding);
               fold.expectResponse(reply.id);

@@ -19,227 +19,242 @@ import { ADD_LOCAL_PROVIDER, createPortableProviderSetup } from './portable-prov
 
 it
   .skipIf(process.platform === 'win32')
-  .each(['manual', 'discovered', 'hosted', 'over-limit'] as const)(
-  'handles a %s model through the real local connection path',
-  async (source) => {
-    const requests: string[] = [];
-    const model = 'Local/Model';
-    const server = createServer((req, res) => {
-      requests.push(`${req.method} ${req.url}`);
-      if (req.method === 'GET' && req.url === '/v1/models') {
-        res.setHeader('Content-Type', 'application/json');
-        res.end(
-          JSON.stringify({
-            data: [
-              { id: 'Local/Embedding', kind: 'embedding' },
-              {
-                id: model,
-                kind: 'chat',
-                context_length: 32768,
-                max_output_tokens: 2048,
-                capabilities: { streaming: true },
-              },
-            ],
-          }),
-        );
-        return;
-      }
-      if (req.method === 'POST' && req.url === '/v1/chat/completions') {
-        req.resume();
-        res.setHeader('Content-Type', 'text/event-stream');
-        const message = {
-          id: 'reply',
-          model,
-          choices: [{ index: 0, delta: { content: 'Local reply' }, finish_reason: 'stop' }],
-          usage:
-            source === 'over-limit'
-              ? { prompt_tokens: 32769, completion_tokens: 2, total_tokens: 32771 }
-              : { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
-        };
-        res.end(`data: ${JSON.stringify(message)}\n\ndata: [DONE]\n\n`);
-        return;
-      }
-      res.statusCode = 404;
-      res.end();
-    });
-    const listening = once(server, 'listening');
-    server.listen(0, '127.0.0.1');
-    await listening;
-    const bound = server.address();
-    if (bound === null || typeof bound === 'string')
-      throw new Error('Fixture server has no TCP address');
-    const base = `http://127.0.0.1:${bound.port}/v1`;
-    const home = mkdtempSync(join(tmpdir(), 'relavium-portable-setup-'));
-    const opened = openSessionStore(home);
-    try {
-      const providers = createProviderResolver({}, undefined, {
-        reviewedRoutes: { home, cwd: home },
-      });
-      const choices = [
-        'manual',
-        source === 'manual' ? 'manual' : 'read',
-        ...(source === 'hosted'
-          ? ['back']
-          : ['approve', 'default', 'review', 'continue', 'default', model, 'use']),
-      ];
-      const notes: string[] = [];
-      const answers = ['local-lab', base, ...(source === 'manual' ? [model, '32768', '2048'] : [])];
-      const signal = new AbortController().signal;
-      const flow: NativePromptFlow = {
-        begin: () => signal,
-        end: () => Promise.resolve(),
-        cancel: () => undefined,
-        note: (message) => {
-          notes.push(message);
-        },
-        busy: () => undefined,
-        pick: async ({ load }) => {
-          if (source === 'manual') throw new Error('Unexpected picker');
-          const page = await load('', false, signal);
-          if (!('options' in page)) throw new Error('Local model list was unavailable.');
-          expect(page.options.map(({ value }) => value)).toEqual([model, '\u0000manual-model']);
-          return model;
-        },
-        confirm: () => Promise.reject(new Error('Unexpected confirmation')),
-        password: () => Promise.reject(new Error('A local route needs no key')),
-        text: ({ validate }) => {
-          const text = answers.shift();
-          if (text === undefined) throw new Error('Missing fixture answer');
-          expect(validate?.(text)).toBeUndefined();
-          return Promise.resolve(text);
-        },
-        select: ({ message, options, details }) => {
-          const selected = choices.shift();
-          if (selected === undefined) throw new Error('Missing fixture choice');
-          expect(
-            options.some(({ value }) => value === selected),
-            `${message} / ${selected} / ${notes.join(' · ')}`,
-          ).toBe(true);
-          if (message === 'Read models from this local server?' && source !== 'manual') {
-            expect(options.find(({ value }) => value === selected)?.guarded).toBe(true);
-            expect(requests).toEqual([]);
-          }
-          if (message === 'Review local chat model') {
-            expect(details?.join(' ')).toContain('incurs no upstream charges');
-            expect(options.find(({ value }) => value === 'approve')?.guarded).toBe(true);
-          }
-          if (message === 'Approve this destination?') {
-            expect(options.find(({ value }) => value === selected)?.guarded).toBe(true);
-            expect(details?.join(' ')).toContain(base);
-            expect(details?.join(' ')).toContain(
-              'On-device model without upstream charges "Local/Model"',
-            );
-            expect(
-              createProviderDraftStore(opened.db).inspect('local-lab', 'default')?.approval,
-            ).toBeUndefined();
-          }
-          return Promise.resolve(selected);
-        },
-      };
-      const setup = createPortableProviderSetup({
-        db: opened.db,
-        home,
-        cwd: home,
-        now: Date.now,
-        localPresence: () => Promise.resolve([]),
-        env: {},
-        providers,
-        size: () => ({ cols: 100, rows: 40 }),
-        writeDefault: (model, provider, admit, deployment) => {
-          const saved = prepareGlobalPreferences(
+  .each([
+    'manual',
+    'discovered',
+    'hosted',
+    'large-input',
+    'large-reasoning',
+    'contradictory',
+  ] as const)('handles a %s model through the real local connection path', async (source) => {
+  const requests: string[] = [];
+  const model = 'Local/Model';
+  const server = createServer((req, res) => {
+    requests.push(`${req.method} ${req.url}`);
+    if (req.method === 'GET' && req.url === '/v1/models') {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(
+        JSON.stringify({
+          data: [
+            { id: 'Local/Embedding', kind: 'embedding' },
             {
-              defaultModel: model,
-              defaultProvider: provider,
-              defaultDeployment: deployment,
+              id: model,
+              kind: 'chat',
+              context_length: 32768,
+              max_output_tokens: 2048,
+              capabilities: { streaming: true },
             },
-            home,
-          ).publish(admit);
-          return Promise.resolve({ kind: 'saved', durability: saved.durability });
-        },
-      });
-      const openedProvider = await setup.open(ADD_LOCAL_PROVIDER, {
-        flow,
-        prompt: flow,
-        signal,
-        assertAdmitting: () => signal.throwIfAborted(),
-      });
-      if (source === 'hosted') {
-        expect(openedProvider).toBeUndefined();
-        expect(createProviderDraftStore(opened.db).get('local-lab')).toBeUndefined();
-        expect(requests).toEqual(['GET /v1/models']);
-        expect(choices).toEqual([]);
-        return;
-      }
-      expect(openedProvider).toMatchObject({ kind: 'saved' });
-      expect(createProviderDraftStore(opened.db).get('local-lab')?.definition.models).toMatchObject(
-        [{ id: model, local_execution: true }],
+          ],
+        }),
       );
-      expect(choices).toEqual([]);
-      const config = loadResolvedConfig({ cwd: home, home }).config.chat;
-      expect(config.defaultDeployment).toMatchObject({
-        provider: 'local-lab',
-        model: 'Local/Model',
-        route: 'default',
-        routeKey: createProviderDraftStore(opened.db).inspect('local-lab', 'default')?.approval
-          ?.routeKey,
-      });
-      expect(answers).toEqual([]);
-      const directory = globalConfigDir(home);
-      const connection = admitProviderRoute({
-        provider: 'local-lab',
-        route: 'default',
-        directory,
-        home,
-        cwd: home,
-        env: {},
-        operation: 'generate',
-      });
-      const modelRate = reviewedModelRateReader(connection, opened.db, directory, Date.now());
-      expect(modelRate(model)).toMatchObject({ kind: 'no-charge', selectable: true });
-      expect(modelRate('Local/Other')).toMatchObject({ kind: 'unpriced', selectable: false });
-      const deployment = config.defaultDeployment;
-      const resolved = providers.resolveProvider('local-lab', model, deployment);
-      if (resolved === undefined) throw new Error('No reviewed runtime adapter');
-      expect(resolved.supports.streaming).toBe(true);
-      const chain = new FallbackChain([{ provider: resolved, model, maxAttempts: 1 }], {
-        keyFor: () => '',
-        costTracker: new CostTracker(),
-        sleep: () => Promise.resolve(),
-      });
-      const stream = async () => {
-        const chunks = [];
-        for await (const chunk of chain.stream({
-          model,
-          messages: [{ role: 'user', content: [{ type: 'text', text: 'ping' }] }],
-          maxTokens: 32,
-        }))
-          chunks.push(chunk);
-        return chunks;
-      };
-      if (source === 'over-limit') {
-        expect(await stream()).toMatchObject([
-          { type: 'error', error: { code: 'route_spend_uncertain', retryable: false } },
-        ]);
-        expect(requests).toEqual(['GET /v1/models', 'POST /v1/chat/completions']);
-        return;
-      }
-      expect(await stream()).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ type: 'text_delta', text: 'Local reply' }),
-          expect.objectContaining({ type: 'stop' }),
-        ]),
-      );
-      expect(requests).toEqual([
-        ...(source === 'discovered' ? ['GET /v1/models'] : []),
-        'POST /v1/chat/completions',
-      ]);
-    } finally {
-      const closed = once(server, 'close');
-      server.close();
-      server.closeAllConnections();
-      await closed;
-      opened.close();
-      rmSync(home, { recursive: true, force: true });
+      return;
     }
-  },
-);
+    if (req.method === 'POST' && req.url === '/v1/chat/completions') {
+      req.resume();
+      res.setHeader('Content-Type', 'text/event-stream');
+      const message = {
+        id: 'reply',
+        model,
+        choices: [{ index: 0, delta: { content: 'Local reply' }, finish_reason: 'stop' }],
+        usage: {
+          prompt_tokens: source === 'large-input' ? 32769 : 4,
+          completion_tokens: 2,
+          total_tokens: source === 'large-input' ? 32771 : 6,
+          ...(source === 'large-reasoning' || source === 'contradictory'
+            ? {
+                completion_tokens_details: {
+                  reasoning_tokens: source === 'large-reasoning' ? 33 : 3,
+                },
+              }
+            : {}),
+        },
+      };
+      res.end(`data: ${JSON.stringify(message)}\n\ndata: [DONE]\n\n`);
+      return;
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+  const listening = once(server, 'listening');
+  server.listen(0, '127.0.0.1');
+  await listening;
+  const bound = server.address();
+  if (bound === null || typeof bound === 'string')
+    throw new Error('Fixture server has no TCP address');
+  const base = `http://127.0.0.1:${bound.port}/v1`;
+  const home = mkdtempSync(join(tmpdir(), 'relavium-portable-setup-'));
+  const opened = openSessionStore(home);
+  try {
+    const providers = createProviderResolver({}, undefined, {
+      reviewedRoutes: { home, cwd: home },
+    });
+    const choices = [
+      'manual',
+      source === 'manual' ? 'manual' : 'read',
+      ...(source === 'hosted'
+        ? ['back']
+        : ['approve', 'default', 'review', 'continue', 'default', model, 'use']),
+    ];
+    const notes: string[] = [];
+    const answers = ['local-lab', base, ...(source === 'manual' ? [model, '32768', '2048'] : [])];
+    const signal = new AbortController().signal;
+    const flow: NativePromptFlow = {
+      begin: () => signal,
+      end: () => Promise.resolve(),
+      cancel: () => undefined,
+      note: (message) => {
+        notes.push(message);
+      },
+      busy: () => undefined,
+      pick: async ({ load }) => {
+        if (source === 'manual') throw new Error('Unexpected picker');
+        const page = await load('', false, signal);
+        if (!('options' in page)) throw new Error('Local model list was unavailable.');
+        expect(page.options.map(({ value }) => value)).toEqual([model, '\u0000manual-model']);
+        return model;
+      },
+      confirm: () => Promise.reject(new Error('Unexpected confirmation')),
+      password: () => Promise.reject(new Error('A local route needs no key')),
+      text: ({ validate }) => {
+        const text = answers.shift();
+        if (text === undefined) throw new Error('Missing fixture answer');
+        expect(validate?.(text)).toBeUndefined();
+        return Promise.resolve(text);
+      },
+      select: ({ message, options, details }) => {
+        const selected = choices.shift();
+        if (selected === undefined) throw new Error('Missing fixture choice');
+        expect(
+          options.some(({ value }) => value === selected),
+          `${message} / ${selected} / ${notes.join(' · ')}`,
+        ).toBe(true);
+        if (message === 'Read models from this local server?' && source !== 'manual') {
+          expect(options.find(({ value }) => value === selected)?.guarded).toBe(true);
+          expect(requests).toEqual([]);
+        }
+        if (message === 'Review local chat model') {
+          expect(details?.join(' ')).toContain('incurs no upstream charges');
+          expect(options.find(({ value }) => value === 'approve')?.guarded).toBe(true);
+        }
+        if (message === 'Approve this destination?') {
+          expect(options.find(({ value }) => value === selected)?.guarded).toBe(true);
+          expect(details?.join(' ')).toContain(base);
+          expect(details?.join(' ')).toContain(
+            'On-device model without upstream charges "Local/Model"',
+          );
+          expect(
+            createProviderDraftStore(opened.db).inspect('local-lab', 'default')?.approval,
+          ).toBeUndefined();
+        }
+        return Promise.resolve(selected);
+      },
+    };
+    const setup = createPortableProviderSetup({
+      db: opened.db,
+      home,
+      cwd: home,
+      now: Date.now,
+      localPresence: () => Promise.resolve([]),
+      env: {},
+      providers,
+      size: () => ({ cols: 100, rows: 40 }),
+      writeDefault: (model, provider, admit, deployment) => {
+        const saved = prepareGlobalPreferences(
+          {
+            defaultModel: model,
+            defaultProvider: provider,
+            defaultDeployment: deployment,
+          },
+          home,
+        ).publish(admit);
+        return Promise.resolve({ kind: 'saved', durability: saved.durability });
+      },
+    });
+    const openedProvider = await setup.open(ADD_LOCAL_PROVIDER, {
+      flow,
+      prompt: flow,
+      signal,
+      assertAdmitting: () => signal.throwIfAborted(),
+    });
+    if (source === 'hosted') {
+      expect(openedProvider).toBeUndefined();
+      expect(createProviderDraftStore(opened.db).get('local-lab')).toBeUndefined();
+      expect(requests).toEqual(['GET /v1/models']);
+      expect(choices).toEqual([]);
+      return;
+    }
+    expect(openedProvider).toMatchObject({ kind: 'saved' });
+    expect(createProviderDraftStore(opened.db).get('local-lab')?.definition.models).toMatchObject([
+      { id: model, local_execution: true },
+    ]);
+    expect(choices).toEqual([]);
+    const config = loadResolvedConfig({ cwd: home, home }).config.chat;
+    expect(config.defaultDeployment).toMatchObject({
+      provider: 'local-lab',
+      model: 'Local/Model',
+      route: 'default',
+      routeKey: createProviderDraftStore(opened.db).inspect('local-lab', 'default')?.approval
+        ?.routeKey,
+    });
+    expect(answers).toEqual([]);
+    const directory = globalConfigDir(home);
+    const connection = admitProviderRoute({
+      provider: 'local-lab',
+      route: 'default',
+      directory,
+      home,
+      cwd: home,
+      env: {},
+      operation: 'generate',
+    });
+    const modelRate = reviewedModelRateReader(connection, opened.db, directory, Date.now());
+    expect(modelRate(model)).toMatchObject({ kind: 'no-charge', selectable: true });
+    expect(modelRate('Local/Other')).toMatchObject({ kind: 'unpriced', selectable: false });
+    const deployment = config.defaultDeployment;
+    const resolved = providers.resolveProvider('local-lab', model, deployment);
+    if (resolved === undefined) throw new Error('No reviewed runtime adapter');
+    expect(resolved.supports.streaming).toBe(true);
+    const chain = new FallbackChain([{ provider: resolved, model, maxAttempts: 1 }], {
+      keyFor: () => '',
+      costTracker: new CostTracker(),
+      sleep: () => Promise.resolve(),
+    });
+    const stream = async () => {
+      const chunks = [];
+      for await (const chunk of chain.stream({
+        model,
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'ping' }] }],
+        maxTokens: 32,
+      }))
+        chunks.push(chunk);
+      return chunks;
+    };
+    if (source === 'large-input' || source === 'large-reasoning' || source === 'contradictory') {
+      const chunks = await stream();
+      expect(chunks.some((chunk) => chunk.type === 'stop')).toBe(false);
+      expect(chunks.at(-1)).toMatchObject({
+        type: 'error',
+        error: { code: 'route_spend_uncertain', retryable: false },
+      });
+      expect(requests).toEqual(['GET /v1/models', 'POST /v1/chat/completions']);
+      return;
+    }
+    expect(await stream()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'text_delta', text: 'Local reply' }),
+        expect.objectContaining({ type: 'stop' }),
+      ]),
+    );
+    expect(requests).toEqual([
+      ...(source === 'discovered' ? ['GET /v1/models'] : []),
+      'POST /v1/chat/completions',
+    ]);
+  } finally {
+    const closed = once(server, 'close');
+    server.close();
+    server.closeAllConnections();
+    await closed;
+    opened.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});

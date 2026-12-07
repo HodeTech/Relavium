@@ -271,7 +271,10 @@ function closeOutcome(row: RouteSpendAttempt, outcome: RouteSpendOutcome, now: n
         ? evidence.known
         : undefined;
   const withinLimits = routeUsageWithinLimits(basis.limits, known);
-  if (inWindow && withinLimits && nonMetered && evidence.kind !== 'complete')
+  const incompleteWithoutConflict =
+    evidence.kind !== 'complete' &&
+    (evidence.reason === 'not_reported' || evidence.reason === 'missing_fields');
+  if (inWindow && withinLimits && nonMetered && incompleteWithoutConflict)
     return { status: 'settled' as const, realized: 0 };
   const realized =
     inWindow && withinLimits && evidence.kind === 'complete'

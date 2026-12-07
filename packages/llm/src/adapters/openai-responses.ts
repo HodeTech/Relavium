@@ -31,7 +31,7 @@ import { providerServerEvents } from './provider-event-stream.js';
 import { assertStrictOpenAiSchema } from './profiled-openai-schema.js';
 import { responsesContinuationHandle } from './responses-continuation.js';
 import {
-  assertReportedInputLimit,
+  assertReportedUsageLimits,
   decodeRouteJson as decodeJson,
   failedRouteCall as failedCall,
   postProfiledRoute,
@@ -351,7 +351,7 @@ function requestBody(
   binding: ResponsesBinding,
   stream: boolean,
   continuation: (signature: string) => ContinuationItem | undefined,
-): { readonly body: object; readonly req: LlmRequest } {
+): { readonly body: object; readonly req: LlmRequest; readonly cap: number } {
   const { request: req, plan } = prepareOwnedRequest(request, binding.id, 'custom');
   const cap = plan.mappedValue ?? binding.outputLimit;
   const compat = binding.profile.compat;
@@ -420,6 +420,7 @@ function requestBody(
     );
   return {
     req,
+    cap,
     body: {
       model: binding.model,
       store: false,
@@ -610,7 +611,7 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
               model === binding.model ? binding.contextLimit : undefined,
           }),
       async generate(request, _key, options) {
-        const { body, req } = requestBody(request, binding, false, continuation);
+        const { body, req, cap } = requestBody(request, binding, false, continuation);
         const work = new ProviderInvocationWork(options, req.signal);
         const output = new ProviderOutputGuard(binding.id);
         let usage: UsageEvidence | undefined;
@@ -625,7 +626,7 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
           );
           const wire: unknown = await work.retainWork(() => response.json());
           const frame = usageFrame.safeParse(wire);
-          if (frame.success) usage = screenedUsage(frame.data.usage, req, output, binding);
+          if (frame.success) usage = screenedUsage(frame.data.usage, req, output, binding, cap);
           const pending = pendingContinuation(output);
           const result = resultFromWire(wire, req, binding, pending.remember);
           assertResultClean(result, output);
@@ -646,7 +647,7 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
           let usage: UsageEvidence | undefined;
           const output = new ProviderOutputGuard(binding.id);
           try {
-            const { body, req } = requestBody(request, binding, true, continuation);
+            const { body, req, cap } = requestBody(request, binding, true, continuation);
             const active = new ProviderInvocationWork(options, req.signal);
             work = active;
             setWork(active);
@@ -683,6 +684,7 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
                         req,
                         output,
                         binding,
+                        cap,
                         status !== 'failed',
                       );
                       const report = terminalOpenAiUsage(candidate, replay.data.usage, 'responses');
@@ -746,7 +748,8 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
                 const outcome = expectedStatus(value.type);
                 if (outcome !== undefined) {
                   const frame = usageFrame.safeParse(value.response);
-                  if (frame.success) usage = screenedUsage(frame.data.usage, req, output, binding);
+                  if (frame.success)
+                    usage = screenedUsage(frame.data.usage, req, output, binding, cap);
                   const confirmed = resultFromWire(
                     value.response,
                     req,
@@ -814,10 +817,11 @@ function screenedUsage(
   request: LlmRequest,
   guard: ProviderOutputGuard,
   binding: ResponsesBinding,
+  outputLimit: number,
   authoritative = false,
 ): UsageEvidence {
   guard.assertClean(raw);
-  assertReportedInputLimit(binding, raw, 'responses');
+  assertReportedUsageLimits(binding, raw, 'responses', outputLimit);
   const usage = responsesUsage(
     raw,
     authoritative,

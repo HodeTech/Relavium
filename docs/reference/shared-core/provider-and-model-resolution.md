@@ -582,14 +582,14 @@ separate from USD. An operator may set `local_execution = true` in the exact
 `[[models]]` deployment on a keyless loopback route and approve the resulting
 definition revision. The declaration attests that inference executes on the
 device and incurs no upstream charges. Each deployment needs its own declaration,
-including when a loopback API also offers hosted models. A remote `free` or `plan` route also needs the
-matching `non_metered_billing` in the operator binding. A reviewed
+including when a loopback API also offers hosted models. A remote `free` or
+`plan` route also needs the matching `non_metered_billing` in the operator binding. A reviewed
 zero-rate basis can settle the charge at zero while the original missing
 or partial provider usage remains visible. A reported quantity above the approved
 limits keeps settlement uncertain even when other counters are missing. Input
-aggregates can enforce the input limit without inferring a cache split. This uses the approved
-classification as the billing evidence. It leaves metered settlement
-subject to complete usage.
+aggregates can enforce the input limit without inferring a cache split. Invalid,
+contradictory and interrupted evidence stays uncertain. A complete usage receipt
+is required for metered settlement.
 
 For an uncapped text invocation without a reliable rate, use
 `unpriced_grant = { model = "exact-model-id", max_input_tokens = 1024,

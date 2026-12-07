@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type { KnownUsageQuantities } from '@relavium/shared';
 import {
   NON_METERED_ROUTE_EVIDENCE,
   RouteSpendBasisSchema,
@@ -104,7 +105,7 @@ describe('route spending receipts', () => {
         evidenceRef: NON_METERED_ROUTE_EVIDENCE,
         rates: basis.price.rates.map((rate) => ({ ...rate, amount: '0' })),
       };
-      const usage = { kind: 'missing', reason: 'invalid_fields' } as const;
+      const usage = { kind: 'missing', reason: 'not_reported' } as const;
       store.reserve({ invocationId: id(1), ownerScopeSha256, basis: { ...basis, price }, now });
       store.markDispatch(id(1), now + 1);
       const row = store.settle(id(1), now + 2, {
@@ -122,7 +123,7 @@ describe('route spending receipts', () => {
         store.settle(id(2), now + 2, { kind: 'measured', usage, from: now + 1, to: now + 2 }),
       ).toMatchObject({ status: 'uncertain', realized: null });
 
-      for (const [index, known, overLimit] of [
+      const partialCases: readonly [number, KnownUsageQuantities, boolean][] = [
         [3, { inputTokens: 70, cacheReadTokens: 20 }, false],
         [4, { inputTokens: 80, cacheReadTokens: 21 }, true],
         [5, { outputTokens: 101 }, true],
@@ -137,7 +138,8 @@ describe('route spending receipts', () => {
           { mediaUnits: [{ modality: 'audio', direction: 'output', unit: 'count', units: 4 }] },
           true,
         ],
-      ] as const) {
+      ];
+      for (const [index, known, overLimit] of partialCases) {
         const invocationId = id(index);
         store.reserve({ invocationId, ownerScopeSha256, basis: { ...basis, price }, now });
         store.markDispatch(invocationId, now + 1);
@@ -151,6 +153,23 @@ describe('route spending receipts', () => {
           overLimit ? { status: 'uncertain', realized: null } : { status: 'settled', realized: 0 },
         );
         expect(result.outcomeJson).toContain('"kind":"partial"');
+      }
+      for (const [index, reason] of [
+        [9, 'invalid_fields'],
+        [10, 'contradictory_fields'],
+        [11, 'interrupted'],
+      ] as const) {
+        const invocationId = id(index);
+        store.reserve({ invocationId, ownerScopeSha256, basis: { ...basis, price }, now });
+        store.markDispatch(invocationId, now + 1);
+        expect(
+          store.settle(invocationId, now + 2, {
+            kind: 'measured',
+            usage: { kind: 'partial', known: { outputTokens: 2 }, reason },
+            from: now + 1,
+            to: now + 2,
+          }),
+        ).toMatchObject({ status: 'uncertain', realized: null });
       }
     });
   });

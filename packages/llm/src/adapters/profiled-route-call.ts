@@ -11,7 +11,7 @@ import type {
   UsageEvidence,
 } from '../types.js';
 import type { ProviderFetch, ProviderInvocationWork } from './invocation-work.js';
-import { interruptedUsage, reportedOpenAiInputTokens } from './native-usage.js';
+import { interruptedUsage, reportedOpenAiTokenBounds } from './native-usage.js';
 import { containsResolvedCredential } from '../scrub-secrets.js';
 import { readRetryAfter } from './shared.js';
 
@@ -30,20 +30,27 @@ export interface ProfiledRouteBinding {
   readonly effortValues?: Readonly<Partial<Record<ReasoningEffort, string>>>;
 }
 
-export function assertReportedInputLimit(
+export function assertReportedUsageLimits(
   binding: ProfiledRouteBinding,
   raw: unknown,
   protocol: 'chat' | 'responses',
+  outputLimit: number,
 ): void {
   if (binding.reportedInputLimit === undefined) return;
-  const aggregate = reportedOpenAiInputTokens(raw, protocol);
-  if (typeof aggregate !== 'number' || aggregate <= binding.reportedInputLimit) return;
+  const reported = reportedOpenAiTokenBounds(raw, protocol);
+  const exceeds = (value: unknown, cap: number) => typeof value === 'number' && value > cap;
+  if (
+    !exceeds(reported.input, binding.reportedInputLimit) &&
+    !exceeds(reported.output, outputLimit) &&
+    !exceeds(reported.reasoning, outputLimit)
+  )
+    return;
   throw new LlmProviderError(
     makeLlmError({
       provider: binding.id,
       kind: 'unknown',
       code: 'route_usage_limit',
-      message: 'The provider reported input usage above the approved route limit.',
+      message: 'The provider reported token usage above the approved route limits.',
     }),
   );
 }
