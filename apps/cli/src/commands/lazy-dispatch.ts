@@ -1,6 +1,7 @@
 import {
   CATALOG_COMMANDS,
   COMMAND_DESCRIPTORS,
+  MCP_REGISTRATION_ACTIONS,
   MODEL_PREFERENCE_COMMANDS,
   PROVIDER_LIFECYCLE_COMMANDS,
 } from './descriptors.js';
@@ -80,6 +81,13 @@ for (const { action } of MODEL_PREFERENCE_COMMANDS) {
     const { modelPreferenceCommand } = await import('./model-preferences.js');
     if (ctx.invocation?.registry.termination !== undefined) return 0;
     return modelPreferenceCommand(action, input, ctx);
+  });
+}
+for (const { action } of MCP_REGISTRATION_ACTIONS) {
+  routes.set('mcp.' + action, async (_id, input, ctx) => {
+    const { mcpRegistrationCommand } = await import('./mcp-registration.js');
+    if (ctx.invocation?.registry.termination !== undefined) return 0;
+    return mcpRegistrationCommand(action, input, ctx);
   });
 }
 for (const { action } of CATALOG_COMMANDS) {

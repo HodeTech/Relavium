@@ -1,0 +1,197 @@
+import { openOwnedExistingSqlite, withOwnedSqlite } from './storage-failure-facts.js';
+
+const digest = /^[a-f0-9]{64}$/u;
+const decisionKinds = ['destination', 'credential', 'attachment', 'unattended'] as const;
+const decisionStates = ['pending', 'approved', 'withdrawn'] as const;
+type DecisionKind = (typeof decisionKinds)[number];
+type DecisionState = (typeof decisionStates)[number];
+
+function isDecisionState(value: unknown): value is DecisionState {
+  return decisionStates.some((state) => state === value);
+}
+
+function decisionRow(value: unknown) {
+  if (
+    value === null ||
+    typeof value !== 'object' ||
+    !('revision' in value) ||
+    typeof value.revision !== 'number' ||
+    !Number.isSafeInteger(value.revision) ||
+    value.revision < 1 ||
+    !('state' in value) ||
+    !isDecisionState(value.state) ||
+    !('payload' in value) ||
+    typeof value.payload !== 'string' ||
+    value.payload.length > 64 * 1024 ||
+    !('recordedAt' in value) ||
+    typeof value.recordedAt !== 'number' ||
+    !Number.isSafeInteger(value.recordedAt) ||
+    value.recordedAt < 0
+  )
+    throw new McpAuthorityDatabaseError('unavailable');
+  return {
+    revision: value.revision,
+    state: value.state,
+    payload: value.payload,
+    recordedAt: value.recordedAt,
+  };
+}
+
+const initialize = `
+  CREATE TABLE mcp_identity (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    identity TEXT NOT NULL,
+    version INTEGER NOT NULL CHECK (version = 1)
+  ) STRICT;
+  CREATE TABLE mcp_decisions (
+    kind TEXT NOT NULL CHECK (kind IN ('destination', 'credential', 'attachment', 'unattended')),
+    subject TEXT NOT NULL CHECK (length(subject) = 64),
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'approved', 'withdrawn')),
+    payload TEXT NOT NULL CHECK (length(payload) <= 65536 AND json_valid(payload)),
+    recorded_at INTEGER NOT NULL,
+    PRIMARY KEY (kind, subject, revision)
+  ) STRICT, WITHOUT ROWID;
+`;
+
+export class McpAuthorityDatabaseError extends Error {
+  constructor(readonly reason: 'unavailable' | 'conflict') {
+    super(
+      reason === 'conflict' ? 'MCP authority changed.' : 'MCP authority storage requires repair.',
+    );
+    this.name = 'McpAuthorityDatabaseError';
+  }
+}
+
+export interface McpAuthorityDecision<T> {
+  readonly revision: number;
+  readonly state: DecisionState;
+  readonly payload: T;
+  readonly recordedAt: number;
+}
+
+export interface McpDecisionSubject<T> {
+  readonly kind: DecisionKind;
+  readonly subject: string;
+  readonly schema: {
+    safeParse(
+      value: unknown,
+    ): { readonly success: true; readonly data: T } | { readonly success: false };
+  };
+}
+
+/** The connection owns one verified file identity and closes before returning to the host. */
+export function withMcpAuthorityDatabase<T>(
+  options: {
+    readonly path: string;
+    readonly identity: string;
+    readonly readonly: boolean;
+    readonly initialize: boolean;
+    readonly verify: () => void;
+  },
+  operation: (store: McpAuthorityDatabase) => T,
+): T {
+  if (!digest.test(options.identity) || (options.readonly && options.initialize))
+    throw new McpAuthorityDatabaseError('unavailable');
+  options.verify();
+  const sqlite = openOwnedExistingSqlite(options.path, { readonly: options.readonly, timeout: 0 });
+  try {
+    return withOwnedSqlite(() => {
+      options.verify();
+      sqlite.pragma('trusted_schema = OFF');
+      if (!options.readonly) {
+        sqlite.pragma('synchronous = FULL');
+        if (process.platform === 'darwin') sqlite.pragma('fullfsync = ON');
+      }
+      if (options.initialize) {
+        sqlite
+          .transaction(() => {
+            options.verify();
+            sqlite.exec(initialize);
+            sqlite.prepare('INSERT INTO mcp_identity VALUES (1, ?, 1)').run(options.identity);
+            options.verify();
+          })
+          .immediate();
+      }
+      const readIdentity = sqlite.prepare(
+        'SELECT identity, version FROM mcp_identity WHERE singleton = 1',
+      );
+      const latest = sqlite.prepare(
+        'SELECT revision, state, payload, recorded_at AS recordedAt FROM mcp_decisions ' +
+          'WHERE kind = ? AND subject = ? ORDER BY revision DESC LIMIT 1',
+      );
+      const insert = options.readonly
+        ? undefined
+        : sqlite.prepare(
+            'INSERT INTO mcp_decisions (kind, subject, revision, state, payload, recorded_at) ' +
+              'VALUES (?, ?, ?, ?, ?, ?)',
+          );
+      const verify = () => {
+        options.verify();
+        const identity: unknown = readIdentity.get();
+        if (
+          identity === null ||
+          typeof identity !== 'object' ||
+          !('identity' in identity) ||
+          identity.identity !== options.identity ||
+          !('version' in identity) ||
+          identity.version !== 1
+        )
+          throw new McpAuthorityDatabaseError('unavailable');
+      };
+      const read = <Value>(
+        subject: McpDecisionSubject<Value>,
+      ): McpAuthorityDecision<Value> | undefined => {
+        verify();
+        if (!digest.test(subject.subject) || !decisionKinds.includes(subject.kind))
+          throw new McpAuthorityDatabaseError('unavailable');
+        const row = latest.get(subject.kind, subject.subject);
+        if (row === undefined) return undefined;
+        const parsed = decisionRow(row);
+        const payload = subject.schema.safeParse(JSON.parse(parsed.payload));
+        if (!payload.success) throw new McpAuthorityDatabaseError('unavailable');
+        return { ...parsed, payload: payload.data };
+      };
+      verify();
+      return operation({
+        read,
+        append<Value>(
+          subject: McpDecisionSubject<Value>,
+          expectedRevision: number,
+          decision: Omit<McpAuthorityDecision<Value>, 'revision'>,
+        ) {
+          if (insert === undefined) throw new McpAuthorityDatabaseError('unavailable');
+          return sqlite
+            .transaction(() => {
+              const current = read(subject);
+              if ((current?.revision ?? 0) !== expectedRevision)
+                throw new McpAuthorityDatabaseError('conflict');
+              const admitted = subject.schema.safeParse(decision.payload);
+              if (!admitted.success) throw new McpAuthorityDatabaseError('unavailable');
+              const { revision, state, payload, recordedAt } = decisionRow({
+                revision: expectedRevision + 1,
+                state: decision.state,
+                payload: JSON.stringify(admitted.data),
+                recordedAt: decision.recordedAt,
+              });
+              insert.run(subject.kind, subject.subject, revision, state, payload, recordedAt);
+              verify();
+              return revision;
+            })
+            .immediate();
+        },
+      });
+    });
+  } finally {
+    sqlite.close();
+  }
+}
+
+export interface McpAuthorityDatabase {
+  read<T>(subject: McpDecisionSubject<T>): McpAuthorityDecision<T> | undefined;
+  append<T>(
+    subject: McpDecisionSubject<T>,
+    expectedRevision: number,
+    decision: Omit<McpAuthorityDecision<T>, 'revision'>,
+  ): number;
+}

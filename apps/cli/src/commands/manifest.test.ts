@@ -17,7 +17,15 @@ import { COMMAND_DESCRIPTORS } from './descriptors.js';
  */
 
 /** Permanent parent-only containers — a parent whose only real form is a subcommand; never a manifest entry. */
-const CONTAINER_PATHS = ['agent', 'budget', 'catalog', 'provider', 'media', 'permissions'] as const;
+const CONTAINER_PATHS = [
+  'agent',
+  'budget',
+  'catalog',
+  'mcp',
+  'provider',
+  'media',
+  'permissions',
+] as const;
 /**
  * The not-yet-available stubs are excluded too — but **derived from `STUB_COMMANDS`**, not hardcoded, so a stub
  * that graduates to a real command (removed from `STUB_COMMANDS` + given a real registration) automatically stops
@@ -168,6 +176,8 @@ describe('command manifest (ADR-0056)', () => {
       'permissions.revoke',
       'provider.disable',
       'provider.remove',
+      'mcp.disable',
+      'mcp.remove',
     ]);
   });
 });

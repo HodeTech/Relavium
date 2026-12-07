@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { McpConnectTimeoutSchema, ProviderSchema } from './agent.js';
+import { McpNetworkAuthSchema, permitsMcpNetworkBearer } from './mcp-registration.js';
 import {
   URL_HAS_CREDENTIALS,
   chatLimit,
@@ -89,7 +90,7 @@ function validateStdioRegistration(server: McpRegistrationDraft, ctx: z.Refineme
 }
 
 /** Network registration (`http`/`websocket`): needs a scheme-checked, credential-free `url`; rejects `env` (no child
- *  process to inject into — 2.R wires `env` ONLY into a stdio spawn; network header-auth is a tracked follow-up). */
+ *  process to inject into — 2.R wires `env` ONLY into a stdio spawn; network Bearer authentication uses a separate auth field). */
 function validateNetworkRegistration(server: McpRegistrationDraft, ctx: z.RefinementCtx): void {
   if (!server.url) {
     ctx.addIssue({
@@ -104,7 +105,7 @@ function validateNetworkRegistration(server: McpRegistrationDraft, ctx: z.Refine
     if (server[field] !== undefined) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: `${field} is not used by a network transport — it applies only to a stdio server process${field === 'env' ? ' (network header-auth is a follow-up)' : ''}`,
+        message: `${field} is not used by a network transport — it applies only to a stdio server process`,
         path: [field],
       });
     }
@@ -145,6 +146,8 @@ export const McpServerRegistrationSchema = z
     command: z.string().optional(),
     args: z.array(z.string()).optional(),
     autostart: z.boolean().optional(),
+    disabled: z.boolean().optional(),
+    auth: McpNetworkAuthSchema.optional(),
     url: z.string().url().optional(),
     env: z.record(z.string(), z.string()).optional(),
     // Opt into a private/loopback network endpoint (ADR-0053 §3) — see `McpServerRefSchema`. Network transports only.
@@ -156,6 +159,15 @@ export const McpServerRegistrationSchema = z
   // .strict(): a typo in a committed MCP key (e.g. `autostrat`) fails loudly — strict config per ADR-0033 (which amends ADR-0023's config carve-out).
   .strict()
   .superRefine((server, ctx) => {
+    if (
+      server.auth !== undefined &&
+      !permitsMcpNetworkBearer(server.transport, server.url, server.allow_local_endpoint)
+    )
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['auth'],
+        message: 'Bearer authentication requires a public HTTPS HTTP or SSE endpoint.',
+      });
     if (server.transport === 'stdio') validateStdioRegistration(server, ctx);
     else validateNetworkRegistration(server, ctx);
   });

@@ -1,0 +1,134 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { describe, expect, it, vi } from 'vitest';
+
+import { globalConfigPath, prepareMcpRegistration } from '../config/write.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import { captureIo } from '../test-support.js';
+import type { CommandInput } from './input.js';
+import { executeLazyCommand } from './lazy-dispatch.js';
+
+describe.skipIf(process.platform === 'win32')(
+  'MCP registration through the actual shell dispatch',
+  () => {
+    it('exclusively creates the operator config with a preview, then refuses stale and authored writes', async () => {
+      const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-registration-'));
+      const cwd = join(home, 'project');
+      const projectDir = join(cwd, '.relavium');
+      mkdirSync(projectDir, { recursive: true });
+      const authored = join(projectDir, 'project.toml');
+      const project =
+        '[[mcp_servers]]\nname = "project-tools"\ntransport = "stdio"\ncommand = "/bin/echo"\n';
+      writeFileSync(authored, project);
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      const run = async (
+        action: string,
+        positionals: readonly string[] = [],
+        options: CommandInput['options'] = {},
+        configPath?: string,
+      ) => {
+        const io = captureIo({});
+        const code = await executeLazyCommand(
+          'mcp.' + action,
+          { positionals, options },
+          {
+            io: io.io,
+            global: { cwd, json: true, color: false, configPath, verbosity: 'normal' },
+          },
+        );
+        return { code, result: JSON.parse(io.out()) as unknown, err: io.err() };
+      };
+      try {
+        const target = globalConfigPath(home);
+        expect(await run('list')).toMatchObject({
+          code: 0,
+          result: {
+            status: 'ok',
+            revision: 'absent',
+            registrations: [{ source: 'project', serverId: 'project-tools' }],
+          },
+        });
+        const name = ['local-tools'];
+        const declaration = {
+          transport: 'stdio',
+          command: '/bin/echo',
+          envSecret: ['SERVICE_KEY=sample'],
+        };
+        expect(await run('add', name, declaration)).toMatchObject({
+          code: 2,
+          result: { reason: 'revision_required' },
+        });
+        expect(await run('add', name, { ...declaration, dryRun: true })).toMatchObject({
+          code: 0,
+          result: {
+            status: 'ok',
+            outcome: 'draft',
+            revision: 'absent',
+            preview: { attachment: 'detached' },
+          },
+        });
+        expect(existsSync(target)).toBe(false);
+        expect(await run('add', name, { ...declaration, ifRevision: 'absent' })).toMatchObject({
+          code: 0,
+          result: { status: 'ok', outcome: 'committed' },
+        });
+        const saved = readFileSync(target, 'utf8');
+        expect(saved).toContain('{{secrets.sample}}');
+        expect(
+          await run('add', ['another'], { ...declaration, ifRevision: 'absent' }),
+        ).toMatchObject({
+          code: 2,
+          result: { outcome: 'conflict' },
+        });
+        expect(
+          await run('add', ['another'], { ...declaration, dryRun: true }, target),
+        ).toMatchObject({
+          code: 2,
+          result: { reason: 'operator_target_required' },
+        });
+        expect(await run('edit', ['project-tools'], { arg: ['new'], dryRun: true })).toMatchObject({
+          code: 2,
+          result: { status: 'refused' },
+        });
+        expect(
+          await run('edit', name, { arg: ['--api-key=not-a-key-reference'], dryRun: true }),
+        ).toMatchObject({
+          code: 2,
+          result: { status: 'refused' },
+        });
+        expect(await run('remove', name, { ifRevision: 'requires-force' })).toMatchObject({
+          code: 2,
+          result: { reason: 'confirmation_required' },
+        });
+        expect(readFileSync(target, 'utf8')).toBe(saved);
+        expect(readFileSync(authored, 'utf8')).toBe(project);
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
+
+    it('does not let a stale first writer replace a newly created config', async () => {
+      await preparePermissionState();
+      const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-config-race-'));
+      try {
+        const prepare = (name: string) =>
+          prepareMcpRegistration(
+            { home, cwd: home, ifRevision: 'absent' },
+            { action: 'add', registration: { name, transport: 'stdio', command: '/bin/echo' } },
+          );
+        const pending = prepare('pending');
+        prepare('winner').publish();
+        const target = globalConfigPath(home);
+        expect(() => pending.publish()).toThrow();
+        expect(readFileSync(target, 'utf8')).toContain('winner');
+        expect(readFileSync(target, 'utf8')).not.toContain('pending');
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
+  },
+);

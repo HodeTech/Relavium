@@ -432,6 +432,42 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
           },
         ],
       },
+      {
+        id: 'mcp.list',
+        label: 'List MCP registrations',
+        description: 'Read local MCP registrations.',
+        effect: 'read',
+      },
+      ...[
+        ['add', 'Add MCP registration', 'Preview and save an operator MCP registration.', 'write'],
+        [
+          'edit',
+          'Edit MCP registration',
+          'Preview and edit an operator MCP registration.',
+          'write',
+        ],
+        [
+          'enable',
+          'Enable MCP registration',
+          'Enable an operator registration for a new review.',
+          'write',
+        ],
+        ['disable', 'Disable MCP registration', 'Suspend an operator registration.', 'destructive'],
+        ['remove', 'Remove MCP registration', 'Remove an operator registration.', 'destructive'],
+      ].map(([action, label, description, effect]) => ({
+        id: 'mcp.' + action,
+        label,
+        description,
+        effect,
+        args: [
+          {
+            name: 'name',
+            type: 'string',
+            required: true,
+            description: 'registered MCP server name',
+          },
+        ],
+      })),
     ];
     expect(legacyManifestEntries().slice(0, 24)).toEqual(revisedLegacy);
     expect(legacyManifestEntries()).toEqual(expected);
@@ -459,14 +495,22 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
     const ids = COMMAND_DESCRIPTORS.flatMap((entry) =>
       entry.executorId === undefined ? [] : [entry.executorId],
     );
-    expect(ids).toHaveLength(53);
+    expect(ids).toHaveLength(59);
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual([...DISPATCHABLE_COMMAND_IDS].sort());
     expect(
       COMMAND_DESCRIPTORS.filter((entry) => entry.executorId === undefined).map(
         (entry) => entry.path,
       ),
-    ).toEqual([['agent'], ['budget'], ['catalog'], ['provider'], ['media'], ['permissions']]);
+    ).toEqual([
+      ['agent'],
+      ['budget'],
+      ['mcp'],
+      ['catalog'],
+      ['provider'],
+      ['media'],
+      ['permissions'],
+    ]);
     expectDeepFrozen(COMMAND_DESCRIPTORS);
     expectDeepFrozen(GLOBAL_OPTION_DESCRIPTORS);
   });

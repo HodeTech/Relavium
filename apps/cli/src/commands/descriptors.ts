@@ -187,6 +187,96 @@ function managedOption(
   };
 }
 
+export const MCP_REGISTRATION_ACTIONS = [
+  {
+    action: 'list',
+    label: 'List MCP registrations',
+    effect: 'read',
+    description: 'Read local MCP registrations.',
+  },
+  {
+    action: 'add',
+    label: 'Add MCP registration',
+    effect: 'write',
+    description: 'Preview and save an operator MCP registration.',
+  },
+  {
+    action: 'edit',
+    label: 'Edit MCP registration',
+    effect: 'write',
+    description: 'Preview and edit an operator MCP registration.',
+  },
+  {
+    action: 'enable',
+    label: 'Enable MCP registration',
+    effect: 'write',
+    description: 'Enable an operator registration for a new review.',
+  },
+  {
+    action: 'disable',
+    label: 'Disable MCP registration',
+    effect: 'destructive',
+    description: 'Suspend an operator registration.',
+  },
+  {
+    action: 'remove',
+    label: 'Remove MCP registration',
+    effect: 'destructive',
+    description: 'Remove an operator registration.',
+  },
+] as const;
+
+export type McpRegistrationAction = (typeof MCP_REGISTRATION_ACTIONS)[number]['action'];
+
+function mcpFlag(binding: string, spelling: string, description: string): AuthoredOption {
+  return {
+    binding,
+    spellings: [spelling],
+    deprecatedSpellings: [],
+    arity: 'none',
+    type: 'boolean',
+    repetition: 'single',
+    negated: false,
+    required: false,
+    description,
+    conflicts: [],
+    model: false,
+  };
+}
+
+const MCP_MUTATION_OPTIONS = [
+  managedOption(
+    'ifRevision',
+    '--if-revision',
+    'revision',
+    'publish only against this operator file revision',
+  ),
+  mcpFlag('dryRun', '--dry-run', 'show a safe preview without writing'),
+];
+
+const MCP_CONNECTION_OPTIONS: readonly AuthoredOption[] = [
+  managedOption('transport', '--transport', 'transport', 'stdio, http, sse or websocket'),
+  managedOption('command', '--command', 'path', 'stdio executable'),
+  { ...managedOption('arg', '--arg', 'value', 'stdio argument'), repetition: 'repeatable' },
+  {
+    ...managedOption(
+      'envSecret',
+      '--env-secret',
+      'variable=name',
+      'reference a named stdio secret',
+    ),
+    repetition: 'repeatable',
+  },
+  managedOption('url', '--url', 'https://host/path', 'network endpoint'),
+  managedOption('bearerSecret', '--bearer-secret', 'name', 'reference a named HTTPS credential'),
+  managedOption('connectTimeoutMs', '--connect-timeout-ms', 'ms', 'bounded connection deadline'),
+  mcpFlag(
+    'allowLocalEndpoint',
+    '--allow-local-endpoint',
+    'allow the supported unauthenticated local endpoint',
+  ),
+];
+
 export const CATALOG_COMMANDS = [
   {
     action: 'status',
@@ -1307,6 +1397,72 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     executorId: 'models.pricing',
     legacyModelOrder: 17,
   },
+  {
+    path: ['mcp'],
+    label: 'MCP',
+    description: 'Manage Model Context Protocol registrations and access.',
+    effect: 'read',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [],
+    options: [],
+  },
+  ...MCP_REGISTRATION_ACTIONS.map(
+    (command, index): CommandDescriptor => ({
+      path: ['mcp', command.action],
+      label: command.label,
+      description: command.description,
+      effect: command.effect,
+      availability: 'implemented',
+      aliases: [],
+      positionals:
+        command.action === 'list'
+          ? []
+          : [
+              {
+                name: 'name',
+                binding: 'name',
+                type: 'string',
+                required: true,
+                variadic: false,
+                description: 'registered MCP server name',
+              },
+            ],
+      options:
+        command.action === 'list'
+          ? []
+          : [
+              ...MCP_MUTATION_OPTIONS,
+              ...(command.action === 'add' || command.action === 'edit'
+                ? MCP_CONNECTION_OPTIONS
+                : []),
+              ...(command.action === 'edit'
+                ? [
+                    {
+                      ...managedOption(
+                        'clear',
+                        '--clear',
+                        'field',
+                        'clear an optional connection field',
+                      ),
+                      repetition: 'repeatable' as const,
+                    },
+                  ]
+                : []),
+              ...(command.action === 'remove'
+                ? [mcpFlag('force', '--force', 'confirm removal in non-TTY use')]
+                : []),
+            ],
+      executorId: 'mcp.' + command.action,
+      legacyModelOrder:
+        36 +
+        CATALOG_COMMANDS.length +
+        MODEL_PREFERENCE_COMMANDS.length +
+        PROVIDER_LIFECYCLE_COMMANDS.length +
+        1 +
+        index,
+    }),
+  ),
   {
     path: ['catalog'],
     label: 'Catalog',

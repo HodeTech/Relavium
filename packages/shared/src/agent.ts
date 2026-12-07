@@ -1,3 +1,9 @@
+import {
+  McpNetworkAuthSchema,
+  permitsMcpNetworkBearer,
+  type McpNetworkAuth,
+} from './mcp-registration.js';
+
 import { z } from 'zod';
 
 import {
@@ -89,6 +95,7 @@ const INLINE_CONNECTION_FIELDS = [
   'env',
   'url',
   'allow_local_endpoint',
+  'auth',
   // `connect_timeout_ms` is a CONNECTION property, not a preference, so it belongs here rather than beside
   // `tools_allowlist` ([ADR-0088](../decisions/0088-the-mcp-boundary-is-hostile.md) §1.4). Listing it means no
   // precedence rule is needed: the registration owns the connection, and an inline override alongside a `ref`
@@ -122,6 +129,7 @@ interface McpServerRefDraft {
   env?: Record<string, string> | undefined;
   url?: string | undefined;
   allow_local_endpoint?: boolean | undefined;
+  auth?: McpNetworkAuth | undefined;
   connect_timeout_ms?: number | undefined;
   ref?: string | undefined;
   tools_allowlist?: readonly string[] | undefined;
@@ -232,6 +240,7 @@ export const McpServerRefSchema = z
     // Opt into a private/loopback network endpoint (ADR-0053 §3), scoped to the declared host:port — relaxes the
     // SSRF range-block AND permits plaintext for THAT local endpoint only. Network transports only.
     allow_local_endpoint: z.boolean().optional(),
+    auth: McpNetworkAuthSchema.optional(),
     // Raise this server's connect deadline (ADR-0088 §1.4) — every transport, not just stdio: a network server
     // behind a cold container can be slow too. Absent ⇒ the per-transport default.
     connect_timeout_ms: McpConnectTimeoutSchema.optional(),
@@ -267,6 +276,15 @@ export const McpServerRefSchema = z
       });
       return; // the per-transport checks need a transport
     }
+    if (
+      ref.auth !== undefined &&
+      !permitsMcpNetworkBearer(ref.transport, ref.url, ref.allow_local_endpoint)
+    )
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['auth'],
+        message: 'Bearer authentication requires a public HTTPS HTTP or SSE endpoint.',
+      });
     if (ref.transport === 'stdio') validateStdioFields(ref, ctx);
     else validateNetworkFields(ref, ctx);
   });

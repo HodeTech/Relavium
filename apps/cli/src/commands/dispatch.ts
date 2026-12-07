@@ -68,6 +68,7 @@ import { HostDeniedError } from '../engine/tool-host/errors.js';
 import { agentRunCommand, type AgentRunCommandArgs } from './agent-run.js';
 import {
   CATALOG_COMMANDS,
+  MCP_REGISTRATION_ACTIONS,
   MODEL_PREFERENCE_COMMANDS,
   PROVIDER_LIFECYCLE_COMMANDS,
 } from './descriptors.js';
@@ -1119,6 +1120,13 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
     async (input, ctx) => {
       const { providerLifecycleCommand } = await import('./provider-lifecycle.js');
       return providerLifecycleCommand(operation, input, ctx);
+    },
+  ]),
+  ...MCP_REGISTRATION_ACTIONS.map(({ action }): [string, CommandExecutor] => [
+    'mcp.' + action,
+    async (input, ctx) => {
+      const { mcpRegistrationCommand } = await import('./mcp-registration.js');
+      return mcpRegistrationCommand(action, input, ctx);
     },
   ]),
   ['provider.list', providerExecutor(buildProviderListArgs)],

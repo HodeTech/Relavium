@@ -41,6 +41,7 @@ export * from './content.js';
 export * from './deadline.js';
 export * from './media-deinline.js';
 export * from './agent.js';
+export * from './mcp-registration.js';
 export {
   SESSION_CONTEXT_LIMITS,
   admitSessionData,

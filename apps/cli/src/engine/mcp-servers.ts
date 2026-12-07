@@ -25,14 +25,14 @@ import {
   type StdioServerSpec,
   type WebSocketServerSpec,
 } from '@relavium/mcp';
-import { nodeEgressDeps, type LocalEndpoint } from '@relavium/db';
+import { nodeEgressDeps } from '@relavium/db';
 import {
+  mcpServerNamespace,
   byCodeUnit,
   extractEgressAuthority,
   isForbiddenDeclaredEnvKey,
   isMetadataOrLinkLocal,
   isPrivateOrLocalHost,
-  urlHasCredentials,
   MCP_CONNECT_TIMEOUT_CEILING_MS,
   type AbortSignalLike,
   type Agent,
@@ -41,6 +41,7 @@ import {
   type McpServerRegistration,
 } from '@relavium/shared';
 
+import { assertSafeNetworkEndpoint } from '../mcp/endpoint.js';
 import { CLI_VERSION } from '../version.js';
 import { EgressWorkScope } from './egress-work.js';
 import { CliError } from '../process/errors.js';
@@ -161,7 +162,7 @@ export type ResolvedServerRef = McpServerRef & {
  * names that collapse to the same segment fail closed at discovery (the manager's duplicate-id/collision guards).
  */
 function sanitizeServerSegment(name: string): string {
-  return name.replace(/[^A-Za-z0-9_-]/g, '_');
+  return mcpServerNamespace(name);
 }
 
 /**
@@ -186,6 +187,8 @@ export function resolveMcpServerRef(
       `MCP server ref '${entry.ref}' is not registered — add a [[mcp_servers]] entry named '${entry.ref}' to your config.`,
     );
   }
+  if (reg.disabled === true)
+    throw new CliError('invalid_invocation', 'This MCP registration is disabled.');
   return {
     // The originating registration NAME, carried outside the schema because `McpServerRefSchema` is
     // `.strict()` and has nowhere for it — and this shape is host-internal and never re-parsed (see the note
@@ -197,6 +200,7 @@ export function resolveMcpServerRef(
     ...(reg.command === undefined ? {} : { command: reg.command }),
     ...(reg.args === undefined ? {} : { args: reg.args }),
     ...(reg.env === undefined ? {} : { env: reg.env }),
+    ...(reg.auth === undefined ? {} : { auth: reg.auth }),
     ...(reg.url === undefined ? {} : { url: reg.url }),
     ...(reg.allow_local_endpoint === undefined
       ? {}
@@ -455,6 +459,11 @@ function buildNetworkConfig(
       `MCP server '${serverId}': 'env' is not used by a network transport — it is injected only into a stdio child.`,
     );
   }
+  if (ref.auth !== undefined)
+    throw new CliError(
+      'invalid_invocation',
+      'MCP Bearer authentication requires a reviewed destination and credential binding.',
+    );
   const url = ref.url;
   // Admission: scheme, credentials, the private-range rule, and — for `websocket` — the §2.3 narrowing.
   // Returns the authored `host:port` when the server opted into a local endpoint, which is the scope the
@@ -593,85 +602,6 @@ async function assertResolvesLocal(
       );
     }
   }
-}
-
-/**
- * **Admission** for a network MCP `url` — what may be declared at all
- * ([ADR-0088](../../../docs/decisions/0088-the-mcp-boundary-is-hostile.md) §2.2–§4,
- * [ADR-0053](../../../docs/decisions/0053-mcp-network-transport-egress-security.md)). Reuses the ONE shared
- * `isPrivateOrLocalHost` range-block primitive (never re-implemented), and returns the authored `host:port`
- * when the server opted into a local endpoint — the scope the dialer then enforces on every resolved address.
- *
- * It is no longer the whole story, and that is the point of §2.1: this checks the AUTHORED host, so a name
- * that DNS-resolves to a private IP is caught by the **dialer**, not here. What stays here is what can only be
- * decided from the declaration:
- *
- * - **no embedded credentials**, which the opt-in never relaxes;
- * - **the scheme family**, rejected before any relaxation so an opted-in local endpoint can never wave through
- *   a `file:`/`javascript:` scheme;
- * - **a remote endpoint is `https`/`wss`**, always — the rule two independent relaxation flags would have
- *   inverted (ADR-0088 §4);
- * - **a remote `websocket` is refused outright** (§2.3). `WebSocketClientTransport` takes a `URL` and nothing
- *   else and parses each frame before Relavium sees a byte, so on that transport there is neither a pin nor a
- *   byte bound to give a server the user never consented to run. A local opted-in one is permitted: an
- *   unbounded transport must be local and explicitly admitted, which is the same line `stdio` sits on.
- */
-function assertSafeNetworkEndpoint(
-  serverId: string,
-  url: string,
-  transport: NetworkTransport,
-  allowLocal: boolean,
-): LocalEndpoint | undefined {
-  const parsed = extractEgressAuthority(url);
-  if (parsed === null) {
-    // The ONE parser. `new URL` here would have been a second reading of the same bytes, and the dialer's
-    // `host:port` scope must be derived from the SAME parse the admission approved or the two can disagree.
-    throw new CliError(
-      'invalid_invocation',
-      `MCP server '${serverId}': malformed url or unsupported scheme (http/https/ws/wss only).`,
-    );
-  }
-  if (parsed.hasCredentials || urlHasCredentials(url)) {
-    throw new CliError(
-      'invalid_invocation',
-      `MCP server '${serverId}': the url must not embed credentials (user:pass@…) — use env/keychain auth.`,
-    );
-  }
-  if (isMetadataOrLinkLocal(parsed.host)) {
-    // Refused before the opt-in is even consulted. `169.254.169.254` is inside the private ranges, so it
-    // would otherwise satisfy every condition for an "authored local endpoint" — and ADR-0053's own Context
-    // names a registry pointing a server there as the motivating threat.
-    throw new CliError(
-      'invalid_invocation',
-      `MCP server '${serverId}': '${parsed.host}' is a link-local or cloud-metadata address, which no ` +
-        `'allow_local_endpoint' opt-in may name.`,
-    );
-  }
-  const isLocalHost = isPrivateOrLocalHost(parsed.host);
-  if (isLocalHost && !allowLocal) {
-    throw new CliError(
-      'invalid_invocation',
-      `MCP server '${serverId}': '${parsed.host}' is a private/loopback/link-local address. ` +
-        `Set 'allow_local_endpoint: true' on the server to permit a local MCP endpoint.`,
-    );
-  }
-  if (transport === 'websocket' && !isLocalHost) {
-    throw new CliError(
-      'invalid_invocation',
-      `MCP server '${serverId}': a remote 'websocket' MCP server is not supported — its transport cannot be ` +
-        `pinned to a validated address or byte-bounded, so it is refused rather than connected unsafely. ` +
-        `Use transport: 'http' (Streamable HTTP), which carries the same server safely.`,
-    );
-  }
-  if (!isLocalHost && parsed.scheme !== 'https' && parsed.scheme !== 'wss') {
-    throw new CliError(
-      'invalid_invocation',
-      `MCP server '${serverId}': a remote MCP url must use https/wss (got '${parsed.scheme}').`,
-    );
-  }
-  // A local endpoint's scope: exactly this `host:port`, which is what lets the dialer refuse a sibling port
-  // on the same permitted host (`:6379`, `:5432`, `:22`, a container socket) — SEC-EGRESS-3's requirement.
-  return isLocalHost ? { host: parsed.host, port: parsed.port } : undefined;
 }
 
 /**
@@ -1146,6 +1076,7 @@ function serverFingerprint(ref: McpServerRef): string {
     c: ref.command ?? null,
     a: ref.args ?? [],
     u: ref.url ?? null,
+    auth: ref.auth ?? null,
     e: env,
     w: allowlist,
     l: ref.allow_local_endpoint ?? false,

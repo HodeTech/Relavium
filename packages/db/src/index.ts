@@ -373,3 +373,10 @@ export {
   type HistoryArchiveStore,
   type PreparedHistoryArchive,
 } from './history-archive-store.js';
+export {
+  McpAuthorityDatabaseError,
+  withMcpAuthorityDatabase,
+  type McpAuthorityDatabase,
+  type McpAuthorityDecision,
+  type McpDecisionSubject,
+} from './mcp-authority-store.js';

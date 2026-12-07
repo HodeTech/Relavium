@@ -6,6 +6,7 @@ import {
   NOTE_DEFAULTS,
   SKILL_DEFAULTS,
   UNDO_DEFAULTS,
+  mcpServerNamespace,
   resolveReviewerSettings,
   type ChatLimitKey,
   type ChatMode,
@@ -573,6 +574,7 @@ function mergeMcpServers(
 ): readonly McpServerRegistration[] {
   const byName = new Map<string, McpServerRegistration>();
   const layerOf = new Map<string, number>();
+  const namespaces = new Set<string>();
   lists.forEach((list, layer) => {
     for (const server of list ?? []) {
       const previous = layerOf.get(server.name);
@@ -588,6 +590,13 @@ function mergeMcpServers(
                 `from a higher-trust layer — rename it, or remove the duplicate.`,
         );
       }
+      const namespace = mcpServerNamespace(server.name);
+      if (namespaces.has(namespace))
+        throw new CliError(
+          'invalid_invocation',
+          'Two MCP registrations use the same tool namespace. Rename one of them.',
+        );
+      namespaces.add(namespace);
       byName.set(server.name, server);
       layerOf.set(server.name, layer);
     }
