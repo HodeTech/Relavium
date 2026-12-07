@@ -22,6 +22,7 @@ import { scrubPopupText } from '../popups/popup-text.js';
 import { CliError } from '../process/cli-error.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { mcpDigest } from './authority-store.js';
+import { isMcpCredentialOption } from './registration-field-safety.js';
 import {
   readMcpRegistrations,
   type LocalMcpRegistration,
@@ -161,7 +162,8 @@ async function prepareStdioTarget(
     registration.command === undefined ||
     registration.disabled === true ||
     (scope === 'operator' && source !== 'operator') ||
-    containsCredentialText(registration)
+    containsCredentialText(registration) ||
+    registration.args?.some(isMcpCredentialOption) === true
   )
     return undefined;
   const id = mcpServerNamespace(registration.name);

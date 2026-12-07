@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it, vi } from 'vitest';
 
+import { McpAuthorityDatabaseError } from '@relavium/db';
+
 import {
   globalConfigPath,
   McpRegistrationRestrictedError,
@@ -12,6 +14,7 @@ import {
 } from '../config/write.js';
 import { connectAgentMcp, type ConnectAgentMcpOptions } from '../engine/mcp-servers.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import type { NativeProcessController } from '../process/native-process-owner.js';
 import { connectAttachedMcp } from './attached-client.js';
 import {
   approveMcpAttachment,
@@ -20,11 +23,13 @@ import {
   mcpLiveToolProofs,
   withdrawMcpAttachment,
 } from './attachment-authority.js';
+import { prepareMcpAttachmentReview } from './attachment-review.js';
 import {
   currentMcpAttachmentTarget,
   prepareMcpAttachmentTarget,
   prepareMcpStdioTestTarget,
 } from './attachment-target.js';
+import { prepareMcpConnectionReview } from './connection-review.js';
 import { readMcpManagementView } from './management-view.js';
 import { readMcpRegistrations } from './registrations.js';
 
@@ -137,6 +142,38 @@ describe.skipIf(process.platform === 'win32')(
         await expect(prepareMcpAttachmentTarget(context, entry, 'operator')).rejects.toThrow(
           'a local program has a path that cannot be shown as it is',
         );
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
+
+    it('refuses legacy credential options before Home Test or Attach reveals arguments', async () => {
+      await preparePermissionState();
+      const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-credential-option-'));
+      try {
+        const context = { home, cwd: home };
+        const config = globalConfigPath(home);
+        mkdirSync(join(home, '.relavium'), { mode: 0o700 });
+        writeFileSync(
+          config,
+          '[[mcp_servers]]\nname = "legacy"\ntransport = "stdio"\n' +
+            'command = "/bin/echo"\nargs = ["--accessToken", "fixture-opaque"]\n',
+          { mode: 0o600 },
+        );
+        const native = {
+          reserve: vi.fn<NativeProcessController['reserve']>(),
+          observeMcp: vi.fn<NativeProcessController['observeMcp']>(),
+        };
+        const owner = { assertAdmitting: () => undefined, native };
+        const selection = { source: 'operator', namespace: 'legacy' };
+        await expect(prepareMcpConnectionReview(context, selection, owner)).rejects.toThrow(
+          'This local program could not be prepared for managed consent.',
+        );
+        await expect(
+          prepareMcpAttachmentReview(context, selection, 'operator', owner),
+        ).rejects.toThrow(McpAuthorityDatabaseError);
+        expect(native.reserve).not.toHaveBeenCalled();
+        expect(native.observeMcp).not.toHaveBeenCalled();
       } finally {
         rmSync(home, { recursive: true, force: true });
       }
