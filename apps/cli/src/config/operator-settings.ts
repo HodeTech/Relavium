@@ -53,7 +53,12 @@ export const SETTINGS_SECTIONS = [
   {
     id: 'requests',
     label: 'Requests & data',
-    effect: 'Manage prompt caching and public model catalog refreshes.',
+    effect: 'Manage prompt caching and request data.',
+  },
+  {
+    id: 'catalog',
+    label: 'Catalog',
+    effect: 'Inspect and manage the verified public model catalog.',
   },
   {
     id: 'install',
@@ -518,11 +523,11 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     timing: 'chat',
   },
   {
-    section: 'requests',
+    section: 'catalog',
     table: 'catalog',
     name: 'auto_refresh',
     label: 'Catalog refresh on model listing',
-    detail: 'Refresh public model metadata from models.dev when you run the shell model listing.',
+    detail: 'Refresh optional public model metadata when you list models from the shell.',
     kind: 'toggle',
     default: false,
     timing: 'model-list',

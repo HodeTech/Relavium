@@ -3,6 +3,8 @@ import { join, resolve } from 'node:path';
 
 import {
   createClient,
+  type Db,
+  type EgressWorkOptions,
   createSignedCatalogStore,
   isOwnedStorageFailure,
   openReadOnlyClient,
@@ -67,40 +69,42 @@ const repair = {
 } as const;
 type Reason = keyof typeof repair;
 
-function result(
+export interface CatalogOperationOutcome {
+  readonly record: Readonly<Record<string, unknown>>;
+  readonly message: string;
+  readonly exit: ExitCode;
+}
+
+function report(
   ctx: DispatchContext,
   action: CatalogOperation,
-  value: Readonly<Record<string, unknown>>,
-  message: string,
-  exit: ExitCode,
+  outcome: CatalogOperationOutcome,
 ): ExitCode {
   if (ctx.global.json)
-    writeRecordLines(ctx.io, [{ schemaVersion: 1, action: 'catalog ' + action, ...value }]);
-  else if (exit === EXIT_CODES.success) ctx.io.writeOut(message + '\n');
-  else ctx.io.writeErr(message + '\n');
-  return exit;
+    writeRecordLines(ctx.io, [
+      { schemaVersion: 1, action: 'catalog ' + action, ...outcome.record },
+    ]);
+  else if (outcome.exit === EXIT_CODES.success) ctx.io.writeOut(outcome.message + '\n');
+  else ctx.io.writeErr(outcome.message + '\n');
+  return outcome.exit;
 }
 
 function refuse(
-  ctx: DispatchContext,
-  action: CatalogOperation,
   reason: Reason,
   statusOnly = false,
   detail?: Readonly<Record<string, unknown>>,
-) {
-  return result(
-    ctx,
-    action,
-    {
+): CatalogOperationOutcome {
+  return {
+    record: {
       status: statusOnly ? 'partial' : 'refused',
       reason,
       channel: 'stable',
       ...(statusOnly ? { seedSha256: CATALOG_SHA256, source: 'shipped_seed' } : {}),
       ...detail,
     },
-    repair[reason],
-    statusOnly ? EXIT_CODES.success : EXIT_CODES.invalidInvocation,
-  );
+    message: repair[reason],
+    exit: statusOnly ? EXIT_CODES.success : EXIT_CODES.invalidInvocation,
+  };
 }
 
 function digest(position: unknown): string | undefined {
@@ -123,30 +127,31 @@ function diagnostics(error: unknown, signal: AbortSignal): Reason {
 }
 
 async function useCatalog(
-  ctx: DispatchContext,
   action: CatalogOperation,
   local: CatalogInstallContext,
   profile: CatalogChannelProfile,
   argument: string | undefined,
-): Promise<ExitCode> {
-  const ok = (value: Readonly<Record<string, unknown>>, message: string) =>
-    result(
-      ctx,
-      action,
-      { status: 'ok', channel: profile.channel, ...value },
-      message,
-      EXIT_CODES.success,
-    );
+  cwd: string,
+  work?: EgressWorkOptions,
+): Promise<CatalogOperationOutcome> {
+  const ok = (
+    value: Readonly<Record<string, unknown>>,
+    message: string,
+  ): CatalogOperationOutcome => ({
+    record: { status: 'ok', channel: profile.channel, ...value },
+    message,
+    exit: EXIT_CODES.success,
+  });
   if (action === 'update' || action === 'import') {
     const updated =
       action === 'update'
         ? await updateSignedCatalog(local, {
             base: profile.base,
-            ...(ctx.commandLifetime === undefined ? {} : { work: ctx.commandLifetime.work.work }),
+            ...(work === undefined ? {} : { work }),
           })
         : await installOfflineCatalog(
             local,
-            await readCatalogExchangeFile(resolve(ctx.global.cwd, argument ?? ''), local.signal),
+            await readCatalogExchangeFile(resolve(cwd, argument ?? ''), local.signal),
           );
     return ok(
       { generation: updated },
@@ -154,7 +159,7 @@ async function useCatalog(
     );
   }
   if (action === 'pin') {
-    if (argument === undefined) return refuse(ctx, action, 'invalid_generation');
+    if (argument === undefined) return refuse('invalid_generation');
     await pinInstalledCatalog(local, argument);
     return ok({ pinned: argument }, 'The verified generation is pinned for local use.');
   }
@@ -165,7 +170,7 @@ async function useCatalog(
   }
   if (action === 'export') {
     const exchange = await exportInstalledCatalog(local);
-    await writeCatalogExchangeFile(resolve(ctx.global.cwd, argument ?? ''), exchange, local.signal);
+    await writeCatalogExchangeFile(resolve(cwd, argument ?? ''), exchange, local.signal);
     return ok({}, 'The portable signed catalog was exported.');
   }
   const head = action === 'status' ? local.store.head(profile.channel) : undefined;
@@ -194,10 +199,8 @@ async function useCatalog(
   );
   if (view === undefined) {
     if (action === 'status' && head !== undefined)
-      return result(
-        ctx,
-        action,
-        {
+      return {
+        record: {
           status: 'partial',
           channel: profile.channel,
           ...recorded,
@@ -205,7 +208,7 @@ async function useCatalog(
           source: 'shipped_seed',
           reason: selected == null ? 'empty' : 'verification_failed',
         },
-        [
+        message: [
           'The shipped model list is available offline.',
           ...(head.latestSha256 === null ? [] : ['Latest signed manifest ' + head.latestSha256]),
           ...(selected == null
@@ -215,11 +218,11 @@ async function useCatalog(
                 'Use catalog update or import to repair the verified local generation.',
               ]),
         ].join('\n'),
-        EXIT_CODES.success,
-      );
-    return refuse(ctx, action, 'empty', action === 'status');
+        exit: EXIT_CODES.success,
+      };
+    return refuse('empty', action === 'status');
   }
-  if (action === 'verify' && !view.canExecute) return refuse(ctx, action, 'revoked');
+  if (action === 'verify' && !view.canExecute) return refuse('revoked');
   const generation = view.manifest.identity;
   const ageDays = Math.max(0, Math.floor((local.now() - view.admittedAt) / 86_400_000));
   const onlineExpired = local.now() >= view.manifest.expiresAt;
@@ -273,68 +276,93 @@ async function useCatalog(
   );
 }
 
+export interface CatalogOperationAccess {
+  readonly db?: Db;
+  readonly directory: string;
+  readonly cwd: string;
+  readonly signal: AbortSignal;
+  readonly profile?: CatalogChannelProfile;
+  readonly work?: EgressWorkOptions;
+}
+
+/** Shared by the catalog command and the operator Settings. A status read never connects. */
+export async function runCatalogOperation(
+  action: CatalogOperation,
+  raw: string | undefined,
+  access: CatalogOperationAccess,
+  lifetime?: DispatchContext['commandLifetime'],
+): Promise<CatalogOperationOutcome> {
+  const { profile, signal, directory } = access;
+  if (profile === undefined) return refuse('unconfigured', action === 'status');
+  const isGeneration = action === 'pin' || action === 'diff';
+  const argument = isGeneration ? digest(raw) : raw?.trim() === '' ? undefined : raw;
+  if (raw !== undefined && argument === undefined)
+    return refuse(isGeneration ? 'invalid_generation' : 'invalid_file');
+  if ((action === 'import' || action === 'export') && argument === undefined)
+    return refuse('invalid_file');
+  const run = (db: Db) =>
+    useCatalog(
+      action,
+      {
+        directory: join(directory, 'catalog-objects'),
+        policy: { ...profile, clientVersion: profile.clientVersion ?? CLI_VERSION },
+        store: createSignedCatalogStore(db),
+        now: Date.now,
+        uptimeMs: catalogUptimeMs,
+        signal,
+      },
+      profile,
+      argument,
+      access.cwd,
+      access.work,
+    );
+  try {
+    signal.throwIfAborted();
+    if (access.db !== undefined) return await run(access.db);
+    const history = join(directory, 'history.db');
+    const readOnly = readers.has(action);
+    if (readOnly && !existsSync(history)) return refuse('empty', action === 'status');
+    const resource = acquireCommandResource(lifetime, (captureClose) => {
+      const opened = readOnly ? openReadOnlyClient(history) : createClient(history, captureClose);
+      return { db: opened.db, close: () => opened.sqlite.close() };
+    });
+    try {
+      if (!readOnly) runMigrations(resource.db);
+      return await run(resource.db);
+    } finally {
+      if (lifetime === undefined) resource.close();
+    }
+  } catch (error) {
+    return refuse(
+      diagnostics(error, signal),
+      action === 'status',
+      error instanceof CatalogRateLimitError && error.retryAt !== undefined
+        ? { retryAt: new Date(error.retryAt).toISOString() }
+        : undefined,
+    );
+  }
+}
+
 export function signedCatalogCommand(
   action: CatalogOperation,
   input: CommandInput,
   ctx: DispatchContext,
   profile = catalogChannelProfile('stable'),
 ): Promise<ExitCode> {
-  if (profile === undefined)
-    return Promise.resolve(refuse(ctx, action, 'unconfigured', action === 'status'));
-  const raw = input.positionals[0];
-  const isGeneration = action === 'pin' || action === 'diff';
-  const argument = isGeneration
-    ? digest(raw)
-    : typeof raw === 'string' && raw.trim() !== ''
-      ? raw
-      : undefined;
-  if (raw !== undefined && argument === undefined)
-    return Promise.resolve(
-      refuse(ctx, action, isGeneration ? 'invalid_generation' : 'invalid_file'),
-    );
-  if ((action === 'import' || action === 'export') && argument === undefined)
-    return Promise.resolve(refuse(ctx, action, 'invalid_file'));
   return withCommandLifetime(ctx, async (owned) => {
-    const signal = owned.commandLifetime?.work.signal ?? new AbortController().signal;
-    const directory = globalConfigDir(resolveHomeDir({}));
-    const history = join(directory, 'history.db');
-    try {
-      const readOnly = readers.has(action);
-      if (readOnly && !existsSync(history))
-        return refuse(owned, action, 'empty', action === 'status');
-      const resource = acquireCommandResource(owned.commandLifetime, (captureClose) => {
-        const opened = readOnly ? openReadOnlyClient(history) : createClient(history, captureClose);
-        return { db: opened.db, close: () => opened.sqlite.close() };
-      });
-      try {
-        if (!readOnly) runMigrations(resource.db);
-        return await useCatalog(
-          owned,
-          action,
-          {
-            directory: join(directory, 'catalog-objects'),
-            policy: { ...profile, clientVersion: profile.clientVersion ?? CLI_VERSION },
-            store: createSignedCatalogStore(resource.db),
-            now: Date.now,
-            uptimeMs: catalogUptimeMs,
-            signal,
-          },
-          profile,
-          argument,
-        );
-      } finally {
-        if (owned.commandLifetime === undefined) resource.close();
-      }
-    } catch (error) {
-      return refuse(
-        owned,
-        action,
-        diagnostics(error, signal),
-        action === 'status',
-        error instanceof CatalogRateLimitError && error.retryAt !== undefined
-          ? { retryAt: new Date(error.retryAt).toISOString() }
-          : undefined,
-      );
-    }
+    const work = owned.commandLifetime?.work;
+    const outcome = await runCatalogOperation(
+      action,
+      input.positionals[0],
+      {
+        directory: globalConfigDir(resolveHomeDir({})),
+        cwd: owned.global.cwd,
+        signal: work?.signal ?? new AbortController().signal,
+        ...(work === undefined ? {} : { work: work.work }),
+        ...(profile === undefined ? {} : { profile }),
+      },
+      owned.commandLifetime,
+    );
+    return report(owned, action, outcome);
   });
 }

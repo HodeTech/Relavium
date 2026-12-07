@@ -57,6 +57,7 @@ import {
   openAutoRisksReader,
   openAutoRisksWithdrawal,
 } from './auto-risks-settings.js';
+import { openCatalogSettings } from './catalog-settings-session.js';
 import { openHistoryMaintenance } from './history-maintenance-session.js';
 import type { OperatorSettingsPort, SettingsSection } from './operator-settings-port.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
@@ -694,7 +695,21 @@ export function openOperatorSettings(
           ? modelRows()
           : section === 'safeguards'
             ? safeguardRows().map(explainUnavailableSetting)
-            : OPERATOR_SETTINGS.filter((row) => row.section === section).map((row) => rowView(row)),
+            : [
+                ...(section === 'catalog' && port.catalog !== undefined
+                  ? [
+                      {
+                        id: 'signed-catalog',
+                        label: 'Signed catalog',
+                        detail: 'Status, changes and updates',
+                        enterVerb: 'open',
+                      },
+                    ]
+                  : []),
+                ...OPERATOR_SETTINGS.filter((row) => row.section === section).map((row) =>
+                  rowView(row),
+                ),
+              ],
       initialRow,
     };
   };
@@ -1314,7 +1329,13 @@ export function openOperatorSettings(
             false,
           );
           context.armReviewedChord();
-        } else if (step === maintenance && selected?.id === 'restore') openRestore(context);
+        } else if (
+          step === sectionSteps.get('catalog')?.list &&
+          selected?.id === 'signed-catalog' &&
+          port.catalog !== undefined
+        )
+          openCatalogSettings(context, origin, port.catalog, request.port.workOwner);
+        else if (step === maintenance && selected?.id === 'restore') openRestore(context);
         else if (
           step === maintenance &&
           port.history !== undefined &&

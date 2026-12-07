@@ -4457,6 +4457,7 @@ export function createChatLineHandler(
                     deps.global,
                     () => built.workOwner?.assertAdmitting(),
                     modeControl.beforeTurn,
+                    built.workOwner === undefined ? undefined : { work: built.workOwner.work },
                   ),
                   activeLimits: () => ({
                     ...built.session.turnLimits,

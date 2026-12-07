@@ -225,6 +225,14 @@ choices affect new chats. Choose **Use in this chat** to change the active one.
 
 ## Catalog health and change review
 
+Open `/settings`, choose **Catalog**, then choose **Signed catalog**. The
+initial view reads local state. With a configured publisher, choose
+**Check for updates** to verify and install a signed generation. **Review
+changes** and **Verify local catalog** work with local files. Use the full
+manifest digest to pin a generation and a fresh file path to export it. On
+builds without a signing profile, the view shows the shipped model list and
+its offline status.
+
 Use one short visible line when freshness affects work. Details show source,
 generation, age, verification state, last attempt and reason, and pending changes.
 Present price increase, pending decline, new model, retirement and required route

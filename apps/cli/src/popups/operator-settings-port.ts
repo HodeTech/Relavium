@@ -1,9 +1,11 @@
 import type { ChatLimitKey, ChatMode } from '@relavium/shared';
-import type { HistoryArchiveStore } from '@relavium/db';
+import type { EgressWorkOptions, HistoryArchiveStore } from '@relavium/db';
 
 import { withdrawAutoRisks } from '../chat/auto-risks-store.js';
 import { startingModeConfigObserver, type StartingModeRuntime } from '../chat/starting-mode.js';
 import type { LoadedConfig } from '../config/load.js';
+import { globalConfigDir } from '../config/paths.js';
+import type { CatalogOperationAccess, runCatalogOperation } from '../commands/signed-catalog.js';
 import type { OperatorAutoRisksPort } from './auto-risks-settings.js';
 import type { SettingValue, SettingsSection } from '../config/operator-settings.js';
 import type { GlobalOptions } from '../process/options.js';
@@ -34,6 +36,11 @@ export interface OperatorSettingsPort {
   readonly prepare: (id: string, value: SettingValue | null) => PreparedOperatorSetting;
   readonly prepareRestore: () => PreparedPreferenceRestore;
   readonly history?: HistoryMaintenancePort | undefined;
+  readonly catalog?: (
+    action: Parameters<typeof runCatalogOperation>[0],
+    value: string | undefined,
+    signal: AbortSignal,
+  ) => ReturnType<typeof runCatalogOperation>;
   readonly assertAdmitting: () => void;
   readonly assertMaintenanceAdmitting?: () => void;
   readonly activeLimits?: () => Readonly<Record<ChatLimitKey, number | undefined>>;
@@ -49,6 +56,7 @@ export function createOperatorSettingsPort(
   assertAdmitting: () => void,
   /** The chat in front moves out of `auto` now when the acceptance is withdrawn (its per-turn step); other chats follow before their next action. */
   afterWithdrawn?: () => void,
+  catalogOptions?: Pick<CatalogOperationAccess, 'db'> & { readonly work?: EgressWorkOptions },
 ): OperatorSettingsPort {
   const observer = startingModeConfigObserver(runtime.authority);
   const explicit = global.configPath !== undefined;
@@ -70,6 +78,22 @@ export function createOperatorSettingsPort(
     prepare: (id, value) => prepareOperatorSetting(id, value, writeOptions()),
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
     assertAdmitting,
+    catalog: async (action, value, signal) => {
+      const [{ runCatalogOperation }, { catalogChannelProfile }] = await Promise.all([
+        import('../commands/signed-catalog.js'),
+        import('../engine/signed-catalog/catalog-profile.js'),
+      ]);
+      signal.throwIfAborted();
+      assertAdmitting();
+      const profile = catalogChannelProfile('stable');
+      return runCatalogOperation(action, value, {
+        directory: globalConfigDir(runtime.homeDir),
+        cwd,
+        signal,
+        ...catalogOptions,
+        ...(profile === undefined ? {} : { profile }),
+      });
+    },
     autoRisks: {
       accepted: runtime.authority.acceptance.reread,
       stored: runtime.authority.acceptance.stored,

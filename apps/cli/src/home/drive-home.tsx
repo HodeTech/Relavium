@@ -2684,10 +2684,20 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // The settings popups (ADR-0148 §3, §6) open on the Home's host: over the chat in front with its port, or (`/models`) over the bare
         // Home with the Home's own, the origin said by the port's surface.
         operatorSettings: {
-          ...createOperatorSettingsPort(startingModes, deps.global.cwd, deps.global, () => {
-            ownership?.surface.work.assertAdmitting();
-            if (homeInputSealed) throw new CliError('invalid_invocation', 'Home is closing.');
-          }),
+          ...createOperatorSettingsPort(
+            startingModes,
+            deps.global.cwd,
+            deps.global,
+            () => {
+              ownership?.surface.work.assertAdmitting();
+              if (homeInputSealed) throw new CliError('invalid_invocation', 'Home is closing.');
+            },
+            undefined,
+            {
+              db: opened.db,
+              ...(ownership === undefined ? {} : { work: ownership.surface.work.work }),
+            },
+          ),
           assertMaintenanceAdmitting: () => {
             if (controller?.getSnapshot().mode !== 'home')
               throw new CliError(
