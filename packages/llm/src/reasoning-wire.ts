@@ -129,12 +129,14 @@ export const toGeminiThinkingLevel = (wire: GeminiWireLevel): 'LOW' | 'MEDIUM' |
   GEMINI_THINKING_LEVEL[wire];
 
 /**
- * DeepSeek's `thinking.reasoning_effort`. v4 exposes only two graded levels, so `low`/`medium`/`high` all
- * coarsen to `high` and `max` → `max`. `off` is `thinking: {type:'disabled'}`, an independent switch.
+ * DeepSeek's top-level `reasoning_effort` ladder. `medium` is an alias for `high` on the wire.
+ * Offer each distinct grade once. `off` uses the documented mode switch when present.
  */
-export const DEEPSEEK_WIRE: Record<Exclude<ReasoningEffort, 'off'>, 'high' | 'max'> = {
-  low: 'high',
-  medium: 'high',
+export const DEEPSEEK_WIRE: Readonly<
+  Record<Exclude<ReasoningEffort, 'off'>, 'low' | 'high' | 'max' | undefined>
+> = {
+  low: 'low',
+  medium: undefined,
   high: 'high',
   max: 'max',
 };
@@ -184,7 +186,7 @@ function hasAnyControl(controls: ReasoningControls): boolean {
  *
  * Only two of the four can. Anthropic takes `thinking.budget_tokens` and Gemini takes `thinkingBudget`, so for
  * those a budget axis genuinely widens what the model accepts. OpenAI's `reasoning_effort` and DeepSeek's
- * `thinking.reasoning_effort` are effort-shaped and nothing else: a budget in the catalog is a fact about the
+ * `reasoning_effort` are effort-shaped and nothing else: a budget in the catalog is a fact about the
  * MODEL that our request for it cannot use.
  *
  * This is why {@link acceptedTiers} cannot simply union the two axes. A blind union would have the picker offer
@@ -210,8 +212,9 @@ export function canDisableReasoning(provider: ProviderId, controls: ReasoningCon
   if (!hasAnyControl(controls)) return false;
   if (!isBuiltInLlmProviderId(provider)) return false;
   switch (provider) {
-    case 'anthropic':
     case 'deepseek':
+      return controls.toggle === true || controls.effortValues?.includes('none') === true;
+    case 'anthropic':
       // An independent `thinking: {type:'disabled'}` switch — available on any model that has a knob at all.
       return true;
     case 'openai':

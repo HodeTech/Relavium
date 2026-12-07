@@ -286,6 +286,18 @@ export const GlobalConfigSchema = z
          * default-OFF a livable default rather than a dead end: a user who wants current prices types one command.
          */
         auto_refresh: z.boolean().optional(),
+        /** HTTPS catalog base. Changing the host keeps the trusted signing roots and channel. */
+        mirror_url: z
+          .string()
+          .url()
+          .max(512)
+          .refine(
+            (value) =>
+              /^https:\/\/[^/?#@]+(?:\/[^?#]*)?$/u.test(value) &&
+              !/[\\\s\p{Cc}\p{Cf}]/u.test(value),
+            'Use an HTTPS catalog address without credentials, a query or a fragment.',
+          )
+          .optional(),
       })
       .strict()
       .optional(),

@@ -15,6 +15,7 @@ import {
 import {
   CustomProviderIdentitySchema,
   ProviderDefinitionV1Schema,
+  providerRouteCoordinates,
   UpstreamModelIdSchema,
   type ProviderDefinitionV1,
   type ReviewedModelDeployment,
@@ -27,6 +28,12 @@ import {
   providerModelAvailable,
   type ProviderResolver,
 } from '../engine/providers.js';
+import { catalogChannelProfile } from '../engine/signed-catalog/catalog-profile.js';
+import {
+  localCatalogDirectory,
+  refreshCatalogDirectory,
+  type CatalogDirectoryEntry,
+} from '../engine/signed-catalog/public-directory.js';
 import { readCatalogConnectionOffers } from '../engine/signed-catalog/connection-offers.js';
 import type { OnboardingDefaultResult } from '../onboarding/wizard.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
@@ -42,6 +49,12 @@ import {
 } from '../providers/definition-output.js';
 import { readProviderDefinition } from '../providers/definition-file.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
+import {
+  findLocalProviderHints,
+  LOCAL_PROVIDER_DEFAULTS,
+  loopbackProviderBase,
+  type LocalProviderHint,
+} from '../providers/local-provider-presence.js';
 import { isProviderModelRetired } from '../providers/model-lifecycle.js';
 import { sameRegistry } from '../providers/draft-registry.js';
 import {
@@ -51,6 +64,7 @@ import {
 } from '../providers/manual-provider-definition.js';
 import {
   discoverApprovedProviderModels,
+  discoverRouteModels,
   recordReviewedProviderModels,
 } from '../providers/route-discovery.js';
 import {
@@ -70,6 +84,8 @@ interface ProviderSetupPorts {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly providers: ProviderResolver;
   readonly egressWork?: EgressWorkOptions;
+  readonly localPresence?: typeof findLocalProviderHints;
+  readonly catalogMirror?: () => string | undefined;
   readonly writeDefault: (
     model: string,
     provider: string,
@@ -90,10 +106,29 @@ export const IMPORT_PROVIDER = '\u0000import-provider';
 export const ADD_LOCAL_PROVIDER = '\u0000add-local-provider';
 export const ADD_CUSTOM_PROVIDER = '\u0000add-custom-provider';
 export const BROWSE_CATALOG_PROVIDERS = '\u0000browse-catalog-providers';
+export const REFRESH_CATALOG_DIRECTORY = '\u0000refresh-catalog-directory';
+export const CATALOG_PROVIDER_PREFIX = '\u0000published/';
+interface CatalogProviderRow extends CatalogDirectoryEntry {
+  readonly verified: boolean;
+}
 
 export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const directory = globalConfigDir(ports.home);
   const list = () => readConnectionInventory(ports.db, ports.now());
+  let editorialDirectory = localCatalogDirectory();
+  const readOffers = (signal: AbortSignal) =>
+    readCatalogConnectionOffers(
+      ports.db,
+      directory,
+      signal,
+      catalogChannelProfile('stable', ports.catalogMirror?.()),
+    );
+  const catalogRows = async (signal: AbortSignal): Promise<readonly CatalogProviderRow[]> => {
+    const offers = await readOffers(signal);
+    return offers.state === 'available'
+      ? offers.directory.map((row) => ({ ...row, publishedModels: row.modelCount, verified: true }))
+      : editorialDirectory.map((row) => ({ ...row, verified: false }));
+  };
 
   const safe = async (
     work: () => Promise<OnboardingDefaultResult | undefined>,
@@ -139,25 +174,17 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     return stage(result.definition, ui);
   };
 
-  const askProviderId = (ui: PortableProviderPrompt) =>
-    ui.prompt.text({
-      message: 'Provider ID',
-      validate: (value) =>
-        CustomProviderIdentitySchema.safeParse(value).success && !containsCredentialText(value)
-          ? undefined
-          : 'Use 2–32 lowercase letters, digits or hyphens and choose your own ID.',
-      escape: 'back',
-    });
-
-  const askModel = async (ui: PortableProviderPrompt) => {
-    const model = await ui.prompt.text({
-      message: 'Exact chat model ID',
-      validate: (value) =>
-        UpstreamModelIdSchema.safeParse(value).success && !containsCredentialText(value)
-          ? undefined
-          : 'Enter the exact model ID reported by the local server.',
-      escape: 'back',
-    });
+  const askModel = async (ui: PortableProviderPrompt, knownModel?: string) => {
+    const model =
+      knownModel ??
+      (await ui.prompt.text({
+        message: 'Exact chat model ID',
+        validate: (value) =>
+          UpstreamModelIdSchema.safeParse(value).success && !containsCredentialText(value)
+            ? undefined
+            : 'Enter the exact model ID reported by the local server.',
+        escape: 'back',
+      }));
     if (typeof model !== 'string') return undefined;
     const contextValue = await ui.prompt.text({
       message: 'Context window in tokens (from the local model settings)',
@@ -182,39 +209,199 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     return { model, context, output };
   };
 
-  const addLocal = async (ui: PortableProviderPrompt): Promise<string | undefined> => {
-    const provider = await askProviderId(ui);
-    if (typeof provider !== 'string') return undefined;
-    const shape = (base: string) => ({
+  const suggestedProviderId = (label: string, fallback: string): string => {
+    const slug = label
+      .normalize('NFKD')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/gu, '-')
+      .replace(/^-+|-+$/gu, '')
+      .slice(0, 24)
+      .replace(/-+$/u, '');
+    const base = CustomProviderIdentitySchema.safeParse(slug).success ? slug : fallback;
+    const taken = new Set(list().map(({ name }) => name));
+    if (!taken.has(base)) return base;
+    for (let index = 2; index <= taken.size + 2; index += 1) {
+      const id = base + '-' + index;
+      if (!taken.has(id)) return id;
+    }
+    return base;
+  };
+
+  const localAddress = (provider: string, label: string, address: string) =>
+    ProviderDefinitionV1Schema.safeParse({
       schema_version: 1,
       id: provider,
-      name: provider,
+      name: label,
       protocol: 'openai-chat',
-      base_url: base,
+      base_url: address,
       auth: { mode: 'none' },
       billing: { class: 'local' },
+      discovery: { enabled: true },
     });
-    const address = await ui.prompt.text({
-      message: 'Local API base (for example http://127.0.0.1:11434/v1)',
-      validate: (value) => {
-        const parsed = ProviderDefinitionV1Schema.safeParse(shape(value));
-        return parsed.success &&
-          !containsCredentialText(value) &&
-          prepareProviderRouteReview(parsed.data, 'default')?.destination === 'loopback'
-          ? undefined
-          : 'Use an exact loopback API address with no credentials.';
-      },
+
+  const discoverLocalModel = async (
+    definition: ProviderDefinitionV1,
+    ui: PortableProviderPrompt,
+  ) => {
+    const route = providerRouteCoordinates(definition, 'default');
+    const discovery = definition.discovery;
+    if (route?.loopback !== true || discovery === undefined) return undefined;
+    const review = await ui.prompt.select({
+      message: 'Read models from this local server?',
+      details: [
+        definition.base_url,
+        'Relavium reads model identifiers without a key or a chat request.',
+      ],
+      initialValue: 'read',
+      options: [
+        { value: 'read', label: 'List installed models' },
+        { value: 'manual', label: 'Enter a model manually' },
+      ],
       escape: 'back',
     });
+    if (review !== 'read') return review === 'manual' ? null : undefined;
+    ui.assertAdmitting();
+    ui.flow.busy('Reading installed models');
+    const result = await discoverRouteModels({
+      operation: 'discover',
+      route,
+      discovery,
+      assertCurrent: () => ui.assertAdmitting(),
+      signal: ui.signal,
+      limits: { deadlineMs: 2_000, idleMs: 2_000, maxBytes: 512 * 1024 },
+      ...(ports.egressWork === undefined ? {} : { work: ports.egressWork }),
+    });
+    ui.assertAdmitting();
+    const models =
+      result.kind === 'complete'
+        ? result.models.filter(({ kind }) => kind === undefined || kind === 'chat')
+        : [];
+    if (models.length === 0) {
+      ui.flow.note(
+        result.kind === 'failed' && result.reason === 'credential_refused'
+          ? 'The local server requires authentication. Check its API settings before continuing.'
+          : 'No chat models were listed. Load a model in the local runtime or enter its exact ID.',
+      );
+      return null;
+    }
+    const selected = await ui.flow.pick({
+      message: 'Choose an installed chat model',
+      load: (query, _scope, signal) => {
+        signal.throwIfAborted();
+        const filter = query.trim().toLowerCase();
+        const filtered = models.filter(
+          ({ id, name }) =>
+            id.toLowerCase().includes(filter) || name?.toLowerCase().includes(filter) === true,
+        );
+        const page = (offset: number) =>
+          Promise.resolve({
+            options: [
+              ...filtered.slice(offset, offset + 24).map(({ id, name }) => ({
+                value: id,
+                label: name ?? id,
+                ...(name === undefined || name === id ? {} : { hint: id }),
+              })),
+              { value: '\u0000manual-model', label: 'Enter a different model ID' },
+            ],
+            ...(offset === 0 ? {} : { previous: () => page(Math.max(0, offset - 24)) }),
+            ...(filtered.length <= offset + 24 ? {} : { next: () => page(offset + 24) }),
+          });
+        return page(0);
+      },
+    });
+    if (selected === '\u0000manual-model') return null;
+    return models.find(({ id }) => id === selected);
+  };
+
+  const addLocal = async (ui: PortableProviderPrompt): Promise<string | undefined> => {
+    ui.flow.busy('Checking local runtime defaults');
+    const active = await (ports.localPresence ?? findLocalProviderHints)(
+      ui.signal,
+      ports.egressWork,
+    );
+    ui.assertAdmitting();
+    const presets = LOCAL_PROVIDER_DEFAULTS.filter(({ id }) => id !== 'llama-cpp-legacy');
+    const choices: ReadonlyArray<LocalProviderHint & { readonly responding: boolean }> = [
+      ...active.map((item) => ({ ...item, responding: true })),
+      ...presets
+        .filter(
+          ({ id }) =>
+            !active.some(
+              (item) => item.id === id || (id === 'llama-cpp' && item.id === 'llama-cpp-legacy'),
+            ),
+        )
+        .map((item) => ({ ...item, base: loopbackProviderBase(item.port), responding: false })),
+    ];
+    const choice = await ui.prompt.select({
+      message: 'Connect a local server',
+      details:
+        active.length > 0
+          ? [
+              'A responding default port is a shortcut. Relavium verifies its model API after selection.',
+            ]
+          : [
+              'No default port responded. Start the local runtime and enable its compatible API, or enter its actual address.',
+            ],
+      options: [
+        ...choices.map(({ id, name, base, responding }) => ({
+          value: id,
+          label: name,
+          hint: (responding ? 'Responding · ' : 'Default · ') + base,
+        })),
+        { value: 'manual', label: 'Enter a different local API address' },
+      ],
+      escape: 'back',
+    });
+    if (typeof choice !== 'string') return undefined;
+    const preset = choices.find(({ id }) => id === choice);
+    if (preset === undefined && choice !== 'manual') return undefined;
+    const name =
+      preset?.name ??
+      (await ui.prompt.text({
+        message: 'Connection name',
+        validate: (value) =>
+          value.trim().length > 0 && value.length <= 128 && !containsCredentialText(value)
+            ? undefined
+            : 'Enter a short display name for this local server.',
+        escape: 'back',
+      }));
+    if (typeof name !== 'string') return undefined;
+    const provider = suggestedProviderId(preset?.id ?? name, 'local-server');
+    if (preset?.responding !== true)
+      ui.flow.note(
+        'Find the port in your runtime’s server settings. Include /v1 for a compatible API.',
+      );
+    const address =
+      preset?.responding === true
+        ? preset.base
+        : await ui.prompt.text({
+            message:
+              'Exact local API base (e.g. ' + (preset?.base ?? 'http://127.0.0.1:11434/v1') + ')',
+            validate: (value) =>
+              localAddress(provider, name, value).success && !containsCredentialText(value)
+                ? undefined
+                : 'Use a loopback URL with its exact API path and port.',
+            escape: 'back',
+          });
     if (typeof address !== 'string') return undefined;
-    const model = await askModel(ui);
+    const definition = localAddress(provider, name, address);
+    if (!definition.success || containsCredentialText(address)) return undefined;
+    const observed = await discoverLocalModel(definition.data, ui);
+    if (observed === undefined) return undefined;
+    const model =
+      observed !== null &&
+      observed.contextTokens !== undefined &&
+      observed.maxOutputTokens !== undefined
+        ? { model: observed.id, context: observed.contextTokens, output: observed.maxOutputTokens }
+        : await askModel(ui, observed?.id);
     if (model === undefined) return undefined;
-    return stage(
+    const saved = stage(
       {
-        ...shape(address),
+        ...definition.data,
         models: [
           {
             id: model.model,
+            ...(observed?.name === undefined ? {} : { name: observed.name }),
             kind: 'chat',
             limits: { context_tokens: model.context, max_output_tokens: model.output },
           },
@@ -222,13 +409,33 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       },
       ui,
     );
+    if (saved !== undefined)
+      ui.flow.note('Local model saved. Review the destination before using it in a chat.');
+    return saved;
   };
 
-  const addCustom = async (ui: PortableProviderPrompt): Promise<string | undefined> => {
-    const provider = await askProviderId(ui);
-    if (typeof provider !== 'string') return undefined;
+  const addCustom = async (
+    ui: PortableProviderPrompt,
+    entry?: CatalogDirectoryEntry,
+  ): Promise<string | undefined> => {
+    const name =
+      entry?.name ??
+      (await ui.prompt.text({
+        message: 'Connection name',
+        validate: (value) =>
+          value.trim().length > 0 &&
+          Buffer.byteLength(value.trim()) <= 128 &&
+          !/[\p{Cc}\p{Cf}]/u.test(value) &&
+          !containsCredentialText(value)
+            ? undefined
+            : 'Enter a short display name for this API.',
+        escape: 'back',
+      }));
+    if (typeof name !== 'string') return undefined;
+    const provider = suggestedProviderId(entry?.id ?? name, 'custom-api');
     const protocol = await ui.prompt.select({
       message: 'API protocol',
+      details: ['Use the protocol named in your provider’s developer documentation.'],
       options: [
         { value: 'openai-chat', label: 'Chat Completions' },
         { value: 'openai-responses', label: 'Responses' },
@@ -255,43 +462,65 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       prepareProviderRouteReview(parsed.definition, 'default')?.destination !== 'public'
     )
       return undefined;
-    return stage(parsed.definition, ui);
+    return stage({ ...parsed.definition, name: name.trim() }, ui);
   };
 
-  const browseCatalog = async (ui: PortableProviderPrompt): Promise<string | undefined> => {
-    ui.flow.busy('Reading the local signed catalog');
-    const offers = await readCatalogConnectionOffers(ports.db, directory, ui.signal);
+  const connectFromCatalog = async (
+    id: string,
+    ui: PortableProviderPrompt,
+  ): Promise<string | undefined> => {
+    const offers = await readOffers(ui.signal);
     ui.assertAdmitting();
-    if (offers.state !== 'available') {
+    const definition = offers.definitions.find((candidate) => candidate.id === id);
+    if (definition !== undefined) return stage(definition, ui);
+    if (offers.state === 'available') {
       ui.flow.note(
-        offers.state === 'unconfigured'
-          ? 'This build includes the shipped choices. Signed offers are unavailable.'
-          : 'Open Settings → Catalog to install or verify a catalog generation.',
+        'This catalog entry has no available connection offer. Review catalog status for details.',
       );
       return undefined;
     }
+    const row = editorialDirectory.find((candidate) => candidate.id === id);
+    if (row === undefined) return undefined;
+    const next = await ui.prompt.select({
+      message: row.name,
+      details: [
+        row.publishedModels === 0
+          ? row.modelCount + ' records awaiting public review.'
+          : row.publishedModels + ' models in the public directory.',
+        'A verified connection offer is unavailable. You can enter API details from the provider’s documentation.',
+      ],
+      options: [
+        { value: 'back', label: 'Back to providers' },
+        { value: 'manual', label: 'Enter API details' },
+      ],
+      initialValue: 'back',
+      escape: 'back',
+    });
+    return next === 'manual' ? addCustom(ui, row) : undefined;
+  };
+
+  const browseCatalog = async (ui: PortableProviderPrompt): Promise<string | undefined> => {
+    ui.flow.busy('Reading the provider directory');
     const registered = new Set(list().map(({ name }) => name));
-    const entries = offers.definitions
-      .filter(({ id }) => !registered.has(id))
-      .map((definition) => ({
-        definition,
-        searchable: `${definition.id} ${definition.name}`.toLowerCase(),
-      }));
+    const entries = (await catalogRows(ui.signal)).filter(
+      ({ id }) => CustomProviderIdentitySchema.safeParse(id).success && !registered.has(id),
+    );
+    ui.assertAdmitting();
     if (entries.length === 0) {
-      ui.flow.note('All eligible providers in this catalog are already listed.');
+      ui.flow.note('All eligible catalog providers are already listed.');
       return undefined;
     }
     const choice = await ui.flow.pick({
-      message: 'Published providers',
+      message: 'Find a catalog provider',
       load: (query, _scope, signal) => {
         signal.throwIfAborted();
         const text = query.trim().toLowerCase();
         const options = entries
-          .filter(({ searchable }) => searchable.includes(text))
-          .map(({ definition }) => ({
-            value: definition.id,
-            label: definition.name,
-            hint: definition.id,
+          .filter(({ id, name }) => `${id} ${name}`.toLowerCase().includes(text))
+          .map(({ id, name, verified }) => ({
+            value: id,
+            label: name,
+            hint: verified ? 'Signed catalog' : 'Catalog directory',
           }));
         const page = (offset: number) =>
           Promise.resolve({
@@ -302,11 +531,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         return page(0);
       },
     });
-    const selected = entries.find(({ definition }) => definition.id === choice)?.definition;
-    if (selected === undefined) return undefined;
-    return stage(selected, ui);
+    return typeof choice === 'string' ? connectFromCatalog(choice, ui) : undefined;
   };
-
   const reviewRoute = async (
     provider: string,
     route: string,
@@ -661,6 +887,30 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
 
   const open = (choice: string, ui: PortableProviderPrompt) =>
     safe(async () => {
+      if (choice === REFRESH_CATALOG_DIRECTORY) {
+        ui.flow.busy('Checking the public catalog directory');
+        const fresh = await refreshCatalogDirectory(
+          ports.catalogMirror?.(),
+          ui.signal,
+          ports.egressWork,
+        );
+        ui.assertAdmitting();
+        if (fresh === undefined)
+          ui.flow.note(
+            'The public directory could not be refreshed. The local list is still available.',
+          );
+        else {
+          const published = new Set(fresh.map(({ id }) => id));
+          editorialDirectory = [
+            ...fresh,
+            ...localCatalogDirectory().filter(
+              ({ id, publishedModels }) => publishedModels === 0 && !published.has(id),
+            ),
+          ];
+          ui.flow.note('Public provider directory refreshed.');
+        }
+        return undefined;
+      }
       const provider =
         choice === IMPORT_PROVIDER
           ? await importDefinition(ui)
@@ -670,7 +920,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
               ? await addCustom(ui)
               : choice === BROWSE_CATALOG_PROVIDERS
                 ? await browseCatalog(ui)
-                : choice;
+                : choice.startsWith(CATALOG_PROVIDER_PREFIX)
+                  ? await connectFromCatalog(choice.slice(CATALOG_PROVIDER_PREFIX.length), ui)
+                  : choice;
       if (provider === undefined || ui.signal.aborted) return;
       const connection = list().find(({ name }) => name === provider);
       if (connection === undefined) {
@@ -747,5 +999,5 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       return undefined;
     }, ui.flow);
 
-  return { list, open };
+  return { list, catalogRows, open };
 }

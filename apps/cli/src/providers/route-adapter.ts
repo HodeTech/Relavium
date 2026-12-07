@@ -48,7 +48,12 @@ function qualifiedEfforts(
   }
   if (settings.reasoning_control === 'deepseek-thinking') {
     for (const tier of acceptedTiers('deepseek', controls)) {
-      const wire = tier === 'off' ? 'disabled' : wireValueFor('deepseek', tier, controls);
+      const wire =
+        tier === 'off'
+          ? controls.toggle === true
+            ? 'disabled'
+            : 'none'
+          : wireValueFor('deepseek', tier, controls);
       if (wire !== undefined) result[tier] = wire;
     }
   }

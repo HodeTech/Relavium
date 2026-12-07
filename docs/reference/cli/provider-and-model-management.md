@@ -70,6 +70,40 @@ is lost. Test results from a previous popup lifecycle cannot change its new
 selection or publish credentials. Inline and small terminal alternatives
 reach the same actions, including escape and recovery.
 
+### Catalog directory and manual connection
+
+`/providers` lists built-in connections, operator connections and provider names
+from Relavium Catalog. Search matches provider name and ID. The shipped
+display directory works offline and identifies entries awaiting public
+review. **Refresh public directory** makes an explicit read of the catalog
+host. An installed trusted generation can supply reviewed connection offers.
+A directory-only entry provides the display name and reviewed model count.
+To connect it manually, use the provider's documentation to supply the
+protocol and HTTPS base, then review that destination before entering a key.
+
+**Connect a public API** starts the same manual flow with a display name.
+Relavium assigns a local connection ID and asks for the API protocol and
+base URL. Use **Import a provider definition** when a reviewed definition
+already describes the routes or needs fields outside the guided flow.
+
+### Local server wizard
+
+**Connect a local server** checks a short, fixed list of local default
+addresses on demand, in parallel. The first check establishes whether a
+port responds. Choose a responding entry or enter the exact loopback API
+base from the runtime's server settings. A responding port can belong to
+a different service. Confirm **List installed models** to read the selected
+API's model list, or enter a model manually. The wizard sends no key or
+prompt while listing local models.
+
+Choose the exact model ID and supply context and output limits when the
+server omits them. Use the configured context window and output cap from
+the running server. If the list is unavailable, start the runtime, enable
+its compatible API and load a chat model, or use the manual model option.
+Relavium generates the connection ID from the display name. Review the
+route before using the model in a chat. Route approval, model selection
+and saving a default have their own confirmations.
+
 ### Connection state and focus
 
 The coordinator owns a connection flow id, candidate revision, current

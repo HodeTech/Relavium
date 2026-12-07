@@ -1063,6 +1063,19 @@ files may select models or propose a provider or catalog pin for review.
 | Catalog pin or lock | Authenticated generation identity with explicit operator or CI selection. A pin cannot re-enable a revoked generation. A repository link supplies a candidate only. |
 | Operator/project model preference | Prefer qualified provider/model refs, preserve explicit provider plus model fields and opaque upstream ids in existing files, and keep favorites, hidden and recent entries locally. An explicit project preference can narrow or select from admitted routes. |
 
+Set the catalog base in the operator's config when your catalog moves to a
+different domain or path.
+
+```toml
+[catalog]
+mirror_url = "https://catalog.example.com/relavium"
+```
+
+The HTTPS base excludes credentials, a query and a fragment. The directory
+refresh requests `/catalog/providers.json` below that base. Signed updates
+use the same base with their channel paths and retain the embedded channel
+and signing roots. See the [catalog contract](../shared-core/signed-model-catalog.md).
+
 Workflows and agent YAML continue to use their existing field owners. New
 credit-cap fields and compatibility migrations need the decision and tests
 listed in [MVP-9](../../roadmap/phases/mvp-9.md#decisions-and-release-gates).

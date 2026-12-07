@@ -12,9 +12,10 @@ import {
   SignedCatalogStateError,
 } from '@relavium/db';
 import { CATALOG_SHA256 } from '@relavium/llm';
+import { GlobalConfigSchema } from '@relavium/shared';
 import { ProviderDigestSchema } from '@relavium/shared/provider-definition';
 
-import { resolveHomeDir } from '../config/load.js';
+import { loadConfigFile, resolveHomeDir } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
 import {
   CatalogRateLimitError,
@@ -347,19 +348,28 @@ export function signedCatalogCommand(
   action: CatalogOperation,
   input: CommandInput,
   ctx: DispatchContext,
-  profile = catalogChannelProfile('stable'),
+  profile?: CatalogChannelProfile,
 ): Promise<ExitCode> {
   return withCommandLifetime(ctx, async (owned) => {
     const work = owned.commandLifetime?.work;
+    const directory = globalConfigDir(resolveHomeDir({}));
+    const config =
+      profile === undefined
+        ? loadConfigFile(
+            resolve(owned.global.configPath ?? join(directory, 'config.toml')),
+            GlobalConfigSchema,
+          )
+        : undefined;
+    const activeProfile = profile ?? catalogChannelProfile('stable', config?.catalog?.mirror_url);
     const outcome = await runCatalogOperation(
       action,
       input.positionals[0],
       {
-        directory: globalConfigDir(resolveHomeDir({})),
+        directory,
         cwd: owned.global.cwd,
         signal: work?.signal ?? new AbortController().signal,
         ...(work === undefined ? {} : { work: work.work }),
-        ...(profile === undefined ? {} : { profile }),
+        ...(activeProfile === undefined ? {} : { profile: activeProfile }),
       },
       owned.commandLifetime,
     );

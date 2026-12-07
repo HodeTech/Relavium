@@ -47,6 +47,8 @@ import {
   ADD_LOCAL_PROVIDER,
   ADD_CUSTOM_PROVIDER,
   BROWSE_CATALOG_PROVIDERS,
+  CATALOG_PROVIDER_PREFIX,
+  REFRESH_CATALOG_DIRECTORY,
   IMPORT_PROVIDER,
   type createPortableProviderSetup,
 } from './portable-provider-setup.js';
@@ -484,8 +486,14 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     };
 
     /** The row the person picked in the explicit list; `undefined` when they closed it, or the row is gone. */
-    const pickFromList = () => {
+    const pickFromList = async () => {
       const connections = deps.portable?.list() ?? [];
+      const catalog = (await deps.portable?.catalogRows(signal)) ?? [];
+      const byId = new Map(catalog.map((row) => [row.id, row]));
+      const connected = new Set<string>([
+        ...observations.map(({ id }) => id),
+        ...connections.map(({ name }) => name),
+      ]);
       const prompts = firstRun ? skipEntry : entry;
       if (firstRun) flow.note(FIRST_RUN_SENTENCE, FIRST_RUN_NOTE_TITLE);
       return prompts.select({
@@ -494,12 +502,12 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         options: [
           ...observations.map(({ id, availability }) => ({
             value: id,
-            label: KNOWN_PROVIDERS[id].displayName,
+            label: byId.get(id)?.name ?? KNOWN_PROVIDERS[id].displayName,
             hint: providerRowHint(availability),
           })),
           ...connections.map(({ name, displayName, routes, state }) => ({
             value: name,
-            label: displayName,
+            label: byId.get(name)?.name ?? displayName,
             hint:
               state === 'removed'
                 ? 'Removed'
@@ -507,13 +515,29 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
                   ? 'Disabled'
                   : `${routes.length} ${routes.length === 1 ? 'route' : 'routes'}`,
           })),
+          ...catalog
+            .filter(({ id }) => !connected.has(id))
+            .map(({ id, name, modelCount, publishedModels, verified }) => ({
+              value: CATALOG_PROVIDER_PREFIX + id,
+              label: name,
+              hint: verified
+                ? `Signed catalog · ${modelCount} models`
+                : publishedModels > 0
+                  ? `Published directory · ${publishedModels} models`
+                  : 'Catalog review pending',
+            })),
           ...(deps.portable === undefined
             ? []
             : [
                 {
                   value: BROWSE_CATALOG_PROVIDERS,
-                  label: 'Browse published providers',
-                  hint: 'Verified local catalog',
+                  label: 'Search the catalog',
+                  hint: 'Find a provider by name or ID',
+                },
+                {
+                  value: REFRESH_CATALOG_DIRECTORY,
+                  label: 'Refresh public directory',
+                  hint: 'Keep browsing locally if unavailable',
                 },
                 {
                   value: ADD_LOCAL_PROVIDER,

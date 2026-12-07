@@ -20,7 +20,16 @@ it.skipIf(process.platform === 'win32')(
       const providers = createProviderResolver({}, undefined, {
         reviewedRoutes: { home, cwd: home },
       });
-      const choices = ['default', 'review', 'continue', 'default', 'Local/Model', 'use'];
+      const choices = [
+        'manual',
+        'manual',
+        'default',
+        'review',
+        'continue',
+        'default',
+        'Local/Model',
+        'use',
+      ];
       const notes: string[] = [];
       const answers = ['local-lab', 'http://127.0.0.1:11434/v1', 'Local/Model', '32768', '2048'];
       const signal = new AbortController().signal;
@@ -63,6 +72,7 @@ it.skipIf(process.platform === 'win32')(
         home,
         cwd: home,
         now: Date.now,
+        localPresence: () => Promise.resolve([]),
         env: {},
         providers,
         size: () => ({ cols: 100, rows: 40 }),

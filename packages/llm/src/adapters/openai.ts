@@ -22,7 +22,6 @@ import {
   type AbortSignalLike,
   type ContentPart,
   mediaModalityOf,
-  type ReasoningEffort,
   type StopReason,
 } from '@relavium/shared';
 
@@ -887,24 +886,6 @@ function toOpenAiTool(toolDef: ToolDef): OpenAI.ChatCompletionTool {
   return { type: 'function', function: fn };
 }
 
-/** DeepSeek's native reasoning control (a Relavium-local shape — NOT a vendor SDK type — so nothing crosses the
- *  seam): the create-chat-completion `thinking` object (verified 2026-07-07, api-docs.deepseek.com). */
-interface DeepSeekThinking {
-  readonly type: 'enabled' | 'disabled';
-  readonly reasoning_effort?: 'high' | 'max';
-}
-
-/** ADR-0066: the normalized tier → DeepSeek's `thinking` object. `off` DISABLES thinking; DeepSeek's thinking has
- *  only two graded levels (`high`/`max`), so `low`/`medium`/`high` coarsen to `high` and `max` → `max` (an honest,
- *  documented coarsening onto v4's actual capability). */
-const DEEPSEEK_THINKING: Record<ReasoningEffort, DeepSeekThinking> = {
-  off: { type: 'disabled' },
-  low: { type: 'enabled', reasoning_effort: DEEPSEEK_WIRE.low },
-  medium: { type: 'enabled', reasoning_effort: DEEPSEEK_WIRE.medium },
-  high: { type: 'enabled', reasoning_effort: DEEPSEEK_WIRE.high },
-  max: { type: 'enabled', reasoning_effort: DEEPSEEK_WIRE.max },
-};
-
 function toOpenAiToolChoice(choice: ToolChoice): OpenAI.ChatCompletionToolChoiceOption {
   if (choice === 'auto') {
     return 'auto';
@@ -930,7 +911,7 @@ function toJsonSchemaName(name: string | undefined): string {
 /** The shared request body: the OpenAI non-streaming params PLUS DeepSeek's `thinking` extension (a Relavium-local
  *  optional field the OpenAI-compatible endpoint accepts; assignable to the SDK create() param as an extra key). */
 type OpenAiCompatibleBody = Omit<OpenAI.ChatCompletionCreateParamsNonStreaming, 'stream'> & {
-  thinking?: DeepSeekThinking;
+  thinking?: { readonly type: 'disabled' };
 };
 
 /** The shared request body (everything except the `stream` discriminant each method sets). */
@@ -1016,8 +997,8 @@ function buildCommonBody(
 
 /**
  * ADR-0066: map the normalized reasoning-effort tier to each provider's NATIVE control. OpenAI takes a
- * `reasoning_effort` tier; DeepSeek (the other id this shared adapter serves) takes a `thinking` object
- * (off→disabled, else enabled + high/max). The host gates this to reasoning-capable models (a non-reasoning model
+ * `reasoning_effort` tier. DeepSeek uses the same top-level field for grades and a `thinking`
+ * object for disabling reasoning. The host gates this to reasoning-capable models (a non-reasoning model
  * would reject it), and `body` is spread LAST in {@link buildCommonBody} so the mapped field wins over any
  * providerOptions echo.
  *
@@ -1072,7 +1053,18 @@ function applyReasoningControl(
     // `deepseek-reasoner`'s descriptor is EMPTY (`{}`): it reasons, but publishes no controllable tier.
     // `acceptedTiers` returns the empty set for `{}`, so nothing goes on the wire and the picker offers nothing:
     // they agree by construction rather than by two people remembering the same rule.
-    body.thinking = DEEPSEEK_THINKING[req.reasoningEffort];
+    if (req.reasoningEffort === 'off' && reasoningControls.toggle === true) {
+      body.thinking = { type: 'disabled' };
+    } else {
+      const value = req.reasoningEffort === 'off' ? 'none' : DEEPSEEK_WIRE[req.reasoningEffort];
+      // The DeepSeek wire also accepts 'max', which the pinned SDK union omits.
+      if (value !== undefined) {
+        body.reasoning_effort = value as Exclude<
+          OpenAiCompatibleBody['reasoning_effort'],
+          undefined
+        >;
+      }
+    }
   }
 }
 

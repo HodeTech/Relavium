@@ -52,8 +52,7 @@ function gradedTiersFor(modelId: string): Exclude<ReasoningEffort, 'off'>[] {
 
 /**
  * The graded tiers to actually SEND — one per distinct WIRE value. Several normalized tiers collapse onto one
- * provider value (DeepSeek's `low`/`medium`/`high` all map to `reasoning_effort: 'high'`, Gemini's `max` onto
- * `HIGH`), so probing every tier would fire real, billed calls proving the identical fact. Probing each distinct
+ * provider value (Gemini's `max` maps onto `HIGH`), so probing every tier would fire real, billed calls proving the identical fact. Probing each distinct
  * wire value once tests everything the ladder can express, and nothing twice.
  */
 function distinctWireTiers(modelId: string): Exclude<ReasoningEffort, 'off'>[] {

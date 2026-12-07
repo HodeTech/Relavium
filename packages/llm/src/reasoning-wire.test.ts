@@ -148,10 +148,8 @@ describe('`off` is not an effort value on three of four providers — the asymme
     expect(tiers('claude-haiku-4-5')).toEqual(['high', 'low', 'max', 'medium', 'off']);
   });
 
-  it('deepseek-v4-pro keeps all five — low/medium/high all coarsen onto its single `high` wire value', () => {
-    // Its values are ['high','max']. A literal read would offer only {high, max}; the truth is that `low` and
-    // `medium` are *expressible* (they coarsen to `high`), and `off` is the independent disable switch.
-    expect(tiers('deepseek-v4-pro')).toEqual(['high', 'low', 'max', 'medium', 'off']);
+  it('deepseek-v4-pro offers its three distinct graded wire values and the thinking switch', () => {
+    expect(tiers('deepseek-v4-pro')).toEqual(['high', 'low', 'max', 'off']);
   });
 });
 
@@ -315,7 +313,7 @@ describe('the whole shipped catalog — no model is offered a tier it would reje
     openai: { low: 'low', medium: 'medium', high: 'high', max: 'xhigh' },
     anthropic: { low: 'low', medium: 'medium', high: 'high', max: 'max' },
     gemini: { low: 'low', medium: 'medium', high: 'high', max: 'high' },
-    deepseek: { low: 'high', medium: 'high', high: 'high', max: 'max' },
+    deepseek: { low: 'low', medium: undefined, high: 'high', max: 'max' },
   } as const;
 
   it('every offered tier is one the ADAPTER can actually put on the wire — by ladder or by budget', () => {
@@ -334,7 +332,8 @@ describe('the whole shipped catalog — no model is offered a tier it would reje
         model.reasoning.budgetTokens !== undefined && BUDGET_CAPABLE.has(model.provider);
       for (const tier of acceptedTiers(model.provider, model.reasoning)) {
         if (tier === 'off') continue; // `off` rides the provider's disable axis, checked below.
-        const servable = published.has(WIRE[model.provider][tier]) || viaBudget;
+        const wire = WIRE[model.provider][tier];
+        const servable = (wire !== undefined && published.has(wire)) || viaBudget;
         expect(servable, `${id}: tier '${tier}' is offered but no adapter route can send it`).toBe(
           true,
         );
@@ -350,8 +349,14 @@ describe('the whole shipped catalog — no model is offered a tier it would reje
     expect([...acceptedTiers('openai', openaiWithBudget)]).toEqual(['high']);
 
     const deepseekWithBudget = { budgetTokens: { min: 1024 } } as const;
-    // A budget alone gives DeepSeek no gradation — but `thinking: {disabled}` still exists, so `off` survives.
-    expect([...acceptedTiers('deepseek', deepseekWithBudget)]).toEqual(['off']);
+    expect([...acceptedTiers('deepseek', deepseekWithBudget)]).toEqual([]);
+    expect([...acceptedTiers('deepseek', { ...deepseekWithBudget, toggle: true })]).toEqual([
+      'off',
+    ]);
+    expect([...acceptedTiers('deepseek', { effortValues: ['none', 'low'] })]).toEqual([
+      'low',
+      'off',
+    ]);
   });
 
   it('no model that cannot be disabled is ever offered `off`', () => {

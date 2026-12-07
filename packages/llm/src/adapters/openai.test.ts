@@ -928,9 +928,7 @@ describe('OpenAI-compatible adapter', () => {
     await oai.generate({ model: 'gpt-5.6', messages: base.messages, reasoningEffort: 'high' }, 'k');
     expect(sent['reasoning_effort']).toBe('high'); // the intermediate tiers are unchanged
 
-    // DeepSeek (the other id this shared adapter serves) controls thinking via a `thinking` OBJECT, not the OpenAI
-    // `reasoning_effort` key (ADR-0066): off→disabled; DeepSeek has only two graded levels, so low/medium/high→high
-    // and max→max; unset ⇒ omitted.
+    // DeepSeek uses top-level grades and a separate documented mode switch.
     let dsSent: Record<string, unknown> = {};
     const ds = createOpenAiAdapter({
       providerId: 'deepseek',
@@ -945,14 +943,16 @@ describe('OpenAI-compatible adapter', () => {
       ...(effort === undefined ? {} : { reasoningEffort: effort }),
     });
     await ds.generate(dsReq('high'), 'k');
-    expect('reasoning_effort' in dsSent).toBe(false); // never the OpenAI key
-    expect(dsSent['thinking']).toEqual({ type: 'enabled', reasoning_effort: 'high' });
+    expect(dsSent['reasoning_effort']).toBe('high');
+    expect('thinking' in dsSent).toBe(false);
     await ds.generate(dsReq('off'), 'k');
     expect(dsSent['thinking']).toEqual({ type: 'disabled' }); // off DISABLES thinking
     await ds.generate(dsReq('max'), 'k');
-    expect(dsSent['thinking']).toEqual({ type: 'enabled', reasoning_effort: 'max' }); // top graded level
+    expect(dsSent['reasoning_effort']).toBe('max');
     await ds.generate(dsReq('low'), 'k');
-    expect(dsSent['thinking']).toEqual({ type: 'enabled', reasoning_effort: 'high' }); // coarsened to high
+    expect(dsSent['reasoning_effort']).toBe('low');
+    await ds.generate(dsReq('medium'), 'k');
+    expect('reasoning_effort' in dsSent).toBe(false);
     await ds.generate(dsReq(), 'k'); // unset ⇒ omitted (provider default)
     expect('thinking' in dsSent).toBe(false);
 
@@ -977,7 +977,8 @@ describe('OpenAI-compatible adapter', () => {
       maxRetries: 0,
     });
     await collect(dsStream.stream(dsReq('max'), 'k'));
-    expect(dsStreamSent['thinking']).toEqual({ type: 'enabled', reasoning_effort: 'max' });
+    expect(dsStreamSent['reasoning_effort']).toBe('max');
+    expect('thinking' in dsStreamSent).toBe(false);
   });
 
   it('round-trips inline audio-out: lowers output_modalities → modalities+audio and parses the response (1.AG/ADR-0046)', async () => {

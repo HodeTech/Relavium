@@ -1,5 +1,10 @@
 import type { SignedCatalogChannel } from '@relavium/shared/signed-catalog';
 
+export const CATALOG_PUBLIC_BASE = 'https://hodetech.github.io/relavium-catalog';
+export function catalogPublicBase(mirror?: string): string {
+  return mirror === undefined ? CATALOG_PUBLIC_BASE : mirror.replace(/\/+$/u, '');
+}
+
 export interface CatalogChannelProfile {
   readonly channel: SignedCatalogChannel;
   readonly publicRoots: readonly string[];
@@ -14,6 +19,10 @@ const embeddedProfiles: Readonly<Partial<Record<SignedCatalogChannel, CatalogCha
 
 export function catalogChannelProfile(
   channel: SignedCatalogChannel,
+  mirror?: string,
 ): CatalogChannelProfile | undefined {
-  return embeddedProfiles[channel];
+  const embedded = embeddedProfiles[channel];
+  return embedded === undefined || mirror === undefined
+    ? embedded
+    : { ...embedded, base: catalogPublicBase(mirror) };
 }

@@ -185,7 +185,10 @@ export function createOperatorSettingsPort(
       ]);
       signal.throwIfAborted();
       assertAdmitting();
-      const profile = catalogChannelProfile('stable');
+      const profile = catalogChannelProfile(
+        'stable',
+        runtime.read(cwd).globalConfig?.catalog?.mirror_url,
+      );
       return runCatalogOperation(action, value, {
         directory: globalConfigDir(runtime.homeDir),
         cwd,

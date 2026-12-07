@@ -113,8 +113,8 @@ function reasoningSetting(
         return { reasoning_effort: value };
       case 'deepseek-thinking':
         if (value === 'disabled') return { thinking: { type: 'disabled' } };
-        if (value === 'high' || value === 'max')
-          return { thinking: { type: 'enabled' }, reasoning_effort: value };
+        if (value === 'none' || value === 'low' || value === 'high' || value === 'max')
+          return { reasoning_effort: value };
         break;
     }
   }

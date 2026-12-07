@@ -18,6 +18,11 @@ import { CatalogWireError } from './wire-json.js';
 
 export interface CatalogConnectionOffers {
   readonly state: 'available' | 'unconfigured' | 'missing' | 'unavailable';
+  readonly directory: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly modelCount: number;
+  }[];
   readonly definitions: readonly ProviderDefinitionV1[];
 }
 
@@ -28,7 +33,7 @@ export async function readCatalogConnectionOffers(
   signal: AbortSignal,
   profile: CatalogChannelProfile | undefined = catalogChannelProfile('stable'),
 ): Promise<CatalogConnectionOffers> {
-  if (profile === undefined) return { state: 'unconfigured', definitions: [] };
+  if (profile === undefined) return { state: 'unconfigured', directory: [], definitions: [] };
   try {
     const view = await readInstalledCatalog({
       directory: join(directory, 'catalog-objects'),
@@ -39,20 +44,32 @@ export async function readCatalogConnectionOffers(
       signal,
     });
     signal.throwIfAborted();
-    if (view === undefined) return { state: 'missing', definitions: [] };
-    if (!view.canExecute || view.clockRewound) return { state: 'unavailable', definitions: [] };
-    const blocked = new Set(
-      view.revocations.map(({ kind, id }) => `${kind}:${id.split('/')[0] ?? ''}`),
-    );
-    const definitions = view.bundle.providers.filter(
-      (provider) =>
-        CustomProviderIdentitySchema.safeParse(provider.id).success &&
-        !blocked.has(`provider:${provider.id}`) &&
-        !blocked.has(`route:${provider.id}`) &&
-        !blocked.has(`model:${provider.id}`) &&
-        !containsProviderCredentialText(provider),
-    );
-    return { state: 'available', definitions };
+    if (view === undefined) return { state: 'missing', directory: [], definitions: [] };
+    if (!view.canExecute || view.clockRewound)
+      return { state: 'unavailable', directory: [], definitions: [] };
+    const blocked = new Set(view.revocations.map(({ kind, id }) => `${kind}:${id}`));
+    const definitions: ProviderDefinitionV1[] = [];
+    const entries: CatalogConnectionOffers['directory'][number][] = [];
+    for (const provider of view.bundle.providers) {
+      const { id } = provider;
+      if (blocked.has('provider:' + id) || containsProviderCredentialText(provider)) continue;
+      const routeAllowed = (route: string) => !blocked.has(`route:${id}/${route}`);
+      const models = provider.models?.filter(
+        ({ id: model, route = 'default' }) =>
+          routeAllowed(route) && !blocked.has(`model:${id}/${route}/${model}`),
+      );
+      const routes = provider.routes?.filter(({ id: route }) => routeAllowed(route));
+      entries.push({ id, name: provider.name, modelCount: models?.length ?? 0 });
+      // The implicit default route has a required base. A revoked one may still be described in the
+      // directory, but cannot be transformed into an executable local proposal.
+      if (!routeAllowed('default') || !CustomProviderIdentitySchema.safeParse(id).success) continue;
+      definitions.push({
+        ...provider,
+        ...(routes === undefined ? {} : { routes }),
+        ...(models === undefined ? {} : { models }),
+      });
+    }
+    return { state: 'available', directory: entries, definitions };
   } catch (error) {
     signal.throwIfAborted();
     if (
@@ -61,7 +78,7 @@ export async function readCatalogConnectionOffers(
       isOwnedStorageFailure(error) ||
       (error instanceof Error && 'code' in error && error.code === 'ENOENT')
     )
-      return { state: 'unavailable', definitions: [] };
+      return { state: 'unavailable', directory: [], definitions: [] };
     throw error;
   }
 }
