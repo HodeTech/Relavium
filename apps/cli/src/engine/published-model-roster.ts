@@ -26,7 +26,10 @@ import {
   STRICT_CATALOG_AGE_MS,
 } from './signed-catalog/catalog-install.js';
 import { catalogChannelProfile } from './signed-catalog/catalog-profile.js';
-import { bundledProviderDefinitions } from './signed-catalog/setup-proposals.js';
+import {
+  bundledProviderDefinitions,
+  bundledToolQualification,
+} from './signed-catalog/setup-proposals.js';
 import { CatalogWireError } from './signed-catalog/wire-json.js';
 
 type PublishedModel = NonNullable<ProviderDefinitionV1['models']>[number];
@@ -34,6 +37,7 @@ type PublishedTariff = { readonly label: string; readonly effectiveFrom: string 
 
 export interface PublishedModelRoster {
   readonly tariff?: (
+  readonly hasToolQualification?: (deployment: string) => boolean;
     definition: ProviderDefinitionV1,
     model: PublishedModel,
   ) => PublishedTariff | undefined;
@@ -48,9 +52,11 @@ function publishedRoster(
   activeProviders: readonly ProviderDefinitionV1[] = [],
   savedCatalogIds: readonly string[] = [],
 ): PublishedModelRoster {
+  hasToolQualification?: (deployment: string) => boolean,
   const revoked = new Set(revocations.map(({ kind, id }) => kind + ':' + id));
   return {
     // Keep identities that are withdrawn or missing from a current generation catalog-owned.
+    ...(hasToolQualification === undefined ? {} : { hasToolQualification }),
     catalogProviderIds: new Set([
       ...packaged.map(({ id }) => id),
       ...source.map(({ id }) => id),
@@ -86,7 +92,11 @@ export function readPublishedModelRoster(
   const packaged = bundledProviderDefinitions();
   const profile = catalogChannelProfile('stable');
   if (db === undefined)
-    return { definitions: packaged, catalogProviderIds: new Set(packaged.map(({ id }) => id)) };
+    return {
+      definitions: packaged,
+      catalogProviderIds: new Set(packaged.map(({ id }) => id)),
+      hasToolQualification: bundledToolQualification,
+    };
   let savedCatalogIds: readonly string[] = [];
   try {
     savedCatalogIds = createProviderDraftStore(db).catalogManagedIds();
@@ -97,6 +107,7 @@ export function readPublishedModelRoster(
     return {
       definitions: packaged,
       catalogProviderIds: new Set([...packaged.map(({ id }) => id), ...savedCatalogIds]),
+      hasToolQualification: bundledToolQualification,
     };
   try {
     const trust = readCatalogExecutionAuthority({
@@ -114,6 +125,7 @@ export function readPublishedModelRoster(
       trust?.active?.providerDefinitions,
       savedCatalogIds,
     );
+      trust === undefined ? bundledToolQualification : trust.selected?.hasToolQualification,
     if (
       trust?.active === undefined ||
       trust.selected === undefined ||

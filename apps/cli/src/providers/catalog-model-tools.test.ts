@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
+import {
+  bundledProviderSetup,
+  bundledToolQualification,
+} from '../engine/signed-catalog/setup-proposals.js';
 import { catalogModelTools } from './catalog-model-tools.js';
 
 describe('catalog-backed tool qualification', () => {
@@ -12,27 +15,45 @@ describe('catalog-backed tool qualification', () => {
   const [declared] = saved.models;
 
   it('qualifies tools without a new connection revision', () => {
-    expect(catalogModelTools(saved, published, declared, exact, 'default', now)).toBe(true);
+    expect(catalogModelTools(saved, published, declared, exact, 'default', now, true)).toBe(true);
+  });
+
+  it('requires exact round-trip evidence to enable an unqualified saved route', () => {
+    expect(bundledToolQualification('evren/default/deepseek-v4.1-flash')).toBe(true);
+    expect(bundledToolQualification('evren/default/gemma-4-31b')).toBe(false);
+    expect(
+      catalogModelTools(saved, published, declared, exact, 'default', now, false),
+    ).toBeUndefined();
   });
 
   it('distinguishes missing evidence from an explicit negative', () => {
-    expect(catalogModelTools(saved, published, declared, declared, 'default', now)).toBeUndefined();
+    expect(
+      catalogModelTools(saved, published, declared, declared, 'default', now, true),
+    ).toBeUndefined();
     const denied = { ...exact, capabilities: { streaming: true, tools: false } };
-    expect(catalogModelTools(saved, published, declared, denied, 'default', now)).toBe(false);
-    expect(catalogModelTools(saved, published, denied, exact, 'default', now)).toBe(false);
+    expect(catalogModelTools(saved, published, declared, denied, 'default', now, true)).toBe(false);
+    expect(catalogModelTools(saved, published, denied, exact, 'default', now, true)).toBe(false);
   });
 
   it('requires the same wire profile, recipient, and exact deployment', () => {
     const differentWire = { ...saved, model_overrides: [] };
     const differentRecipient = { ...saved, base_url: 'https://example.com/v1' };
     expect(
-      catalogModelTools(differentWire, published, declared, exact, 'default', now),
+      catalogModelTools(differentWire, published, declared, exact, 'default', now, true),
     ).toBeUndefined();
     expect(
-      catalogModelTools(differentRecipient, published, declared, exact, 'default', now),
+      catalogModelTools(differentRecipient, published, declared, exact, 'default', now, true),
     ).toBeUndefined();
     expect(
-      catalogModelTools(saved, published, declared, { ...exact, id: 'other' }, 'default', now),
+      catalogModelTools(
+        saved,
+        published,
+        declared,
+        { ...exact, id: 'other' },
+        'default',
+        now,
+        true,
+      ),
     ).toBeUndefined();
   });
 });

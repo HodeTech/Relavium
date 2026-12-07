@@ -6,7 +6,7 @@ import type { AgentDefinition } from '@relavium/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildChatSession } from '../chat/session-host.js';
-import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { scriptedProvider, scriptedResolver, textTurn } from '../chat/test-support.js';
 import { resolveConfig } from '../config/resolve.js';
 import { createDelegationSessionFactory } from './session.js';
 
@@ -76,6 +76,49 @@ describe('the delegated child-session factory', () => {
       await built.closeOutputStore?.();
       await built.closeMcp?.();
     }
+  });
+
+  it('reuses the selected route for an ephemeral child and cannot fall back to another route', async () => {
+    const agent = { ...CHILD, provider: 'example-relay', model: 'Exact-Model' };
+    const deployment = {
+      provider: agent.provider,
+      model: agent.model,
+      route: 'reviewed',
+      routeKey: 'b'.repeat(64),
+    };
+    const other = { ...deployment, route: 'other', routeKey: 'a'.repeat(64) };
+    const provider = { ...scriptedProvider([textTurn('result')]), id: agent.provider };
+    let selectedEnabled = true;
+    const resolveProvider = vi.fn((_id: string, _model?: string, selected?: typeof deployment) =>
+      selected?.routeKey === deployment.routeKey
+        ? selectedEnabled
+          ? provider
+          : undefined
+        : provider,
+    );
+    const build = createDelegationSessionFactory({
+      buildSession: buildChatSession,
+      cwd,
+      homeDir: home,
+      projectConfigDir: undefined,
+      providers: { resolveProvider, inspectModelDeployment: () => other, keyFor: () => '' },
+      chat: resolveConfig({}).chat,
+      now: Date.now,
+      uuid: () => 'selected-child',
+    });
+    const options = {
+      maxCostMicrocents: undefined,
+      modelDeployment: deployment,
+      onListenerError: vi.fn(),
+    };
+    const child = await build(agent, options);
+    expect(child.context.modelDeployment).toEqual(deployment);
+    await child.whenHostSafeToClose();
+    selectedEnabled = false;
+    resolveProvider.mockClear();
+    await expect(build(agent, options)).rejects.toThrow(/no active connection/i);
+    expect(resolveProvider).toHaveBeenCalledWith(agent.provider, agent.model, deployment);
+    expect(resolveProvider).not.toHaveBeenCalledWith(agent.provider, agent.model, other);
   });
 
   it('refuses a child whose provider has no usable key', async () => {

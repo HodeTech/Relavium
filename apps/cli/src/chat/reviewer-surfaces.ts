@@ -111,6 +111,10 @@ export function reviewerDoctorChecks(
   deep: boolean,
 ): readonly DoctorCheck[] {
   if (facts === undefined) return [];
+  if (!facts.availability.ok && facts.availability.reason === 'route_unqualified')
+    return [
+      warnCheck('reviewer', 'reviewer', 'Reviewer requests are unverified for this connection'),
+    ];
   const reach = deep
     ? 'its provider is checked with the provider keys'
     : 'nothing was sent · --deep checks the provider';

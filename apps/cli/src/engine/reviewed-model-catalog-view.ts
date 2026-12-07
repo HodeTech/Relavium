@@ -4,6 +4,7 @@ import {
   resolveProviderProfile,
   type ProviderDefinitionV1,
 } from '@relavium/shared/provider-definition';
+import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 
 import { catalogModelTools } from '../providers/catalog-model-tools.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
@@ -154,7 +155,17 @@ export function readReviewedModelChoices(
         );
         const tools =
           key?.catalogToolQualification === true
-            ? catalogModelTools(definition, published, declared, model, routeId, now)
+            ? catalogModelTools(
+                definition,
+                published,
+                declared,
+                model,
+                routeId,
+                now,
+                catalog?.hasToolQualification?.(
+                  catalogDeploymentId(definition.id, routeId, model.id),
+                ) === true,
+              )
             : declared?.capabilities?.tools;
         const streaming = capability(
           model.capabilities?.streaming,

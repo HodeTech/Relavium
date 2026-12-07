@@ -29,6 +29,7 @@ import type {
   SessionStreamHandleEvent,
   SessionTurnPolicy,
 } from '@relavium/core';
+import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 import type { ProviderResolver } from '../engine/providers.js';
 import type { ChatMode } from '../chat/chat-mode.js';
 import { CliError } from '../process/cli-error.js';
@@ -66,6 +67,7 @@ export interface DelegatedChildSession {
   readonly closeOutputStore?: (() => Promise<void>) | undefined;
   /** The tools the built child actually offers (a real `BuiltChatSession` has this; a test fake may omit it). */
   readonly wiredTools?: readonly string[];
+  readonly context?: { readonly modelDeployment?: ReviewedModelDeployment | undefined };
 }
 
 /** The child-session builder a host injects. It receives the already-clamped agent and must create a fresh session. */
@@ -73,6 +75,7 @@ export type DelegationSessionFactory = (
   agent: AgentDefinition,
   options: {
     readonly maxCostMicrocents: number | undefined;
+    readonly modelDeployment?: ReviewedModelDeployment;
     readonly onListenerError: (note: string) => void;
     /** The child's relay for `ask_user`; absent ⇒ the tool is not offered. */
     readonly askUser?: AskUserDelegate;
@@ -87,6 +90,7 @@ export interface DelegationHostOptions {
   readonly projectConfigDir: string | undefined;
   readonly homeDir: string;
   readonly parentAgent: Agent;
+  readonly parentDeployment?: ReviewedModelDeployment | undefined;
   /** The tool ids the parent may actually offer this turn; every child grant is intersected with this. */
   readonly parentTools: readonly string[];
   /** The most workers this host may have live at once; `0` is unlimited, absent is the maintained default 20. */
@@ -820,6 +824,9 @@ export class DelegationHost {
       this.#armTimeout(worker);
       const built = await this.#options.buildSession(worker.agent, {
         maxCostMicrocents: childCap,
+        ...(worker.source === 'ephemeral' && this.#options.parentDeployment !== undefined
+          ? { modelDeployment: this.#options.parentDeployment }
+          : {}),
         onListenerError: (note) => this.#options.onProgress(`${worker.name}: ${note}`),
         ...(askUser === undefined ? {} : { askUser }),
         ...(childPort === undefined ? {} : { delegation: childPort.delegates }),
@@ -859,6 +866,7 @@ export class DelegationHost {
       maxDepth: this.#maxDepth,
       tree: this.#tree,
       parentAgent: worker.agent,
+      parentDeployment: built.context?.modelDeployment,
       parentTools: built.wiredTools ?? worker.agent.tools ?? [],
       parentCostMicrocents: () => worker.costMicrocents,
       onSettled: (outcome) => {

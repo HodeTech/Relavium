@@ -1277,6 +1277,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             mcpSkipped: built.mcpSkipped,
             confinement: built.confinement,
             modelDeployment: built.context.modelDeployment,
+            boundToolSupport: built.boundToolSupport,
             reviewer: () => reviewerFactsOf(built, store.reviewerState),
           });
         // Acquire-then-guard: once the subscription + frame interval exist, a throw in the remaining wiring must

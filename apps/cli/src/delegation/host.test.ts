@@ -138,6 +138,7 @@ class FakeChild implements DelegatedChildSession {
 }
 
 function rig(options?: {
+  readonly parentDeployment?: import('@relavium/shared/provider-definition').ReviewedModelDeployment;
   readonly hang?: boolean;
   readonly projectConfigDir?: string;
   readonly cwd?: string;
@@ -164,6 +165,7 @@ function rig(options?: {
     projectConfigDir: options?.projectConfigDir,
     homeDir: '/home',
     parentAgent: PARENT,
+    parentDeployment: options?.parentDeployment,
     parentTools: ['read_file', 'list_directory', 'git_inspect', 'write_file'],
     parentMaxCostMicrocents: options?.maxCostMicrocents,
     ...(options?.maxActive === undefined ? {} : { maxActive: options.maxActive }),
@@ -211,6 +213,23 @@ function rig(options?: {
 describe('the delegation host (2.6.N)', () => {
   afterEach(() => {
     sequence = 0;
+  });
+
+  it('hands the parent deployment to an ephemeral specialist', async () => {
+    const parentDeployment = {
+      provider: PARENT.provider,
+      model: PARENT.model,
+      route: 'approved',
+      routeKey: 'a'.repeat(64),
+    };
+    const { host, built } = rig({ parentDeployment });
+    try {
+      const launch = await host.delegateTask({ name: 'Specialist', task: 'Summarize the diff' });
+      expect(launch.status).toBe('accepted');
+      expect(built[0]?.options.modelDeployment).toEqual(parentDeployment);
+    } finally {
+      await host.close();
+    }
   });
 
   it('launches a clamped read-only specialist, records its result and reports it once', async () => {

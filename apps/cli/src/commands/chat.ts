@@ -1423,6 +1423,7 @@ async function chatCommandBody(
           mcpSkipped: built.mcpSkipped,
           confinement: built.confinement,
           modelDeployment: built.context.modelDeployment,
+          boundToolSupport: built.boundToolSupport,
           reviewer: () => reviewerFactsOf(built, store.reviewerState),
         });
 
@@ -2016,6 +2017,7 @@ async function chatResumeCommandBody(
         mcpSkipped: built.mcpSkipped,
         confinement: built.confinement,
         modelDeployment: built.context.modelDeployment,
+        boundToolSupport: built.boundToolSupport,
         reviewer: () => reviewerFactsOf(built, store.reviewerState),
       });
 
@@ -3187,6 +3189,7 @@ export function createChatLineHandler(
           projectConfigDir: wiring.delegation.projectConfigDir,
           homeDir: wiring.delegation.homeDir,
           parentAgent: built.agent,
+          parentDeployment: built.context.modelDeployment,
           parentTools: built.wiredTools,
           ...(wiring.delegation.maxActive === undefined
             ? {}
@@ -4822,6 +4825,7 @@ async function buildFreshChatWiring(
     mcpSkipped: built.mcpSkipped,
     confinement: built.confinement,
     modelDeployment: built.context.modelDeployment,
+    boundToolSupport: built.boundToolSupport,
     reviewer: () => reviewerFactsOf(built, store.reviewerState),
   });
   return {
@@ -5235,6 +5239,7 @@ async function buildReseatWiring(
     mcpSkipped: resumed.mcpSkipped,
     confinement: resumed.confinement,
     modelDeployment: resumed.context.modelDeployment,
+    boundToolSupport: resumed.boundToolSupport,
     reviewer: () => reviewerFactsOf(resumed, seeded.store.reviewerState),
   });
   // The notice that opens the reseated session names the old model; it is built here, where `loaded.session.agentSnapshot` is narrowed.

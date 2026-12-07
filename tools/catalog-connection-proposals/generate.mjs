@@ -1,5 +1,6 @@
 // Package setup proposals from the catalog publisher's audited normalized candidate.
 // The executable verifies these as provider definitions and stages operator drafts.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 const [
@@ -61,7 +62,25 @@ const providers = candidate.providers
   .sort((first, second) => (first.id < second.id ? -1 : Number(first.id > second.id)));
 if (remaining.size > 0)
   throw new Error('A published deployment is missing from the source candidate.');
-let output = { sourceCommit, publicationCommit, providers };
+const proofs = new Map((candidate.evidence ?? []).map((record) => [record.id, record]));
+const hasToolProof = (provider, route, model) => {
+  const target = [provider, route, model].join('/');
+  const proof = proofs.get('tool-round-trip-' + createHash('sha256').update(target).digest('hex'));
+  return proof?.method === 'contract' && proof.provider === provider && proof.appliesTo === target;
+};
+const toolQualifications = providers.flatMap(({ id: provider, models }) =>
+  models.flatMap(({ route = 'default', id: model, capabilities }) =>
+    capabilities?.tools === true && hasToolProof(provider, route, model)
+      ? [{ provider, route, model, sourceCommit }]
+      : [],
+  ),
+);
+let output = {
+  sourceCommit,
+  publicationCommit,
+  ...(toolQualifications.length === 0 ? {} : { toolQualifications }),
+  providers,
+};
 if (baselinePath !== undefined) {
   const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
   if (
@@ -83,7 +102,8 @@ if (baselinePath !== undefined) {
   ];
   if (
     original?.capabilities?.streaming !== true ||
-    original.capabilities.tools !== undefined ||
+    original.capabilities.tools === false ||
+    !hasToolProof(providerId, routeId, modelId) ||
     qualified?.capabilities?.streaming !== true ||
     qualified.capabilities.tools !== true ||
     JSON.stringify(core(before, original)) !== JSON.stringify(core(after, qualified))
@@ -94,7 +114,10 @@ if (baselinePath !== undefined) {
     sourceCommit: baseline.sourceCommit,
     publicationCommit,
     toolQualifications: [
-      ...(baseline.toolQualifications ?? []),
+      ...(baseline.toolQualifications ?? []).filter(
+        ({ provider, route, model }) =>
+          provider !== providerId || route !== routeId || model !== modelId,
+      ),
       { provider: providerId, route: routeId, model: modelId, sourceCommit },
     ],
     providers: baseline.providers,

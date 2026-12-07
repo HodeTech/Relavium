@@ -193,6 +193,17 @@ catalog membership alone is sufficient only for display and discovery.
 Local and private operator definitions and the bundled native adapter floor
 retain their existing authority rules.
 
+A documented tool capability may be recorded in the catalog. Automatic
+qualification on an earlier approved connection needs a bounded tool round
+trip on the exact recipient and wire profile. Publisher evidence records
+the structured tool call, matching tool result and final text response. The
+published receipt uses method `contract`, the exact deployment in
+`appliesTo`, and the ID `tool-round-trip-` followed by the lowercase
+SHA-256 of that deployment ID. Bundled setup proposals keep an exact
+deployment index tied to the publisher source commit. A prepared, admitted
+receipt is checked again in the dispatch transaction. Explicit capability
+restrictions in the reviewed definition still apply.
+
 Use payload types `application/vnd.relavium.catalog.keys.v1+json` and
 `application/vnd.relavium.catalog.manifest.v1+json`, bound to the channel
 in the signed payload and path. Apply DSSE PAE and the platform Ed25519

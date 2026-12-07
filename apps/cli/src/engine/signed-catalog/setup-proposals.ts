@@ -5,6 +5,7 @@ import {
   UpstreamModelIdSchema,
   type ProviderDefinitionV1,
 } from '@relavium/shared/provider-definition';
+import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 import { z } from 'zod/v4';
 
 import { containsProviderCredentialText } from '../../providers/definition-text-safety.js';
@@ -35,19 +36,36 @@ const manifest = z.strictObject({
         !providers.some(containsProviderCredentialText),
     ),
 });
-let byId: ReadonlyMap<string, ProviderDefinitionV1> | undefined;
+let prepared:
+  | {
+      readonly byId: ReadonlyMap<string, ProviderDefinitionV1>;
+      readonly toolQualifications: ReadonlySet<string>;
+    }
+  | undefined;
 
 /** Release-reviewed setup data. The signed catalog alone can supply catalog rate authority. */
 export function bundledProviderSetup(id: string): ProviderDefinitionV1 | undefined {
-  return bundledProviderDefinitionsById().get(id);
+  return setupProposals().byId.get(id);
 }
 
-function bundledProviderDefinitionsById(): ReadonlyMap<string, ProviderDefinitionV1> {
-  return (byId ??= new Map(
-    manifest.parse(generated).providers.map((definition) => [definition.id, definition]),
-  ));
+function setupProposals() {
+  if (prepared !== undefined) return prepared;
+  const setup = manifest.parse(generated);
+  prepared = {
+    byId: new Map(setup.providers.map((definition) => [definition.id, definition])),
+    toolQualifications: new Set(
+      setup.toolQualifications?.map(({ provider, route, model }) =>
+        catalogDeploymentId(provider, route, model),
+      ),
+    ),
+  };
+  return prepared;
+}
+
+export function bundledToolQualification(deployment: string): boolean {
+  return setupProposals().toolQualifications.has(deployment);
 }
 
 export function bundledProviderDefinitions(): readonly ProviderDefinitionV1[] {
-  return [...bundledProviderDefinitionsById().values()];
+  return [...setupProposals().byId.values()];
 }

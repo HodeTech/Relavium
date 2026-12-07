@@ -11,6 +11,7 @@ import {
   type DelegatedUsageWriter,
 } from '../chat/session-host.js';
 import type { AgentDefinition, AskUserDelegate } from '@relavium/core';
+import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 import type { UsageInvocation } from '@relavium/shared';
 import type { DelegationDelegates } from './port.js';
 
@@ -42,6 +43,7 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
   agent: AgentDefinition,
   child: {
     readonly maxCostMicrocents: number | undefined;
+    readonly modelDeployment?: ReviewedModelDeployment;
     readonly onListenerError: (note: string) => void;
     readonly askUser?: AskUserDelegate;
     readonly delegation?: DelegationDelegates;
@@ -53,6 +55,7 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
       instructions: noInstructions,
       oneShot: true,
       agent,
+      ...(child.modelDeployment === undefined ? {} : { modelDeployment: child.modelDeployment }),
       agentRef: undefined,
       cwd: options.cwd,
       projectConfigDir: options.projectConfigDir,

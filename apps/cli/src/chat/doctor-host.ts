@@ -64,6 +64,7 @@ export interface DoctorHostInputs {
   readonly mcpSkipped?: readonly ManagerSkippedTool[];
   /** The chat's reviewer facts, read when `/doctor` runs; `undefined` while it is `off` and on a surface with no chat. */
   readonly modelDeployment?: ReviewedModelDeployment | undefined;
+  readonly boundToolSupport?: boolean | undefined;
   readonly reviewer?: () => ReviewerFacts | undefined;
   /** The keychain to probe — defaults to the real OS keychain; a test injects an in-memory / faulting store. */
   readonly keychain?: KeychainStore;
@@ -86,21 +87,27 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
               deployment,
             );
             if (adapter?.supports.streaming !== true)
-              return warnCheck(
-                'model-connection',
-                'model connection',
-                'Streaming unavailable · review the connection in /models',
-              );
+              return [
+                warnCheck('model-connection', 'model connection', 'Review streaming in /models'),
+              ];
             const tools = inputs.resolver.inspectModelTools?.(deployment);
+            const enabled = adapter.supports.tools;
+            const changed =
+              inputs.boundToolSupport !== undefined && inputs.boundToolSupport !== enabled;
             const tiers = inputs.resolver.inspectModelEffort?.(deployment) ?? [];
-            const toolStatus =
-              tools === true ? 'verified' : tools === false ? 'unsupported' : 'unverified';
+            const toolStatus = enabled
+              ? 'verified'
+              : tools === false
+                ? 'unsupported'
+                : 'unverified';
             const effort = tiers.length > 0 ? tiers.join(', ') : 'provider default';
-            return okCheck(
-              'model-connection',
-              'model connection',
-              `Streaming ready · tools ${toolStatus} · reasoning effort ${effort}`,
-            );
+            return [
+              okCheck('model-connection', 'model connection', 'Streaming qualified'),
+              changed
+                ? warnCheck('model-tools', 'tools', `Catalog ${toolStatus} · reopen chat to apply`)
+                : okCheck('model-tools', 'tools', toolStatus),
+              okCheck('model-effort', 'reasoning effort', effort),
+            ];
           },
         }),
     ...(reviewer === undefined

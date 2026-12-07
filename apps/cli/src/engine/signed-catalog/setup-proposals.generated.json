@@ -6,7 +6,7 @@
       "provider": "evren",
       "route": "default",
       "model": "deepseek-v4.1-flash",
-      "sourceCommit": "0a20b4b61dbd74ffbb57d905e6e5241791331635"
+      "sourceCommit": "45be49b8f8f13cfda2e7a76c4215316f2b98dd7f"
     }
   ],
   "providers": [

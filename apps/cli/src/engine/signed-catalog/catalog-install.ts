@@ -325,6 +325,7 @@ interface PreparedObject {
         readonly stamp: string;
         readonly routes: ReadonlySet<string>;
         readonly candidates: ReadonlySet<string>;
+        readonly toolQualifications: ReadonlySet<string>;
         readonly providerDefinitions: CatalogBundleV1['providers'];
       }
     | undefined;
@@ -433,11 +434,18 @@ function decodeRetainedFacts(
       );
     }),
   );
-  return { routes, candidates, providerDefinitions: bundle.data.providers };
+  const toolQualifications = new Set<string>();
+  for (const evidence of bundle.data.evidence) {
+    if (evidence.method !== 'contract' || !evidence.appliesTo.startsWith(evidence.provider + '/'))
+      continue;
+    const digest = createHash('sha256').update(evidence.appliesTo, 'utf8').digest('hex');
+    if (evidence.id === 'tool-round-trip-' + digest) toolQualifications.add(evidence.appliesTo);
+  }
+  return { routes, candidates, toolQualifications, providerDefinitions: bundle.data.providers };
 }
 
 function availableObject(
-  ctx: CatalogInstallContext,
+  ctx: Pick<CatalogInstallContext, 'directory' | 'signal'>,
   object: PreparedObject | undefined,
   preparedOnly: boolean,
 ) {
@@ -459,12 +467,13 @@ function availableObject(
         ...decodeRetainedFacts(verified.bytes, manifest, ctx.signal),
       };
     }
-    const { routes, candidates, providerDefinitions } = object.proof;
+    const { routes, candidates, providerDefinitions, toolQualifications } = object.proof;
     object.retainedRoutes = routes;
     return {
       manifest: manifest.identity,
       admittedAt: installedAt,
       providerDefinitions,
+      hasToolQualification: (deployment: string) => toolQualifications.has(deployment),
       hasRoute: (routeKey: string, deployment: string) =>
         routes.has(routeFactKey(routeKey, deployment)),
       hasCandidate: (routeKey: string, deployment: string, sha256: string) =>
@@ -514,7 +523,10 @@ export function readCatalogWithdrawals(ctx: CatalogTrustContext) {
 }
 
 /** A warm dispatch reads one small trust row and checks the immutable object's file identity. */
-export function readCatalogExecutionAuthority(ctx: CatalogInstallContext, preparedOnly = false) {
+export function readCatalogExecutionAuthority(
+  ctx: CatalogTrustContext & { readonly store: Pick<Store, 'providerScopeRecorded'> },
+  preparedOnly = false,
+) {
   const trust = readPreparedAuthority(ctx, preparedOnly);
   if (trust === undefined) return undefined;
   const { current, prepared } = trust;

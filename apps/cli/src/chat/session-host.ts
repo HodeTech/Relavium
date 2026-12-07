@@ -445,6 +445,7 @@ export interface BuiltChatSession {
   /** Host-authoritative base-model window; present undefined for custom/unknown metadata. */
   readonly contextWindowTokens?: number | undefined;
   readonly boundEffortTiers?: readonly ReasoningEffort[];
+  readonly boundToolSupport?: boolean;
 
   readonly session: AgentSession;
   readonly handle: SessionHandle;
@@ -2370,11 +2371,11 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     const attached: { handle?: SessionHandle } = {};
     const whenReady = (): Promise<void> =>
       attached.handle?.whenConsumersReady() ?? Promise.resolve();
+    const boundToolSupport = reviewedToolSupport(agent, providers);
     const wired = narrowToWired(
       reviewedChatTools(
-        agent,
         withMcpGrant(opts.oneShot === true ? agent : withBuiltInChatGrants(agent), mcp),
-        providers,
+        boundToolSupport,
       ),
       host,
       deps.tools,
@@ -2429,6 +2430,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         : { inlineWorkflows: workflow.inlineActivity }),
       agent,
       ...freshSessionFeatures(runtime),
+      ...(boundToolSupport === undefined ? {} : { boundToolSupport }),
       ...(runtime.boundEffortTiers === undefined
         ? {}
         : { boundEffortTiers: runtime.boundEffortTiers }),
@@ -2595,14 +2597,19 @@ function withBuiltInChatGrants(agent: AgentDefinition): AgentDefinition {
   };
 }
 
-function reviewedChatTools(
-  original: AgentDefinition,
+function reviewedToolSupport(
   agent: AgentDefinition,
   providers: ProviderResolver,
+): boolean | undefined {
+  if (!isBuiltInChatAgent(agent) || isBuiltInLlmProviderId(agent.provider)) return undefined;
+  return providers.resolveProvider(agent.provider, agent.model)?.supports.tools;
+}
+
+function reviewedChatTools(
+  agent: AgentDefinition,
+  toolSupport: boolean | undefined,
 ): AgentDefinition {
-  if (!isBuiltInChatAgent(original) || isBuiltInLlmProviderId(agent.provider)) return agent;
-  const route = providers.resolveProvider(agent.provider, agent.model);
-  return route?.supports.tools === false
+  return toolSupport === false
     ? {
         ...agent,
         tools: [],
@@ -3048,9 +3055,10 @@ export async function buildResumedChatSession(
     // this is a separate function. A resumed session streams exactly like a new one, so leaving it out
     // would have shipped the bound on one of the two ways a chat starts.
     const attached: { handle?: SessionHandle } = {};
+    const boundToolSupport = reviewedToolSupport(agent, providers);
     const sessionAgent = withChatOutputDefault(
       narrowToWired(
-        reviewedChatTools(agent, withMcpGrant(withBuiltInChatGrants(agent), mcp), providers),
+        reviewedChatTools(withMcpGrant(withBuiltInChatGrants(agent), mcp), boundToolSupport),
         host,
         deps.tools,
         {
@@ -3125,6 +3133,7 @@ export async function buildResumedChatSession(
       },
       context,
       ...(boundEffortTiers === undefined ? {} : { boundEffortTiers }),
+      ...(boundToolSupport === undefined ? {} : { boundToolSupport }),
       ...sessionBuildMetadata(
         opts,
         agent,

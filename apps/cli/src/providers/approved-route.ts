@@ -105,7 +105,11 @@ export interface AdmittedProviderRoute {
   readonly intranetAddresses?: readonly string[];
   readonly assertCurrent: (signal: AbortSignal) => void;
   readonly assertSnapshot: (transaction: TxDb, signal: AbortSignal) => void;
-  readonly startConnection: <T>(signal: AbortSignal, start: () => Promise<T>) => Promise<T>;
+  readonly startConnection: <T>(
+    signal: AbortSignal,
+    start: () => Promise<T>,
+    assertDeployment?: (transaction: TxDb) => void,
+  ) => Promise<T>;
   readonly readCredential?: (signal: AbortSignal) => Promise<string | undefined>;
 }
 
@@ -317,7 +321,11 @@ export function admitProviderRoute(
     );
     assertRegistry();
   };
-  const startConnection = <T>(signal: AbortSignal, start: () => Promise<T>): Promise<T> => {
+  const startConnection = <T>(
+    signal: AbortSignal,
+    start: () => Promise<T>,
+    assertDeployment?: (transaction: TxDb) => void,
+  ): Promise<T> => {
     signal.throwIfAborted();
     assertRegistry();
     let started: Promise<T> | undefined;
@@ -327,6 +335,7 @@ export function admitProviderRoute(
         // Return a box so the short SQLite transaction never owns asynchronous completion.
         return withProviderDispatchAdmission(writer.db, (tx) => {
           assertSnapshot(tx, signal);
+          assertDeployment?.(tx);
           started = start();
           return { started };
         }).started;
