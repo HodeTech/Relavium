@@ -304,8 +304,9 @@ workflow node includes a connection repair in its refusal. If a branch can
 skip a disconnected agent, the workflow can start and leaves that agent's
 MCP connections idle. Resumed workflows preserve the frozen grants and skip
 MCP startup for disconnected agents. Interactive chat can restore their
-transcripts and choose a new model, while a scripted resume requires an
-available connection.
+transcripts. In the resumed chat, use `/models` and **This chat** to choose
+an available model before sending. Scripted resume requires an available
+connection.
 
 The host admits egress in this order: resolve provider/model/route, check
 caller scope and current grant/registration state, prove output and budget

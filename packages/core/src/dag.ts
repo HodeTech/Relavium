@@ -80,6 +80,8 @@ export interface BuildRunPlanOptions {
    * deferred-tasks.md.
    */
   readonly toolGrantsFinal?: boolean;
+  /** Host-only exceptions for disconnected agents whose MCP grants await a new connection. */
+  readonly pendingMcpGrantAgentIds?: ReadonlySet<string>;
 }
 
 /** Mirrors parser.ts: only a value matching its field's schema charset is echoed into an error. */
@@ -172,7 +174,7 @@ export function buildRunPlan(def: Workflow, opts?: BuildRunPlanOptions): RunPlan
     opts?.agents !== undefined,
     addEdge,
     issues,
-    opts?.toolGrantsFinal === true,
+    opts,
   );
 
   // 4. Kahn topological order (authored-order tie-break → reproducible plan; deep-equal-testable).
@@ -240,7 +242,7 @@ function validateAndWireEdges(
   registrySupplied: boolean,
   addEdge: (producer: string, consumer: string) => void,
   issues: GraphIssue[],
-  grantsFinal: boolean,
+  options: BuildRunPlanOptions | undefined,
 ): void {
   /** One granted-set per resolved agent, for the whole pass — see `collectToolGrantIssues`. */
   const grantedByAgent = new Map<Agent, ReadonlySet<string>>();
@@ -260,7 +262,9 @@ function validateAndWireEdges(
         nodesById,
         addEdge,
         issues,
-        grantsFinal,
+        grantsFinal:
+          options?.toolGrantsFinal === true &&
+          options.pendingMcpGrantAgentIds?.has(node.agent_ref) !== true,
         grantedByAgent,
       });
     }

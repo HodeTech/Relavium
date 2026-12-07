@@ -1121,6 +1121,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const sendGuard = (): string | undefined => {
           built.workOwner?.assertAdmitting();
           ownership?.surface.work.assertAdmitting();
+          if (built.connectionNotice !== undefined) return built.connectionNotice;
           return providerHasKey(providers, built.agent.provider) ? undefined : NO_USABLE_KEY_NOTICE;
         };
         const initialKeyRefusal = sendGuard();

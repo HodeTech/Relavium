@@ -55,6 +55,7 @@ import {
 } from '../process/native-process-owner.js';
 import { randomUUID } from 'node:crypto';
 import { resumeHint } from '../chat/resume-hint.js';
+import { resolveChatAgentSource } from '../chat/agent-source.js';
 import { resumeIntro } from '../chat/resume-intro.js';
 import { realpathSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
@@ -247,6 +248,8 @@ import {
   missingKeyMessage,
   providerDisplayName,
   providerHasKey,
+  unavailableProviderConnection,
+  unavailableProviderMessage,
   type ProviderResolver,
 } from '../engine/providers.js';
 import {
@@ -1077,6 +1080,29 @@ async function chatCommandBody(
   const selected = resolveEntryModel(candidates, providers);
   const setupNeeded =
     interactive && selected === undefined && keys?.prepareInteractiveSetup !== undefined;
+  const authored =
+    setupNeeded && args.agent !== undefined
+      ? resolveChatAgentSource(args.agent, {
+          cwd: deps.global.cwd,
+          projectConfigDir,
+          homeDir,
+          defaultModel: config.chat.defaultModel,
+        })
+      : undefined;
+  const configuredProvider = config.chat.defaultProvider;
+  const startupBinding =
+    authored?.agent ??
+    (setupNeeded && config.chat.defaultModel !== undefined && configuredProvider !== undefined
+      ? { provider: configuredProvider }
+      : undefined);
+  if (startupBinding !== undefined) {
+    const unavailable = unavailableProviderConnection(startupBinding, providers);
+    if (unavailable !== undefined)
+      throw new CliError(
+        'invalid_invocation',
+        unavailableProviderMessage(unavailable, 'standalone-chat'),
+      );
+  }
   // Setup receives a fresh live store; the resolver's earlier bounded adapter snapshot owns no setup writes.
   const earlyOpened = setupNeeded
     ? ownership === undefined
@@ -1208,6 +1234,12 @@ async function chatCommandBody(
                   workOwner,
                 ),
           agentRef: args.agent,
+          ...(authored === undefined
+            ? {}
+            : {
+                agent: authored.agent,
+                ...(authored.artifact === undefined ? {} : { mcpArtifact: authored.artifact }),
+              }),
           cwd: deps.global.cwd,
           projectConfigDir,
           now,
@@ -1710,7 +1742,11 @@ async function chatResumeCommandBody(
       providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
       mcpSecretResolver =
         deps.mcpSecretResolver ?? keys?.mcpSecretResolver ?? createMcpSecretResolver(deps.io.env);
-      if (chatIsInteractive(deps.io, deps.global) && keys?.prepareInteractiveSetup !== undefined) {
+      if (
+        chatIsInteractive(deps.io, deps.global) &&
+        keys?.prepareInteractiveSetup !== undefined &&
+        unavailableProviderConnection(savedAgent, providers) === undefined
+      ) {
         await keys.prepareInteractiveSetup(
           ownership,
           opened.db,
@@ -2011,9 +2047,15 @@ async function chatResumeCommandBody(
           )
             void built.announceContextLoaded?.();
         },
-        ...(missingKey === undefined ? {} : { sendGuard: missingKeyGuard(providers, missingKey) }),
+        ...(built.connectionNotice !== undefined
+          ? { sendGuard: () => built.connectionNotice }
+          : missingKey === undefined
+            ? {}
+            : { sendGuard: missingKeyGuard(providers, missingKey) }),
         onActivated: (isActive, flushNotice) => {
-          if (missingKey !== undefined) store.notice(resumeMissingKeyNotice(providers, missingKey));
+          if (built.connectionNotice !== undefined) store.notice(built.connectionNotice);
+          else if (missingKey !== undefined)
+            store.notice(resumeMissingKeyNotice(providers, missingKey));
           return reconcileResumedSessionEffects({
             io: deps.io,
             ...(built.workOwner === undefined ? {} : { owner: built.workOwner }),

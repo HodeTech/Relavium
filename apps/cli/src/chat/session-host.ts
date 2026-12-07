@@ -90,6 +90,7 @@ import {
   createProviderResolver,
   missingKeyMessage,
   providerHasKey,
+  retainUnavailableProviders,
   unavailableProviderConnection,
   unavailableProviderMessage,
   type ProviderResolver,
@@ -401,6 +402,8 @@ export interface BuiltChatSession {
   /** Whether a provider has a usable key, as a boolean and never the key: the reviewer's model check reads it (ADR-0158 section 9). */
   readonly providerHasKey?: (provider: ProviderId) => boolean;
   readonly providerEndpointKind?: ProviderResolver['endpointKind'];
+  /** A retained resume connection refusal, shown before an interactive submit can ask for a key. */
+  readonly connectionNotice?: string;
   readonly longCacheTtlRequested?: boolean;
   readonly requestContextState?: ChatRequestContext;
   readonly notes?: ChatNotes;
@@ -2657,21 +2660,16 @@ export async function buildResumedChatSession(
       ? undefined
       : unavailableProviderMessage(
           unavailable,
-          resolver.credentialSurface ??
-            (opts.noticeSurface === 'tui' ? 'standalone-chat' : 'shell'),
+          opts.deferMissingKey === true ? 'resumed-chat' : 'shell',
         );
   if (connectionNotice !== undefined && opts.deferMissingKey !== true)
     throw new CliError('invalid_invocation', connectionNotice);
   // A disconnected interactive resume can open the transcript and reseat through /models.
   // Retain the refusal on this host so a later connection still needs a fresh tool/route build.
-  const providers: ProviderResolver =
-    unavailable === undefined
-      ? resolver
-      : {
-          ...resolver,
-          resolveProvider: (id) =>
-            id === unavailable.provider ? undefined : resolver.resolveProvider(id),
-        };
+  const providers = retainUnavailableProviders(
+    resolver,
+    unavailable === undefined ? [] : [unavailable],
+  );
   const missingKeyProvider =
     unavailable !== undefined || providerHasKey(providers, agent.provider)
       ? undefined
@@ -2764,7 +2762,6 @@ export async function buildResumedChatSession(
           ),
         )
       : undefined;
-  if (connectionNotice !== undefined) opts.onListenerError?.(connectionNotice);
 
   let outputStore: SessionOutputStore | undefined;
   try {
@@ -2892,7 +2889,7 @@ export async function buildResumedChatSession(
       ...sessionBuildMetadata(
         opts,
         agent,
-        memoizedHasKey(providers),
+        unavailable === undefined ? memoizedHasKey(providers) : () => false,
         opts.reseated === true ? 'reseat' : 'resumed',
         providers.endpointKind,
       ),
@@ -2902,6 +2899,7 @@ export async function buildResumedChatSession(
       resumeState,
       nextSequenceNumber,
       ...(missingKeyProvider === undefined ? {} : { missingKeyProvider }),
+      ...(connectionNotice === undefined ? {} : { connectionNotice }),
       mcpSkipped: mcp?.skipped ?? [],
       ...(mcp === undefined
         ? {}

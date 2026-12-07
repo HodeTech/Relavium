@@ -1667,7 +1667,6 @@ describe('buildResumedChatSession (2.N)', () => {
     const hasKey = vi.fn(() => true);
     const keyFor = vi.fn(() => 'local-fixture');
     const startMcpClient = vi.fn(() => Promise.reject(new Error('must not start')));
-    const onListenerError = vi.fn();
     const saved = record({
       agentSnapshot: {
         ...RESUME_AGENT,
@@ -1688,7 +1687,6 @@ describe('buildResumedChatSession (2.N)', () => {
       now: () => Date.parse(ISO),
       providers: { ...scriptedResolver([textTurn('unused')]), hasKey, keyFor },
       startMcpClient,
-      onListenerError,
     } satisfies Parameters<typeof buildRestoredSession>[0];
     await expect(buildRestoredSession(options)).rejects.toThrow(/no active connection/u);
     const built = await buildResumedChatSession({
@@ -1698,8 +1696,8 @@ describe('buildResumedChatSession (2.N)', () => {
     });
     expect(built.nextSequenceNumber).toBe(2);
     expect(built.agent.model).toBe('example/Exact-Model');
-    expect(onListenerError).toHaveBeenCalledWith(
-      expect.stringContaining('choose an available model in /models'),
+    expect(built.connectionNotice).toContain(
+      'Open /models, select an available model and choose This chat.',
     );
     await built.session.sendMessage('cannot dispatch');
     built.session.cancel();

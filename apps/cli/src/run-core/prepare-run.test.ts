@@ -375,9 +375,16 @@ workflow:
     }
   });
 
-  it.each([true, false])(
-    'proves convergence and keeps conditional inactive agents out of tool startup (rejoins: %s)',
-    async (rejoins) => {
+  it.each(['rejoins', 'both blocked', 'no default', 'available arm', 'blocked arm'] as const)(
+    'admits conditional workflow connections before tools (%s)',
+    async (scenario) => {
+      const bothBlocked = scenario === 'both blocked';
+      const withoutDefault = scenario === 'no default';
+      const branchTaken = scenario === 'blocked arm' || withoutDefault;
+      const viableNode = { type: 'transform', transform: '1' };
+      const blockedNode = { type: 'agent', agent_ref: 'worker', tools: ['mcp_fs_read'] };
+      const left = JSON.stringify({ id: 'left', ...(bothBlocked ? blockedNode : viableNode) });
+      const right = JSON.stringify({ id: 'right', ...(bothBlocked ? blockedNode : viableNode) });
       const def = `schema_version: '1.0'
 workflow:
   id: conditional-connection
@@ -385,29 +392,52 @@ workflow:
     - { id: worker, model: Team/Exact-Model, provider: example-relay, system_prompt: go, mcp_servers: [{ id: fs, transport: stdio, command: fixture }] }
   nodes:
     - { id: start, type: input }
-    - { id: choose, type: condition, expression: 'false', branches: [{ when: true, target_node: left }], default: right }
-    - { id: left, type: transform, transform: '1' }
-    - { id: right, type: transform, transform: '2' }
-    - { id: join, type: agent, agent_ref: worker }
+    - { id: choose, type: condition, expression: '${String(branchTaken)}', branches: [{ when: true, target_node: left }]${withoutDefault ? '' : ', default: right'} }
+    - ${left}
+    - ${right}
+    - { id: join, type: agent, agent_ref: worker, tools: [mcp_fs_read] }
     - { id: out, type: output }
   edges:
     - { from: start, to: choose }
     - { from: left, to: join }
-    - { from: right, to: ${rejoins ? 'join' : 'out'} }
+    - { from: right, to: ${scenario === 'rejoins' ? 'join' : 'out'} }
     - { from: join, to: out }
 `;
       const keyFor = vi.fn(() => 'local-fixture');
-      const r = rig({ resolveProvider: () => undefined, keyFor });
+      const adapter = scriptedResolver([textTurn('unexpected')]).resolveProvider('anthropic');
+      if (adapter === undefined) throw new Error('Missing fixture adapter.');
+      const restored = { ...adapter, id: 'example-relay' };
+      let connectionChanged = false;
+      const r = rig({
+        resolveProvider: () => (connectionChanged ? restored : undefined),
+        keyFor,
+      });
       try {
         const launch = () => r.prepare({ workflow: writeWorkflow(def), rawInputs: {} });
-        if (rejoins) {
+        if (scenario === 'rejoins' || bothBlocked || withoutDefault) {
           const error = await refusalOf(launch);
-          expect(error.message).toContain("Node 'join' cannot run.");
+          expect(error.message).toContain(
+            bothBlocked
+              ? 'Every possible branch requires an unavailable provider'
+              : "Node 'join' cannot run.",
+          );
           expect(r.services.openRunStore).not.toHaveBeenCalled();
         } else {
           const prepared = await launch();
           expect(r.services.buildEngine).toHaveBeenCalledOnce();
-          await drain(prepared.start());
+          connectionChanged = true; // a new adapter cannot inherit this host's pending tool grant
+          const events: RunEvent[] = [];
+          for await (const event of prepared.start().events) events.push(event);
+          if (branchTaken) {
+            const failure = events.find(
+              (event) => event.type === 'node:failed' && event.nodeId === 'join',
+            );
+            expect(failure?.type === 'node:failed' ? failure.error.code : undefined).toBe(
+              'validation',
+            );
+          } else {
+            expect(events.some((event) => event.type === 'run:completed')).toBe(true);
+          }
         }
         expect(keyFor).not.toHaveBeenCalled();
         expect(r.ports.consentGate).not.toHaveBeenCalled();

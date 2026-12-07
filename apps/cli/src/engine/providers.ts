@@ -546,12 +546,15 @@ export function unavailableProviderConnection(
 
 export function unavailableProviderMessage(
   connection: UnavailableProviderConnection,
-  surface: Surface,
+  surface: Surface | 'resumed-chat',
   advisory?: string,
 ): string {
   const role = connection.fallbackIndex === undefined ? 'Provider' : 'Fallback provider';
   const state = `${role} '${connection.provider}' has no active connection.`;
-  const repair = unavailableProviderRepair(surface, connection.provider);
+  const repair =
+    surface === 'resumed-chat'
+      ? 'Open /models, select an available model and choose This chat.'
+      : unavailableProviderRepair(surface, connection.provider);
   return advisory === undefined ? `${state} ${repair}` : `${state} ${advisory} ${repair}`;
 }
 
@@ -569,6 +572,12 @@ export function unavailableWorkflowProviderConnections(
   return unavailable;
 }
 
+interface RequiredConnection {
+  readonly nodeId: string;
+  readonly connection: UnavailableProviderConnection;
+  readonly divergentBranches?: true;
+}
+
 /** Check required portable bindings before credential probes or tool connections. */
 export function assertRequiredProviderConnections(
   definition: WorkflowDefinition,
@@ -577,53 +586,89 @@ export function assertRequiredProviderConnections(
   surface: Surface,
 ): void {
   if (unavailable.size === 0) return;
-  const plan = definition.workflow.nodes.some((node) => node.type === 'condition')
-    ? buildRunPlan(definition)
-    : undefined;
+  const blocked = new Map<string, RequiredConnection>();
   for (const node of definition.workflow.nodes) {
     if (node.type !== 'agent') continue;
     const connection = unavailable.get(node.agent_ref);
-    if (connection === undefined || (plan !== undefined && !requiredAcrossBranches(plan, node.id)))
-      continue;
-    const slot =
-      connection.fallbackIndex === undefined
-        ? 'model'
-        : `fallback_chain[${connection.fallbackIndex}].model`;
-    const field = `node \`${node.id}\`.${slot}`;
-    const advisory = advisories.find((issue) => issue.field === field)?.message;
-    throw new CliError(
-      'invalid_invocation',
-      `Node '${node.id}' cannot run. ${unavailableProviderMessage(connection, surface, advisory)}`,
-    );
+    if (connection !== undefined) blocked.set(node.id, { nodeId: node.id, connection });
   }
+  if (blocked.size === 0) return;
+  const required = definition.workflow.nodes.some((node) => node.type === 'condition')
+    ? requiredAcrossBranches(buildRunPlan(definition), blocked)
+    : blocked.values().next().value;
+  if (required === undefined) return;
+
+  const { connection, nodeId } = required;
+  const slot =
+    connection.fallbackIndex === undefined
+      ? 'model'
+      : `fallback_chain[${connection.fallbackIndex}].model`;
+  const field = `node \`${nodeId}\`.${slot}`;
+  const advisory = advisories.find((issue) => issue.field === field)?.message;
+  const explanation =
+    required.divergentBranches === true
+      ? `Every possible branch requires an unavailable provider. One affected node is '${nodeId}'.`
+      : `Node '${nodeId}' cannot run.`;
+  throw new CliError(
+    'invalid_invocation',
+    `${explanation} ${unavailableProviderMessage(connection, surface, advisory)}`,
+  );
 }
 
-/** For one candidate, prove that every declared condition outcome leads there from a live root. */
-function requiredAcrossBranches(plan: RunPlan, target: string): boolean {
-  const reaches = new Set([target]);
+/** Carry a proof back through the graph once. All alternatives of a condition
+ * must encounter a disconnected node before the condition becomes blocked. */
+function requiredAcrossBranches(
+  plan: RunPlan,
+  blocked: Map<string, RequiredConnection>,
+): RequiredConnection | undefined {
   for (const id of plan.order.toReversed()) {
     const vertex = plan.vertices.get(id);
     if (vertex === undefined) continue;
     const config = vertex.config;
+    let required = blocked.get(id);
     if (config.kind === 'condition') {
-      const fallback = config.node.default;
-      if (
-        fallback !== undefined &&
-        reaches.has(fallback) &&
-        config.node.branches.every((branch) => reaches.has(branch.target_node))
-      )
-        reaches.add(id);
-    } else if (vertex.dependents.some((dependent) => reaches.has(dependent))) {
-      reaches.add(id);
+      // An unmatched condition without a default fails; it has no alternate outgoing path.
+      const firstTarget = config.node.default ?? config.node.branches[0]?.target_node;
+      const firstProof = firstTarget === undefined ? undefined : blocked.get(firstTarget);
+      if (firstProof !== undefined) {
+        required = firstProof;
+        for (const branch of config.node.branches) {
+          const proof = blocked.get(branch.target_node);
+          if (proof === undefined) {
+            required = undefined;
+            break;
+          }
+          if (proof.nodeId !== firstProof.nodeId || proof.divergentBranches === true)
+            required = { ...firstProof, divergentBranches: true };
+        }
+      }
+    } else if (required === undefined) {
+      const dependent = vertex.dependents.find((candidate) => blocked.has(candidate));
+      if (dependent !== undefined) required = blocked.get(dependent);
     }
+    if (required === undefined) continue;
     if (
-      reaches.has(id) &&
       vertex.dependencies.length === 0 &&
       !(config.kind === 'agent' && config.resolvedAgent === undefined)
     )
-      return true;
+      return required;
+    blocked.set(id, required);
   }
-  return false;
+  return undefined;
+}
+
+/** Keep an unavailable connection fenced until a new host can acquire its complete tool grant. */
+export function retainUnavailableProviders(
+  resolver: ProviderResolver,
+  connections: Iterable<UnavailableProviderConnection>,
+): ProviderResolver {
+  const unavailable = new Set(Array.from(connections, ({ provider }) => provider));
+  if (unavailable.size === 0) return resolver;
+  return {
+    ...resolver,
+    resolveProvider: (provider) =>
+      unavailable.has(provider) ? undefined : resolver.resolveProvider(provider),
+  };
 }
 
 function eligiblePrimaryForKeyProbe(

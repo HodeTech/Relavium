@@ -64,6 +64,7 @@ import {
   assertRequiredProviderConnections,
   createProviderResolver,
   neededProviderIds,
+  retainUnavailableProviders,
   unavailableWorkflowProviderConnections,
   type ProviderResolver,
 } from '../engine/providers.js';
@@ -598,19 +599,20 @@ export async function prepareRun(
   const keys = privateSource === undefined ? deps.resolveKeys?.() : undefined;
   lifetime.checkpoint();
   // Preserve injected precedence, sharing the admitted run's resolver with provider preflight.
-  const providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
+  const resolver = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
   const advisories = checkAuthoredWorkflow(
     def,
     homeDir,
-    (provider) => providers.endpointKind?.(provider) === 'custom',
+    (provider) => resolver.endpointKind?.(provider) === 'custom',
   );
-  const unavailable = unavailableWorkflowProviderConnections(def, providers);
+  const unavailable = unavailableWorkflowProviderConnections(def, resolver);
   assertRequiredProviderConnections(
     def,
     unavailable,
     advisories,
     deps.noticeSurface === 'tui' ? 'home' : 'shell',
   );
+  const providers = retainUnavailableProviders(resolver, unavailable.values());
   for (const line of advisoryLines(advisories)) deps.io.writeErr(line);
   lifetime.checkpoint();
 
@@ -782,10 +784,9 @@ export async function prepareRun(
         );
       // The AUGMENTED workflow — the same one the store froze above, so the durable snapshot and the executed
       // graph are one thing rather than two that happen to be close.
-      // `toolGrantsFinal`: the MCP servers were connected and the workflow rewritten above, so every inline
-      // agent's `tools` already includes what its servers discovered. That makes the plan-build narrowing
-      // check correct here (ADR-0094) — a node listing a tool its agent lacks is refused before the run id
-      // exists, rather than partway through, after upstream nodes have spent money.
+      // Validate discovered tool grants before starting (ADR-0094). Agents
+      // with disconnected routes keep their pending grants and cannot dispatch
+      // through this host. A new host must resolve their connection and tools.
       lifetime.checkpoint();
       if (privateText !== undefined) {
         const current = refreshPrivateText(privateText);
@@ -806,7 +807,7 @@ export async function prepareRun(
         workflow: runWorkflow,
         eventConsumption: 'iterated',
         inputs,
-        planOptions: { toolGrantsFinal: true },
+        planOptions: { toolGrantsFinal: true, pendingMcpGrantAgentIds: skipAgents },
         ...(privateText === undefined
           ? {}
           : {

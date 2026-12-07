@@ -53,6 +53,7 @@ import { buildMediaEngineWiring, type MediaEngineWiring } from '../engine/media-
 import { readBudgetPricingOverlay, readUserPricingOverlay } from '../engine/pricing-overlay.js';
 import {
   createProviderResolver,
+  retainUnavailableProviders,
   unavailableWorkflowProviderConnections,
   type ProviderResolver,
 } from '../engine/providers.js';
@@ -385,7 +386,14 @@ export async function resumeRun(
   // (it polls the job's provider and runs what follows), so it resolves exactly what a gate answer resolves.
   const keys = rejectsBudget ? undefined : deps.resolveKeys?.(db);
   lifetime.checkpoint();
-  const providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
+  const resolver = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
+  const unavailable = rejectsBudget
+    ? undefined
+    : unavailableWorkflowProviderConnections(workflow, resolver);
+  const providers =
+    unavailable === undefined
+      ? resolver
+      : retainUnavailableProviders(resolver, unavailable.values());
   // Media host-wiring (2.S), the SAME helper `run` uses: a gate-resumed run that produces media must wire the
   // same CAS + retention + catalog as the original run (else it would be silently text-only). The checkpointer
   // stays. `save_to`'s scope root is the ORIGINAL run's project root when it still exists here (see
@@ -419,9 +427,7 @@ export async function resumeRun(
     });
   // A budget rejection dispatches no agent. On continuation keep the frozen
   // grants for disconnected agents while acquiring tools only for viable plans.
-  const skipAgents = rejectsBudget
-    ? undefined
-    : new Set(unavailableWorkflowProviderConnections(workflow, providers).keys());
+  const skipAgents = unavailable === undefined ? undefined : new Set(unavailable.keys());
   const mcpRuntime =
     skipAgents !== undefined && workflowDeclaresMcp(workflow, skipAgents)
       ? await connectResumeMcp(ctx, { workflow, saveToRoot, keys, skipAgents })

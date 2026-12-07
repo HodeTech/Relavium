@@ -646,6 +646,45 @@ describe('chatCommand', () => {
     },
   );
 
+  it.each(['authored fallback', 'configured provider'] as const)(
+    'refuses a disconnected %s before automatic interactive setup',
+    async (source) => {
+      const agent =
+        source === 'authored fallback' ? join(cwd, 'inactive-fallback.agent.yaml') : undefined;
+      if (agent === undefined) {
+        const configDir = join(home, '.relavium');
+        mkdirSync(configDir, { recursive: true });
+        writeFileSync(
+          join(configDir, 'config.toml'),
+          '[preferences]\ndefault_provider = "example-relay"\ndefault_model = "example/Exact-Model"\n',
+        );
+      } else {
+        writeFileSync(
+          agent,
+          MCP_AGENT_YAML +
+            '\nfallback_chain: [{ provider: example-relay, model: example/Exact-Model, max_attempts: 1 }]\n',
+        );
+      }
+      const hasKey = vi.fn(() => true);
+      const prepareInteractiveSetup = vi.fn(() =>
+        Promise.resolve({ status: 'ready' as const, changed: false }),
+      );
+      const { d, store, sessionId } = deps([], [], {
+        providers: { ...scriptedResolver([textTurn('unused')]), hasKey },
+        resolveKeys: () => ({ prepareInteractiveSetup }),
+      });
+      await expect(
+        chatCommand(
+          { agent },
+          { ...d, ...INERT_HOIST, io: { ...d.io, stdinIsTty: true, stdoutIsTty: true } },
+        ),
+      ).rejects.toThrow(/'example-relay' has no active connection/u);
+      expect(prepareInteractiveSetup).not.toHaveBeenCalled();
+      expect(hasKey).not.toHaveBeenCalled();
+      expect(store.loadFull(sessionId)).toBeUndefined();
+    },
+  );
+
   it('refuses authored stdio in print mode before running an MCP consent gate', async () => {
     const agentRef = join(cwd, 'stdio.agent.yaml');
     writeFileSync(agentRef, MCP_AGENT_YAML);
@@ -4246,6 +4285,61 @@ describe('chatResumeCommand (2.N)', () => {
       err,
     };
   }
+
+  it('restores a disconnected chat with an interactive repair before any new provider checks', async () => {
+    const store = createSessionStore(client.db);
+    expect(
+      await chatCommand(
+        { agent: undefined },
+        freshDeps(['hello', '/exit'], [textTurn('saved reply')], store),
+      ),
+    ).toBe(EXIT_CODES.chatEnded);
+    const before = store.loadFull('id-0');
+    if (before?.session.agentSnapshot === undefined) throw new Error('Missing saved agent.');
+    client.sqlite.prepare('UPDATE agent_sessions SET agent_snapshot = ? WHERE id = ?').run(
+      JSON.stringify({
+        ...before.session.agentSnapshot,
+        fallback_chain: [
+          { provider: 'example-relay', model: 'example/Exact-Model', max_attempts: 1 },
+        ],
+      }),
+      'id-0',
+    );
+    const { d, err } = resumeDeps([], [], store);
+    const hasKey = vi.fn(() => true);
+    const keyFor = vi.fn(() => 'local-fixture');
+    const prepareInteractiveSetup = vi.fn(() =>
+      Promise.resolve({ status: 'ready' as const, changed: false }),
+    );
+    const drive: ChatDriver = async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      const notices = () =>
+        ctx.store.getSnapshot().state.transcript.filter((entry) => entry.role === 'notice');
+      expect(notices().some((entry) => entry.text.includes('This chat'))).toBe(true);
+      await ctx.processLine('a blocked retry');
+      expect(notices().some((entry) => entry.text.includes('Open /models'))).toBe(true);
+      return { kind: 'exit' };
+    };
+    expect(
+      await chatResumeCommand(
+        { sessionId: 'id-0' },
+        {
+          ...d,
+          ...INERT_HOIST,
+          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+          providers: { ...scriptedResolver([]), hasKey, keyFor },
+          resolveKeys: () => ({ prepareInteractiveSetup }),
+          drive,
+        },
+      ),
+    ).toBe(EXIT_CODES.chatEnded);
+    expect(prepareInteractiveSetup).not.toHaveBeenCalled();
+    expect(hasKey).not.toHaveBeenCalled();
+    expect(keyFor).not.toHaveBeenCalled();
+    expect(err()).not.toContain('This chat');
+    expect(store.loadFull('id-0')?.messages).toEqual(before.messages);
+  });
 
   it.each([false, true])(
     'discloses and sweeps only after the resumed driver activates (interactive=%s)',
