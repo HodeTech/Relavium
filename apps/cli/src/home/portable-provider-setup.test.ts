@@ -1,7 +1,10 @@
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
+import { CostTracker, FallbackChain } from '@relavium/llm';
 import { expect, it } from 'vitest';
 
 import { loadResolvedConfig } from '../config/load.js';
@@ -11,9 +14,53 @@ import { openSessionStore } from '../history/session-open.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { ADD_LOCAL_PROVIDER, createPortableProviderSetup } from './portable-provider-setup.js';
 
-it.skipIf(process.platform === 'win32')(
-  'reviews a local connection before saving its exact deployment for new chats',
-  async () => {
+it.skipIf(process.platform === 'win32').each(['manual', 'discovered'] as const)(
+  'opens a %s local connection, saves its exact deployment, and streams a turn',
+  async (source) => {
+    const requests: string[] = [];
+    const model = 'Local/Model';
+    const server = createServer((req, res) => {
+      requests.push(`${req.method} ${req.url}`);
+      if (req.method === 'GET' && req.url === '/v1/models') {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(
+          JSON.stringify({
+            data: [
+              { id: 'Local/Embedding', kind: 'embedding' },
+              {
+                id: model,
+                kind: 'chat',
+                context_length: 32768,
+                max_output_tokens: 2048,
+                capabilities: { streaming: true },
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/v1/chat/completions') {
+        req.resume();
+        res.setHeader('Content-Type', 'text/event-stream');
+        const message = {
+          id: 'reply',
+          model,
+          choices: [{ index: 0, delta: { content: 'Local reply' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+        };
+        res.end(`data: ${JSON.stringify(message)}\n\ndata: [DONE]\n\n`);
+        return;
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+    const listening = once(server, 'listening');
+    server.listen(0, '127.0.0.1');
+    await listening;
+    const bound = server.address();
+    if (bound === null || typeof bound === 'string')
+      throw new Error('Fixture server has no TCP address');
+    const base = `http://127.0.0.1:${bound.port}/v1`;
     const home = mkdtempSync(join(tmpdir(), 'relavium-portable-setup-'));
     const opened = openSessionStore(home);
     try {
@@ -22,7 +69,8 @@ it.skipIf(process.platform === 'win32')(
       });
       const choices = [
         'manual',
-        'manual',
+        source === 'manual' ? 'manual' : 'read',
+        ...(source === 'manual' ? ['streaming'] : []),
         'default',
         'review',
         'continue',
@@ -31,7 +79,7 @@ it.skipIf(process.platform === 'win32')(
         'use',
       ];
       const notes: string[] = [];
-      const answers = ['local-lab', 'http://127.0.0.1:11434/v1', 'Local/Model', '32768', '2048'];
+      const answers = ['local-lab', base, ...(source === 'manual' ? [model, '32768', '2048'] : [])];
       const signal = new AbortController().signal;
       const flow: NativePromptFlow = {
         begin: () => signal,
@@ -41,7 +89,13 @@ it.skipIf(process.platform === 'win32')(
           notes.push(message);
         },
         busy: () => undefined,
-        pick: () => Promise.reject(new Error('Unexpected picker')),
+        pick: async ({ load }) => {
+          if (source === 'manual') throw new Error('Unexpected picker');
+          const page = await load('', false, signal);
+          if (!('options' in page)) throw new Error('Local model list was unavailable.');
+          expect(page.options.map(({ value }) => value)).toEqual([model, '\u0000manual-model']);
+          return model;
+        },
         confirm: () => Promise.reject(new Error('Unexpected confirmation')),
         password: () => Promise.reject(new Error('A local route needs no key')),
         text: ({ validate }) => {
@@ -57,9 +111,13 @@ it.skipIf(process.platform === 'win32')(
             options.some(({ value }) => value === selected),
             `${message} / ${selected} / ${notes.join(' · ')}`,
           ).toBe(true);
+          if (message === 'Read models from this local server?' && source === 'discovered') {
+            expect(options.find(({ value }) => value === selected)?.guarded).toBe(true);
+            expect(requests).toEqual([]);
+          }
           if (message === 'Approve this destination?') {
             expect(options.find(({ value }) => value === selected)?.guarded).toBe(true);
-            expect(details?.join(' ')).toContain('http://127.0.0.1:11434/v1');
+            expect(details?.join(' ')).toContain(base);
             expect(
               createProviderDraftStore(opened.db).inspect('local-lab', 'default')?.approval,
             ).toBeUndefined();
@@ -105,7 +163,38 @@ it.skipIf(process.platform === 'win32')(
         routeKey: createProviderDraftStore(opened.db).inspect('local-lab', 'default')?.approval
           ?.routeKey,
       });
+      expect(answers).toEqual([]);
+      const deployment = config.defaultDeployment;
+      const resolved = providers.resolveProvider('local-lab', model, deployment);
+      if (resolved === undefined) throw new Error('No reviewed runtime adapter');
+      expect(resolved.supports.streaming).toBe(true);
+      const chain = new FallbackChain([{ provider: resolved, model, maxAttempts: 1 }], {
+        keyFor: () => '',
+        costTracker: new CostTracker(),
+        sleep: () => Promise.resolve(),
+      });
+      const chunks = [];
+      for await (const chunk of chain.stream({
+        model,
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'ping' }] }],
+        maxTokens: 32,
+      }))
+        chunks.push(chunk);
+      expect(chunks).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'text_delta', text: 'Local reply' }),
+          expect.objectContaining({ type: 'stop' }),
+        ]),
+      );
+      expect(requests).toEqual([
+        ...(source === 'discovered' ? ['GET /v1/models'] : []),
+        'POST /v1/chat/completions',
+      ]);
     } finally {
+      const closed = once(server, 'close');
+      server.close();
+      server.closeAllConnections();
+      await closed;
       opened.close();
       rmSync(home, { recursive: true, force: true });
     }

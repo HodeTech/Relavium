@@ -492,7 +492,8 @@ function tiersField(facts: ScopeFacts): PopupForm['tabs'] {
         ? projectEffortToRow(model, tiers, facts.currentEffort ?? 'medium')
         : (tiers.find((tier) => tier === facts.currentEffort) ??
           tiers.find((tier) => tier === 'medium') ??
-          tiers[0] ??
+          tiers.find((tier) => tier === 'high') ??
+          tiers.find((tier) => tier !== 'off') ??
           'off'),
   };
 }

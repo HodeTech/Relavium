@@ -42,9 +42,10 @@ export function appendManualChatModel(
     readonly model: string;
     readonly context: number;
     readonly output: number;
+    readonly streaming?: true;
   },
 ): ProviderDefinitionResult | undefined {
-  const { route, model, context, output } = input;
+  const { route, model, context, output, streaming } = input;
   if (
     providerRouteCoordinates(definition, route) === undefined ||
     definition.models?.some(
@@ -59,6 +60,7 @@ export function appendManualChatModel(
       {
         id: model,
         kind: 'chat',
+        ...(streaming === undefined ? {} : { capabilities: { streaming } }),
         ...(route === 'default' ? {} : { route }),
         limits: { context_tokens: context, max_output_tokens: output },
       },

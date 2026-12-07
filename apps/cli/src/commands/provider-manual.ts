@@ -124,6 +124,7 @@ export async function addManualModelCommand(
     model: model.model,
     context,
     output,
+    ...(input.options['streaming'] === true ? { streaming: true } : {}),
   });
   if (definition === undefined)
     throw new CliError('invalid_invocation', 'Choose an existing route and a new model ID for it.');

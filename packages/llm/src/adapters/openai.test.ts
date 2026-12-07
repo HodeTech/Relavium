@@ -951,8 +951,17 @@ describe('OpenAI-compatible adapter', () => {
     expect(dsSent['reasoning_effort']).toBe('max');
     await ds.generate(dsReq('low'), 'k');
     expect(dsSent['reasoning_effort']).toBe('low');
+    await ds.generate(
+      {
+        ...dsReq('low'),
+        providerOptions: { thinking: { type: 'disabled' }, reasoning_effort: 'none' },
+      },
+      'k',
+    );
+    expect(dsSent['reasoning_effort']).toBe('low');
+    expect(dsSent['thinking']).toBeUndefined();
     await ds.generate(dsReq('medium'), 'k');
-    expect('reasoning_effort' in dsSent).toBe(false);
+    expect(dsSent['reasoning_effort']).toBe('high');
     await ds.generate(dsReq(), 'k'); // unset ⇒ omitted (provider default)
     expect('thinking' in dsSent).toBe(false);
 

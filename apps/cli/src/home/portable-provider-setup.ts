@@ -18,6 +18,7 @@ import {
   providerRouteCoordinates,
   UpstreamModelIdSchema,
   type ProviderDefinitionV1,
+  type ProviderModelObservation,
   type ReviewedModelDeployment,
 } from '@relavium/shared/provider-definition';
 
@@ -73,7 +74,7 @@ import {
   lifecycleRepair,
 } from '../providers/provider-lifecycle.js';
 import { prepareProviderRouteReview, routeReviewPages } from '../providers/route-preview.js';
-import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
+import { NATIVE_PROMPT_BACK, type NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { changePortableProviderKey } from './portable-provider-key.js';
 
 interface ProviderSetupPorts {
@@ -115,7 +116,18 @@ interface CatalogProviderRow extends CatalogDirectoryEntry {
 export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const directory = globalConfigDir(ports.home);
   const list = () => readConnectionInventory(ports.db, ports.now());
-  let editorialDirectory = localCatalogDirectory();
+  let refreshedDirectory:
+    | {
+        readonly mirror: string | undefined;
+        readonly rows: readonly CatalogDirectoryEntry[];
+      }
+    | undefined;
+  const editorialDirectory = () => {
+    const mirror = ports.catalogMirror?.();
+    return refreshedDirectory !== undefined && refreshedDirectory.mirror === mirror
+      ? refreshedDirectory.rows
+      : localCatalogDirectory();
+  };
   const readOffers = (signal: AbortSignal) =>
     readCatalogConnectionOffers(
       ports.db,
@@ -127,7 +139,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     const offers = await readOffers(signal);
     return offers.state === 'available'
       ? offers.directory.map((row) => ({ ...row, publishedModels: row.modelCount, verified: true }))
-      : editorialDirectory.map((row) => ({ ...row, verified: false }));
+      : editorialDirectory().map((row) => ({ ...row, verified: false }));
   };
 
   const safe = async (
@@ -174,39 +186,71 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     return stage(result.definition, ui);
   };
 
-  const askModel = async (ui: PortableProviderPrompt, knownModel?: string) => {
+  const askModel = async (ui: PortableProviderPrompt, observed?: ProviderModelObservation) => {
     const model =
-      knownModel ??
+      observed?.id ??
       (await ui.prompt.text({
         message: 'Exact chat model ID',
         validate: (value) =>
           UpstreamModelIdSchema.safeParse(value).success && !containsCredentialText(value)
             ? undefined
-            : 'Enter the exact model ID reported by the local server.',
+            : 'Use the model identifier listed by this provider.',
         escape: 'back',
       }));
     if (typeof model !== 'string') return undefined;
-    const contextValue = await ui.prompt.text({
-      message: 'Context window in tokens (from the local model settings)',
-      validate: (value) =>
-        readManualLimit(value) === undefined
-          ? 'Enter the model’s positive context window in tokens.'
-          : undefined,
+    for (;;) {
+      const contextValue =
+        observed?.contextTokens ??
+        (await ui.prompt.text({
+          message: 'Context window in tokens (from the model settings)',
+          validate: (value) =>
+            readManualLimit(value) === undefined
+              ? 'Enter the model’s positive context window in tokens.'
+              : undefined,
+          escape: 'back',
+        }));
+      const context =
+        typeof contextValue === 'number'
+          ? contextValue
+          : typeof contextValue === 'string'
+            ? readManualLimit(contextValue)
+            : undefined;
+      if (context === undefined) return undefined;
+      const observedOutput = observed?.maxOutputTokens;
+      if (observedOutput !== undefined && observedOutput <= context)
+        return { model, context, output: observedOutput };
+      const outputValue = await ui.prompt.text({
+        message: 'Maximum output tokens',
+        validate: (value) =>
+          (readManualLimit(value) ?? Infinity) > context
+            ? 'Enter a positive output limit that fits the context window.'
+            : undefined,
+        escape: 'back',
+      });
+      if (outputValue === NATIVE_PROMPT_BACK && observed?.contextTokens === undefined) continue;
+      const output = typeof outputValue === 'string' ? readManualLimit(outputValue) : undefined;
+      return output === undefined || output > context ? undefined : { model, context, output };
+    }
+  };
+
+  const reviewStreaming = async (
+    model: NonNullable<Awaited<ReturnType<typeof askModel>>>,
+    ui: PortableProviderPrompt,
+  ): Promise<boolean> => {
+    const selected = await ui.prompt.select({
+      message: 'Review chat model',
+      details: [
+        model.model,
+        `Context ${model.context} tokens · Output ${model.output} tokens`,
+        'Confirm that this model supports streamed chat completion responses.',
+      ],
+      options: [
+        { value: 'streaming', label: 'Model supports streaming chat' },
+        { value: 'back', label: 'Back to providers' },
+      ],
       escape: 'back',
     });
-    const context = typeof contextValue === 'string' ? readManualLimit(contextValue) : undefined;
-    if (context === undefined) return undefined;
-    const outputValue = await ui.prompt.text({
-      message: 'Maximum output tokens',
-      validate: (value) =>
-        (readManualLimit(value) ?? Infinity) > context
-          ? 'Enter a positive output limit that fits the context window.'
-          : undefined,
-      escape: 'back',
-    });
-    const output = typeof outputValue === 'string' ? readManualLimit(outputValue) : undefined;
-    if (output === undefined || output > context) return undefined;
-    return { model, context, output };
+    return selected === 'streaming';
   };
 
   const suggestedProviderId = (label: string, fallback: string): string => {
@@ -231,12 +275,20 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     ProviderDefinitionV1Schema.safeParse({
       schema_version: 1,
       id: provider,
-      name: label,
+      name: label.trim(),
       protocol: 'openai-chat',
       base_url: address,
       auth: { mode: 'none' },
       billing: { class: 'local' },
-      discovery: { enabled: true },
+      discovery: {
+        enabled: true,
+        field_map: {
+          kind: '/kind',
+          context_tokens: '/context_length',
+          max_output_tokens: '/max_output_tokens',
+          streaming: '/capabilities/streaming',
+        },
+      },
     });
 
   const discoverLocalModel = async (
@@ -252,9 +304,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         definition.base_url,
         'Relavium reads model identifiers without a key or a chat request.',
       ],
-      initialValue: 'read',
+      initialValue: 'manual',
       options: [
-        { value: 'read', label: 'List installed models' },
+        { value: 'read', label: 'List installed models', guarded: true },
         { value: 'manual', label: 'Enter a model manually' },
       ],
       escape: 'back',
@@ -274,18 +326,23 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     ui.assertAdmitting();
     const models =
       result.kind === 'complete'
-        ? result.models.filter(({ kind }) => kind === undefined || kind === 'chat')
+        ? result.models.filter(
+            ({ kind, capabilities }) =>
+              (kind === undefined || kind === 'chat') && capabilities?.streaming !== false,
+          )
         : [];
+    if (result.kind === 'failed' && result.reason === 'credential_refused') {
+      ui.flow.note('This server requires a key. The local wizard uses a keyless API on loopback.');
+      return undefined;
+    }
     if (models.length === 0) {
       ui.flow.note(
-        result.kind === 'failed' && result.reason === 'credential_refused'
-          ? 'The local server requires authentication. Check its API settings before continuing.'
-          : 'No chat models were listed. Load a model in the local runtime or enter its exact ID.',
+        'No chat models were listed. Load a model in the local runtime or enter its exact ID.',
       );
       return null;
     }
     const selected = await ui.flow.pick({
-      message: 'Choose an installed chat model',
+      message: 'Choose a model compatible with chat',
       load: (query, _scope, signal) => {
         signal.throwIfAborted();
         const filter = query.trim().toLowerCase();
@@ -360,7 +417,10 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       (await ui.prompt.text({
         message: 'Connection name',
         validate: (value) =>
-          value.trim().length > 0 && value.length <= 128 && !containsCredentialText(value)
+          value.trim().length > 0 &&
+          Buffer.byteLength(value.trim()) <= 128 &&
+          !/[\p{Cc}\p{Cf}]/u.test(value) &&
+          !containsCredentialText(value)
             ? undefined
             : 'Enter a short display name for this local server.',
         escape: 'back',
@@ -388,13 +448,10 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     if (!definition.success || containsCredentialText(address)) return undefined;
     const observed = await discoverLocalModel(definition.data, ui);
     if (observed === undefined) return undefined;
-    const model =
-      observed !== null &&
-      observed.contextTokens !== undefined &&
-      observed.maxOutputTokens !== undefined
-        ? { model: observed.id, context: observed.contextTokens, output: observed.maxOutputTokens }
-        : await askModel(ui, observed?.id);
+    const model = await askModel(ui, observed ?? undefined);
     if (model === undefined) return undefined;
+    if (observed?.capabilities?.streaming !== true && !(await reviewStreaming(model, ui)))
+      return undefined;
     const saved = stage(
       {
         ...definition.data,
@@ -403,6 +460,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             id: model.model,
             ...(observed?.name === undefined ? {} : { name: observed.name }),
             kind: 'chat',
+            capabilities: { streaming: true },
             limits: { context_tokens: model.context, max_output_tokens: model.output },
           },
         ],
@@ -479,7 +537,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       );
       return undefined;
     }
-    const row = editorialDirectory.find((candidate) => candidate.id === id);
+    const row = editorialDirectory().find((candidate) => candidate.id === id);
     if (row === undefined) return undefined;
     const next = await ui.prompt.select({
       message: row.name,
@@ -487,7 +545,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         row.publishedModels === 0
           ? row.modelCount + ' records awaiting public review.'
           : row.publishedModels + ' models in the public directory.',
-        'A verified connection offer is unavailable. You can enter API details from the provider’s documentation.',
+        'A verified connection offer is unavailable. The manual wizard supports HTTPS Chat Completions and Responses.',
+        'Check the protocol and API base in the provider’s documentation before continuing.',
       ],
       options: [
         { value: 'back', label: 'Back to providers' },
@@ -795,7 +854,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     if (draft === undefined) return;
     const model = await askModel(ui);
     if (model === undefined) return;
-    const candidate = appendManualChatModel(draft.definition, { ...model, route });
+    if (!(await reviewStreaming(model, ui))) return;
+    const candidate = appendManualChatModel(draft.definition, { ...model, route, streaming: true });
     if (candidate?.valid !== true) {
       ui.flow.note('Choose a new model ID and supported limits for this route.');
       return;
@@ -889,11 +949,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     safe(async () => {
       if (choice === REFRESH_CATALOG_DIRECTORY) {
         ui.flow.busy('Checking the public catalog directory');
-        const fresh = await refreshCatalogDirectory(
-          ports.catalogMirror?.(),
-          ui.signal,
-          ports.egressWork,
-        );
+        const mirror = ports.catalogMirror?.();
+        const fresh = await refreshCatalogDirectory(mirror, ui.signal, ports.egressWork);
         ui.assertAdmitting();
         if (fresh === undefined)
           ui.flow.note(
@@ -901,12 +958,15 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           );
         else {
           const published = new Set(fresh.map(({ id }) => id));
-          editorialDirectory = [
-            ...fresh,
-            ...localCatalogDirectory().filter(
-              ({ id, publishedModels }) => publishedModels === 0 && !published.has(id),
-            ),
-          ];
+          refreshedDirectory = {
+            mirror,
+            rows: [
+              ...fresh,
+              ...localCatalogDirectory().filter(
+                ({ id, publishedModels }) => publishedModels === 0 && !published.has(id),
+              ),
+            ],
+          };
           ui.flow.note('Public provider directory refreshed.');
         }
         return undefined;

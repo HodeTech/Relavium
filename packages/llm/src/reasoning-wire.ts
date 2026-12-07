@@ -130,13 +130,13 @@ export const toGeminiThinkingLevel = (wire: GeminiWireLevel): 'LOW' | 'MEDIUM' |
 
 /**
  * DeepSeek's top-level `reasoning_effort` ladder. `medium` is an alias for `high` on the wire.
- * Offer each distinct grade once. `off` uses the documented mode switch when present.
+ * The UI deduplicates the alias. `off` uses the documented mode switch when present.
  */
 export const DEEPSEEK_WIRE: Readonly<
-  Record<Exclude<ReasoningEffort, 'off'>, 'low' | 'high' | 'max' | undefined>
+  Record<Exclude<ReasoningEffort, 'off'>, 'low' | 'high' | 'max'>
 > = {
   low: 'low',
-  medium: undefined,
+  medium: 'high',
   high: 'high',
   max: 'max',
 };

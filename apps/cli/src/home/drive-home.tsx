@@ -921,7 +921,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         now,
         env: deps.io.env,
         providers,
-        catalogMirror: () => globalConfig?.catalog?.mirror_url,
+        catalogMirror: () => startingModes.read(deps.global.cwd).globalConfig?.catalog?.mirror_url,
         ...(ownership === undefined ? {} : { egressWork: ownership.surface.work.work }),
         writeDefault: (model, provider, admit, deployment) =>
           writeStarterDefault(model, provider, admit, undefined, deployment),

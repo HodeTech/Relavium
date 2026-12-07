@@ -2,7 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { RouteSpendBasisSchema } from '@relavium/shared/route-spend-basis';
+import {
+  NON_METERED_ROUTE_EVIDENCE,
+  RouteSpendBasisSchema,
+} from '@relavium/shared/route-spend-basis';
 import { describe, expect, it } from 'vitest';
 
 import { createClient, runMigrations } from './client.js';
@@ -93,6 +96,34 @@ function withFile(
 }
 
 describe('route spending receipts', () => {
+  it('settles a reviewed no-charge route without completing missing usage', () => {
+    withFile((store) => {
+      const basis = exampleBasis();
+      const price = {
+        ...basis.price,
+        evidenceRef: NON_METERED_ROUTE_EVIDENCE,
+        rates: basis.price.rates.map((rate) => ({ ...rate, amount: '0' })),
+      };
+      const usage = { kind: 'missing', reason: 'invalid_fields' } as const;
+      store.reserve({ invocationId: id(1), ownerScopeSha256, basis: { ...basis, price }, now });
+      store.markDispatch(id(1), now + 1);
+      const row = store.settle(id(1), now + 2, {
+        kind: 'measured',
+        usage,
+        from: now + 1,
+        to: now + 2,
+      });
+      expect(row).toMatchObject({ status: 'settled', realized: 0 });
+      expect(row.outcomeJson).toContain('"kind":"missing"');
+
+      store.reserve({ invocationId: id(2), ownerScopeSha256, basis, now });
+      store.markDispatch(id(2), now + 1);
+      expect(
+        store.settle(id(2), now + 2, { kind: 'measured', usage, from: now + 1, to: now + 2 }),
+      ).toMatchObject({ status: 'uncertain', realized: null });
+    });
+  });
+
   it('reserves atomically across handles and settles only once against the frozen basis', () => {
     withFile((left, right) => {
       const input = {

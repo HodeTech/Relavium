@@ -232,7 +232,7 @@ export type McpSecretAction = (typeof MCP_SECRET_ACTIONS)[number];
 export const MCP_ATTACHMENT_ACTIONS = ['attach', 'detach'] as const;
 export type McpAttachmentAction = (typeof MCP_ATTACHMENT_ACTIONS)[number];
 
-function mcpFlag(binding: string, spelling: string, description: string): AuthoredOption {
+function managedFlag(binding: string, spelling: string, description: string): AuthoredOption {
   return {
     binding,
     spellings: [spelling],
@@ -255,7 +255,7 @@ const MCP_MUTATION_OPTIONS = [
     'revision',
     'publish only against this operator file revision',
   ),
-  mcpFlag('dryRun', '--dry-run', 'show a safe preview without writing'),
+  managedFlag('dryRun', '--dry-run', 'show a safe preview without writing'),
 ];
 
 const MCP_CONNECTION_OPTIONS: readonly AuthoredOption[] = [
@@ -274,7 +274,7 @@ const MCP_CONNECTION_OPTIONS: readonly AuthoredOption[] = [
   managedOption('url', '--url', 'https://host/path', 'network endpoint'),
   managedOption('bearerSecret', '--bearer-secret', 'name', 'reference a named HTTPS credential'),
   managedOption('connectTimeoutMs', '--connect-timeout-ms', 'ms', 'bounded connection deadline'),
-  mcpFlag(
+  managedFlag(
     'allowLocalEndpoint',
     '--allow-local-endpoint',
     'allow the supported unauthenticated local endpoint',
@@ -1146,6 +1146,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
       },
     ],
     options: [
+      managedFlag('streaming', '--streaming', 'declare verified streaming chat support'),
       managedOption('route', '--route', 'id', 'an exact declared custom route'),
       {
         ...managedOption(
@@ -1454,7 +1455,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
                   ]
                 : []),
               ...(command.action === 'remove'
-                ? [mcpFlag('force', '--force', 'confirm removal in non-TTY use')]
+                ? [managedFlag('force', '--force', 'confirm removal in non-TTY use')]
                 : []),
             ],
       executorId: 'mcp.' + command.action,
@@ -1540,7 +1541,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
                 'source',
                 'address operator, workspace, or project custody',
               ),
-              mcpFlag('force', '--force', 'confirm credential removal in non-TTY use'),
+              managedFlag('force', '--force', 'confirm credential removal in non-TTY use'),
             ]
           : [
               managedOption(
@@ -1607,7 +1608,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
                 'revision',
                 'compare the current attachment revision',
               ),
-              mcpFlag('force', '--force', 'confirm attachment withdrawal in non-TTY use'),
+              managedFlag('force', '--force', 'confirm attachment withdrawal in non-TTY use'),
             ]),
       ],
       executorId: 'mcp.' + action,

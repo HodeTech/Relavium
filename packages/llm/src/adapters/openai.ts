@@ -980,6 +980,14 @@ function buildCommonBody(
   // If the caller mapped NO cap and reached for a cap through `providerOptions`, theirs stands untouched — that is
   // the §10a escape hatch, and the way an exotic gateway asks for the field its server actually implements.
   const escape = { ...mutableOutputCapNativeOptions(capPlan, req.providerOptions) };
+  if (
+    provider === 'deepseek' &&
+    (body.thinking !== undefined || body.reasoning_effort !== undefined)
+  ) {
+    // An explicit thinking object takes precedence over the selected grade on the DeepSeek API.
+    delete escape['thinking'];
+    delete escape['reasoning_effort'];
+  }
   // A param the live API has PROVABLY rejected for this (endpoint, model) is dropped from the escape hatch too.
   // The escape hatch is spread BEFORE the mapped body, so withholding the mapped field is not enough on its own:
   // with `body` omitting the key there is nothing left to shadow an override of that SAME key, and it sails through

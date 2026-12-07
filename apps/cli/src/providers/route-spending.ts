@@ -21,7 +21,10 @@ import {
 } from '@relavium/shared/route-price-admission';
 import { resolveProviderProfile } from '@relavium/shared/provider-definition';
 import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
-import type { RouteSpendBasis } from '@relavium/shared/route-spend-basis';
+import {
+  NON_METERED_ROUTE_EVIDENCE,
+  type RouteSpendBasis,
+} from '@relavium/shared/route-spend-basis';
 import { reserveRouteSpend } from '@relavium/shared/route-spend';
 import {
   protectScopedProvider,
@@ -821,7 +824,7 @@ function nonMeteredPrice(
       { meter: 'output_tokens', amount: '0', per: 1_000_000, quantityUnit: 'tokens' },
     ],
     contextTiers: [],
-    evidenceRef: 'operator-non-metered-approval',
+    evidenceRef: NON_METERED_ROUTE_EVIDENCE,
   };
 }
 

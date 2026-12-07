@@ -578,7 +578,11 @@ to narrow this authorization. The transaction enforces both the durable
 account exposure and that run's subset. A provider's credit balance remains
 separate from USD. An approved keyless loopback model may declare the
 `local` billing class. A remote `free` or `plan` route also needs the
-matching `non_metered_billing` in the operator binding.
+matching `non_metered_billing` in the operator binding. A reviewed
+zero-rate basis can settle the charge at zero while the original missing
+or partial provider usage remains visible. This uses the approved
+classification as the billing evidence. It leaves metered settlement
+subject to complete usage.
 
 For an uncapped text invocation without a reliable rate, use
 `unpriced_grant = { model = "exact-model-id", max_input_tokens = 1024,

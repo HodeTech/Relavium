@@ -65,7 +65,9 @@ export function reviewedModelEffortTiers(
   profile: EffectiveProviderProfile,
 ): readonly ReasoningEffort[] {
   const options = qualifiedEfforts(model, profile.compat);
-  return REASONING_EFFORTS.filter((tier) => options[tier] !== undefined);
+  return REASONING_EFFORTS.filter(
+    (tier) => options[tier] !== undefined && (tier !== 'medium' || options.medium !== options.high),
+  );
 }
 
 function qualifiedCapabilities(

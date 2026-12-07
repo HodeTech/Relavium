@@ -486,10 +486,9 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     };
 
     /** The row the person picked in the explicit list; `undefined` when they closed it, or the row is gone. */
-    const pickFromList = async () => {
+    const pickFromList = async (previous: string | undefined) => {
       const connections = deps.portable?.list() ?? [];
       const catalog = (await deps.portable?.catalogRows(signal)) ?? [];
-      const byId = new Map(catalog.map((row) => [row.id, row]));
       const connected = new Set<string>([
         ...observations.map(({ id }) => id),
         ...connections.map(({ name }) => name),
@@ -502,12 +501,12 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         options: [
           ...observations.map(({ id, availability }) => ({
             value: id,
-            label: byId.get(id)?.name ?? KNOWN_PROVIDERS[id].displayName,
+            label: KNOWN_PROVIDERS[id].displayName,
             hint: providerRowHint(availability),
           })),
           ...connections.map(({ name, displayName, routes, state }) => ({
             value: name,
-            label: byId.get(name)?.name ?? displayName,
+            label: displayName,
             hint:
               state === 'removed'
                 ? 'Removed'
@@ -515,17 +514,6 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
                   ? 'Disabled'
                   : `${routes.length} ${routes.length === 1 ? 'route' : 'routes'}`,
           })),
-          ...catalog
-            .filter(({ id }) => !connected.has(id))
-            .map(({ id, name, modelCount, publishedModels, verified }) => ({
-              value: CATALOG_PROVIDER_PREFIX + id,
-              label: name,
-              hint: verified
-                ? `Signed catalog · ${modelCount} models`
-                : publishedModels > 0
-                  ? `Published directory · ${publishedModels} models`
-                  : 'Catalog review pending',
-            })),
           ...(deps.portable === undefined
             ? []
             : [
@@ -555,7 +543,19 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
                   hint: 'TOML or YAML',
                 },
               ]),
+          ...catalog
+            .filter(({ id }) => !connected.has(id))
+            .map(({ id, name, modelCount, publishedModels, verified }) => ({
+              value: CATALOG_PROVIDER_PREFIX + id,
+              label: name,
+              hint: verified
+                ? `Signed catalog · ${modelCount} models`
+                : publishedModels > 0
+                  ? `Catalog entry · manual setup · ${publishedModels} models`
+                  : 'Catalog review pending',
+            })),
         ],
+        ...(previous === undefined ? {} : { initialValue: previous }),
         ...(firstRun ? { escape: 'back' as const } : {}),
       });
     };
@@ -637,12 +637,14 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
 
     /** The explicit list: a row's step, and back to the list when that step steps back. */
     const fromTheList = async (): Promise<ProviderSetupOutcome> => {
+      let previous: string | undefined;
       for (;;) {
-        const selected = await pickFromList();
+        const selected = await pickFromList(previous);
         if (typeof selected !== 'string' || signal.aborted) {
           if (firstRun && selected === NATIVE_PROMPT_BACK) personSkipped = true;
           return CANCELLED;
         }
+        previous = selected;
         const chosen = observations.find(({ id }) => id === selected);
         if (chosen === undefined) {
           if (deps.portable === undefined) return CANCELLED;

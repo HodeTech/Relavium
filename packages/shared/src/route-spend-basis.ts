@@ -9,6 +9,9 @@ import {
 import { RoutePriceRecordSchema } from './route-price.js';
 import { CatalogGenerationIdentitySchema } from './signed-catalog.js';
 
+/** Evidence identifier reserved for the host's reviewed zero-rate classification. */
+export const NON_METERED_ROUTE_EVIDENCE = 'operator-non-metered-approval';
+
 const count = z.int().nonnegative();
 const mediaMeter = z.enum(['output_images', 'output_audio_seconds', 'output_video_seconds']);
 const catalogSource = z.strictObject({

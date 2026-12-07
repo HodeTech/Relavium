@@ -163,7 +163,10 @@ function requestPayload(request: LlmRequest, binding: ProfiledRouteBinding, stre
   if (
     (req.tools?.length ?? 0) > 0 &&
     (compat.reasoning_control === 'deepseek-thinking' || compat.usage_layout === 'deepseek') &&
-    !(req.reasoningEffort === 'off' && binding.effortValues?.off === 'disabled')
+    !(
+      req.reasoningEffort === 'off' &&
+      (binding.effortValues?.off === 'disabled' || binding.effortValues?.off === 'none')
+    )
   )
     throw routeCallError(
       binding.id,

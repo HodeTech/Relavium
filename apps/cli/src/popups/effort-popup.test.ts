@@ -41,8 +41,8 @@ describe('what the popup lists', () => {
       ['off', 'no reasoning — fastest, lowest cost'],
       ['on', 'reasoning on · current'],
     ]);
-    // DeepSeek sends `high` for `low`: the bound `low` is marked on the `high` row.
-    const deduped = effortContent(DEEPSEEK, ['off', 'high', 'max'], 'low');
+    // DeepSeek's neutral alias maps onto the high row, while low is a distinct grade.
+    const deduped = effortContent(DEEPSEEK, ['off', 'low', 'high', 'max'], 'medium');
     if (deduped.kind !== 'list') throw new Error('a list');
     expect(deduped.rows.find((row) => row.detail?.endsWith('· current') === true)?.id).toBe('high');
   });
@@ -57,7 +57,9 @@ describe('what the popup lists', () => {
   it('opens on the tier in force, projected; with none in force on the neutral `medium`, projected (never on `off` by accident)', () => {
     expect(effortInitialRow(GRADED, ALL, 'high')).toBe('high');
     expect(effortInitialRow(GRADED, ALL, undefined)).toBe('medium');
-    expect(effortInitialRow(DEEPSEEK, ['off', 'high', 'max'], undefined)).toBe('high');
+    expect(effortInitialRow(DEEPSEEK, ['off', 'low', 'high', 'max'], undefined)).toBe('high');
+    expect(effortInitialRow(DEEPSEEK, ['off', 'low', 'high', 'max'], 'medium')).toBe('high');
+    expect(effortInitialRow(DEEPSEEK, ['off', 'low', 'high', 'max'], 'low')).toBe('low');
     expect(effortInitialRow(BUDGET, ['off', 'medium'], 'high')).toBe('medium');
   });
 

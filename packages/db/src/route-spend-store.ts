@@ -9,7 +9,11 @@ import {
 import { RelaviumError } from '@relavium/shared/relavium-error';
 import { ProviderDigestSchema } from '@relavium/shared/provider-definition';
 import { reserveRouteSpend, settleRouteSpend } from '@relavium/shared/route-spend';
-import { RouteSpendBasisSchema, type RouteSpendBasis } from '@relavium/shared/route-spend-basis';
+import {
+  NON_METERED_ROUTE_EVIDENCE,
+  RouteSpendBasisSchema,
+  type RouteSpendBasis,
+} from '@relavium/shared/route-spend-basis';
 import { and, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
@@ -239,7 +243,25 @@ function closeOutcome(row: RouteSpendAttempt, outcome: RouteSpendOutcome, now: n
   if (outcome.kind === 'unsent') return { status: 'released' as const, realized: null };
   if (outcome.kind === 'uncertain') return { status: 'uncertain' as const, realized: null };
   const basis = basisOf(row);
+  const inWindow =
+    row.dispatchAt !== null &&
+    outcome.from >= row.dispatchAt &&
+    outcome.to >= outcome.from &&
+    outcome.to <= now &&
+    outcome.from >= basis.window.from &&
+    outcome.to <= basis.window.to;
+  const nonMetered =
+    basis.authority.kind === 'operator' &&
+    basis.price.unit === 'USD' &&
+    row.reserved === 0 &&
+    basis.price.evidenceRef === NON_METERED_ROUTE_EVIDENCE &&
+    basis.price.contextTiers.length === 0 &&
+    basis.price.rates.every(({ amount }) => amount === '0');
+  // A reviewed no-charge basis proves the charge without inventing any native usage.
+  // The measured outcome keeps the original partial/missing quantities for coverage.
   const evidence = ownUsageEvidence(outcome.usage);
+  if (inWindow && nonMetered && evidence.kind !== 'complete')
+    return { status: 'settled' as const, realized: 0 };
   const withinLimits =
     evidence.kind === 'complete' &&
     evidence.usage.inputTokens +
@@ -248,14 +270,9 @@ function closeOutcome(row: RouteSpendAttempt, outcome: RouteSpendOutcome, now: n
       basis.limits.inputTokens &&
     evidence.usage.outputTokens <= basis.limits.outputTokens;
   const realized =
-    row.dispatchAt === null ||
-    !withinLimits ||
-    outcome.from < row.dispatchAt ||
-    outcome.to > now ||
-    outcome.from < basis.window.from ||
-    outcome.to > basis.window.to
-      ? undefined
-      : settleRouteSpend(basis.price, basis.metering, evidence, outcome);
+    inWindow && withinLimits
+      ? settleRouteSpend(basis.price, basis.metering, evidence, outcome)
+      : undefined;
   return realized === undefined || realized > row.reserved
     ? { status: 'uncertain' as const, realized: null }
     : { status: 'settled' as const, realized };

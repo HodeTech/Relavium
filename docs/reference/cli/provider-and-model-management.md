@@ -94,14 +94,16 @@ port responds. Choose a responding entry or enter the exact loopback API
 base from the runtime's server settings. A responding port can belong to
 a different service. Confirm **List installed models** to read the selected
 API's model list, or enter a model manually. The wizard sends no key or
-prompt while listing local models.
+prompt while listing local models. Use a keyless API bound to a loopback
+address for this wizard.
 
 Choose the exact model ID and supply context and output limits when the
 server omits them. Use the configured context window and output cap from
 the running server. If the list is unavailable, start the runtime, enable
 its compatible API and load a chat model, or use the manual model option.
-Relavium generates the connection ID from the display name. Review the
-route before using the model in a chat. Route approval, model selection
+Relavium generates the connection ID from the display name. When the server
+leaves streaming support unspecified, confirm the model supports streamed
+chat completions. Review the route before using the model in a chat. Route approval, model selection
 and saving a default have their own confirmations.
 
 ### Connection state and focus
@@ -186,19 +188,17 @@ wait clock specified by the surface language.
 
 ## Model picker and preferences
 
-For a local server, select **Connect a local server** in `/providers`.
-Supply a new provider ID, the literal loopback API base, the exact
-chat model ID and its context and output limits. Review the destination
-before approving it. **Refresh account models** asks the approved
-endpoint for its account listing. **Choose a default model** records the
-specific reviewed deployment for new chats. Portable definitions support
-additional profiles and named routes through **Import a provider definition**.
+**Refresh account models** asks an approved endpoint for its account
+listing. **Choose a default model** records the specific reviewed deployment
+for new chats. **Import a provider definition** accepts additional profiles
+and named routes within the available runtime support.
 
-**Browse published providers** reads the verified local catalog and stages a
-selected provider for destination review. **Connect a public API** accepts
+**Connect a public API** accepts
 Chat Completions or Responses over HTTPS. To add an unlisted model, open its
 provider and route, choose **Add model by ID**, and enter the exact ID plus
-the model's context and output limits. **Import an updated definition** replaces
+the model's context and output limits. Confirm streaming support for chat.
+The shell `models add` accepts `--streaming` when the endpoint supports it.
+**Import an updated definition** replaces
 a saved draft after confirmation. A resulting revision requires fresh route
 review and, for keychain routes, a new key binding before dispatch. **Export
 definition** writes a portable TOML or YAML file at a fresh path.

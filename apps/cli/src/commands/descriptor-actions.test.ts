@@ -298,11 +298,12 @@ const cases: readonly Case[] = [
       '2048',
       '--max-output-tokens',
       '256',
+      '--streaming',
       '--route',
       'local',
     ],
     positionals: ['demo/model'],
-    options: { contextTokens: '2048', maxOutputTokens: '256', route: 'local' },
+    options: { contextTokens: '2048', maxOutputTokens: '256', streaming: true, route: 'local' },
   },
   {
     id: 'provider.enable',

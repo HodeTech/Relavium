@@ -148,8 +148,8 @@ describe('`off` is not an effort value on three of four providers — the asymme
     expect(tiers('claude-haiku-4-5')).toEqual(['high', 'low', 'max', 'medium', 'off']);
   });
 
-  it('deepseek-v4-pro offers its three distinct graded wire values and the thinking switch', () => {
-    expect(tiers('deepseek-v4-pro')).toEqual(['high', 'low', 'max', 'off']);
+  it('deepseek-v4-pro accepts three distinct graded values, the neutral alias and the thinking switch', () => {
+    expect(tiers('deepseek-v4-pro')).toEqual(['high', 'low', 'max', 'medium', 'off']);
   });
 });
 
@@ -313,7 +313,7 @@ describe('the whole shipped catalog — no model is offered a tier it would reje
     openai: { low: 'low', medium: 'medium', high: 'high', max: 'xhigh' },
     anthropic: { low: 'low', medium: 'medium', high: 'high', max: 'max' },
     gemini: { low: 'low', medium: 'medium', high: 'high', max: 'high' },
-    deepseek: { low: 'low', medium: undefined, high: 'high', max: 'max' },
+    deepseek: { low: 'low', medium: 'high', high: 'high', max: 'max' },
   } as const;
 
   it('every offered tier is one the ADAPTER can actually put on the wire — by ladder or by budget', () => {
