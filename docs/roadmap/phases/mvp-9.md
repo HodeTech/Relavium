@@ -518,8 +518,17 @@ All 28 repository lint, typecheck, build and test tasks completed at
 rendering trials with 10,000 models and 300 providers on Apple M5 Max,
 Darwin 27.0.0 and Node 22.23.1 measured warm filter and popup composition at
 1.014 ms p95, from 6.159 ms at the Step 5 base. Cold composition measured
-7.424 ms p95, from 7.415 ms. This fixture measures the renderer. V7 retains
-the integrated terminal, usability and platform evidence.
+7.424 ms p95, from 7.415 ms. This fixture measures the renderer.
+
+A separate 30-pair run through a monochrome 80×24 pseudo-terminal compared
+the pre-MVP-9 checkout `cc340da35` with `c0671d08b`. Cold Home frame p95 was
+610 ms, from 614 ms. Reopening the model picker within the same Home
+measured 30 ms p95, from 27 ms. Resident memory after the popup was
+229 MiB p95, from 173 MiB. An eight-pair diagnostic also measured
+approximately 37 MiB of the increase before opening the picker. This is
+an open V7 performance finding. Recheck the contribution of startup
+imports and the model-list projection on the integrated fixture, including
+network delay, account state and the remaining platform and usability runs.
 
 ### Units and dependencies
 
