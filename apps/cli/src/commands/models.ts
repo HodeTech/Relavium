@@ -56,6 +56,7 @@ export interface ModelsCommandDeps {
   readonly io: CliIo;
   readonly global: GlobalOptions;
   readonly catalog: ModelsCatalogReader;
+  readonly publishedModels?: () => readonly ModelPickerEntry[];
   readonly reviewedModels?: () => readonly ModelPickerEntry[];
   readonly refreshService: ModelRefreshService;
   /**
@@ -190,10 +191,11 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
   // point 4). Visibility is a PICKER-display preference — it scopes what the interactive `/models` chooser shows
   // (applied in `buildMergedCatalog`), not what this scripting/inventory surface reports; a hidden model is still a
   // real, callable model that a `--json` consumer must see.
-  let listings = deps.catalog.listAll();
+  const published = deps.publishedModels?.();
+  let listings = published === undefined ? deps.catalog.listAll() : [];
   const reviewed = deps.reviewedModels?.() ?? [];
   let firstRunReport: RefreshReport | undefined;
-  if (listings.length === 0 && reviewed.length === 0) {
+  if (published === undefined && listings.length === 0 && reviewed.length === 0) {
     // First-run: a minimal blocking refresh so the very first `models` shows a real catalog, then re-read. A
     // provider with no key is skipped inside `refresh`, so this stays a no-op (still exit 0) when no key is set.
     firstRunReport = await deps.refreshService.refresh();
@@ -202,20 +204,31 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
   if (deps.global.json) {
     writeRecordLines(deps.io, [
       ...listings.map((m) => toModelJson(m, deps.providerSlug)),
+      ...(published?.map((model) => ({
+        provider: model.provider,
+        modelId: model.modelId,
+        displayName: model.displayName,
+        contextWindowTokens: model.contextWindowTokens ?? null,
+        maxOutputTokens: model.maxOutputTokens ?? null,
+        source: 'static',
+        lastRefreshedAt: null,
+        deprecationDate: null,
+        ...(model.catalogRouteId === undefined ? {} : { catalogRoute: model.catalogRouteId }),
+        ...publishedFacts(model),
+      })) ?? []),
       ...reviewed.map((model) => ({
         provider: model.provider,
         modelId: model.modelId,
         displayName: model.displayName,
         route: model.routeId,
-        status: model.connectionStatus ?? 'reviewed',
+        status: modelAvailability(model),
         contextWindowTokens: model.contextWindowTokens ?? null,
         maxOutputTokens: model.maxOutputTokens ?? null,
-        source:
-          model.connectionStatus === 'declare_model'
-            ? 'account-observation'
-            : 'operator-definition',
+        source: model.metadataSource ?? 'operator-definition',
         lastRefreshedAt: null,
         deprecationDate: null,
+        ...publishedFacts(model),
+        ...(model.creditVerificationRequired === true ? { creditBillingVerified: false } : {}),
       })),
     ]);
     return EXIT_CODES.success;
@@ -243,19 +256,39 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
       return EXIT_CODES.success;
     }
   }
-  if (listings.length > 0 || reviewed.length === 0)
+  for (const model of published ?? [])
+    deps.io.writeOut(`${oneLine(model.provider)}/${oneLine(model.modelId)} · Published catalog\n`);
+  if (listings.length > 0 || (published === undefined && reviewed.length === 0))
     renderModelList(deps.io, listings, deps.providerSlug);
   for (const model of reviewed) {
     const route = oneLine(model.routeId ?? 'default');
+    const status = modelAvailability(model);
     const details =
-      model.connectionStatus === undefined
-        ? 'Route reviewed'
-        : model.connectionStatus.replaceAll('_', ' ');
+      model.creditVerificationRequired === true
+        ? 'Credit billing unverified'
+        : status === 'reviewed'
+          ? 'Route reviewed'
+          : status.replaceAll('_', ' ');
     deps.io.writeOut(
       `${oneLine(model.provider)}/${oneLine(model.modelId)} · ${route} · ${details}\n`,
     );
   }
   return EXIT_CODES.success;
+}
+
+function publishedFacts(model: ModelPickerEntry) {
+  return {
+    ...(model.features === undefined ? {} : { features: model.features }),
+    ...(model.effortTiers === undefined ? {} : { effortTiers: model.effortTiers }),
+    ...(model.promptCacheSupported === undefined
+      ? {}
+      : { promptCacheSupported: model.promptCacheSupported }),
+  };
+}
+
+function modelAvailability(model: ModelPickerEntry): string {
+  if (model.unavailableReason === 'not-on-key') return 'not_on_account';
+  return model.connectionStatus ?? 'reviewed';
 }
 
 // ── --json records (key-free; `null` for an absent optional, the read-command convention) ──────────────

@@ -106,21 +106,24 @@ describe('withModelsDeps (2.5.G S5 — real-db wiring + lazy slug + close-on-fau
     return createProviderStore(client.db, { uuid: () => 'unused', now: () => 0 });
   }
 
-  it('a first-run refresh that discovers a NEW provider renders its SLUG (not the internal uuid) in the same invocation', async () => {
+  it('leaves discovery-only IDs out of the list after an explicit account refresh', async () => {
     const { io, out } = captureIo();
-    // Only anthropic has a key ⇒ it is the sole connected provider; its provider row does NOT exist yet, so the
-    // first-run refresh DISCOVERS it (upserts the llm_providers row) mid-invocation.
+    // A provider-list refresh registers the connected account and caches both observed IDs.
     const resolver = stubResolver(
-      { anthropic: [listing('claude-x', 200_000)] },
+      { anthropic: [listing('claude-haiku-5-5', 200_000), listing('claude-x', 200_000)] },
       { anthropic: SECRET_KEY },
     );
 
-    const code = await withModelsDeps(context(io, false), { refresh: false }, testPorts(resolver));
+    const ports = testPorts(resolver);
+    await withModelsDeps(context(io, false), { refresh: true, axis: 'providers' }, ports);
+    const listed = captureIo();
+    const code = await withModelsDeps(context(listed.io, false), { refresh: false }, ports);
     expect(code).toBe(EXIT_CODES.success);
 
-    const text = out();
-    expect(text).toContain('claude-x'); // the freshly-refreshed model
-    expect(text).toContain('anthropic'); // rendered by its SLUG
+    const text = listed.out();
+    expect(out()).toContain('anthropic');
+    expect(text).toContain('anthropic/claude-haiku-5-5');
+    expect(text).not.toContain('claude-x');
 
     // ...and NEVER by the internal llm_providers uuid the catalog row carries. This pins the lazy-after-refresh
     // ordering: the slug map is built on first render (post-refresh), so a provider discovered THIS invocation is

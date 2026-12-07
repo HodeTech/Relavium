@@ -463,7 +463,7 @@ routes:
   it('does not borrow shipped metadata from another provider or create a local registry', async () => {
     expect(JSON.parse((await explain('openai/gpt-5.5')).out)).toMatchObject({
       source: 'builtin-catalog',
-      route: 'default',
+      route: 'responses',
     });
     expect(JSON.parse((await explain('anthropic/gpt-5.5')).out)).toMatchObject({
       reason: 'model_not_found',

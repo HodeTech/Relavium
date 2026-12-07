@@ -472,7 +472,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       });
       const original = ui.controller.getSnapshot().session;
       // The `/models` popup's `This chat` on opus: the Home's reseat.
-      await answerModelsPopup(ui, 'claude-opus-4-8', { waitMs: WAIT_MS });
+      await answerModelsPopup(ui, 'claude-opus-5-5', { waitMs: WAIT_MS });
       await vi.waitFor(() => expect(closeMcp).toHaveBeenCalledOnce(), { timeout: WAIT_MS });
       expect(closeOutputStore).toHaveBeenCalledOnce();
       expect(ui.controller.getSnapshot().session).toBe(original);
@@ -1609,7 +1609,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
           });
         } else writeFileSync(configFile, '[preferences\n');
         // `Enter` on opus, `Enter` on its form: the popup closes and hands the default to the Home's writer.
-        for (const ch of 'claude-opus-4-8') popups.input(ch, {});
+        for (const ch of 'claude-opus-5-5') popups.input(ch, {});
         popups.input('', { return: true });
         await settleModelsForm(popups); // the form is a frame of its own, with its own settle
         popups.input('', { return: true });
@@ -1686,14 +1686,14 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
 
     // `/models` on the bare Home: opus (a model other than the default the popup opens on, so the write is not the no-op of a bare
     // `Enter` chain), its form's tier as it opens (ADR-0066 §6: the default model and its effort in one write).
-    const chosen = 'claude-opus-4-8';
+    const chosen = 'claude-opus-5-5';
     const popups = await answerModelsPopup(props, chosen, { waitMs: WAIT_MS });
     const writtenEffort: ReasoningEffort | undefined = 'medium';
     // The actual preference port acknowledges its visible notice before publication; what it came to is said on the Home's channel.
     await vi.waitFor(
       () =>
         expect(props.notifications?.getSnapshot().current?.text).toBe(
-          'Default model: claude-opus-4-8 · applies to new chats',
+          'Default model: claude-opus-5-5 · applies to new chats',
         ),
       { timeout: WAIT_MS },
     );
@@ -3841,7 +3841,7 @@ workflow:
     expect(await drawsACard(first?.store, freshAsk)).toBe(true);
 
     // The `/models` popup's `This chat` on opus: the Home's reseat.
-    await answerModelsPopup(props, 'claude-opus-4-8', { waitMs: WAIT_MS });
+    await answerModelsPopup(props, 'claude-opus-5-5', { waitMs: WAIT_MS });
     await vi.waitFor(() => expect(props.controller.getSnapshot().session).not.toBe(first), {
       timeout: WAIT_MS,
     });
@@ -3923,12 +3923,12 @@ workflow:
     // Filter to EXACTLY one model. `'opus'` matched a single row while the shipped table had twelve; the generated
     // catalog carries eighty, and several are Opus — so a substring filter now selects whichever sorts first, and
     // the test would silently be asserting about a different model than it names (ADR-0071 §1).
-    const popups = await answerModelsPopup(props, 'claude-opus-4-8', { waitMs: WAIT_MS });
+    const popups = await answerModelsPopup(props, 'claude-opus-5-5', { waitMs: WAIT_MS });
     await vi.waitFor(() => expect(resumedEstimates).toEqual([17]), { timeout: WAIT_MS });
     await vi.waitFor(
       () => {
         expect(props.controller.getSnapshot().session?.store.getSnapshot().state.model).toBe(
-          'claude-opus-4-8',
+          'claude-opus-5-5',
         );
         expect(props.controller.getSnapshot().submitBusy).toBe(false);
       },
@@ -3939,7 +3939,7 @@ workflow:
     const reseated = props.controller.getSnapshot().session;
     expect(reseated).not.toBe(oldSession); // swapped in a new instance
     expect(reseated?.sessionId).toBe(sessionId); // a reseat CONTINUES the same session (unlike /clear's new id)
-    expect(reseated?.store.getSnapshot().state.model).toBe('claude-opus-4-8'); // rebound to the picked model
+    expect(reseated?.store.getSnapshot().state.model).toBe('claude-opus-5-5'); // rebound to the picked model
     expect(reseated?.store.getSnapshot().state.turnCount).toBe(1); // the prior turn carried
     expect(tryWriter).toThrow('open in another Relavium host');
     expect(freshEstimates).toEqual([17]);
@@ -3961,7 +3961,7 @@ workflow:
     // The MARKER, through the real Home builder — the only place the Home's argument order is pinned. `toContain` on
     // the new model alone would pass a REVERSED marker just as happily.
     const marker = carried.at(-1)?.text ?? '';
-    expect(marker).toContain(`${DEFAULT_CHAT_MODEL} → claude-opus-4-8`);
+    expect(marker).toContain(`${DEFAULT_CHAT_MODEL} → claude-opus-5-5`);
     expect(marker).toContain('@-attached file contents included'); // ADR-0059's bound disclosure clause
     // The effort sub-step's tier bound onto the reseated agent (ADR-0066) — surfaced in the footer via the store.
     expect(reseated?.store.getSnapshot().reasoningEffort).toBe('medium');
@@ -3973,7 +3973,7 @@ workflow:
     props.controller.handlePaste('/agent');
     props.controller.handleKey('', ENTER);
     const shown = await openedReport(props, 'agent');
-    expect(shown).toContain('claude-opus-4-8');
+    expect(shown).toContain('claude-opus-5-5');
     expect(shown).toContain('anthropic');
     expect(shown).toMatch(/Reasoning effort\s+medium/u);
     expect(shown).toContain('the built-in chat agent'); // the reseat kept the built-in agent, and the popup knows it
@@ -3995,7 +3995,7 @@ workflow:
     const reader = openSessionStore(testHomeDir);
     try {
       const full = reader.store.loadFull(sessionId);
-      expect(full?.session.agentSnapshot?.model).toBe('claude-opus-4-8');
+      expect(full?.session.agentSnapshot?.model).toBe('claude-opus-5-5');
       expect(full?.session.agentSnapshot?.reasoning_effort).toBe('medium');
       expect(full?.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
     } finally {
@@ -4184,7 +4184,7 @@ workflow:
             });
           await instance?.waitUntilRenderFlush();
         };
-        await pick('claude-opus-4-8');
+        await pick('claude-opus-5-5');
         if (typeof mode === 'string') {
           await settled;
           expect(client.sqlite.prepare('SELECT * FROM run_effects').all()).toHaveLength(2);
@@ -4243,7 +4243,7 @@ workflow:
           expect(displayedNotices()).toBe(1);
           expect(displayedReplies()).toBe(1);
         }
-        await pick('claude-sonnet-4-6');
+        await pick('claude-sonnet-5-5');
         expect(client.sqlite.prepare('SELECT state FROM run_effects').all()).toEqual([
           { state: 'ambiguous' },
         ]);
@@ -4317,7 +4317,7 @@ workflow:
 
     // The `/models` popup on opus (reasoning-capable: its form opens on the default tier), `This chat` ⇒ the REAL reseatChat (fires the
     // mid-build note).
-    await answerModelsPopup(props, 'claude-opus-4-8', { waitMs: WAIT_MS });
+    await answerModelsPopup(props, 'claude-opus-5-5', { waitMs: WAIT_MS });
     await flush();
 
     const transcript =
@@ -5015,7 +5015,7 @@ workflow:
             { timeout: WAIT_MS },
           );
         } else if (surface === 'reseated') {
-          await answerModelsPopup(props, 'claude-opus-4-8', { waitMs: WAIT_MS });
+          await answerModelsPopup(props, 'claude-opus-5-5', { waitMs: WAIT_MS });
           await vi.waitFor(() => expect(props.controller.getSnapshot().session).not.toBe(first), {
             timeout: WAIT_MS,
           });

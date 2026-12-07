@@ -186,7 +186,7 @@ export function providerImportCommand(
     ctx,
     action,
     readProviderDefinition(input.positionals[0] ?? '', ctx.global.cwd),
-    expected,
+    expected === undefined ? undefined : { expected },
   );
 }
 
@@ -194,8 +194,9 @@ export async function saveProviderProposal(
   ctx: DispatchContext,
   action: 'provider import' | 'provider add' | 'models add',
   result: ProviderDefinitionResult,
-  expected?: ProviderDraftVersion,
+  options?: { readonly expected?: ProviderDraftVersion; readonly catalogManaged?: true },
 ): Promise<ExitCode> {
+  const { expected, catalogManaged } = options ?? {};
   if (!result.valid) return refusedDefinition(ctx, action, result.diagnostics);
   const evidence = definitionEvidence(result);
   if (!CustomProviderIdentitySchema.safeParse(result.definition.id).success) {
@@ -211,11 +212,13 @@ export async function saveProviderProposal(
     { openLocalDb },
     { createProviderDraftStore, ProviderDraftStorageError },
     { isOwnedStorageFailure, openExistingRegistryWriter },
+    { readPublishedModelRoster },
     lifetime,
   ] = await Promise.all([
     import('../db/open.js'),
     import('@relavium/db/provider-drafts'),
     import('@relavium/db'),
+    import('../engine/published-model-roster.js'),
     import('../process/command-lifetime.js'),
   ]);
   if (ctx.invocation?.registry.termination !== undefined) return EXIT_CODES.success;
@@ -274,11 +277,28 @@ export async function saveProviderProposal(
       let staged: StageProviderDraftResult;
       try {
         const store = createProviderDraftStore(opened.db);
+        if (
+          catalogManaged !== true &&
+          readPublishedModelRoster(opened.db, directory, Date.now()).catalogProviderIds.has(
+            result.definition.id,
+          )
+        )
+          return refusal(
+            owned,
+            action,
+            'conflict',
+            'This provider is catalog-managed. Use Add from catalog to connect it or choose a custom provider ID.',
+            evidence,
+          );
         staged =
           expected === undefined
-            ? store.stage(result.definition)
+            ? store.stage(
+                result.definition,
+                catalogManaged === true ? { catalogManaged } : undefined,
+              )
             : await store.replace(result.definition, expected, {
                 verifyRegistry: () => sameRegistry(previous, inspectRegistry()),
+                ...(catalogManaged === true ? { catalogManaged } : {}),
                 ...(work === undefined
                   ? {}
                   : {
@@ -350,9 +370,11 @@ export async function saveProviderProposal(
               owned,
               action,
               'conflict',
-              expected === undefined
-                ? 'A different draft already uses this ID. Use relavium provider explain to review its current revision.'
-                : 'The draft changed since inspection. Use relavium provider explain to review the latest revision.',
+              catalogManaged === true
+                ? 'A saved catalog connection has a different definition. Open /providers and choose Review catalog setup.'
+                : expected === undefined
+                  ? 'A different draft already uses this ID. Use relavium provider explain to review its current revision.'
+                  : 'The draft changed since inspection. Use relavium provider explain to review the latest revision.',
               evidence,
             ),
           );

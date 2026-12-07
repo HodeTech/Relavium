@@ -25,8 +25,15 @@ let byId: ReadonlyMap<string, ProviderDefinitionV1> | undefined;
 
 /** Release-reviewed setup data. The signed catalog alone can supply catalog rate authority. */
 export function bundledProviderSetup(id: string): ProviderDefinitionV1 | undefined {
-  byId ??= new Map(
+  return bundledProviderDefinitionsById().get(id);
+}
+
+function bundledProviderDefinitionsById(): ReadonlyMap<string, ProviderDefinitionV1> {
+  return (byId ??= new Map(
     manifest.parse(generated).providers.map((definition) => [definition.id, definition]),
-  );
-  return byId.get(id);
+  ));
+}
+
+export function bundledProviderDefinitions(): readonly ProviderDefinitionV1[] {
+  return [...bundledProviderDefinitionsById().values()];
 }

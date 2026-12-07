@@ -85,13 +85,15 @@ interface DiscoveryInput {
   readonly work?: FetchWorkOptions;
 }
 
-export function discoverApprovedProviderModels(
+/** A checked account can confirm published or explicitly reviewed model IDs for this route. */
+export async function discoverApprovedProviderModels(
   connection: AdmittedProviderRoute,
   signal: AbortSignal,
   work?: FetchWorkOptions,
+  publishedIds?: ReadonlySet<string>,
 ) {
   const limits = connection.limits;
-  return discoverRouteModels({
+  const result = await discoverRouteModels({
     ...connection,
     limits: {
       ...(limits?.max_concurrency === undefined ? {} : { maxConcurrency: limits.max_concurrency }),
@@ -104,6 +106,35 @@ export function discoverApprovedProviderModels(
     signal,
     ...(work === undefined ? {} : { work }),
   });
+  if (result.kind === 'unsupported') return result;
+  const declared = declaredRouteModelIds(connection.definition, connection.route.route);
+  // Keep evidence for locally reviewed IDs across publication changes. The public
+  // result is intersected with the current catalog after the request.
+  return {
+    ...result,
+    models: result.models.filter(({ id }) => declared.has(id) || publishedIds?.has(id) === true),
+  };
+}
+
+export function matchPublishedDiscovery<T extends RouteDiscovery>(
+  result: T,
+  publishedIds?: ReadonlySet<string>,
+): T {
+  if (result.kind === 'unsupported' || publishedIds === undefined) return result;
+  return {
+    ...result,
+    models: result.models
+      .filter(({ id }) => publishedIds.has(id))
+      .map(({ id }) => ({ id, capabilities: {} })),
+  };
+}
+
+function declaredRouteModelIds(definition: ProviderDefinitionV1, route: string) {
+  return new Set(
+    (definition.models ?? [])
+      .filter((model) => (model.route ?? 'default') === route)
+      .map(({ id }) => id),
+  );
 }
 
 export function recordReviewedProviderModels(
@@ -362,7 +393,7 @@ export async function discoverRouteModels(
       }
       cursor = nextCursor(value, shape);
       if (cursor === undefined) {
-        if (incomplete || models.size === 0) throw new DiscoveryFailure('invalid_response');
+        if (incomplete) throw new DiscoveryFailure('invalid_response');
         return { kind: 'complete', models: Object.freeze([...models.values()]) };
       }
       if (cursors.has(cursor) || (credential !== undefined && cursor.includes(credential)))

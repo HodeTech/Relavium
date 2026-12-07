@@ -442,9 +442,18 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
       const capabilities = modelViewFeatures(entry);
       const labels = [
         `${entry.provider}/${entry.modelId}`,
-        `Route ${entry.routeId ?? 'default'}`,
+        entry.catalogRouteId === undefined
+          ? `Route ${entry.routeId ?? 'default'}`
+          : `Catalog route ${entry.catalogRouteId}`,
         `Context ${entry.contextWindowTokens ?? 'unknown'} · Output ${entry.maxOutputTokens ?? 'unknown'}`,
         `Features ${capabilities.length === 0 ? 'unverified' : capabilities.join(', ')}`,
+        ...(entry.promptCacheSupported === undefined
+          ? []
+          : [
+              entry.promptCacheSupported
+                ? 'Prompt caching supported'
+                : 'Prompt caching unavailable',
+            ]),
         `Lifecycle ${entry.lifecycle ?? (entry.deprecated ? 'deprecated' : 'active')}`,
         entry.available
           ? 'Available to select'

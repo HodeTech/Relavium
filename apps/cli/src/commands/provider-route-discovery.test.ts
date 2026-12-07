@@ -291,6 +291,7 @@ allow_operations = ["bind", "discover"]
         previous.sqlite.exec('DROP TABLE signed_catalog_key_sets');
         previous.sqlite.exec('DROP TABLE provider_model_observations');
         previous.sqlite.exec('DROP TABLE provider_discovery_refreshes');
+        previous.sqlite.exec('ALTER TABLE provider_definition_drafts DROP COLUMN catalog_managed');
         previous.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796612496976');
       } finally {
         previous.sqlite.close();
@@ -310,7 +311,7 @@ allow_operations = ["bind", "discover"]
       expect(seen).toHaveLength(0);
       expect(await run('provider.test', provider, options)).toMatchObject({
         code: 0,
-        result: { status: 'ok', modelCount: 2 },
+        result: { status: 'ok', modelCount: 1 },
       });
       expect(await run('provider.refresh', provider, options)).toMatchObject({
         code: 0,
@@ -324,7 +325,6 @@ allow_operations = ["bind", "discover"]
               contextTokens: 4096,
               maxOutputTokens: 256,
             },
-            { id: observedModel, contextTokens: 512, maxOutputTokens: 128 },
           ],
         },
       });
@@ -727,24 +727,15 @@ workflow:
         });
         expect(stored).toMatchObject({
           refresh: { status: 'partial' },
-          models: [
-            { id: model, contextTokens: 4096 },
-            { id: observedModel, contextTokens: 512 },
-          ],
+          models: [{ id: model, contextTokens: 4096 }],
         });
         expect(typeof stored?.refresh.lastCompleteAt).toBe('number');
       } finally {
         read.sqlite.close();
       }
       expect(await run('models.explain', `${provider}/${observedModel}`)).toMatchObject({
-        code: 0,
-        result: {
-          source: 'account-observation',
-          contextTokens: 512,
-          maxOutputTokens: 128,
-          stale: true,
-          latestRefresh: 'partial',
-        },
+        code: 2,
+        result: { reason: 'model_not_found' },
       });
       expect(seen).toEqual([
         { method: 'GET', path: '/v1/models', auth: undefined },
@@ -814,22 +805,25 @@ workflow:
       invalidList = false;
       const secondRoute = { ...options, route: 'secondary' };
       expect(await run('provider.rebind', provider, secondRoute)).toMatchObject({ code: 0 });
-      expect(await run('provider.refresh', provider, secondRoute)).toMatchObject({ code: 0 });
+      expect(await run('provider.refresh', provider, secondRoute)).toMatchObject({
+        code: 0,
+        result: { status: 'ok', modelCount: 0, saved: true },
+      });
       const inventory = await enter('models', { positionals: [], options: {} });
       expect(inventory.code).toBe(0);
-      expect(inventory.diagnostic).toContain('"source":"account-observation"');
-      expect(inventory.diagnostic).toContain('"route":"secondary"');
+      expect(inventory.diagnostic).not.toContain('"source":"account-observation"');
+      expect(inventory.diagnostic).not.toContain('"route":"secondary"');
       expect(inventory.diagnostic).toContain('"modelId":"Lab/Retired"');
 
       expect(
         await run('models.explain', `${provider}/${model}`, { route: 'secondary' }),
       ).toMatchObject({
-        code: 0,
-        result: { source: 'account-observation', route: 'secondary', model },
+        code: 2,
+        result: { reason: 'model_route_not_found', routes: ['default'] },
       });
       expect(await run('models.explain', `${provider}/${model}`)).toMatchObject({
-        code: 2,
-        result: { reason: 'ambiguous_route', routes: ['default', 'secondary'] },
+        code: 0,
+        result: { source: 'operator-draft', route: 'default', model },
       });
 
       const originalPolicy = readFileSync(policyFile, 'utf8');

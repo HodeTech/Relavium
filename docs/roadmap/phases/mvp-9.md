@@ -762,6 +762,13 @@ alternate screen and 120×30 inline. Each clean process opened all five EVREN
 models, explained the pending credit tariff and usage verification, and
 preserved the draft. The isolated fixture performed no provider calls.
 
+Account checks and model browsers now intersect observations with the published
+deployment list. The terminal fixture leaves extra account-only IDs out of the
+five EVREN rows, including when reopening a saved connection. The quota
+diagnostic distinguishes a known account refusal from an uncertain request
+outcome. The proposed [ADR-0207](../../decisions/0207-personal-chats-can-use-a-bounded-provider-allowance.md)
+tracks admission for an uncapped personal chat.
+
 #### Step 6 large local catalog measurements — 2026-12-07
 
 An independent 80×24 alternate-screen run on Apple M5 Max, Darwin 27.0.0,

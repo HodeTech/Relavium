@@ -45,6 +45,10 @@ import {
   type CatalogDirectoryEntry,
 } from '../engine/signed-catalog/public-directory.js';
 import { readCatalogConnectionOffers } from '../engine/signed-catalog/connection-offers.js';
+import {
+  publishedRouteModelIds,
+  readPublishedModelRoster,
+} from '../engine/published-model-roster.js';
 import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import type { OnboardingDefaultResult } from '../onboarding/wizard.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
@@ -83,6 +87,7 @@ import {
 } from '../providers/manual-provider-definition.js';
 import {
   discoverApprovedProviderModels,
+  matchPublishedDiscovery,
   discoverRouteModels,
   recordReviewedProviderModels,
   type RouteDiscovery,
@@ -113,7 +118,7 @@ type AccountRecovery =
   | { readonly kind: 'retry'; readonly message: string; readonly replaceKey?: true }
   | { readonly kind: 'reopen'; readonly message: string };
 type AccountCheck =
-  | { readonly kind: 'complete'; readonly count: number }
+  | { readonly kind: 'complete'; readonly modelIds: ReadonlySet<string> }
   | { readonly kind: 'unsupported' }
   | AccountRecovery;
 type AccountFailure =
@@ -140,6 +145,11 @@ const ACCOUNT_RECOVERY: Readonly<Partial<Record<AccountFailure, AccountRecovery>
   permission_denied: {
     kind: 'retry',
     message: 'Check model access and any required terms in the provider account.',
+  },
+  quota_exhausted: {
+    kind: 'retry',
+    message:
+      'The provider reported an exhausted quota or credit balance. Check your account before retrying.',
   },
   rate_limited: {
     kind: 'retry',
@@ -306,6 +316,14 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     if (!result.valid) {
       const diagnostic = result.diagnostics[0];
       ui.flow.note(diagnostic?.message ?? 'The provider definition could not be read.');
+      return undefined;
+    }
+    if (
+      readPublishedModelRoster(ports.db, directory, ports.now()).catalogProviderIds.has(
+        result.definition.id,
+      )
+    ) {
+      ui.flow.note('This provider is catalog-managed. Use Add from catalog to connect it.');
       return undefined;
     }
     return stage(result.definition, ui);
@@ -729,7 +747,13 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     if (definition !== undefined) {
       const drafts = createProviderDraftStore(ports.db, ports.now);
       const saved = drafts.inspect(id);
-      if (saved === undefined) return stage(definition, ui) === undefined ? undefined : definition;
+      if (saved === undefined) {
+        ui.assertAdmitting();
+        const staged = drafts.stage(definition, { catalogManaged: true });
+        if (staged.kind === 'created' || staged.kind === 'unchanged') return definition;
+        ui.flow.note('The catalog connection could not be saved. Reopen it and try again.');
+        return undefined;
+      }
       const { state, revision } = saved.lifecycle;
       if (state === 'removed') {
         const archived = list().find(({ name }) => name === id);
@@ -746,12 +770,26 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           ui,
           'Reconnect using the catalog?',
           { state, revision },
+          true,
         ))
           ? definition
           : undefined;
       if (canonicalJson(saved.draft.definition) !== canonicalJson(definition)) {
-        if (!(await replaceDefinition(saved.draft, definition, ui, 'Update from catalog?')))
+        if (
+          !(await replaceDefinition(
+            saved.draft,
+            definition,
+            ui,
+            'Update from catalog?',
+            undefined,
+            true,
+          ))
+        )
           return undefined;
+      } else if (!saved.draft.catalogManaged) {
+        ui.assertAdmitting();
+        const staged = drafts.stage(definition, { catalogManaged: true });
+        if (staged.kind !== 'unchanged') return undefined;
       }
       return definition;
     }
@@ -1027,24 +1065,37 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       if (connection.credentialSource !== 'environment')
         createProviderObservationStore(ports.db).assertAvailable();
       const checkedAt = ports.now();
-      const result = await discoverApprovedProviderModels(connection, ui.signal, ports.egressWork);
+      const rosterIds = () =>
+        publishedRouteModelIds(
+          readPublishedModelRoster(ports.db, directory, ports.now()),
+          provider,
+          route,
+          connection.routeKey,
+        );
+      const result = await discoverApprovedProviderModels(
+        connection,
+        ui.signal,
+        ports.egressWork,
+        rosterIds(),
+      );
       ui.assertAdmitting();
       connection.assertCurrent(ui.signal);
+      const matched = matchPublishedDiscovery(result, rosterIds());
       const saved =
         connection.credentialSource !== 'environment' &&
         recordReviewedProviderModels(ports.db, connection, result, checkedAt, ui.signal);
-      if (result.kind === 'complete') {
+      if (matched.kind === 'complete') {
         ui.flow.note(
           saved
-            ? `Saved ${result.models.length} account models.`
-            : `Found ${result.models.length} account models without replacing the saved listing.`,
+            ? `Confirmed ${matched.models.length} declared models on this account.`
+            : `Checked ${matched.models.length} declared models. The saved listing is unchanged.`,
         );
-        return { kind: 'complete', count: result.models.length };
-      } else if (result.kind === 'unsupported') {
+        return { kind: 'complete', modelIds: new Set(matched.models.map(({ id }) => id)) };
+      } else if (matched.kind === 'unsupported') {
         ui.flow.note('This route has no supported list endpoint. Use the exact model ID.');
         return { kind: 'unsupported' };
       }
-      return recovery(result.reason);
+      return recovery(matched.reason);
     } catch (error) {
       if (!(error instanceof ProviderRouteAdmissionError)) throw error;
       return recovery(error.reason);
@@ -1053,14 +1104,26 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
 
   const runnableChatModels = (draft: ProviderDraft, route: string, db: Db = ports.db) => {
     const now = ports.now();
-    const prices = ports.providers
-      .inspectReviewedRoute?.(draft.definition.id, route)
-      ?.modelPrices?.(db, now);
-    if (prices === undefined) return [];
+    const inspection = ports.providers.inspectReviewedRoute?.(draft.definition.id, route);
+    const prices = inspection?.modelPrices?.(db, now);
+    if (inspection === undefined || prices === undefined) return [];
+    const publishedIds = publishedRouteModelIds(
+      readPublishedModelRoster(db, directory, now),
+      draft.definition.id,
+      route,
+      inspection.routeKey,
+    );
+    const observation = createProviderObservationStore(db).load(inspection);
+    const accountModels =
+      publishedIds === undefined || observation?.refresh.lastCompleteAt == null
+        ? undefined
+        : new Set(observation.models.map(({ id }) => id));
     return (
       draft.definition.models?.filter((model) => {
         if (
           (model.route ?? 'default') !== route ||
+          publishedIds?.has(model.id) === false ||
+          (accountModels !== undefined && !accountModels.has(model.id)) ||
           model.kind !== 'chat' ||
           model.capabilities?.streaming !== true ||
           model.limits?.context_tokens === undefined ||
@@ -1176,6 +1239,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     ui: PortableProviderPrompt,
     title = 'Save a new provider revision?',
     reconnect?: ProviderLifecycle & { readonly state: 'removed' | 'disabled' },
+    catalogManaged?: true,
   ): Promise<boolean> => {
     await preparePermissionState();
     ui.assertAdmitting();
@@ -1210,6 +1274,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         {
           verifyRegistry,
           ...(reconnect === undefined ? {} : { reconnect }),
+          ...(catalogManaged === undefined ? {} : { catalogManaged }),
           assertAdmitting: ui.assertAdmitting,
           sleep: (ms) => setTimeout(ms, undefined, { signal: ui.signal }),
         },
@@ -1614,7 +1679,10 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         break;
       }
     }
-    const canChoose = runnableChatModels(draft, route).length > 0;
+    const confirmedIds = checked.kind === 'complete' ? checked.modelIds : undefined;
+    const canChoose =
+      confirmedIds !== undefined &&
+      runnableChatModels(draft, route).some(({ id }) => confirmedIds.has(id));
     const next = await finishPrompt.select({
       message:
         checked.kind === 'complete'
@@ -1623,7 +1691,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       details: [
         checked.kind === 'unsupported'
           ? 'This endpoint has no configured account listing. The saved key has not been checked.'
-          : `The provider listed ${checked.count} ${checked.count === 1 ? 'model' : 'models'} for this ${needsKey ? 'key' : 'connection'}.`,
+          : `The provider listed ${checked.modelIds.size} ${checked.modelIds.size === 1 ? 'declared model' : 'declared models'} for this ${needsKey ? 'key' : 'connection'}.`,
         ...(!canChoose
           ? [
               definition.billing?.class === 'credits'
@@ -1748,12 +1816,11 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         ui.flow.note('That provider is no longer in the registry.');
         return;
       }
-      const bundled = bundledOffer(provider);
-      const stored = createProviderDraftStore(ports.db, ports.now).get(provider);
-      const managedByCatalog =
-        bundled !== undefined &&
-        stored !== undefined &&
-        canonicalJson(bundled) === canonicalJson(stored.definition);
+      const managedByCatalog = readPublishedModelRoster(
+        ports.db,
+        directory,
+        ports.now(),
+      ).catalogProviderIds.has(provider);
       const selectConnectionAction = () =>
         ui.prompt.select({
           message: connection.displayName,

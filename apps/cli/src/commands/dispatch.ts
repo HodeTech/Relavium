@@ -13,6 +13,7 @@ import {
 import type { CatalogModel } from '@relavium/llm';
 
 import { loadResolvedConfig } from '../config/load.js';
+import { globalConfigDir } from '../config/paths.js';
 import { openLocalDb, type OpenedDb } from '../db/open.js';
 import { createModelRefreshService } from '../engine/model-refresh.js';
 import {
@@ -47,6 +48,10 @@ import {
   createReviewedModelResolver,
   reviewedRouteOptions,
 } from '../providers/reviewed-model-resolver.js';
+import {
+  projectPublishedBuiltInModels,
+  readPublishedModelRoster,
+} from '../engine/published-model-roster.js';
 import { readReviewedModelChoices } from '../engine/reviewed-model-catalog-view.js';
 import {
   prepareReviewedProviderRegistry,
@@ -885,6 +890,15 @@ async function withModelsDepsOwned(
       io: ctx.io,
       global: ctx.global,
       catalog: catalogStore,
+      publishedModels: () => {
+        const now = Date.now();
+        return projectPublishedBuiltInModels({
+          roster: readPublishedModelRoster(db, globalConfigDir(homeDir), now),
+          observations: [],
+          providerSlug: (id) => id,
+          now,
+        });
+      },
       reviewedModels: () => {
         const reviewed = createReviewedModelResolver({
           ...reviewedRouteOptions(homeDir, ctx.global.cwd, ctx.io.env),
@@ -897,6 +911,8 @@ async function withModelsDepsOwned(
             inspectReviewedDiscoveryRoute: reviewed.inspectDiscovery,
           },
           Date.now(),
+          false,
+          readPublishedModelRoster(db, globalConfigDir(homeDir), Date.now()),
         );
       },
       refreshService,

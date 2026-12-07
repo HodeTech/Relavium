@@ -446,7 +446,7 @@ describe('Home configured starting modes and frozen clear binding', () => {
 
       f.writeMode('ask');
       // The `/models` popup's `This chat` on opus (a real Home root is mounted: its slot acknowledges the popup's frames).
-      await answerModelsPopup(f.props, 'claude-opus-4-8', { live: true });
+      await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
       const reseated = await f.ready(resumed);
       expect(reseated.sessionId).toBe(resumed.sessionId);
       expect(f.publications[3]?.mode).toBe('ask');
@@ -568,7 +568,7 @@ describe('Home configured starting modes and frozen clear binding', () => {
         if (retained) {
           // The live popup shows the chat's own bound model and tier. Switching to a replacement is
           // the strict settings read (the reseat's build); a file change alone is not an observed revocation.
-          await answerModelsPopup(f.props, 'claude-opus-4-8', { live: true });
+          await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
           await vi.waitFor(() => expect(f.props.controller.getSnapshot().submitBusy).toBe(false));
           // Said on the Home's channel, never into the transcript (ADR-0148 §6).
           expect(prior?.store.getSnapshot().state.warnings.join(' ')).not.toContain(

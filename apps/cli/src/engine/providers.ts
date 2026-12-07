@@ -394,13 +394,13 @@ export const KNOWN_PROVIDERS: Record<(typeof KNOWN_PROVIDER_IDS)[number], Provid
   gemini: {
     displayName: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com',
-    starterModel: 'gemini-2.5-flash',
+    starterModel: 'gemini-3.1-flash-lite',
     pricingUrl: 'https://ai.google.dev/gemini-api/docs/pricing',
   },
   deepseek: {
     displayName: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com',
-    starterModel: 'deepseek-v4-flash',
+    starterModel: 'deepseek-flash',
     pricingUrl: 'https://api-docs.deepseek.com/quick_start/pricing',
   },
 };

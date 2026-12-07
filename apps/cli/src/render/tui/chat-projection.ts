@@ -107,8 +107,8 @@ const SAFE_MESSAGE_CODES: ReadonlySet<string> = new Set([
 /**
  * Error codes whose `errorMessage` is a PROVIDER-authored, already-redacted status line safe to render in-chat —
  * distinct from {@link SAFE_MESSAGE_CODES} and justified separately.
- * These carry the upstream provider's own error text (`provider_auth` → "402 Insufficient Balance" / "401
- * Invalid API key", `provider_rate_limit` → "429 …", `provider_unavailable` → "503 …", `content_filter` → the
+ * These carry the upstream provider's own error text (`provider_auth` → "401 Invalid API key",
+ * `provider_unavailable` → "503 …", `content_filter` → the
  * moderation reason). Surfacing it is safe because the seam already scrubs secret material at the single
  * `makeLlmError` choke point (packages/llm/src/llm-error.ts `scrubSecrets`) and the run-event carries only
  * `{ code, message, retryable }` — never a raw vendor object — so the message is a provider STATUS line, not a
@@ -117,10 +117,20 @@ const SAFE_MESSAGE_CODES: ReadonlySet<string> = new Set([
  */
 const PROVIDER_MESSAGE_CODES: ReadonlySet<string> = new Set([
   'provider_auth',
-  'provider_rate_limit',
   'provider_unavailable',
   'content_filter',
 ]);
+
+/** Quota diagnostics can come from more than one engine path. Print only host-authored facts. */
+export function providerLimitNotice(message?: string): string {
+  if (message === 'The provider reported a credit or account usage limit.')
+    return 'The provider reported a credit or account usage limit.';
+  if (
+    message === 'The provider reported a request limit. The request outcome could not be confirmed.'
+  )
+    return 'The provider reported a request limit. The request outcome could not be confirmed.';
+  return 'The provider reported a usage limit.';
+}
 
 /**
  * A one-line per-turn summary: counts/codes and selected diagnostic families, with tool denials protected
@@ -140,6 +150,8 @@ export function formatTurnSummary(summary: TurnSummary): string {
   } else if (summary.errorCode === 'turn_limit' && summary.stoppedAtCheckpoint !== undefined) {
     // The person answered the continue checkpoint "stop" (ADR-0136 §2): say that, not "error: turn_limit".
     head = `stopped at a checkpoint after ${summary.stoppedAtCheckpoint} tool round${summary.stoppedAtCheckpoint === 1 ? '' : 's'}`;
+  } else if (summary.errorCode === 'provider_rate_limit') {
+    head = `error: provider_rate_limit — ${providerLimitNotice(summary.errorMessage)}`;
   } else if (
     reason.length > 0 &&
     (SAFE_MESSAGE_CODES.has(summary.errorCode) || PROVIDER_MESSAGE_CODES.has(summary.errorCode))
@@ -230,7 +242,7 @@ export function errorRecoveryHint(
 ): string | undefined {
   switch (code) {
     case 'provider_rate_limit':
-      return 'Rate-limited by the provider — Relavium already retried with backoff + failover. The session is still active; resend if the turn did not finish.';
+      return 'Check the provider’s usage limit, credit balance or reset time. The session is still active.';
     case 'provider_unavailable':
       return 'The provider was unavailable — Relavium tried the fallback chain. The session is still active; try again.';
     case 'provider_auth':

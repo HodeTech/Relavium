@@ -16,6 +16,9 @@ import type { ReviewedModelDeployment } from '@relavium/shared/provider-definiti
 
 export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly routeId?: string;
+  readonly catalogRouteId?: string;
+  readonly metadataSource?: 'published-catalog';
+  readonly promptCacheSupported?: boolean;
   readonly effortTiers?: readonly ReasoningEffort[];
   readonly effectiveRateLabel?: string;
   readonly priceKind?: 'no-charge' | 'metered' | 'unpriced';
@@ -30,7 +33,7 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly favorite?: boolean;
   readonly hidden?: boolean;
   readonly lastSelectedAt?: number;
-  /** Billing evidence the interactive picker can explain without changing machine status values. */
+  /** Billing evidence independent of the model's generic connection status. */
   readonly creditVerificationRequired?: true;
   readonly connectionStatus?:
     | 'review'
@@ -38,7 +41,6 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
     | 'retired'
     | 'disabled'
     | 'unsupported'
-    | 'declare_model'
     | 'streaming_required'
     | 'limits_required'
     | 'price_required'

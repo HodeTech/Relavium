@@ -217,7 +217,7 @@ it.each<Scenario>([
     journal.settle(identity, 'committed', PRIVATE_RESULT);
     armed = true;
     // The `/models` popup's `This chat` on opus: the Home's reseat.
-    await answerModelsPopup(props, 'claude-opus-4-8');
+    await answerModelsPopup(props, 'claude-opus-5-5');
     await vi.waitFor(() => expect(resumedOwner).toBeDefined());
     expect(originalOwner).toBeDefined();
     expect(resumedOwner).not.toBe(originalOwner);

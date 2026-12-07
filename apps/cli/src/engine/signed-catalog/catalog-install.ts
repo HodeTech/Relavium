@@ -53,6 +53,8 @@ export interface CatalogInstallContext {
   readonly signal: AbortSignal;
 }
 
+export const STRICT_CATALOG_AGE_MS = 90 * 86_400_000;
+
 export const catalogUptimeMs = (): number => Math.floor(uptime() * 1000);
 
 type CatalogTrustContext = Omit<CatalogInstallContext, 'store'> & {
@@ -314,6 +316,7 @@ interface PreparedObject {
         readonly stamp: string;
         readonly routes: ReadonlySet<string>;
         readonly candidates: ReadonlySet<string>;
+        readonly providerDefinitions: CatalogBundleV1['providers'];
       }
     | undefined;
 }
@@ -421,7 +424,7 @@ function decodeRetainedFacts(
       );
     }),
   );
-  return { routes, candidates };
+  return { routes, candidates, providerDefinitions: bundle.data.providers };
 }
 
 function availableObject(
@@ -447,10 +450,11 @@ function availableObject(
         ...decodeRetainedFacts(verified.bytes, manifest, ctx.signal),
       };
     }
-    const { routes, candidates } = object.proof;
+    const { routes, candidates, providerDefinitions } = object.proof;
     return {
       manifest: manifest.identity,
       admittedAt: installedAt,
+      providerDefinitions,
       hasRoute: (routeKey: string, deployment: string) =>
         routes.has(routeFactKey(routeKey, deployment)),
       hasCandidate: (routeKey: string, deployment: string, sha256: string) =>

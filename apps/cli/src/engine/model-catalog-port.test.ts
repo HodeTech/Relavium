@@ -254,8 +254,9 @@ describe('createModelCatalogPort', () => {
       now: () => 0,
       uuid: () => 'u',
     });
-    const entry = port.load().entries.find((e) => e.modelId === 'claude-sonnet-4-6');
-    expect(entry?.available).toBe(true); // anthropic keyed ⇒ its static model is selectable
+    const entry = port.load().entries.find((e) => e.modelId === 'claude-haiku-5-5');
+    expect(entry?.available).toBe(true);
+    expect(port.load().entries.some(({ modelId }) => modelId === 'claude-sonnet-4-6')).toBe(false);
   });
 
   it('load() DIMS a model whose provider has no key (no-key), never offering an uncallable model', () => {
@@ -265,7 +266,7 @@ describe('createModelCatalogPort', () => {
       now: () => 0,
       uuid: () => 'u',
     });
-    const entry = port.load().entries.find((e) => e.modelId === 'claude-sonnet-4-6');
+    const entry = port.load().entries.find((e) => e.modelId === 'claude-haiku-5-5');
     expect(entry?.available).toBe(false);
     expect(entry?.unavailableReason).toBe('no-key');
   });

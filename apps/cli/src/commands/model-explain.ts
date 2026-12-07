@@ -1,4 +1,5 @@
-import { BuiltInProviderIdSchema, CATALOG_SNAPSHOT } from '@relavium/llm';
+import { BuiltInProviderIdSchema } from '@relavium/llm';
+import { readInstalledModelRoster } from '../engine/published-model-roster.js';
 import {
   parseQualifiedModelReference,
   ProviderRouteIdSchema,
@@ -8,7 +9,6 @@ import {
 import { resolveHomeDir } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
-import { findAccountModelObservations } from '../providers/account-observation.js';
 import { inspectProviderDraft } from '../providers/draft-registry.js';
 import { containsProviderCredentialText } from '../providers/definition-text-safety.js';
 import { writeRecordLines } from '../render/records.js';
@@ -36,11 +36,7 @@ function refuse(
 interface ModelExplanation {
   readonly reference: QualifiedModelReference;
   readonly route: string;
-  readonly source: 'operator-draft' | 'builtin-catalog' | 'account-observation';
-  readonly observedAt?: number;
-  readonly latestRefresh?: 'complete' | 'partial' | 'failed' | 'unsupported';
-  readonly approvalState?: 'reviewed' | 'policy_expired' | 'policy_unchecked';
-  readonly stale?: boolean;
+  readonly source: 'operator-draft' | 'builtin-catalog' | 'published-catalog';
   readonly revision?: number;
   readonly contextTokens?: number;
   readonly maxOutputTokens?: number;
@@ -67,24 +63,15 @@ function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
   if (source === 'operator-draft') {
     ctx.io.writeOut('Route ' + route + ' · Local draft · Revision ' + explanation.revision + '\n');
     ctx.io.writeOut('Model limits shown here are declared by the operator.\n');
-  } else if (source === 'account-observation') {
-    ctx.io.writeOut('Route ' + route + ' · Last complete account listing\n');
-    ctx.io.writeOut('Observed  ' + new Date(explanation.observedAt ?? 0).toISOString() + '\n');
-    if (explanation.stale === true)
-      ctx.io.writeOut('Listing may be stale. Latest refresh ' + explanation.latestRefresh + '.\n');
-    if (explanation.approvalState === 'policy_expired')
-      ctx.io.writeOut('The approved route policy expired.\n');
-    if (explanation.approvalState === 'policy_unchecked')
-      ctx.io.writeOut('Current route policy has not been checked.\n');
   } else {
-    ctx.io.writeOut('Route default · Shipped metadata · Account availability unchecked\n');
+    ctx.io.writeOut('Route ' + route + ' · Published catalog · Account availability unchecked\n');
   }
   ctx.io.writeOut('Context window  ' + (contextTokens ?? 'Unknown') + '\n');
   ctx.io.writeOut('Maximum output  ' + (maxOutputTokens ?? 'Unknown') + '\n');
   if (lifecycle !== undefined) ctx.io.writeOut('Lifecycle  ' + lifecycle + '\n');
   if (replacement !== undefined)
     ctx.io.writeOut('Suggested replacement  ' + displayReference(replacement) + '\n');
-  if (source !== 'builtin-catalog') {
+  if (source === 'operator-draft') {
     ctx.io.writeOut(
       'Inspect this connection with relavium provider explain ' +
         provider +
@@ -119,32 +106,49 @@ export async function modelExplainCommand(
     return refuse(ctx, 'invalid_route', 'Use a valid route ID.');
   }
   const route = checkedRoute?.data;
-  if (BuiltInProviderIdSchema.safeParse(reference.provider).success) {
-    if (route !== undefined && route !== 'default')
+  const directory = globalConfigDir(resolveHomeDir({}));
+  const roster = readInstalledModelRoster(directory, Date.now());
+  const publication = roster.definitions.find(({ id }) => id === reference.provider);
+  if (roster.catalogProviderIds.has(reference.provider)) {
+    const matches =
+      publication?.models?.filter(
+        (model) =>
+          model.id === reference.model &&
+          (route === undefined || (model.route ?? 'default') === route),
+      ) ?? [];
+    if (matches.length > 1) {
+      const routes = matches.map((model) => model.route ?? 'default').sort();
       return refuse(
         ctx,
-        'route_not_found',
-        'The shipped provider catalog has one route named default.',
+        'ambiguous_route',
+        'Select one model route with --route. Available routes: ' + routes.join(', ') + '.',
+        { routes },
       );
-    const found = Object.hasOwn(CATALOG_SNAPSHOT, reference.model)
-      ? CATALOG_SNAPSHOT[reference.model]
-      : undefined;
-    if (found?.provider !== reference.provider)
+    }
+    const found = matches[0];
+    if (found === undefined)
       return refuse(
         ctx,
         'model_not_found',
-        'The shipped catalog has no model with this exact provider and ID.',
+        'The published catalog has no model with this exact provider and ID.',
       );
     return show(ctx, {
       reference,
-      route: 'default',
-      source: 'builtin-catalog',
-      ...(found.contextWindowTokens > 0 ? { contextTokens: found.contextWindowTokens } : {}),
-      ...(found.maxOutputTokens > 0 ? { maxOutputTokens: found.maxOutputTokens } : {}),
+      route: found.route ?? 'default',
+      source: BuiltInProviderIdSchema.safeParse(reference.provider).success
+        ? 'builtin-catalog'
+        : 'published-catalog',
+      ...(found.limits?.context_tokens === undefined
+        ? {}
+        : { contextTokens: found.limits.context_tokens }),
+      ...(found.limits?.max_output_tokens === undefined
+        ? {}
+        : { maxOutputTokens: found.limits.max_output_tokens }),
+      ...(found.status === undefined ? {} : { lifecycle: found.status }),
+      ...(found.replacement === undefined ? {} : { replacement: found.replacement }),
     });
   }
 
-  const directory = globalConfigDir(resolveHomeDir({}));
   const inspected = await inspectProviderDraft(
     directory,
     reference.provider,
@@ -177,31 +181,21 @@ export async function modelExplainCommand(
       {},
       EXIT_CODES.workflowFailed,
     );
-  const models = (draft.definition.models ?? []).filter(({ id }) => id === reference.model);
-  const declared = new Map(models.map((model) => [model.route ?? 'default', model]));
-  const cache =
-    route !== undefined && declared.has(route)
-      ? { kind: 'ok' as const, entries: [] }
-      : findAccountModelObservations(directory, draft, reference.model);
-  const observations = cache.kind === 'ok' ? cache.entries : [];
-  const routes = [
-    ...new Set([...declared.keys(), ...observations.map((entry) => entry.route)]),
-  ].sort();
-  if (routes.length === 0) {
-    if (cache.kind === 'unavailable')
-      return refuse(
-        ctx,
-        'cache_unavailable',
-        'Account observations could not be read. Check the registry or re-import the definition.',
-        {},
-        EXIT_CODES.workflowFailed,
-      );
+  if (draft.catalogManaged)
     return refuse(
       ctx,
       'model_not_found',
-      'No local declaration or account listing has this exact model ID.',
+      'No current published model has this exact provider and ID.',
     );
-  }
+  const models = (draft.definition.models ?? []).filter(({ id }) => id === reference.model);
+  const declared = new Map(models.map((model) => [model.route ?? 'default', model]));
+  const routes = [...declared.keys()].sort();
+  if (routes.length === 0)
+    return refuse(
+      ctx,
+      'model_not_found',
+      'No published or locally declared model has this exact ID.',
+    );
   if (route === undefined && routes.length > 1)
     return refuse(
       ctx,
@@ -209,48 +203,11 @@ export async function modelExplainCommand(
       'Select one model route with --route. Available routes: ' + routes.join(', ') + '.',
       { routes },
     );
-  const selected = route ?? routes[0];
-  if (selected === undefined)
-    return refuse(
-      ctx,
-      'model_not_found',
-      'No local declaration or account listing has this exact model ID.',
-    );
-  const model = declared.get(selected);
-  if (model === undefined) {
-    const observed = observations.find((entry) => entry.route === selected);
-    if (observed === undefined) {
-      if (cache.kind === 'unavailable')
-        return refuse(
-          ctx,
-          'cache_unavailable',
-          'Could not read account observations for the selected route.',
-          {},
-          EXIT_CODES.workflowFailed,
-        );
-      return refuse(
-        ctx,
-        'model_route_not_found',
-        'This model is available for inspection on: ' + routes.join(', ') + '.',
-        { routes },
-      );
-    }
-    return show(ctx, {
-      reference,
-      source: 'account-observation',
-      route: observed.route,
-      observedAt: observed.observedAt,
-      latestRefresh: observed.latestRefresh,
-      stale: observed.stale,
-      approvalState: observed.approvalState,
-      ...(observed.model.contextTokens === undefined
-        ? {}
-        : { contextTokens: observed.model.contextTokens }),
-      ...(observed.model.maxOutputTokens === undefined
-        ? {}
-        : { maxOutputTokens: observed.model.maxOutputTokens }),
+  const model = declared.get(route ?? routes[0] ?? 'default');
+  if (model === undefined)
+    return refuse(ctx, 'model_route_not_found', 'Available routes: ' + routes.join(', ') + '.', {
+      routes,
     });
-  }
   return show(ctx, {
     reference,
     route: model.route ?? 'default',

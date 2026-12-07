@@ -1,0 +1,362 @@
+import { lstatSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  createSignedCatalogStore,
+  openReadOnlyClient,
+  isOwnedStorageFailure,
+  SignedCatalogStateError,
+  type Db,
+  type ModelCatalogListing,
+} from '@relavium/db';
+import { createProviderDraftStore, ProviderDraftStorageError } from '@relavium/db/provider-drafts';
+import { acceptedTiers, catalogModel, type ModelPricing, type ProviderId } from '@relavium/llm';
+import { isBuiltInLlmProviderId, type BuiltInLlmProviderId } from '@relavium/shared';
+import type { ProviderDefinitionV1 } from '@relavium/shared/provider-definition';
+import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
+
+import { CLI_VERSION } from '../version.js';
+import { containsProviderCredentialText } from '../providers/definition-text-safety.js';
+import { prepareProviderRouteReview, previewProviderRoute } from '../providers/route-preview.js';
+import { isProviderModelRetired } from '../providers/model-lifecycle.js';
+import { sanitizeUntrustedInline } from '../render/sanitize.js';
+import type { ModelPickerEntry } from './model-catalog-view.js';
+import {
+  catalogUptimeMs,
+  readCatalogExecutionAuthority,
+  STRICT_CATALOG_AGE_MS,
+} from './signed-catalog/catalog-install.js';
+import { catalogChannelProfile } from './signed-catalog/catalog-profile.js';
+import { bundledProviderDefinitions } from './signed-catalog/setup-proposals.js';
+import { CatalogWireError } from './signed-catalog/wire-json.js';
+
+type PublishedModel = NonNullable<ProviderDefinitionV1['models']>[number];
+type PublishedTariff = { readonly label: string; readonly effectiveFrom: string };
+
+export interface PublishedModelRoster {
+  readonly tariff?: (
+    definition: ProviderDefinitionV1,
+    model: PublishedModel,
+  ) => PublishedTariff | undefined;
+  readonly definitions: readonly ProviderDefinitionV1[];
+  readonly catalogProviderIds: ReadonlySet<string>;
+}
+
+function publishedRoster(
+  packaged: readonly ProviderDefinitionV1[],
+  source: readonly ProviderDefinitionV1[],
+  revocations: readonly { readonly kind: string; readonly id: string }[] = [],
+  activeProviders: readonly ProviderDefinitionV1[] = [],
+  savedCatalogIds: readonly string[] = [],
+): PublishedModelRoster {
+  const revoked = new Set(revocations.map(({ kind, id }) => kind + ':' + id));
+  return {
+    // Keep identities that are withdrawn or missing from a current generation catalog-owned.
+    catalogProviderIds: new Set([
+      ...packaged.map(({ id }) => id),
+      ...source.map(({ id }) => id),
+      ...activeProviders.map(({ id }) => id),
+      ...savedCatalogIds,
+      ...revocations.flatMap(({ id }) => id.split('/', 1)),
+    ]),
+    definitions: source
+      .filter(
+        (definition) =>
+          !revoked.has('provider:' + definition.id) && !containsProviderCredentialText(definition),
+      )
+      .map((definition) => ({
+        ...definition,
+        ...(definition.models === undefined
+          ? {}
+          : {
+              models: definition.models.filter(
+                ({ route = 'default', id }) =>
+                  !revoked.has('route:' + definition.id + '/' + route) &&
+                  !revoked.has('model:' + catalogDeploymentId(definition.id, route, id)),
+              ),
+            }),
+      })),
+  };
+}
+
+export function readPublishedModelRoster(
+  db: Db | undefined,
+  directory: string | undefined,
+  now: number,
+): PublishedModelRoster {
+  const packaged = bundledProviderDefinitions();
+  const profile = catalogChannelProfile('stable');
+  if (db === undefined)
+    return { definitions: packaged, catalogProviderIds: new Set(packaged.map(({ id }) => id)) };
+  let savedCatalogIds: readonly string[] = [];
+  try {
+    savedCatalogIds = createProviderDraftStore(db).catalogManagedIds();
+  } catch (cause) {
+    if (!(cause instanceof ProviderDraftStorageError) && !isOwnedStorageFailure(cause)) throw cause;
+  }
+  if (profile === undefined || directory === undefined)
+    return {
+      definitions: packaged,
+      catalogProviderIds: new Set([...packaged.map(({ id }) => id), ...savedCatalogIds]),
+    };
+  try {
+    const trust = readCatalogExecutionAuthority({
+      directory: join(directory, 'catalog-objects'),
+      store: createSignedCatalogStore(db),
+      policy: { ...profile, clientVersion: profile.clientVersion ?? CLI_VERSION },
+      now: () => now,
+      uptimeMs: catalogUptimeMs,
+      signal: new AbortController().signal,
+    });
+    const roster = publishedRoster(
+      packaged,
+      trust === undefined ? packaged : (trust.selected?.providerDefinitions ?? []),
+      trust?.revocations,
+      trust?.active?.providerDefinitions,
+      savedCatalogIds,
+    );
+    if (
+      trust?.active === undefined ||
+      trust.selected === undefined ||
+      now - trust.active.admittedAt > STRICT_CATALOG_AGE_MS
+    )
+      return roster;
+    const { active, selected } = trust;
+    const store = createSignedCatalogStore(db);
+    return {
+      ...roster,
+      tariff: (definition, model) => {
+        const routeId = model.route ?? 'default';
+        const route = previewProviderRoute(definition, routeId);
+        if (route === undefined) return undefined;
+        const deployment = catalogDeploymentId(definition.id, routeId, model.id);
+        if (!selected.hasRoute(route.routeKey, deployment)) return undefined;
+        const effective = store.price(active.manifest.channel, deployment, route.routeKey, now);
+        if (
+          effective === undefined ||
+          effective.manifestSha256 !== active.manifest.manifestSha256 ||
+          !active.hasCandidate(route.routeKey, deployment, effective.candidateSha256) ||
+          (effective.kind === 'review' && effective.enforceable !== true)
+        )
+          return undefined;
+        const rate = effective.price;
+        if (rate === undefined) return undefined;
+        const input = rate.rates.find(({ meter }) => meter === 'input_tokens');
+        const output = rate.rates.find(({ meter }) => meter === 'output_tokens');
+        return {
+          label:
+            input?.per === 1_000_000 && output?.per === 1_000_000
+              ? `${input.amount} / ${output.amount} ${rate.unit} per 1M · signed catalog`
+              : `${rate.unit} schedule · signed catalog`,
+          effectiveFrom: rate.effectiveFrom,
+        };
+      },
+    };
+  } catch (cause) {
+    if (
+      cause instanceof CatalogWireError ||
+      cause instanceof SignedCatalogStateError ||
+      isOwnedStorageFailure(cause)
+    )
+      return publishedRoster(packaged, [], [], [], savedCatalogIds);
+    throw cause;
+  }
+}
+
+/** Offline inspection of the same roster used by both model lists. */
+export function readInstalledModelRoster(directory: string, now: number): PublishedModelRoster {
+  const path = join(directory, 'history.db');
+  if (lstatSync(path, { throwIfNoEntry: false })?.isFile() !== true)
+    return readPublishedModelRoster(undefined, directory, now);
+  try {
+    const reader = openReadOnlyClient(path);
+    try {
+      return readPublishedModelRoster(reader.db, directory, now);
+    } finally {
+      reader.sqlite.close();
+    }
+  } catch (cause) {
+    if (isOwnedStorageFailure(cause)) return publishedRoster(bundledProviderDefinitions(), []);
+    throw cause;
+  }
+}
+
+export function publishedRouteModelIds(
+  roster: PublishedModelRoster,
+  provider: string,
+  route: string,
+  routeKey?: string,
+): ReadonlySet<string> | undefined {
+  if (!roster.catalogProviderIds.has(provider)) return undefined;
+  const definition = roster.definitions.find(({ id }) => id === provider);
+  if (
+    routeKey !== undefined &&
+    (definition === undefined || previewProviderRoute(definition, route)?.routeKey !== routeKey)
+  )
+    return new Set<string>();
+  return new Set(
+    definition?.models?.filter((model) => (model.route ?? 'default') === route).map(({ id }) => id),
+  );
+}
+
+/** Catalog membership binds to the publishing route, and local connections retain their declarations. */
+export function permitsPublishedRouteModel(
+  roster: PublishedModelRoster,
+  definition: ProviderDefinitionV1,
+  route: string,
+  model: string,
+): boolean {
+  if (!roster.catalogProviderIds.has(definition.id)) return true;
+  const published = roster.definitions.find(({ id }) => id === definition.id);
+  if (
+    published?.models?.some(
+      ({ id, route: declared = 'default' }) => id === model && declared === route,
+    ) !== true
+  )
+    return false;
+  const expected = previewProviderRoute(published, route);
+  return (
+    expected !== undefined &&
+    expected.routeKey === previewProviderRoute(definition, route)?.routeKey
+  );
+}
+
+interface PublishedBuiltInInput {
+  readonly roster: PublishedModelRoster;
+  readonly observations: readonly ModelCatalogListing[];
+  readonly providerSlug: (id: string) => string;
+  readonly keyedProviders?: ReadonlySet<ProviderId>;
+  readonly prices?: ReadonlyMap<string, ModelPricing>;
+  readonly endpointBaseIdentity?: ((id: ProviderId) => string | undefined) | undefined;
+  readonly now: number;
+}
+
+const NATIVE_WIRE = {
+  anthropic: { protocol: 'anthropic-messages', path: '/v1', auth: 'x-api-key' },
+  deepseek: { protocol: 'openai-chat', path: '', auth: 'bearer' },
+  gemini: { protocol: 'gemini', path: '/v1beta', auth: 'x-goog-api-key' },
+  openai: { protocol: 'openai-chat', path: '', auth: 'bearer' },
+} as const;
+
+/** The native selector cannot bind a named route or change the adapter's protocol. */
+function nativePriceMatches(
+  definition: ProviderDefinitionV1,
+  model: PublishedModel,
+  provider: BuiltInLlmProviderId,
+  endpoint: string | undefined,
+): boolean {
+  if (endpoint === undefined || (model.route ?? 'default') !== 'default') return false;
+  const route = prepareProviderRouteReview(definition, 'default');
+  const wire = NATIVE_WIRE[provider];
+  if (route === undefined || route.protocol !== wire.protocol || route.authMode !== wire.auth)
+    return false;
+  const base = new URL(endpoint);
+  const published = new URL(route.target);
+  return (
+    published.origin === base.origin &&
+    published.pathname.replace(/\/$/u, '') === base.pathname.replace(/\/$/u, '') + wire.path
+  );
+}
+
+/** Project published model facts. The native cache can confirm an ID was seen, but has no complete account marker. */
+export function projectPublishedBuiltInModels(
+  input: PublishedBuiltInInput,
+): readonly ModelPickerEntry[] {
+  const seenAt = new Map<string, number>();
+  const hidden = new Set<string>();
+  for (const row of input.observations) {
+    const identity = modelIdentity(input.providerSlug(row.providerId), row.modelId);
+    if (!row.visible) hidden.add(identity);
+    if (row.source === 'live' && row.lastRefreshedAt !== undefined)
+      seenAt.set(identity, Math.max(row.lastRefreshedAt, seenAt.get(identity) ?? 0));
+  }
+
+  const entries: ModelPickerEntry[] = [];
+  for (const definition of input.roster.definitions) {
+    const provider = definition.id;
+    if (!isBuiltInLlmProviderId(provider)) continue;
+    const keyed = input.keyedProviders?.has(provider) ?? true;
+    const endpoint = input.endpointBaseIdentity?.(provider);
+    const seen = new Set<string>();
+    const models = definition.models ?? [];
+    const nativeDefaults = new Set(
+      models.filter(({ route }) => route === undefined || route === 'default').map(({ id }) => id),
+    );
+    for (const model of models) {
+      const id = model.id;
+      const identity = modelIdentity(provider, id);
+      if (model.route !== undefined && model.route !== 'default' && nativeDefaults.has(id))
+        continue;
+      if (seen.has(id) || hidden.has(identity) || isProviderModelRetired(model, input.now))
+        continue;
+      seen.add(id);
+      const price = input.prices?.get(id);
+      const override = price?.provider === provider ? price : undefined;
+      const exactNativeRoute = nativePriceMatches(definition, model, provider, endpoint);
+      const tariff =
+        override === undefined && input.roster.tariff !== undefined && exactNativeRoute
+          ? input.roster.tariff(definition, model)
+          : undefined;
+      const nativeModel = catalogModel(id, provider);
+      // Existing built-in adapters have their own qualified model inventory. A new
+      // named-only deployment cannot make an unrecognized model native-callable.
+      const nativeSupported =
+        model.kind === 'chat' && (nativeModel !== undefined || exactNativeRoute);
+      const output = model.limits?.max_output_tokens;
+      const nativeOutput = nativeModel?.maxOutputTokens;
+      const effectiveOutput =
+        output !== undefined && nativeOutput !== undefined && nativeOutput > 0
+          ? Math.min(output, nativeOutput)
+          : output;
+      const nativeTiers = acceptedTiers(provider, nativeModel?.reasoning);
+      const observedAt = keyed ? seenAt.get(identity) : undefined;
+      const features = (['reasoning', 'tools', 'vision'] as const).filter(
+        (feature) => model.capabilities?.[feature] === true,
+      );
+      entries.push({
+        modelId: id,
+        provider,
+        catalogRouteId: model.route ?? 'default',
+        displayName: sanitizeUntrustedInline(model.name ?? id),
+        ...(model.limits?.context_tokens === undefined
+          ? {}
+          : { contextWindowTokens: model.limits.context_tokens }),
+        ...(effectiveOutput === undefined ? {} : { maxOutputTokens: effectiveOutput }),
+        ...(override === undefined
+          ? {
+              effectiveRateLabel: tariff?.label ?? 'No verified catalog tariff for this connection',
+            }
+          : { pricing: override }),
+        ...(tariff === undefined ? {} : { rateEffectiveFrom: tariff.effectiveFrom }),
+        pricingSource: override !== undefined ? 'user' : tariff === undefined ? 'none' : 'catalog',
+        priceKnown: override !== undefined || tariff !== undefined,
+        ...(model.capabilities?.prompt_cache === undefined
+          ? {}
+          : { promptCacheSupported: model.capabilities.prompt_cache }),
+        ...(observedAt === undefined ? {} : { observedAt }),
+        available: keyed && nativeSupported,
+        ...(keyed ? {} : { unavailableReason: 'no-key' }),
+        ...(nativeSupported ? {} : { connectionStatus: 'unsupported' }),
+        deprecated: model.status === 'deprecated',
+        features,
+        effortTiers:
+          model.capabilities?.reasoning === true && model.reasoning !== undefined
+            ? [
+                ...acceptedTiers(provider, {
+                  ...(model.reasoning.effortValues === undefined
+                    ? {}
+                    : { effortValues: model.reasoning.effortValues }),
+                  ...(model.reasoning.toggle === undefined
+                    ? {}
+                    : { toggle: model.reasoning.toggle }),
+                }),
+              ].filter((tier) => nativeTiers.has(tier))
+            : [],
+      });
+    }
+  }
+  return entries;
+}
+
+function modelIdentity(provider: string, model: string): string {
+  return provider + '/' + model;
+}

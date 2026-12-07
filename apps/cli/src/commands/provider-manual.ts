@@ -9,7 +9,10 @@ import {
 
 import { resolveHomeDir } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
+import { readInstalledModelRoster } from '../engine/published-model-roster.js';
+import { catalogChannelProfile } from '../engine/signed-catalog/catalog-profile.js';
 import { readCatalogConnectionOffers } from '../engine/signed-catalog/connection-offers.js';
+import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { withCommandLifetime } from '../process/command-lifetime.js';
 import { CliError } from '../process/cli-error.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -42,6 +45,18 @@ export function addCustomProviderCommand(
   )
     return withCommandLifetime(ctx, async (owned) => {
       const directory = globalConfigDir(resolveHomeDir({}));
+      if (catalogChannelProfile('stable') === undefined) {
+        const definition = bundledProviderSetup(provider.data);
+        if (definition !== undefined && (definition.models?.length ?? 0) > 0)
+          return saveProviderProposal(
+            owned,
+            'provider add',
+            validateProviderDefinition(definition),
+            {
+              catalogManaged: true,
+            },
+          );
+      }
       const path = join(directory, 'history.db');
       if (!existsSync(path))
         throw new CliError(
@@ -62,7 +77,9 @@ export function addCustomProviderCommand(
           'invalid_invocation',
           'This provider has no current signed offer. Supply a custom API base and protocol or import a definition.',
         );
-      return saveProviderProposal(owned, 'provider add', validateProviderDefinition(selected));
+      return saveProviderProposal(owned, 'provider add', validateProviderDefinition(selected), {
+        catalogManaged: true,
+      });
     });
   if (
     !provider.success ||
@@ -110,8 +127,14 @@ export async function addManualModelCommand(
       'invalid_invocation',
       'Use the exact provider/model ID and positive context and output limits.',
     );
+  const directory = globalConfigDir(resolveHomeDir({}));
+  if (readInstalledModelRoster(directory, Date.now()).catalogProviderIds.has(model.provider))
+    throw new CliError(
+      'invalid_invocation',
+      'This provider uses the published model roster. Set up a separate custom provider to add a local model.',
+    );
   const found = await inspectProviderDraft(
-    globalConfigDir(resolveHomeDir({})),
+    directory,
     model.provider,
     route.data,
     () => ctx.invocation?.registry.termination !== undefined,
@@ -129,5 +152,5 @@ export async function addManualModelCommand(
   });
   if (definition === undefined)
     throw new CliError('invalid_invocation', 'Choose an existing route and a new model ID for it.');
-  return saveProviderProposal(ctx, 'models add', definition, found.draft);
+  return saveProviderProposal(ctx, 'models add', definition, { expected: found.draft });
 }

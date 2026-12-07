@@ -9,9 +9,10 @@ import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { isProviderModelRetired } from '../providers/model-lifecycle.js';
 import type { ReviewedRouteInspection } from '../providers/reviewed-model-resolver.js';
 import { reviewedModelEffortTiers } from '../providers/route-adapter.js';
-import { prepareProviderRouteReview } from '../providers/route-preview.js';
+import { prepareProviderRouteReview, previewProviderRoute } from '../providers/route-preview.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import type { ModelPickerEntry } from './model-catalog-view.js';
+import type { PublishedModelRoster } from './published-model-roster.js';
 import type { ProviderResolver } from './providers.js';
 
 type DeclaredModel = NonNullable<ProviderDefinitionV1['models']>[number];
@@ -22,24 +23,43 @@ export function readReviewedModelChoices(
   providers: Pick<ProviderResolver, 'inspectReviewedRoute' | 'inspectReviewedDiscoveryRoute'>,
   now: number,
   connectedOnly = false,
+  catalog?: PublishedModelRoster,
 ): readonly ModelPickerEntry[] {
   const inspection = providers.inspectReviewedRoute;
   if (inspection === undefined) return [];
   const observations = createProviderObservationStore(db);
   const entries: ModelPickerEntry[] = [];
+  const byProvider = new Map(catalog?.definitions.map((definition) => [definition.id, definition]));
   for (const { draft, approvals, lifecycle } of createProviderDraftStore(db).list()) {
     if (lifecycle.state === 'removed') continue;
     if (connectedOnly && (lifecycle.state !== 'enabled' || approvals.size === 0)) continue;
     const { definition } = draft;
     if (containsCredentialText(definition)) continue;
+    const published = byProvider.get(definition.id);
+    if (
+      published === undefined &&
+      (draft.catalogManaged || catalog?.catalogProviderIds.has(definition.id))
+    )
+      continue;
+    const localModels = new Map(definition.models?.map((model) => [deploymentKey(model), model]));
     const byRoute = new Map<string, DeclaredModel[]>();
-    for (const model of definition.models ?? []) {
+    for (const model of (published === undefined ? definition.models : published.models) ?? []) {
       const route = model.route ?? 'default';
       const models = byRoute.get(route) ?? [];
       models.push(model);
       byRoute.set(route, models);
     }
     for (const routeId of ['default', ...(definition.routes ?? []).map(({ id }) => id)]) {
+      const models = byRoute.get(routeId);
+      if (models === undefined) continue;
+      if (published !== undefined) {
+        const publishedKey = previewProviderRoute(published, routeId)?.routeKey;
+        if (
+          publishedKey === undefined ||
+          publishedKey !== previewProviderRoute(definition, routeId)?.routeKey
+        )
+          continue;
+      }
       const approval = approvals.get(routeId);
       const reviewed =
         approval?.draftRevision === draft.revision &&
@@ -67,14 +87,16 @@ export function readReviewedModelChoices(
       const account = listingKey === undefined ? undefined : observations.load(listingKey);
       const prices = key?.modelPrices?.(db, now);
       const accountById = new Map(account?.models.map((model) => [model.id, model]));
-      for (const model of byRoute.get(routeId) ?? []) {
+      for (const model of models) {
+        const declared = localModels.get(deploymentKey(model));
         const profile = resolveProviderProfile(definition, routeId, model.id);
+        const publishedProfile =
+          published === undefined ? profile : resolveProviderProfile(published, routeId, model.id);
         const qualified =
           (profile?.protocol === 'openai-chat' || profile?.protocol === 'openai-responses') &&
           profile.compat.usage_layout !== 'evren' &&
           model.kind === 'chat';
         const observed = accountById.get(model.id);
-        accountById.delete(model.id);
         const retired = isProviderModelRetired(model, now);
         const pricing = !qualified || retired ? undefined : prices?.(model.id);
         const needsCreditReview =
@@ -91,31 +113,56 @@ export function readReviewedModelChoices(
               ? 'retired'
               : !qualified
                 ? 'unsupported'
-                : !reviewed
+                : !reviewed || declared === undefined
                   ? 'review'
                   : key === undefined
                     ? listingKey === undefined
                       ? 'connect'
                       : 'listing_only'
-                    : model.capabilities?.streaming !== true
+                    : model.capabilities?.streaming !== true ||
+                        declared.capabilities?.streaming !== true
                       ? 'streaming_required'
                       : model.limits?.context_tokens === undefined ||
-                          model.limits.max_output_tokens === undefined
+                          model.limits.max_output_tokens === undefined ||
+                          declared.limits?.context_tokens === undefined ||
+                          declared.limits.max_output_tokens === undefined
                         ? 'limits_required'
                         : pricing?.selectable === false
                           ? 'price_required'
                           : undefined;
-        const context = restrictiveLimit(model.limits?.context_tokens, observed?.contextTokens);
+        const onAccount =
+          published === undefined ||
+          declared === undefined ||
+          account?.refresh.lastCompleteAt == null ||
+          observed !== undefined;
+        const context = restrictiveLimit(
+          restrictiveLimit(model.limits?.context_tokens, declared?.limits?.context_tokens),
+          observed?.contextTokens,
+        );
         const features = (['reasoning', 'tools', 'vision'] as const).filter(
           (id) => model.capabilities?.[id] === true,
         );
-        const output = restrictiveLimit(model.limits?.max_output_tokens, observed?.maxOutputTokens);
+        const output = restrictiveLimit(
+          restrictiveLimit(model.limits?.max_output_tokens, declared?.limits?.max_output_tokens),
+          observed?.maxOutputTokens,
+        );
+        const approvedTiers =
+          profile === undefined || declared === undefined
+            ? []
+            : reviewedModelEffortTiers(declared, profile);
+        const effortTiers =
+          publishedProfile === undefined
+            ? []
+            : reviewedModelEffortTiers(model, publishedProfile).filter((tier) =>
+                approvedTiers.includes(tier),
+              );
         entries.push({
           modelId: model.id,
           provider: definition.id,
           routeId,
+          ...(published === undefined ? {} : { metadataSource: 'published-catalog' as const }),
           ...(destination === undefined ? {} : { destination }),
-          ...(connectionStatus === undefined && key !== undefined
+          ...(connectionStatus === undefined && onAccount && key !== undefined
             ? {
                 deployment: {
                   provider: definition.id,
@@ -125,7 +172,7 @@ export function readReviewedModelChoices(
                 },
               }
             : {}),
-          displayName: sanitizeUntrustedInline(model.name ?? observed?.name ?? model.id),
+          displayName: sanitizeUntrustedInline(model.name ?? model.id),
           ...(model.alias === undefined ? {} : { alias: model.alias }),
           ...(context === undefined ? {} : { contextWindowTokens: context }),
           ...(output === undefined ? {} : { maxOutputTokens: output }),
@@ -141,33 +188,19 @@ export function readReviewedModelChoices(
             : { rateEffectiveFrom: pricing.effectiveFrom }),
           ...(pricing?.source === undefined ? {} : { routePriceSource: pricing.source }),
           features,
-          effortTiers: profile === undefined ? [] : reviewedModelEffortTiers(model, profile),
+          ...(model.capabilities?.prompt_cache === undefined
+            ? {}
+            : { promptCacheSupported: model.capabilities.prompt_cache }),
+          effortTiers,
           lifecycle: retired ? 'retired' : model.status === 'deprecated' ? 'deprecated' : 'active',
           ...(observed === undefined || account?.refresh.lastCompleteAt == null
             ? {}
             : { observedAt: account.refresh.lastCompleteAt }),
-          available: connectionStatus === undefined,
+          available: connectionStatus === undefined && onAccount,
+          ...(!onAccount && connectionStatus === undefined
+            ? { unavailableReason: 'not-on-key' as const }
+            : {}),
           deprecated: model.status === 'deprecated',
-        });
-      }
-      for (const observed of accountById.values()) {
-        if (containsCredentialText(observed)) continue;
-        entries.push({
-          modelId: observed.id,
-          provider: definition.id,
-          routeId,
-          displayName: sanitizeUntrustedInline(observed.name ?? observed.id),
-          ...(observed.contextTokens === undefined
-            ? {}
-            : { contextWindowTokens: observed.contextTokens }),
-          ...(observed.maxOutputTokens === undefined
-            ? {}
-            : { maxOutputTokens: observed.maxOutputTokens }),
-          connectionStatus: 'declare_model',
-          pricingSource: 'none',
-          priceKnown: false,
-          available: false,
-          deprecated: false,
         });
       }
     }
@@ -175,7 +208,11 @@ export function readReviewedModelChoices(
   return entries;
 }
 
+function deploymentKey(model: DeclaredModel): string {
+  return JSON.stringify([model.route ?? 'default', model.id]);
+}
+
 function restrictiveLimit(declared: number | undefined, observed: number | undefined) {
-  if (declared === undefined) return observed;
+  if (declared === undefined) return undefined;
   return observed === undefined ? declared : Math.min(declared, observed);
 }

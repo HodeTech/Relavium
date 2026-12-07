@@ -17,6 +17,10 @@ import {
   type ReviewedModelDeployment,
 } from '@relavium/shared/provider-definition';
 
+import {
+  permitsPublishedRouteModel,
+  readPublishedModelRoster,
+} from '../engine/published-model-roster.js';
 import { globalConfigDir } from '../config/paths.js';
 import { reviewedModelEffortTiers } from './route-adapter.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
@@ -98,9 +102,12 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
     const opened = openReadOnlyClient(join(directory, 'history.db'));
     try {
       const draft = createProviderDraftStore(opened.db).get(provider);
-      return (draft?.definition.models ?? [])
+      if (draft === undefined) return [];
+      const roster = readPublishedModelRoster(opened.db, directory, Date.now());
+      return (draft.definition.models ?? [])
         .filter((item) => item.id === model)
-        .map(({ route }) => route ?? 'default');
+        .map(({ route }) => route ?? 'default')
+        .filter((route) => permitsPublishedRouteModel(roster, draft.definition, route, model));
     } finally {
       opened.sqlite.close();
     }
@@ -118,7 +125,24 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
       return undefined;
     if (selected !== undefined && (selected.provider !== provider || selected.model !== model))
       return undefined;
-    const key = JSON.stringify([provider, model, selected]);
+    let declared: readonly string[];
+    try {
+      declared = declaredRoutes(provider, model);
+    } catch (error) {
+      if (error instanceof ProviderDraftStorageError || isOwnedStorageFailure(error))
+        return undefined;
+      throw error;
+    }
+    const route =
+      selected === undefined
+        ? declared.length === 1
+          ? declared[0]
+          : undefined
+        : declared.includes(selected.route)
+          ? selected.route
+          : undefined;
+    if (route === undefined) return undefined;
+    const key = JSON.stringify([provider, route, model, selected]);
     const saved = cache.get(key);
     if (saved !== undefined) {
       try {
@@ -130,16 +154,6 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
       }
     }
     try {
-      const declared = declaredRoutes(provider, model);
-      const route =
-        selected === undefined
-          ? declared.length === 1
-            ? declared[0]
-            : undefined
-          : declared.includes(selected.route)
-            ? selected.route
-            : undefined;
-      if (route === undefined) return undefined;
       const connection = openReviewedRoute(options, directory, provider, route);
       if (selected !== undefined && selected.routeKey !== connection.routeKey) return undefined;
       const adapter = createGovernedRouteAdapter(connection, model, {

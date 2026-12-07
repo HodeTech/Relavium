@@ -13,6 +13,10 @@ import {
 
 import { resolveHomeDir } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
+import {
+  publishedRouteModelIds,
+  readInstalledModelRoster,
+} from '../engine/published-model-roster.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -20,6 +24,7 @@ import { admitProviderRoute, ProviderRouteAdmissionError } from '../providers/ap
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import {
   discoverApprovedProviderModels,
+  matchPublishedDiscovery,
   recordReviewedProviderModels,
   type RouteDiscovery,
 } from '../providers/route-discovery.js';
@@ -186,8 +191,16 @@ export async function providerRouteDiscoveryCommand(
         throw cause;
       }
     }
-    const discover = () => discoverApprovedProviderModels(connection, signal, owner?.work);
     const startedAt = Date.now();
+    const rosterIds = () =>
+      publishedRouteModelIds(
+        readInstalledModelRoster(directory, Date.now()),
+        identity.provider,
+        identity.route,
+        connection.routeKey,
+      );
+    const discover = () =>
+      discoverApprovedProviderModels(connection, signal, owner?.work, rosterIds());
     const result = await (owner === undefined ? discover() : owner.work.retainWork(discover));
     owner?.assertAdmitting();
     if (
@@ -225,6 +238,12 @@ export async function providerRouteDiscoveryCommand(
     }
     if (result.kind === 'unsupported')
       return refused(owned, action, 'unsupported', EXIT_CODES.invalidInvocation, identity);
-    return displayDiscovery(owned, action, identity, result, saved);
+    return displayDiscovery(
+      owned,
+      action,
+      identity,
+      matchPublishedDiscovery(result, rosterIds()),
+      saved,
+    );
   });
 }

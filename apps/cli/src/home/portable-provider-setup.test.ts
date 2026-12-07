@@ -382,7 +382,7 @@ it.skipIf(process.platform === 'win32').each(['escape', 'keys-saved-elsewhere'] 
       const changed = await drafts.replace(
         { ...previous.draft.definition, base_url: 'https://evren-llmapi.ssyz.org.tr/other' },
         previous.draft,
-        { verifyRegistry: () => true },
+        { verifyRegistry: () => true, catalogManaged: true },
       );
       if (changed.kind !== 'updated') throw new Error('Expected the independent draft revision');
       const route = prepareProviderRouteReview(changed.draft.definition, 'default');
@@ -459,7 +459,7 @@ it
           if (bindingRevisions.length === 1)
             return { kind: 'failed', reason: 'rate_limited', models: [] };
         } else expect(key).toBe('fixture-key-accepted');
-        return { kind: 'complete', models: [{ id: 'fixture/evren-chat', capabilities: {} }] };
+        return { kind: 'complete', models: [{ id: 'gemma-4-31b', capabilities: {} }] };
       });
     try {
       const answers = ['fixture-key-rejected', NATIVE_PROMPT_BACK, 'fixture-key-accepted'];
@@ -555,7 +555,7 @@ it
             return recovery === 'finish-later' ? 'later' : 'key';
           }
           expect(message).toBe('EVREN account checked');
-          expect(details).toContain('The provider listed 1 model for this key.');
+          expect(details).toContain('The provider listed 1 declared model for this key.');
           expect(options.map(({ value }) => value)).toEqual(['done']);
           return 'done';
         },

@@ -170,6 +170,7 @@ describe.skipIf(process.platform === 'win32')('provider rebind', () => {
       db.sqlite.exec('DROP TABLE provider_model_observations');
       db.sqlite.exec('DROP TABLE provider_discovery_refreshes');
       db.sqlite.exec('DROP TABLE operator_provider_identities');
+      db.sqlite.exec('ALTER TABLE provider_definition_drafts DROP COLUMN catalog_managed');
       db.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796606916883');
     } finally {
       db.sqlite.close();

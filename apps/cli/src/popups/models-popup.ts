@@ -245,8 +245,6 @@ export function unavailableModelReason(
       return 'Declare streaming support';
     case 'limits_required':
       return `${provider} · review token limits`;
-    case 'declare_model':
-      return `${provider} · review this discovered model`;
   }
   return entry.unavailableReason === 'no-key'
     ? `no key for ${provider}`

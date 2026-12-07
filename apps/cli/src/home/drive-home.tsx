@@ -1078,6 +1078,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         db: opened.db,
         providers,
         now,
+        directory: globalConfigDir(homeDir),
         uuid,
         ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
       }),

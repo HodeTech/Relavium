@@ -90,20 +90,33 @@ proposals stage operator drafts. The public directory supplies display names
 and counts. The four built-in providers use their native setup and adapters
 after selection from the catalog. A provisioned signed profile supplies
 current offers and withdrawals. **Review catalog setup** reviews updates to
-a catalog connection. Local model declarations and definition imports
-are operator overrides. Packaged catalog definitions expose their
-publisher-managed models through the catalog setup action. Use `/models` to choose a model or
-apply local visibility and preference changes.
+a catalog connection. The selected signed publication or the packaged
+publisher roster supplies exact model IDs for catalog provider connections.
+Account discovery checks access to those IDs. Catalog descriptions,
+wire settings, capabilities, prices, reasoning and cache policies have
+their own evidence and review. The account list does not extend the
+roster. A saved catalog identity stays catalog-managed if a later publication omits it.
+Current catalog rows can appear on an existing connection before its saved
+definition is reviewed again. Starting new work still requires a qualified
+binding. Use a separately registered custom or local connection to maintain
+operator-defined models. Use `/models` to choose a model or apply local
+visibility and preference changes.
 
 Choose a provider and, if offered, the model group for your account. Review the
 supplied destination and enter the API key in the masked field. An account
 check runs when the route declares a model-listing endpoint. The final screen
-reports whether the key was saved or the account was checked. **Choose a model
+reports whether the key was saved or the account was checked. The check
+counts only declared models accessible to that credential. A complete
+account check can mark a catalog model unavailable while retaining its row. **Choose a model
 for new chats** appears after a completed account check when a model meets the
 protocol, streaming, limits and pricing requirements of the reviewed route.
 `/models` shows the outstanding requirements for unavailable models. Listing an account's models grants no
-pricing authority. Credit-priced routes require a qualified tariff and usage
-profile.
+pricing authority. Budgeted use of credit-priced routes requires a qualified
+tariff, usage profile and applicable credit cap. The provider's own token
+quota and reported account balance are separate from that cap. The terminal
+reports a definitive provider credit or quota refusal as a usage limit and
+preserves the chat. An ambiguous provider response retains the unknown
+outcome. See [billing admission](../shared-core/provider-and-model-resolution.md#budget-and-billing-admission).
 
 Escape from the key field returns to destination review. A rejected key offers
 **Replace API key** and **Remove API key**. Restore access to the OS keychain
@@ -112,7 +125,10 @@ for a future check. Selecting a saved catalog connection allows a check with
 its current key or a deliberate replacement. An updated catalog definition
 requires a new review. A signed withdrawal stops approval, credential storage
 and account discovery. An intervening change to the key or connection requires
-another review before using the changed state.
+another review before using the changed state. A native connection can select
+a published model through its existing qualified adapter. A published route
+or quoted tariff describes its own protocol and destination. The native
+adapter's cost path keeps its configured admission basis.
 
 Under **Other connection options**, choose **Use a custom HTTPS address** to
 enter an API address and choose the connection type described by its setup

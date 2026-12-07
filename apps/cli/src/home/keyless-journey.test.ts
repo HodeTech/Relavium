@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 
-import { createClient, createSessionStore, runMigrations } from '@relavium/db';
+import {
+  createClient,
+  createProviderObservationStore,
+  createSessionStore,
+  runMigrations,
+} from '@relavium/db';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import { createProviderKeyStore } from '@relavium/db/provider-keys';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -315,7 +320,12 @@ async function skipFirstRun(p: RootAppProps, notified: readonly string[]): Promi
 it.skipIf(process.platform === 'win32').each([
   { scenario: 'opens only connected EVREN models and keeps the draft', withOpenAI: false },
   { scenario: 'respects an unavailable EVREN default with another key', withOpenAI: true },
-])('a saved EVREN connection $scenario', async ({ withOpenAI }) => {
+  {
+    scenario: 'shows published models before a saved model-less draft is reviewed',
+    withOpenAI: false,
+    modelLess: true,
+  },
+])('a saved EVREN connection $scenario', async ({ withOpenAI, modelLess }) => {
   const home = mkdtempSync(join(tmpdir(), 'relavium-saved-provider-journey-'));
   paths.push(home);
   if (withOpenAI)
@@ -337,7 +347,8 @@ it.skipIf(process.platform === 'win32').each([
     if (scope === undefined || definition === undefined)
       throw new Error('Missing provider fixture');
     const drafts = createProviderDraftStore(opened.db);
-    const staged = drafts.stage(definition);
+    const { models: catalogModels, ...providerSetup } = definition;
+    const staged = drafts.stage(modelLess === true ? providerSetup : definition);
     const route = prepareProviderRouteReview(definition, 'default');
     if (staged.kind !== 'created' || route === undefined) throw new Error('Missing provider route');
     const authority = { kind: 'interactive', credentialSource: 'keychain' } as const;
@@ -363,7 +374,28 @@ it.skipIf(process.platform === 'win32').each([
       guards,
     );
     if (reserved.kind !== 'reserved') throw new Error('Expected a synthetic binding');
-    expect(await keyStore.publish(reserved.write, guards)).toMatchObject({ kind: 'published' });
+    const published = await keyStore.publish(reserved.write, guards);
+    const { providerUuid } = drafts.inspect(definition.id) ?? {};
+    if (published.kind !== 'published' || providerUuid === undefined)
+      throw new Error('Missing persisted account fixture');
+    createProviderObservationStore(opened.db).record(
+      {
+        providerUuid,
+        routeId: 'default',
+        approvalRevision: approved.approval.revision,
+        bindingRevision: published.revision,
+      },
+      {
+        checkedAt: Date.now(),
+        status: 'complete',
+        models: [
+          ...(catalogModels ?? []).map(({ id }) => ({ id, capabilities: {} })),
+          { id: 'auto', capabilities: {} },
+          { id: 'dots-ocr', capabilities: {} },
+        ],
+      },
+      () => {},
+    );
 
     const j = journey(
       undefined,
@@ -398,7 +430,9 @@ it.skipIf(process.platform === 'win32').each([
       expect(
         rows.some((row) => row.reason?.includes('credit tariff and usage verification required')),
       ).toBe(true);
-      expect(rows.some((row) => /gpt-|claude-|gemini-/u.test(row.label))).toBe(false);
+      expect(rows.some((row) => /gpt-|claude-|gemini-|^auto$|^dots-ocr$/u.test(row.label))).toBe(
+        false,
+      );
       popups.input('', { escape: true });
       expect(p.controller.getSnapshot().input.text).toBe('keep this draft');
       expect(j.built).toEqual([]);

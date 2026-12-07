@@ -8,10 +8,14 @@ import {
 } from '@relavium/db';
 
 import {
-  buildMergedCatalog,
+  buildUserPricing,
   type MergedCatalogView,
   type ModelPickerEntry,
 } from './model-catalog-view.js';
+import {
+  projectPublishedBuiltInModels,
+  readPublishedModelRoster,
+} from './published-model-roster.js';
 import { readReviewedModelChoices } from './reviewed-model-catalog-view.js';
 import { createModelRefreshService, type RefreshReport } from './model-refresh.js';
 import type { SessionWorkOwner } from '../chat/session-work-owner.js';
@@ -48,6 +52,7 @@ export function createModelCatalogPort(params: {
   readonly db: Db;
   readonly providers: ProviderResolver;
   readonly now: () => number;
+  readonly directory?: string;
   readonly uuid: () => string;
   readonly workOwner?: SessionWorkOwner;
 }): ModelCatalogPort {
@@ -104,31 +109,42 @@ export function createModelCatalogPort(params: {
         KNOWN_PROVIDER_IDS.filter((id) => providerHasKey(params.providers, id)),
       );
       const now = params.now();
-      const builtIn =
+      const roster = readPublishedModelRoster(params.db, params.directory, now);
+      const observations =
         scope === 'connected' && keyedProviders.size === 0
-          ? { entries: [], refreshedAt: undefined }
-          : buildMergedCatalog({
-              rows: catalogStore
-                .listAll()
-                .filter(
-                  (row) =>
-                    scope === 'all' ||
-                    keyedProviders.has(slugByUuid.get(row.providerId) ?? row.providerId),
-                ),
-              providerSlug: (uuid) => slugByUuid.get(uuid) ?? uuid,
+          ? []
+          : catalogStore
+              .listAll()
+              .filter(
+                (row) =>
+                  scope === 'all' ||
+                  keyedProviders.has(slugByUuid.get(row.providerId) ?? row.providerId),
+              );
+      const providerSlug = (uuid: string) => slugByUuid.get(uuid) ?? uuid;
+      let refreshedAt: number | undefined;
+      for (const row of observations) {
+        if (row.source === 'live' && row.lastRefreshedAt !== undefined)
+          refreshedAt = Math.max(refreshedAt ?? row.lastRefreshedAt, row.lastRefreshedAt);
+      }
+      const builtInEntries =
+        scope === 'connected' && keyedProviders.size === 0
+          ? []
+          : projectPublishedBuiltInModels({
+              roster,
+              observations,
+              providerSlug,
               keyedProviders,
+              prices: buildUserPricing({ rows: observations, providerSlug }),
+              endpointBaseIdentity: params.providers.endpointBaseIdentity,
               now,
-            });
+            }).filter((entry) => scope === 'all' || entry.unavailableReason !== 'no-key');
       const reviewed = readReviewedModelChoices(
         params.db,
         params.providers,
         now,
         scope === 'connected',
+        roster,
       );
-      const builtInEntries =
-        scope === 'all'
-          ? builtIn.entries
-          : builtIn.entries.filter(({ unavailableReason }) => unavailableReason !== 'no-key');
       const preferenceByKey = new Map(
         preferences.list().map((row) => [modelPickerPreferenceIdentity(row), row]),
       );
@@ -145,7 +161,7 @@ export function createModelCatalogPort(params: {
           ...(saved.lastSelectedAt === null ? {} : { lastSelectedAt: saved.lastSelectedAt }),
         };
       });
-      return { ...builtIn, entries };
+      return { entries, refreshedAt };
     },
     changePreference: (entry, patch) => {
       workOwner?.assertAdmitting();

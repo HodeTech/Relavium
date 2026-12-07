@@ -164,7 +164,8 @@ pages, 5,000 rows, 2 MiB decoded per page and 10 seconds overall. Treat
 unexpected empty lists and cancellation as non-authoritative. Preserve the
 last complete list and a redacted reason. A vetted complete empty list may
 mark entries inactive if the adapter can prove that response means zero models.
-Portable profiles currently treat an empty payload as inconclusive. A custom
+Portable profiles accept a schema-valid terminal response containing zero model
+records. A missing inventory field or malformed response is inconclusive. A custom
 route with an operator-provisioned environment credential returns listing
 evidence for the invocation. Durable account observations require a versioned
 keychain binding or an explicitly approved no-key loopback route.

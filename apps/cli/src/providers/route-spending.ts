@@ -36,6 +36,7 @@ import { LlmProviderError, makeLlmError, type LlmProvider } from '@relavium/llm'
 import {
   catalogUptimeMs,
   readCatalogExecutionAuthority,
+  STRICT_CATALOG_AGE_MS,
 } from '../engine/signed-catalog/catalog-install.js';
 import {
   catalogChannelProfile,
@@ -55,7 +56,6 @@ import { PROVIDER_ROUTE_DEADLINE_MS } from './route-transport.js';
 
 const PROBE_BILLING_WINDOW_MS = 30_000;
 const ROUTE_QUOTE_ADMISSION_WINDOW_MS = 30_000;
-const STRICT_CATALOG_AGE_MS = 90 * 86_400_000;
 
 function fingerprint(data: unknown): string {
   return createHash('sha256').update(canonicalJson(data), 'utf8').digest('hex');

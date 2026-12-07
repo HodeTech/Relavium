@@ -114,20 +114,16 @@ describe('chat-projection', () => {
     });
 
     it('surfaces the PROVIDER status message for a provider_* / content_filter turn (already secret-scrubbed at the seam)', () => {
-      // The 402 "Insufficient Balance" case: the classifier now maps it to provider_auth (not internal), and the
-      // footer shows the upstream message so the user sees WHY — a provider status line, not a prompt echo.
+      // The footer keeps the upstream account limit distinct from a credential error.
       const auth = formatTurnSummary({
         stopReason: 'error',
         tokensUsed: { input: 0, output: 0 },
-        errorCode: 'provider_auth',
-        errorMessage: '402 Insufficient Balance',
+        errorCode: 'provider_rate_limit',
+        errorMessage: 'Account detail echoed by a provider',
       });
-      expect(auth).toContain('error: provider_auth — 402 Insufficient Balance');
-      for (const code of [
-        'provider_rate_limit',
-        'provider_unavailable',
-        'content_filter',
-      ] as const) {
+      expect(auth).toContain('error: provider_rate_limit — The provider reported a usage limit.');
+      expect(auth).not.toContain('Account detail');
+      for (const code of ['provider_unavailable', 'content_filter'] as const) {
         const line = formatTurnSummary({
           stopReason: 'error',
           tokensUsed: { input: 0, output: 0 },

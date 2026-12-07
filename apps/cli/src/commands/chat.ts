@@ -201,7 +201,7 @@ import {
   type BuiltResumedChatSession,
   type ChatBudgetWarning,
 } from '../chat/session-host.js';
-import { findProjectConfigDir } from '../config/paths.js';
+import { findProjectConfigDir, globalConfigDir } from '../config/paths.js';
 import {
   applyProjectModelDefault,
   operatorModelDefault,
@@ -324,6 +324,7 @@ import {
   formatManagedCommandAttention,
   formatToolCall,
   projectDenialExplanation,
+  providerLimitNotice,
 } from '../render/tui/chat-projection.js';
 import {
   redactSourceExcerpt,
@@ -429,6 +430,7 @@ function buildChatModelsPort(
   opened: OpenedSessionStore,
   providers: ProviderResolver,
   boundModel: string,
+  homeDir: string,
   now: () => number,
   uuid: () => string,
   workOwner?: SessionWorkOwner,
@@ -437,6 +439,7 @@ function buildChatModelsPort(
     ...createModelCatalogPort({
       db: opened.db,
       providers,
+      directory: globalConfigDir(homeDir),
       now,
       uuid,
       ...(workOwner === undefined ? {} : { workOwner }),
@@ -1520,6 +1523,7 @@ async function chatCommandBody(
             opened,
             providers,
             built.agent.model,
+            homeDir,
             now,
             uuid,
             built.workOwner,
@@ -2139,6 +2143,7 @@ async function chatResumeCommandBody(
           opened,
           providers,
           built.agent.model,
+          homeDir,
           now,
           uuid,
           built.workOwner,
@@ -4851,6 +4856,7 @@ async function buildFreshChatWiring(
       deps.opened,
       deps.providers,
       built.agent.model,
+      deps.homeDir,
       deps.now,
       deps.uuid,
       built.workOwner,
@@ -5294,6 +5300,7 @@ async function buildReseatWiring(
       deps.opened,
       deps.providers,
       resumed.agent.model,
+      deps.homeDir,
       deps.now,
       deps.uuid,
       resumed.workOwner,
@@ -6685,6 +6692,8 @@ export function makePlainPrinter(
         let fact = '';
         if (event.error.code === 'context_overflow') {
           fact = ` — ${sanitizeInline(event.error.message)}`;
+        } else if (event.error.code === 'provider_rate_limit') {
+          fact = ` — ${providerLimitNotice(event.error.message)}`;
         } else if (recoveryHints && event.error.code === 'tool_denied') {
           fact = ` — ${projectDenialExplanation(event.error.message)}`;
         }

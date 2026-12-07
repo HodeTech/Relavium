@@ -66,7 +66,13 @@ describe('retained catalog credential changes', () => {
       authorizations.push(request.headers.get('authorization'));
       return Promise.resolve(
         new Response(
-          JSON.stringify({ object: 'list', data: [{ id: 'gpt-fixture', object: 'model' }] }),
+          JSON.stringify({
+            object: 'list',
+            data: [
+              { id: 'gpt-5.4-mini', object: 'model' },
+              { id: 'gpt-upstream-only', object: 'model' },
+            ],
+          }),
           { headers: { 'content-type': 'application/json' } },
         ),
       );
@@ -117,7 +123,7 @@ describe('retained catalog credential changes', () => {
     const f = fixture();
     f.catalogStore.replaceProviderModels(
       f.provider.id,
-      [{ modelId: 'gpt-fixture', displayName: 'Fixture' }],
+      [{ modelId: 'gpt-5.4-mini', displayName: 'Fixture' }],
       1000,
     );
     const original = f.expectCurrent(false);
@@ -130,7 +136,7 @@ describe('retained catalog credential changes', () => {
     expect(providerHasKey(f.resolver, 'openai')).toBe(true);
     const granted = f.expectCurrent(true);
     expect(original.every((entry) => entry.unavailableReason === 'no-key')).toBe(true);
-    expect(granted.some((entry) => entry.modelId === 'gpt-fixture' && entry.available)).toBe(true);
+    expect(granted.some((entry) => entry.modelId === 'gpt-5.4-mini' && entry.available)).toBe(true);
     expect(
       (await f.port.refresh()).providers.find((result) => result.provider === 'openai')?.status,
     ).toBe('refreshed');
@@ -259,7 +265,10 @@ describe('retained catalog credential changes', () => {
     f.policy.allowForInvocation('openai');
     open();
     const second = await settledRows();
-    expect(openai(second).some((row) => row.reason === undefined)).toBe(true);
+    expect(
+      openai(second).some((row) => row.label === 'gpt-5.4-mini' && row.reason === undefined),
+    ).toBe(true);
+    expect(openai(second).some((row) => row.label === 'gpt-upstream-only')).toBe(false);
     expect(f.authorizations).toEqual([`Bearer ${first}`]);
     const secondView = host.getSnapshot();
     const afterRefresh = f.get.mock.calls.length;
