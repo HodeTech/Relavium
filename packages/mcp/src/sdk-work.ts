@@ -37,6 +37,7 @@ export type SdkLaneFactory = (lifetime: SdkLaneLifetime) => Target;
 export interface SdkNativeClose {
   /** Synchronous admission immediately before actual native start entry. */
   readonly beforeStart?: () => void;
+  readonly guardStart?: (start: () => void) => void;
   readonly onStartEntered?: () => void;
   readonly onAcknowledged?: () => void;
 }
@@ -359,27 +360,35 @@ export class SdkTransportOwner {
   }
   start(): Promise<void> {
     this.#assertOpen();
-    let raw: Promise<void>;
-    try /* NOSONAR — S4822: only sync entry proves no native resource; raw.catch below owns async start failure. */ {
+    const entered: { raw?: Promise<void> } = {};
+    let admissionOpen = true;
+    const enter = () => {
+      if (!admissionOpen || this.#startEntered) throw new McpLifetimeError('observer_unavailable');
       this.#nativeClose?.beforeStart?.();
-      // Admission can synchronously request close. No resource may be created after that retirement.
+      // Admission may synchronously close the owner before a resource exists.
       this.#assertOpen();
       this.#startEntered = true;
-      raw = this.work.retainWork(() => this.#base.start());
+      const raw = this.work.retainWork(() => this.#base.start());
+      entered.raw = raw;
+      void raw.catch(() => {
+        // The SDK reports native errors before rejecting start. They still owe actual onclose.
+        if (!this.#nativeErrorSeen) this.#acknowledgeNativeClose();
+      });
+      this.#nativeClose?.onStartEntered?.();
+    };
+    try {
+      const guard = this.#nativeClose?.guardStart;
+      if (guard === undefined) enter();
+      else guard(enter);
+      if (entered.raw === undefined) throw new McpLifetimeError('observer_unavailable');
+      return entered.raw;
     } catch (error) {
-      // The installed native transports throw synchronously only before native construction.
-      this.#acknowledgeNativeClose();
+      // Admission and synchronous pre-construction refusal prove there is no native resource.
+      if (entered.raw === undefined) this.#acknowledgeNativeClose();
       throw error;
+    } finally {
+      admissionOpen = false;
     }
-    void raw.catch(() => {
-      // In SDK 1.29, async spawn/socket failure invokes onerror before rejecting start.
-      // Rejection with no native error callback instead proves constructor/start entry failed
-      // before a native resource existed. A native error always still owes actual onclose.
-      if (!this.#nativeErrorSeen) this.#acknowledgeNativeClose();
-    });
-    // Observe raw start BEFORE a post-entry callback can throw and abandon the caller's join.
-    this.#nativeClose?.onStartEntered?.();
-    return raw;
   }
 
   invoke<T>(

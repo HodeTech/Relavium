@@ -17,6 +17,11 @@ export interface DiscoveredTool {
   readonly inputSchema: JsonSchema;
 }
 
+export interface McpToolListing {
+  readonly tools: readonly DiscoveredTool[];
+  readonly complete: boolean;
+}
+
 export interface McpDiscoveryIdentity {
   readonly protocolVersion: string;
   readonly peerVersion: string;
@@ -57,8 +62,11 @@ export interface McpToolResult {
 export interface McpConnection {
   /** List the server's tools (the `tools/list` round-trip), bounded and cancellable. */
   listTools(signal?: AbortSignalLike): Promise<readonly DiscoveredTool[]>;
+  /** SDK pagination evidence, even if the admitted count lands exactly on the limit. */
+  discoverTools?(signal?: AbortSignalLike): Promise<McpToolListing>;
   /** Live initialization and change-notification state. Absent on synthetic connections. */
   discoveryIdentity?(): McpDiscoveryIdentity | undefined;
+  onToolListChanged?(invalidate: () => void): void;
   installStdioToolAdmission?(admission: McpStdioToolAdmission): boolean;
   /** Invoke one tool by its ORIGINAL (server) name with already-validated arguments. */
   callTool(

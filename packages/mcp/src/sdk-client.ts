@@ -16,12 +16,14 @@ import type { SdkTransportOwner } from './sdk-work.js';
 export class OwnedSdkClient extends Client {
   readonly #owner: SdkTransportOwner;
   #toolListRevision = 0;
+  toolListInvalidation: (() => void) | undefined;
 
   constructor(info: Implementation, owner: SdkTransportOwner) {
     super(info, { capabilities: {} });
     this.#owner = owner;
     this.setNotificationHandler(ToolListChangedNotificationSchema, () => {
       this.#toolListRevision += 1;
+      this.toolListInvalidation?.();
     });
     // The same SDK MethodNotFound response, through its public fallback handler, gives
     // unsupported requests an observable handler lifetime instead of an unowned callback.

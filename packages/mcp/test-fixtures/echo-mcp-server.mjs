@@ -14,6 +14,7 @@
 //
 // Fail-fast: any startup error exits non-zero so the spawning host's fail-loud connect surfaces it.
 import process from 'node:process';
+import { existsSync } from 'node:fs';
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -27,7 +28,7 @@ server.registerTool(
   ({ text }) => ({ content: [{ type: 'text', text }] }),
 );
 
-server.registerTool(
+const addition = server.registerTool(
   'add',
   {
     description: 'Add two integers and return the sum as text.',
@@ -45,3 +46,13 @@ server.registerTool(
 );
 
 await server.connect(new StdioServerTransport());
+
+const trigger = process.argv[2];
+if (trigger !== undefined) {
+  const timer = setInterval(() => {
+    if (!existsSync(trigger)) return;
+    clearInterval(timer);
+    addition.update({ paramsSchema: { a: z.number(), b: z.number(), c: z.number() } });
+  }, 10);
+  timer.unref();
+}

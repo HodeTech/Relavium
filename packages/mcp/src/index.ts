@@ -61,9 +61,15 @@ export {
   overSizedDescription,
   toolDefinitionBytes,
 } from './ingress-bounds.js';
-export { buildServerToolDefs, type ServerToolDefs, type SkippedTool } from './tool-mapping.js';
+export {
+  buildServerToolDefs,
+  namespacedId,
+  type ServerToolDefs,
+  type SkippedTool,
+} from './tool-mapping.js';
 export {
   liveMcpChildPids,
+  isMcpProtocolVersion,
   openStdioConnection,
   setMcpClientVersion,
   type ConnectBound,

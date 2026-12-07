@@ -75,6 +75,9 @@ export interface McpClient {
   readonly skipped: readonly ManagerSkippedTool[];
   /** Available only after complete, unchanged live discovery on a capture-enabled connection. */
   readDiscovery?(serverId: string): McpDiscovery | undefined;
+  /** Revalidate changed live listings only, on a host-selected safe boundary. */
+  refreshDiscovery?(serverId: string, signal?: AbortSignalLike): Promise<McpDiscovery | undefined>;
+  onToolListChanged?(serverId: string, invalidate: () => void): void;
   installStdioToolAdmission?(server: string, admission: McpStdioToolAdmission): boolean;
   /**
    * Tear down every connection (idempotent).
@@ -105,6 +108,32 @@ export interface McpStartupLifecycle {
   readonly onCloseError?: (serverId: string, cause: unknown) => void;
   /** Applies to every actual close, including successful startup and deferred manager entry. */
   readonly budget?: { readonly remainingMs: () => number | undefined };
+}
+
+async function readToolListing(
+  server: McpServerConfig,
+  connection: McpConnection,
+  signal?: AbortSignalLike,
+) {
+  const before = server.captureDiscovery === true ? connection.discoveryIdentity?.() : undefined;
+  const listing =
+    connection.discoverTools === undefined
+      ? { tools: await connection.listTools(signal), complete: true }
+      : await connection.discoverTools(signal);
+  const after = before === undefined ? undefined : connection.discoveryIdentity?.();
+  const identity =
+    listing.complete && after?.toolListRevision === before?.toolListRevision ? after : undefined;
+  return { server, tools: listing.tools, identity };
+}
+
+function completeDiscovery(
+  tools: readonly DiscoveredTool[],
+  identity: McpDiscoveryIdentity | undefined,
+  shaped: ReturnType<typeof buildServerToolDefs>,
+): McpDiscovery | undefined {
+  if (identity === undefined || shaped.skipped.length > 0 || shaped.defs.length !== tools.length)
+    return undefined;
+  return { identity, tools };
 }
 
 export async function startMcpClient(
@@ -230,12 +259,7 @@ export async function startMcpClient(
       try {
         const connection = await server.open(signal, work);
         connections.set(server.id, connection);
-        const before =
-          server.captureDiscovery === true ? connection.discoveryIdentity?.() : undefined;
-        const tools = await connection.listTools(signal);
-        const after = before === undefined ? undefined : connection.discoveryIdentity?.();
-        const identity = after?.toolListRevision === before?.toolListRevision ? after : undefined;
-        return { server, tools, identity };
+        return await readToolListing(server, connection, signal);
       } catch (err) {
         throw err instanceof McpError ? err : new McpConnectError(server.id, { cause: err });
       } finally {
@@ -270,12 +294,8 @@ export async function startMcpClient(
     for (const s of shaped.skipped) {
       skipped.push({ server: server.id, name: s.name, reason: s.reason });
     }
-    if (
-      identity !== undefined &&
-      shaped.skipped.length === 0 &&
-      shaped.defs.length === tools.length
-    )
-      discoveries.set(server.id, { identity, tools });
+    const discovery = completeDiscovery(tools, identity, shaped);
+    if (discovery !== undefined) discoveries.set(server.id, discovery);
   }
 
   const capability: McpCapability = {
@@ -301,20 +321,62 @@ export async function startMcpClient(
     },
   };
 
+  const readDiscovery = (serverId: string): McpDiscovery | undefined => {
+    const discovery = discoveries.get(serverId);
+    const current = connections.get(serverId)?.discoveryIdentity?.();
+    return discovery !== undefined &&
+      current !== undefined &&
+      closing === undefined &&
+      current.toolListRevision === discovery.identity.toolListRevision
+      ? discovery
+      : undefined;
+  };
+  const serverById = new Map(servers.map((server) => [server.id, server]));
+  const refreshes = new Map<string, Promise<McpDiscovery | undefined>>();
+  const attemptedRevision = new Map<string, number>();
+
   return {
     capability,
     toolDefs,
     toolIdsByServer,
     skipped,
-    readDiscovery(serverId) {
-      const discovery = discoveries.get(serverId);
-      const current = connections.get(serverId)?.discoveryIdentity?.();
-      return discovery !== undefined &&
-        current !== undefined &&
-        closing === undefined &&
-        current.toolListRevision === discovery.identity.toolListRevision
-        ? discovery
-        : undefined;
+    readDiscovery,
+    refreshDiscovery(serverId, refreshSignal) {
+      const current = readDiscovery(serverId);
+      if (current !== undefined) return Promise.resolve(current);
+      const pending = refreshes.get(serverId);
+      if (pending !== undefined) return pending;
+      const server = serverById.get(serverId);
+      const connection = connections.get(serverId);
+      const revision = connection?.discoveryIdentity?.()?.toolListRevision;
+      if (
+        server?.captureDiscovery !== true ||
+        connection === undefined ||
+        revision === undefined ||
+        closing !== undefined ||
+        attemptedRevision.get(serverId) === revision ||
+        refreshSignal?.aborted === true
+      )
+        return Promise.resolve(undefined);
+      attemptedRevision.set(serverId, revision);
+      const refresh = readToolListing(server, connection, refreshSignal)
+        .then(({ tools, identity }) => {
+          if (closing !== undefined) return undefined;
+          const discovery = completeDiscovery(
+            tools,
+            identity,
+            buildServerToolDefs(server.id, tools, server.toolsAllowlist),
+          );
+          if (discovery === undefined) discoveries.delete(serverId);
+          else discoveries.set(serverId, discovery);
+          return readDiscovery(serverId);
+        })
+        .finally(() => refreshes.delete(serverId));
+      refreshes.set(serverId, refresh);
+      return refresh;
+    },
+    onToolListChanged(serverId, invalidate) {
+      connections.get(serverId)?.onToolListChanged?.(invalidate);
     },
     installStdioToolAdmission(server, admission) {
       return connections.get(server)?.installStdioToolAdmission?.(admission) === true;
