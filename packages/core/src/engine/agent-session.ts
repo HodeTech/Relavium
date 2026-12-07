@@ -382,7 +382,7 @@ export interface SessionDeps {
   readonly money?: import('./money-durability.js').TurnMoneyPort;
   readonly retainWork?: import('@relavium/llm').FallbackChainOptions['retainWork'];
   /** Resolve an authored provider id to its concrete adapter instance; `undefined` ⇒ a host-wiring gap. */
-  readonly resolveProvider: (providerId: ProviderId) => LlmProvider | undefined;
+  readonly resolveProvider: (providerId: ProviderId, model?: string) => LlmProvider | undefined;
   /** The shared tool registry (1.T) the agent dispatches through (ADR-0037). */
   readonly registry: ToolRegistry;
   /** The registry's tool defs — the source of the LLM-visible schema for the agent's granted tools. */
@@ -2014,7 +2014,7 @@ export class AgentSession {
         input.model !== this.#agent.model)
     )
       return { kind: 'failed', message: 'text perspectives require the active bound turn' };
-    const provider = resolveProviderConnection(this.#deps, this.#agent.provider);
+    const provider = resolveProviderConnection(this.#deps, this.#agent.provider, this.#agent.model);
     if (provider === undefined)
       return { kind: 'failed', message: missingProviderConnection(this.#agent.provider).message };
     if (
@@ -2826,7 +2826,7 @@ export class AgentSession {
   #resolvePlan(): PlanResult {
     if (this.#plan !== undefined) return this.#plan;
     const agent = this.#agent;
-    const primary = resolveProviderConnection(this.#deps, agent.provider);
+    const primary = resolveProviderConnection(this.#deps, agent.provider, agent.model);
     if (primary === undefined) {
       this.#plan = { ok: false, ...missingProviderConnection(agent.provider) };
       return this.#plan;
@@ -2844,7 +2844,7 @@ export class AgentSession {
       { provider: primary, model: agent.model, maxAttempts: SESSION_PRIMARY_MAX_ATTEMPTS },
     ];
     for (const entry of agent.fallback_chain ?? []) {
-      const provider = resolveProviderConnection(this.#deps, entry.provider);
+      const provider = resolveProviderConnection(this.#deps, entry.provider, entry.model);
       if (provider === undefined) {
         this.#plan = { ok: false, ...missingProviderConnection(entry.provider, true) };
         return this.#plan;

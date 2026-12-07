@@ -40,6 +40,11 @@
       "import": "./dist/route-spend.js",
       "default": "./dist/route-spend.js"
     },
+    "./route-spend-basis": {
+      "types": "./dist/route-spend-basis.d.ts",
+      "import": "./dist/route-spend-basis.js",
+      "default": "./dist/route-spend-basis.js"
+    },
     "./signed-catalog": {
       "types": "./dist/signed-catalog.d.ts",
       "import": "./dist/signed-catalog.js",

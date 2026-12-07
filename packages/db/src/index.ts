@@ -81,6 +81,16 @@ export {
   type SignedCatalogKeySet,
   type SignedCatalogReceipt,
 } from './signed-catalog-store.js';
+export {
+  createRouteSpendStore,
+  RouteSpendStateError,
+  type RouteSpendAttempt,
+} from './route-spend-store.js';
+export {
+  createRoutePriceOverrideStore,
+  RoutePriceOverrideError,
+  type RoutePriceScope,
+} from './route-price-override-store.js';
 
 export {
   RunAdmissionContractError,

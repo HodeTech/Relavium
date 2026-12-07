@@ -75,7 +75,12 @@ describe.skipIf(process.platform === 'win32')('approved local provider journey',
                   message: { role: 'assistant', content: requests.length === 1 ? 'pong' : 'ready' },
                 },
               ],
-              usage: { prompt_tokens: 8, completion_tokens: 3, total_tokens: 11 },
+              usage: {
+                prompt_tokens: 8,
+                prompt_tokens_details: { cached_tokens: 0 },
+                completion_tokens: 3,
+                total_tokens: 11,
+              },
             }),
           );
         });
@@ -190,6 +195,8 @@ allow_operations = ["bind", "discover"]
       expect(seen).toHaveLength(0);
       const previous = openExistingRegistryWriter(join(directory, 'history.db'));
       try {
+        previous.sqlite.exec('DROP TABLE route_price_overrides');
+        previous.sqlite.exec('DROP TABLE route_spend_attempts');
         previous.sqlite.exec('DROP TABLE signed_catalog_heads');
         previous.sqlite.exec('DROP TABLE signed_catalog_receipts');
         previous.sqlite.exec('DROP TABLE signed_catalog_key_sets');
@@ -335,6 +342,35 @@ allow_operations = ["bind", "discover"]
       await Promise.resolve();
       expect(requests).toHaveLength(2);
 
+      const rateFile = join(workspace, 'route-price.json');
+      writeFileSync(
+        rateFile,
+        JSON.stringify({
+          provider,
+          route: 'default',
+          model,
+          effectiveFrom: '2026-01-01T00:00:00Z',
+          unit: 'USD',
+          scale: 8,
+          rates: [
+            { meter: 'input_tokens', amount: '1', per: 1_000_000, quantityUnit: 'tokens' },
+            { meter: 'output_tokens', amount: '2', per: 1_000_000, quantityUnit: 'tokens' },
+          ],
+          evidenceRef: 'controlled-route-rate',
+          contextTiers: [],
+        }),
+        { mode: 0o600 },
+      );
+      expect(await run('models.pricing', model, { ...options, provider, rateFile })).toMatchObject({
+        code: 0,
+        result: { status: 'ok', source: 'operator', unit: 'USD' },
+      });
+      expect(await run('provider.probe', provider, { ...options, model })).toMatchObject({
+        code: 0,
+        result: { status: 'ok', evidence: { text: { status: 'pass' } } },
+      });
+      expect(requests).toHaveLength(3);
+
       invalidList = true;
       expect(await run('provider.refresh', provider, options)).toMatchObject({
         code: 1,
@@ -342,6 +378,23 @@ allow_operations = ["bind", "discover"]
       });
       const read = openReadOnlyClient(join(directory, 'history.db'));
       try {
+        expect(
+          read.sqlite
+            .prepare(
+              'SELECT provider, route, model, unit, status, reserved, realized FROM route_spend_attempts',
+            )
+            .all(),
+        ).toEqual([
+          {
+            provider,
+            route: 'default',
+            model,
+            unit: 'USD',
+            status: 'settled',
+            reserved: 51200,
+            realized: 1400,
+          },
+        ]);
         const stored = createProviderObservationStore(read.db).load({
           providerUuid: admitted.providerUuid,
           routeId: 'default',
@@ -374,6 +427,7 @@ allow_operations = ["bind", "discover"]
         { method: 'GET', path: '/v1/models', auth: undefined },
         { method: 'POST', path: '/v1/chat/completions', auth: undefined },
         { method: 'POST', path: '/v1/chat/completions', auth: undefined },
+        { method: 'POST', path: '/v1/chat/completions', auth: undefined },
         { method: 'GET', path: '/v1/models', auth: undefined },
       ]);
 
@@ -396,7 +450,7 @@ allow_operations = ["bind", "discover"]
       await expect(adapter.generate(req, ambient)).rejects.toMatchObject({
         llmError: { kind: 'bad_request', code: 'policy_changed', retryable: false },
       });
-      expect(seen).toHaveLength(6);
+      expect(seen).toHaveLength(7);
     } finally {
       await new Promise<void>((resolve) => {
         server.close(() => resolve());

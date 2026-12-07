@@ -133,7 +133,7 @@ export function takeMediaJobAdmission(job: MediaJobSubmission): BudgetAdmission 
  */
 export interface AgentRunnerDeps {
   /** Resolve an authored provider id to its concrete adapter instance; `undefined` ⇒ a host-wiring gap. */
-  readonly resolveProvider: (providerId: ProviderId) => LlmProvider | undefined;
+  readonly resolveProvider: (providerId: ProviderId, model?: string) => LlmProvider | undefined;
   /**
    * Resolve a canonical model id to its `media_surface` (1.AG Section C, ADR-0045 §1) — the inline-vs-generative
    * routing discriminator, projected from `model_catalog.media_surface`. `'generative'` routes the agent node to
@@ -1227,7 +1227,7 @@ function buildPlanEntries(
   node: AgentNode,
   deps: AgentRunnerDeps,
 ): { ok: true; entries: FallbackPlanEntry[] } | { ok: false; code: ErrorCode; message: string } {
-  const primary = resolveProviderConnection(deps, agent.provider);
+  const primary = resolveProviderConnection(deps, agent.provider, node.model ?? agent.model);
   if (primary === undefined) {
     return { ok: false, ...missingProviderConnection(agent.provider) };
   }
@@ -1256,7 +1256,7 @@ function buildPlanEntries(
     },
   ];
   for (const entry of agent.fallback_chain ?? []) {
-    const provider = resolveProviderConnection(deps, entry.provider);
+    const provider = resolveProviderConnection(deps, entry.provider, entry.model);
     if (provider === undefined) {
       return { ok: false, ...missingProviderConnection(entry.provider, true) };
     }

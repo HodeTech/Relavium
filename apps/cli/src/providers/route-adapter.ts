@@ -184,7 +184,7 @@ export type ProviderTextProbe =
   | { readonly status: 'unsupported' | 'skipped_budget' | 'fail'; readonly reason: string }
   | { readonly status: 'pass'; readonly elapsedMs: number; readonly usage: UsageEvidence };
 
-interface ProbeSpend {
+export interface ProbeSpend {
   readonly providerUuid: string;
   readonly routeKey: string;
   readonly approvalRevision: number;
@@ -195,11 +195,27 @@ interface ProbeSpend {
   readonly signal: AbortSignal;
 }
 
+export interface ProbeSpendLease {
+  readonly markDispatch: () => void;
+  readonly assertCurrent: () => void;
+  readonly finish: (
+    outcome:
+      | { readonly kind: 'unsent' | 'uncertain' }
+      | { readonly kind: 'measured'; readonly usage: UsageEvidence },
+  ) => void;
+}
+
+export interface ProbeSpendRefusal {
+  readonly reason: 'price_admission_unavailable' | 'price_admission_refused';
+}
+
 interface ProbeOptions {
   readonly signal?: AbortSignal;
   readonly work?: LlmInvocationOptions;
   /** Trusted local spending admission, with the current route, quantity caps and deadline. */
-  readonly authorize?: (attempt: ProbeSpend) => Promise<boolean>;
+  readonly authorize?: (
+    attempt: ProbeSpend,
+  ) => Promise<boolean | ProbeSpendLease | ProbeSpendRefusal>;
   readonly transport?: EgressDeps;
 }
 
@@ -212,14 +228,20 @@ export async function runProviderTextProbe(
   if (connection.operation !== 'probe')
     return { status: 'unsupported', reason: 'operation_refused' };
   let dispatched = false;
+  let lease: ProbeSpendLease | undefined;
+  let usage: UsageEvidence | undefined;
   const adapter = buildRouteAdapter(
     {
       ...connection,
-      startConnection: (signal, start) =>
-        connection.startConnection(signal, () => {
+      startConnection: (signal, start) => {
+        signal.throwIfAborted();
+        lease?.markDispatch();
+        return connection.startConnection(signal, () => {
+          lease?.assertCurrent();
           dispatched = true;
           return start();
-        }),
+        });
+      },
     },
     model,
     options.transport,
@@ -272,8 +294,8 @@ export async function runProviderTextProbe(
     if (signal.aborted) return stop();
     connection.assertCurrent(signal);
     const grant = await deadline.race(
-      retain(() =>
-        authorize({
+      retain(async () => {
+        const admitted = await authorize({
           providerUuid: connection.providerUuid,
           routeKey: connection.routeKey,
           approvalRevision: connection.approvalRevision,
@@ -282,11 +304,20 @@ export async function runProviderTextProbe(
           maxInputTokens: PROBE_MAX_INPUT_TOKENS,
           maxOutputTokens,
           signal,
-        }),
-      ),
+        });
+        if (typeof admitted === 'boolean' || 'reason' in admitted) return admitted;
+        if (signal.aborted) {
+          admitted.finish({ kind: 'unsent' });
+          return false;
+        }
+        lease = admitted;
+        return true;
+      }),
     );
     if (grant.outcome === 'deadline') return stop();
     connection.assertCurrent(signal);
+    if (typeof grant.value !== 'boolean')
+      return { status: 'skipped_budget', reason: grant.value.reason };
     if (!grant.value) return { status: 'skipped_budget', reason: 'price_admission_refused' };
     const request: LlmRequest = {
       model,
@@ -299,6 +330,7 @@ export async function runProviderTextProbe(
     const call = await deadline.race(retain(() => adapter.generate(request, '', options.work)));
     if (call.outcome === 'deadline') return stop();
     const result = call.value;
+    usage = result.usage;
     const answer = result.content
       .filter((part) => part.type === 'text')
       .map(({ text }) => text)
@@ -313,7 +345,8 @@ export async function runProviderTextProbe(
   } catch (error) {
     if (signal.aborted) return stop();
     if (error instanceof ProviderRouteAdmissionError) throw error;
-    if (error instanceof LlmProviderError)
+    if (error instanceof LlmProviderError) {
+      usage = error.llmError.usage;
       return {
         status: 'fail',
         reason:
@@ -321,8 +354,16 @@ export async function runProviderTextProbe(
             ? 'outcome_unknown'
             : (error.llmError.code ?? 'provider_refused'),
       };
+    }
     return { status: 'fail', reason: dispatched ? 'outcome_unknown' : 'spend_admission_failed' };
   } finally {
     deadline.dispose();
+    lease?.finish(
+      !dispatched
+        ? { kind: 'unsent' }
+        : usage === undefined
+          ? { kind: 'uncertain' }
+          : { kind: 'measured', usage },
+    );
   }
 }

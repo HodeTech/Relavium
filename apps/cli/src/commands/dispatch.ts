@@ -895,6 +895,10 @@ function buildRefreshAxis(input: CommandInput): {
  * before the db opens); the core is injected in unit tests directly (never touching `~/.relavium/history.db`).
  */
 const executeModelsPricing: CommandExecutor = (input, ctx) => {
+  if (['route', 'rateFile', 'bindingPolicy'].some((key) => input.options[key] !== undefined))
+    return import('./models-route-pricing.js').then(({ modelsRoutePricingCommand }) =>
+      modelsRoutePricingCommand(input, ctx),
+    );
   const args = buildModelsPricingArgs(input); // a bad/absent flag is an invocation fault before any db work
   const { homeDir } = loadResolvedConfig({
     cwd: ctx.global.cwd,

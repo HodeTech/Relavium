@@ -267,6 +267,13 @@
       "when": 1796617124542,
       "tag": "0037_signed_catalog_installation",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1796618755035,
+      "tag": "0038_route_spending_receipts",
+      "breakpoints": true
     }
   ]
 }

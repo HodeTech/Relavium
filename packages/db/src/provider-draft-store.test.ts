@@ -203,6 +203,8 @@ describe('provider draft registry', () => {
 
   it('assigns one stable local identity when a pre-migration approval is reconfirmed', async () => {
     await withRegistry(async (first, second) => {
+      first.sqlite.exec('DROP TABLE route_price_overrides');
+      first.sqlite.exec('DROP TABLE route_spend_attempts');
       first.sqlite.exec('DROP TABLE signed_catalog_heads');
       first.sqlite.exec('DROP TABLE signed_catalog_receipts');
       first.sqlite.exec('DROP TABLE signed_catalog_key_sets');

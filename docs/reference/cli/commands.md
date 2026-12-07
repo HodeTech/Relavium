@@ -2042,6 +2042,11 @@ command manifest.
   form. Exclude it from legacy price flags or `--clear` on the same invocation.
   A rate override can become effective only for that approved deployment.
   It cannot change the billing class or authorize credit spending.
+- A USD text probe can use the current operator price for its approved
+  deployment. The probe records a reservation before dispatch and a receipt
+  when the provider returns usage. A changed approval, credential binding or
+  price revision needs a current review. Read-only account discovery remains
+  available through `provider test`.
 
 An operator can create an editable definition and use the draft commands
 without contacting the provider.

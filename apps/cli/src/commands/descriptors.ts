@@ -1063,6 +1063,19 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         conflicts: [],
         placeholder: 'slug',
       },
+      managedOption('route', '--route', 'id', 'declared route of the imported provider'),
+      managedOption(
+        'bindingPolicy',
+        '--binding-policy',
+        'file',
+        'private operator-owned TOML route policy',
+      ),
+      managedOption(
+        'rateFile',
+        '--rate-file',
+        'file',
+        'dated rate schedule for an exact approved route',
+      ),
       {
         binding: 'input',
         spellings: ['--input-price'],

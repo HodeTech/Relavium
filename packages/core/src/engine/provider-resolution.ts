@@ -24,9 +24,13 @@ export function missingProviderConnection(
 
 /** A portable id must bind to the adapter for that exact identity. */
 export function resolveProviderConnection(
-  dependencies: { readonly resolveProvider: (provider: LlmProviderId) => LlmProvider | undefined },
+  dependencies: {
+    readonly resolveProvider: (provider: LlmProviderId, model?: string) => LlmProvider | undefined;
+  },
   provider: LlmProviderId,
+  model?: string,
 ): LlmProvider | undefined {
-  const adapter = dependencies.resolveProvider(provider);
-  return isBuiltInLlmProviderId(provider) || adapter?.id === provider ? adapter : undefined;
+  if (isBuiltInLlmProviderId(provider)) return dependencies.resolveProvider(provider);
+  const adapter = dependencies.resolveProvider(provider, model);
+  return adapter?.id === provider ? adapter : undefined;
 }

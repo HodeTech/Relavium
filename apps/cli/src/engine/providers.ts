@@ -47,7 +47,7 @@ import { createValidatedFetch, type FetchLike } from './validated-fetch.js';
  * real `@napi-rs/keyring` store.
  */
 export interface ProviderResolver {
-  readonly resolveProvider: (id: ProviderId) => LlmProvider | undefined;
+  readonly resolveProvider: (id: ProviderId, model?: string) => LlmProvider | undefined;
   readonly keyFor: (id: ProviderId) => string;
   /** Boolean-only per-lookup resolution; unexpected native faults propagate. */
   readonly hasKey?: (id: ProviderId) => boolean;

@@ -1,3 +1,9 @@
+import { join } from 'node:path';
+import {
+  isOwnedStorageFailure,
+  openExistingRegistryWriter,
+  RouteSpendStateError,
+} from '@relavium/db';
 import {
   CustomProviderIdentitySchema,
   ProviderRouteIdSchema,
@@ -7,11 +13,12 @@ import {
 import { resolveHomeDir } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
-import { withCommandLifetime } from '../process/command-lifetime.js';
+import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from '../providers/approved-route.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { runProviderTextProbe } from '../providers/route-adapter.js';
+import { authorizeProviderProbeSpend } from '../providers/route-spending.js';
 import { writeRecordLines } from '../render/records.js';
 import type { CommandInput, DispatchContext } from './input.js';
 
@@ -68,26 +75,44 @@ export async function providerRouteProbeCommand(
     await preparePermissionState();
     owner?.assertAdmitting();
     const home = resolveHomeDir({});
+    const directory = globalConfigDir(home);
     try {
       const route = admitProviderRoute({
         ...selected,
         operation: 'probe',
         home,
-        directory: globalConfigDir(home),
+        directory,
         cwd: owned.global.cwd,
         env: owned.io.env,
         ...(typeof policyFile === 'string' ? { policyFile } : {}),
       });
-      const evidence = await runProviderTextProbe(
-        route,
-        selected.model,
-        owner === undefined
-          ? {}
-          : {
-              signal: owner.signal,
-              work: owner.work,
-            },
-      );
+      const evidence = await runProviderTextProbe(route, selected.model, {
+        ...(owner === undefined ? {} : { signal: owner.signal, work: owner.work }),
+        authorize: async (request) => {
+          const resource = acquireCommandResource(owned.commandLifetime, (captureClose) => {
+            const opened = openExistingRegistryWriter(join(directory, 'history.db'), captureClose);
+            return { db: opened.db, close: () => opened.sqlite.close() };
+          });
+          let closeHere = owned.commandLifetime === undefined;
+          try {
+            const grant = await authorizeProviderProbeSpend(route, request, resource.db, directory);
+            if (!closeHere || typeof grant === 'boolean' || 'reason' in grant) return grant;
+            closeHere = false;
+            return {
+              ...grant,
+              finish: (outcome) => {
+                try {
+                  grant.finish(outcome);
+                } finally {
+                  resource.close();
+                }
+              },
+            };
+          } finally {
+            if (closeHere) resource.close();
+          }
+        },
+      });
       if (evidence.status === 'pass') {
         if (owned.global.json)
           writeRecordLines(owned.io, [
@@ -106,7 +131,7 @@ export async function providerRouteProbeCommand(
         token_bounds_unavailable:
           'Review the model context window and output limit before probing.',
         price_admission_unavailable:
-          'Spending admission is unavailable for this probe. Use provider test to verify the account listing.',
+          'Add a reviewed price for this model and route, or use provider test to verify the account listing.',
         price_admission_refused: 'Review the spending policy for the approved model and route.',
         outcome_unknown:
           'The provider did not confirm the outcome. Check the account before repeating the probe.',
@@ -124,6 +149,14 @@ export async function providerRouteProbeCommand(
         selected,
       );
     } catch (cause) {
+      if (cause instanceof RouteSpendStateError || isOwnedStorageFailure(cause))
+        return report(
+          owned,
+          'fail',
+          'accounting_unavailable',
+          'Probe accounting could not be confirmed. Check the route and account before retrying.',
+          selected,
+        );
       if (!(cause instanceof ProviderRouteAdmissionError)) throw cause;
       return report(
         owned,

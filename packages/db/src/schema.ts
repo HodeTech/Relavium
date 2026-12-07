@@ -325,6 +325,90 @@ export const signedCatalogHeads = sqliteTable(
   ],
 );
 
+/** One immutable request basis with an idempotent reservation and terminal charge. */
+export const routeSpendAttempts = sqliteTable(
+  'route_spend_attempts',
+  {
+    invocationId: uuidPk().notNull(),
+    ownerScopeSha256: text('owner_scope_sha256').notNull(),
+    billingScopeSha256: text('billing_scope_sha256').notNull(),
+    provider: text('provider').notNull(),
+    route: text('route').notNull(),
+    model: text('model').notNull(),
+    unit: text('unit').notNull(),
+    scale: integer('scale').notNull(),
+    basisSha256: text('basis_sha256').notNull(),
+    basisJson: text('basis_json').notNull(),
+    cap: integer('cap'),
+    reserved: integer('reserved').notNull(),
+    realized: integer('realized'),
+    outcomeJson: text('outcome_json'),
+    status: text('status', {
+      enum: ['reserved', 'pending_dispatch', 'released', 'settled', 'uncertain'],
+    }).notNull(),
+    createdAt: epochMs('created_at').notNull(),
+    dispatchAt: epochMs('dispatch_at'),
+    finishedAt: epochMs('finished_at'),
+  },
+  (t) => [
+    index('idx_route_spend_cap').on(t.unit, t.billingScopeSha256, t.status),
+    index('idx_route_spend_owner').on(t.ownerScopeSha256, t.createdAt, t.invocationId),
+    check(
+      'route_spend_hash_lengths',
+      sql`length(${t.ownerScopeSha256}) = 64 AND length(${t.billingScopeSha256}) = 64 AND length(${t.basisSha256}) = 64`,
+    ),
+    check('route_spend_basis_bytes', sql`length(CAST(${t.basisJson} AS BLOB)) <= 65536`),
+    check(
+      'route_spend_outcome_bytes',
+      sql`${t.outcomeJson} IS NULL OR length(CAST(${t.outcomeJson} AS BLOB)) <= 8192`,
+    ),
+    check(
+      'route_spend_amounts',
+      sql`${t.scale} BETWEEN 0 AND 8 AND ${t.reserved} BETWEEN 0 AND 9007199254740991 AND
+        (${t.cap} IS NULL OR ${t.cap} BETWEEN 0 AND 9007199254740991) AND
+        (${t.realized} IS NULL OR ${t.realized} BETWEEN 0 AND 9007199254740991)`,
+    ),
+    check(
+      'route_spend_state',
+      sql`(${t.status} = 'reserved' AND ${t.dispatchAt} IS NULL AND ${t.realized} IS NULL AND ${t.finishedAt} IS NULL AND ${t.outcomeJson} IS NULL)
+        OR (${t.status} = 'pending_dispatch' AND ${t.dispatchAt} IS NOT NULL AND ${t.realized} IS NULL AND ${t.finishedAt} IS NULL AND ${t.outcomeJson} IS NULL)
+        OR (${t.status} = 'released' AND ${t.realized} IS NULL AND ${t.finishedAt} IS NOT NULL AND ${t.outcomeJson} IS NOT NULL)
+        OR (${t.status} = 'uncertain' AND ${t.dispatchAt} IS NOT NULL AND ${t.realized} IS NULL AND ${t.finishedAt} IS NOT NULL AND ${t.outcomeJson} IS NOT NULL)
+        OR (${t.status} = 'settled' AND ${t.dispatchAt} IS NOT NULL AND ${t.realized} IS NOT NULL AND ${t.finishedAt} IS NOT NULL AND ${t.outcomeJson} IS NOT NULL)`,
+    ),
+  ],
+);
+
+/** Explicit local price intent, bound to one approval and never rewritten by the catalog. */
+export const routePriceOverrides = sqliteTable(
+  'route_price_overrides',
+  {
+    providerUuid: text('provider_uuid')
+      .notNull()
+      .references(() => operatorProviderIdentities.id),
+    routeId: text('route_id').notNull(),
+    model: text('model').notNull(),
+    revision: integer('revision').notNull(),
+    routeKey: text('route_key').notNull(),
+    approvalRevision: integer('approval_revision').notNull(),
+    bindingRevision: integer('binding_revision').notNull(),
+    priceJson: text('price_json'),
+    sha256: text('sha256').notNull(),
+    createdAt: epochMs('created_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.providerUuid, t.routeId, t.model, t.revision] }),
+    check(
+      'route_price_override_revisions',
+      sql`${t.revision} > 0 AND ${t.approvalRevision} > 0 AND ${t.bindingRevision} >= 0 AND length(${t.routeKey}) = 64 AND length(${t.sha256}) = 64`,
+    ),
+    check(
+      'route_price_override_bytes',
+      sql`${t.priceJson} IS NULL OR length(CAST(${t.priceJson} AS BLOB)) <= 65536`,
+    ),
+  ],
+);
+
 /** A credential stored for one exact review. The route still needs runtime qualification. */
 export const providerRouteBindings = sqliteTable(
   'provider_route_bindings',
