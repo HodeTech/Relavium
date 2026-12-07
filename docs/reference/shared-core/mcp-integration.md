@@ -49,6 +49,7 @@ mcp_servers:
   - id: docs
     transport: http               # http (Streamable HTTP) / websocket use `url` instead of `command`
     url: 'https://docs.example/mcp'   # remote ⇒ must be https/wss
+    # auth: { mode: bearer, secret: docs-access }  # MVP-9 reviewed HTTPS binding
   - id: local-dev
     transport: http
     url: 'http://localhost:4000/mcp'
@@ -60,7 +61,7 @@ mcp_servers:
     connect_timeout_ms: 300000    # raise the connect deadline (any transport; max 600000, ADR-0088 §1.4)
   # 2. BY-NAME `ref` — identity + connection come from a [[mcp_servers]] registration
   - ref: shared-fs                # mutually exclusive with id/transport/command/args/env/url/
-                                  # allow_local_endpoint/connect_timeout_ms
+                                  # allow_local_endpoint/connect_timeout_ms/auth
     tools_allowlist: [read_file]  # the only field allowed alongside `ref`
 ```
 
@@ -471,66 +472,147 @@ it. See [../cli/commands.md](../cli/commands.md).
 - **No opt-in may name a cloud metadata endpoint** ([ADR-0088](../../decisions/0088-the-mcp-boundary-is-hostile.md) §4). Several providers put their instance-metadata service *inside* the private ranges — the IPv4 link-local `169.254.169.254`, AWS's IPv6 `fd00:ec2::254`, Alibaba's `100.100.100.200` — and "private" is precisely what `allow_local_endpoint` lifts. Those addresses are refused whether they are authored directly, reached through an IPv4-mapped or 6to4 tunnel form, or returned by the resolver for an innocuous-looking name.
 - **The local-endpoint opt-in is scoped to the authored `host:port`, and it narrows only** ([ADR-0088](../../decisions/0088-the-mcp-boundary-is-hostile.md) §4). The private-range block and the plaintext permission lift **together, and only** for a target that matches that `host:port` exactly *and* actually resolves to a private address. So an opt-in for `localhost:4000` cannot reach `localhost:6379`, `:5432`, `:22` or a container socket (`SEC-EGRESS-3`), and a server declared local that resolves to a **public** address is refused rather than silently downgraded to plaintext.
 - **A remote `websocket` server is refused at admission** ([ADR-0088](../../decisions/0088-the-mcp-boundary-is-hostile.md) §2.3). The SDK's WebSocket transport accepts a `URL` and nothing else — no `fetch`, no dialer — and parses each frame before any Relavium code sees a byte, so it can carry neither the pin above nor a byte bound. Declaring one is an authored error (exit `2`) naming `http` (Streamable HTTP) as the transport that carries the same server safely. A `websocket` server **with `allow_local_endpoint`** still connects: an unbounded transport must be local and explicitly admitted, which is the same line `stdio` sits on.
-- MCP server credentials are injected from the secret store via a **stdio** server's `env` (e.g. `{{secrets.github_token}}`, resolved from the isolated `mcp-secret:*` namespace) and are **never** written into the workflow file or any event payload. See [../desktop/keychain-and-secrets.md](../desktop/keychain-and-secrets.md). `env` applies to the spawned stdio child only — a network (`http`, its deprecated `sse` alias, or `websocket`) transport has no process to inject into, so `env` is **rejected at parse** there (header-based auth for network MCP servers is a tracked follow-up, [../../roadmap/deferred-tasks.md](../../roadmap/deferred-tasks.md)).
+- MCP server credentials are injected from the secret store via a **stdio** server's `env` (e.g. `{{secrets.github_token}}`, resolved from the isolated `mcp-secret:*` namespace) and are **never** written into the workflow file or any event payload. See [../desktop/keychain-and-secrets.md](../desktop/keychain-and-secrets.md). `env` applies to the spawned stdio child only — a network (`http`, its deprecated `sse` alias, or `websocket`) transport has no process to inject into, so `env` is **rejected at parse** there (the separate Bearer contract is [specified below](#network-authentication) for MVP-9).
 - **A server's tool DEFINITIONS are untrusted content** ([ADR-0088](../../decisions/0088-the-mcp-boundary-is-hostile.md) §7). The engine's `Untrusted<T>` brand covers tool *results*; a `description` and an `inputSchema` are equally attacker-controlled and reach the model in the tool spec itself, which is the channel real "MCP tool poisoning" uses. They are **not** routed through that brand — its guarantee is that a value cannot reach prompt assembly without an explicit unwrap, and a tool definition's whole purpose is to reach the model, so a brand there would imply a property that does not exist. What holds instead: **presentation text is sanitized at discovery** (terminal-control and Trojan-Source bidi bytes are stripped from a `description` before it can reach a render, an approval prompt, a log or the provider), and a **semantic field is never rewritten** — a property name, a `const`/`enum` value or a `required` entry is simultaneously the model-visible schema, the compiled validator's expectation and the wire contract, so one carrying such a byte **drops the tool**, fail-closed. The line is drawn by key: a `description` or `title` — including one nested inside the schema — is cleaned into the copy the provider receives, while any other string, and every property NAME, is semantic. A semantic field is refused on **any** C0/C1 control (a TAB or a NEWLINE included, which a display sanitizer deliberately preserves and which therefore used to slip through) or bidi character. **The model is also told where the text came from**: a discovered tool's description is presented with a line naming it as external-server text (§7.2). The mitigation is advisory where the model itself is what is being steered; that limit is stated rather than papered over.
 - **A local stdio spawn requires the user's consent on that machine** ([ADR-0084](../../decisions/0084-consent-before-a-local-mcp-spawn.md)) — an artifact chooses the program, so the decision cannot belong to the artifact. The fingerprint, the grant store and the shared environment denylist are specified above as a cross-surface contract; a host that spawns without consulting it is the bypass. No credential enters the digest or the grant line.
 - Outbound (workflow-as-MCP) exposure is opt-in per workflow (only those listed in the adapter config are published).
 - All inbound MCP tool calls are schema-validated before dispatch, and tool inputs in events are sanitized — see [built-in-tools.md](built-in-tools.md) and [../contracts/sse-event-schema.md](../contracts/sse-event-schema.md).
 
-## MVP-9 auth, discovery and cancellation (proposed)
+## MVP-9 credential, discovery and authority contract
 
-The [management ADR](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md)
-governs new registration operations and default-agent authority. The
-[CLI management reference](../cli/mcp-management.md) owns entry points and
-outcomes. Existing reviewed transports and stdio behavior remain the baseline
-for compatibility tests.
+[ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md)
+is accepted. Implementation and activation follow the
+[MVP-9 gates](../../roadmap/phases/mvp-9.md#decisions-and-release-gates).
+[CLI commands](../cli/commands.md#mvp-9-mcp-commands) and
+[management](../cli/mcp-management.md) own their respective surfaces.
 
-**Registration and credential custody.** Add a typed mutation for
-operator-global `[[mcp_servers]]` using the existing prepared config writer.
-The preview binds the global file revision and effective candidate. Revalidate
-the entire configuration and effective registration set before atomic
-publication. Use the existing pre- and post-publication outcomes. Reject both
-duplicate names and collisions at the effective MCP tool namespace. Project
-and inline entries keep their existing read and authorship paths.
+### Network authentication
 
-The new network auth form stores a reference only. The allowlisted header is
-`Authorization` with the exact `Bearer {{secrets.<name>}}` template. Its
-authenticated transports are Streamable HTTP and the supported legacy SSE
-path over certificate-validated HTTPS. Check the exact normalized endpoint
-and the binding revision at every credential-bearing request. A continuation
-can carry the credential only on the approved endpoint or an explicitly
-approved same-origin request path bound to that connection. Preserve the
-validated dialer, redirect refusal and existing WebSocket boundary. For
-network auth, an unavailable keychain gives a typed refusal. Existing stdio
-secret resolution retains its documented behavior. Rotation and withdrawal
-invalidate older bindings without emitting identifiers or values in results.
+The configuration and inline agent shapes admit the same closed optional
+`auth` object. Its only mode is `{ mode = "bearer", secret = "<name>" }`.
+The name is a bounded MCP secret identifier of 1–64 lowercase ASCII letters,
+digits and hyphens, beginning with a letter or digit. An omitted `auth` is
+unauthenticated. The by-name agent `ref` form inherits authentication with
+the other connection fields and rejects inline overrides. Include mode, name
+and source identity in the normalized registration fingerprint. Include the
+approved destination binding and current credential revision in the connection
+key, so duplicate IDs with different authority never share a connection.
+Reject duplicates and namespace collisions before any connection is opened.
+The writer contract is in [config](../contracts/config-spec.md#mcp-registration-writes--mvp-9).
 
-**Default-agent grant and cache.** Bind a grant to the approved host scope,
-registration revision, effective endpoint or stdio proof, credential revision
-when present, and selected tool ids with canonical schema digests. A route
-or schema change requires new approval for affected tools. A project config,
-server description and cached observation supply no additional authority.
-Re-check the relevant grant and connection immediately before dispatch.
-Use the same check for dynamically registered tool definitions, the
-lower-level `mcp_call` entry and every alias for a server. An agent-owned
-tool label cannot select a credential binding. Withdrawal fences future
-calls even when a previously prepared immutable registry still names a tool.
+Bearer is supported over certificate-validated public HTTPS with Streamable
+HTTP or its supported legacy SSE transport. Reject Bearer on stdio, WebSocket,
+plaintext HTTP and any declaration with `allow_local_endpoint`. An
+unauthenticated admitted local server retains its existing transport policy.
+Reject redirects. Qualify continuation paths from the approved connection.
+A continuation may send a credential only to the exact endpoint or another
+explicitly approved same-origin path in that connection's binding. Validate each
+dial and verify the destination and credential revision before constructing
+the header. Any other Authorization source, including a differently cased or
+duplicate field in an option or wrapper, fails admission.
 
-Cache bounded normalized tool descriptors under the operator home for up to
-one hour after complete discovery. Key by transport, endpoint or stdio proof,
-normalized registration revision, credential binding revision, and negotiated
-protocol and peer version. Re-check live initialization, current authority,
-and the cache key before use. Apply the existing schema compiler, size limits
-and presentation rules on load. Persist no credentials, arguments, results,
-live objects or executable grants. Mark partial or stale results separately.
-Expiry, binding change, a tools-list change notification or a transport
-schema-related refusal invalidate the affected cache. Honor invalidation at
-dispatch and rebuild an immutable registry at the next safe boundary.
+Only the host can produce one `Authorization: Bearer <resolved value>` field.
+There is no arbitrary header map or template syntax for network authentication.
+The provisionable network accounts, typed content-free errors, rotation and
+withdrawal are specified in [keychain custody](../desktop/keychain-and-secrets.md#mcp-network-bearer-custody--mvp-9).
+A name in an imported proposal cannot look up an existing account. The
+operator reviews the server source, normalized endpoint and credential name
+and provisions or explicitly approves the exact active binding through a
+trusted local surface. A headless check can reuse already recorded authority.
 
-**Cancellation.** Preserve the existing signal path through the manager and
-adapter. Exercise the real Home and shell calls with one admitted in-flight
-invocation and simultaneous completion. A pre-dispatch cancellation sends
-no call. After dispatch, transmit the applicable request cancellation through
-the SDK and distinguish local cancellation from a remotely confirmed outcome.
-Late responses never reopen the operation. Follow the existing no-replay
-policy for possible side effects. [MCP cancellation specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)
+### Built-in chat agent attachments
+
+Keep a private, versioned SQLite authority store at
+`~/.relavium/mcp-authority.db` with the operator directory's verified ownership
+and private file permissions. Its history and current state are independent of
+config, run history, stdio spawn consent and the cache. Use the shared native
+ownership and storage boundaries. A restored or copied authority store needs
+fresh confirmation before it can authorize dispatch. An unreadable or invalid
+store cannot authorize execution. Inspection reports a repair. The
+[database reference](database-schema.md#mcp-authority-store--mvp-9) owns storage
+constraints and the atomic revision check.
+
+An attachment identity includes the verified registration source and name,
+its revision, the canonical project root identity where applicable, the
+normalized endpoint or stdio spawn proof, credential binding revision where
+present, and selected exact tool IDs with canonical input-schema digests.
+`operator` scope is available for operator-global registrations. `project`
+scope is keyed to the admitted workspace or repository root by canonical path
+and local identity. It can bind a reviewed project registration or narrow a
+global one to that project. Opening a clone, symlink alias to a different
+root or copied registry cannot transfer the grant. Project layers never store
+an attachment or unattended decision. Persist a separately revocable unattended
+decision referencing the exact attachment revision and selected network tools.
+
+Before dispatch, verify the current registration, connection and binding,
+live tool identity/schema, effective mode and exact scope. Use one host
+admission check for dynamic names, aliases and `mcp_call`. Resolve aliases
+only through the immutable, admitted discovery map. A removed, disabled or
+changed registration fences new dispatch immediately. Detach and removal
+append a withdrawal, including for dependent unattended permissions. Disable
+suspends the registration and withdraws its unattended authority. Re-enable
+requires fresh review of affected bindings and attachments. Secret rotation or
+withdrawal invalidates dependent active records. Route, tool schema or stdio
+fingerprint changes require new review of affected tools, while historical
+evidence remains inspectable. Preserve stronger explicit revocations after
+reopen or concurrent edits. Validate revision and authority at the same
+dispatch admission boundary. Give operators an explicit refresh or
+reattach path for stale selections.
+
+Before the [MVP-7/D90 gate](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate)
+closes, network attachments to the built-in chat agent stay inactive in
+every mode. Management can show a gated preview, and cannot commit a network attachment for the built-in chat agent. After the gate closes, a
+separate interactive TTY decision supplies unattended permission. In
+interactive `auto` without that decision, omit the tools from new requests.
+If a stale invocation still names the tool, return a fixed unavailable
+outcome before dispatch. Apply the existing per-call rules in Ask and Accept
+Edits to admitted tools, including their usual approval cards. Plan and
+one-shot policy retain their existing limits. The global Auto risk
+acceptance and reviewer supply no server-specific authority. Apply the final
+MVP-7/D90 policy if it adds a stronger rule.
+
+### Discovery cache and registry boundaries
+
+Store complete normalized discovery evidence under the private operator
+directory `~/.relavium/mcp-cache/v1/`, with one file named by SHA-256 of the
+canonical connection key. Include transport, normalized destination or stdio
+proof, registration and credential revisions, negotiated protocol and peer
+version. Use owner-only directories/files and bounded atomic publication.
+Serialize competing publishers per key and retain the newer complete
+observation. Admit at most the existing discovery count and schema limits,
+a 2 MiB record and 64 retained records per operator. Reclaim expired records
+first, then the oldest observations. A complete result is fresh for at most
+one hour. Use fixed timestamps, reason codes and safe labels to distinguish
+complete, partial, stale and invalid observations. Keep only the complete
+projection in this cache.
+
+Reapply the existing tool schema compiler, semantic refusals, text sanitizer
+and provider-facing source label on both write and load. Persist no secrets,
+arguments, tool results, live connections or grants. Reject linked, corrupt,
+over-limit or incompatible entries as misses. Local management may show a
+miss and a refresh action without opening a connection. Cache corruption
+does not change recorded authority. Authority corruption refuses dispatch.
+
+Keep initialization and spawn consent at the existing session/run boundary.
+A live initialization and fresh tool listing must establish identity and
+schema for new registry assembly and attachment approval. Cache can paint
+local management immediately. Scope validation still precedes provider
+request assembly. If a server notifies `tools/list_changed`, the connection
+changes or a schema-related refusal arrives, invalidate affected observations
+and fence affected calls until fresh validation. Rebuild an immutable registry
+at the next safe boundary. During a healthy connection without a notification,
+an unannounced remote change may remain undetected until explicit refresh,
+reconnect, expiry or a refusal. The host checks the latest admitted live
+schema on every dispatch and retires an older grant as soon as it learns of a
+difference. Lazy connect remains a separate decision.
+
+### Cancellation and outcomes
+
+Use the existing finite signal path through the manager and SDK transport.
+A pre-dispatch cancellation sends no tool call. If a call was dispatched,
+request protocol cancellation where supported and retain the distinction
+between local cancellation and a remotely confirmed outcome. A late response
+cannot reopen the operation. An ambiguous effect stays inspectable and is
+ineligible for automatic retry. Exercise actual CLI entry points with the
+existing SDK transport and a controlled remote fixture.
+[MCP cancellation specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)

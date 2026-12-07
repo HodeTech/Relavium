@@ -57,6 +57,36 @@ A `{{secrets.<name>}}` placeholder in an MCP server's `env` resolves **only** wi
 
 The `llm_providers` table stores an `api_key_keychain_ref` (the `account` identifier) for the provider API key — **never its resolved value**. Historical arbitrary header values remain sensitive and inert under the [canonical provider-header policy](../shared-core/database-schema.md#interim-provider-header-policy). [ADR-0108](../../decisions/0108-provider-headers-stay-gated-until-keychain-custody.md) requires keychain-reference custody before future header activation; the interim gate implements no header-reference namespace or keychain migration.
 
+## MCP network Bearer custody — MVP-9
+
+The [typed auth reference](../shared-core/mcp-integration.md#network-authentication)
+identifies a named proposed binding. After operator review, its provisioned
+value lives only in an isolated `mcp-secret:network:<opaque-id>` OS keychain
+account under a service scoped to the verified local authority store. The
+network resolver accepts only a current approved binding and that account
+family. It has no access to `mcp-secret:<name>` stdio accounts, stdio
+environment fallback, provider credentials or search-provider credentials.
+Supply fresh network credentials. Legacy arbitrary headers and stdio values
+are never promoted to network authority.
+
+Show the provider-independent server identity, normalized HTTPS target and
+credential name in the local review. The host reads the value immediately
+before the admitted header construction. Missing/locked custody, stale
+approval or an unreadable authority store yields a content-free typed
+refusal before egress. Logs, public JSON, list/export views, config,
+IPC and event data contain no values or keychain account identifiers.
+Portable config holds only the typed reference. Only the trusted transport
+can own the resolved header for the authorized request lifetime.
+
+Record a durable intent before writing a new keychain account. Verify
+readback and publish a new immutable binding revision before retiring its
+predecessor. Withdrawal revokes dependent authority before native deletion.
+Defer cleanup when the keychain is inaccessible. Retry cleanup only with
+proven retired, unreferenced custody ownership. After a copied/restored
+authority store, require new local review and fresh provisioning. Follow the
+existing [credential lifecycle and recovery controls](../shared-core/provider-and-model-resolution.md#approval-and-credential-lifecycle)
+where applicable. Stdio keeps its own consent and resolution chain.
+
 ## Encrypted-file fallback — deferred past v1.0
 
 There is **no** encrypted-file key store in v1.0. A headless/CI fallback for environments without an OS keychain is **reserved** for a later release, and when it lands it must use a **proper KDF** (e.g. Argon2id over a user passphrase) — Relavium does **not** hand-roll key derivation, so the earlier machine-secret-XOR scheme is explicitly off the table. For v1.0 the OS keychain is the only key store; where no Secret Service / keychain is available, the app surfaces an error rather than falling back to a hand-rolled file format (see [No silent plaintext fallback](#operational-notes)).

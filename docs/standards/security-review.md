@@ -1254,6 +1254,17 @@ is not exposed. `auto` keeps no per-host or per-server memory and no preview of 
 whichever comes first.** Until then the mode's own copy says what `auto` does. **The reviewer of unit 9 (D96) does not change this exposure**: it is consulted only for a C2 command that `auto` would otherwise ask about,
 so an egress, OS or MCP action is still approved without a card and still never reaches it (S16).
 
+**MVP-9 network activation gate (2026-12-07).**
+[ADR-0193](../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate)
+keeps new built-in network MCP authority unavailable before the recorded
+MVP-7/D90 closure. Its separate local attachment and unattended decision are
+the minimum admission after activation. A cached schema, config entry,
+ordinary Auto acceptance or reviewer approval supplies no such authority.
+Review exact credential destination, registration/credential revision,
+withdrawal, every dispatch alias and the cache ingress. D64 requires the
+separate security sitting. The existing D90 exposure still applies to
+currently admitted authored-agent capabilities.
+
 **Reviewer assurance.** The operator can choose Off, Shadow or On. An eligible approval allows the command with its ordinary authority and can be wrong. The local corpus measures a provider, model, prompt, harness and request configuration together. A stale result reads as `not checked`. See [ADR-0158](../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md#12-where-it-is-shown-and-how-it-is-measured).
 
 **OS confinement: the naming rule.** "Sandbox" already means three things in this repository: the **expression sandbox** that runs `condition`, `transform` and `merge_fn` (the section above), the **`sandboxed` file-scope

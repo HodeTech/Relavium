@@ -659,8 +659,11 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
 9. **MVP-9 — Provider, model and MCP management** (D104, 2026-12-04). The [MVP-9 plan](phases/mvp-9.md)
    owns end-to-end provider and model management in the CLI, from connection and selection through
    catalog publication, pricing, migration, diagnostics, recovery and operational acceptance.
-   Phase 2.6.I keeps MCP servers on the default agent under ADR-0084 consent (MVP-A21),
-   `/mcp`, shell management, MCP header auth and its lifecycle work. The provider flow includes
+   Phase 2.6.I adds explicit MCP attachments for the built-in chat agent (MVP-A21),
+   `/mcp`, shell management, route-bound Bearer custody and lifecycle work.
+   [ADR-0193](../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md)
+   was accepted on 2026-12-07. MVP-7/D90 still gates built-in network MCP activation.
+   ADR-0084 continues to govern stdio spawn consent. The provider flow includes
    the masked `provider set-key` prompt (MVP-A20). On 2026-12-06 the maintainer accepted
    [provider identity](../decisions/0186-provider-identities-resolve-to-approved-routes.md),
    [catalog publication](../decisions/0187-model-catalog-is-independently-published-and-verified.md) and
@@ -686,8 +689,10 @@ remains open and adds ADR-0195 admission/recovery as a prerequisite to ADR-0194 
 launch or general follow-up close-out is qualified yet.
 The product delivery order remains **MVP-7 → MVP-9 → MVP-10**. The maintainer approved
 continuing the [MVP-9 provider and model foundation](phases/mvp-9.md#provider-draft-checkpoint--2026-12-07)
-on `development` after PR #105. The MVP-7 network-policy review still governs the
-MCP integration and product activation gates.
+on `development` after PR #105. The MVP-7/D90 network-policy review remains
+open. It gates built-in network MCP activation and product completion.
+[ADR-0193](../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate)
+permits independent local management and controlled qualification while it is open.
 
 **Owed before v0.2.0 (recorded rulings):** the liveness-1 ruling (a 0.1.x run settled by a newer reconcile, MVP-1
 1b); the superset-safe URL-password reading (A4); the ReDoS vector in a cloned repository's workflow defaults (M8);
@@ -845,8 +850,9 @@ Exit criterion 2: no routine task requires a shell subcommand.
    ADR-0067/0068/0069 and ADR-0071/0072 and close them in the table.
 2. **2.6.G** end to end — tab bar → the three browsers → run detail → node detail. Its config-writing
    permissions step lands **last in G**, behind a security review.
-3. **2.6.I** and **2.6.J**. I's durable tool-list cache **must not precede Wave 2's tool-definition fix**,
-   or a poisoned description becomes persistent. 2.6.M's `web_search` follows I's search-provider config surface.
+3. **2.6.I** and **2.6.J**. I's durable tool-list cache uses Wave 2's tool-definition admission on
+   both write and load. The [MCP cache contract](../reference/shared-core/mcp-integration.md#discovery-cache-and-registry-boundaries)
+   preserves live initialization and keeps lazy connect deferred. 2.6.M's `web_search` follows I's search-provider config surface.
 4. **2.6.L's locale catalog lands LAST**, after the ~24 new screens exist — landing it earlier makes its own
    acceptance uncertifiable at its landing point and guarantees a second sweep. **Closes M2.6-4.**
 
@@ -954,7 +960,7 @@ unanswered**; the remainder sit inline in their own phase-file bullet.
 | D87 | MVP-5 | Trust in instruction files | ✅ **Ruled 2026-11-29 (maintainer):** after the first user approval of a source, ask again **only on a risky change** (invisible characters, a new URL or command line, drift beyond a cumulative budget, a new source, a symlink-target change, or 90 days); low-risk changes load with a one-line notice and an `auto_accept` ledger entry that does not move the approved baseline; headless loads only exactly-approved hashes. [ADR-0151](../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) |
 | D88 | MVP-5 | Notes capture in `auto` | ✅ **Ruled 2026-11-29 (maintainer):** in `auto` a quote-verified note proposal that passes a content gate is saved immediately, visibly and undoably; in other modes, and whenever the gate fails, it goes to an inbox. The risk (a poisoned note persists) is recorded in the ADR with its mitigations (the quote rule, the content gate, rate limits, a downgrade to the inbox after an egress, OS or MCP tool ran, global proposals always to the inbox, deletion and `/notes`); the text of the note is settled by D98. [ADR-0153](../decisions/0153-relavium-keeps-project-and-global-notes.md) |
 | D89 | MVP-5 | Undo and OS confinement | ✅ **Ruled 2026-11-29 (maintainer):** both are built in MVP-5, not deferred; the 2026-12-01 ruling puts the short hosted preflight before the ADR’s implementation decision and the full matrix before Unit 8 closes. A platform with failing evidence stays unavailable. [ADR-0155](../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md), [ADR-0156](../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) |
-| D90 | MVP-5 | Egress, OS and MCP calls in `auto` | ✅ **Ruled 2026-11-29 (maintainer):** `auto` keeps approving them without a card, as today. The exposure is written down in [security-review.md](../standards/security-review.md) and **re-opens before `web_search` (MVP-7) or any network MCP server (MVP-9) is granted to the built-in chat agent**. [ADR-0154](../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) |
+| D90 | MVP-5 | Egress, OS and MCP calls in `auto` | ✅ **Ruled 2026-11-29 (maintainer):** `auto` keeps approving them without a card, as today. The exposure is written down in [security-review.md](../standards/security-review.md) and **re-opens before `web_search` (MVP-7) or any network MCP server (MVP-9) is granted to the built-in chat agent**. [ADR-0154](../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md)  [ADR-0193](../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate) defines the conditional floor and keeps activation gated. |
 | D91 | MVP-5 | Verify commands in `auto` | ✅ **Ruled 2026-11-29 (maintainer):** a test/lint/typecheck/build command asks once per session per family and is silent afterwards; any approved file write in the session suspends family grants and remembered grants (the [ADR-0138](../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md) rule stays). With OS confinement active, `auto` runs the C1 and C2 commands that nobody approved unasked inside it and shows an escalation card for anything that must leave it; commands the person approved run as today (D100). [ADR-0154](../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md), [ADR-0156](../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) |
 | D92 | MVP-5 | Skills | ✅ **Ruled 2026-11-29 (maintainer):** the full set — a catalog in the context region, `/skills`, `use_skill` and `read_skill_file`, and scripts only through normal command cards; project skills sit behind the same content-hash consent as instruction files. [ADR-0152](../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) |
 | D93 | MVP-5 | The product term | ✅ **Ruled 2026-11-29 (maintainer):** **Notes** (project notes and global notes). The agent-YAML `memory:` key keeps meaning the conversation projection policy ([ADR-0095](../decisions/0095-what-an-agent-session-remembers-across-turns.md)). [ADR-0153](../decisions/0153-relavium-keeps-project-and-global-notes.md) |

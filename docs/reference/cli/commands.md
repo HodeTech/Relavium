@@ -2158,3 +2158,52 @@ Stable reason families include `invalid_definition`, `ambiguous_model`,
 For an operational failure, prefer the narrow cause already known at the
 operation boundary. In-process UI actions use the same reasons and never
 derive eligibility from formatted stderr.
+
+## MVP-9 MCP commands
+
+The commands use the same host operations as [Home and chat management](mcp-management.md).
+Activation follows [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md).
+Local reads and dry runs require no credential access or connection. Shell
+flags confer neither spawn consent nor tool authority except through the
+specific consent input documented below.
+
+| Command | Contract |
+|---|---|
+| `relavium mcp list` | List local registrations, source, transport, saved revision, last check, credential and attachment state, unattended decision and next eligible actions. Opening the list does not test a connection. |
+| `relavium mcp add <name> …`, `relavium mcp edit <name> …` | Build a typed candidate for the verified operator file. Edit only the fields supplied. `--dry-run` shows a safe preview and its revision. A non-TTY write requires `--if-revision <revision>`. The first add uses `--if-revision absent` only when the target file is absent. An existing file uses the token from its own preview. |
+| `relavium mcp test <name> [--allow-mcp-stdio <digest>]` | Connect and discover explicitly, within existing consent and bounded transport policy. Runs no tool. A TTY can ask for a missing stdio spawn approval. Non-TTY uses an existing grant or the exact invocation-scoped digest under ADR-0084. Network credentials require an already approved exact binding in non-TTY. |
+| `relavium mcp attach <name> --scope <operator\|project>`, `relavium mcp detach <name> --scope <operator\|project>` | Review or withdraw an exact tool selection. `--tool <id>` is repeatable for attach. A TTY can choose by form. Attach may perform bounded discovery with the same `--allow-mcp-stdio <digest>` as test. Non-TTY attach requires an already approved exact attachment and repeats it idempotently. It cannot create authority or permit unattended use. Non-TTY detach requires `--force` and the current attachment revision via `--if-revision`. |
+| `relavium mcp enable <name>`, `relavium mcp disable <name>`, `relavium mcp remove <name>` | Change an operator registration through the conditional config writer. Non-TTY uses `--if-revision`. Non-TTY removal additionally requires `--force`. Enable prompts for applicable revalidation through management. |
+| `relavium mcp set-secret <name> [--server <name>]`, `relavium mcp remove-secret <name> [--server <name>]` | With `--server`, address the reviewed network binding. Without it, address existing stdio custody. Input uses a masked prompt or the bounded stdin convention. A non-TTY network set requires current local destination approval. Non-TTY remove requires `--force` and the current binding or credential revision via `--if-revision`. Key material never appears in argv. |
+
+Add accepts `--transport <stdio|http|sse|websocket>`. Prefer `http` for
+Streamable HTTP. `sse` is a deprecated compatibility transport. Remote
+WebSocket is refused before publication. An unauthenticated local WebSocket
+requires the explicit supported local endpoint opt-in. Stdio uses
+`--command <path>`, repeatable `--arg <value>` and repeatable
+`--env-secret <variable>=<name>`. Network uses `--url <url>` and the existing
+transport limits. `--connect-timeout-ms <ms>` is bounded by the
+[connect deadlines](../shared-core/mcp-integration.md#connect-and-call-deadlines).
+`--bearer-secret <name>` writes the typed HTTPS authentication reference.
+It conflicts with `--allow-local-endpoint`. Replacing or clearing confirmed
+fields keeps the same publication and fresh-consent rules. Enable and disable
+never change authored project files. Unattended permission is available from
+the management surface after the network policy gate and has its own TTY
+confirmation.
+
+### MCP machine outcomes
+
+Use [the new management envelope](#machine-outcomes-and-exits) with
+`schemaVersion: 1`, canonical `action`, `status` and a stable `reason` on
+non-success. Include the relevant `serverId`, `scope`, `transport`, and
+opaque revision when known. The list returns one envelope with a bounded
+`registrations[]`, including an empty array on a successful empty read.
+Mutations put `draft`, `committed`, `conflict`, `cancelled` or `failed` in
+`outcome`. Keep `status` in `ok|partial|refused|failed`. A dry-run draft,
+completed mutation or cancellation before publication returns status `ok`
+and exit 0. A conflict or missing authority returns `refused` and exit 2.
+A classified storage, transport or ambiguous effect failure returns
+`failed` and exit 1. A partial completed discovery returns `partial` and
+exit 1. A cancellation after commit reports the committed outcome when
+output is deliverable. Existing process signal and infrastructure exits apply.
+Projection never includes credential values, account identifiers or server payloads.

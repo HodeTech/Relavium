@@ -226,6 +226,9 @@ How a workflow run is initiated. Full spec in
 - **MCP (Model Context Protocol)** — the protocol Relavium uses to consume tools
   from, and expose agents as, external tool servers. See
   [reference/shared-core/mcp-integration.md](reference/shared-core/mcp-integration.md).
+- **MCP attachment** — an operator decision granting exact tools from a
+  reviewed registration to the built-in chat agent within a local scope.
+  See [MCP authority](reference/shared-core/mcp-integration.md#built-in-chat-agent-attachments).
 - **McpServerPool** — the engine's pool of live MCP server connections,
   started on demand and kept alive for the session.
 

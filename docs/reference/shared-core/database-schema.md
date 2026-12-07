@@ -2090,3 +2090,30 @@ Test a copied legacy home, a partially completed backfill, competing CLI
 opens, change of key while discovery is in flight, binding publish failure,
 late revocation during install, repeated settlement and false cross-provider
 matches. Exercise the actual store/engine before claiming totals reconcile.
+
+## MCP authority store — MVP-9
+
+The store at `~/.relavium/mcp-authority.db` belongs to the local operator
+and has its own schema version. Use the guarded local SQLite writer with
+verified parent, regular file and sidecar ownership, `0700` directory
+and `0600` database on POSIX, and equivalent verified security on other
+platforms. Refuse authority on an unqualified storage profile. Follow the
+[existing SQLite custody durability controls](provider-and-model-resolution.md#approval-and-credential-lifecycle).
+The store is separate from history and portable configuration.
+
+| Logical table | Key and field responsibilities |
+|---|---|
+| Store identity | Singleton schema version and local physical store identity. Recompute against the verified real owner directory and database identity before use. A copied/restored file or mismatched scope cannot authorize dispatch or keychain cleanup. |
+| MCP registration and destination decisions | Stable source-qualified server identity, scope, revision, normalized registration fingerprint, optional canonical project root identity, approved destination or stdio proof and current state. Record each explicit approval, change, suspension and withdrawal with its own revision. |
+| MCP credential bindings | Stable binding identity and monotonic revision, destination and registration revision, isolated opaque keychain reference, recorded and retired times. Keep one current revision per exact binding. Pending intent and retired cleanup work are recoverable under the same physical scope. |
+| MCP attachments | Identity and revision scoped to the source-qualified server and admitted operator or project root. Persist the exact registration, destination or stdio proof, optional credential revision, and selected tool IDs and canonical schema digests. Attachments and withdrawal records carry no tool content. |
+| MCP unattended decisions | Exact attachment revision, bound network tool set and a separately reviewable active or withdrawn revision. Keep at most one active decision for the same attachment scope and tool set. |
+
+Use one immediate transaction to compare source, physical identity and expected
+revision and append a decision or withdrawal. Live authority derives from the
+latest admitted compatible records. Revocation, edit, disable and rotation
+must fence future dispatch before success is shown, even if a retained
+registry still advertises a tool. Keychain cleanup follows durable revocation.
+No key value, cache descriptor, tool argument, tool result or process object
+enters the authority database. Migration, corruption and restore recovery
+require the same fail-closed registration and [attachment contract](mcp-integration.md#built-in-chat-agent-attachments).

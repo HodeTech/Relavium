@@ -566,3 +566,7 @@ future feature, deferral or claim of merge-commit execution.
 > - **The warning for an unreadable store names the way out.** It reads `warning: ~/.relavium/mcp-consent.ndjson could not be read; every stdio MCP server will be asked about again. Delete the file or move it aside to start a new grant log.` This answers the Negative consequence "a corrupt store costs a prompt, every time, until it is repaired": the repair is now named where the cost is reported.
 >
 > The reference description is [mcp-integration.md](../reference/shared-core/mcp-integration.md#the-grant-store).
+
+## MCP management amendment — 2026-12-07
+
+[ADR-0193](0193-mcp-registration-and-default-agent-authority-are-separate.md) adds a separate operator-local store for MCP attachments and a separate discovery cache. Neither changes this ADR’s local spawn consent. Connection and consent remain at the session or run startup boundary. Lazy connect remains deferred.

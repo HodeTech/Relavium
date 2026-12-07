@@ -251,9 +251,10 @@ command = "npx -y @modelcontextprotocol/server-filesystem"
 args = ["--root", "~/projects"]
 autostart = true                   # accepted, reserved for a future always-on pool — NOT acted on in 2.R (a server connects on demand)
 # url = "https://host/mcp"         # for transport = http (Streamable HTTP); a `websocket` server uses wss://
-# env = { TOKEN = "{{secrets.github_token}}" }   # stdio only — resolved from the isolated mcp-secret:* keychain, injected into the spawned child; rejected on a network transport (header-auth is a follow-up)
+# env = { TOKEN = "{{secrets.github_token}}" }   # stdio only — resolved from the isolated mcp-secret:* keychain, injected into the spawned child; rejected on a network transport (network Bearer uses the MVP-9 auth reference below)
 # allow_local_endpoint = true      # opt into a private/loopback url (network transports only, ADR-0053 §3)
 # connect_timeout_ms = 180000      # raise this server's connect deadline (any transport; max 600000, ADR-0088 §1.4)
+# auth = { mode = "bearer", secret = "docs-access" }  # MVP-9, reviewed public HTTPS binding only
 ```
 
 A `transport = "http"` / `"websocket"` registration requires a `url` (`http(s)` for `http`, `ws(s)` for
@@ -312,6 +313,41 @@ A config file is committed to a repository; a grant is not.
 > unchanged; no post-rename failure is described as rollback. Two documented tradeoffs: re-serialization
 > **drops comments and key ordering** in `config.toml` (the global file is a preference store, not a
 > hand-curated artifact — project/workspace files are never written by the tool); [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md) checks the exact source revision before staging and again immediately before rename. Observed conflicts refuse the write. An independent writer can still change the file between the comparison and rename.
+
+### MCP registration writes — MVP-9
+
+[ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md)
+adds a closed operation for creating, editing, enabling, disabling or
+removing a typed operator registration. It targets only the verified
+`~/.relavium/config.toml`. An alternate `--config` can supply read context.
+It cannot redirect this writer, even to another operator file. Refuse a
+mutation requested with an alternate target. Project and workspace sources
+remain authored and read-only. Their entries can be copied into the operator
+file under a fresh name through explicit review.
+
+Prepare a candidate from the strict parsed file and expose an opaque revision
+bound to the admitted file identity and SHA-256 of its exact source bytes.
+The token `absent` represents verified absence at the designated path.
+Compare the exact source and identity at preparation and at publication.
+For a previously absent target, publish with exclusive creation. Cooperating
+MCP writers serialize the compare and publish sequence for the canonical
+target. Use the existing prepared writer's atomic publication and outcome
+rules, including the [external editor comparison window](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md).
+Refuse a stale token, unsafe path or a target owner/mode change. Report the
+durable publication outcome on cancellation when deliverable.
+
+Strictly validate the entire emitted file and effective registration union
+immediately before publication. Reject duplicate names and namespace
+collisions in the active scope. Preserve supported unrelated config values.
+The preview expressly discloses that TOML reserialization drops comments and
+ordering in the operator file. Never rewrite an authored project or workspace.
+Managed edits only accept closed typed connection fields. Reject credential
+literals, arbitrary headers and recognizable secret values in command arguments
+and environment values. Use named references for credentials under the
+[network authentication contract](../shared-core/mcp-integration.md#network-authentication)
+and the existing stdio secret syntax. `auth` is an optional closed Bearer
+reference on the registration shape. Durable authority belongs to the
+[operator authority store](../shared-core/mcp-integration.md#built-in-chat-agent-attachments).
 
 ## `project.toml` / `workspace.toml` (project) — keys
 

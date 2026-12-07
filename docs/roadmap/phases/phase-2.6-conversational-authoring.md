@@ -786,28 +786,21 @@ config (there is no `relavium mcp` command at all; the only runtime visibility i
   ("N new models from `<provider>` — curate via `/settings`"), so the picker never silently re-floods after
   the user has deliberately narrowed it. Decide here, since `/providers add` is where a provider's live
   model list first lands.
-- **`/mcp`** (Home + chat palette): list registered servers with a **read-only** status report (the
-  `/doctor --deep` machinery — never connects/spawns on open); add / edit / remove server registrations
-  (stdio + `http`/`sse`/`websocket` behind the existing SSRF floor); named secrets set via a masked prompt
-  into the isolated `mcp-secret:*` keychain namespace — **never** into TOML (env placeholders only).
-- **`relavium mcp list/add/remove/test`** shell family for scripting parity (`--json`-conformant).
-- **Config-write extension** *(ADR)*: extend the
-  [ADR-0063](../../decisions/0063-cli-config-write-contract.md) typed-setter contract to structured
-  `[[mcp_servers]]` writes (which config file owns a tool-written registration, the comment-loss caveat,
-  atomicity, secret-incapability by construction).
-- **Deferred MCP cluster** *(pull-ins)*: the durable cross-invocation **tool-list cache** (~1h TTL,
-  transport-covering key — startup latency); **network header auth**
-  (`Authorization: Bearer {{secrets.<name>}}` via the SDK transport's headers, resolved from
-  `mcp-secret:*`, never logged/serialized — [ADR-0052](../../decisions/0052-inbound-mcp-client-package-lifecycle-registration.md) §6);
-  **mid-call abort propagation** (the engine's `AbortSignalLike` forwarded to the in-flight `tools/call`,
-  so a mid-turn Esc cancels an MCP call instead of only tearing down); optionally the generalized
-  `SecretResolver` seam alongside header auth.
+- **MCP management** in Home, chat and shell follows the
+  [accepted ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md),
+  [interaction contract](../../reference/cli/mcp-management.md) and
+  [command grammar](../../reference/cli/commands.md#mvp-9-mcp-commands).
+  This includes conditional operator writes, typed HTTPS Bearer custody,
+  sanitized discovery evidence, explicit built-in chat attachments, and
+  real cancellation and withdrawal checks. Opening management reads local state.
+- **Network activation** for the built-in chat agent waits for the recorded
+  MVP-7/D90 decision. Local stdio spawn consent remains under ADR-0084.
+  A saved registration alone confers no attachment. Lazy connection stays
+  deferred.
 
-**Acceptance:** providers and MCP servers are fully manageable from the Home and the shell; a network
-server with header auth connects with its secret resolved from the keychain; discovery startup is
-measurably faster with the cache; Esc aborts an in-flight MCP call; the mandatory security review of the
-secret handling + config-write surface passes. **Required ADR:** MCP management surface + config-write
-extension (extends ADR-0063; sits on ADR-0052/0053).
+**Acceptance** follows the
+[MVP-9 plan](mvp-9.md#acceptance-and-evidence) and
+[normal-entry MCP evidence](../../reference/cli/mcp-management.md#acceptance-through-the-normal-entry-points).
 
 ### 2.6.J — Onboarding v2: two auth paths + the Relavium-account stub
 
@@ -1575,7 +1568,7 @@ on 2026-11-08, when MVP-2 was re-planned around the Home
 | MVP-A18 | 2.6.B | **A minimal `relavium init`** scaffolds `.relavium/` instead of being a dead command. **Home-first (2026-11-08):** `/init` in the Home shares its core and shows what it will create before writing; the search for a project's `.relavium/` stops treating the global `~/.relavium` as a project folder ([MVP-2 plan](#mvp-2-plan--home-first-2026-11-08), decision 9). |
 | MVP-A19 | 2.6.B | **Starter content.** Two or three starter workflows and agents a new user can run unchanged. |
 | MVP-A20 | 2.6.I | **Masked `provider set-key` on a TTY** instead of refusing an interactive terminal. Secret-input sitting. |
-| MVP-A21 | 2.6.I | **Registered MCP servers reach the default agent**, under ADR-0084 spawn consent and ADR-0088's untrusted tool definitions. |
+| MVP-A21 | 2.6.I | **Explicitly attach selected MCP tools to the built-in chat agent** under [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md). Stdio uses ADR-0084 consent. Network attachment and execution wait for MVP-7/D90. |
 | MVP-A22 | 2.6.F | **Upgrade from `0.1.1`.** A populated `0.1.1` home (history.db with migrations 0000–0004, config.toml, keychain entries) upgrades through v0.2.0, with a seeded-then-migrated test. |
 | MVP-A23 | 2.6.F | **Release prerequisites for v0.2.0.** The D59 release ADR and guard change; version and CHANGELOG including the Node ≥22 break; npm token, 2FA, provenance and the `v*` ruleset verified; the publish credential scoped to the release job, either npm trusted publishing (OIDC, no long-lived token) or the `release` deployment environment with a `v*`-tag deployment policy and a required reviewer holding `NPM_TOKEN`, with the repository-level secret deleted (PR #96 review, 2026-11-04; chosen in the D59 release ADR); the interactive Home and chat checked on a real Windows terminal; a manual three-provider end-to-end turn; first-read docs (README, npm README, tutorials, runbooks) describing what ships. |
 | MVP-A24 | 2.6.G | **Actionable Continue rows (first slice of the actionable strip).** At an empty Home prompt, Down moves focus into the recent sessions; Up and Down move, Enter resumes, Esc returns to the prompt. Run and gate rows stay display-only until the hub milestone. A row from another directory shows that directory and, on Enter, how to open it there. The focused row and the keyless row always stay on screen at 80×24, until MVP-3's row budget replaces this rule. Keyboard-first, inline parity ([ADR-0122](../../decisions/0122-the-home-is-the-interactive-product.md) §4). |

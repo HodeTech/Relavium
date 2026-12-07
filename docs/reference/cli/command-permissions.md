@@ -1324,3 +1324,12 @@ The long form of [the acceptance](#the-acceptance) records the risks disclosed b
    unconfined once with one notice; a failed confined run returns with the trailer and is never asked about, retried or re-run.
 7. The one-shot flag: only with `-p` and `--mode auto`, only the build's version, never written, one start notice.
 8. The stop grammar: every wrapper and launcher form unwraps (and the mutation that drops it fails a test); `ssh host rm -rf x`, `docker -H`, `killall node`, `crontab`, `git config --global` and the global installs stop; an option cluster, an attached value and a git long-option prefix are read as the programs read them.
+
+## MCP attachment withdrawal — MVP-9
+
+The MCP section of the existing `/permissions` popup shows the current local
+scope, network or stdio route, attached tools and separate unattended
+decision. It provides explicit withdrawal of one unattended decision or
+the entire attachment. The [authority lifecycle](../shared-core/mcp-integration.md#built-in-chat-agent-attachments)
+owns revision checks and immediate fencing. Built-in network MCP activation
+follows [MVP-7/D90](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate).

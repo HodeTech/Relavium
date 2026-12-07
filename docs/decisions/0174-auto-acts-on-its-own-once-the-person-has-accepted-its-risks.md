@@ -369,3 +369,7 @@ exception and the reviewer's new domain.
   given, and the Home offers `review risks` for an unaccepted startup default of `auto`.
 - **Residual named.** The config writer has no cross-process lock ([ADR-0172](0172-settings-edits-operator-preferences-one-row-at-a-time.md)); another process's
   preference write that read the file just before a withdrawal can put the key back in the instant between its last check and its rename.
+
+## MCP management amendment — 2026-12-07
+
+[ADR-0193](0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate) defines the conditional floor for newly attached network MCP tools on the built-in chat agent. The existing risk acceptance still governs current grants and cannot provide the future server-specific unattended decision. Before enabling the new capability, apply the accepted MVP-7/D90 policy and update the versioned risk disclosure. The one-shot MCP restriction remains in force.
