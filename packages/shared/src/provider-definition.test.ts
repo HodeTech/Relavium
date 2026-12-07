@@ -50,6 +50,30 @@ describe('portable provider definitions v1 (ADR-0186)', () => {
       );
   });
 
+  it('limits an on-device declaration to the exact deployment on a keyless loopback route', () => {
+    const local = {
+      id: 'local',
+      protocol: 'openai-chat',
+      auth: { mode: 'none' },
+      base_url: 'http://127.0.0.1:11434/v1',
+    };
+    const model = { id: 'Team/Model', route: 'local', local_execution: true };
+    const authored = { ...definition, routes: [local], models: [model, { id: model.id }] };
+    expect(ProviderDefinitionV1Schema.parse(authored).models).toEqual(authored.models);
+    expect(
+      ProviderDefinitionV1Schema.safeParse({
+        ...authored,
+        models: [{ ...model, route: 'default' }],
+      }).success,
+    ).toBe(false);
+    expect(
+      ProviderDefinitionV1Schema.safeParse({
+        ...authored,
+        routes: [{ ...local, auth: { mode: 'bearer' } }],
+      }).success,
+    ).toBe(false);
+  });
+
   it('checks authored URL syntax before URL parsing and keeps the accepted spelling', () => {
     const authored = 'https://API.example.com:443/v1/';
     expect(ProviderDefinitionV1Schema.parse({ ...definition, base_url: authored }).base_url).toBe(

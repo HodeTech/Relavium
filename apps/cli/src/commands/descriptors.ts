@@ -1147,6 +1147,11 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     ],
     options: [
       managedFlag('streaming', '--streaming', 'declare verified streaming chat support'),
+      managedFlag(
+        'localExecution',
+        '--local-execution',
+        'confirm this model runs on device without upstream charges',
+      ),
       managedOption('route', '--route', 'id', 'an exact declared custom route'),
       {
         ...managedOption(
@@ -1754,11 +1759,6 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     ],
     options: [
       managedOption('protocol', '--protocol', 'protocol', 'API protocol for a custom provider'),
-      managedFlag(
-        'localExecution',
-        '--local-execution',
-        'confirm on-device execution without upstream charges',
-      ),
       managedOption(
         'authMode',
         '--auth-mode',

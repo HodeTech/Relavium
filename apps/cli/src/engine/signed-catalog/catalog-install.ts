@@ -55,6 +55,10 @@ export interface CatalogInstallContext {
 
 export const catalogUptimeMs = (): number => Math.floor(uptime() * 1000);
 
+type CatalogTrustContext = Omit<CatalogInstallContext, 'store'> & {
+  readonly store: Pick<Store, 'head' | 'snapshot'>;
+};
+
 function inconsistentClock(
   head: SignedCatalogHead,
   now: number,
@@ -136,14 +140,14 @@ function withKnownState(ctx: CatalogInstallContext, prior: Snapshot): Verificati
   };
 }
 
-function storedEnvelopes(ctx: CatalogInstallContext, snapshot: Snapshot): readonly JsonRecord[] {
+function storedEnvelopes(ctx: CatalogTrustContext, snapshot: Snapshot): readonly JsonRecord[] {
   return snapshot.keys.map(({ envelope }) =>
     readCatalogEnvelope(Buffer.from(envelope, 'utf8'), ctx.signal),
   );
 }
 
 function readStoredManifest(
-  ctx: CatalogInstallContext,
+  ctx: CatalogTrustContext,
   envelopes: readonly JsonRecord[],
   expected: SignedCatalogReceipt,
 ): VerifiedCatalogManifest {
@@ -284,7 +288,7 @@ export function installOfflineCatalog(
   });
 }
 
-function currentState(ctx: CatalogInstallContext, snapshot: Snapshot) {
+function currentState(ctx: CatalogTrustContext, snapshot: Snapshot) {
   const head = snapshot.head;
   wireCheck(head !== undefined, 'No verified catalog trust');
   const envelopes = storedEnvelopes(ctx, snapshot);
@@ -333,10 +337,7 @@ function executionAnchor(head: SignedCatalogHead): string {
   ]);
 }
 
-function prepareAuthority(
-  ctx: CatalogInstallContext,
-  snapshot: Snapshot,
-): PreparedCatalogAuthority {
+function prepareAuthority(ctx: CatalogTrustContext, snapshot: Snapshot): PreparedCatalogAuthority {
   const state = currentState(ctx, snapshot);
   const verified = new Map<string, VerifiedCatalogManifest>();
   const read = (receipt: SignedCatalogReceipt) => {
@@ -464,8 +465,7 @@ function availableObject(
   }
 }
 
-/** A warm dispatch reads one small trust row and checks the immutable object's file identity. */
-export function readCatalogExecutionAuthority(ctx: CatalogInstallContext, preparedOnly = false) {
+function readPreparedAuthority(ctx: CatalogTrustContext, preparedOnly: boolean) {
   ctx.signal.throwIfAborted();
   const current = ctx.store.head(ctx.policy.channel);
   if (current === undefined) return undefined;
@@ -491,6 +491,19 @@ export function readCatalogExecutionAuthority(ctx: CatalogInstallContext, prepar
     }
     preparedByDirectory.set(key, prepared);
   }
+  return { current, prepared };
+}
+
+/** Signed withdrawals stay authoritative without a selected bundle or a valid wall clock. */
+export function readCatalogWithdrawals(ctx: CatalogTrustContext) {
+  return readPreparedAuthority(ctx, false)?.prepared.revocations ?? [];
+}
+
+/** A warm dispatch reads one small trust row and checks the immutable object's file identity. */
+export function readCatalogExecutionAuthority(ctx: CatalogInstallContext, preparedOnly = false) {
+  const trust = readPreparedAuthority(ctx, preparedOnly);
+  if (trust === undefined) return undefined;
+  const { current, prepared } = trust;
   const clockValid = !inconsistentClock(current, ctx.now(), ctx.uptimeMs?.());
   const active = clockValid ? availableObject(ctx, prepared.active, preparedOnly) : undefined;
   const selected =

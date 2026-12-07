@@ -805,13 +805,19 @@ function nonMeteredPrice(
   model: string,
 ): EffectiveRoutePrice['price'] | undefined {
   const className = connection.definition.billing?.class;
-  if (
-    className === 'local'
-      ? !connection.route.loopback || connection.credentialSource !== 'none'
-      : (className !== 'free' && className !== 'plan') ||
-        connection.policyAuthority?.nonMeteredBilling !== className
-  )
-    return undefined;
+  const local =
+    connection.route.loopback &&
+    connection.credentialSource === 'none' &&
+    connection.definition.models?.some(
+      (entry) =>
+        entry.id === model &&
+        (entry.route ?? 'default') === connection.route.route &&
+        entry.local_execution === true,
+    ) === true;
+  const approvedPlan =
+    (className === 'free' || className === 'plan') &&
+    connection.policyAuthority?.nonMeteredBilling === className;
+  if (!local && !approvedPlan) return undefined;
   return {
     provider: connection.route.provider,
     route: connection.route.route,

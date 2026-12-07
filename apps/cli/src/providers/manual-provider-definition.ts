@@ -10,10 +10,9 @@ export function manualProviderDefinition(fields: {
   readonly protocol: string;
   readonly base: string;
   readonly auth?: string;
-  readonly localExecution?: boolean;
   readonly pricing?: string;
 }): ProviderDefinitionResult {
-  const { provider, protocol, base, auth, localExecution, pricing } = fields;
+  const { provider, protocol, base, auth, pricing } = fields;
   const authMode =
     auth ??
     (protocol === 'anthropic-messages'
@@ -29,7 +28,6 @@ export function manualProviderDefinition(fields: {
     base_url: base,
     auth: { mode: authMode },
     ...(pricing === undefined ? {} : { links: { pricing } }),
-    ...(localExecution === true && authMode === 'none' ? { billing: { class: 'local' } } : {}),
     ...(protocol === 'openai-chat' || protocol === 'openai-responses'
       ? { discovery: { enabled: true } }
       : {}),
@@ -44,9 +42,10 @@ export function appendManualChatModel(
     readonly context: number;
     readonly output: number;
     readonly streaming?: true;
+    readonly localExecution?: true;
   },
 ): ProviderDefinitionResult | undefined {
-  const { route, model, context, output, streaming } = input;
+  const { route, model, context, output, streaming, localExecution } = input;
   if (
     providerRouteCoordinates(definition, route) === undefined ||
     definition.models?.some(
@@ -62,6 +61,7 @@ export function appendManualChatModel(
         id: model,
         kind: 'chat',
         ...(streaming === undefined ? {} : { capabilities: { streaming } }),
+        ...(localExecution === undefined ? {} : { local_execution: localExecution }),
         ...(route === 'default' ? {} : { route }),
         limits: { context_tokens: context, max_output_tokens: output },
       },

@@ -77,6 +77,7 @@ export { isOwnedStorageFailure } from './storage-failure-facts.js';
 export {
   SignedCatalogStateError,
   createSignedCatalogStore,
+  createSignedCatalogTrustReader,
   type SignedCatalogHead,
   type SignedCatalogKeySet,
   type SignedCatalogReceipt,

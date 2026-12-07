@@ -12,11 +12,19 @@ import {
   runMigrations,
   type EgressDeps,
 } from '@relavium/db';
+import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import { CostTracker, FallbackChain } from '@relavium/llm';
 import { canonicalJson } from '@relavium/shared';
-import { providerRouteCoordinates } from '@relavium/shared/provider-definition';
+import {
+  ProviderDefinitionV1Schema,
+  providerRouteCoordinates,
+} from '@relavium/shared/provider-definition';
 import { describe, expect, it } from 'vitest';
 
+import { globalConfigDir } from '../../config/paths.js';
+import { preparePermissionState } from '../tool-host/fs-native-metadata.js';
+import { openSessionStore } from '../../history/session-open.js';
+import { admitProviderRoute, ProviderRouteAdmissionError } from '../../providers/approved-route.js';
 import { prepareProviderRouteReview } from '../../providers/route-preview.js';
 import { createGovernedRouteAdapter } from '../../providers/route-spending.js';
 import { sha256 } from './catalog-bundle.js';
@@ -32,6 +40,8 @@ import {
 } from './catalog-install.js';
 import { KEY_SET_TYPE, MANIFEST_TYPE } from './catalog-signatures.js';
 import { openCatalogExchange } from './catalog-verifier.js';
+import { readCatalogConnectionOffers } from './connection-offers.js';
+import { projectCatalogDirectory } from './public-directory.js';
 
 const now = Date.parse('2026-12-07T12:00:00Z');
 const issuedAt = '2026-12-06T00:00:00Z';
@@ -488,6 +498,139 @@ describe('verified catalog install', () => {
       });
     });
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'honors newly retained route withdrawals during discovery without any bundle',
+    async () => {
+      const home = mkdtempSync(join(tmpdir(), 'relavium-withdrawn-discovery-'));
+      const session = openSessionStore(home);
+      const directory = globalConfigDir(home);
+      try {
+        await preparePermissionState();
+        const publisher = stagingPublisher();
+        const profile = {
+          channel: 'staging' as const,
+          publicRoots: publisher.roots,
+          base: 'https://catalog.example.test',
+          clientVersion: '0.2.0',
+        };
+        const signal = new AbortController().signal;
+        const store = createSignedCatalogStore(session.db);
+        const definition = ProviderDefinitionV1Schema.parse({
+          schema_version: 1,
+          id: 'catalog-fixture',
+          name: 'Fixture',
+          protocol: 'openai-chat',
+          base_url: 'http://127.0.0.1:11434/v1',
+          auth: { mode: 'none' },
+          discovery: { enabled: true },
+        });
+        const drafts = createProviderDraftStore(session.db, () => now);
+        const staged = drafts.stage(definition);
+        const reviewed = prepareProviderRouteReview(definition, 'default');
+        if (staged.kind !== 'created' || reviewed === undefined)
+          throw new Error('Missing fixture draft.');
+        const draft = staged.draft;
+        await expect(
+          drafts.approveRoute({
+            provider: definition.id,
+            route: 'default',
+            routeKey: reviewed.routeKey,
+            definitionSha256: draft.definitionSha256,
+            draftRevision: draft.revision,
+            expectedApprovalRevision: null,
+            authority: { kind: 'interactive', credentialSource: 'none' },
+          }),
+        ).resolves.toMatchObject({ kind: 'approved' });
+        const admit = () =>
+          admitProviderRoute(
+            {
+              home,
+              directory,
+              cwd: home,
+              provider: definition.id,
+              route: 'default',
+              operation: 'discover',
+              env: {},
+            },
+            { catalogProfile: profile, now: () => now },
+          );
+        const existing = admit();
+        await expect(
+          existing.startConnection(signal, () => Promise.resolve('entered')),
+        ).resolves.toBe('entered');
+        const context = {
+          directory: join(directory, 'catalog-objects'),
+          store,
+          policy: profile,
+          now: () => now,
+          signal,
+        };
+        const pending = async (sequence: number, revocations: readonly object[]) => {
+          const exchange = openCatalogExchange(publisher.generation(sequence, revocations).offline);
+          await expect(
+            installCatalogParts(context, {
+              keySets: exchange.keySets,
+              manifest: () => Promise.resolve({ envelope: exchange.manifest }),
+              download: () => Promise.reject(new Error('Fixture object unavailable')),
+            }),
+          ).rejects.toThrow('Fixture object unavailable');
+        };
+        await pending(1, [
+          { kind: 'route', id: 'catalog-fixture/another-route', reason: 'security' },
+        ]);
+        expect(() => existing.assertCurrent(signal)).not.toThrow();
+        await expect(
+          existing.startConnection(signal, () => Promise.resolve('entered')),
+        ).resolves.toBe('entered');
+        await pending(2, [
+          { kind: 'route', id: 'catalog-fixture/default', reason: 'security' },
+          { kind: 'provider', id: 'other-fixture', reason: 'security' },
+        ]);
+        const expectWithdrawal = (read: () => unknown) => {
+          try {
+            read();
+          } catch (error) {
+            expect(error).toBeInstanceOf(ProviderRouteAdmissionError);
+            expect(error).toMatchObject({ reason: 'route_withdrawn' });
+            return;
+          }
+          throw new Error('Expected the signed withdrawal to refuse discovery');
+        };
+        expectWithdrawal(admit);
+        expectWithdrawal(() => existing.assertCurrent(signal));
+        expectWithdrawal(() =>
+          existing.startConnection(signal, () => {
+            throw new Error('Unexpected attempt to open a withdrawn route');
+          }),
+        );
+        const offers = await readCatalogConnectionOffers(session.db, directory, signal, profile);
+        expect(offers).toMatchObject({
+          state: 'missing',
+          definitions: [],
+        });
+        expect(new Set(offers.blockedProviderIds)).toEqual(
+          new Set([definition.id, 'other-fixture']),
+        );
+        const entry = {
+          id: definition.id,
+          name: definition.name,
+          modelCount: 1,
+          publishedModels: 1,
+        };
+        expect(
+          projectCatalogDirectory(offers, [
+            entry,
+            { ...entry, id: 'other-fixture' },
+            { ...entry, id: 'independent' },
+          ]),
+        ).toEqual([{ ...entry, id: 'independent', verified: false }]);
+      } finally {
+        session.close();
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('preserves the complete view and immediately records a newer authenticated withdrawal', async () => {
     await withCatalog(async (ctx, publisher) => {

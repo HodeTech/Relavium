@@ -21,6 +21,7 @@ export interface ProviderRouteReview extends ProviderRoutePreview {
   readonly discoveryPath?: string;
   readonly authMode: ProviderRouteCoordinates['authMode'];
   readonly destination: 'public' | 'loopback' | 'private';
+  readonly localExecutionModels?: readonly string[];
 }
 
 /** A portable proposal has no account scope or approved connection. */
@@ -36,6 +37,7 @@ export function previewProviderRoute(
 export function prepareProviderRouteReview(
   definition: ProviderDefinitionV1,
   route: string,
+  includeModelFacts = false,
 ): ProviderRouteReview | undefined {
   const coordinates = providerRouteCoordinates(definition, route);
   if (coordinates === undefined) return undefined;
@@ -43,6 +45,11 @@ export function prepareProviderRouteReview(
   const authority = host.includes(':') ? `[${host}]` : host;
   const origin = `${scheme}://${authority}:${port}`;
   const discoveryPath = providerRouteDiscovery(definition, route)?.path;
+  const localExecutionModels = includeModelFacts
+    ? definition.models?.flatMap((model) =>
+        model.local_execution === true && (model.route ?? 'default') === route ? [model.id] : [],
+      )
+    : undefined;
   return {
     route,
     routeKey: createHash('sha256')
@@ -55,6 +62,7 @@ export function prepareProviderRouteReview(
     ...(discoveryPath === undefined ? {} : { discoveryPath }),
     authMode,
     destination: loopback ? 'loopback' : isPrivateOrLocalHost(host) ? 'private' : 'public',
+    ...(localExecutionModels?.length ? { localExecutionModels } : {}),
   };
 }
 
@@ -91,11 +99,24 @@ export function routeReviewPages(
     review.discoveryPath === undefined
       ? []
       : wrapReviewLine(`Account discovery GET ${review.discoveryPath} under the API base`, width);
-  const single = [...header, ...target, ...protocol, ...discovery, ...notice];
+  const local = (review.localExecutionModels ?? []).flatMap((id) => {
+    const exact = JSON.stringify(id).replace(/[^\x20-\x7e]/gu, (character) =>
+      character
+        .split('')
+        .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
+        .join(''),
+    );
+    return wrapReviewLine(`On-device model without upstream charges ${exact}`, width);
+  });
+  const single = [...header, ...target, ...protocol, ...discovery, ...local, ...notice];
   if (single.length <= available) return [single.join('\n') + '\n'];
 
   const origin = wrapReviewLine(`Origin ${review.origin}`, width);
-  const path = [...wrapReviewLine(`API path ${review.apiPath || '/'}`, width), ...discovery];
+  const path = [
+    ...wrapReviewLine(`API path ${review.apiPath || '/'}`, width),
+    ...discovery,
+    ...local,
+  ];
   const perPage = available - header.length - origin.length - protocol.length - 1;
   if (perPage < 1) return undefined;
   const pageCount = Math.ceil(path.length / perPage);

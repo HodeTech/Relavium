@@ -481,6 +481,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             id: model.model,
             ...(observed?.name === undefined ? {} : { name: observed.name }),
             kind: 'chat',
+            local_execution: true,
             capabilities: { streaming: true },
             limits: { context_tokens: model.context, max_output_tokens: model.output },
           },
@@ -552,7 +553,11 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     ui.assertAdmitting();
     const definition = offers.definitions.find((candidate) => candidate.id === id);
     if (definition !== undefined) return stage(definition, ui);
-    if (offers.blockedProviderIds.includes(id) || offers.directory.some((row) => row.id === id)) {
+    if (
+      offers.blockEditorial ||
+      offers.blockedProviderIds.includes(id) ||
+      offers.directory.some((row) => row.id === id)
+    ) {
       ui.flow.note(
         'This catalog entry has no available connection offer. Review catalog status for details.',
       );
@@ -632,7 +637,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       return;
     }
     const { draft, approval } = snapshot;
-    const review = prepareProviderRouteReview(draft.definition, route);
+    const review = prepareProviderRouteReview(draft.definition, route, true);
     if (review === undefined || review.destination === 'private') {
       ui.flow.note(
         'Choose a public HTTPS or loopback route. Private routes require an operator policy.',
@@ -750,7 +755,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       ui.flow.note(
         error.reason === 'credential_missing'
           ? 'Connect an API key for this route, then try again.'
-          : 'The route could not be checked. Review the destination and its permissions.',
+          : error.reason === 'route_withdrawn'
+            ? 'The signed catalog withdrew this route. Choose another connection.'
+            : 'The route could not be checked. Review the destination and its permissions.',
       );
     }
   };
@@ -889,17 +896,33 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     if (draft === undefined) return;
     const model = await askModel(ui);
     if (model === undefined) return;
-    const destination =
-      draft.definition.billing?.class === 'local'
-        ? prepareProviderRouteReview(draft.definition, route)?.target
-        : undefined;
+    const review = prepareProviderRouteReview(draft.definition, route);
+    if (review === undefined) return;
+    const billing =
+      review.destination === 'loopback' && review.authMode === 'none'
+        ? await ui.prompt.select({
+            message: 'Where does this model run?',
+            options: [
+              { value: 'unknown', label: 'Keep billing unverified' },
+              { value: 'local', label: 'On this device without upstream charges' },
+            ],
+            escape: 'back',
+          })
+        : 'unknown';
+    if (billing !== 'local' && billing !== 'unknown') return;
+    const destination = billing === 'local' ? review.target : undefined;
     if (
       !(await reviewChatModel(model, ui, {
         ...(destination === undefined ? {} : { localDestination: destination }),
       }))
     )
       return;
-    const candidate = appendManualChatModel(draft.definition, { ...model, route, streaming: true });
+    const candidate = appendManualChatModel(draft.definition, {
+      ...model,
+      route,
+      streaming: true,
+      ...(billing === 'local' ? { localExecution: true } : {}),
+    });
     if (candidate?.valid !== true) {
       ui.flow.note('Choose a new model ID and supported limits for this route.');
       return;

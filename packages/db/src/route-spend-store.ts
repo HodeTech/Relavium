@@ -260,17 +260,20 @@ function closeOutcome(row: RouteSpendAttempt, outcome: RouteSpendOutcome, now: n
   // A reviewed no-charge basis proves the charge without inventing any native usage.
   // The measured outcome keeps the original partial/missing quantities for coverage.
   const evidence = ownUsageEvidence(outcome.usage);
-  if (inWindow && nonMetered && evidence.kind !== 'complete')
-    return { status: 'settled' as const, realized: 0 };
-  const withinLimits =
-    evidence.kind === 'complete' &&
-    evidence.usage.inputTokens +
-      (evidence.usage.cacheReadTokens ?? 0) +
-      (evidence.usage.cacheWriteTokens ?? 0) <=
+  const known =
+    evidence.kind === 'complete'
+      ? evidence.usage
+      : evidence.kind === 'partial'
+        ? evidence.known
+        : undefined;
+  const withinTokenLimits =
+    (known?.inputTokens ?? 0) + (known?.cacheReadTokens ?? 0) + (known?.cacheWriteTokens ?? 0) <=
       basis.limits.inputTokens &&
-    evidence.usage.outputTokens <= basis.limits.outputTokens;
+    Math.max(known?.outputTokens ?? 0, known?.reasoningTokens ?? 0) <= basis.limits.outputTokens;
+  if (inWindow && withinTokenLimits && nonMetered && evidence.kind !== 'complete')
+    return { status: 'settled' as const, realized: 0 };
   const realized =
-    inWindow && withinLimits
+    inWindow && withinTokenLimits && evidence.kind === 'complete'
       ? settleRouteSpend(basis.price, basis.metering, evidence, outcome)
       : undefined;
   return realized === undefined || realized > row.reserved

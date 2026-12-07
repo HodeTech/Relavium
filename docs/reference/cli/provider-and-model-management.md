@@ -105,8 +105,10 @@ the running server. If the list is unavailable, start the runtime, enable
 its compatible API and load a chat model, or use the manual model option.
 Relavium generates the connection ID from the display name. When the server
 leaves streaming support unspecified, confirm the model supports streamed
-chat completions. Review the route before using the model in a chat. Route approval, model selection
-and saving a default have their own confirmations.
+chat completions. The destination review identifies each model declared to run
+on the device without upstream charges. Adding another model calls for its own
+decision. You can keep its billing unverified while preparing the definition.
+Route approval, model selection and saving a default have their own confirmations.
 
 ### Connection state and focus
 

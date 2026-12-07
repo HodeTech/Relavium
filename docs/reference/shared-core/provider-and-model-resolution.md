@@ -71,7 +71,7 @@ Paths, label strings and model data are byte-bounded after decoding as well.
 | `[limits]` | Optional `max_concurrency`, `request_timeout_ms`, `stream_idle_ms`, `max_response_bytes`. Safe positive integers that narrow the host cap where present. A profile cannot extend the remaining attempt or run deadline. |
 | `[discovery]` | Optional `enabled`, `path`, `shape` and a bounded `field_map` as specified [below](#account-discovery). Disabled with a usable manual model list unless the operator enables a supported recipe. |
 | `[[routes]]` | Optional named route objects with `id`, `protocol`, `base_url`, `auth` and optional `preset`, `compat`, `limits`, `discovery`. Route id `default` is implicit and reserved. Each extra route gets its own approval and credential source. Express caller-dependent deployments as separate explicit routes. |
-| `[[models]]` | Optional static entries. Required `id`, optional `alias`, `name`, `kind`, `route`, `limits`, `capabilities`, `reasoning`, `status`, `retires_at` and `replacement`. `id` is opaque, up to 512 UTF-8 bytes and unique within a route. Multiple routes may carry the same model ID. `alias` is operator-local and unique within the provider, distinct from exact ids. `route` selects an approved route id and defaults to `default`. |
+| `[[models]]` | Optional static entries. Required `id`, optional `alias`, `name`, `kind`, `route`, `limits`, `capabilities`, `reasoning`, `status`, `retires_at`, `replacement` and `local_execution`. `id` is opaque, up to 512 UTF-8 bytes and unique within a route. Multiple routes may carry the same model ID. `alias` is operator-local and unique within the provider, distinct from exact ids. `route` selects an approved route id and defaults to `default`. |
 | `[[model_overrides]]` | Optional scoped patches `model` plus typed `compat`. Exact provider-local model id match. At most one patch per model. A patch carries wire behavior only. |
 | `[billing]` | Optional `class`, one of `metered`, `credits`, `plan`, `free`, `local`, `unknown`. Optional `unit` and `description`. Class defaults to `unknown`. A declaration describes billing and requires independent admission before spending. Effective rates use the [billing record](#billing-record-and-arithmetic) through catalog publication or an operator-owned price override. |
 
@@ -200,6 +200,8 @@ For a portable route, the host checks the exact registry, policy and binding
 under a short SQLite write fence and starts the validated native connection
 within that fence. Replacement or revocation blocks new admissions. Native
 work already admitted keeps its existing lifetime and accounting ownership.
+Provider and route withdrawals from verified catalog trust remain in force during
+account discovery and catalog setup even if the selected bundle cannot be read.
 
 Public endpoints require certificate-validated HTTPS. Local support is an
 operator-only, exact loopback origin and port permission. HTTP requires literal
@@ -576,11 +578,15 @@ Use the provider id, qualified native unit, decimal scale and
 [`credit_caps` entry](../contracts/workflow-yaml-spec.md#resource-governance)
 to narrow this authorization. The transaction enforces both the durable
 account exposure and that run's subset. A provider's credit balance remains
-separate from USD. An approved keyless loopback model may declare the
-`local` billing class. A remote `free` or `plan` route also needs the
+separate from USD. An operator may set `local_execution = true` in the exact
+`[[models]]` deployment on a keyless loopback route and approve the resulting
+definition revision. The declaration attests that inference executes on the
+device and incurs no upstream charges. Each deployment needs its own declaration,
+including when a loopback API also offers hosted models. A remote `free` or `plan` route also needs the
 matching `non_metered_billing` in the operator binding. A reviewed
 zero-rate basis can settle the charge at zero while the original missing
-or partial provider usage remains visible. This uses the approved
+or partial provider usage remains visible. A reported quantity above the approved
+limits keeps settlement uncertain even when other counters are missing. This uses the approved
 classification as the billing evidence. It leaves metered settlement
 subject to complete usage.
 

@@ -1,9 +1,12 @@
 import { join } from 'node:path';
 import {
+  createSignedCatalogTrustReader,
   isOwnedStorageFailure,
   openReadOnlyClient,
   openExistingRegistryWriter,
   SafeEgressError,
+  SignedCatalogStateError,
+  type Db,
   type TxDb,
 } from '@relavium/db';
 import { canonicalJson } from '@relavium/shared';
@@ -21,11 +24,18 @@ import {
   type ProviderRouteCoordinates,
 } from '@relavium/shared/provider-definition';
 
+import { readCatalogWithdrawals } from '../engine/signed-catalog/catalog-install.js';
+import {
+  catalogChannelProfile,
+  type CatalogChannelProfile,
+} from '../engine/signed-catalog/catalog-profile.js';
+import { CatalogWireError } from '../engine/signed-catalog/wire-json.js';
 import {
   keychainAccount,
   KeychainUnavailableError,
   type KeychainStore,
 } from '../secrets/keychain.js';
+import { CLI_VERSION } from '../version.js';
 import { approvalRegistryState } from './approval-registry.js';
 import { inspectProviderBindingPolicy } from './binding-policy.js';
 import { containsProviderCredentialText } from './definition-text-safety.js';
@@ -41,6 +51,7 @@ type ApprovalFailure =
   | 'registry_unavailable'
   | 'route_changed'
   | 'provider_inactive'
+  | 'route_withdrawn'
   | 'model_retired'
   | 'route_not_approved'
   | 'policy_required'
@@ -64,6 +75,7 @@ interface RouteAdmission {
 interface AdmissionDeps {
   readonly keychain?: (service: string) => KeychainStore;
   readonly now?: () => number;
+  readonly catalogProfile?: CatalogChannelProfile;
 }
 
 export class ProviderRouteAdmissionError extends SafeEgressError {
@@ -140,6 +152,41 @@ export function admitProviderRoute(
   const scope = providerKeyRegistryScope(registry);
   if (scope === undefined) fail('registry_unavailable');
   const now = deps.now ?? Date.now;
+  const discoveryCatalog =
+    input.operation === 'discover'
+      ? (deps.catalogProfile ?? catalogChannelProfile('stable'))
+      : undefined;
+  const assertDiscoveryTrust = (db: Db | TxDb, signal: AbortSignal): void => {
+    if (discoveryCatalog === undefined) return;
+    try {
+      const retained = readCatalogWithdrawals({
+        directory: join(directory, 'catalog-objects'),
+        store: createSignedCatalogTrustReader(db),
+        policy: {
+          ...discoveryCatalog,
+          clientVersion: discoveryCatalog.clientVersion ?? CLI_VERSION,
+        },
+        now,
+        signal,
+      });
+      if (
+        retained.some(
+          ({ kind, id }) =>
+            (kind === 'provider' && id === input.provider) ||
+            (kind === 'route' && id === `${input.provider}/${input.route}`),
+        )
+      )
+        fail('route_withdrawn');
+    } catch (error) {
+      if (
+        error instanceof CatalogWireError ||
+        error instanceof SignedCatalogStateError ||
+        isOwnedStorageFailure(error)
+      )
+        fail('registry_unavailable');
+      throw error;
+    }
+  };
   const assertRegistry = () => {
     const current = approvalRegistryState(directory);
     if (
@@ -149,12 +196,13 @@ export function admitProviderRoute(
     )
       fail('route_changed');
   };
-  const readSnapshot = () => {
+  const readSnapshot = (signal = new AbortController().signal) => {
     assertRegistry();
     try {
       const opened = openReadOnlyClient(join(directory, 'history.db'));
       try {
         assertRegistry();
+        assertDiscoveryTrust(opened.db, signal);
         const snapshot = createProviderDraftStore(opened.db).inspectForConnection(
           input.provider,
           input.route,
@@ -231,11 +279,12 @@ export function admitProviderRoute(
   };
   const assertCurrent = (signal: AbortSignal) => {
     signal.throwIfAborted();
-    assertMatch(readSnapshot(), signal);
+    assertMatch(readSnapshot(signal), signal);
   };
   const assertSnapshot = (transaction: TxDb, signal: AbortSignal) => {
     signal.throwIfAborted();
     assertRegistry();
+    assertDiscoveryTrust(transaction, signal);
     assertMatch(
       inspectProviderConnectionSnapshot(transaction, input.provider, input.route, scope),
       signal,

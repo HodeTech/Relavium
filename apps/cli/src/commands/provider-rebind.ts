@@ -203,7 +203,7 @@ export async function providerRebindCommand(
     const { draft, approval, registry } = inspected;
     if (containsProviderCredentialText(draft.definition))
       return rebindOutcome(owned, 'invalid_saved_draft');
-    const review = prepareProviderRouteReview(draft.definition, route.data);
+    const review = prepareProviderRouteReview(draft.definition, route.data, true);
     if (review === undefined)
       return rebindOutcome(owned, 'route_not_found', {
         valid: true,

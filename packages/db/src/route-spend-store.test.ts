@@ -121,6 +121,27 @@ describe('route spending receipts', () => {
       expect(
         store.settle(id(2), now + 2, { kind: 'measured', usage, from: now + 1, to: now + 2 }),
       ).toMatchObject({ status: 'uncertain', realized: null });
+
+      for (const [index, known, overLimit] of [
+        [3, { inputTokens: 70, cacheReadTokens: 20 }, false],
+        [4, { inputTokens: 80, cacheReadTokens: 21 }, true],
+        [5, { outputTokens: 101 }, true],
+        [6, { reasoningTokens: 101 }, true],
+      ] as const) {
+        const invocationId = id(index);
+        store.reserve({ invocationId, ownerScopeSha256, basis: { ...basis, price }, now });
+        store.markDispatch(invocationId, now + 1);
+        const result = store.settle(invocationId, now + 2, {
+          kind: 'measured',
+          usage: { kind: 'partial', known, reason: 'missing_fields' },
+          from: now + 1,
+          to: now + 2,
+        });
+        expect(result).toMatchObject(
+          overLimit ? { status: 'uncertain', realized: null } : { status: 'settled', realized: 0 },
+        );
+        expect(result.outcomeJson).toContain('"kind":"partial"');
+      }
     });
   });
 

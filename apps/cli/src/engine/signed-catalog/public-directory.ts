@@ -51,7 +51,7 @@ export interface CatalogProviderRow extends CatalogDirectoryEntry {
 }
 
 export function projectCatalogDirectory(
-  offers: Pick<CatalogConnectionOffers, 'directory' | 'blockedProviderIds'>,
+  offers: Pick<CatalogConnectionOffers, 'directory' | 'blockedProviderIds' | 'blockEditorial'>,
   published: readonly CatalogDirectoryEntry[],
 ): readonly CatalogProviderRow[] {
   const signed = offers.directory.map((row) => ({
@@ -59,6 +59,7 @@ export function projectCatalogDirectory(
     publishedModels: row.modelCount,
     verified: true,
   }));
+  if (offers.blockEditorial) return signed;
   const reservedIds = new Set([...offers.blockedProviderIds, ...signed.map(({ id }) => id)]);
   return [
     ...signed,

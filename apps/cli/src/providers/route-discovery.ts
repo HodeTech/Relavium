@@ -58,6 +58,7 @@ type FailureReason =
   | 'operation_refused'
   | 'invalid_response'
   | 'limit_reached'
+  | 'route_withdrawn'
   | 'route_changed';
 
 export type RouteDiscovery =
@@ -254,6 +255,7 @@ function failureReason(error: unknown, deadline: AbortSignal, signal?: AbortSign
   if (error instanceof ProviderRouteCapacityError) return 'route_busy';
   if (error instanceof ProviderRouteDiagnosticsError) return 'unsafe_native_diagnostics';
   if (error instanceof ProviderRouteAdmissionError) {
+    if (error.reason === 'route_withdrawn') return 'route_withdrawn';
     if (error.reason === 'credential_missing' || error.reason === 'keychain_unavailable')
       return 'credential_refused';
     return 'route_changed';

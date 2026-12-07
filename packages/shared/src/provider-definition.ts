@@ -252,6 +252,7 @@ const model = z.strictObject({
   name: utf8String(128).optional(),
   kind: z.enum(['chat', 'image', 'audio', 'video', 'embedding', 'rerank', 'other']).optional(),
   route: ProviderRouteIdSchema.optional(),
+  local_execution: z.literal(true).optional(),
   limits: z
     .strictObject({ context_tokens: positive.optional(), max_output_tokens: positive.optional() })
     .optional(),
@@ -603,6 +604,14 @@ export const ProviderDefinitionV1Schema = definition.superRefine((value, context
     if (route === undefined) {
       issue(['models', index, 'route'], 'Choose a route declared by this provider.');
     } else {
+      if (
+        model.local_execution &&
+        (route.auth.mode !== 'none' || !literalLoopback.test(route.base_url))
+      )
+        issue(
+          ['models', index, 'local_execution'],
+          'Confirm on-device execution only for an exact model on a keyless loopback route.',
+        );
       const protocols = modelProtocols.get(model.id) ?? new Set<Route['protocol']>();
       protocols.add(route.protocol);
       modelProtocols.set(model.id, protocols);

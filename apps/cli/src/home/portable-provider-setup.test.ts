@@ -8,9 +8,12 @@ import { CostTracker, FallbackChain } from '@relavium/llm';
 import { expect, it } from 'vitest';
 
 import { loadResolvedConfig } from '../config/load.js';
+import { globalConfigDir } from '../config/paths.js';
 import { prepareGlobalPreferences } from '../config/write.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { openSessionStore } from '../history/session-open.js';
+import { admitProviderRoute } from '../providers/approved-route.js';
+import { reviewedModelRateReader } from '../providers/route-spending.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { ADD_LOCAL_PROVIDER, createPortableProviderSetup } from './portable-provider-setup.js';
 
@@ -118,6 +121,9 @@ it.skipIf(process.platform === 'win32').each(['manual', 'discovered', 'hosted'] 
           if (message === 'Approve this destination?') {
             expect(options.find(({ value }) => value === selected)?.guarded).toBe(true);
             expect(details?.join(' ')).toContain(base);
+            expect(details?.join(' ')).toContain(
+              'On-device model without upstream charges "Local/Model"',
+            );
             expect(
               createProviderDraftStore(opened.db).inspect('local-lab', 'default')?.approval,
             ).toBeUndefined();
@@ -160,6 +166,9 @@ it.skipIf(process.platform === 'win32').each(['manual', 'discovered', 'hosted'] 
         return;
       }
       expect(openedProvider).toMatchObject({ kind: 'saved' });
+      expect(createProviderDraftStore(opened.db).get('local-lab')?.definition.models).toMatchObject(
+        [{ id: model, local_execution: true }],
+      );
       expect(choices).toEqual([]);
       const config = loadResolvedConfig({ cwd: home, home }).config.chat;
       expect(config.defaultDeployment).toMatchObject({
@@ -170,6 +179,19 @@ it.skipIf(process.platform === 'win32').each(['manual', 'discovered', 'hosted'] 
           ?.routeKey,
       });
       expect(answers).toEqual([]);
+      const directory = globalConfigDir(home);
+      const connection = admitProviderRoute({
+        provider: 'local-lab',
+        route: 'default',
+        directory,
+        home,
+        cwd: home,
+        env: {},
+        operation: 'generate',
+      });
+      const modelRate = reviewedModelRateReader(connection, opened.db, directory, Date.now());
+      expect(modelRate(model)).toMatchObject({ kind: 'no-charge', selectable: true });
+      expect(modelRate('Local/Other')).toMatchObject({ kind: 'unpriced', selectable: false });
       const deployment = config.defaultDeployment;
       const resolved = providers.resolveProvider('local-lab', model, deployment);
       if (resolved === undefined) throw new Error('No reviewed runtime adapter');

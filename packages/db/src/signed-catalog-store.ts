@@ -60,14 +60,8 @@ function validateClock(prior: SignedCatalogHead | undefined, now: number): void 
     throw new SignedCatalogStateError('clock_changed');
 }
 
-export function createSignedCatalogStore(db: Db) {
-  function write<T>(operation: (tx: TxDb) => T): T {
-    if (db.$client.inTransaction) throw new SignedCatalogStateError('unavailable');
-    return withOwnedSqlite(() =>
-      withBusyRetry(() => db.transaction(operation, { behavior: 'immediate' })),
-    );
-  }
-
+/** Share the retained trust read with routes inside their dispatch transaction. */
+export function createSignedCatalogTrustReader(db: Db | TxDb) {
   return {
     snapshot(channel: SignedCatalogChannel) {
       return withOwnedSqlite(() =>
@@ -103,6 +97,22 @@ export function createSignedCatalogStore(db: Db) {
         }),
       );
     },
+    head(channel: SignedCatalogChannel) {
+      return withOwnedSqlite(() => head(db, channel));
+    },
+  };
+}
+
+export function createSignedCatalogStore(db: Db) {
+  function write<T>(operation: (tx: TxDb) => T): T {
+    if (db.$client.inTransaction) throw new SignedCatalogStateError('unavailable');
+    return withOwnedSqlite(() =>
+      withBusyRetry(() => db.transaction(operation, { behavior: 'immediate' })),
+    );
+  }
+
+  return {
+    ...createSignedCatalogTrustReader(db),
 
     retryAt(channel: SignedCatalogChannel, originSha256: string): number | undefined {
       return withOwnedSqlite(
@@ -147,10 +157,6 @@ export function createSignedCatalogStore(db: Db) {
 
     generation(channel: SignedCatalogChannel, sha256: string) {
       return withOwnedSqlite(() => receipt(db, channel, sha256));
-    },
-
-    head(channel: SignedCatalogChannel) {
-      return withOwnedSqlite(() => head(db, channel));
     },
 
     price(channel: SignedCatalogChannel, deployment: string, routeKey: string, now: number) {
