@@ -60,6 +60,7 @@ import {
 import { buildMediaEngineWiring } from '../engine/media-wiring.js';
 import { readUserPricingOverlay } from '../engine/pricing-overlay.js';
 import {
+  assertRequiredProviderConnections,
   createProviderResolver,
   neededProviderIds,
   type ProviderResolver,
@@ -596,6 +597,7 @@ export async function prepareRun(
   lifetime.checkpoint();
   // Preserve injected precedence, sharing the admitted run's resolver with provider preflight.
   const providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
+  assertRequiredProviderConnections(def, providers);
   for (const line of advisoryLines(
     checkAuthoredWorkflow(
       def,

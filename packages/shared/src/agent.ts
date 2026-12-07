@@ -19,6 +19,7 @@ import {
   RETRYABLE_ERROR_CODES,
 } from './constants.js';
 import { validateDeclaredEnv } from './declared-env.js';
+import { isExactUpstreamModelId, UPSTREAM_MODEL_ID_MESSAGE } from './provider-model-id.js';
 import { SessionContextLiteralsSchema } from './session-context-data.js';
 
 /**
@@ -353,6 +354,22 @@ export const AgentSnapshotSchema = z
   });
 /** A reusable agent definition (`.agent.yaml` or an inline `agents:` entry). */
 export const AgentSchema = AgentSnapshotSchema.superRefine((agent, ctx) => {
+  if (!isExactUpstreamModelId(agent.model)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['model'],
+      message: UPSTREAM_MODEL_ID_MESSAGE,
+    });
+  }
+  for (const [index, fallback] of (agent.fallback_chain ?? []).entries()) {
+    if (!isExactUpstreamModelId(fallback.model)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['fallback_chain', index, 'model'],
+        message: UPSTREAM_MODEL_ID_MESSAGE,
+      });
+    }
+  }
   // Identity is the model/provider pair within the fallback list, not the attempt count.
   // Equality with the primary is permitted; tuple encoding avoids delimiter collisions.
   const fallbacks = (agent.fallback_chain ?? []).map(({ model, provider }) =>

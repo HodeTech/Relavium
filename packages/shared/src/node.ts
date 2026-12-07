@@ -12,6 +12,7 @@ import { OUTPUT_MODALITIES } from './constants.js';
 // RetrySchema is owned by agent.ts; node.ts depends on agent.ts one-way — agent.ts must never
 // import node.ts (the dependency stays acyclic).
 import { RetrySchema } from './agent.js';
+import { isExactUpstreamModelId, UPSTREAM_MODEL_ID_MESSAGE } from './provider-model-id.js';
 
 /**
  * The eight authored workflow node types (workflow-yaml-spec.md v1.0), modeled as
@@ -289,5 +290,12 @@ export const NodeSnapshotSchema = z.discriminatedUnion('type', [
 export const NodeSchema = NodeSnapshotSchema.superRefine((node, ctx) => {
   if (node.type === 'human_gate') validateHumanGateTimeout(node, ctx);
   if (node.type === 'condition') validateConditionMatches(node, ctx);
+  if (node.type === 'agent' && node.model !== undefined && !isExactUpstreamModelId(node.model)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['model'],
+      message: UPSTREAM_MODEL_ID_MESSAGE,
+    });
+  }
 });
 export type WorkflowNode = z.infer<typeof NodeSchema>;

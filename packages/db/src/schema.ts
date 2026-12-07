@@ -137,6 +137,22 @@ export const providerDefinitionDrafts = sqliteTable(
   ],
 );
 
+/** The stable local identity of a reviewed portable provider. */
+export const operatorProviderIdentities = sqliteTable(
+  'operator_provider_identities',
+  {
+    id: uuidPk().notNull(),
+    providerSlug: text('provider_slug')
+      .notNull()
+      .references(() => providerDefinitionDrafts.providerId),
+    createdAt: epochMs('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('idx_operator_provider_identities_slug').on(t.providerSlug),
+    check('operator_provider_identities_uuid_length', sql`length(${t.id}) = 36`),
+  ],
+);
+
 /** Operator review evidence for a portable draft, independent of a live credential binding. */
 export const providerRouteApprovals = sqliteTable(
   'provider_route_approvals',

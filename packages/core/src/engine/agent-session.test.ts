@@ -954,8 +954,12 @@ describe('AgentSession (1.V) — multi-turn entry point over the shared turn cor
     );
   });
 
-  it('completes a turn with an internal error when no provider is wired (resolveProvider → undefined)', async () => {
+  it.each([
+    ['anthropic', 'internal'],
+    ['example-relay', 'validation'],
+  ])('classifies an unresolved provider connection for %s', async (provider, code) => {
     const events: SessionStreamEvent[] = [];
+    const keyFor = vi.fn(() => 'key');
     const deps: SessionDeps = {
       resolveProvider: () => undefined, // a host-wiring gap — no adapter for the agent's provider
       registry: noToolRegistry,
@@ -965,23 +969,24 @@ describe('AgentSession (1.V) — multi-turn entry point over the shared turn cor
         let key = 0;
         return () => ++key;
       })(),
-      keyFor: () => 'key',
+      keyFor,
       sleep: () => Promise.resolve(),
       newAbortController: createAbortController,
       emit: (e) => {
         events.push(e);
       },
     };
-    const s = session(deps);
+    const s = session(deps, { ...AGENT, provider });
     s.start();
     await s.sendMessage('go');
 
     const completed = events.find((e) => e.type === 'session:turn_completed');
     expect(completed?.type === 'session:turn_completed' ? completed.error?.code : undefined).toBe(
-      'internal',
+      code,
     );
     // The failed turn engaged no provider and left the transcript clean (the user message rolled back).
     expect(typesOf(events)).not.toContain('agent:token');
+    expect(keyFor).not.toHaveBeenCalled();
   });
 
   it('is reusable after a failed turn — the next sendMessage drives a clean, successful turn', async () => {

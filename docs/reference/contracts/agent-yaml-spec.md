@@ -59,7 +59,7 @@ fallback_chain:             # ordered alternates tried after the primary is exha
 | `id` | yes | Unique, kebab-case. Target of `agent_ref`. |
 | `name` | recommended | Display name. |
 | `description` | recommended | Surfaced in pickers and, when the agent is exposed via MCP, in the tool description. |
-| `model` | yes | Provider model id. For the supported model matrix see [../../architecture/multi-llm-providers.md](../../architecture/multi-llm-providers.md). |
+| `model` | yes | Exact upstream model ID within the [model identity rules](../shared-core/provider-and-model-resolution.md#identity-and-lookup). |
 | `provider` | yes | Validated [provider identity](../shared-core/provider-and-model-resolution.md#identity-and-lookup). Execution requires a corresponding admitted connection. |
 | `system_prompt` | yes | Literal multiline YAML scalar. Session interpolation is opt-in through the [session context literals](#session-context-literals). Workflow node user prompts have their own [template fields](workflow-yaml-spec.md#context-and-interpolation). |
 | `session_context` | no | Optional authored literal mapping for session interpolation under [ADR-0060](../../decisions/0060-session-ctx-prompt-interpolation.md). |
@@ -85,7 +85,9 @@ fallback. An unavailable, retired or unrecognized id remains readable
 in history. Execution resolves the pair against an admitted route and
 explains an unavailable selection. Shared
 [identity rules](../shared-core/provider-and-model-resolution.md#identity-and-lookup)
-also govern CLI selectors and route ambiguity.
+also govern CLI selectors and route ambiguity. Fresh authoring validates the model
+identifier in the primary entry and every fallback. Stored snapshots preserve the model
+spelling they originally recorded.
 
 ## Session context literals
 

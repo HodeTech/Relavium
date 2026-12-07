@@ -9,7 +9,7 @@ import {
   LEGACY_COST_SENTINEL,
   runMigrations,
 } from '@relavium/db';
-import { AgentSchema, UsageModelSchema } from '@relavium/shared';
+import { AgentSchema, AgentSnapshotSchema, UsageModelSchema } from '@relavium/shared';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
@@ -61,9 +61,9 @@ it.each([4096, 4097, 10_000])(
   'preserves an old-schema raw model of %i characters without weakening new invocation bounds',
   (length) => {
     const model = `custom-${'m'.repeat(length - 7)}`;
-    expect(
-      AgentSchema.safeParse({ id: 'a', provider: 'openai', model, system_prompt: 's' }).success,
-    ).toBe(true);
+    const historicalAgent = { id: 'a', provider: 'openai', model, system_prompt: 's' };
+    expect(AgentSnapshotSchema.safeParse(historicalAgent).success).toBe(true);
+    expect(AgentSchema.safeParse(historicalAgent).success).toBe(false);
     expect(UsageModelSchema.safeParse(model).success).toBe(length <= 4096);
     const client = legacySession(model);
     try {

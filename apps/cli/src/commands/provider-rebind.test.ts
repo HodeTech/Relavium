@@ -110,10 +110,26 @@ describe.skipIf(process.platform === 'win32')('provider rebind', () => {
     expect(
       await run('provider.rebind', 'example-ai', { route: 'local', bindingPolicy: file }),
     ).toEqual(approved);
-    expect(await run('provider.explain', 'example-ai', { route: 'local' })).toMatchObject({
-      result: { routeApproval: { state: 'approved', revision: 1, credentialSource: 'none' } },
+    const inspected = await run('provider.explain', 'example-ai', { route: 'local' });
+    expect(inspected).toMatchObject({
+      result: {
+        routeApproval: { state: 'approved', revision: 1, credentialSource: 'none' },
+      },
     });
+    const recorded = inspected.result;
+    if (
+      recorded === null ||
+      typeof recorded !== 'object' ||
+      !('providerUuid' in recorded) ||
+      typeof recorded.providerUuid !== 'string'
+    ) {
+      throw new Error('Expected the stable provider UUID in inspection.');
+    }
+    expect(recorded.providerUuid).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+    );
     const unapproved = await run('provider.explain', 'example-ai');
+    expect(unapproved.result).toHaveProperty('providerUuid', recorded.providerUuid);
     expect(unapproved.result).not.toHaveProperty('routeApproval');
   });
 

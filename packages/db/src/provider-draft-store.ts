@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { canonicalJson, isPrivateOrLocalHost } from '@relavium/shared';
 import {
   CustomProviderIdentitySchema,
@@ -14,13 +14,14 @@ import {
 import { and, desc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
-import { ProviderDraftStorageError } from './provider-registry-error.js';
+import { ProviderDraftStorageError, verifyRegistryUuid } from './provider-registry-error.js';
 import { custodySchemaReady, verifyKeyId, safeKeyRevision } from './provider-key-evidence.js';
 
 export { ProviderDraftStorageError } from './provider-registry-error.js';
 import { withBusyRetry, withBusyRetryAsync, type AsyncBusyRetryOptions } from './retry.js';
 import {
   llmProviders,
+  operatorProviderIdentities,
   providerDefinitionDrafts,
   providerRouteApprovals,
   providerRouteBindings,
@@ -234,6 +235,32 @@ function requireTableColumns(db: Db | TxDb, table: string, required: readonly st
 // These are the strictly increasing Drizzle journal timestamps for migrations 0031 and 0032.
 const DRAFT_MIGRATION = 1796589842809;
 const ROUTE_APPROVAL_MIGRATION = 1796592989549;
+const OPERATOR_IDENTITY_MIGRATION = 1796606916883;
+
+function hasOperatorIdentityTable(db: Db | TxDb): boolean {
+  if (tableExists(db, 'operator_provider_identities')) {
+    requireTableColumns(db, 'operator_provider_identities', ['id', 'provider_slug', 'created_at']);
+    return true;
+  }
+  if (recordedMigration(db, OPERATOR_IDENTITY_MIGRATION)) throw new ProviderDraftStorageError();
+  return false;
+}
+
+function readOperatorIdentity(db: Db | TxDb, provider: string): string | undefined {
+  const entry = db
+    .select({ id: operatorProviderIdentities.id })
+    .from(operatorProviderIdentities)
+    .where(eq(operatorProviderIdentities.providerSlug, provider))
+    .get();
+  return entry === undefined ? undefined : verifyRegistryUuid(entry.id);
+}
+
+function ensureOperatorIdentity(tx: TxDb, provider: string, createdAt: number): void {
+  if (!hasOperatorIdentityTable(tx) || readOperatorIdentity(tx, provider) !== undefined) return;
+  tx.insert(operatorProviderIdentities)
+    .values({ id: randomUUID(), providerSlug: provider, createdAt })
+    .run();
+}
 
 function recordedMigration(db: Db | TxDb, introducedAt: number): boolean {
   requireTableColumns(db, '__drizzle_migrations', ['created_at']);
@@ -284,6 +311,7 @@ function currentDraft(db: Db | TxDb, provider: string): ProviderDraft | undefine
 
 export interface ProviderDraftInspection {
   readonly draft: ProviderDraft;
+  readonly providerUuid?: string;
   readonly approval: ProviderRouteApproval | undefined;
 }
 
@@ -297,7 +325,14 @@ export function inspectProviderDraftSnapshot(
   if (draft === undefined) return undefined;
   const row =
     route !== undefined && hasApprovalTable(db) ? currentApproval(db, provider, route) : undefined;
-  return { draft, approval: row === undefined ? undefined : readApproval(row, draft) };
+  const providerUuid = hasOperatorIdentityTable(db)
+    ? readOperatorIdentity(db, provider)
+    : undefined;
+  return {
+    draft,
+    ...(providerUuid === undefined ? {} : { providerUuid }),
+    approval: row === undefined ? undefined : readApproval(row, draft),
+  };
 }
 
 function saveRouteApproval(
@@ -326,6 +361,7 @@ function saveRouteApproval(
   if (input.authority.kind === 'policy' && input.authority.expiresAt <= approvedAt)
     return { kind: 'policy_expired' };
   if (!policyValid) return { kind: 'stale' };
+  ensureOperatorIdentity(tx, input.provider, approvedAt);
   const authorityJson = canonicalJson(input.authority);
   if (current !== undefined) {
     const previous = readApproval(current, draft);

@@ -83,6 +83,7 @@ import {
 } from './agent-turn.js';
 import { BudgetExceededError, BudgetPauseError, type BudgetAdmission } from './budget-governor.js';
 import { HostWorkRegistry } from './host-work-registry.js';
+import { missingProviderConnection } from './provider-resolution.js';
 import type { TurnMoneyPort } from './money-durability.js';
 import { quoteBudgetAllowance } from './budget-allowance.js';
 import { effortToSend, gateReasoningEffort } from './reasoning-effort.js';
@@ -1228,7 +1229,7 @@ function buildPlanEntries(
 ): { ok: true; entries: FallbackPlanEntry[] } | { ok: false; code: ErrorCode; message: string } {
   const primary = deps.resolveProvider(agent.provider);
   if (primary === undefined) {
-    return { ok: false, code: 'internal', message: `no provider wired for '${agent.provider}'` };
+    return { ok: false, ...missingProviderConnection(agent.provider) };
   }
   // The primary entry does NOT consume `node.retry`: ADR-0040 (amending ADR-0038) makes `node.retry` the
   // engine's ABOVE-chain node-retry budget (applied around the whole chain), not the primary provider's
@@ -1257,11 +1258,7 @@ function buildPlanEntries(
   for (const entry of agent.fallback_chain ?? []) {
     const provider = deps.resolveProvider(entry.provider);
     if (provider === undefined) {
-      return {
-        ok: false,
-        code: 'internal',
-        message: `no provider wired for fallback '${entry.provider}'`,
-      };
+      return { ok: false, ...missingProviderConnection(entry.provider, true) };
     }
     entries.push({ provider, model: entry.model, maxAttempts: entry.max_attempts });
   }

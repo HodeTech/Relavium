@@ -470,7 +470,10 @@ owns the estimation rule.
 
 Inline and referenced agents retain the same
 [provider and model fields](agent-yaml-spec.md#mvp-9-provider-identity).
-A project supplies authored selections within locally approved routing.
+A node's model override uses the same exact upstream identifier and retains
+the bound agent's provider. Authoring shows when a draft contains that model
+on multiple routes. A project supplies authored selections within locally
+approved routing.
 Workflow import and session export preserve the exact models and fallbacks
 in those fields. Portable YAML carries no approved connection, credential,
 local route fingerprint or exception to spending policy.

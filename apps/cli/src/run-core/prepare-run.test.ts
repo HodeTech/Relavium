@@ -333,6 +333,28 @@ workflow:
     }
   });
 
+  it('refuses a required inactive authored provider before credential checks or tool connections', async () => {
+    const workflow = CONFIRMED.replace('provider: anthropic', 'provider: example-relay').replace(
+      '    - { name: token, type: secret }\n',
+      '',
+    );
+    const keyFor = vi.fn(() => 'local-fixture');
+    const r = rig({ resolveProvider: () => undefined, keyFor });
+    try {
+      const error = await refusalOf(() =>
+        r.prepare({ workflow: writeWorkflow(workflow), rawInputs: { n: '1' } }),
+      );
+      expect(error.code).toBe('invalid_invocation');
+      expect(error.message).toMatch(/Node 'a' requires a provider connection that is unavailable/u);
+      expect(keyFor).not.toHaveBeenCalled();
+      expect(r.ports.consentGate).not.toHaveBeenCalled();
+      expect(r.services.startMcpClient).not.toHaveBeenCalled();
+      expect(r.services.openRunStore).not.toHaveBeenCalled();
+    } finally {
+      await r.cleanup();
+    }
+  });
+
   it('refuses a file that changed after the confirmation, with every service untouched', async () => {
     const path = writeWorkflow(CONFIRMED);
     const digest = workflowSourceDigest(CONFIRMED);

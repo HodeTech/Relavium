@@ -25,7 +25,13 @@ import {
   llmProviders,
   openReadOnlyClient,
 } from '@relavium/db';
+import {
+  inspectProviderDraftSnapshot,
+  ProviderDraftStorageError,
+} from '@relavium/db/provider-drafts';
 import { catalogModel, configuredEndpointKind } from '@relavium/llm';
+import { isBuiltInLlmProviderId } from '@relavium/shared';
+import type { ProviderDefinitionV1 } from '@relavium/shared/provider-definition';
 import { isNull } from 'drizzle-orm';
 
 import { globalConfigDir } from '../config/paths.js';
@@ -54,6 +60,7 @@ const CLI_WORKFLOW_ARMS = unwiredToolArms('workflow-read-write');
 const offlineFacts: AuthoringFacts = {
   catalog: () => undefined,
   unwired: CLI_WORKFLOW_ARMS,
+  routeStatus: (provider) => (isBuiltInLlmProviderId(provider) ? undefined : 'unavailable'),
   maxOutputTokens: (provider, model) => catalogModel(model, provider)?.maxOutputTokens,
 };
 
@@ -115,11 +122,25 @@ export function withAuthoringFacts<T>(
     const providerNames = new Map(routes.map(({ id, name }) => [id, name]));
     const store = createModelCatalogStore(client.db, storeDeps);
     const catalog = createWorkflowModelCatalog(store, undefined, providerNames);
+    const drafts = new Map<string, ProviderDefinitionV1 | undefined>();
+    const routeStatus: NonNullable<AuthoringFacts['routeStatus']> = (provider, model) => {
+      if (isBuiltInLlmProviderId(provider)) return undefined;
+      if (!drafts.has(provider))
+        drafts.set(provider, inspectProviderDraftSnapshot(client.db, provider)?.draft.definition);
+      const models = drafts.get(provider)?.models;
+      const matching = models?.filter(({ id }) => id === model).length ?? 0;
+      return matching === 0 ? 'unavailable' : matching > 1 ? 'ambiguous' : 'draft';
+    };
+
     return action(
       withRoute(
         {
           ...offlineFacts,
-          catalog,
+          catalog: (model, provider) =>
+            provider !== undefined && !isBuiltInLlmProviderId(provider)
+              ? undefined
+              : catalog(model, provider),
+          routeStatus,
           customEndpoint: (provider) => custom.has(provider),
         },
         (model, provider) => {
@@ -147,6 +168,7 @@ export function preflightInvocation<T>(action: () => T): T {
       error instanceof AuthoringError ||
       error instanceof WorkflowParseError ||
       error instanceof WorkflowValidationError ||
+      error instanceof ProviderDraftStorageError ||
       error instanceof AgentParseError
     )
       throw new CliError('invalid_invocation', error.message, { cause: error });

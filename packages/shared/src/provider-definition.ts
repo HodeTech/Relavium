@@ -3,9 +3,14 @@ import { z } from 'zod/v4';
 import { utf8ByteLength } from './bytes.js';
 import { extractEgressAuthority, isPrivateOrLocalHost } from './content.js';
 import { isBuiltInLlmProviderId, isReservedProviderId, PROVIDER_ID_PATTERN } from './constants.js';
+import {
+  isExactUpstreamModelId,
+  MAX_UPSTREAM_MODEL_ID_BYTES,
+  UNSAFE_PROVIDER_PATH,
+  UPSTREAM_MODEL_ID_MESSAGE,
+} from './provider-model-id.js';
 
 const invisible = /[\p{Cc}\p{Cf}\p{Cs}]/u;
-const unsafePath = /(?:^|\/)\.{1,2}(?:\/|$)|\/\/|%25|%2e|%2f|%5c|%0[0-9a-f]|%1[0-9a-f]|%7f/iu;
 const literalLoopback = /^(?:https?):\/\/(?:127\.0\.0\.1|\[::1\])(?::[0-9]+)?(?:\/|$)/iu;
 
 /** A provider identity can be readable without having an executable connection. */
@@ -34,10 +39,11 @@ function utf8String(maxBytes: number) {
 }
 
 /** Preserve the exact upstream spelling, including case and internal slashes. */
-export const UpstreamModelIdSchema = utf8String(512).refine(
-  (id) => id.trim() === id && !/^\/|\/$|[\\?#]/u.test(id) && !unsafePath.test(id),
-  'Use the exact model ID without path traversal or URL delimiters.',
-);
+export const UpstreamModelIdSchema = z
+  .string()
+  .min(1)
+  .max(MAX_UPSTREAM_MODEL_ID_BYTES)
+  .refine(isExactUpstreamModelId, UPSTREAM_MODEL_ID_MESSAGE);
 
 export const QualifiedModelReferenceSchema = z.strictObject({
   provider: ProviderIdentitySchema,
@@ -51,7 +57,9 @@ export function parseQualifiedModelReference(
   text: string,
   explicitProvider?: string,
 ): QualifiedModelReference | undefined {
-  if (text.length > (explicitProvider === undefined ? 545 : 512)) return undefined;
+  const maxLength =
+    explicitProvider === undefined ? MAX_UPSTREAM_MODEL_ID_BYTES + 33 : MAX_UPSTREAM_MODEL_ID_BYTES;
+  if (text.length > maxLength) return undefined;
   const separator = explicitProvider === undefined ? text.indexOf('/') : -1;
   if (explicitProvider === undefined && separator < 1) return undefined;
   const parsed = QualifiedModelReferenceSchema.safeParse({
@@ -78,7 +86,7 @@ const baseUrl = z
     return (
       authority !== null &&
       !authority.hasCredentials &&
-      !unsafePath.test(path) &&
+      !UNSAFE_PROVIDER_PATH.test(path) &&
       (authority.scheme === 'https' ||
         (authority.scheme === 'http' && literalLoopback.test(value))) &&
       urlSyntax.safeParse(value).success
@@ -180,7 +188,8 @@ const discovery = z.strictObject({
   path: utf8String(512)
     .refine(
       (path) =>
-        /^(?:\/)?[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*$/u.test(path) && !unsafePath.test(path),
+        /^(?:\/)?[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*$/u.test(path) &&
+        !UNSAFE_PROVIDER_PATH.test(path),
       'Use a relative discovery path without traversal, an origin or URL parameters.',
     )
     .optional(),

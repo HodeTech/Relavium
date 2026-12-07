@@ -241,7 +241,11 @@ digest, route fingerprint and prior approval revision in one transaction.
 An unchanged approval returns its existing revision. The draft remains inactive
 until the host admits the credential binding and the runtime qualifies the
 connection. The approval stores neither a credential value nor a credential
-reference.
+reference. The approval transaction assigns the operator's stable provider
+UUID when it first records or reconfirms an admitted review. The UUID stays
+the same across later drafts and route revisions. The
+[database contract](database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed)
+owns its persistence.
 
 For a route approved with the OS keychain source, the host can record a
 locally verified key before the runtime connection is enabled. The key is

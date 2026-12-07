@@ -63,6 +63,7 @@ import { collectAgentCeilingIssues, collectTurnLimitIssues } from '../limits.js'
 import { markUntrusted, unwrapUntrusted, type Untrusted } from '../tools/untrusted.js';
 import { admitInvocationInputs, invocationFrame } from './session-context.js';
 import { authoredSystemPrompt, type AuthoredSystemPrompt } from './authored-system-prompt.js';
+import { missingProviderConnection } from './provider-resolution.js';
 import { buildTurnMessages, type RequestMessageDecoration } from './turn-messages.js';
 import {
   noRequestContext,
@@ -651,7 +652,7 @@ function validateCompletedTurnSpans(state: SessionResumeState): CompletedTurnSpa
 
 type PlanResult =
   | { readonly ok: true; readonly entries: readonly FallbackPlanEntry[] }
-  | { readonly ok: false; readonly message: string };
+  | { readonly ok: false; readonly code: ErrorCode; readonly message: string };
 
 /**
  * The classified result of a `!`-shell {@link AgentSession.runUserCommand} (ADR-0061). A discriminated union so
@@ -2015,7 +2016,7 @@ export class AgentSession {
       return { kind: 'failed', message: 'text perspectives require the active bound turn' };
     const provider = this.#deps.resolveProvider(this.#agent.provider);
     if (provider === undefined)
-      return { kind: 'failed', message: `no provider wired for '${this.#agent.provider}'` };
+      return { kind: 'failed', message: missingProviderConnection(this.#agent.provider).message };
     if (
       (input.prompt === 'draft-sample' || input.prompt === 'text-perspective') &&
       provider.customEndpoint === true
@@ -2515,8 +2516,7 @@ export class AgentSession {
   ): AgentTurnParams {
     const plan = this.#resolvePlan();
     if (!plan.ok) {
-      // A host-wiring gap (a provider was not resolved) — a classified, non-retryable internal failure.
-      throw new AgentTurnError('internal', plan.message, false);
+      throw new AgentTurnError(plan.code, plan.message, false);
     }
     const grantedToolIds = new Set(this.#agent.tools ?? []);
     const dispatchContext = this.#buildDispatchContext(grantedToolIds, turnPolicy);
@@ -2828,7 +2828,7 @@ export class AgentSession {
     const agent = this.#agent;
     const primary = this.#deps.resolveProvider(agent.provider);
     if (primary === undefined) {
-      this.#plan = { ok: false, message: `no provider wired for '${agent.provider}'` };
+      this.#plan = { ok: false, ...missingProviderConnection(agent.provider) };
       return this.#plan;
     }
     // ADR-0040 makes node retry the engine's ABOVE-chain budget, and the primary entry does not consume it.
@@ -2846,7 +2846,7 @@ export class AgentSession {
     for (const entry of agent.fallback_chain ?? []) {
       const provider = this.#deps.resolveProvider(entry.provider);
       if (provider === undefined) {
-        this.#plan = { ok: false, message: `no provider wired for fallback '${entry.provider}'` };
+        this.#plan = { ok: false, ...missingProviderConnection(entry.provider, true) };
         return this.#plan;
       }
       entries.push({ provider, model: entry.model, maxAttempts: entry.max_attempts });

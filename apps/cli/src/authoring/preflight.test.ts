@@ -18,6 +18,8 @@ import {
   createProviderStore,
   runMigrations,
 } from '@relavium/db';
+import { createProviderDraftStore } from '@relavium/db/provider-drafts';
+import { ProviderDefinitionV1Schema } from '@relavium/shared/provider-definition';
 import { createProviderResolver } from '../engine/providers.js';
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 
@@ -95,6 +97,64 @@ workflow:
       providers,
     );
     expect(get).not.toHaveBeenCalled();
+  });
+
+  it('offers exact route advice for an external agent and its node override without credentials', () => {
+    const path = join(home, '.relavium', 'history.db');
+    const client = createClient(path);
+    const provider = 'example-relay';
+    try {
+      runMigrations(client.db);
+      const draft = ProviderDefinitionV1Schema.parse({
+        schema_version: 1,
+        id: provider,
+        name: 'Example relay',
+        protocol: 'openai-chat',
+        base_url: 'https://example.com/v1',
+        auth: { mode: 'bearer' },
+        routes: [
+          {
+            id: 'secondary',
+            protocol: 'openai-chat',
+            base_url: 'https://secondary.example.com/v1',
+            auth: { mode: 'bearer' },
+          },
+        ],
+        models: [
+          { id: 'vendor/Exact-Model' },
+          { id: 'vendor/Exact-Model', route: 'secondary' },
+          { id: 'vendor/Other-Model', route: 'secondary' },
+        ],
+      });
+      expect(createProviderDraftStore(client.db).stage(draft).kind).toBe('created');
+      writeFileSync(
+        agent,
+        content.replace('fixture-model', 'vendor/Exact-Model').replace('anthropic', provider),
+      );
+
+      const definition = workflow();
+      const authored = prepareAuthoredWorkflow(definition, source, home);
+      expect(authored.advisories.map(({ field }) => field)).toEqual(['node `summary`.model']);
+      expect(authored.advisories[0]?.message).toContain('more than one route');
+      const overridden = {
+        ...definition,
+        workflow: {
+          ...definition.workflow,
+          nodes: definition.workflow.nodes.map((node) =>
+            node.type === 'agent' ? { ...node, model: 'vendor/Other-Model' } : node,
+          ),
+        },
+      };
+      const overrideAdvisories = prepareAuthoredWorkflow(overridden, source, home).advisories;
+      expect(overrideAdvisories.map(({ field }) => field)).toEqual(['node `summary`.model']);
+      expect(overrideAdvisories[0]?.message).toContain('inactive provider draft');
+      withAuthoringFacts(home, (facts) => {
+        expect(facts.routeStatus?.(provider, 'vendor/other-model')).toBe('unavailable');
+        expect(facts.catalog('vendor/Other-Model', provider)).toBeUndefined();
+      });
+    } finally {
+      client.sqlite.close();
+    }
   });
 
   it('keeps the offline catalog read side effect free', () => {

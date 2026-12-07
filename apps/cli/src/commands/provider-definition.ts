@@ -449,6 +449,7 @@ async function readProviderDraftCommand(
         status: 'ok',
         ...summary,
         ...preview,
+        ...(inspected.providerUuid === undefined ? {} : { providerUuid: inspected.providerUuid }),
         ...(matchingApproval === undefined ? {} : { routeApproval: matchingApproval }),
         ...(keyCustody === undefined ? {} : { keyCustody }),
       },

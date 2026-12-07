@@ -515,6 +515,43 @@ export function neededProviderIds(
   return [...needed];
 }
 
+/** Check required portable bindings before credential probes or tool connections. */
+export function assertRequiredProviderConnections(
+  definition: WorkflowDefinition,
+  resolver: ProviderResolver,
+): void {
+  const agents = new Set<string>();
+  for (const agent of definition.workflow.agents ?? []) {
+    if ('$ref' in agent) continue;
+    const providers = [
+      agent.provider,
+      ...(agent.fallback_chain ?? []).map((entry) => entry.provider),
+    ];
+    if (
+      providers.some(
+        (provider) =>
+          !isBuiltInLlmProviderId(provider) && resolver.resolveProvider(provider)?.id !== provider,
+      )
+    )
+      agents.add(agent.id);
+  }
+  if (agents.size === 0) return;
+  const guaranteed = definition.workflow.nodes.some((node) => node.type === 'condition')
+    ? unconditionallyReachableNodes(definition)
+    : undefined;
+  const unavailable = definition.workflow.nodes.find(
+    (node) =>
+      node.type === 'agent' &&
+      agents.has(node.agent_ref) &&
+      (guaranteed === undefined || guaranteed.has(node.id)),
+  );
+  if (unavailable !== undefined)
+    throw new CliError(
+      'invalid_invocation',
+      `Node '${unavailable.id}' requires a provider connection that is unavailable. Review the agent's provider and model or choose an available connection.`,
+    );
+}
+
 function eligiblePrimaryForKeyProbe(
   agent: Agent,
   node: Extract<WorkflowDefinition['workflow']['nodes'][number], { type: 'agent' }>,

@@ -148,10 +148,14 @@ describe('provider draft registry', () => {
       expect(await first.approveRoute({ ...candidate, draftRevision: 2 })).toEqual({
         kind: 'stale',
       });
+      expect(first.inspect(proposal.id)?.providerUuid).toBeUndefined();
       expect(await first.approveRoute(candidate)).toMatchObject({
         kind: 'approved',
         approval: { revision: 1 },
       });
+      const providerUuid = first.inspect(proposal.id)?.providerUuid;
+      expect(providerUuid).toMatch(/^[0-9a-f-]{36}$/u);
+      expect(second.inspect(proposal.id, 'default')?.providerUuid).toBe(providerUuid);
       expect(await second.approveRoute(candidate)).toEqual({ kind: 'stale' });
       expect(
         await second.approveRoute({ ...candidate, expectedApprovalRevision: 1 }),
@@ -167,6 +171,7 @@ describe('provider draft registry', () => {
         }),
       ).toMatchObject({ kind: 'approved', approval: { revision: 2 } });
       expect(left.db.select().from(providerRouteApprovals).all()).toHaveLength(2);
+      expect(first.inspect(proposal.id, 'default')?.providerUuid).toBe(providerUuid);
       expect(first.inspect(proposal.id, 'default')?.approval).toMatchObject({
         revision: 2,
         authority: { credentialSource: 'environment' },
@@ -193,6 +198,48 @@ describe('provider draft registry', () => {
           first.approveRoute({ ...candidate, expectedApprovalRevision: 2 }),
         ).rejects.toThrow(ProviderDraftStorageError);
       }
+    });
+  });
+
+  it('assigns one stable local identity when a pre-migration approval is reconfirmed', async () => {
+    await withRegistry(async (first, second) => {
+      first.sqlite.exec('DROP TABLE operator_provider_identities');
+      first.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796606916883');
+      const store = createProviderDraftStore(first.db, now);
+      const staged = store.stage(proposal);
+      if (staged.kind !== 'created') throw new Error('Expected a staged draft.');
+      const coordinates = providerRouteCoordinates(staged.draft.definition, 'default');
+      if (coordinates === undefined) throw new Error('Expected a proposed route.');
+      const candidate = {
+        provider: proposal.id,
+        route: 'default',
+        routeKey: createHash('sha256')
+          .update(JSON.stringify(providerRouteIdentity(coordinates)))
+          .digest('hex'),
+        draftRevision: 1,
+        definitionSha256: staged.draft.definitionSha256,
+        expectedApprovalRevision: null,
+        authority: { kind: 'interactive', credentialSource: 'keychain' },
+      };
+
+      expect(await store.approveRoute(candidate)).toMatchObject({
+        kind: 'approved',
+        approval: { revision: 1 },
+      });
+      expect(store.inspect(proposal.id)?.providerUuid).toBeUndefined();
+      runMigrations(second.db);
+      const refreshed = createProviderDraftStore(second.db, now);
+      expect(
+        await refreshed.approveRoute({ ...candidate, expectedApprovalRevision: 1 }),
+      ).toMatchObject({
+        kind: 'unchanged',
+        approval: { revision: 1 },
+      });
+      const uuid = store.inspect(proposal.id)?.providerUuid;
+      expect(uuid).toMatch(/^[0-9a-f-]{36}$/u);
+      expect(refreshed.inspect(proposal.id)?.providerUuid).toBe(uuid);
+      second.sqlite.exec('DROP TABLE operator_provider_identities');
+      expect(() => store.inspect(proposal.id)).toThrow(ProviderDraftStorageError);
     });
   });
 

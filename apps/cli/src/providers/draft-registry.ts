@@ -101,6 +101,7 @@ type DraftRegistryInspection =
   | {
       readonly kind: 'found';
       readonly draft: ProviderDraft;
+      readonly providerUuid?: string;
       readonly approval: ProviderRouteApproval | undefined;
       readonly keyBindingRevision?: number;
       readonly registry: Extract<DraftRegistryState, { kind: 'regular' }>;
@@ -135,6 +136,7 @@ export async function inspectProviderDraft(
   let found:
     | {
         readonly draft: ProviderDraft;
+        readonly providerUuid?: string;
         readonly approval: ProviderRouteApproval | undefined;
         readonly keyBindingRevision?: number;
       }
