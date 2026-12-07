@@ -375,6 +375,49 @@ Step 2 continues with exact authored model admission and route identity
 and registry integration. The production protocol and spend cutover
 follow in their scheduled steps.
 
+#### Step 2 local acceptance — 2026-12-07
+
+The final identity and authored-route increment landed in `04457f39d`.
+Its independent review corrections are in `8053d3ea8` and `6f486d6d3`.
+The final D64 correction landed in `739fe872f`. The
+[resolution contract](../../reference/shared-core/provider-and-model-resolution.md)
+owns exact model selection, registered destinations and credentials.
+The [run plan](../../reference/shared-core/run-plan.md) owns startup
+checking of ready and pending tool grants.
+
+A successful current route approval records the provider's stable local
+UUID in the same transaction. The packaged CLI verified that a registry
+awaiting migration stayed readable, a new approval required migration,
+a damaged uniqueness index refused inspection, and approving two different routes
+kept the same provider UUID. Concurrent local SQLite fixtures checked
+one stable identity, a rolled-back approval and a consistent authoring
+read during a competing registry change.
+
+The final launch reviews exercised ordinary and referenced agents, exact
+model spelling, fallback resolution, branch reconvergence and alternative
+paths that each require a disconnected provider. A viable optional branch
+kept its disconnected agent's MCP connection idle. When execution reached
+such an agent, its captured resolver refused before a credential or model
+call. The independent frozen-run exercise preserved the original workflow
+bytes and pending gate after rejecting a changed discovered tool grant.
+The restored-chat exercise kept the transcript visible and routed the
+operator to **This chat** in `/models` before interactive setup, reviewer
+or send-time credential probes. A retained unqualified default refused
+before automatic setup. A fresh launch with no saved default could
+still enter setup.
+
+Two fresh independent review rounds and separate D64 sittings, with a
+final targeted D64 go, completed this increment. The final code passed
+workspace lint, type checks, tests, build, bundle closure and database
+migration synchronization. CLI tests reported 32,601 passes and
+83 skips. On the local 18-core Mac17,6, the keyless workflow check took
+p95 1.42 ms in 30 warm trials with 404 graph nodes, including 400 optional
+unavailable agent nodes. This measurement covers graph admission.
+
+Step 3 owns the protocol, local endpoint and discovery qualification.
+Step 4 owns verified catalog and spend activation. The platform and
+operating qualifications in the roadmap still apply.
+
 ### Units and dependencies
 
 V1–V7 are the coverage areas of MVP-9. Each area has vertical acceptance
