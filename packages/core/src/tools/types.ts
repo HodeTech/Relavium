@@ -502,6 +502,13 @@ export interface NotifyInput {
 }
 
 export interface McpCapability {
+  /** Host dispatch for an exact tool definition admitted by live discovery. */
+  callDiscovered?(
+    tool: ToolDef,
+    input: McpCallInput,
+    signal?: AbortSignalLike,
+    options?: ToolHostCallOptions,
+  ): Promise<unknown>;
   call(
     input: McpCallInput,
     signal?: AbortSignalLike,
