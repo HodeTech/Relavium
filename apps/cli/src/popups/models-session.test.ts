@@ -348,11 +348,12 @@ describe('the refresh (popup work; the list keeps its rows meanwhile)', () => {
       refreshIfStale: () => Promise.resolve(undefined),
       refresh: (signal) =>
         new Promise((_done, fail) => {
-          if (signal?.aborted === true) {
-            fail(signal.reason);
-          } else {
-            signal?.addEventListener('abort', () => fail(signal.reason), { once: true });
-          }
+          const abort = () => {
+            const reason: unknown = signal?.reason;
+            fail(reason instanceof Error ? reason : new Error('Expected an abort error.'));
+          };
+          if (signal?.aborted === true) abort();
+          else signal?.addEventListener('abort', abort, { once: true });
         }),
     });
     expect(rig.open().opened).toBe(true);
