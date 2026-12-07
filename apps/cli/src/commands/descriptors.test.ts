@@ -216,6 +216,79 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
         ],
         effect: 'read',
       },
+      {
+        id: 'catalog.status',
+        label: 'Catalog status',
+        effect: 'read',
+        description: 'Show the current local catalog and signing state.',
+      },
+      {
+        id: 'catalog.verify',
+        label: 'Verify catalog',
+        effect: 'read',
+        description: 'Verify the installed catalog and its current trust.',
+      },
+      {
+        id: 'catalog.update',
+        label: 'Update catalog',
+        effect: 'write',
+        description: 'Verify and install a signed catalog from the configured publisher.',
+      },
+      {
+        id: 'catalog.import',
+        label: 'Import catalog',
+        effect: 'write',
+        description: 'Install a portable signed catalog without network access.',
+        args: [
+          {
+            name: 'file',
+            type: 'string',
+            required: true,
+            description: 'portable signed catalog file',
+          },
+        ],
+      },
+      {
+        id: 'catalog.export',
+        label: 'Export catalog',
+        effect: 'write',
+        description: 'Export the verified local catalog as a portable signed package.',
+        args: [
+          {
+            name: 'file',
+            type: 'string',
+            required: true,
+            description: 'portable signed catalog file',
+          },
+        ],
+      },
+      {
+        id: 'catalog.pin',
+        label: 'Pin catalog',
+        effect: 'write',
+        description: 'Pin a locally verified catalog by manifest digest.',
+        args: [
+          {
+            name: 'generation',
+            type: 'string',
+            required: true,
+            description: 'full manifest digest',
+          },
+        ],
+      },
+      {
+        id: 'catalog.unpin',
+        label: 'Unpin catalog',
+        effect: 'write',
+        description: 'Clear the explicit local catalog pin.',
+      },
+      {
+        id: 'catalog.diff',
+        label: 'Catalog changes',
+        effect: 'read',
+        description: 'Show published changes for a local generation.',
+        args: [{ name: 'generation', type: 'string', description: 'full manifest digest' }],
+      },
     ];
     expect(legacyManifestEntries().slice(0, 24)).toEqual(revisedLegacy);
     expect(legacyManifestEntries()).toEqual(expected);
@@ -243,14 +316,14 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
     const ids = COMMAND_DESCRIPTORS.flatMap((entry) =>
       entry.executorId === undefined ? [] : [entry.executorId],
     );
-    expect(ids).toHaveLength(36);
+    expect(ids).toHaveLength(44);
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual([...DISPATCHABLE_COMMAND_IDS].sort());
     expect(
       COMMAND_DESCRIPTORS.filter((entry) => entry.executorId === undefined).map(
         (entry) => entry.path,
       ),
-    ).toEqual([['agent'], ['budget'], ['provider'], ['media'], ['permissions']]);
+    ).toEqual([['agent'], ['budget'], ['catalog'], ['provider'], ['media'], ['permissions']]);
     expectDeepFrozen(COMMAND_DESCRIPTORS);
     expectDeepFrozen(GLOBAL_OPTION_DESCRIPTORS);
   });

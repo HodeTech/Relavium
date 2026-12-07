@@ -74,6 +74,13 @@ export {
   type ProviderObservationKey,
 } from './provider-observation-store.js';
 export { isOwnedStorageFailure } from './storage-failure-facts.js';
+export {
+  SignedCatalogStateError,
+  createSignedCatalogStore,
+  type SignedCatalogHead,
+  type SignedCatalogKeySet,
+  type SignedCatalogReceipt,
+} from './signed-catalog-store.js';
 
 export {
   RunAdmissionContractError,

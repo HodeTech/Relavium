@@ -144,6 +144,13 @@ conversion can change their interpretation.
 | Manifest | `schemaVersion`, `channel`, `keySetVersion`, `epoch`, `sequence`, `issuedAt`, `expiresAt`, `minClientVersion`, `bundle` and `revocations[]`. `bundle` carries `sha256`, `bytes`, `expandedBytes`, `compression` (`gzip` or `none`) and `payloadSchemaVersion`. Revocations have `kind` (`provider`, `route` or `model`), scoped `id` and `reason` (`security`, `integrity` or `safety`). |
 | Bundle payload | `schemaVersion`, `channel`, `epoch`, `sequence`, `providers[]`, `prices[]`, `evidence[]` and `changes[]` (typed bounded descriptions). Bind its identity and exact compressed/uncompressed byte lengths to the verified manifest. Portable definitions and rates obey their canonical [model contracts](provider-and-model-resolution.md). |
 
+Scope revocation IDs as `provider`, `provider/route` or
+`provider/route/model`. In the last form the model occupies the entire
+remaining string, so slashes and case in an upstream model ID are preserved.
+Each price and time-rule evidence reference has `appliesTo` equal to this
+exact deployment ID. Different deployments can cite the same official source
+with separately scoped evidence IDs.
+
 Use payload types `application/vnd.relavium.catalog.keys.v1+json` and
 `application/vnd.relavium.catalog.manifest.v1+json`, bound to the channel
 in the signed payload and path. Apply DSSE PAE and the platform Ed25519
@@ -287,6 +294,9 @@ payload. Only host-owned destinations or an operator-configured mirror that
 passes the same egress checks may be contacted. Immutable asset names can be
 derived and verified with host-owned path rules. A mirror can delay delivery,
 and its delay stays visible. No certificate-validation bypass is offered.
+Keep a conditional manifest validator bound to its originating base URL and
+current root-authorized key set. A change of origin or accepted key set needs
+a complete manifest response.
 A compromised online signer is mitigated by root revocation and a new authorized
 epoch. Recovery from loss of the root threshold needs a new trusted client release.
 

@@ -138,6 +138,9 @@ describe.skipIf(process.platform === 'win32')('provider rebind', () => {
     await run('provider.import', 'provider.toml');
     const db = createClient(join(home, '.relavium', 'history.db'));
     try {
+      db.sqlite.exec('DROP TABLE signed_catalog_heads');
+      db.sqlite.exec('DROP TABLE signed_catalog_receipts');
+      db.sqlite.exec('DROP TABLE signed_catalog_key_sets');
       db.sqlite.exec('DROP TABLE provider_model_observations');
       db.sqlite.exec('DROP TABLE provider_discovery_refreshes');
       db.sqlite.exec('DROP TABLE operator_provider_identities');

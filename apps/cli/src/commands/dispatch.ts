@@ -59,6 +59,7 @@ import {
 import { MacosAttachmentReceiptUnconfirmed } from '../engine/tool-host/confinement/macos-managed-project-record.js';
 import { HostDeniedError } from '../engine/tool-host/errors.js';
 import { agentRunCommand, type AgentRunCommandArgs } from './agent-run.js';
+import { CATALOG_COMMANDS } from './descriptors.js';
 import {
   chatCommand,
   chatResumeCommand,
@@ -1044,6 +1045,13 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
   ],
   ['models.refresh', executeModelsRefresh],
   ['models.pricing', executeModelsPricing],
+  ...CATALOG_COMMANDS.map(({ action }): [string, CommandExecutor] => [
+    'catalog.' + action,
+    async (input, ctx) => {
+      const { signedCatalogCommand } = await import('./signed-catalog.js');
+      return signedCatalogCommand(action, input, ctx);
+    },
+  ]),
   ['provider.list', providerExecutor(buildProviderListArgs)],
   ['provider.add', providerExecutor(buildProviderAddArgs)],
   ['provider.set-key', providerKeyExecutor('set-key')],

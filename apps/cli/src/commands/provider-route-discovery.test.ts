@@ -190,9 +190,12 @@ allow_operations = ["bind", "discover"]
       expect(seen).toHaveLength(0);
       const previous = openExistingRegistryWriter(join(directory, 'history.db'));
       try {
+        previous.sqlite.exec('DROP TABLE signed_catalog_heads');
+        previous.sqlite.exec('DROP TABLE signed_catalog_receipts');
+        previous.sqlite.exec('DROP TABLE signed_catalog_key_sets');
         previous.sqlite.exec('DROP TABLE provider_model_observations');
         previous.sqlite.exec('DROP TABLE provider_discovery_refreshes');
-        previous.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at = 1796612496976');
+        previous.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796612496976');
       } finally {
         previous.sqlite.close();
       }

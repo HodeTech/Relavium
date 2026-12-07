@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "manifest": {
+    "payloadType": "application/vnd.relavium.catalog.manifest.v1+json",
+    "payload": "eyJzY2hlbWFWZXJzaW9uIjoxLCJjaGFubmVsIjoic3RhZ2luZyIsImtleVNldFZlcnNpb24iOjEsImVwb2NoIjoxLCJzZXF1ZW5jZSI6MSwiaXNzdWVkQXQiOiIyMDI2LTEyLTA2VDAwOjAwOjAwWiIsImV4cGlyZXNBdCI6IjIwMjctMDEtMDFUMDA6MDA6MDBaIiwibWluQ2xpZW50VmVyc2lvbiI6IjAuMi4wIiwiYnVuZGxlIjp7InNoYTI1NiI6IjVjNzRhNWM2MjlkNDUzYTFiMTY0ZWQzN2VkMDE2MDQzZjg5OTBlNWUwOWIwMDI2NDhmMWMyNmU4NzM3N2JiZGIiLCJieXRlcyI6MTgwLCJleHBhbmRlZEJ5dGVzIjoxODAsImNvbXByZXNzaW9uIjoibm9uZSIsInBheWxvYWRTY2hlbWFWZXJzaW9uIjoxfSwicmV2b2NhdGlvbnMiOltdfQ",
+    "signatures": [
+      {
+        "sig": "4XExTuvDjY-nOnEY1Red7hjoO0IF4RUxOV0-74bgRO-MI0iVZbeZDQW1Zc1zZRxSoR3eVAElP-Y7re5qyFTHDg"
+      }
+    ]
+  },
+  "keySets": [
+    {
+      "payloadType": "application/vnd.relavium.catalog.keys.v1+json",
+      "payload": "eyJzY2hlbWFWZXJzaW9uIjoxLCJjaGFubmVsIjoic3RhZ2luZyIsImtleVNldFZlcnNpb24iOjEsInByZXZpb3VzS2V5U2V0U2hhMjU2IjpudWxsLCJlcG9jaCI6MSwibWluU2VxdWVuY2UiOjEsIm1heFNlcXVlbmNlSnVtcCI6NDA5NiwiaXNzdWVkQXQiOiIyMDI2LTEyLTA2VDAwOjAwOjAwWiIsImV4cGlyZXNBdCI6IjIwMjctMDEtMDFUMDA6MDA6MDBaIiwicHVibGlzaGVycyI6W3siaWQiOiJhOGY5NTAxNGVmYmYxNDg4OTUxNTM2NzkxYjc5YjVjMjdhYTkzNzQzMjUzNDAyZTI4NDI4MDZmYzg2ZTA1NTI4IiwicHVibGljS2V5IjoiaWtINHdVYWk0MG5GQmRFRzJfRVZhamluR3c0b3hyU21CYjY1WmZLbVFtMCIsInZhbGlkRnJvbSI6IjIwMjYtMTItMDZUMDA6MDA6MDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMDFUMDA6MDA6MDBaIiwic3RhdHVzIjoiYWN0aXZlIn1dfQ",
+      "signatures": [
+        {
+          "sig": "6OHXbTQ1dkZlRN8ZRnSu0ca9z_c9aLLA7El4qEB1XfU5PcK0Hf_8FVvxZEzxCFZfuNrzUJiOoltEdOPWDkXHAQ"
+        },
+        {
+          "sig": "XmE-qBb5pF7FOqkq9zT2jpjW1MPtG3F-XuIajUVdF6LCRnNuqczxorADiP8Ls8SYrkaRCmokSwDuPvoOvWDcBg"
+        }
+      ]
+    }
+  ],
+  "bundle": "eyJjaGFuZ2VzIjpbXSwiY2hhbm5lbCI6InN0YWdpbmciLCJlcG9jaCI6MSwiZXZpZGVuY2UiOltdLCJwcmljZXMiOltdLCJwcm92aWRlcnMiOlt7ImlkIjoiZXhhbXBsZS1yb3RhdGlvbiIsIm5hbWUiOiJTeW50aGV0aWMgcmVjb3ZlcnkgcHJvdmlkZXIgMSJ9XSwic2NoZW1hVmVyc2lvbiI6MSwic2VxdWVuY2UiOjF9"
+}

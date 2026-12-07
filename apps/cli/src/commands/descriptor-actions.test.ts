@@ -232,6 +232,25 @@ const cases: readonly Case[] = [
   { id: 'status', argv: ['status'], positionals: [], options: {} },
   { id: 'status', argv: ['status', 'r1'], positionals: ['r1'], options: {} },
   { id: 'models', argv: ['models'], positionals: [], options: {} },
+  { id: 'catalog.status', argv: ['catalog', 'status'], positionals: [], options: {} },
+  { id: 'catalog.verify', argv: ['catalog', 'verify'], positionals: [], options: {} },
+  { id: 'catalog.update', argv: ['catalog', 'update'], positionals: [], options: {} },
+  {
+    id: 'catalog.import',
+    argv: ['catalog', 'import', 'input.json'],
+    positionals: ['input.json'],
+    options: {},
+  },
+  {
+    id: 'catalog.export',
+    argv: ['catalog', 'export', 'output.json'],
+    positionals: ['output.json'],
+    options: {},
+  },
+  { id: 'catalog.pin', argv: ['catalog', 'pin', 'digest'], positionals: ['digest'], options: {} },
+  { id: 'catalog.unpin', argv: ['catalog', 'unpin'], positionals: [], options: {} },
+  { id: 'catalog.diff', argv: ['catalog', 'diff'], positionals: [], options: {} },
+  { id: 'catalog.diff', argv: ['catalog', 'diff', 'digest'], positionals: ['digest'], options: {} },
   {
     id: 'models.explain',
     argv: ['models', 'explain', 'Team/Model-1', '--provider', 'example-ai', '--route', 'local'],
@@ -495,6 +514,7 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
         ...ids,
         'agent',
         'budget',
+        'catalog',
         'provider',
         'media',
         'permissions',
@@ -541,6 +561,10 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
             status: 'runId',
             'models.pricing': 'model',
             'models.explain': 'model',
+            'catalog.import': 'file',
+            'catalog.export': 'file',
+            'catalog.pin': 'generation',
+            'catalog.diff': 'generation',
             'provider.add': 'name',
             'provider.set-key': 'name',
             'provider.remove-key': 'name',
@@ -558,9 +582,14 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
           expect(index).toBe(0);
           return [
             names[testCase.id],
-            !['gate', 'gate.list', 'status', 'chat-resume', 'permissions.revoke'].includes(
-              testCase.id,
-            ),
+            ![
+              'gate',
+              'gate.list',
+              'status',
+              'chat-resume',
+              'permissions.revoke',
+              'catalog.diff',
+            ].includes(testCase.id),
             false,
           ];
         }),
@@ -580,7 +609,10 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
     );
     expect(
       options.filter((option) => option.mandatory).map((option) => [option.path, option.binding]),
-    ).toEqual([['models.pricing', 'provider'], ['provider.probe', 'model']]);
+    ).toEqual([
+      ['models.pricing', 'provider'],
+      ['provider.probe', 'model'],
+    ]);
     expect(
       options.filter((option) => option.variadic).map((option) => [option.path, option.binding]),
     ).toEqual([

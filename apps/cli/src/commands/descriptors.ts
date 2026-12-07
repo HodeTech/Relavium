@@ -187,6 +187,66 @@ function managedOption(
   };
 }
 
+export const CATALOG_COMMANDS = [
+  {
+    action: 'status',
+    label: 'Catalog status',
+    effect: 'read',
+    description: 'Show the current local catalog and signing state.',
+  },
+  {
+    action: 'verify',
+    label: 'Verify catalog',
+    effect: 'read',
+    description: 'Verify the installed catalog and its current trust.',
+  },
+  {
+    action: 'update',
+    label: 'Update catalog',
+    effect: 'write',
+    description: 'Verify and install a signed catalog from the configured publisher.',
+  },
+  {
+    action: 'import',
+    label: 'Import catalog',
+    effect: 'write',
+    description: 'Install a portable signed catalog without network access.',
+    argument: 'file',
+    required: true,
+  },
+  {
+    action: 'export',
+    label: 'Export catalog',
+    effect: 'write',
+    description: 'Export the verified local catalog as a portable signed package.',
+    argument: 'file',
+    required: true,
+  },
+  {
+    action: 'pin',
+    label: 'Pin catalog',
+    effect: 'write',
+    description: 'Pin a locally verified catalog by manifest digest.',
+    argument: 'generation',
+    required: true,
+  },
+  {
+    action: 'unpin',
+    label: 'Unpin catalog',
+    effect: 'write',
+    description: 'Clear the explicit local catalog pin.',
+  },
+  {
+    action: 'diff',
+    label: 'Catalog changes',
+    effect: 'read',
+    description: 'Show published changes for a local generation.',
+    argument: 'generation',
+    required: false,
+  },
+] as const;
+export type CatalogOperation = (typeof CATALOG_COMMANDS)[number]['action'];
+
 /** Single authored authority. Future canonical aliases/options are staged until Step 10 integration. */
 export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
   {
@@ -1100,6 +1160,45 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     executorId: 'models.pricing',
     legacyModelOrder: 17,
   },
+  {
+    path: ['catalog'],
+    label: 'Catalog',
+    description: 'Inspect and manage the local signed model catalog.',
+    effect: 'read',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [],
+    options: [],
+  },
+  ...CATALOG_COMMANDS.map(
+    (command, index): CommandDescriptor => ({
+      path: ['catalog', command.action],
+      label: command.label,
+      description: command.description,
+      effect: command.effect,
+      availability: 'implemented',
+      aliases: [],
+      positionals:
+        'argument' in command
+          ? [
+              {
+                name: command.argument,
+                binding: command.argument,
+                type: 'string',
+                required: command.required,
+                variadic: false,
+                description:
+                  command.argument === 'file'
+                    ? 'portable signed catalog file'
+                    : 'full manifest digest',
+              },
+            ]
+          : [],
+      options: [],
+      executorId: 'catalog.' + command.action,
+      legacyModelOrder: 36 + index,
+    }),
+  ),
   {
     path: ['provider'],
     label: 'Provider',

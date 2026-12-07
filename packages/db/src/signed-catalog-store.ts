@@ -1,0 +1,220 @@
+import { RelaviumError } from '@relavium/shared/relavium-error';
+import type { SignedCatalogChannel } from '@relavium/shared/signed-catalog';
+import { and, asc, desc, eq, isNotNull } from 'drizzle-orm';
+
+import type { Db, TxDb } from './client.js';
+import { withBusyRetry } from './retry.js';
+import { signedCatalogHeads, signedCatalogKeySets, signedCatalogReceipts } from './schema.js';
+import { withOwnedSqlite } from './storage-failure-facts.js';
+
+export type SignedCatalogHead = typeof signedCatalogHeads.$inferSelect;
+export type SignedCatalogReceipt = typeof signedCatalogReceipts.$inferSelect;
+export type SignedCatalogKeySet = typeof signedCatalogKeySets.$inferSelect;
+
+export class SignedCatalogStateError extends RelaviumError {
+  constructor(
+    readonly reason: 'concurrent_change' | 'stale_candidate' | 'clock_changed' | 'unavailable',
+  ) {
+    super('The signed catalog could not change its local state.');
+  }
+}
+
+function head(db: Db | TxDb, channel: SignedCatalogChannel): SignedCatalogHead | undefined {
+  return db.select().from(signedCatalogHeads).where(eq(signedCatalogHeads.channel, channel)).get();
+}
+
+function receipt(db: Db | TxDb, channel: SignedCatalogChannel, sha256: string) {
+  return db
+    .select()
+    .from(signedCatalogReceipts)
+    .where(
+      and(eq(signedCatalogReceipts.channel, channel), eq(signedCatalogReceipts.sha256, sha256)),
+    )
+    .get();
+}
+
+type TrustAnchor = Pick<SignedCatalogHead, 'keySetVersion' | 'keySetSha256' | 'latestSha256'>;
+
+function assertAnchor(current: SignedCatalogHead | undefined, expected: TrustAnchor | undefined) {
+  if (
+    current?.keySetVersion !== expected?.keySetVersion ||
+    current?.keySetSha256 !== expected?.keySetSha256 ||
+    current?.latestSha256 !== expected?.latestSha256
+  )
+    throw new SignedCatalogStateError('concurrent_change');
+}
+
+function validateClock(prior: SignedCatalogHead | undefined, now: number): void {
+  if (!Number.isSafeInteger(now) || now < 0 || (prior !== undefined && now < prior.observedAt))
+    throw new SignedCatalogStateError('clock_changed');
+}
+
+export function createSignedCatalogStore(db: Db) {
+  function write<T>(operation: (tx: TxDb) => T): T {
+    if (db.$client.inTransaction) throw new SignedCatalogStateError('unavailable');
+    return withOwnedSqlite(() =>
+      withBusyRetry(() => db.transaction(operation, { behavior: 'immediate' })),
+    );
+  }
+
+  return {
+    snapshot(channel: SignedCatalogChannel) {
+      return withOwnedSqlite(() =>
+        db.transaction((tx) => {
+          const current = head(tx, channel);
+          const keys = tx
+            .select()
+            .from(signedCatalogKeySets)
+            .where(eq(signedCatalogKeySets.channel, channel))
+            .orderBy(asc(signedCatalogKeySets.version))
+            .limit(33)
+            .all();
+          const read = (digest: string | null | undefined) =>
+            digest == null ? undefined : receipt(tx, channel, digest);
+          return {
+            head: current,
+            keys,
+            latest: read(current?.latestSha256),
+            active: read(current?.activeSha256),
+            pinned: read(current?.pinnedSha256),
+          };
+        }),
+      );
+    },
+
+    generation(channel: SignedCatalogChannel, sha256: string) {
+      return withOwnedSqlite(() => receipt(db, channel, sha256));
+    },
+
+    installed(channel: SignedCatalogChannel) {
+      return withOwnedSqlite(() =>
+        db
+          .select()
+          .from(signedCatalogReceipts)
+          .where(
+            and(
+              eq(signedCatalogReceipts.channel, channel),
+              isNotNull(signedCatalogReceipts.installedAt),
+            ),
+          )
+          .orderBy(desc(signedCatalogReceipts.epoch), desc(signedCatalogReceipts.sequence))
+          .limit(128)
+          .all(),
+      );
+    },
+
+    /** Publish independently verified root trust even if public generation bytes are unavailable. */
+    acceptKeys(
+      channel: SignedCatalogChannel,
+      keys: readonly SignedCatalogKeySet[],
+      expected: TrustAnchor | undefined,
+      now: number,
+    ) {
+      return write((tx) => {
+        const prior = head(tx, channel);
+        assertAnchor(prior, expected);
+        validateClock(prior, now);
+        const latest = keys.at(-1);
+        if (
+          latest === undefined ||
+          keys.length > 32 ||
+          keys.some((key, index) => key.channel !== channel || key.version !== index + 1) ||
+          (prior !== undefined && keys[prior.keySetVersion - 1]?.sha256 !== prior.keySetSha256)
+        )
+          throw new SignedCatalogStateError('stale_candidate');
+        for (const key of keys.slice(prior?.keySetVersion ?? 0))
+          tx.insert(signedCatalogKeySets).values(key).run();
+        const anchor = {
+          keySetVersion: latest.version,
+          keySetSha256: latest.sha256,
+          observedAt: now,
+        };
+        tx.insert(signedCatalogHeads)
+          .values({ channel, ...anchor })
+          .onConflictDoUpdate({ target: signedCatalogHeads.channel, set: anchor })
+          .run();
+        return { ...anchor, latestSha256: prior?.latestSha256 ?? null };
+      });
+    },
+
+    /** Keep manifest lineage and scoped withdrawals even when object staging is interrupted. */
+    acceptManifest(
+      candidate: Omit<SignedCatalogReceipt, 'installedAt'>,
+      expected: TrustAnchor,
+      validator?: { readonly etag: string | null; readonly checkedAt: number },
+    ) {
+      return write((tx) => {
+        const { channel, sha256 } = candidate;
+        const prior = head(tx, channel);
+        assertAnchor(prior, expected);
+        validateClock(prior, candidate.admittedAt);
+        if (candidate.signedAgainstVersion !== expected.keySetVersion)
+          throw new SignedCatalogStateError('stale_candidate');
+        const newest =
+          prior?.latestSha256 == null ? undefined : receipt(tx, channel, prior.latestSha256);
+        if (
+          newest !== undefined &&
+          (candidate.epoch < newest.epoch ||
+            (candidate.epoch === newest.epoch &&
+              (candidate.sequence < newest.sequence ||
+                (candidate.sequence === newest.sequence && sha256 !== newest.sha256))))
+        )
+          throw new SignedCatalogStateError('stale_candidate');
+        tx.insert(signedCatalogReceipts).values(candidate).onConflictDoNothing().run();
+        tx.update(signedCatalogHeads)
+          .set({
+            latestSha256: sha256,
+            latestVerifiedAgainstVersion: expected.keySetVersion,
+            observedAt: candidate.admittedAt,
+            ...(validator === undefined
+              ? { etag: null, lastFullCheckAt: null }
+              : { etag: validator.etag, lastFullCheckAt: validator.checkedAt }),
+          })
+          .where(eq(signedCatalogHeads.channel, channel))
+          .run();
+        return { ...expected, latestSha256: sha256 };
+      });
+    },
+
+    /** Called after a complete validated object has been written and synchronized to disk. */
+    activate(channel: SignedCatalogChannel, expected: TrustAnchor, now: number) {
+      return write((tx) => {
+        const prior = head(tx, channel);
+        assertAnchor(prior, expected);
+        validateClock(prior, now);
+        const digest = expected.latestSha256;
+        const candidate = digest === null ? undefined : receipt(tx, channel, digest);
+        if (
+          candidate === undefined ||
+          prior?.latestVerifiedAgainstVersion !== expected.keySetVersion
+        )
+          throw new SignedCatalogStateError('stale_candidate');
+        tx.update(signedCatalogReceipts)
+          .set({ installedAt: candidate.installedAt ?? now })
+          .where(
+            and(
+              eq(signedCatalogReceipts.channel, channel),
+              eq(signedCatalogReceipts.sha256, candidate.sha256),
+            ),
+          )
+          .run();
+        tx.update(signedCatalogHeads)
+          .set({ activeSha256: candidate.sha256, observedAt: now })
+          .where(eq(signedCatalogHeads.channel, channel))
+          .run();
+      });
+    },
+
+    pin(channel: SignedCatalogChannel, digest: string | null, expected: TrustAnchor) {
+      write((tx) => {
+        assertAnchor(head(tx, channel), expected);
+        if (digest !== null && receipt(tx, channel, digest)?.installedAt == null)
+          throw new SignedCatalogStateError('unavailable');
+        tx.update(signedCatalogHeads)
+          .set({ pinnedSha256: digest })
+          .where(eq(signedCatalogHeads.channel, channel))
+          .run();
+      });
+    },
+  };
+}

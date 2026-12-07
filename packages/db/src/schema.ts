@@ -241,6 +241,90 @@ export const providerModelObservations = sqliteTable(
   ],
 );
 
+const signedCatalogChannel = () => text('channel', { enum: ['stable', 'staging'] }).notNull();
+
+/** Original signed envelopes retained for local verification and offline export. */
+export const signedCatalogKeySets = sqliteTable(
+  'signed_catalog_key_sets',
+  {
+    channel: signedCatalogChannel(),
+    version: integer('version').notNull(),
+    sha256: text('sha256').notNull(),
+    envelope: text('envelope').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.channel, t.version] }),
+    check('signed_catalog_keys_channel', sql`${t.channel} IN ('stable', 'staging')`),
+    check('signed_catalog_keys_version', sql`${t.version} > 0`),
+    check('signed_catalog_keys_digest', sql`length(${t.sha256}) = 64`),
+    check('signed_catalog_keys_bytes', sql`length(CAST(${t.envelope} AS BLOB)) <= 65536`),
+  ],
+);
+
+/** Signature admission and content installation are separate checkpoints. */
+export const signedCatalogReceipts = sqliteTable(
+  'signed_catalog_receipts',
+  {
+    channel: signedCatalogChannel(),
+    sha256: text('sha256').notNull(),
+    epoch: integer('epoch').notNull(),
+    sequence: integer('sequence').notNull(),
+    signedAgainstVersion: integer('signed_against_version').notNull(),
+    envelope: text('envelope').notNull(),
+    bundleSha256: text('bundle_sha256').notNull(),
+    admittedAt: epochMs('admitted_at').notNull(),
+    installedAt: epochMs('installed_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.channel, t.sha256] }),
+    uniqueIndex('idx_signed_catalog_generation').on(t.channel, t.epoch, t.sequence),
+    check('signed_catalog_receipts_channel', sql`${t.channel} IN ('stable', 'staging')`),
+    check(
+      'signed_catalog_receipts_identity',
+      sql`${t.epoch} > 0 AND ${t.sequence} > 0 AND ${t.signedAgainstVersion} > 0`,
+    ),
+    check(
+      'signed_catalog_receipts_digest',
+      sql`length(${t.sha256}) = 64 AND length(${t.bundleSha256}) = 64`,
+    ),
+    check('signed_catalog_receipts_bytes', sql`length(CAST(${t.envelope} AS BLOB)) <= 65536`),
+  ],
+);
+
+/** Latest signed trust can advance before a complete public data installation. */
+export const signedCatalogHeads = sqliteTable(
+  'signed_catalog_heads',
+  {
+    channel: signedCatalogChannel().primaryKey(),
+    keySetVersion: integer('key_set_version').notNull(),
+    keySetSha256: text('key_set_sha256').notNull(),
+    latestSha256: text('latest_sha256'),
+    latestVerifiedAgainstVersion: integer('latest_verified_against_version'),
+    activeSha256: text('active_sha256'),
+    pinnedSha256: text('pinned_sha256'),
+    observedAt: epochMs('observed_at').notNull(),
+    lastFullCheckAt: epochMs('last_full_check_at'),
+    etag: text('etag'),
+  },
+  (t) => [
+    check('signed_catalog_heads_channel', sql`${t.channel} IN ('stable', 'staging')`),
+    check(
+      'signed_catalog_heads_trust',
+      sql`${t.keySetVersion} > 0 AND length(${t.keySetSha256}) = 64`,
+    ),
+    foreignKey({
+      columns: [t.channel, t.keySetVersion],
+      foreignColumns: [signedCatalogKeySets.channel, signedCatalogKeySets.version],
+    }),
+    ...[t.latestSha256, t.activeSha256, t.pinnedSha256].map((digest) =>
+      foreignKey({
+        columns: [t.channel, digest],
+        foreignColumns: [signedCatalogReceipts.channel, signedCatalogReceipts.sha256],
+      }),
+    ),
+  ],
+);
+
 /** A credential stored for one exact review. The route still needs runtime qualification. */
 export const providerRouteBindings = sqliteTable(
   'provider_route_bindings',
