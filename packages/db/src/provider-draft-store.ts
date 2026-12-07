@@ -600,6 +600,18 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
     hasOwnedClient(db) ? withOwnedSqlite(operation) : operation();
 
   return {
+    /** Detect reviewed provider registrations without decoding their model definitions. */
+    hasReviewedProviders(): boolean {
+      return owned(
+        () =>
+          hasOperatorIdentityTable(db) &&
+          db
+            .select({ id: operatorProviderIdentities.id })
+            .from(operatorProviderIdentities)
+            .get() !== undefined,
+      );
+    },
+
     /** One local snapshot for the connection and model browsers. Approvals are evidence, not a live key check. */
     list() {
       return owned(() =>

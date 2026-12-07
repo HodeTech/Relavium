@@ -29,7 +29,12 @@ import {
   settleWork,
   UP,
 } from './models.test-support.js';
-import { MODELS_READ_FAILED, MODELS_REFRESH_ROW, MODELS_SETTINGS_FAILED } from './models-popup.js';
+import {
+  MODELS_READ_FAILED,
+  MODELS_REFRESH_ROW,
+  MODELS_SETTINGS_FAILED,
+  MODELS_VIEW_ROW,
+} from './models-popup.js';
 
 /** Open `/models` over `fake`, let the popup appear and its settle pass. */
 function opened(fake: ReturnType<typeof fakeModels>) {
@@ -115,6 +120,41 @@ describe('opening', () => {
       rig.press('', ENTER);
       expect(rig.step()?.index, 'no model was opened').toBe(0);
     }
+  });
+
+  it('opens on connected models and keeps disconnected preferences in the management views', () => {
+    const { member } = fakeModels({ scope: 'home', current: OPENAI });
+    const scopes: Parameters<typeof member.load>[0][] = [];
+    const connected = model(OPENAI, 'openai');
+    const favorite = { ...model(GRADED, 'anthropic', { available: false }), favorite: true };
+    const hidden = { ...model(BUDGET, 'anthropic', { available: false }), hidden: true };
+    const rig = modelsRig({
+      ...member,
+      load: (scope) => {
+        scopes.push(scope);
+        return {
+          entries: scope === 'all' ? [connected, favorite, hidden] : [connected],
+          refreshedAt: undefined,
+        };
+      },
+      changePreference: () => 'saved',
+    });
+    expect(rig.open().opened).toBe(true);
+    rig.settle();
+    expect(rig.step()?.rows).toContain(OPENAI);
+    expect(rig.step()?.rows).not.toContain(GRADED);
+    highlight(rig, MODELS_VIEW_ROW);
+    rig.press('', ENTER);
+    expect(rig.step()?.rows).toContain(GRADED);
+    expect(rig.step()?.rows).not.toContain(OPENAI);
+    highlight(rig, MODELS_VIEW_ROW);
+    rig.press('', ENTER);
+    expect(rig.step()?.rows).toContain(BUDGET);
+    expect(rig.step()?.rows).not.toContain(GRADED);
+    highlight(rig, MODELS_VIEW_ROW);
+    rig.press('', ENTER);
+    expect(rig.step()?.rows).toContain(OPENAI);
+    expect(scopes).toEqual(['connected', 'all', 'connected']);
   });
 
   it('opens on the alias of a dated pin in force', () => {

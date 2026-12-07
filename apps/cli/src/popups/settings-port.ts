@@ -24,7 +24,7 @@
 import type { OperatorSettingsPort, SettingsSection } from './operator-settings-port.js';
 import type { ChatMode, ReasoningEffort } from '@relavium/shared';
 
-import type { ModelCatalogEntry, ProviderId } from '@relavium/llm';
+import type { ProviderId } from '@relavium/llm';
 
 import type { ConfinementAvailability } from '../engine/tool-host/confinement/state.js';
 import type { RefreshReport } from '../engine/model-refresh.js';
@@ -167,13 +167,10 @@ export type DefaultModelSaveResult =
 export interface ModelsSettingsPort {
   readonly scope: 'chat' | 'home';
   /** The merged catalog and its newest live refresh (a synchronous read and merge): read when the popup opens and after a refresh. May throw. */
-  readonly load: () => {
-    readonly entries: readonly ModelCatalogEntry[];
-    readonly refreshedAt: number | undefined;
-  };
+  readonly load: import('../engine/model-catalog-port.js').ModelCatalogPort['load'];
   /** The refresh of empty or stale providers (ADR-0064 §5c), started as the popup's work when it opens; `undefined` when none was due. */
   readonly refreshIfStale: () => Promise<RefreshReport | undefined>;
-  /** The refresh the person asks for: every connected provider, whatever its age. */
+  /** The refresh the person asks for: built-in model lists, whatever their age. */
   readonly refresh: () => Promise<RefreshReport>;
   /** The model in force: the chat's bound model, or the Home's effective default (`undefined`: none set). May throw (a config read). */
   readonly current: () => string | undefined;

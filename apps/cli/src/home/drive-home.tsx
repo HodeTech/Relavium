@@ -3,6 +3,7 @@ import { createAuthoringPort, runAuthoringFlow } from '../authoring/flow.js';
 import type { SavedDraft } from '../authoring/draft.js';
 import type { WorkflowRunRequest } from '../authoring/workflow-tool.js';
 import { resolveChatAgent } from '../chat/agent-source.js';
+import { inferProviderFromModel } from '../chat/default-agent.js';
 import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { createSessionConfinement } from '../engine/tool-host/confinement/provider.js';
 import type { NotesExportAttention } from '../notes/notices.js';
@@ -127,6 +128,7 @@ import {
   applyInvocationDefault,
   type InvocationModelDefault,
 } from '../config/invocation-default.js';
+import { legacyDefaultModel } from '../engine/chat-model-membership.js';
 import { createModelCatalogPort } from '../engine/model-catalog-port.js';
 import { readUserPricingOverlay } from '../engine/pricing-overlay.js';
 import { clampChatTier } from '../engine/tool-host/assemble.js';
@@ -138,6 +140,10 @@ import {
   bindSessionModelDeployment,
   type ProviderResolver,
 } from '../engine/providers.js';
+import {
+  hasLocalReviewedProviderKey,
+  prepareReviewedProviderRegistry,
+} from '../providers/connection-inventory.js';
 import { loadSessionSpendSnapshot } from '../providers/route-spend-replay.js';
 import { createStandardEnvKeyPolicy } from '../engine/standard-env-policy.js';
 import {
@@ -172,7 +178,7 @@ import { detectOutputMode, isCiEnv } from '../process/output-mode.js';
 import { resolveCopyOnSelect, resolveMouseMode, resolveRenderMode } from '../render/render-mode.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
-import { findProjectConfigDir, projectStateRoot } from '../config/paths.js';
+import { findProjectConfigDir, globalConfigDir, projectStateRoot } from '../config/paths.js';
 import { reviewedRouteOptions } from '../providers/reviewed-model-resolver.js';
 import { createPermissionsPort } from '../permissions/chat-permissions.js';
 import type { KeychainStore } from '../secrets/keychain.js';
@@ -731,6 +737,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // merged catalog + runs the (long-lived-process-safe) TTL background refresh + writes the next session's default.
     const storeDeps = { uuid, now };
     const providerStore = createProviderStore(opened.db, storeDeps);
+    const preparedRegistry = prepareReviewedProviderRegistry(opened.db);
+    if (preparedRegistry !== undefined) {
+      await preparedRegistry;
+      ownership?.surface.work.assertAdmitting();
+    }
     // The STORE-AWARE provider resolver (2.5.G S9, ADR-0065 §4) — built from `providerStore` so a stored custom
     // `base_url` rebinds its adapter to the SSRF-validated endpoint, for the Home's chat turns + the catalog refresh.
     const providers =
@@ -771,32 +782,46 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // not read in time. Booleans only, never a value.
     let keySample: readonly DoctorKeySample[] = [];
     let selectedChat = () => applyProjectModelDefault(initialConfig, opened.db).config.chat;
-    const sampleKeys = (): boolean => {
+    const sampleProviderState = () => {
       keySample = sampleProviderSetup(providers).map(({ id, availability }) => ({
         id,
         usable: availability.status === 'usable',
       }));
-      if (keySample.some((entry) => entry.usable)) return false;
+      const hasNativeConnection = keySample.some((entry) => entry.usable);
+      let defaultAvailable = hasNativeConnection;
       try {
-        const { defaultProvider, defaultModel, defaultDeployment } = selectedChat();
-        return (
-          defaultProvider === undefined ||
-          defaultModel === undefined ||
-          !providerModelAvailable(
-            bindSessionModelDeployment(providers, defaultDeployment),
-            defaultProvider,
-            defaultModel,
-          )
+        const { defaultProvider, defaultModel, defaultDeployment } = nextChatSettings(
+          selectedChat(),
+          config.chat,
         );
+        if (defaultModel !== undefined) {
+          const legacy =
+            defaultProvider === undefined ? legacyDefaultModel(defaultModel, homeDir) : undefined;
+          const model = legacy?.modelId ?? defaultModel;
+          const provider = defaultProvider ?? legacy?.provider ?? inferProviderFromModel(model);
+          defaultAvailable =
+            provider !== undefined &&
+            providerModelAvailable(
+              bindSessionModelDeployment(providers, defaultDeployment),
+              provider,
+              model,
+            );
+        }
       } catch (cause) {
-        if (cause instanceof ConfigError) return true;
-        throw cause;
+        if (cause instanceof CliError && cause.code === 'invalid_invocation')
+          defaultAvailable = false;
+        else if (!(cause instanceof ConfigError)) throw cause;
       }
+      if (defaultAvailable) return { keyless: false, modelSetupRequired: false };
+      const hasConnection =
+        hasNativeConnection ||
+        hasLocalReviewedProviderKey(opened.db, now(), globalConfigDir(homeDir));
+      return { keyless: !hasConnection, modelSetupRequired: hasConnection };
     };
-    let keyless = sampleKeys();
-    const refreshKeyless = (): boolean => {
-      keyless = sampleKeys();
-      return keyless;
+    let providerState = sampleProviderState();
+    const refreshProviderState = () => {
+      providerState = sampleProviderState();
+      return providerState;
     };
     const assertHomeAdmitting = (): void => {
       ownership?.surface.work.assertAdmitting();
@@ -952,8 +977,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         try {
           const result = await providerSetup.run(mode, intro);
           if (homeInputSealed) return;
-          keyless = sampleKeys();
-          controller?.setProviderState(keyless);
+          const next = refreshProviderState();
+          controller?.setProviderState(next.keyless, undefined, next.modelSetupRequired);
           // What the popup did not say itself (a skip, a setup that could not show its Done step) is ONE notification on the Home's channel,
           // never a Home notice or a transcript line (ADR-0148 §6).
           if (result.notice !== undefined) notifications.notify(result.notice, homeAnnouncements);
@@ -3004,9 +3029,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           });
         },
         providerSetup: {
-          initialKeyless: keyless,
+          initialKeyless: providerState.keyless,
+          initialModelSetupRequired: providerState.modelSetupRequired,
           open: (options) => openProviders('explicit', options?.note),
-          readKeyless: refreshKeyless,
+          readState: refreshProviderState,
         },
         onExit: () => {
           if (ownership !== undefined) stopHomeInput();
@@ -3109,7 +3135,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         );
       };
       const openAutomaticSetup = (): void => {
-        if (!keyless) return;
+        if (!providerState.keyless) return;
         automaticSetupStarted = true;
         const operation = () => openProviders('automatic');
         // Admission is synchronous: `enter` throws when the owner has stopped admitting before the Home's input was sealed, and this runs

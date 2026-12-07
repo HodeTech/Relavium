@@ -31,8 +31,8 @@ import {
  * never drift on how the catalog is loaded, keyed (which provider has a key), or refreshed.
  */
 export interface ModelCatalogPort {
-  /** Explicit open/change/refresh read + merge with current key availability; never call while rendering. */
-  readonly load: () => MergedCatalogView;
+  /** Chat pickers use connected routes. Catalog and pricing management retain the full view. */
+  readonly load: (scope?: 'all' | 'connected') => MergedCatalogView;
   /** TTL-bounded background refresh (ADR-0064 §5c) — refreshes empty/stale providers; `undefined` when none were. */
   readonly refreshIfStale: () => Promise<RefreshReport | undefined>;
   /** User-initiated refresh, per-provider-isolated; an owned invocation can refuse entry after stop. */
@@ -92,7 +92,7 @@ export function createModelCatalogPort(params: {
     ...(params.providers.inspectModelPrice === undefined
       ? {}
       : { inspectPrice: params.providers.inspectModelPrice }),
-    load: () => {
+    load: (scope = 'all') => {
       params.workOwner?.assertAdmitting();
       // Rebuild the UUID→slug map on every load (NOT memoized): a refresh may register a provider's FK row, and the
       // next load must resolve its live rows' provider — not drop them (mirrors the Home's load).
@@ -100,21 +100,39 @@ export function createModelCatalogPort(params: {
       // `load` is an explicit picker-open/refresh-completion event in Home and chat, never a render
       // callback. Sample once per load so in-process consent/key changes update retained ports; the
       // published catalog snapshot is then reused for rendering without native keychain probes.
-      const keyedProviders = new Set(
+      const keyedProviders = new Set<string>(
         KNOWN_PROVIDER_IDS.filter((id) => providerHasKey(params.providers, id)),
       );
       const now = params.now();
-      const builtIn = buildMergedCatalog({
-        rows: catalogStore.listAll(),
-        providerSlug: (uuid) => slugByUuid.get(uuid) ?? uuid,
-        keyedProviders,
+      const builtIn =
+        scope === 'connected' && keyedProviders.size === 0
+          ? { entries: [], refreshedAt: undefined }
+          : buildMergedCatalog({
+              rows: catalogStore
+                .listAll()
+                .filter(
+                  (row) =>
+                    scope === 'all' ||
+                    keyedProviders.has(slugByUuid.get(row.providerId) ?? row.providerId),
+                ),
+              providerSlug: (uuid) => slugByUuid.get(uuid) ?? uuid,
+              keyedProviders,
+              now,
+            });
+      const reviewed = readReviewedModelChoices(
+        params.db,
+        params.providers,
         now,
-      });
-      const reviewed = readReviewedModelChoices(params.db, params.providers, now);
+        scope === 'connected',
+      );
+      const builtInEntries =
+        scope === 'all'
+          ? builtIn.entries
+          : builtIn.entries.filter(({ unavailableReason }) => unavailableReason !== 'no-key');
       const preferenceByKey = new Map(
         preferences.list().map((row) => [modelPickerPreferenceIdentity(row), row]),
       );
-      const entries = [...builtIn.entries, ...reviewed].map((entry): ModelPickerEntry => {
+      const entries = [...builtInEntries, ...reviewed].map((entry): ModelPickerEntry => {
         const saved = preferenceByKey.get(modelPickerPreferenceIdentity(keyOf(entry)));
         if (saved === undefined) return entry;
         return {

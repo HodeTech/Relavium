@@ -55,7 +55,7 @@ import {
 } from '../providers/approved-route.js';
 import {
   connectionRouteLabel,
-  readConnectionInventory,
+  readLocalConnectionInventory,
 } from '../providers/connection-inventory.js';
 import {
   definitionFormatFromPath,
@@ -72,7 +72,6 @@ import {
 } from '../providers/local-provider-presence.js';
 import { isProviderModelRetired } from '../providers/model-lifecycle.js';
 import {
-  draftRegistryState,
   providerKeyRegistryScope,
   sameRegistry,
   type DraftRegistryState,
@@ -196,14 +195,7 @@ export const MANAGE_PROVIDER_CONNECTIONS = '\u0000manage-provider-connections';
 export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const directory = globalConfigDir(ports.home);
   const catalogProfile = () => catalogChannelProfile('stable', ports.catalogMirror?.());
-  const list = () => {
-    const registry = draftRegistryState(directory);
-    return readConnectionInventory(
-      ports.db,
-      ports.now(),
-      registry.kind === 'regular' ? providerKeyRegistryScope(registry) : undefined,
-    );
-  };
+  const list = () => readLocalConnectionInventory(ports.db, ports.now(), directory);
   let refreshedDirectory:
     | {
         readonly mirror: string | undefined;

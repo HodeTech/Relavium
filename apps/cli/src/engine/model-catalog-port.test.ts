@@ -34,6 +34,22 @@ describe('createModelCatalogPort', () => {
     hasKey: () => hasKey,
   });
 
+  it('scopes the chat picker to providers with keys and retains the full catalog for management', () => {
+    let hasOpenAI = true;
+    const port = createModelCatalogPort({
+      db: client.db,
+      providers: { ...resolver(false), hasKey: (id) => hasOpenAI && id === 'openai' },
+      now: () => 0,
+      uuid: () => 'catalog-scope',
+    });
+    expect(new Set(port.load('connected').entries.map(({ provider }) => provider))).toEqual(
+      new Set(['openai']),
+    );
+    expect(port.load().entries.some(({ provider }) => provider === 'anthropic')).toBe(true);
+    hasOpenAI = false;
+    expect(port.load('connected').entries).toEqual([]);
+  });
+
   it.each(['refresh', 'refreshIfStale'] as const)(
     '%s returns a rejecting Promise when its owner already stopped',
     async (method) => {

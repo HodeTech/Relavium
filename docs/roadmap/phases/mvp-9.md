@@ -745,6 +745,23 @@ Live chat still needs an admitted native-credit tariff and cap, measured
 stream and settlement evidence, and stable signed publication. A key
 check alone supplies none of these authorities.
 
+#### Step 6 saved connection and model picker — 2026-12-07
+
+Home checks current local custody metadata independently of the chat default.
+With a saved, reviewed connection but no usable default, Enter opens
+`/models` and keeps the draft. The default Models view reads connected
+routes. Favorites and Hidden still show deliberately saved preferences for
+disconnected routes. Shell catalog listings and pricing keep their full scope.
+On macOS, Home and chat prepare the native permission check for reading
+reviewed routes across restarts. The
+[model picker reference](../../reference/cli/provider-and-model-management.md#model-picker-and-preferences)
+owns the behavior.
+
+On macOS, the compiled CLI passed the EVREN-only journey at 80×24 in the
+alternate screen and 120×30 inline. Each clean process opened all five EVREN
+models, explained the pending credit tariff and usage verification, and
+preserved the draft. The isolated fixture performed no provider calls.
+
 #### Step 6 large local catalog measurements — 2026-12-07
 
 An independent 80×24 alternate-screen run on Apple M5 Max, Darwin 27.0.0,

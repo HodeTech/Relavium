@@ -1567,6 +1567,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             alternateScreen={props.alternateScreen === true}
             status={state.status}
             keyless={state.keyless}
+            modelSetupRequired={state.modelSetupRequired}
             parkedRuns={state.parkedRuns}
             stripFocus={state.stripFocus}
             page={state.homePage}

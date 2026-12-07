@@ -69,6 +69,7 @@ const UNAVAILABLE_SECTION_ID = 'unavailable-section';
  * (user or catalog) pricing, or ADR-0064 §6's honest `no price — cost cap will not apply` when it is unknown: a session cap cannot bound it.
  */
 export function formatModelPrice(entry: ModelPickerEntry): string {
+  if (entry.creditVerificationRequired === true) return 'credit billing unverified';
   if (entry.effectiveRateLabel !== undefined) return scrubPopupText(entry.effectiveRateLabel);
   if (entry.routeId !== undefined && !entry.priceKnown) return 'price unverified';
   if (!entry.priceKnown || entry.pricing === undefined) return 'no price — cost cap will not apply';
@@ -210,9 +211,7 @@ function rowFacts(
     ...(isCurrent ? ['current'] : []),
     ...(entry.favorite === true ? ['favorite'] : []),
     ...(ctx.length > 0 ? [ctx] : []),
-    entry.effectiveRateLabel === undefined
-      ? formatModelPrice(entry)
-      : scrubPopupText(entry.effectiveRateLabel),
+    formatModelPrice(entry),
     scrubPopupText(providerName(entry.provider)),
     ...(entry.routeId === undefined ? [] : [scrubPopupText(entry.routeId)]),
     ...(entry.deprecated ? ['deprecated'] : []),
@@ -225,6 +224,8 @@ export function unavailableModelReason(
   providerName: (id: string) => string,
 ): string {
   const provider = scrubPopupText(providerName(entry.provider));
+  if (entry.creditVerificationRequired === true)
+    return `${provider} · credit tariff and usage verification required`;
   switch (entry.connectionStatus) {
     case 'review':
       return `${provider} · review the route`;
@@ -286,13 +287,13 @@ export function modelRows(
   rows.push({
     id: MODELS_REFRESH_ROW,
     label: 'Refresh the list',
-    detail: 'ask every connected provider again',
+    detail: 'update built-in model lists',
     pinned: true,
   });
   if (unusable.length > 0)
     rows.push({
       id: UNAVAILABLE_SECTION_ID,
-      label: 'Unavailable: /providers on the Home connects a key',
+      label: 'Unavailable for chat',
       section: true,
       enabled: false,
     });
@@ -378,8 +379,22 @@ export function modelsListContent(
   currentDeployment?: ModelChoice['deployment'],
   preferenceView?: ModelListView,
   filterCount = 0,
+  standalone = false,
 ): PopupContent {
   const recovery = refreshRecoveryDetail(status, providerName);
+  const accountHint =
+    preferenceView !== 'Models'
+      ? undefined
+      : view.entries.length === 0 && filterCount === 0
+        ? standalone
+          ? 'Connect a provider from the Relavium Home.'
+          : 'Connect or refresh an account in /providers on the Home.'
+        : view.entries.some(({ routeId }) => routeId !== undefined)
+          ? standalone
+            ? 'Refresh account models from the Relavium Home.'
+            : 'Refresh account models in /providers on the Home.'
+          : undefined;
+  const lead = recovery ?? accountHint;
   if (view.entries.length === 0 && preferenceView === undefined) {
     if (status.kind === 'refreshing') return MODELS_LOADING;
     return recovery === undefined
@@ -422,7 +437,7 @@ export function modelsListContent(
       recovery === undefined
         ? catalogHeading(view, status, nowMs, providerName)
         : { status: 'warning', statusWord: 'warning', text: 'Showing last-known models' },
-    ...(recovery === undefined ? {} : { lead: recovery }),
+    ...(lead === undefined ? {} : { lead }),
     rows,
   };
 }

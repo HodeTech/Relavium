@@ -336,16 +336,14 @@ describe('driveHome native provider setup', () => {
       await vi.waitFor(() => expect(ui.getSnapshot().active).toBe(false), {
         timeout: STEP_WAIT_MS,
       });
-      // The `/models` popup: the models a key would make usable are under the heading that names the Home's remedy, never a shell command.
       const popups = await openModelsPopup(p);
-      const frame = popups.getSnapshot().frame;
-      const content = frame?.steps[0]?.content;
-      if (content?.kind !== 'list') throw new Error('the /models popup listed nothing');
-      const words = content.rows.map((row) => `${row.label} ${row.reason ?? ''}`).join('\n');
-      expect(words).toContain('/providers');
-      expect(words).not.toContain('provider set-key');
-      popups.input('', { escape: true });
+      const content = popups.getSnapshot().frame?.steps[0]?.content;
+      if (content?.kind !== 'list') throw new Error('Missing model picker');
+      expect(content.heading?.text).toContain('0 models');
+      expect(content.lead).toContain('/providers on the Home');
+      expect(content.lead).not.toContain('provider set-key');
     } finally {
+      p.popups?.input('', { escape: true });
       ui.input('', { ...key, escape: true });
       p.controller.handleKey('', { escape: true });
       p.controller.handleKey('', { escape: true });
@@ -538,7 +536,7 @@ describe('driveHome native provider setup', () => {
     ).not.toContain('7139');
     await f.end(p);
   }, 60_000);
-  it.each([undefined, 'project-model'] as const)(
+  it.each([undefined, 'gpt-4o'] as const)(
     'reloads the persisted starter with project precedence (project %s)',
     async (project) => {
       const f = setup(false, false, project);

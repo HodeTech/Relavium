@@ -29,6 +29,7 @@ import type { ModelPickerPreferencePatch } from '@relavium/db';
 
 import { ConfigError } from '../config/errors.js';
 import type { RefreshReport } from '../engine/model-refresh.js';
+import type { ModelCatalogPort } from '../engine/model-catalog-port.js';
 import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import { wrapRows, type PopupContent, type PopupForm } from './frame-model.js';
 import { ModelViewFilters, modelViewFeatures } from './model-view-filters.js';
@@ -138,9 +139,12 @@ function notesForNewChatsOf(models: ModelsSettingsPort): boolean | undefined {
   }
 }
 
-function readCatalog(models: ModelsSettingsPort): CatalogView | undefined {
+function readCatalog(
+  models: ModelsSettingsPort,
+  scope: Parameters<ModelCatalogPort['load']>[0] = 'connected',
+): CatalogView | undefined {
   try {
-    return models.load();
+    return models.load(scope);
   } catch {
     return undefined;
   }
@@ -300,13 +304,14 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
       inForce?.deployment,
       presentation,
       filters.count,
+      port.surface === 'standalone-chat',
     );
   };
 
   /** The first step drawn again from the catalog as it is read now, the line above it saying `status`; a read that fails is the error state. */
   const reload = (context: PopupContext, status: CatalogStatus): void => {
     if (context.signal.aborted) return;
-    const read = readCatalog(models);
+    const read = readCatalog(models, MODEL_VIEWS[viewIndex] === 'Models' ? 'connected' : 'all');
     if (read === undefined) {
       context.setContent(MODELS_STEP.model, MODELS_READ_FAILED);
       return;
@@ -387,15 +392,24 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
   else content = listed({ kind: 'refreshing' });
   // The popup opens on the model in force (ADR-0148 §3: a bare `Enter` chain changes nothing). A model that is in force but cannot be used now (its
   // key is gone) or is not listed has no row to stand on, and the first usable model must not stand in for it: the next `Enter` would open that
-  // model's second step. It opens on the row that refreshes the list, which changes no setting.
+  // model's second step. Where credit evidence is the only action, focus the first explanatory row.
   const marked = currentModelEntry(
     view.entries,
     inForce?.current,
     inForce?.provider,
     inForce?.deployment,
   );
-  const initialRow =
-    marked?.available === true && marked.hidden !== true ? modelRowId(marked) : MODELS_REFRESH_ROW;
+  const pendingCredit =
+    models.changePreference !== undefined &&
+    !view.entries.some(({ available, hidden }) => available && hidden !== true)
+      ? view.entries.find(
+          ({ creditVerificationRequired, hidden }) =>
+            creditVerificationRequired === true && hidden !== true,
+        )
+      : undefined;
+  const initialEntry =
+    marked?.available === true && marked.hidden !== true ? marked : pendingCredit;
+  const initialRow = initialEntry === undefined ? MODELS_REFRESH_ROW : modelRowId(initialEntry);
   const repairHint = (): string =>
     port.surface === 'standalone-chat'
       ? 'Open Relavium without arguments, then choose /providers.'
@@ -403,7 +417,10 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
   const canRepair = (entry: ModelPickerEntry): boolean =>
     !entry.available &&
     entry.connectionStatus !== 'retired' &&
-    entry.connectionStatus !== 'unsupported';
+    entry.connectionStatus !== 'unsupported' &&
+    entry.creditVerificationRequired !== true;
+  const creditBillingDetail =
+    'This provider bills in credits. Chat needs a verified tariff, credit limit and usage reporting.';
   const modelAction = (context: PopupContext, key: string, entry: ModelPickerEntry): void => {
     if (key === 'm') {
       context.setContent(MODELS_STEP.actions, {
@@ -432,7 +449,11 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
         entry.available
           ? 'Available to select'
           : unavailableModelReason(entry, models.providerName),
-        ...(entry.effectiveRateLabel === undefined ? [] : [entry.effectiveRateLabel]),
+        ...(entry.creditVerificationRequired === true
+          ? [creditBillingDetail]
+          : entry.effectiveRateLabel === undefined
+            ? []
+            : [entry.effectiveRateLabel]),
         ...(entry.rateEffectiveFrom === undefined ? [] : [`Effective ${entry.rateEffectiveFrom}`]),
         ...(entry.observedAt === undefined
           ? []
@@ -446,7 +467,7 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
       context.goToStep(MODELS_STEP.details);
       return;
     }
-    if (key === 'p' && !entry.available && models.repairConnection !== undefined) {
+    if (key === 'p' && canRepair(entry) && models.repairConnection !== undefined) {
       context.close();
       models.repairConnection();
       return;
@@ -503,7 +524,7 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
           return;
         }
         if (inForce === undefined || context.stepIndex() !== MODELS_STEP.model) return;
-        // The list's own refresh row: every connected provider, now (one refresh at a time).
+        // The list's own refresh row updates the built-in model lists.
         if (row?.id === MODELS_REFRESH_ROW) {
           runRefresh(context, models.refresh, false);
           return;
@@ -517,8 +538,10 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
           return;
         }
         if (row?.id === MODELS_VIEW_ROW) {
+          const wasConnected = viewIndex === 0;
           viewIndex = (viewIndex + 1) % MODEL_VIEWS.length;
-          context.setContent(MODELS_STEP.model, listed({ kind: 'idle' }));
+          if (wasConnected || viewIndex === 0) reload(context, { kind: 'idle' });
+          else context.setContent(MODELS_STEP.model, listed({ kind: 'idle' }));
           return;
         }
         const rowEntry = view.entries.find((candidate) => modelRowId(candidate) === row?.id);
@@ -597,9 +620,11 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
                 entry.hidden === true
                   ? 'Hidden from the model picker.'
                   : unavailableModelReason(entry, models.providerName),
-                ...(entry.effectiveRateLabel === undefined
-                  ? []
-                  : [scrubPopupText(entry.effectiveRateLabel)]),
+                ...(entry.creditVerificationRequired === true
+                  ? wrapRows(creditBillingDetail, 54)
+                  : entry.effectiveRateLabel === undefined
+                    ? []
+                    : [scrubPopupText(entry.effectiveRateLabel)]),
                 ...(canRepair(entry) && models.repairConnection === undefined
                   ? wrapRows(repairHint(), 54)
                   : []),

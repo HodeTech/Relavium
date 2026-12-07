@@ -132,7 +132,7 @@ describe('the rows of the first step', () => {
       [GRADED, GRADED, 'current · 200K ctx · $3 / $15 per M · Anthropic'],
       ['old-x', 'old-x', '$3 / $15 per M · Anthropic · deprecated'],
       // After the models this person can use, the row that refreshes the list (the host answers `Enter` on it; a letter is the filter's).
-      [MODELS_REFRESH_ROW, 'Refresh the list', 'ask every connected provider again'],
+      [MODELS_REFRESH_ROW, 'Refresh the list', 'update built-in model lists'],
     ]);
     expect(rows.every((row) => row.enabled !== false)).toBe(true);
   });
@@ -155,7 +155,7 @@ describe('the rows of the first step', () => {
       'gpt-x',
     ]);
     expect(rows[2]).toMatchObject({
-      label: 'Unavailable: /providers on the Home connects a key',
+      label: 'Unavailable for chat',
       section: true,
       enabled: false,
     });

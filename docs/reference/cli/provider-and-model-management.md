@@ -282,9 +282,9 @@ uses the new destination only after the operator selects it again.
 - Search display name, exact model id, provider and alias. Exact qualified matches
   rank first, followed by visible favorites, recent and stable local ranking.
   Provide discoverable filters by provider, availability, reasoning, tools,
-  vision and pricing class. Default view shows configured providers and the
-  operator's curated set. An empty curated set shows available models. Adding
-  an account to a curated set prompts an action to include its models.
+  vision and pricing class. The default **Models** view shows the configured
+  connections' models, including rows that still need verification. To discover
+  an unconnected provider, use **Add from catalog** in `/providers`.
 - Model details show exact reference, approved route, account availability,
   limits, features, verified/estimated/unknown price and its date, source,
   lifecycle and why an action is disabled. Use compact facts on a row and
@@ -317,15 +317,24 @@ chooser and returns to the originating input. Clearing a filter resets
 visible results and keeps focus when its row remains. Preserve hidden
 favorites in preference state and show them in the deliberate hidden view.
 For no matching results, offer `Clear filters`. For an empty connected
-account, offer `Refresh account models` or `Add model by id`. For a cold
-offline home, show the bundled curated choices and the explicit import action.
+account, direct the operator to **Refresh account models** or **Add model by id**
+from the provider's options in `/providers`. The model list's refresh updates
+built-in model lists. On a fresh offline Home, **Add from catalog** offers the
+bundled catalog.
 
 Use **Models**, **Favorites**, or **Hidden** to change the picker view. In the
 scope panel, `m` opens the model actions, including details, favorite, visibility
 and alias. The shortcut keys `f`, `h` and `a` reach those preferences directly. An empty alias clears the local label. The upstream model ID
 stays available in details and automation. Preferences belong to the exact
 provider, route and model, so changing one deployment leaves its alternatives
-alone. A hidden favorite remains in the Hidden view.
+alone. **Favorites** and **Hidden** can show saved preferences for disconnected
+providers. A hidden favorite remains in the Hidden view.
+
+A saved key can outlive a model's eligibility or the selection of a default.
+Home directs the operator to `/models` when a reviewed connection has a saved
+key and a chat model still needs to be chosen. The picker identifies connected
+credit-billed models that require tariff and usage verification. Their key
+does not need to be entered again to resolve that status.
 
 **New chats** sets the operator default. **This project** keeps the default
 in local operator storage for the current project, identified by its canonical

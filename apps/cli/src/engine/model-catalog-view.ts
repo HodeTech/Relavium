@@ -30,6 +30,8 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly favorite?: boolean;
   readonly hidden?: boolean;
   readonly lastSelectedAt?: number;
+  /** Billing evidence the interactive picker can explain without changing machine status values. */
+  readonly creditVerificationRequired?: true;
   readonly connectionStatus?:
     | 'review'
     | 'connect'

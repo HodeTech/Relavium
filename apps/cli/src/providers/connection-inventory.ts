@@ -1,13 +1,16 @@
 import {
   createProviderDraftStore,
+  ProviderDraftStorageError,
   type ProviderDraft,
   type ProviderRouteApproval,
 } from '@relavium/db/provider-drafts';
-import type { Db } from '@relavium/db';
+import { isOwnedStorageFailure, type Db } from '@relavium/db';
 import { createProviderKeyStore } from '@relavium/db/provider-keys';
 
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import { containsCredentialText } from './definition-text-safety.js';
+import { draftRegistryState, providerKeyRegistryScope } from './draft-registry.js';
 
 type RouteState =
   | 'draft'
@@ -95,6 +98,55 @@ export function readConnectionInventory(db: Db, now: number, registryScope?: str
         },
       ];
     });
+}
+
+/** Prepare host-side route inspection when the operator has registered portable providers. */
+export function prepareReviewedProviderRegistry(db: Db): Promise<void> | undefined {
+  if (process.platform !== 'darwin') return undefined;
+  try {
+    if (createProviderDraftStore(db).hasReviewedProviders()) return preparePermissionState();
+  } catch (cause) {
+    if (!(cause instanceof ProviderDraftStorageError) && !isOwnedStorageFailure(cause)) throw cause;
+  }
+  return undefined;
+}
+
+function localRegistryScope(directory: string): string | undefined {
+  const registry = draftRegistryState(directory);
+  return registry.kind === 'regular' ? providerKeyRegistryScope(registry) : undefined;
+}
+
+/** Scope custody metadata to the operator's current physical registry. */
+export function readLocalConnectionInventory(db: Db, now: number, directory: string) {
+  return readConnectionInventory(db, now, localRegistryScope(directory));
+}
+
+/** Check only stored bindings and their current routes. Home need not read unrelated drafts. */
+export function hasLocalReviewedProviderKey(db: Db, now: number, directory: string): boolean {
+  const scope = localRegistryScope(directory);
+  if (scope === undefined) return false;
+  try {
+    const bindings = createProviderKeyStore(db, scope).inventory()?.bindings;
+    if (bindings === undefined || bindings.length === 0) return false;
+    const drafts = createProviderDraftStore(db);
+    return bindings.some(({ provider, route, approvalRevision, retiredAt }) => {
+      if (retiredAt !== null) return false;
+      try {
+        const snapshot = drafts.inspect(provider, route, scope);
+        return (
+          snapshot?.lifecycle.state === 'enabled' &&
+          snapshot.approval?.revision === approvalRevision &&
+          routeState(snapshot.draft, snapshot.approval, now) === 'reviewed'
+        );
+      } catch (cause) {
+        if (cause instanceof ProviderDraftStorageError) return false;
+        throw cause;
+      }
+    });
+  } catch (cause) {
+    if (isOwnedStorageFailure(cause)) return false;
+    throw cause;
+  }
 }
 
 export type ProviderConnectionInventory = ReturnType<typeof readConnectionInventory>[number];

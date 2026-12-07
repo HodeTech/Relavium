@@ -233,6 +233,7 @@ import {
 } from '../chat/request-context-port.js';
 import type { ChatUndo } from '../undo/session.js';
 import { faultForTranscript } from '../config/config-error-text.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { loadResolvedConfig, resolveHomeDir, type LoadedConfig } from '../config/load.js';
 import { chatDriverPreferenceFields } from '../config/resolve.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
@@ -1113,6 +1114,13 @@ async function chatCommandBody(
   // Credential construction/admission precedes session history, including native binding refusals.
   const keys = deps.resolveKeys?.(undefined, loadedConfig, interactive);
   const providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
+  if (providers.inspectReviewedRoute !== undefined) {
+    const ready = preparePermissionState();
+    if (ready !== undefined) {
+      await ready;
+      ownership?.surface.work.assertAdmitting();
+    }
+  }
   const selected = resolveEntryModel(candidates, providers, args.route);
   const setupNeeded =
     interactive && selected === undefined && keys?.prepareInteractiveSetup !== undefined;
@@ -1787,6 +1795,13 @@ async function chatResumeCommandBody(
       }
       const keys = deps.resolveKeys?.(opened.db, loadedConfig);
       providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
+      if (providers.inspectReviewedRoute !== undefined) {
+        const ready = preparePermissionState();
+        if (ready !== undefined) {
+          await ready;
+          assertResumeAdmitting();
+        }
+      }
       mcpSecretResolver =
         deps.mcpSecretResolver ?? keys?.mcpSecretResolver ?? createMcpSecretResolver(deps.io.env);
       if (

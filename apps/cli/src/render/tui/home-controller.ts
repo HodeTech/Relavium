@@ -11,7 +11,6 @@ import {
 import { isDeepStrictEqual } from 'node:util';
 
 import type { UserCommandOutcome } from '@relavium/core';
-import type { ModelCatalogEntry } from '@relavium/llm';
 import type { ReasoningEffort, RunStatus } from '@relavium/shared';
 
 import {
@@ -386,6 +385,7 @@ export type HomeMode = 'home' | 'loading' | 'chat';
 export interface HomeControllerState {
   readonly mode: HomeMode;
   readonly keyless: boolean;
+  readonly modelSetupRequired?: boolean | undefined;
   readonly nativeActionBusy: boolean;
   readonly snapshot: HomeSnapshot;
   readonly pendingMessage: string;
@@ -670,11 +670,8 @@ export interface HomeGateCardsPort {
  * the S5 background-refresh constraint requires). `writeDefault` persists the NEXT session's default (ADR-0063).
  */
 export interface HomeModelsPort {
-  /** The merged catalog (all providers) + the newest live-refresh stamp (the freshness badge). Sync read + merge. */
-  load: () => {
-    readonly entries: readonly ModelCatalogEntry[];
-    readonly refreshedAt: number | undefined;
-  };
+  /** The selected catalog scope and its newest live-refresh stamp. Sync read and merge. */
+  load: import('../../engine/model-catalog-port.js').ModelCatalogPort['load'];
   /** TTL-bounded background refresh (ADR-0064 §5c) — refreshes empty/stale providers; `undefined` when none were. */
   refreshIfStale: () => Promise<RefreshReport | undefined>;
   /** User-initiated refresh (the popup's `Refresh the list` row), regardless of TTL. Provider faults are isolated; owned stop can reject. */
@@ -1034,10 +1031,12 @@ export interface HomeControllerDeps {
   readonly statusFacts?: HomeStatusReader | undefined;
   readonly providerSetup?: {
     readonly initialKeyless: boolean;
+    readonly initialModelSetupRequired?: boolean;
     /** Open the explicit provider setup. `note` is shown in the setup's own card, where a person who is looking at the setup can read it. */
     readonly open: (options?: { readonly note?: string }) => Promise<void>;
     /** Sample once when returning to Home after a chat, never during rendering. */
     readonly readKeyless?: () => boolean;
+    readonly readState?: () => { readonly keyless: boolean; readonly modelSetupRequired: boolean };
   };
 }
 
@@ -1055,7 +1054,11 @@ export interface HomeController {
   // unbound reference is sound (no `this`) — matching the chat store's read surface.
   readonly subscribe: (listener: () => void) => () => void;
   readonly getSnapshot: () => HomeControllerState;
-  readonly setProviderState: (keyless: boolean, notice?: string) => void;
+  readonly setProviderState: (
+    keyless: boolean,
+    notice?: string,
+    modelSetupRequired?: boolean,
+  ) => void;
   /** Dispatch one `useInput` event (the single raw-mode owner forwards every key here). */
   readonly handleKey: (input: string, key: HomeKeyEvent) => void;
   /** A key the host consumed before the controller (an open card takes every key): it still ends the armed interrupt state, so
@@ -1396,6 +1399,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   let state: HomeControllerState = {
     mode: 'home',
     keyless: deps.providerSetup?.initialKeyless ?? false,
+    ...(deps.providerSetup?.initialModelSetupRequired === true ? { modelSetupRequired: true } : {}),
     nativeActionBusy: false,
     snapshot: deps.homeStore.read(),
     pendingMessage: '',
@@ -1561,6 +1565,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   };
   /** The landing is what the person is looking at: the bare Home, with no screen or card in front of it. */
   const landingInFront = (): boolean => state.mode === 'home' && state.screen === undefined;
+  const providerStatePatch = (): Partial<HomeControllerState> =>
+    deps.providerSetup?.readState?.() ?? {
+      keyless: deps.providerSetup?.readKeyless?.() ?? state.keyless,
+    };
+
   /**
    * The status line's facts read again, as a patch for the state change that goes with it: `{}` when they are what the Home already shows
    * (nothing repaints for them), `{ status }` when they differ (ADR-0146 §2). Called only at the points that can change what the next chat
@@ -2463,7 +2472,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       pendingMessage: '',
       snapshot: deps.homeStore.read(), // the just-finished chat now shows in the refreshed strip
       ...parkedPatch(), // and a run it left parked, or one answered meanwhile, in the refreshed Attention rows
-      keyless: deps.providerSetup?.readKeyless?.() ?? state.keyless,
+      ...providerStatePatch(),
       ...statusPatch(), // a `/models` or `/mode` default saved from the chat is what the returned Home's status line says
       mode: 'home',
       // a chat that ends returns to the landing, whichever page it was started from (MVP-11 unit 7)
@@ -3814,6 +3823,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     return true;
   };
 
+  const reviewConnectedModels = (): void => {
+    if (!openLandingSetting('/models'))
+      set({ notice: 'No chat model is ready. Open /models to review availability.' });
+  };
+
   const submit = (): void => {
     if (exiting) return;
     const trimmed = state.input.text.trim();
@@ -3821,6 +3835,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       set({ input: emptyEditor() });
       if (openRunView()) return; // the strip's run row: `Enter` brings back the view of the run that is executing
       if (state.keyless) openProviderSetup();
+      else if (state.modelSetupRequired === true) reviewConnectedModels();
       else deps.announce?.(EMPTY_PROMPT_ENTER_NOTICE); // nothing to open: say how to start, never nothing (ADR-0146 §1)
       return;
     }
@@ -3840,6 +3855,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (looksLikeProviderKey(draft)) {
       dropLandingAttachments();
       set({ input: emptyEditor(), notice: KEY_SHAPED_SEND_NOTICE });
+      return;
+    }
+    if (state.modelSetupRequired === true) {
+      reviewConnectedModels();
       return;
     }
     startChatWith(trimmed, draft, startSkill);
@@ -4079,7 +4098,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
 
   const nextModelStatusPatch = (): Partial<HomeControllerState> => ({
     ...statusPatch(),
-    keyless: deps.providerSetup?.readKeyless?.() ?? state.keyless,
+    ...providerStatePatch(),
   });
 
   /** The catalog half of a `/models` member: the Home's one catalog port (the chats the Home hosts read the same catalog). */
@@ -5698,12 +5717,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     getSnapshot() {
       return state;
     },
-    setProviderState(keyless, notice) {
+    setProviderState(keyless, notice, modelSetupRequired) {
       // The provider setup tells only whether a key exists now (what it did is its Done step or one notification, ADR-0148 §6); a host's other
       // notice (`noteEffectAttention`) still lands in the Home's notice area. Nothing is written into a conversation's transcript.
       if (!exiting)
         set({
           keyless,
+          ...(modelSetupRequired === undefined ? {} : { modelSetupRequired }),
           ...(notice === undefined ? {} : { notice }),
           ...(state.mode === 'home' ? statusPatch() : {}),
         });

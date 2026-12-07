@@ -21,6 +21,7 @@ export function readReviewedModelChoices(
   db: Db,
   providers: Pick<ProviderResolver, 'inspectReviewedRoute' | 'inspectReviewedDiscoveryRoute'>,
   now: number,
+  connectedOnly = false,
 ): readonly ModelPickerEntry[] {
   const inspection = providers.inspectReviewedRoute;
   if (inspection === undefined) return [];
@@ -28,6 +29,7 @@ export function readReviewedModelChoices(
   const entries: ModelPickerEntry[] = [];
   for (const { draft, approvals, lifecycle } of createProviderDraftStore(db).list()) {
     if (lifecycle.state === 'removed') continue;
+    if (connectedOnly && (lifecycle.state !== 'enabled' || approvals.size === 0)) continue;
     const { definition } = draft;
     if (containsCredentialText(definition)) continue;
     const byRoute = new Map<string, DeclaredModel[]>();
@@ -61,6 +63,7 @@ export function readReviewedModelChoices(
           ? undefined
           : providers.inspectReviewedDiscoveryRoute?.(definition.id, routeId);
       const listingKey = key ?? (matchesSnapshot(discovery) ? discovery : undefined);
+      if (connectedOnly && listingKey === undefined) continue;
       const account = listingKey === undefined ? undefined : observations.load(listingKey);
       const prices = key?.modelPrices?.(db, now);
       const accountById = new Map(account?.models.map((model) => [model.id, model]));
@@ -74,6 +77,13 @@ export function readReviewedModelChoices(
         accountById.delete(model.id);
         const retired = isProviderModelRetired(model, now);
         const pricing = !qualified || retired ? undefined : prices?.(model.id);
+        const needsCreditReview =
+          key !== undefined &&
+          !retired &&
+          (profile?.compat.usage_layout === 'evren' ||
+            (qualified &&
+              definition.billing?.class === 'credits' &&
+              pricing?.selectable === false));
         const connectionStatus =
           lifecycle.state === 'disabled'
             ? 'disabled'
@@ -122,6 +132,7 @@ export function readReviewedModelChoices(
           ...(connectionStatus === undefined ? {} : { connectionStatus }),
           pricingSource: 'none',
           priceKnown: pricing !== undefined && pricing.kind !== 'unpriced',
+          ...(needsCreditReview ? { creditVerificationRequired: true as const } : {}),
           ...(pricing === undefined
             ? {}
             : { effectiveRateLabel: pricing.label, priceKind: pricing.kind }),

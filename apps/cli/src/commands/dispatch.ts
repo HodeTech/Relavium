@@ -48,7 +48,10 @@ import {
   reviewedRouteOptions,
 } from '../providers/reviewed-model-resolver.js';
 import { readReviewedModelChoices } from '../engine/reviewed-model-catalog-view.js';
-import { readConnectionInventory } from '../providers/connection-inventory.js';
+import {
+  prepareReviewedProviderRegistry,
+  readConnectionInventory,
+} from '../providers/connection-inventory.js';
 import { withSynchronousResource } from '../process/synchronous-resource.js';
 import {
   createNativeProcessController,
@@ -841,6 +844,11 @@ async function withModelsDepsOwned(
       }
     };
     const providerStore = createProviderStore(db, storeDeps);
+    const preparedRegistry = prepareReviewedProviderRegistry(db);
+    if (preparedRegistry !== undefined) {
+      await preparedRegistry;
+      owner?.assertAdmitting();
+    }
     const resolver = ports.makeResolver(ctx.io, providerStore); // store-aware ⇒ a custom base_url is used (S9)
     const catalogStore = createModelCatalogStore(db, storeDeps);
     const service = createModelRefreshService({

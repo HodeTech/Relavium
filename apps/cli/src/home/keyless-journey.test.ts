@@ -4,8 +4,16 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 
 import { createClient, createSessionStore, runMigrations } from '@relavium/db';
+import { createProviderDraftStore } from '@relavium/db/provider-drafts';
+import { createProviderKeyStore } from '@relavium/db/provider-keys';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { globalConfigDir } from '../config/paths.js';
+import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
+import { openSessionStore } from '../history/session-open.js';
+import { draftRegistryState, providerKeyRegistryScope } from '../providers/draft-registry.js';
+import { prepareProviderRouteReview } from '../providers/route-preview.js';
+import { currentStep, visibleRows } from '../popups/popup-reducer.js';
 import { KNOWN_PROVIDERS } from '../engine/providers.js';
 import { CliError } from '../process/cli-error.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
@@ -134,8 +142,6 @@ function journey(
     writeFileSync(join(cwd, 'real.toml'), baseline);
     symlinkSync(join(cwd, 'real.toml'), path);
   }
-  const db = createClient(':memory:');
-  runMigrations(db.db);
   const fixture = invocationFixture();
   const input = new OwnedTtyInput();
   const output = new OwnedTtyOutput();
@@ -159,7 +165,6 @@ function journey(
   const exited = new Promise<void>((resolve) => {
     rendererExit = resolve;
   });
-  const close = vi.fn(() => db.sqlite.close());
   const stored = new Map<string, string>();
   const frames: string[] = [];
   /** Every notification the Home's channel showed, in order (the mock mounts no root, so nothing holds the channel). */
@@ -181,6 +186,9 @@ function journey(
       delete: (account) => stored.delete(account),
     },
     openSessionStore: (_home, captureClose) => {
+      const db = createClient(':memory:');
+      runMigrations(db.db);
+      const close = () => db.sqlite.close();
       captureClose?.(close);
       return { store: createSessionStore(db.db), db: db.db, close };
     },
@@ -303,6 +311,106 @@ async function skipFirstRun(p: RootAppProps, notified: readonly string[]): Promi
   await settled(() => expect(notified).toEqual([SETUP_SKIP_NOT_SAVED]));
   await settled(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false));
 }
+
+it.skipIf(process.platform === 'win32').each([
+  { scenario: 'opens only connected EVREN models and keeps the draft', withOpenAI: false },
+  { scenario: 'respects an unavailable EVREN default with another key', withOpenAI: true },
+])('a saved EVREN connection $scenario', async ({ withOpenAI }) => {
+  const home = mkdtempSync(join(tmpdir(), 'relavium-saved-provider-journey-'));
+  paths.push(home);
+  if (withOpenAI)
+    writeFileSync(
+      join(home, 'global.toml'),
+      '[preferences]\ndefault_model = "glm-5.3"\ndefault_provider = "evren"\n',
+    );
+  const opened = openSessionStore(home);
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    opened.close();
+    closed = true;
+  };
+  try {
+    const registry = draftRegistryState(globalConfigDir(home));
+    const scope = registry.kind === 'regular' ? providerKeyRegistryScope(registry) : undefined;
+    const definition = bundledProviderSetup('evren');
+    if (scope === undefined || definition === undefined)
+      throw new Error('Missing provider fixture');
+    const drafts = createProviderDraftStore(opened.db);
+    const staged = drafts.stage(definition);
+    const route = prepareProviderRouteReview(definition, 'default');
+    if (staged.kind !== 'created' || route === undefined) throw new Error('Missing provider route');
+    const authority = { kind: 'interactive', credentialSource: 'keychain' } as const;
+    const target = {
+      provider: definition.id,
+      route: 'default',
+      routeKey: route.routeKey,
+      draftRevision: staged.draft.revision,
+      definitionSha256: staged.draft.definitionSha256,
+      authority,
+    };
+    const approved = await drafts.approveRoute({ ...target, expectedApprovalRevision: null });
+    if (approved.kind !== 'approved') throw new Error('Expected a reviewed route');
+    const keyStore = createProviderKeyStore(opened.db, scope);
+    const guards = { verifyRegistry: () => true, verifyClaim: () => true };
+    const reserved = await keyStore.reserve(
+      {
+        ...target,
+        approvalRevision: approved.approval.revision,
+        expectedBindingRevision: null,
+        expectedLatestRevision: 0,
+      },
+      guards,
+    );
+    if (reserved.kind !== 'reserved') throw new Error('Expected a synthetic binding');
+    expect(await keyStore.publish(reserved.write, guards)).toMatchObject({ kind: 'published' });
+
+    const j = journey(
+      undefined,
+      withOpenAI ? { RELAVIUM_OPENAI_API_KEY: SYNTHETIC_KEY } : {},
+      {
+        homeDir: home,
+        openSessionStore: (_home, captureClose) => {
+          captureClose?.(close);
+          return { ...opened, close };
+        },
+      },
+      { reuse: home },
+    );
+    const p = await j.ready();
+    try {
+      expect(p.controller.getSnapshot()).toMatchObject({
+        keyless: false,
+        modelSetupRequired: true,
+      });
+      expect(ui(p).getSnapshot().active).toBe(false);
+      if (withOpenAI) return;
+      type(p, 'keep this draft');
+      p.controller.handleKey('', { return: true });
+      const popups = p.popups;
+      if (popups === undefined) throw new Error('Missing settings popup');
+      await settled(() => expect(popups.getSnapshot().frame).toBeDefined());
+      const frame = popups.getSnapshot().frame;
+      if (frame === undefined) throw new Error('Missing model list');
+      const rows = visibleRows(currentStep(frame).state);
+      for (const model of definition.models ?? [])
+        expect(rows.some((row) => row.label === model.id)).toBe(true);
+      expect(
+        rows.some((row) => row.reason?.includes('credit tariff and usage verification required')),
+      ).toBe(true);
+      expect(rows.some((row) => /gpt-|claude-|gemini-/u.test(row.label))).toBe(false);
+      popups.input('', { escape: true });
+      expect(p.controller.getSnapshot().input.text).toBe('keep this draft');
+      expect(j.built).toEqual([]);
+      expect(p.controller.getSnapshot().historyEntries).toEqual([]);
+    } finally {
+      p.popups?.input('', { escape: true });
+      await j.end(p);
+    }
+  } finally {
+    close();
+  }
+});
 
 describe('the keyless journey', () => {
   it('skip, type, Enter, close, store a key, Enter: the draft survives every step and is sent only by the last Enter', async () => {
