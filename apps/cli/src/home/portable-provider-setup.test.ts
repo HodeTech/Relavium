@@ -287,13 +287,19 @@ it
   }
 });
 
-it.skipIf(process.platform === 'win32')(
-  'opens the masked EVREN key field directly after reviewing the catalog destination',
-  async () => {
+it.skipIf(process.platform === 'win32').each(['escape', 'keys-saved-elsewhere'] as const)(
+  'opens the masked EVREN key field directly after review, then handles %s',
+  async (exit) => {
     const home = mkdtempSync(join(tmpdir(), 'relavium-catalog-connection-'));
     const opened = openSessionStore(home);
     const signal = new AbortController().signal;
     const prompts: string[] = [];
+    const setKey = vi.fn();
+    const keychain = vi.spyOn(osKeychain, 'createOsKeychainStore').mockReturnValue({
+      get: () => 'fixture-key-saved-elsewhere',
+      set: setKey,
+      delete: () => false,
+    });
     try {
       const flow: NativePromptFlow = {
         begin: () => signal,
@@ -311,13 +317,23 @@ it.skipIf(process.platform === 'win32')(
           });
           return 'evren';
         },
-        select: ({ message, details, options }) => {
+        select: async ({ message, details, options }) => {
           prompts.push(message);
           expect(details?.join('\n')).toContain('https://evren-llmapi.ssyz.org.tr:443/v1');
           expect(options).toEqual([
             { value: 'continue', label: 'Continue to API key', guarded: true },
           ]);
-          return Promise.resolve(prompts.length === 1 ? 'continue' : NATIVE_PROMPT_BACK);
+          if (prompts.length === 1) return 'continue';
+          if (exit === 'escape') return NATIVE_PROMPT_BACK;
+          expect(
+            await changePortableProviderKey(globalConfigDir(home), 'evren', 'default', 'key', {
+              flow,
+              prompt: { ...flow, password: () => Promise.resolve('fixture-key-saved-elsewhere') },
+              signal,
+              assertAdmitting: () => signal.throwIfAborted(),
+            }),
+          ).toEqual({ kind: 'saved', revision: 1 });
+          return 'continue';
         },
         password: ({ message }) => {
           prompts.push(message);
@@ -351,6 +367,7 @@ it.skipIf(process.platform === 'win32')(
         assertAdmitting: () => signal.throwIfAborted(),
       });
       expect(prompts).toEqual(['Connect to EVREN?', 'EVREN API key', 'Connect to EVREN?']);
+      expect(setKey).toHaveBeenCalledTimes(exit === 'escape' ? 0 : 1);
 
       const drafts = createProviderDraftStore(opened.db);
       const previous = drafts.inspect('evren', 'default');
@@ -393,8 +410,9 @@ it.skipIf(process.platform === 'win32')(
         },
         { registry, approval: previous.approval },
       );
-      expect(stale).toEqual({ kind: 'reopen' });
+      expect(stale).toMatchObject({ kind: 'reopen' });
     } finally {
+      keychain.mockRestore();
       opened.close();
       rmSync(home, { recursive: true, force: true });
     }

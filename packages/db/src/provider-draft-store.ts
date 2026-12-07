@@ -78,6 +78,7 @@ export type ApproveProviderRouteResult =
 type PolicyAuthority = Extract<ProviderRouteApprovalAuthority, { kind: 'policy' }>;
 interface ApproveRouteGuards {
   readonly assertAdmitting?: () => void;
+  readonly assertRouteCurrent?: (tx: TxDb) => void;
   readonly verifyRegistry?: () => boolean;
   readonly verifyPolicy?: (authority: PolicyAuthority) => boolean;
   readonly sleep?: AsyncBusyRetryOptions['sleep'];
@@ -678,10 +679,11 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
           guards.assertAdmitting?.();
           return owned(() =>
             db.transaction(
-              (tx): ApproveProviderRouteResult =>
-                guards.verifyRegistry?.() === false
-                  ? { kind: 'stale' }
-                  : saveRouteApproval(tx, data, now, guards.verifyPolicy),
+              (tx): ApproveProviderRouteResult => {
+                if (guards.verifyRegistry?.() === false) return { kind: 'stale' };
+                guards.assertRouteCurrent?.(tx);
+                return saveRouteApproval(tx, data, now, guards.verifyPolicy);
+              },
               { behavior: 'immediate' },
             ),
           );

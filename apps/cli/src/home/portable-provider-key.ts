@@ -1,12 +1,20 @@
 import { join } from 'node:path';
 import { setImmediate, setTimeout } from 'node:timers/promises';
-import { openExistingRegistryWriter } from '@relavium/db';
+import { openExistingRegistryWriter, type Db, type TxDb } from '@relavium/db';
 import type { ProviderRouteApproval } from '@relavium/db/provider-drafts';
 import {
   createProviderKeyStore,
   ProviderKeyStorageUpgradeRequired,
 } from '@relavium/db/provider-keys';
 
+import {
+  catalogChannelProfile,
+  type CatalogChannelProfile,
+} from '../engine/signed-catalog/catalog-profile.js';
+import {
+  assertProviderRouteCatalogTrust,
+  ProviderRouteAdmissionError,
+} from '../providers/approved-route.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import {
@@ -24,11 +32,13 @@ import type { PortableProviderPrompt } from './portable-provider-setup.js';
 export interface ReviewedSetupRoute {
   readonly registry: Extract<DraftRegistryState, { kind: 'regular' }>;
   readonly approval: ProviderRouteApproval;
+  readonly catalogProfile?: CatalogChannelProfile;
 }
 
 type PortableKeyChange =
   | { readonly kind: 'saved'; readonly revision: number }
-  | { readonly kind: 'removed' | 'back' | 'reopen' };
+  | { readonly kind: 'removed' | 'back' }
+  | { readonly kind: 'reopen'; readonly message: string };
 
 export async function changePortableProviderKey(
   directory: string,
@@ -36,7 +46,7 @@ export async function changePortableProviderKey(
   route: string,
   action: 'key' | 'remove_key',
   ui: PortableProviderPrompt,
-  reviewed?: ReviewedSetupRoute & { readonly keyBindingRevision?: number },
+  reviewed?: ReviewedSetupRoute & { readonly keyBindingRevision?: number | null },
 ): Promise<PortableKeyChange | undefined> {
   ui.assertAdmitting();
   const registry = approvalRegistryState(directory);
@@ -53,6 +63,14 @@ export async function changePortableProviderKey(
   const opened = openExistingRegistryWriter(join(directory, 'history.db'));
   const store = createProviderKeyStore(opened.db, scope);
   const subject = { provider, route };
+  const profile =
+    action === 'key' ? (reviewed?.catalogProfile ?? catalogChannelProfile('stable')) : undefined;
+  const assertCatalogTrust = (db: Db | TxDb): void =>
+    assertProviderRouteCatalogTrust(db, { ...subject, directory }, profile, Date.now, ui.signal);
+  const reopen = (message: string): PortableKeyChange => {
+    ui.flow.note(message);
+    return { kind: 'reopen', message };
+  };
   try {
     if (!verifyRegistry()) return undefined;
     const { snapshot, binding, latestRevision } = store.inspect(subject);
@@ -71,10 +89,9 @@ export async function changePortableProviderKey(
         approval.definitionSha256 !== reviewed.approval.definitionSha256 ||
         approval.routeKey !== reviewed.approval.routeKey ||
         (reviewed.keyBindingRevision !== undefined &&
-          binding?.revision !== reviewed.keyBindingRevision))
+          (binding?.revision ?? null) !== reviewed.keyBindingRevision))
     ) {
-      ui.flow.note('The connection changed after review. Reopen it before entering a key.');
-      return { kind: 'reopen' };
+      return reopen('The connection changed. Reopen it to review the destination and key.');
     }
     if (
       action === 'key' &&
@@ -88,6 +105,7 @@ export async function changePortableProviderKey(
     }
     let key: string | undefined;
     if (action === 'key') {
+      assertCatalogTrust(opened.db);
       ui.flow.note(
         reviewed !== undefined
           ? 'Relavium stores this key in your OS keychain and uses it to list account models.'
@@ -127,6 +145,12 @@ export async function changePortableProviderKey(
         verifyRegistry,
         verifyClaim: claim.verify,
         assertAdmitting: ui.assertAdmitting,
+        ...(profile === undefined
+          ? {}
+          : {
+              assertRouteCurrent: assertCatalogTrust,
+              assertKeyWrite: () => assertCatalogTrust(opened.db),
+            }),
         sleep: (ms: number) => setTimeout(ms, undefined, { signal: ui.signal }),
       };
       const version = {
@@ -151,10 +175,10 @@ export async function changePortableProviderKey(
           guards,
         );
         if (outcome.kind !== 'published') {
+          if (reviewed !== undefined && outcome.kind === 'conflict')
+            return reopen('The connection changed. Reopen it to review the destination and key.');
           ui.flow.note('The key could not be saved. Check the keychain and review the route.');
-          return reviewed !== undefined && outcome.kind === 'conflict'
-            ? { kind: 'reopen' }
-            : undefined;
+          return undefined;
         }
         change = { kind: 'saved', revision: outcome.revision };
         ui.flow.committedNote?.('API key saved in the OS keychain.');
@@ -178,6 +202,12 @@ export async function changePortableProviderKey(
       claim.close();
     }
   } catch (error) {
+    if (error instanceof ProviderRouteAdmissionError)
+      return reopen(
+        error.reason === 'route_withdrawn'
+          ? 'The signed catalog withdrew this route. Choose another connection.'
+          : 'The catalog trust state could not be checked. Reopen this connection.',
+      );
     if (!(error instanceof ProviderKeyStorageUpgradeRequired)) throw error;
     ui.flow.note('The registry needs a schema upgrade before it can store a key.');
     return undefined;

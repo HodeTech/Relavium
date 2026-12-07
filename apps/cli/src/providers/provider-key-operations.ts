@@ -54,7 +54,7 @@ export async function persistKey(
   target: ProviderKeyTarget,
   raw: string,
   keychain: KeychainStore,
-  guards: KeyGuards,
+  guards: KeyGuards & { readonly assertKeyWrite?: () => void },
 ) {
   guards.assertAdmitting?.();
   await cleanKeys(store, target, keychain, guards);
@@ -65,6 +65,7 @@ export async function persistKey(
   try {
     guards.assertAdmitting?.();
     if (!guards.verifyRegistry() || !guards.verifyClaim()) return { kind: 'conflict' as const };
+    guards.assertKeyWrite?.();
     const ref = keychainAccount(target.provider, write.keyId);
     keychain.set(ref, raw);
     if (keychain.get(ref) !== raw) return { kind: 'credential_unavailable' as const };

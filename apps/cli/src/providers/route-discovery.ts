@@ -49,6 +49,8 @@ type FailureReason =
   | 'cancelled'
   | 'deadline'
   | 'credential_refused'
+  | 'credential_missing'
+  | 'keychain_unavailable'
   | 'permission_denied'
   | 'quota_exhausted'
   | 'rate_limited'
@@ -255,9 +257,12 @@ function failureReason(error: unknown, deadline: AbortSignal, signal?: AbortSign
   if (error instanceof ProviderRouteCapacityError) return 'route_busy';
   if (error instanceof ProviderRouteDiagnosticsError) return 'unsafe_native_diagnostics';
   if (error instanceof ProviderRouteAdmissionError) {
-    if (error.reason === 'route_withdrawn') return 'route_withdrawn';
-    if (error.reason === 'credential_missing' || error.reason === 'keychain_unavailable')
-      return 'credential_refused';
+    if (
+      error.reason === 'route_withdrawn' ||
+      error.reason === 'credential_missing' ||
+      error.reason === 'keychain_unavailable'
+    )
+      return error.reason;
     return 'route_changed';
   }
   if (error instanceof SyntaxError) return 'invalid_response';

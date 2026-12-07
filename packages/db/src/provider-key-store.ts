@@ -47,6 +47,7 @@ interface KeyGuards {
   readonly verifyRegistry: () => boolean;
   readonly verifyClaim: () => boolean;
   readonly assertAdmitting?: () => void;
+  readonly assertRouteCurrent?: (tx: TxDb) => void;
   readonly verifyPolicy?: (
     authority: Extract<ProviderRouteApproval['authority'], { kind: 'policy' }>,
   ) => boolean;
@@ -228,6 +229,7 @@ export function createProviderKeyStore(
       return mutate(guards, (tx) => {
         const reason = targetRefusal(tx, target, now, guards);
         if (reason !== undefined) return { kind: reason };
+        guards.assertRouteCurrent?.(tx);
         if (currentWriter(tx, target) !== undefined) return { kind: 'write_in_progress' };
         if (
           tx
@@ -271,6 +273,7 @@ export function createProviderKeyStore(
           return { kind: 'conflict' };
         const reason = targetRefusal(tx, target, now, guards);
         if (reason !== undefined) return { kind: reason };
+        guards.assertRouteCurrent?.(tx);
         const revision = safeKeyRevision(target.expectedLatestRevision + 1);
         const at = now();
         retireBinding(tx, target, at);

@@ -19,17 +19,25 @@ import {
   ProviderDefinitionV1Schema,
   providerRouteCoordinates,
 } from '@relavium/shared/provider-definition';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { globalConfigDir } from '../../config/paths.js';
 import { preparePermissionState } from '../tool-host/fs-native-metadata.js';
 import { openSessionStore } from '../../history/session-open.js';
+import {
+  BROWSE_CATALOG_PROVIDERS,
+  createPortableProviderSetup,
+} from '../../home/portable-provider-setup.js';
+import type { NativePromptFlow } from '../../render/tui/native-prompt-channel.js';
+import * as osKeychain from '../../secrets/os-keychain.js';
+import { createProviderResolver } from '../providers.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from '../../providers/approved-route.js';
 import { prepareProviderRouteReview } from '../../providers/route-preview.js';
 import { createGovernedRouteAdapter } from '../../providers/route-spending.js';
 import { sha256 } from './catalog-bundle.js';
 import { updateSignedCatalog } from './catalog-download.js';
 import {
+  catalogUptimeMs,
   exportInstalledCatalog,
   installCatalogParts,
   installOfflineCatalog,
@@ -38,6 +46,7 @@ import {
   readInstalledCatalog,
   type CatalogInstallContext,
 } from './catalog-install.js';
+import * as catalogProfile from './catalog-profile.js';
 import { KEY_SET_TYPE, MANIFEST_TYPE } from './catalog-signatures.js';
 import { openCatalogExchange } from './catalog-verifier.js';
 import { readCatalogConnectionOffers } from './connection-offers.js';
@@ -626,6 +635,119 @@ describe('verified catalog install', () => {
           ]),
         ).toEqual([{ ...entry, id: 'independent', verified: false }]);
       } finally {
+        session.close();
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32').each(['review', 'key'] as const)(
+    'refuses a catalog setup that is withdrawn during %s',
+    async (phase) => {
+      const home = mkdtempSync(join(tmpdir(), 'relavium-catalog-setup-withdrawal-'));
+      const session = openSessionStore(home);
+      const publisher = stagingPublisher();
+      const signal = new AbortController().signal;
+      const policy = {
+        channel: 'staging',
+        publicRoots: publisher.roots,
+        base: 'https://catalog.example.test',
+        clientVersion: '0.2.0',
+      } satisfies catalogProfile.CatalogChannelProfile;
+      const profile = vi.spyOn(catalogProfile, 'catalogChannelProfile').mockReturnValue(policy);
+      const writeKey = vi.fn();
+      const keychain = vi.spyOn(osKeychain, 'createOsKeychainStore').mockReturnValue({
+        get: () => null,
+        set: writeKey,
+        delete: () => false,
+      });
+      try {
+        const context = {
+          directory: join(globalConfigDir(home), 'catalog-objects'),
+          store: createSignedCatalogStore(session.db),
+          policy,
+          now: Date.now,
+          uptimeMs: catalogUptimeMs,
+          signal,
+        };
+        await installOfflineCatalog(context, publisher.generation(1).offline);
+        const withdraw = async () => {
+          const candidate = publisher.generation(2, [
+            { kind: 'route', id: 'catalog-fixture/default', reason: 'security' },
+          ]);
+          const exchange = openCatalogExchange(candidate.offline);
+          await expect(
+            installCatalogParts(context, {
+              keySets: exchange.keySets,
+              manifest: () => Promise.resolve({ envelope: exchange.manifest }),
+              download: () => Promise.reject(new Error('Fixture object unavailable')),
+            }),
+          ).rejects.toThrow('Fixture object unavailable');
+        };
+        const messages: string[] = [];
+        const password = vi.fn(async () => {
+          expect(phase).toBe('key');
+          await withdraw();
+          return 'synthetic-fixture-key';
+        });
+        const flow: NativePromptFlow = {
+          begin: () => signal,
+          end: () => Promise.resolve(),
+          cancel: () => undefined,
+          note: (message) => {
+            messages.push(message);
+          },
+          busy: () => undefined,
+          confirm: () => Promise.reject(new Error('Unexpected confirmation')),
+          text: () => Promise.reject(new Error('Unexpected manual entry')),
+          pick: async ({ load }) => {
+            expect(await load('catalog-fixture', false, signal)).toEqual({
+              options: [
+                { value: 'catalog-fixture', label: 'Catalog fixture', hint: 'Ready to connect' },
+              ],
+            });
+            return 'catalog-fixture';
+          },
+          password,
+          select: async ({ message }) => {
+            expect(message).toBe('Connect to Catalog fixture?');
+            if (phase === 'review') await withdraw();
+            return 'continue';
+          },
+        };
+        const setup = createPortableProviderSetup({
+          db: session.db,
+          home,
+          cwd: home,
+          now: Date.now,
+          env: {},
+          providers: createProviderResolver({}, undefined, { reviewedRoutes: { home, cwd: home } }),
+          size: () => ({ cols: 100, rows: 35 }),
+          writeDefault: () =>
+            Promise.reject(new Error('Withdrawal cannot change the chat default')),
+        });
+        expect(
+          await setup.open(BROWSE_CATALOG_PROVIDERS, {
+            flow,
+            prompt: flow,
+            signal,
+            assertAdmitting: () => signal.throwIfAborted(),
+          }),
+        ).toBeUndefined();
+        expect(password).toHaveBeenCalledTimes(phase === 'review' ? 0 : 1);
+        expect(writeKey).not.toHaveBeenCalled();
+        expect(messages.at(-1)).toBe(
+          'The signed catalog withdrew this route. Choose another connection.',
+        );
+        const approval = createProviderDraftStore(session.db).inspect(
+          'catalog-fixture',
+          'default',
+        )?.approval;
+        if (phase === 'review') expect(approval).toBeUndefined();
+        else expect(approval?.revision).toBe(1);
+      } finally {
+        keychain.mockRestore();
+        profile.mockRestore();
         session.close();
         rmSync(home, { recursive: true, force: true });
       }

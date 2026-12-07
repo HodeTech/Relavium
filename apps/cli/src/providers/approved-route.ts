@@ -141,6 +141,45 @@ function assertPolicy(input: RouteAdmission, approval: ProviderRouteApproval, no
     fail('policy_changed');
 }
 
+/** The retained provider/route decision survives a missing selected catalog object. */
+export function assertProviderRouteCatalogTrust(
+  db: Db | TxDb,
+  input: Pick<RouteAdmission, 'directory' | 'provider' | 'route'>,
+  profile: CatalogChannelProfile | undefined,
+  now: () => number,
+  signal: AbortSignal,
+): void {
+  if (profile === undefined) return;
+  try {
+    const retained = readCatalogWithdrawals({
+      directory: join(input.directory, 'catalog-objects'),
+      store: createSignedCatalogTrustReader(db),
+      policy: {
+        ...profile,
+        clientVersion: profile.clientVersion ?? CLI_VERSION,
+      },
+      now,
+      signal,
+    });
+    if (
+      retained.some(
+        ({ kind, id }) =>
+          (kind === 'provider' && id === input.provider) ||
+          (kind === 'route' && id === `${input.provider}/${input.route}`),
+      )
+    )
+      fail('route_withdrawn');
+  } catch (error) {
+    if (
+      error instanceof CatalogWireError ||
+      error instanceof SignedCatalogStateError ||
+      isOwnedStorageFailure(error)
+    )
+      fail('registry_unavailable');
+    throw error;
+  }
+}
+
 /** Capture a recipient and privately recheck its current approval and key binding at every hop. */
 export function admitProviderRoute(
   input: RouteAdmission,
@@ -156,37 +195,8 @@ export function admitProviderRoute(
     input.operation === 'discover'
       ? (deps.catalogProfile ?? catalogChannelProfile('stable'))
       : undefined;
-  const assertDiscoveryTrust = (db: Db | TxDb, signal: AbortSignal): void => {
-    if (discoveryCatalog === undefined) return;
-    try {
-      const retained = readCatalogWithdrawals({
-        directory: join(directory, 'catalog-objects'),
-        store: createSignedCatalogTrustReader(db),
-        policy: {
-          ...discoveryCatalog,
-          clientVersion: discoveryCatalog.clientVersion ?? CLI_VERSION,
-        },
-        now,
-        signal,
-      });
-      if (
-        retained.some(
-          ({ kind, id }) =>
-            (kind === 'provider' && id === input.provider) ||
-            (kind === 'route' && id === `${input.provider}/${input.route}`),
-        )
-      )
-        fail('route_withdrawn');
-    } catch (error) {
-      if (
-        error instanceof CatalogWireError ||
-        error instanceof SignedCatalogStateError ||
-        isOwnedStorageFailure(error)
-      )
-        fail('registry_unavailable');
-      throw error;
-    }
-  };
+  const assertDiscoveryTrust = (db: Db | TxDb, signal: AbortSignal): void =>
+    assertProviderRouteCatalogTrust(db, input, discoveryCatalog, now, signal);
   const assertRegistry = () => {
     const current = approvalRegistryState(directory);
     if (

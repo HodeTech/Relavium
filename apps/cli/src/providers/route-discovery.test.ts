@@ -5,6 +5,7 @@ import {
 } from '@relavium/shared/provider-definition';
 import { describe, expect, it, vi } from 'vitest';
 
+import { ProviderRouteAdmissionError } from './approved-route.js';
 import { discoverRouteModels } from './route-discovery.js';
 
 const providerInput = {
@@ -122,6 +123,21 @@ describe('reviewed account discovery dialects', () => {
       'x-goog-api-key': ownedKey,
     });
   });
+
+  it.each(['credential_missing', 'keychain_unavailable'] as const)(
+    'returns a local %s failure before opening the provider connection',
+    async (reason) => {
+      const deps = fixture([]);
+      const input = request();
+      input.readCredential.mockRejectedValueOnce(new ProviderRouteAdmissionError(reason));
+      await expect(discoverRouteModels(input, deps)).resolves.toEqual({
+        kind: 'failed',
+        reason,
+        models: [],
+      });
+      expect(deps.openConnection).not.toHaveBeenCalled();
+    },
+  );
 
   it('retains partial evidence for a repeated cursor without reaching a third page', async () => {
     const deps = fixture([first, { ...second, has_more: true, last_id: first.last_id }]);

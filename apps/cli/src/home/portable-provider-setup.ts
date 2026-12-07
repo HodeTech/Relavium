@@ -6,6 +6,7 @@ import {
   openExistingRegistryWriter,
   type Db,
   type EgressWorkOptions,
+  type TxDb,
 } from '@relavium/db';
 import {
   createProviderDraftStore,
@@ -41,7 +42,11 @@ import { readCatalogConnectionOffers } from '../engine/signed-catalog/connection
 import { bundledProviderSetup } from '../engine/signed-catalog/setup-template.js';
 import type { OnboardingDefaultResult } from '../onboarding/wizard.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
-import { admitProviderRoute, ProviderRouteAdmissionError } from '../providers/approved-route.js';
+import {
+  admitProviderRoute,
+  assertProviderRouteCatalogTrust,
+  ProviderRouteAdmissionError,
+} from '../providers/approved-route.js';
 import {
   connectionRouteLabel,
   readConnectionInventory,
@@ -70,6 +75,7 @@ import {
   discoverApprovedProviderModels,
   discoverRouteModels,
   recordReviewedProviderModels,
+  type RouteDiscovery,
 } from '../providers/route-discovery.js';
 import {
   changeProviderLifecycle,
@@ -88,13 +94,54 @@ type HostedSetupResult = {
   readonly defaultChoice?: OnboardingDefaultResult;
 };
 type PortableSetupResult = OnboardingDefaultResult | HostedSetupResult;
+type AccountRecovery =
+  | { readonly kind: 'retry'; readonly message: string; readonly replaceKey?: true }
+  | { readonly kind: 'reopen'; readonly message: string };
 type AccountCheck =
   | { readonly kind: 'complete'; readonly count: number }
   | { readonly kind: 'unsupported' }
-  | { readonly kind: 'retry'; readonly message: string; readonly rejectedKey?: true }
-  | { readonly kind: 'reopen'; readonly message: string };
+  | AccountRecovery;
+type AccountFailure =
+  | Extract<RouteDiscovery, { kind: 'failed' | 'partial' }>['reason']
+  | ProviderRouteAdmissionError['reason'];
 
 const CONNECTION_CHANGED = 'The connection changed. Reopen it to review the destination and key.';
+const REOPEN_CONNECTION: AccountRecovery = { kind: 'reopen', message: CONNECTION_CHANGED };
+const ACCOUNT_RECOVERY: Readonly<Partial<Record<AccountFailure, AccountRecovery>>> = {
+  credential_refused: {
+    kind: 'retry',
+    replaceKey: true,
+    message: 'The provider rejected this API key. Replace it to check again.',
+  },
+  credential_missing: {
+    kind: 'retry',
+    replaceKey: true,
+    message: 'The saved API key could not be found. Add a key to check again.',
+  },
+  keychain_unavailable: {
+    kind: 'retry',
+    message: 'Unlock the OS keychain, then check the account again.',
+  },
+  permission_denied: {
+    kind: 'retry',
+    message: 'Check model access and any required terms in the provider account.',
+  },
+  rate_limited: {
+    kind: 'retry',
+    message: 'The provider is limiting checks. Wait a moment and try again.',
+  },
+  route_withdrawn: {
+    kind: 'reopen',
+    message: 'The signed catalog withdrew this route. Choose another connection.',
+  },
+  route_changed: REOPEN_CONNECTION,
+  route_not_approved: REOPEN_CONNECTION,
+  provider_inactive: REOPEN_CONNECTION,
+  registry_unavailable: {
+    kind: 'reopen',
+    message: 'The local registry could not be checked. Reopen this connection.',
+  },
+};
 
 interface ProviderSetupPorts {
   readonly db: Db;
@@ -132,6 +179,7 @@ export const PROVIDER_CONNECTION_OPTIONS = '\u0000provider-connection-options';
 export const MANAGE_PROVIDER_CONNECTIONS = '\u0000manage-provider-connections';
 export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const directory = globalConfigDir(ports.home);
+  const catalogProfile = () => catalogChannelProfile('stable', ports.catalogMirror?.());
   const list = () => readConnectionInventory(ports.db, ports.now());
   let refreshedDirectory:
     | {
@@ -146,12 +194,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       : localCatalogDirectory();
   };
   const readOffers = (signal: AbortSignal) =>
-    readCatalogConnectionOffers(
-      ports.db,
-      directory,
-      signal,
-      catalogChannelProfile('stable', ports.catalogMirror?.()),
-    );
+    readCatalogConnectionOffers(ports.db, directory, signal, catalogProfile());
   const catalogRows = async (signal: AbortSignal) => {
     const offers = await readOffers(signal);
     const ready = new Set(offers.definitions.map(({ id }) => id));
@@ -676,6 +719,15 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     ui.assertAdmitting();
     const registry = approvalRegistryState(directory);
     if (registry.kind !== 'regular') throw new ProviderDraftStorageError();
+    const profile = catalogProfile();
+    const assertCatalogTrust = (db: Db | TxDb): void =>
+      assertProviderRouteCatalogTrust(
+        db,
+        { directory, provider, route },
+        profile,
+        ports.now,
+        ui.signal,
+      );
     const snapshot = createProviderDraftStore(ports.db, ports.now).inspect(provider, route);
     if (snapshot === undefined || containsCredentialText(snapshot.draft.definition)) {
       ui.flow.note('The saved definition could not be reviewed.');
@@ -724,7 +776,11 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         ],
         escape: 'back',
       });
-      if (choice !== 'continue') return undefined;
+      if (choice !== 'continue') {
+        if (setup && !ui.signal.aborted)
+          ui.flow.note('Setup paused. Resume it from Manage saved connections.');
+        return undefined;
+      }
     }
     await setImmediate();
     ui.assertAdmitting();
@@ -747,6 +803,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         },
         {
           verifyRegistry,
+          ...(profile === undefined ? {} : { assertRouteCurrent: assertCatalogTrust }),
           assertAdmitting: ui.assertAdmitting,
           sleep: (ms) => setTimeout(ms, undefined, { signal: ui.signal }),
         },
@@ -759,7 +816,21 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             : 'Route approved. Add its key to connect.'
           : 'The route could not be approved. Review the current definition and try again.',
       );
-      return approved ? { registry, approval: decided.approval } : undefined;
+      return approved
+        ? {
+            registry,
+            approval: decided.approval,
+            ...(profile === undefined ? {} : { catalogProfile: profile }),
+          }
+        : undefined;
+    } catch (error) {
+      if (!(error instanceof ProviderRouteAdmissionError)) throw error;
+      ui.flow.note(
+        error.reason === 'route_withdrawn'
+          ? 'The signed catalog withdrew this route. Choose another connection.'
+          : 'The catalog trust state could not be checked. Reopen this connection.',
+      );
+      return undefined;
     } finally {
       opened.sqlite.close();
     }
@@ -773,18 +844,30 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   ): Promise<AccountCheck> => {
     await preparePermissionState();
     ui.assertAdmitting();
+    const recovery = (reason: AccountFailure): AccountRecovery => {
+      const next = ACCOUNT_RECOVERY[reason] ?? {
+        kind: 'retry',
+        message: 'The provider could not list account models. You can try again.',
+      };
+      if (expected === undefined) ui.flow.note(next.message);
+      return next;
+    };
     const policyFile = ports.env['RELAVIUM_PROVIDER_BINDING_POLICY'];
+    const profile = expected?.catalogProfile ?? catalogProfile();
     try {
-      const connection = admitProviderRoute({
-        provider,
-        route,
-        directory,
-        home: ports.home,
-        cwd: ports.cwd,
-        env: ports.env,
-        operation: 'discover',
-        ...(policyFile === undefined || policyFile === '' ? {} : { policyFile }),
-      });
+      const connection = admitProviderRoute(
+        {
+          provider,
+          route,
+          directory,
+          home: ports.home,
+          cwd: ports.cwd,
+          env: ports.env,
+          operation: 'discover',
+          ...(policyFile === undefined || policyFile === '' ? {} : { policyFile }),
+        },
+        { ...(profile === undefined ? {} : { catalogProfile: profile }), now: ports.now },
+      );
       if (
         expected !== undefined &&
         (!sameRegistry(expected.registry, approvalRegistryState(directory)) ||
@@ -815,38 +898,10 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         ui.flow.note('This route has no supported list endpoint. Use the exact model ID.');
         return { kind: 'unsupported' };
       }
-      const message =
-        result.reason === 'credential_refused'
-          ? 'The provider rejected this API key. Replace it to check again.'
-          : result.reason === 'permission_denied'
-            ? 'Check model access and any required terms in the provider account.'
-            : result.reason === 'rate_limited'
-              ? 'The provider is limiting checks. Wait a moment and try again.'
-              : 'The provider could not list account models. You can try again.';
-      if (expected === undefined) ui.flow.note(message);
-      return {
-        kind: 'retry',
-        message,
-        ...(result.reason === 'credential_refused' ? { rejectedKey: true } : {}),
-      };
+      return recovery(result.reason);
     } catch (error) {
       if (!(error instanceof ProviderRouteAdmissionError)) throw error;
-      const message =
-        error.reason === 'credential_missing'
-          ? 'Connect an API key for this route, then try again.'
-          : error.reason === 'route_withdrawn'
-            ? 'The signed catalog withdrew this route. Choose another connection.'
-            : error.reason === 'route_changed'
-              ? CONNECTION_CHANGED
-              : 'The route could not be checked. Review the destination and its permissions.';
-      if (expected === undefined) ui.flow.note(message);
-      return {
-        kind:
-          error.reason === 'route_changed' || error.reason === 'route_withdrawn'
-            ? 'reopen'
-            : 'retry',
-        message,
-      };
+      return recovery(error.reason);
     }
   };
 
@@ -1113,21 +1168,17 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     let keyRevision: number | undefined;
     for (;;) {
       const response = await reviewRoute(provider, route, ui, true);
-      if (response === undefined || response.approval.definitionSha256 !== draft.definitionSha256) {
-        if (!ui.signal.aborted)
-          ui.flow.note('Setup paused. Resume it from Manage saved connections.');
+      if (response === undefined) return undefined;
+      if (response.approval.definitionSha256 !== draft.definitionSha256) {
+        ui.flow.note(CONNECTION_CHANGED);
         return undefined;
       }
       reviewed = response;
       if (!needsKey) break;
-      const saved = await changePortableProviderKey(
-        directory,
-        provider,
-        route,
-        'key',
-        keyUi,
-        reviewed,
-      );
+      const saved = await changePortableProviderKey(directory, provider, route, 'key', keyUi, {
+        ...reviewed,
+        keyBindingRevision: null,
+      });
       if (saved?.kind === 'back') continue;
       if (saved?.kind !== 'saved') return undefined;
       keyRevision = saved.revision;
@@ -1146,14 +1197,14 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         const action = await finishPrompt.select({
           message: `${draft.definition.name} setup needs attention`,
           details: [checked.message],
-          ...(checked.kind === 'retry' && checked.rejectedKey === true && needsKey
+          ...(checked.kind === 'retry' && checked.replaceKey === true && needsKey
             ? { initialValue: 'key' }
             : {}),
           options:
             checked.kind === 'reopen'
               ? [{ value: 'later', label: 'Done' }]
               : [
-                  ...(checked.rejectedKey === true && needsKey
+                  ...(checked.replaceKey === true && needsKey
                     ? []
                     : [{ value: 'retry', label: 'Check account again', guarded: true as const }]),
                   ...(needsKey ? [{ value: 'key', label: 'Replace API key' }] : []),
@@ -1168,7 +1219,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           ...(keyRevision === undefined ? {} : { keyBindingRevision: keyRevision }),
         });
         if (saved?.kind === 'reopen') {
-          checked = { kind: 'reopen', message: CONNECTION_CHANGED };
+          checked = { kind: 'reopen', message: saved.message };
           continue;
         }
         if (saved?.kind === 'back') continue;
