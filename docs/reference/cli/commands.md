@@ -2230,7 +2230,8 @@ For historical credentials with the same registration name, use
 `mcp remove-secret … --scope operator|workspace|project` to select the
 source. Read the scoped attachment revision in `mcp list --json` before
 scripted withdrawal. A completed connection test reports `bearer_sent`
-when the host used the approved token.
+when the host used the approved token. A successfully initialized server
+without the tools capability returns `discovery: not_supported` and exit 0.
 
 ### MCP machine outcomes
 

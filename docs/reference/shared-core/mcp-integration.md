@@ -518,7 +518,10 @@ withdrawal are specified in [keychain custody](../desktop/keychain-and-secrets.m
 A name in an imported proposal cannot look up an existing account. The
 operator reviews the server source, normalized endpoint and credential name
 and provisions or explicitly approves the exact active binding through a
-trusted local surface. A headless check can reuse already recorded authority.
+trusted local surface. A headless check can reuse already recorded authority. An explicit authored
+registration reference in the normal CLI agent or workflow path uses the same
+current local binding. Alternate config files and inline URLs cannot supply
+that binding.
 
 ### Built-in chat agent attachments
 
@@ -615,7 +618,8 @@ request assembly. If a server notifies `tools/list_changed`, the connection
 changes or a schema-related refusal arrives, invalidate affected observations
 and fence affected calls until fresh validation. Rediscover at the next
 safe turn or tool-round boundary. Keep only the already-reviewed tools whose
-live identities and schemas still match. A provider dispatch whose prepared
+live identities and schemas still match. A mismatch retires the affected
+reviewed tools in the observing project until explicit new approval. A provider dispatch whose prepared
 tool advertisement has become stale refuses before native request entry. During a healthy connection without a notification,
 an unannounced remote change may remain undetected until explicit refresh,
 reconnect, expiry or a refusal. The host checks the latest admitted live
