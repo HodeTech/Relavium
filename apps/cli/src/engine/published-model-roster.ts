@@ -198,19 +198,30 @@ export function publishedRouteModelIds(
   );
 }
 
-/** Catalog membership binds to the publishing route, and local connections retain their declarations. */
+/** New catalog-backed execution needs the publishing deployment's current stream qualification.
+ * Account discovery and display use the separate roster membership operation. Local connections
+ * retain their operator-reviewed declarations. */
 export function permitsPublishedRouteModel(
   roster: PublishedModelRoster,
   definition: ProviderDefinitionV1,
   route: string,
   model: string,
+  now: number = Date.now(),
 ): boolean {
   if (!roster.catalogProviderIds.has(definition.id)) return true;
   const published = roster.definitions.find(({ id }) => id === definition.id);
+  const matches = ({ id, route: declared = 'default' }: PublishedModel) =>
+    id === model && declared === route;
+  const qualified = (entry: PublishedModel | undefined) =>
+    entry?.kind === 'chat' &&
+    entry.capabilities?.streaming === true &&
+    entry.limits?.context_tokens !== undefined &&
+    entry.limits.max_output_tokens !== undefined &&
+    !isProviderModelRetired(entry, now);
   if (
-    published?.models?.some(
-      ({ id, route: declared = 'default' }) => id === model && declared === route,
-    ) !== true
+    published === undefined ||
+    !qualified(published.models?.find(matches)) ||
+    !qualified(definition.models?.find(matches))
   )
     return false;
   const expected = previewProviderRoute(published, route);

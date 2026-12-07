@@ -181,6 +181,18 @@ models use their reviewed local definition. Until the built-in routes are
 qualified for signed catalog activation, they use the existing bundled
 capability metadata for their current protocol.
 
+For curated deployments a documented or advertised streaming API is a
+metadata fact. Positive `streaming` in the runtime candidate requires a
+separate reviewed observation of a bounded text stream, visible text,
+terminal completion and usage from that exact provider, route and model.
+Retain an incomplete historical observation without promoting it. An
+account listing does not establish this qualification. New catalog-backed
+execution requires that the current roster and reviewed local declaration
+both qualify the exact chat deployment and its numeric request bounds;
+catalog membership alone is sufficient only for display and discovery.
+Local and private operator definitions and the bundled native adapter floor
+retain their existing authority rules.
+
 Use payload types `application/vnd.relavium.catalog.keys.v1+json` and
 `application/vnd.relavium.catalog.manifest.v1+json`, bound to the channel
 in the signed payload and path. Apply DSSE PAE and the platform Ed25519
