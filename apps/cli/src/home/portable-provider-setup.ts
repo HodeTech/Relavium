@@ -1484,40 +1484,45 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     route: string,
     displayName: string,
     ui: PortableProviderPrompt,
-    removed: boolean,
     managedByCatalog: boolean,
-  ): Promise<OnboardingDefaultResult | undefined> => {
+  ): Promise<OnboardingDefaultResult | typeof NATIVE_PROMPT_BACK | undefined> => {
+    let previous: string | undefined;
     for (;;) {
       if (ui.signal.aborted) return;
       const entry = list()
         .find(({ name }) => name === provider)
         ?.routes.find(({ id }) => id === route);
       if (entry === undefined) return;
+      const review = { value: 'review', label: 'Review destination' };
+      const key = {
+        value: 'key',
+        label: entry.access === 'saved-key' ? 'Replace API key' : 'Save API key',
+      };
+      const use = [
+        { value: 'refresh', label: 'Refresh account models' },
+        { value: 'default', label: 'Choose a default model' },
+        ...(managedByCatalog ? [] : [{ value: 'add_model', label: 'Add local model by ID' }]),
+      ];
+      const credentials = entry.canSaveKey ? [key] : [];
+      const setup =
+        entry.state !== 'reviewed'
+          ? [review]
+          : entry.requiresKey && entry.access !== 'saved-key'
+            ? [...credentials, review]
+            : [...use, ...credentials, review];
+      const options = [
+        ...(entry.state === 'removed' || entry.state === 'disabled' ? [] : setup),
+        ...(entry.hasRetainedKey ? [{ value: 'remove_key', label: 'Remove API key' }] : []),
+      ];
+      if (options.length === 0) return NATIVE_PROMPT_BACK;
       const choice = await ui.prompt.select({
-        message: route === 'default' ? displayName : `${displayName} · ${route}`,
-        options: [
-          ...(removed
-            ? []
-            : [
-                { value: 'refresh', label: 'Refresh account models' },
-                { value: 'default', label: 'Choose a default model' },
-                ...(managedByCatalog
-                  ? []
-                  : [{ value: 'add_model', label: 'Add local model by ID' }]),
-                { value: 'review', label: 'Review destination' },
-                ...(entry.access === 'keyless'
-                  ? []
-                  : [
-                      {
-                        value: 'key',
-                        label: entry.access === 'saved-key' ? 'Replace API key' : 'Save API key',
-                      },
-                    ]),
-              ]),
-          ...(entry.access === 'keyless' ? [] : [{ value: 'remove_key', label: 'Remove API key' }]),
-        ],
+        message: `${displayName} · ${route === 'default' ? 'Account and models' : route}`,
+        options,
+        ...(previous === undefined ? {} : { initialValue: previous }),
         escape: 'back',
       });
+      if (choice === NATIVE_PROMPT_BACK) return NATIVE_PROMPT_BACK;
+      previous = typeof choice === 'string' ? choice : undefined;
       if (choice === 'review') await reviewRoute(provider, route, ui);
       else if (choice === 'key')
         await changePortableProviderKey(directory, provider, route, choice, ui);
@@ -1754,91 +1759,13 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     };
   };
 
-  const open = (initialChoice: string, ui: PortableProviderPrompt) =>
-    safe(async () => {
-      let choice = initialChoice;
-      if (choice === PROVIDER_CONNECTION_OPTIONS) {
-        const selected = await ui.prompt.select({
-          message: 'Other connection options',
-          options: [
-            { value: ADD_CUSTOM_PROVIDER, label: 'Use a custom HTTPS address' },
-            { value: IMPORT_PROVIDER, label: 'Import a provider definition', hint: 'TOML or YAML' },
-            { value: REFRESH_CATALOG_DIRECTORY, label: 'Refresh the public catalog' },
-          ],
-          escape: 'back',
-        });
-        if (typeof selected !== 'string') return undefined;
-        choice = selected;
-      }
-      if (choice === BROWSE_CATALOG_PROVIDERS) {
-        const id = await browseCatalog(ui);
-        if (id === undefined) return undefined;
-        const provider = await connectFromCatalog(id, ui);
-        return provider === undefined || 'kind' in provider
-          ? provider
-          : connectReviewedAccount(provider, ui);
-      }
-      if (choice === MANAGE_PROVIDER_CONNECTIONS) {
-        const selected = await ui.prompt.select({
-          message: 'Saved connections',
-          options: list()
-            .filter(isSavedConnection)
-            .map(({ name, displayName, routes, state }) => ({
-              value: name,
-              label: displayName,
-              hint:
-                state === 'enabled'
-                  ? `${routes.length} ${routes.length === 1 ? 'route' : 'routes'}`
-                  : state === 'disabled'
-                    ? 'Disabled'
-                    : 'Removed',
-            })),
-          escape: 'back',
-        });
-        if (typeof selected !== 'string') return undefined;
-        choice = selected;
-      }
-      if (choice === ADD_LOCAL_PROVIDER) {
-        const provider = await addLocal(ui);
-        if (provider === undefined) return undefined;
-        if ((await reviewRoute(provider, 'default', ui)) === undefined) {
-          if (!ui.signal.aborted)
-            ui.flow.note('Local setup saved as a draft. Continue from Manage saved connections.');
-          return undefined;
-        }
-        return chooseDefault(provider, 'default', ui);
-      }
-      if (choice === REFRESH_CATALOG_DIRECTORY) {
-        ui.flow.busy('Checking the public catalog directory');
-        const mirror = ports.catalogMirror?.();
-        const fresh = await refreshCatalogDirectory(mirror, ui.signal, ports.egressWork);
-        ui.assertAdmitting();
-        if (fresh === undefined)
-          ui.flow.note(
-            'The public directory could not be refreshed. The local list is still available.',
-          );
-        else {
-          const published = new Set(fresh.map(({ id }) => id));
-          refreshedDirectory = {
-            mirror,
-            rows: [
-              ...fresh,
-              ...localCatalogDirectory().filter(
-                ({ id, publishedModels }) => publishedModels === 0 && !published.has(id),
-              ),
-            ],
-          };
-          ui.flow.note('Public provider directory refreshed.');
-        }
-        return undefined;
-      }
-      const provider =
-        choice === IMPORT_PROVIDER
-          ? await importDefinition(ui)
-          : choice === ADD_CUSTOM_PROVIDER
-            ? await addCustom(ui)
-            : choice;
-      if (provider === undefined || ui.signal.aborted) return;
+  const manageConnection = async (
+    provider: string,
+    ui: PortableProviderPrompt,
+  ): Promise<PortableSetupResult | typeof NATIVE_PROMPT_BACK | undefined> => {
+    let previous: string | undefined;
+    for (;;) {
+      if (ui.signal.aborted) return;
       const connection = list().find(({ name }) => name === provider);
       if (connection === undefined) {
         ui.flow.note('That provider is no longer in the registry.');
@@ -1849,13 +1776,14 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         directory,
         ports.now(),
       ).catalogProviderIds.has(provider);
-      const selectConnectionAction = () =>
-        ui.prompt.select({
-          message: connection.displayName,
-          options: [
-            ...promptSection(
-              'Account and models',
-              connection.routes.map((entry) => ({
+      const route = await ui.prompt.select({
+        message: connection.displayName,
+        options: [
+          ...promptSection(
+            'Account and models',
+            connection.routes
+              .filter(({ hasRetainedKey }) => connection.state === 'enabled' || hasRetainedKey)
+              .map((entry) => ({
                 value: entry.id,
                 label: entry.id === 'default' ? 'Default connection' : entry.id,
                 hint:
@@ -1865,65 +1793,72 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
                       ? 'Local · No API key'
                       : connectionRouteLabel(entry.state),
               })),
-            ),
-            ...promptSection('Settings', [
-              ...(managedByCatalog
-                ? [
-                    {
-                      value: '\u0000reconnect',
-                      label:
-                        connection.state === 'enabled'
-                          ? 'Review catalog setup'
-                          : 'Find catalog setup',
-                    },
-                  ]
-                : []),
-              ...(connection.routes.length === 1 && connection.routes[0]?.access !== 'keyless'
-                ? [
-                    {
-                      value: '\u0000remove-key',
-                      label: 'Remove API key',
-                      hint: 'Removes the key saved on this device',
-                    },
-                  ]
-                : []),
-              ...connection.formerRoutes.map((id) => ({
-                value: '\u0000former-key:' + id,
-                label: `Remove API key for ${id}`,
-                hint: 'Former route',
-              })),
-              { value: '\u0000export', label: 'Export definition' },
-              ...(connection.state === 'removed'
-                ? connection.hasKey || connection.cleanupPending
-                  ? [{ value: '\u0000remove', label: 'Finish removing saved keys' }]
-                  : []
-                : [
-                    connection.state === 'disabled'
-                      ? { value: '\u0000enable', label: 'Enable provider' }
-                      : { value: '\u0000disable', label: 'Disable provider' },
-                    ...(managedByCatalog
-                      ? []
-                      : [{ value: '\u0000replace', label: 'Import local definition changes' }]),
-                    {
-                      value: '\u0000remove',
-                      label: 'Remove connection and keys',
-                      hint: 'Keeps past runs',
-                    },
-                  ]),
-            ]),
-          ],
-          escape: 'back',
-        });
-      let route = await selectConnectionAction();
-      for (;;) {
-        const removalRoute =
-          route === '\u0000remove-key'
-            ? connection.routes[0]?.id
-            : connection.formerRoutes.find((id) => route === '\u0000former-key:' + id);
-        if (removalRoute === undefined) break;
+          ),
+          ...promptSection('Settings', [
+            ...(managedByCatalog
+              ? [
+                  {
+                    value: '\u0000reconnect',
+                    label:
+                      connection.state === 'enabled'
+                        ? 'Review catalog setup'
+                        : 'Find catalog setup',
+                  },
+                ]
+              : []),
+            ...(connection.routes.length === 1 && connection.routes[0]?.hasRetainedKey === true
+              ? [
+                  {
+                    value: '\u0000remove-key',
+                    label: 'Remove API key',
+                    hint: 'Removes the key saved on this device',
+                  },
+                ]
+              : []),
+            ...connection.formerRoutes.map((id) => ({
+              value: '\u0000former-key:' + id,
+              label: `Remove API key for ${id}`,
+              hint: 'Former route',
+            })),
+            { value: '\u0000export', label: 'Export definition' },
+            ...(connection.state === 'removed'
+              ? connection.hasKey || connection.cleanupPending
+                ? [{ value: '\u0000remove', label: 'Finish removing saved keys' }]
+                : []
+              : [
+                  connection.state === 'disabled'
+                    ? { value: '\u0000enable', label: 'Enable provider' }
+                    : { value: '\u0000disable', label: 'Disable provider' },
+                  ...(managedByCatalog
+                    ? []
+                    : [{ value: '\u0000replace', label: 'Import local definition changes' }]),
+                  {
+                    value: '\u0000remove',
+                    label: 'Remove connection and keys',
+                    hint: 'Keeps past runs',
+                  },
+                ]),
+          ]),
+        ],
+        initialValue:
+          previous ??
+          (connection.state === 'disabled'
+            ? '\u0000enable'
+            : connection.state === 'removed'
+              ? '\u0000remove'
+              : (connection.routes[0]?.id ?? '')),
+        escape: 'back',
+      });
+      if (typeof route !== 'string' || ui.signal.aborted) return NATIVE_PROMPT_BACK;
+      previous = route;
+      const removalRoute =
+        route === '\u0000remove-key'
+          ? connection.routes[0]?.id
+          : connection.formerRoutes.find((id) => route === '\u0000former-key:' + id);
+      if (removalRoute !== undefined) {
         const result = await removeKey(provider, removalRoute, ui);
-        if (result?.kind !== 'back' || ui.signal.aborted) return undefined;
-        route = await selectConnectionAction();
+        if (result?.kind === 'back' && !ui.signal.aborted) continue;
+        return undefined;
       }
       if (route === '\u0000reconnect') {
         const selected = await connectFromCatalog(provider, ui);
@@ -1973,16 +1908,110 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           );
         return undefined;
       }
-      if (typeof route === 'string')
-        return manageRoute(
-          provider,
-          route,
-          connection.displayName,
-          ui,
-          connection.state === 'removed',
-          managedByCatalog,
-        );
-      return undefined;
+      const result = await manageRoute(
+        provider,
+        route,
+        connection.displayName,
+        ui,
+        managedByCatalog,
+      );
+      if (result !== NATIVE_PROMPT_BACK) return result;
+    }
+  };
+
+  const open = (initialChoice: string, ui: PortableProviderPrompt) =>
+    safe(async () => {
+      let choice = initialChoice;
+      if (choice === PROVIDER_CONNECTION_OPTIONS) {
+        const selected = await ui.prompt.select({
+          message: 'Other connection options',
+          options: [
+            { value: ADD_CUSTOM_PROVIDER, label: 'Use a custom HTTPS address' },
+            { value: IMPORT_PROVIDER, label: 'Import a provider definition', hint: 'TOML or YAML' },
+            { value: REFRESH_CATALOG_DIRECTORY, label: 'Refresh the public catalog' },
+          ],
+          escape: 'back',
+        });
+        if (typeof selected !== 'string') return undefined;
+        choice = selected;
+      }
+      if (choice === BROWSE_CATALOG_PROVIDERS) {
+        const id = await browseCatalog(ui);
+        if (id === undefined) return undefined;
+        const provider = await connectFromCatalog(id, ui);
+        return provider === undefined || 'kind' in provider
+          ? provider
+          : connectReviewedAccount(provider, ui);
+      }
+      if (choice === MANAGE_PROVIDER_CONNECTIONS) {
+        let previous: string | undefined;
+        for (;;) {
+          const selected = await ui.prompt.select({
+            message: 'Saved connections',
+            options: list()
+              .filter(isSavedConnection)
+              .map(({ name, displayName, routes, state }) => ({
+                value: name,
+                label: displayName,
+                hint:
+                  state === 'enabled'
+                    ? `${routes.length} ${routes.length === 1 ? 'route' : 'routes'}`
+                    : state === 'disabled'
+                      ? 'Disabled'
+                      : 'Removed',
+              })),
+            ...(previous === undefined ? {} : { initialValue: previous }),
+            escape: 'back',
+          });
+          if (typeof selected !== 'string' || ui.signal.aborted) return undefined;
+          previous = selected;
+          const result = await manageConnection(selected, ui);
+          if (result !== NATIVE_PROMPT_BACK) return result;
+        }
+      }
+      if (choice === ADD_LOCAL_PROVIDER) {
+        const provider = await addLocal(ui);
+        if (provider === undefined) return undefined;
+        if ((await reviewRoute(provider, 'default', ui)) === undefined) {
+          if (!ui.signal.aborted)
+            ui.flow.note('Local setup saved as a draft. Continue from Manage saved connections.');
+          return undefined;
+        }
+        return chooseDefault(provider, 'default', ui);
+      }
+      if (choice === REFRESH_CATALOG_DIRECTORY) {
+        ui.flow.busy('Checking the public catalog directory');
+        const mirror = ports.catalogMirror?.();
+        const fresh = await refreshCatalogDirectory(mirror, ui.signal, ports.egressWork);
+        ui.assertAdmitting();
+        if (fresh === undefined)
+          ui.flow.note(
+            'The public directory could not be refreshed. The local list is still available.',
+          );
+        else {
+          const published = new Set(fresh.map(({ id }) => id));
+          refreshedDirectory = {
+            mirror,
+            rows: [
+              ...fresh,
+              ...localCatalogDirectory().filter(
+                ({ id, publishedModels }) => publishedModels === 0 && !published.has(id),
+              ),
+            ],
+          };
+          ui.flow.note('Public provider directory refreshed.');
+        }
+        return undefined;
+      }
+      const provider =
+        choice === IMPORT_PROVIDER
+          ? await importDefinition(ui)
+          : choice === ADD_CUSTOM_PROVIDER
+            ? await addCustom(ui)
+            : choice;
+      if (provider === undefined || ui.signal.aborted) return;
+      const result = await manageConnection(provider, ui);
+      return result === NATIVE_PROMPT_BACK ? undefined : result;
     }, ui.flow);
 
   return { list, open };

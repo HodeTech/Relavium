@@ -150,6 +150,22 @@ describe('a select', () => {
     );
   });
 
+  it('shows the active section at the top of a scrolled window', () => {
+    const snapshot = {
+      ...BASE,
+      options: [
+        ...promptSection('Connected', options(15)),
+        ...promptSection('Add a connection', [{ value: 'catalog', label: 'Add from catalog' }]),
+      ],
+      selected: 8,
+    };
+    const layout = plain(snapshot, { bodyRows: 8, listRows: 7, innerWidth: WIDTH });
+    expect(layout.fits).toBe(true);
+    expect(layout.lines).toHaveLength(8);
+    expect(layout.lines.find(({ kind }) => kind === 'heading')?.text).toBe('Connected');
+    expect(layout.lines.find(({ kind }) => kind === 'selected')?.text).toContain('Option 8');
+  });
+
   it('draws its note dim, its message, its details, its options (the highlighted one selected) and its error, in that order', () => {
     const snapshot: NativePromptSnapshot = {
       ...BASE,

@@ -439,6 +439,11 @@ it.skipIf(process.platform === 'win32').each([
           section: 'Account and models',
           hint: 'Saved API key',
         });
+        await choose(p, 'default');
+        await settled(() => expect(ui(p).getSnapshot().options[0]?.value).toBe('refresh'));
+        ui(p).input('', { ...key, escape: true });
+        await settled(() => expect(ui(p).getSnapshot().options[0]?.value).toBe('default'));
+        expect(ui(p).getSnapshot().options[ui(p).getSnapshot().selected]?.value).toBe('default');
         ui(p).input('', { ...key, escape: true });
         await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
         expect(ui(p).getSnapshot().options[ui(p).getSnapshot().selected]?.value).toBe('evren');

@@ -289,14 +289,29 @@ function listLayout(
   options: readonly (readonly SheetLine[])[],
   selected: number,
   budget: number,
+  sectionContinuation?: readonly (readonly SheetLine[])[],
 ): { readonly lines: readonly SheetLine[]; readonly page: number | undefined } | undefined {
   const heights = options.map((rows) => rows.length);
   if (budget < listNeed(heights)) return undefined;
-  const window = nativeOptionWindow(heights, selected, budget);
-  if (window === undefined) return undefined;
+  const original = nativeOptionWindow(heights, selected, budget);
+  if (original === undefined) return undefined;
+  let window = original;
+  let heading: readonly SheetLine[] = [];
+  const continuation = sectionContinuation?.[original.start];
+  if (continuation !== undefined && continuation.length > 0) {
+    const narrower = nativeOptionWindow(heights, selected, budget - continuation.length);
+    if (narrower !== undefined) {
+      const nextHeading = sectionContinuation?.[narrower.start] ?? [];
+      if (nextHeading.length <= continuation.length) {
+        window = narrower;
+        heading = nextHeading;
+      }
+    }
+  }
   const lines: SheetLine[] = [];
   if (window.start > 0)
     lines.push({ kind: 'marker', text: `  ${glyph('moreAbove')} ${String(window.start)} more` });
+  lines.push(...heading);
   for (let index = window.start; index < window.end; index += 1)
     lines.push(...(options[index] ?? []));
   if (window.end < options.length)
@@ -325,9 +340,18 @@ function selectLayout(
   const below = errorRows(snapshot, width);
   const options = snapshot.options.map((_, index) => selectOptionRows(snapshot, index, width));
   const budget = Math.min(geometry.listRows, geometry.bodyRows - above.length - below.length);
+  const hasSections = snapshot.options.some(({ section }) => section !== undefined);
+  let heading: readonly SheetLine[] = [];
+  const sectionContinuation = hasSections
+    ? snapshot.options.map(({ section }) => {
+        if (section === undefined) return heading;
+        heading = wrapped('heading', popupText(section), width);
+        return [];
+      })
+    : undefined;
   const list =
-    listLayout(options, snapshot.selected, budget) ??
-    (snapshot.options.some(({ section }) => section !== undefined)
+    listLayout(options, snapshot.selected, budget, sectionContinuation) ??
+    (hasSections
       ? listLayout(
           options.map((rows) => rows.filter(({ kind }) => kind !== 'heading')),
           snapshot.selected,

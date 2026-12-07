@@ -38,7 +38,11 @@ export function readConnectionInventory(db: Db, now: number, registryScope?: str
   const keys =
     registryScope === undefined ? undefined : createProviderKeyStore(db, registryScope).inventory();
   const saved = new Map<string, Map<string, number>>();
+  const retained = new Map<string, Set<string>>();
   for (const { provider, route, approvalRevision, retiredAt } of keys?.bindings ?? []) {
+    const retainedRoutes = retained.get(provider) ?? new Set<string>();
+    retainedRoutes.add(route);
+    retained.set(provider, retainedRoutes);
     if (retiredAt !== null) continue;
     const routes = saved.get(provider) ?? new Map<string, number>();
     routes.set(route, approvalRevision);
@@ -69,14 +73,15 @@ export function readConnectionInventory(db: Db, now: number, registryScope?: str
           const approval = approvals.get(id);
           const state =
             lifecycle.state === 'enabled' ? routeState(draft, approval, now) : lifecycle.state;
-          const local =
-            approval?.authority.credentialSource === 'none'
-              ? providerRouteCoordinates(definition, id)
-              : undefined;
+          const coordinates = providerRouteCoordinates(definition, id);
+          const requiresKey = coordinates !== undefined && coordinates.authMode !== 'none';
           const access =
             state !== 'reviewed' || approval === undefined
               ? undefined
-              : local?.loopback === true && local.authMode === 'none'
+              : approval.authority.kind === 'interactive' &&
+                  approval.authority.credentialSource === 'none' &&
+                  coordinates?.loopback === true &&
+                  !requiresKey
                 ? ('keyless' as const)
                 : saved.get(definition.id)?.get(id) === approval.revision
                   ? ('saved-key' as const)
@@ -85,14 +90,23 @@ export function readConnectionInventory(db: Db, now: number, registryScope?: str
             id,
             protocol,
             state,
+            requiresKey,
+            canSaveKey:
+              requiresKey &&
+              state === 'reviewed' &&
+              approval?.authority.kind === 'interactive' &&
+              approval.authority.credentialSource === 'keychain',
+            hasRetainedKey: retained.get(definition.id)?.has(id) === true,
             modelCount: counts.get(id) ?? 0,
             ...(access === undefined ? {} : { access }),
           };
         });
       const currentRoutes = new Set(routes.map(({ id }) => id));
-      const formerRoutes = [...approvals.keys()].filter(
-        (id) => !currentRoutes.has(id) && !containsCredentialText(id),
-      );
+      const formerRoutes = [
+        ...new Set([...approvals.keys(), ...(retained.get(definition.id) ?? [])]),
+      ]
+        .filter((id) => !currentRoutes.has(id) && !containsCredentialText(id))
+        .sort();
       return [
         {
           name: definition.id,

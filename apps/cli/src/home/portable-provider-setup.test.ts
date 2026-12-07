@@ -679,6 +679,106 @@ it.skipIf(process.platform === 'win32')(
   },
 );
 
+it.skipIf(process.platform === 'win32')(
+  'removes a retained API key after a local route becomes keyless',
+  async () => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-keyless-route-custody-'));
+    const directory = globalConfigDir(home);
+    const opened = openSessionStore(home);
+    const signal = new AbortController().signal;
+    const keys = new Map<string, string>();
+    const keychain = vi.spyOn(osKeychain, 'createOsKeychainStore').mockReturnValue({
+      get: (account) => keys.get(account) ?? null,
+      set: (account, value) => void keys.set(account, value),
+      delete: (account) => keys.delete(account),
+    });
+    try {
+      const provider = 'local-retained-key';
+      const definition = {
+        schema_version: 1,
+        id: provider,
+        name: 'Local retained key',
+        base_url: 'http://127.0.0.1:9999/v1',
+        protocol: 'openai-chat',
+        auth: { mode: 'bearer' },
+      };
+      const drafts = createProviderDraftStore(opened.db);
+      const original = drafts.stage(definition);
+      if (original.kind !== 'created') throw new Error('Expected route draft');
+      async function approve(source: 'keychain' | 'none') {
+        const snapshot = drafts.inspect(provider, 'default');
+        if (snapshot === undefined) throw new Error('Expected route snapshot');
+        const route = prepareProviderRouteReview(snapshot.draft.definition, 'default');
+        if (route === undefined) throw new Error('Expected route preview');
+        expect(
+          await drafts.approveRoute({
+            provider,
+            route: route.route,
+            routeKey: route.routeKey,
+            draftRevision: snapshot.draft.revision,
+            definitionSha256: snapshot.draft.definitionSha256,
+            expectedApprovalRevision: snapshot.approval?.revision ?? null,
+            authority: { kind: 'interactive', credentialSource: source },
+          }),
+        ).toMatchObject({ kind: 'approved' });
+      }
+      const flow: NativePromptFlow = {
+        begin: () => signal,
+        end: () => Promise.resolve(),
+        cancel: () => undefined,
+        note: () => undefined,
+        busy: () => undefined,
+        confirm: () => Promise.reject(new Error('Unexpected confirmation')),
+        text: () => Promise.reject(new Error('Unexpected entry')),
+        pick: () => Promise.reject(new Error('Unexpected picker')),
+        password: () => Promise.resolve('fixture-retained-api-key'),
+        select: async ({ message, options }) => {
+          if (message.startsWith('Remove the saved key')) return 'remove';
+          if (message === 'API key removal') return 'done';
+          expect(options.some(({ value }) => value === '\u0000remove-key')).toBe(true);
+          return '\u0000remove-key';
+        },
+      };
+      const ui = { flow, prompt: flow, signal, assertAdmitting: () => signal.throwIfAborted() };
+      await approve('keychain');
+      expect(
+        await changePortableProviderKey(directory, provider, 'default', 'key', ui),
+      ).toMatchObject({ kind: 'saved' });
+      expect(
+        await drafts.replace({ ...definition, auth: { mode: 'none' } }, original.draft, {
+          verifyRegistry: () => true,
+        }),
+      ).toMatchObject({ kind: 'updated' });
+      await approve('none');
+      const setup = createPortableProviderSetup({
+        db: opened.db,
+        home,
+        cwd: home,
+        now: Date.now,
+        env: {},
+        providers: createProviderResolver({}),
+        size: () => ({ cols: 80, rows: 24 }),
+        writeDefault: () => Promise.reject(new Error('Unexpected default write')),
+      });
+      expect(setup.list()[0]?.routes[0]).toMatchObject({
+        access: 'keyless',
+        requiresKey: false,
+        hasRetainedKey: true,
+      });
+      await setup.open(provider, ui);
+      expect(keys.size).toBe(0);
+      expect(setup.list()[0]).toMatchObject({
+        state: 'enabled',
+        routes: [{ access: 'keyless', hasRetainedKey: false }],
+      });
+    } finally {
+      keychain.mockRestore();
+      opened.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
 it.skipIf(process.platform === 'win32').each([false, true])(
   'reconnects an archived catalog provider through a fresh named-route approval (retained key: %s)',
   async (legacy) => {
