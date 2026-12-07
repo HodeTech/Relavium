@@ -299,7 +299,10 @@ it('keeps a loaded provider picker actionable when its loading position would co
     { renderer: 'alt', color: false, size: { cols: 120, rows: 30 } },
     { nativePrompt: true },
   );
-  const loading = Promise.withResolvers<void>();
+  let finishLoading = () => {};
+  const loading = new Promise<void>((resolve) => {
+    finishLoading = () => resolve();
+  });
   try {
     await m.settle();
     const channel = m.channel;
@@ -311,7 +314,7 @@ it('keeps a loaded provider picker actionable when its loading position would co
       purpose: 'choose',
       escape: 'back',
       load: async (query) => {
-        await loading.promise;
+        await loading;
         return {
           options:
             query === 'evren'
@@ -326,7 +329,7 @@ it('keeps a loaded provider picker actionable when its loading position would co
     });
     await m.until(() => m.frame().join('\n').includes('Loading options…'));
     await m.until(() => shownNow(channel));
-    loading.resolve();
+    finishLoading();
     await m.until(() => m.frame().join('\n').includes('Provider 6'));
     await m.until(() => shownNow(channel));
     await pause(PAST_THE_GUARDS_MS);
@@ -338,7 +341,7 @@ it('keeps a loaded provider picker actionable when its loading position would co
     expect(await choice).toBe(NATIVE_PROMPT_BACK);
     await channel.flow.end();
   } finally {
-    loading.resolve();
+    finishLoading();
     m.unmount();
   }
 });
