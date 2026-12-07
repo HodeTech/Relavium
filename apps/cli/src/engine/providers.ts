@@ -75,6 +75,7 @@ export interface ProviderResolver {
     route: string,
   ) =>
     | (ReviewedRouteInspection & {
+        readonly catalogToolQualification?: boolean;
         readonly modelPrices?: (db: Db, now: number) => (model: string) => ReviewedModelPrice;
       })
     | undefined;
@@ -88,6 +89,7 @@ export interface ProviderResolver {
   readonly inspectModelEffort?: (
     selected: ReviewedModelDeployment,
   ) => readonly import('@relavium/shared').ReasoningEffort[];
+  readonly inspectModelTools?: (selected: ReviewedModelDeployment) => boolean | undefined;
   readonly inspectModelPrice?: (
     selected: ReviewedModelDeployment,
   ) => ReviewedModelPrice | undefined;
@@ -983,6 +985,7 @@ export function createProviderResolver(
           refreshReviewedModels: reviewed.refreshReviewedModels,
           inspectModelPrice: reviewed.inspectPrice,
           inspectModelEffort: reviewed.inspectEffort,
+          inspectModelTools: reviewed.inspectTools,
           inspectModelDeployment: reviewed.inspectModel,
         }),
     endpointKind: (id) =>

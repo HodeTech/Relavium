@@ -2,7 +2,16 @@
 // The executable verifies these as provider definitions and stages operator drafts.
 import { readFileSync } from 'node:fs';
 
-const [candidatePath, sourceCommit, publicPath, publicationCommit] = process.argv.slice(2);
+const [
+  candidatePath,
+  sourceCommit,
+  publicPath,
+  publicationCommit,
+  baselinePath,
+  providerId,
+  routeId,
+  modelId,
+] = process.argv.slice(2);
 const validCommit = (value) => /^[a-f0-9]{40}$/u.test(value ?? '');
 if (
   candidatePath === undefined ||
@@ -52,6 +61,43 @@ const providers = candidate.providers
   .sort((first, second) => (first.id < second.id ? -1 : Number(first.id > second.id)));
 if (remaining.size > 0)
   throw new Error('A published deployment is missing from the source candidate.');
-process.stdout.write(
-  JSON.stringify({ sourceCommit, publicationCommit, providers }, null, 2) + '\n',
-);
+let output = { sourceCommit, publicationCommit, providers };
+if (baselinePath !== undefined) {
+  const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
+  if (
+    baseline.publicationCommit !== publicationCommit ||
+    !validCommit(baseline.sourceCommit) ||
+    !providerId ||
+    !routeId ||
+    !modelId
+  )
+    throw new Error('Supply the matching baseline and exact provider, route and model.');
+  const matches = ({ route = 'default', id }) => route === routeId && id === modelId;
+  const before = baseline.providers.find(({ id }) => id === providerId);
+  const after = providers.find(({ id }) => id === providerId);
+  const original = before?.models.find(matches);
+  const qualified = after?.models.find(matches);
+  const core = (definition, model) => [
+    { ...definition, models: undefined },
+    { ...model, capabilities: undefined },
+  ];
+  if (
+    original?.capabilities?.streaming !== true ||
+    original.capabilities.tools !== undefined ||
+    qualified?.capabilities?.streaming !== true ||
+    qualified.capabilities.tools !== true ||
+    JSON.stringify(core(before, original)) !== JSON.stringify(core(after, qualified))
+  )
+    throw new Error('Expected tool qualification for the same reviewed deployment.');
+  original.capabilities.tools = true;
+  output = {
+    sourceCommit: baseline.sourceCommit,
+    publicationCommit,
+    toolQualifications: [
+      ...(baseline.toolQualifications ?? []),
+      { provider: providerId, route: routeId, model: modelId, sourceCommit },
+    ],
+    providers: baseline.providers,
+  };
+}
+process.stdout.write(JSON.stringify(output, null, 2) + '\n');

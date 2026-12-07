@@ -1,6 +1,14 @@
 {
   "sourceCommit": "b7a2733b2ec41aeaf81570439563654317d640c1",
   "publicationCommit": "8716d454ac2344673428f3c50dd834646750b6f1",
+  "toolQualifications": [
+    {
+      "provider": "evren",
+      "route": "default",
+      "model": "deepseek-v4.1-flash",
+      "sourceCommit": "0a20b4b61dbd74ffbb57d905e6e5241791331635"
+    }
+  ],
   "providers": [
     {
       "auth": {
@@ -977,7 +985,8 @@
       "models": [
         {
           "capabilities": {
-            "streaming": true
+            "streaming": true,
+            "tools": true
           },
           "id": "deepseek-v4.1-flash",
           "kind": "chat",

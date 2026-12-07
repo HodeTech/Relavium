@@ -37,7 +37,12 @@ import {
 } from './route-discovery.js';
 import { reviewedModelEffortTiers } from './route-adapter.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
-import { admitProviderRoute, ProviderRouteAdmissionError } from './approved-route.js';
+import {
+  admitProviderRoute,
+  ProviderRouteAdmissionError,
+  type AdmittedProviderRoute,
+} from './approved-route.js';
+import { catalogModelTools } from './catalog-model-tools.js';
 import {
   createGovernedRouteAdapter,
   reviewedModelRateReader,
@@ -102,6 +107,93 @@ function openReviewedRoute(
   );
 }
 
+function readRegistry<T>(directory: string, read: (db: Db) => T): T {
+  const opened = openReadOnlyClient(join(directory, 'history.db'));
+  try {
+    return read(opened.db);
+  } finally {
+    opened.sqlite.close();
+  }
+}
+
+function canUsePublishedToolQualification(connection: AdmittedProviderRoute): boolean {
+  return (
+    connection.catalogManaged === true &&
+    connection.credentialSource === 'keychain' &&
+    connection.policyAuthority === undefined
+  );
+}
+
+function readModelTools(connection: AdmittedProviderRoute, directory: string, model: string) {
+  const { provider, route } = connection.route;
+  const matches = ({ id, route: name = 'default' }: { id: string; route?: string | undefined }) =>
+    id === model && name === route;
+  const declared = connection.definition.models?.find(matches);
+  if (!canUsePublishedToolQualification(connection)) return declared?.capabilities?.tools;
+  return readRegistry(directory, (db) => {
+    const now = Date.now();
+    const published = readPublishedModelRoster(db, directory, now).definitions.find(
+      ({ id }) => id === provider,
+    );
+    return published === undefined
+      ? undefined
+      : catalogModelTools(
+          connection.definition,
+          published,
+          declared,
+          published.models?.find(matches),
+          route,
+          now,
+        );
+  });
+}
+
+function withPublishedToolQualification(
+  connection: AdmittedProviderRoute,
+  directory: string,
+  model: string,
+): AdmittedProviderRoute {
+  if (!canUsePublishedToolQualification(connection)) return connection;
+  const { route } = connection.route;
+  const declared = connection.definition.models?.find(
+    (entry) => entry.id === model && (entry.route ?? 'default') === route,
+  );
+  if (declared === undefined) return connection;
+  const currentTools = () => readModelTools(connection, directory, model) === true;
+  const tools = currentTools();
+  const assertQualification = () => {
+    if (tools && !currentTools()) throw new ProviderRouteAdmissionError('route_changed');
+  };
+  return {
+    ...connection,
+    definition: {
+      ...connection.definition,
+      models:
+        connection.definition.models?.map((entry) =>
+          entry === declared
+            ? {
+                ...entry,
+                capabilities: {
+                  ...entry.capabilities,
+                  tools,
+                  ...(declared.capabilities?.tools === true ? {} : { parallel_tools: false }),
+                },
+              }
+            : entry,
+        ) ?? [],
+    },
+    assertCurrent: (signal) => {
+      connection.assertCurrent(signal);
+      assertQualification();
+    },
+    startConnection: (signal, start) =>
+      connection.startConnection(signal, () => {
+        assertQualification();
+        return start();
+      }),
+  };
+}
+
 /** Resolve a unique declared deployment without sampling a key. */
 export function createReviewedModelResolver(options: ReviewedModelResolverOptions) {
   const directory = globalConfigDir(options.home);
@@ -116,18 +208,15 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
     }
   >();
   const declaredRoutes = (provider: ProviderId, model: string): readonly string[] => {
-    const opened = openReadOnlyClient(join(directory, 'history.db'));
-    try {
-      const draft = createProviderDraftStore(opened.db).get(provider);
+    return readRegistry(directory, (db) => {
+      const draft = createProviderDraftStore(db).get(provider);
       if (draft === undefined) return [];
-      const roster = readPublishedModelRoster(opened.db, directory, Date.now());
+      const roster = readPublishedModelRoster(db, directory, Date.now());
       return (draft.definition.models ?? [])
         .filter((item) => item.id === model)
         .map(({ route }) => route ?? 'default')
         .filter((route) => permitsPublishedRouteModel(roster, draft.definition, route, model));
-    } finally {
-      opened.sqlite.close();
-    }
+    });
   };
   const resolve = (
     provider: ProviderId,
@@ -171,8 +260,9 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
       }
     }
     try {
-      const connection = openReviewedRoute(options, directory, provider, route);
-      if (selected !== undefined && selected.routeKey !== connection.routeKey) return undefined;
+      const approved = openReviewedRoute(options, directory, provider, route);
+      if (selected !== undefined && selected.routeKey !== approved.routeKey) return undefined;
+      const connection = withPublishedToolQualification(approved, directory, model);
       const adapter = createGovernedRouteAdapter(connection, model, {
         directory,
         ownerScopeSha256,
@@ -185,6 +275,12 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
           adapter,
           assertCurrent: (signal) => {
             connection.assertCurrent(signal);
+            if (
+              canUsePublishedToolQualification(approved) &&
+              !adapter.supports.tools &&
+              readModelTools(approved, directory, model) === true
+            )
+              throw new ProviderRouteAdmissionError('route_changed');
             if (declaration !== undefined && isProviderModelRetired(declaration, Date.now()))
               throw new ProviderRouteAdmissionError('model_retired');
           },
@@ -208,6 +304,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
   ):
     | (ReviewedRouteInspection & {
         readonly modelPrices: (db: Db, now: number) => (model: string) => ReviewedModelPrice;
+        readonly catalogToolQualification: boolean;
       })
     | undefined => {
     try {
@@ -215,6 +312,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
       if (connection.credentialSource === 'environment') return undefined;
       return {
         ...projectRouteInspection(connection),
+        catalogToolQualification: canUsePublishedToolQualification(connection),
         modelPrices: (db, now) => reviewedModelRateReader(connection, db, directory, now),
       };
     } catch (error) {
@@ -271,6 +369,21 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         return [];
       throw error;
     }
+  };
+  const inspectTools = (selected: ReviewedModelDeployment): boolean | undefined => {
+    try {
+      const connection = openReviewedRoute(options, directory, selected.provider, selected.route);
+      if (connection.routeKey === selected.routeKey)
+        return readModelTools(connection, directory, selected.model);
+    } catch (error) {
+      if (
+        !(error instanceof ProviderRouteAdmissionError) &&
+        !(error instanceof ProviderDraftStorageError) &&
+        !isOwnedStorageFailure(error)
+      )
+        throw error;
+    }
+    return undefined;
   };
   const inspectPrice = (selected: ReviewedModelDeployment) => {
     try {
@@ -406,6 +519,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
     inspectRoute,
     inspectDiscovery,
     inspectEffort,
+    inspectTools,
     inspectModel,
     inspectPrice,
     refreshReviewedModels,

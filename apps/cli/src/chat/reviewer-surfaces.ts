@@ -3,10 +3,11 @@
  * section 12): `/permissions`, `/doctor`, `/mode` and `/cost`. Pure builders over {@link ReviewerFacts}: fixed words, a count or a model id,
  * never a command, a typed word or anything a model wrote. The facts are read by the surface when it draws (`ReviewerControl.facts`).
  */
-import type { ReviewerUnavailableReason } from '@relavium/shared';
-
 import { okCheck, warnCheck, type DoctorCheck } from './doctor.js';
-import { REVIEWER_UNAVAILABLE_TEXT } from './reviewer-model.js';
+import {
+  REVIEWER_UNAVAILABLE_TEXT,
+  type ReviewerModelUnavailableReason,
+} from './reviewer-model.js';
 import type { ReviewerTally } from './reviewer-state.js';
 
 /** What a surface needs to say about this chat's reviewer; `undefined` (not this type) while it is `off`. */
@@ -16,7 +17,7 @@ export interface ReviewerFacts {
   readonly modelLabel: string;
   readonly availability:
     | { readonly ok: true }
-    | { readonly ok: false; readonly reason: ReviewerUnavailableReason };
+    | { readonly ok: false; readonly reason: ReviewerModelUnavailableReason };
   /** Three failures in a row paused it for this chat. */
   readonly paused: boolean;
   readonly cap: number;

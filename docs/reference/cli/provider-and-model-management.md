@@ -22,6 +22,15 @@ operations through the [command reference](commands.md#mvp-9-provider-model-and-
 | `/settings → Catalog` | Status, update, changes, freshness policy, explicit pin/import, restore and export choices. `/doctor` gives a short route back to these actions. | The installed or retained generation and a concise reason. |
 | Shell/CI | Script validation, explicit update, qualification, checkout-independent model refs or diagnostics. | Existing machine contract plus versioned, content-free diagnostics for new invocations. |
 
+In model details, streaming and tool calling are shown as verified,
+unsupported or unverified for the exact connection. A catalog tool round trip
+can qualify tools on a previously approved public connection when the model,
+recipient, authentication and request profile match. The existing connection
+and credential stay in place. Tool grants, mode, spending rules and approval
+checks still apply to each action. When no reasoning effort tier is verified,
+chat uses the provider's default. In an active chat, `/doctor` reports the
+connection capabilities separately from reviewer eligibility.
+
 ## Connect a provider
 
 ```mermaid

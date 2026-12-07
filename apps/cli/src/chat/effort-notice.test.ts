@@ -26,7 +26,7 @@ it('does not borrow official reasoning controls for an identical model on an ina
   expect(effortTiersFor(model, 'anthropic')).toContain('high');
   expect(effortTiersFor(model, 'example-relay')).toEqual([]);
   expect(effortRejectedNote(model, 'high', [], 'tui', 'example-relay')).toContain(
-    'The selected connection has no verified reasoning controls',
+    'Reasoning effort is unverified for this connection',
   );
 });
 

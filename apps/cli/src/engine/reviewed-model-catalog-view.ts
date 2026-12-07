@@ -5,6 +5,7 @@ import {
   type ProviderDefinitionV1,
 } from '@relavium/shared/provider-definition';
 
+import { catalogModelTools } from '../providers/catalog-model-tools.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { isProviderModelRetired } from '../providers/model-lifecycle.js';
 import type { ReviewedRouteInspection } from '../providers/reviewed-model-resolver.js';
@@ -151,8 +152,21 @@ export function readReviewedModelChoices(
           restrictiveLimit(model.limits?.context_tokens, declared?.limits?.context_tokens),
           observed?.contextTokens,
         );
+        const tools =
+          key?.catalogToolQualification === true
+            ? catalogModelTools(definition, published, declared, model, routeId, now)
+            : declared?.capabilities?.tools;
+        const streaming = capability(
+          model.capabilities?.streaming,
+          declared?.capabilities?.streaming,
+        );
+        const reasoning = capability(
+          model.capabilities?.reasoning,
+          declared?.capabilities?.reasoning,
+        );
+        const vision = capability(model.capabilities?.vision, declared?.capabilities?.vision);
         const features = (['reasoning', 'tools', 'vision'] as const).filter(
-          (id) => model.capabilities?.[id] === true,
+          (id) => ({ reasoning, tools, vision })[id] === true,
         );
         const output = restrictiveLimit(
           restrictiveLimit(model.limits?.max_output_tokens, declared?.limits?.max_output_tokens),
@@ -200,6 +214,7 @@ export function readReviewedModelChoices(
             : { rateEffectiveFrom: pricing.effectiveFrom }),
           ...(pricing?.source === undefined ? {} : { routePriceSource: pricing.source }),
           features,
+          connectionCapabilities: { streaming, tools, reasoning },
           ...(model.capabilities?.prompt_cache === undefined
             ? {}
             : { promptCacheSupported: model.capabilities.prompt_cache }),
@@ -232,4 +247,9 @@ function deploymentKey(model: DeclaredModel): string {
 function restrictiveLimit(declared: number | undefined, observed: number | undefined) {
   if (declared === undefined) return undefined;
   return observed === undefined ? declared : Math.min(declared, observed);
+}
+
+function capability(published: boolean | undefined, declared: boolean | undefined) {
+  if (published === false || declared === false) return false;
+  return published === true && declared === true ? true : undefined;
 }

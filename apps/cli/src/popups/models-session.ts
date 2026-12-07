@@ -516,13 +516,21 @@ export function openModels(
     'This provider bills in credits. Chat needs a verified tariff, credit limit and usage reporting.';
   const detailsLines = (entry: ModelPickerEntry): readonly string[] => {
     const capabilities = modelViewFeatures(entry);
+    const exact = entry.connectionCapabilities;
+    const fact = (value: boolean | undefined) =>
+      value === true ? 'verified' : value === false ? 'unsupported' : 'unverified';
     return [
       `${entry.provider}/${entry.modelId}`,
       entry.catalogRouteId === undefined
         ? `Route ${entry.routeId ?? 'default'}`
         : `Catalog route ${entry.catalogRouteId}`,
       `Context ${entry.contextWindowTokens ?? 'unknown'} · Output ${entry.maxOutputTokens ?? 'unknown'}`,
-      `Features ${capabilities.length === 0 ? 'unverified' : capabilities.join(', ')}`,
+      ...(exact === undefined
+        ? [`Features ${capabilities.length === 0 ? 'unverified' : capabilities.join(', ')}`]
+        : [
+            `Streaming ${fact(exact.streaming)} · Tools ${fact(exact.tools)}`,
+            effortOptionsDescription(entry.effortTiers, exact.reasoning),
+          ]),
       ...(entry.promptCacheSupported === undefined
         ? []
         : [entry.promptCacheSupported ? 'Prompt caching supported' : 'Prompt caching unavailable']),
@@ -964,4 +972,14 @@ export function openModels(
     runRefresh(opened.context, models.refreshIfStale, true);
   }
   return opened;
+}
+
+function effortOptionsDescription(
+  tiers: readonly string[] | undefined,
+  reasoning: boolean | undefined,
+): string {
+  if (tiers !== undefined && tiers.length > 0) return `Reasoning effort ${tiers.join(', ')}`;
+  return reasoning === false
+    ? 'Reasoning unsupported'
+    : 'Reasoning effort unverified · provider default';
 }

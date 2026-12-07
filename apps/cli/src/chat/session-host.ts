@@ -1652,7 +1652,14 @@ function buildSessionRuntime(
       ? {}
       : {
           onEffortWithheld: (result: EffortGateResult, model: string) => {
-            onEffortWithheld(effortWithheldNote(result, model, noticeSurface));
+            onEffortWithheld(
+              effortWithheldNote(
+                result,
+                model,
+                noticeSurface,
+                model === opts.binding.model ? opts.binding.provider : undefined,
+              ),
+            );
           },
         }),
     registry,
@@ -2364,9 +2371,10 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     const whenReady = (): Promise<void> =>
       attached.handle?.whenConsumersReady() ?? Promise.resolve();
     const wired = narrowToWired(
-      withMcpGrant(
-        reviewedChatTools(opts.oneShot === true ? agent : withBuiltInChatGrants(agent), providers),
-        mcp,
+      reviewedChatTools(
+        agent,
+        withMcpGrant(opts.oneShot === true ? agent : withBuiltInChatGrants(agent), mcp),
+        providers,
       ),
       host,
       deps.tools,
@@ -2587,8 +2595,12 @@ function withBuiltInChatGrants(agent: AgentDefinition): AgentDefinition {
   };
 }
 
-function reviewedChatTools(agent: AgentDefinition, providers: ProviderResolver): AgentDefinition {
-  if (!isBuiltInChatAgent(agent) || isBuiltInLlmProviderId(agent.provider)) return agent;
+function reviewedChatTools(
+  original: AgentDefinition,
+  agent: AgentDefinition,
+  providers: ProviderResolver,
+): AgentDefinition {
+  if (!isBuiltInChatAgent(original) || isBuiltInLlmProviderId(agent.provider)) return agent;
   const route = providers.resolveProvider(agent.provider, agent.model);
   return route?.supports.tools === false
     ? {
@@ -3038,7 +3050,7 @@ export async function buildResumedChatSession(
     const attached: { handle?: SessionHandle } = {};
     const sessionAgent = withChatOutputDefault(
       narrowToWired(
-        withMcpGrant(reviewedChatTools(withBuiltInChatGrants(agent), providers), mcp),
+        reviewedChatTools(agent, withMcpGrant(withBuiltInChatGrants(agent), mcp), providers),
         host,
         deps.tools,
         {

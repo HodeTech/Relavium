@@ -20,6 +20,11 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly accountListing?: 'listed' | 'not-listed';
   readonly metadataSource?: 'published-catalog';
   readonly promptCacheSupported?: boolean;
+  readonly connectionCapabilities?: {
+    readonly streaming: boolean | undefined;
+    readonly tools: boolean | undefined;
+    readonly reasoning: boolean | undefined;
+  };
   readonly effortTiers?: readonly ReasoningEffort[];
   readonly effectiveRateLabel?: string;
   readonly priceKind?: 'no-charge' | 'metered' | 'unpriced';

@@ -1422,6 +1422,7 @@ async function chatCommandBody(
           agentMcpServers: built.agent.mcp_servers ?? [],
           mcpSkipped: built.mcpSkipped,
           confinement: built.confinement,
+          modelDeployment: built.context.modelDeployment,
           reviewer: () => reviewerFactsOf(built, store.reviewerState),
         });
 
@@ -2014,6 +2015,7 @@ async function chatResumeCommandBody(
         agentMcpServers: built.agent.mcp_servers ?? [],
         mcpSkipped: built.mcpSkipped,
         confinement: built.confinement,
+        modelDeployment: built.context.modelDeployment,
         reviewer: () => reviewerFactsOf(built, store.reviewerState),
       });
 
@@ -2534,7 +2536,7 @@ export function createChatModeControl(
   const seeded = built.session.reasoningEffort;
   const seedAccepted = seeded !== undefined && tiers.includes(seeded);
   store.setReasoningEffort(seedAccepted ? seeded : undefined);
-  if (seeded !== undefined && !seedAccepted) {
+  if (seeded !== undefined && !seedAccepted && built.boundEffortTiers === undefined) {
     // A tier the CURRENT model will not take — and the config keeps a `reasoning_effort` across a model-only
     // default write, so this is the ordinary way to arrive here: set `off` on a model that could disable, switch
     // the default model, and the tier stays behind. It is inert now, and being inert SILENTLY is the expensive
@@ -4819,6 +4821,7 @@ async function buildFreshChatWiring(
     agentMcpServers: built.agent.mcp_servers ?? [],
     mcpSkipped: built.mcpSkipped,
     confinement: built.confinement,
+    modelDeployment: built.context.modelDeployment,
     reviewer: () => reviewerFactsOf(built, store.reviewerState),
   });
   return {
@@ -5231,6 +5234,7 @@ async function buildReseatWiring(
     agentMcpServers: resumed.agent.mcp_servers ?? [],
     mcpSkipped: resumed.mcpSkipped,
     confinement: resumed.confinement,
+    modelDeployment: resumed.context.modelDeployment,
     reviewer: () => reviewerFactsOf(resumed, seeded.store.reviewerState),
   });
   // The notice that opens the reseated session names the old model; it is built here, where `loaded.session.agentSnapshot` is narrowed.

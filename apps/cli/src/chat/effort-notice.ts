@@ -99,8 +99,8 @@ export function effortUnavailableNote(
 ): string {
   if (provider !== undefined && !isBuiltInLlmProviderId(provider)) {
     return surface === 'tui'
-      ? 'The selected connection has no verified reasoning controls. Choose an available model in /models.'
-      : 'The selected connection has no verified reasoning controls. Choose an available provider and model.';
+      ? 'Reasoning effort is unverified for this connection. Using the provider default · /models'
+      : 'Reasoning effort is unverified for this connection. Using the provider default.';
   }
   if (catalogModel(model, provider) !== undefined)
     return `${safeModel(model)} publishes no controllable reasoning tier — a tier would be ignored.`;
@@ -234,12 +234,13 @@ export function effortWithheldNote(
   result: EffortGateResult,
   model: string,
   surface: NoticeSurface = 'shell',
+  provider?: ProviderId,
 ): string {
   switch (result.kind) {
     case 'rejected':
-      return effortRejectedNote(model, result.requested, result.accepted, surface);
+      return effortRejectedNote(model, result.requested, result.accepted, surface, provider);
     case 'uncontrollable':
-      return effortUnavailableNote(model, surface);
+      return effortUnavailableNote(model, surface, provider);
     case 'capped':
       return effortCappedNote(model, result.requested, result.maxTokens);
     default:

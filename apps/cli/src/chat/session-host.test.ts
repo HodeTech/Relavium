@@ -1663,6 +1663,87 @@ describe('buildResumedChatSession (2.N)', () => {
     ...overrides,
   });
 
+  it.each([true, false])(
+    'uses exact deployment tool support (%s) in fresh and resumed chats',
+    async (tools) => {
+      const agent = buildDefaultChatAgent('Opaque-Model', 'high', 'example-relay');
+      const deployment = {
+        provider: agent.provider,
+        model: agent.model,
+        route: 'named',
+        routeKey: 'a'.repeat(64),
+      };
+      const selectedRequests: LlmRequest[] = [];
+      const resolveProvider = vi.fn<ProviderResolver['resolveProvider']>((id, model, selected) =>
+        selected?.routeKey !== deployment.routeKey ||
+        id !== deployment.provider ||
+        model !== deployment.model
+          ? undefined
+          : {
+              id,
+              supports: { ...CHAT_TEXT_CAPABILITY_FLAGS, streaming: true, tools },
+              generate: () => {
+                throw Error('Unexpected non-streaming generation.');
+              },
+              async *stream(request) {
+                selectedRequests.push(request);
+                yield* textTurn('ready');
+              },
+            },
+      );
+      const delegation: NonNullable<Parameters<typeof buildFreshSession>[0]['delegation']> = {
+        invokeAgent: () => Promise.resolve({ status: 'refused', reason: 'fixture' }),
+        listAgents: () => Promise.resolve([]),
+        delegateTask: () => Promise.resolve({ status: 'refused', reason: 'fixture' }),
+        delegationStatus: () => Promise.resolve([]),
+        delegationControl: () => Promise.resolve({ status: 'refused', reason: 'fixture' }),
+        saveAgent: () => Promise.resolve({ status: 'refused', reason: 'fixture' }),
+      };
+      const providers = { resolveProvider, keyFor: () => '' };
+      const fresh = await build({ agent, modelDeployment: deployment, providers, delegation });
+      const resumed = await buildResumedChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
+        chat: EMPTY_CHAT,
+        record: record({
+          agentSnapshot: agent,
+          context: {
+            workingDir: '/workspace',
+            fsScopeTier: 'project',
+            modelDeployment: deployment,
+          },
+        }),
+        messages: [],
+        now: () => Date.parse(ISO),
+        providers,
+        delegation,
+      });
+      try {
+        for (const built of [fresh, resumed]) {
+          expect(built.wiredTools.includes('invoke_agent')).toBe(tools);
+          expect(built.wiredTools.includes('delegate_task')).toBe(tools);
+        }
+        fresh.session.start();
+        await fresh.session.sendMessage('Verify the bound deployment.');
+        await resumed.session.sendMessage('Verify the bound deployment.');
+        expect(selectedRequests).toHaveLength(2);
+        for (const request of selectedRequests) {
+          expect(request.tools?.some(({ name }) => name === 'delegate_task') ?? false).toBe(tools);
+          expect(request.reasoningEffort).toBeUndefined();
+        }
+        expect(resolveProvider).toHaveBeenCalledWith(
+          deployment.provider,
+          deployment.model,
+          deployment,
+        );
+      } finally {
+        fresh.session.cancel();
+        resumed.session.cancel();
+        await Promise.all([fresh.recordedEvents, resumed.recordedEvents]);
+      }
+    },
+  );
+
   it('keeps disconnected interactive history readable without reconnecting tools or calling a model', async () => {
     const hasKey = vi.fn(() => true);
     const keyFor = vi.fn(() => 'local-fixture');

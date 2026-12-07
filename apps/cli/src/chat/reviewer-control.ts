@@ -55,7 +55,8 @@ export type ReviewerControlInput = {
     | 'providerHasKey'
     | 'providerEndpointKind'
     | 'operatorHomeDir'
-  >;
+  > &
+    Partial<Pick<BuiltChatSession, 'context'>>;
   readonly store: Pick<ChatStoreController, 'reviewerState' | 'getSnapshot' | 'notice'>;
   /** A person can answer a card on this surface. */
   readonly interactive: boolean;
@@ -79,6 +80,7 @@ function reviewerModelOf(built: ReviewerBuilt): {
   const model = validateReviewerModel({
     configured: settings.model,
     session: { provider: built.agent.provider, model: built.agent.model },
+    reviewedRoute: built.context?.modelDeployment !== undefined,
     // A host that did not record where the model came from cannot show it was the operator's: the reviewer stays unavailable.
     origin: built.modelOrigin ?? 'repository',
     hasKey: built.providerHasKey ?? ((): boolean => false),
@@ -155,7 +157,9 @@ export function createReviewerControl(input: ReviewerControlInput): ReviewerCont
   const { settings, model } = reviewerModelOf(built);
   const state = store.reviewerState;
   const port =
-    settings.mode === 'off' || !input.interactive
+    settings.mode === 'off' ||
+    !input.interactive ||
+    (!model.ok && model.reason === 'route_unqualified')
       ? undefined
       : createReviewerPort(
           {

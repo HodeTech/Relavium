@@ -9,6 +9,7 @@ import { canDisableReasoning, catalogModel, modelAccepts, type CatalogModel } fr
 import { reviewerRequestParams, type ReviewerRequestParams } from '@relavium/core';
 
 import {
+  isBuiltInLlmProviderId,
   REVIEWER_BOUNDS,
   REVIEWER_SESSION_MODEL,
   type LlmProviderId,
@@ -61,6 +62,7 @@ export interface ReviewerModelInput {
   /** The session's own provider and model, now. */
   readonly session: { readonly provider: LlmProviderId; readonly model: string };
   readonly origin: ModelOrigin;
+  readonly reviewedRoute?: boolean;
   /** Whether the provider has a usable key (a boolean, never the key). */
   readonly hasKey: (provider: LlmProviderId) => boolean;
   /** The catalog lookup; the shipped catalog by default. */
@@ -69,6 +71,8 @@ export interface ReviewerModelInput {
   readonly acceptsTemperature?: (modelId: string) => boolean;
 }
 
+export type ReviewerModelUnavailableReason = ReviewerUnavailableReason | 'route_unqualified';
+
 export type ReviewerModelResult =
   | {
       readonly ok: true;
@@ -76,9 +80,9 @@ export type ReviewerModelResult =
       readonly model: string;
       readonly request: ReviewerRequestParams;
     }
-  | { readonly ok: false; readonly reason: ReviewerUnavailableReason };
+  | { readonly ok: false; readonly reason: ReviewerModelUnavailableReason };
 
-const unavailable = (reason: ReviewerUnavailableReason): ReviewerModelResult => ({
+const unavailable = (reason: ReviewerModelUnavailableReason): ReviewerModelResult => ({
   ok: false,
   reason,
 });
@@ -108,6 +112,8 @@ export function validateReviewerModel(input: ReviewerModelInput): ReviewerModelR
   const lookup = input.lookup ?? catalogModel;
   const model =
     input.configured === REVIEWER_SESSION_MODEL ? input.session.model : input.configured;
+  if (input.reviewedRoute === true || !isBuiltInLlmProviderId(input.session.provider))
+    return unavailable('route_unqualified');
   const row = lookup(model);
   if (row === undefined) return unavailable('model_unknown');
   if (!writesText(row)) return unavailable('not_chat');
@@ -143,8 +149,9 @@ export function isLargeReviewerModel(
 }
 
 /** One closed phrase per reason, for `/doctor` and `/permissions`. Fixed text: no model, repository or provider word reaches it. */
-export const REVIEWER_UNAVAILABLE_TEXT: Readonly<Record<ReviewerUnavailableReason, string>> = {
+export const REVIEWER_UNAVAILABLE_TEXT: Readonly<Record<ReviewerModelUnavailableReason, string>> = {
   model_unknown: 'its model is not in the catalog',
+  route_unqualified: 'reviewer requests are unverified for this connection',
   not_chat: 'its model is not a chat model',
   unpriced: 'its model has no price, so its cost cannot be counted',
   provider_differs: 'its model belongs to another provider than this chat',

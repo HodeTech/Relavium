@@ -1,3 +1,4 @@
+import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 import type { ManagerSkippedTool } from '@relavium/mcp';
 import { globalArtifactsNotice } from '../authoring/global-artifacts.js';
 import { NOTE_DEFAULTS, type McpServerRef } from '@relavium/shared';
@@ -62,6 +63,7 @@ export interface DoctorHostInputs {
   /** The tools the MCP manager dropped at discovery (`built.mcpSkipped`) — surfaced as warnings. */
   readonly mcpSkipped?: readonly ManagerSkippedTool[];
   /** The chat's reviewer facts, read when `/doctor` runs; `undefined` while it is `off` and on a surface with no chat. */
+  readonly modelDeployment?: ReviewedModelDeployment | undefined;
   readonly reviewer?: () => ReviewerFacts | undefined;
   /** The keychain to probe — defaults to the real OS keychain; a test injects an in-memory / faulting store. */
   readonly keychain?: KeychainStore;
@@ -72,7 +74,35 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
   const home = inputs.operatorHomeDir;
   const confinement = inputs.confinement;
   const reviewer = inputs.reviewer;
+  const deployment = inputs.modelDeployment;
   return {
+    ...(deployment === undefined
+      ? {}
+      : {
+          modelConnection: () => {
+            const adapter = inputs.resolver.resolveProvider(
+              deployment.provider,
+              deployment.model,
+              deployment,
+            );
+            if (adapter?.supports.streaming !== true)
+              return warnCheck(
+                'model-connection',
+                'model connection',
+                'Streaming unavailable · review the connection in /models',
+              );
+            const tools = inputs.resolver.inspectModelTools?.(deployment);
+            const tiers = inputs.resolver.inspectModelEffort?.(deployment) ?? [];
+            const toolStatus =
+              tools === true ? 'verified' : tools === false ? 'unsupported' : 'unverified';
+            const effort = tiers.length > 0 ? tiers.join(', ') : 'provider default';
+            return okCheck(
+              'model-connection',
+              'model connection',
+              `Streaming ready · tools ${toolStatus} · reasoning effort ${effort}`,
+            );
+          },
+        }),
     ...(reviewer === undefined
       ? {}
       : { reviewer: (deep: boolean) => reviewerDoctorChecks(reviewer(), deep) }),

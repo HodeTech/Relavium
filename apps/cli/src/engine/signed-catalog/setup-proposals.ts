@@ -1,5 +1,8 @@
 import {
+  CustomProviderIdentitySchema,
   ProviderDefinitionV1Schema,
+  ProviderRouteIdSchema,
+  UpstreamModelIdSchema,
   type ProviderDefinitionV1,
 } from '@relavium/shared/provider-definition';
 import { z } from 'zod/v4';
@@ -8,9 +11,20 @@ import { containsProviderCredentialText } from '../../providers/definition-text-
 
 import generated from './setup-proposals.generated.json' with { type: 'json' };
 
+const commit = z.string().regex(/^[a-f0-9]{40}$/u);
 const manifest = z.strictObject({
-  sourceCommit: z.string().regex(/^[a-f0-9]{40}$/u),
-  publicationCommit: z.string().regex(/^[a-f0-9]{40}$/u),
+  sourceCommit: commit,
+  publicationCommit: commit,
+  toolQualifications: z
+    .array(
+      z.strictObject({
+        provider: CustomProviderIdentitySchema,
+        route: ProviderRouteIdSchema,
+        model: UpstreamModelIdSchema,
+        sourceCommit: commit,
+      }),
+    )
+    .optional(),
   providers: z
     .array(ProviderDefinitionV1Schema)
     .min(1)
