@@ -1033,7 +1033,10 @@ export interface HomeControllerDeps {
     readonly initialKeyless: boolean;
     readonly initialModelSetupRequired?: boolean;
     /** Open the explicit provider setup. `note` is shown in the setup's own card, where a person who is looking at the setup can read it. */
-    readonly open: (options?: { readonly note?: string }) => Promise<void>;
+    readonly open: (options?: {
+      readonly note?: string;
+      readonly provider?: string;
+    }) => Promise<void>;
     /** Sample once when returning to Home after a chat, never during rendering. */
     readonly readKeyless?: () => boolean;
     readonly readState?: () => { readonly keyless: boolean; readonly modelSetupRequired: boolean };
@@ -2878,19 +2881,24 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * transcript (ADR-0148 §6): a setup this session cannot open, and the reason a key-shaped draft was not kept, are each ONE notification.
    */
   const openProviderSetup = (options?: {
-    readonly patch: Partial<HomeControllerState>;
+    readonly patch?: Partial<HomeControllerState>;
     readonly announce?: string;
+    readonly provider?: string;
   }): void => {
     const port = deps.providerSetup;
     if (port === undefined) {
       // Whatever the caller had to change in the same breath (a draft that is a key is cleared) is still changed: nothing is kept for a
       // setup that will not open. Its own reason, which says where to paste the key, would be false here, so the notification is this one.
-      if (options !== undefined) set(options.patch);
+      if (options?.patch !== undefined) set(options.patch);
       deps.announce?.('Provider setup is unavailable in this session.');
       return;
     }
     const opening = !state.nativeActionBusy;
-    openNativeAction(() => port.open(), 'Provider setup', options?.patch);
+    openNativeAction(
+      () => port.open(options?.provider === undefined ? undefined : { provider: options.provider }),
+      'Provider setup',
+      options?.patch,
+    );
     // The reason a key-shaped draft was cleared is said only when the setup opened: a refused open says its refusal, and only that.
     if (options?.announce !== undefined && opening && state.nativeActionBusy)
       deps.announce?.(options.announce);
@@ -4164,7 +4172,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               ...catalogOf(port),
               ...(deps.providerSetup === undefined
                 ? {}
-                : { repairConnection: () => openProviderSetup() }),
+                : {
+                    repairConnection: (provider) =>
+                      openProviderSetup(provider === undefined ? undefined : { provider }),
+                  }),
               current: () => port.currentDefault() ?? state.status?.model,
               currentProvider: () =>
                 port.currentDefault() === undefined

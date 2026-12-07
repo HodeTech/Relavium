@@ -109,6 +109,10 @@ export function readReviewedModelChoices(
           definition.billing?.class === 'credits' &&
           !requiresUsdRate &&
           pricing?.selectable === false;
+        const needsCatalogUpdate =
+          published !== undefined &&
+          model.capabilities?.streaming === true &&
+          (declared === undefined || declared.capabilities?.streaming !== true);
         const connectionStatus =
           lifecycle.state === 'disabled'
             ? 'disabled'
@@ -116,25 +120,27 @@ export function readReviewedModelChoices(
               ? 'retired'
               : !qualified
                 ? 'unsupported'
-                : !reviewed || declared === undefined
-                  ? 'review'
-                  : key === undefined
-                    ? listingKey === undefined
-                      ? 'connect'
-                      : 'listing_only'
-                    : model.capabilities?.streaming !== true ||
-                        declared.capabilities?.streaming !== true
-                      ? 'streaming_required'
-                      : model.limits?.context_tokens === undefined ||
-                          model.limits.max_output_tokens === undefined ||
-                          declared.limits?.context_tokens === undefined ||
-                          declared.limits.max_output_tokens === undefined
-                        ? 'limits_required'
-                        : requiresUsdRate
-                          ? 'usd_rate_required'
-                          : pricing?.selectable === false
-                            ? 'price_required'
-                            : undefined;
+                : needsCatalogUpdate
+                  ? 'catalog_update'
+                  : !reviewed || declared === undefined
+                    ? 'review'
+                    : key === undefined
+                      ? listingKey === undefined
+                        ? 'connect'
+                        : 'listing_only'
+                      : model.capabilities?.streaming !== true ||
+                          declared.capabilities?.streaming !== true
+                        ? 'streaming_required'
+                        : model.limits?.context_tokens === undefined ||
+                            model.limits.max_output_tokens === undefined ||
+                            declared.limits?.context_tokens === undefined ||
+                            declared.limits.max_output_tokens === undefined
+                          ? 'limits_required'
+                          : requiresUsdRate
+                            ? 'usd_rate_required'
+                            : pricing?.selectable === false
+                              ? 'price_required'
+                              : undefined;
         const onAccount =
           published === undefined ||
           declared === undefined ||
@@ -198,7 +204,7 @@ export function readReviewedModelChoices(
             : { promptCacheSupported: model.capabilities.prompt_cache }),
           effortTiers,
           lifecycle: retired ? 'retired' : model.status === 'deprecated' ? 'deprecated' : 'active',
-          ...(observed === undefined || account?.refresh.lastCompleteAt == null
+          ...(account?.refresh.lastCompleteAt == null
             ? {}
             : { observedAt: account.refresh.lastCompleteAt }),
           available: connectionStatus === undefined && onAccount,

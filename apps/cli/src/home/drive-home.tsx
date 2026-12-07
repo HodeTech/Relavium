@@ -974,11 +974,15 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
      * `/providers`, a skip) has finished, so a terminal that grows later does not open it over a person who has already been there.
      */
     let automaticSetupStarted = false;
-    const openProviders = (mode: 'automatic' | 'explicit', intro?: string): Promise<void> => {
+    const openProviders = (
+      mode: 'automatic' | 'explicit',
+      intro?: string,
+      preferredProvider?: string,
+    ): Promise<void> => {
       if (providerRun !== undefined) return providerRun;
       const operation = async (): Promise<void> => {
         try {
-          const result = await providerSetup.run(mode, intro);
+          const result = await providerSetup.run(mode, intro, preferredProvider);
           if (homeInputSealed) return;
           const next = refreshProviderState();
           controller?.setProviderState(next.keyless, undefined, next.modelSetupRequired);
@@ -1082,7 +1086,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         providers,
         now,
         directory: globalConfigDir(homeDir),
-        requiresVerifiedPricing: () => requiresVerifiedChatPricing(readEffectiveChat()),
+        requiresVerifiedPricing: () => {
+          try {
+            return requiresVerifiedChatPricing(readEffectiveChat());
+          } catch (error) {
+            if (!(error instanceof ConfigError)) throw error;
+            return requiresVerifiedChatPricing(config.chat);
+          }
+        },
         uuid,
         ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
       }),
@@ -3037,7 +3048,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         providerSetup: {
           initialKeyless: providerState.keyless,
           initialModelSetupRequired: providerState.modelSetupRequired,
-          open: (options) => openProviders('explicit', options?.note),
+          open: (options) => openProviders('explicit', options?.note, options?.provider),
           readState: refreshProviderState,
         },
         onExit: () => {

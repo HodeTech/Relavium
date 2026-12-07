@@ -125,6 +125,21 @@ credit cap. A confirmed credit or quota refusal keeps the conversation open
 and offers recovery options. When the request outcome is ambiguous, check
 the provider before sending again. See [billing admission](../shared-core/provider-and-model-resolution.md#budget-and-billing-admission).
 
+In `/models`, **Refresh the list** checks connected accounts that expose an
+approved model-list endpoint. It saves the successful account checks and
+updates the displayed freshness. If a provider refuses the request, the last
+complete list remains available and the picker shows the connection that
+needs attention. The refresh compares access with the reviewed model roster.
+Catalog metadata and route approval continue to come from the catalog and
+connection review.
+
+Available models open **Effort & scope**. An unavailable model opens a
+read-only availability report. This report distinguishes missing support,
+an account that did not list the model, and a newer catalog definition that
+needs review. On the Home, connection problems can return to the matching
+provider. Use **Review catalog update** in that provider's settings to review
+the newer definition and reauthorize its route.
+
 Open **Account usage** on a connected route to inspect provider-reported
 limits. Select **Refresh account usage** to query a supported account.
 EVREN reports its credit balance in CR and its remaining daily tokens and
@@ -164,6 +179,12 @@ a different service. Confirm **List installed models** to read the selected
 API's model list, or enter a model manually. The wizard sends no key or
 prompt while listing local models. Use a keyless API bound to a loopback
 address for this wizard.
+
+On an existing keyless local connection, **Add a model** offers the model
+list when the approved route supports discovery. Select an installed model
+or enter an exact ID manually. A discovery result alone does not enable
+generation. The model's local execution, limits and capabilities are reviewed
+before saving the connection revision.
 
 Choose the exact model ID and confirm that it runs on this device without
 upstream charges. Some local runtimes also list cloud-backed models, which

@@ -110,10 +110,12 @@ export function partialFailureBanner(
 export type CatalogStatus =
   | { readonly kind: 'idle' }
   | { readonly kind: 'refreshing' }
+  | { readonly kind: 'skipped'; readonly providers: readonly string[] }
   | {
       readonly kind: 'failed';
       readonly providers: readonly string[];
       readonly restartProviders?: readonly string[];
+      readonly keyRepairProviders?: readonly string[];
       readonly retryProviders?: readonly string[];
       readonly unsupportedProviders?: readonly string[];
     };
@@ -124,6 +126,10 @@ function refreshRemedy(
 ): string | undefined {
   if (status.kind !== 'failed') return undefined;
   const actions = [
+    {
+      providers: status.keyRepairProviders ?? [],
+      label: 'Check the saved API key under Providers on the Home',
+    },
     { providers: status.restartProviders ?? [], label: 'Restart Relavium to refresh' },
     { providers: status.retryProviders ?? [], label: 'Refresh again' },
     {
@@ -229,6 +235,8 @@ export function unavailableModelReason(
   switch (entry.connectionStatus) {
     case 'review':
       return `${provider} · review the route`;
+    case 'catalog_update':
+      return 'Review the catalog update for this connection';
     case 'connect':
       return `${provider} · connect this route`;
     case 'disabled':
@@ -244,7 +252,9 @@ export function unavailableModelReason(
     case 'usd_rate_required':
       return 'This chat’s spending policy requires a verified USD rate';
     case 'streaming_required':
-      return 'Declare streaming support';
+      return entry.metadataSource === 'published-catalog'
+        ? 'Streaming support awaits catalog verification'
+        : 'Review streaming support for this connection';
     case 'limits_required':
       return `${provider} · review token limits`;
   }
@@ -287,7 +297,7 @@ export function modelRows(
   rows.push({
     id: MODELS_REFRESH_ROW,
     label: 'Refresh the list',
-    detail: 'update built-in model lists',
+    detail: 'check connected accounts',
     pinned: true,
   });
   if (unusable.length > 0)
@@ -330,11 +340,19 @@ export function catalogHeading(
     if (banner !== undefined) return { status: 'warning', statusWord: 'warning', text: banner };
   }
   const providers = new Set(view.entries.map((entry) => entry.provider)).size;
-  const size = `${counted(view.entries.length, 'model')} · ${counted(providers, 'provider')}`;
+  const available = view.entries.filter((entry) => entry.available).length;
+  const availability =
+    available > 0 && available < view.entries.length ? `${available} available · ` : '';
+  const size = `${availability}${counted(view.entries.length, 'model')} · ${counted(providers, 'provider')}`;
   if (status.kind === 'refreshing')
     return { status: 'running', statusWord: 'running', text: `${size} · refreshing…` };
+  const hasReviewedRoutes = view.entries.some(({ routeId }) => routeId !== undefined);
   return view.refreshedAt === undefined
-    ? { status: 'pending', statusWord: 'pending', text: `${size} · never refreshed` }
+    ? {
+        status: 'pending',
+        statusWord: 'pending',
+        text: `${size} · ${hasReviewedRoutes ? 'Account list not checked' : 'never refreshed'}`,
+      }
     : {
         status: 'completed',
         statusWord: 'completed',
@@ -383,18 +401,16 @@ export function modelsListContent(
 ): PopupContent {
   const recovery = refreshRecoveryDetail(status, providerName);
   const accountHint =
-    preferenceView !== 'Models'
-      ? undefined
-      : view.entries.length === 0 && filterCount === 0
-        ? standalone
-          ? 'Connect a provider from the Relavium Home.'
-          : 'Connect or refresh an account in /providers on the Home.'
-        : view.entries.some(({ routeId }) => routeId !== undefined)
-          ? standalone
-            ? 'Refresh account models from the Relavium Home.'
-            : 'Refresh account models in /providers on the Home.'
-          : undefined;
-  const lead = recovery ?? accountHint;
+    preferenceView === 'Models' && view.entries.length === 0 && filterCount === 0
+      ? standalone
+        ? 'Connect a provider from the Relavium Home.'
+        : 'Connect a provider in /providers on the Home.'
+      : undefined;
+  const skipped =
+    status.kind === 'skipped'
+      ? `Account listing unavailable · ${status.providers.map((id) => scrubPopupText(providerName(id))).join(', ')}`
+      : undefined;
+  const lead = recovery ?? skipped ?? accountHint;
   if (view.entries.length === 0 && preferenceView === undefined) {
     if (status.kind === 'refreshing') return MODELS_LOADING;
     return recovery === undefined

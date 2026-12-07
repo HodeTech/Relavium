@@ -172,7 +172,7 @@ export function createGovernedRouteAdapter(
     const current = readPrice(now);
     const withdrawnNow = (observed: number, preparedOnly: boolean) =>
       readRegistry((db) =>
-        signedCatalogWithdraws(
+        signedCatalogBlocksRoute(
           connection,
           model,
           db,
@@ -190,7 +190,7 @@ export function createGovernedRouteAdapter(
         outputLimit > grant.max_output_tokens ||
         now + deadline > grant.expiresAt ||
         readRegistry((db) =>
-          signedCatalogWithdraws(
+          signedCatalogBlocksRoute(
             connection,
             model,
             db,
@@ -214,7 +214,7 @@ export function createGovernedRouteAdapter(
         (observed) =>
           readPrice(observed, true) !== undefined ||
           readRegistry((db) =>
-            signedCatalogWithdraws(
+            signedCatalogBlocksRoute(
               connection,
               model,
               db,
@@ -612,7 +612,7 @@ function withdrawn(
   );
 }
 
-function signedCatalogWithdraws(
+function signedCatalogBlocksRoute(
   connection: AdmittedProviderRoute,
   model: string,
   db: Db,
@@ -622,19 +622,16 @@ function signedCatalogWithdraws(
   profile = catalogChannelProfile('stable'),
   uptimeMs: (() => number) | null = catalogUptimeMs,
 ): boolean {
-  return withdrawn(
-    connection,
-    model,
-    installedCatalogAuthority(
-      db,
-      directory,
-      now,
-      new AbortController().signal,
-      preparedOnly,
-      profile,
-      uptimeMs,
-    ),
+  const authority = installedCatalogAuthority(
+    db,
+    directory,
+    now,
+    new AbortController().signal,
+    preparedOnly,
+    profile,
+    uptimeMs,
   );
+  return authority?.executionBlocked === true || withdrawn(connection, model, authority);
 }
 
 function effectiveRoutePrice(
@@ -808,6 +805,7 @@ export function reviewedModelRateReader(
       declaredModels.has(model) &&
       (legacy || connection.credentialSource !== 'none') &&
       connection.policyAuthority?.creditCap === undefined &&
+      trust?.executionBlocked !== true &&
       !withdrawn(connection, model, trust);
     return {
       selectable: allowed,

@@ -516,7 +516,9 @@ export function readCatalogExecutionAuthority(ctx: CatalogInstallContext, prepar
       : clockValid
         ? availableObject(ctx, prepared.pinned, preparedOnly)
         : undefined;
-  return { revocations: prepared.revocations, active, selected };
+  const executionBlocked =
+    (current.pinnedSha256 ?? current.activeSha256) !== null && selected === undefined;
+  return { revocations: prepared.revocations, active, selected, executionBlocked };
 }
 
 async function readCurrentObject(

@@ -17,6 +17,7 @@ import { loadResolvedConfig } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
 import { projectModelKey, readProjectModelDefault } from '../config/project-model-default.js';
 import { createProviderResolver } from '../engine/providers.js';
+import { createModelCatalogPort } from '../engine/model-catalog-port.js';
 import { readReviewedModelChoices } from '../engine/reviewed-model-catalog-view.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from '../providers/approved-route.js';
 import { readProviderDefinition } from '../providers/definition-file.js';
@@ -1076,6 +1077,30 @@ allow_operations = ["bind", "generate"]
       expect(nextRoute).not.toHaveBeenCalled();
       expect(requests).toHaveLength(sends + 3);
       writeFileSync(policyFile, legacyPolicy, { mode: 0o600 });
+      // The popup's shared refresh action reaches this reviewed account and updates its freshness.
+      const catalogDb = openExistingRegistryWriter(join(directory, 'history.db'));
+      try {
+        const picker = createModelCatalogPort({
+          db: catalogDb.db,
+          providers: resolver,
+          directory,
+          now: Date.now,
+          uuid: () => 'fixture-model',
+        });
+        const before = seen.length;
+        const refreshed = await picker.refresh();
+        expect(
+          refreshed.providers.find((row) => row.provider === provider && row.route === 'default'),
+        ).toMatchObject({ status: 'refreshed' });
+        expect(seen.slice(before)).toContainEqual({
+          method: 'GET',
+          path: '/v1/models',
+          auth: undefined,
+        });
+        expect(picker.load('connected').refreshedAt).toBeGreaterThan(0);
+      } finally {
+        catalogDb.sqlite.close();
+      }
       const beforeLifecycleChange = admitProviderRoute({
         provider,
         route: 'default',

@@ -47,7 +47,8 @@ export type RefreshProviderStatus =
 
 /** One provider's line in a {@link RefreshReport} — key-free by construction (no key ever enters this shape). */
 export interface RefreshProviderResult {
-  readonly provider: BuiltInProviderId;
+  readonly provider: string;
+  readonly route?: string;
   readonly status: RefreshProviderStatus;
   /** Live model ids newly added this refresh (present only on `refreshed`). */
   readonly added?: number;
@@ -58,7 +59,11 @@ export interface RefreshProviderResult {
   /** A SECRET-FREE failure reason (the seam already redacts) — present only on `failed`. */
   readonly error?: string;
   /** A controlled recovery reason. Foreign provider errors are never used to choose a UI action. */
-  readonly reason?: 'connection-changed' | 'registration-changed' | 'unsupported-endpoint';
+  readonly reason?:
+    | 'connection-changed'
+    | 'registration-changed'
+    | 'unsupported-endpoint'
+    | 'credential-refused';
 }
 
 /** The whole-refresh report: one {@link RefreshProviderResult} per considered provider, ordered by provider id. */

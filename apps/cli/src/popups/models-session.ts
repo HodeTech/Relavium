@@ -153,10 +153,18 @@ function readCatalog(
 /** What the line above the rows says after a refresh: the providers it could not reach, or the list as it is. */
 function statusAfter(report: RefreshReport): CatalogStatus {
   const failed = report.providers.filter((entry) => entry.status === 'failed');
-  if (failed.length === 0) return { kind: 'idle' };
+  if (failed.length === 0) {
+    const unsupported = report.providers.filter((entry) => entry.status === 'skipped-unsupported');
+    return unsupported.length > 0 && !report.providers.some(({ status }) => status === 'refreshed')
+      ? { kind: 'skipped', providers: [...new Set(unsupported.map(({ provider }) => provider))] }
+      : { kind: 'idle' };
+  }
   return {
     kind: 'failed',
     providers: failed.filter((entry) => entry.reason === undefined).map((entry) => entry.provider),
+    keyRepairProviders: failed
+      .filter((entry) => entry.reason === 'credential-refused')
+      .map((entry) => entry.provider),
     restartProviders: failed
       .filter((entry) => entry.reason === 'connection-changed')
       .map((entry) => entry.provider),
@@ -272,6 +280,8 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
   let view: CatalogView = first ?? { entries: [], refreshedAt: undefined };
   let viewIndex = 0;
   let refreshing = false;
+  let automaticRefresh = false;
+  let checkRequested = false;
   let savingPreference = false;
   let chosen: Chosen | undefined;
   const filters = new ModelViewFilters();
@@ -359,28 +369,41 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
   /** One refresh as the popup's work (none while one is in flight); `shown` when the first step already says it is refreshing. */
   const runRefresh = (
     context: PopupContext,
-    refresh: () => Promise<RefreshReport | undefined>,
+    refresh: (signal: AbortSignal) => Promise<RefreshReport | undefined>,
     shown: boolean,
   ): void => {
-    if (refreshing) return;
+    if (refreshing) {
+      if (!shown && automaticRefresh) checkRequested = true;
+      return;
+    }
     refreshing = true;
+    automaticRefresh = shown;
+    const beginRequestedCheck = () => {
+      if (!checkRequested || context.signal.aborted) return;
+      checkRequested = false;
+      runRefresh(context, models.refresh, false);
+    };
     if (!shown) context.setContent(MODELS_STEP.model, listed({ kind: 'refreshing' }));
     startPopupWork(
       port.workOwner,
       async () => {
         await macrotask();
-        const report = await refresh();
+        const report = await refresh(context.signal);
         refreshing = false;
         if (report !== undefined) reload(context, statusAfter(report));
         else if (!context.signal.aborted)
           context.setContent(MODELS_STEP.model, listed({ kind: 'idle' }));
+        beginRequestedCheck();
       },
       () => {
         // A refresh the owner refused (the chat or the Home is closing) or that faulted (the owner has it): the list is drawn as it was,
         // without the line saying a refresh is in flight, and nothing is read again for it.
         refreshing = false;
-        if (!context.signal.aborted)
+        if (!context.signal.aborted) {
           context.setContent(MODELS_STEP.model, listed({ kind: 'idle' }));
+          if (!shown) context.notify('Account check failed. The last model list was kept.');
+        }
+        beginRequestedCheck();
       },
     );
   };
@@ -419,9 +442,115 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
     entry.connectionStatus !== 'retired' &&
     entry.connectionStatus !== 'unsupported' &&
     entry.connectionStatus !== 'usd_rate_required' &&
+    !(
+      entry.metadataSource === 'published-catalog' &&
+      (entry.connectionStatus === 'streaming_required' ||
+        entry.connectionStatus === 'limits_required')
+    ) &&
     entry.creditVerificationRequired !== true;
   const creditBillingDetail =
     'This provider bills in credits. Chat needs a verified tariff, credit limit and usage reporting.';
+  const detailsLines = (entry: ModelPickerEntry): readonly string[] => {
+    const capabilities = modelViewFeatures(entry);
+    return [
+      `${entry.provider}/${entry.modelId}`,
+      entry.catalogRouteId === undefined
+        ? `Route ${entry.routeId ?? 'default'}`
+        : `Catalog route ${entry.catalogRouteId}`,
+      `Context ${entry.contextWindowTokens ?? 'unknown'} · Output ${entry.maxOutputTokens ?? 'unknown'}`,
+      `Features ${capabilities.length === 0 ? 'unverified' : capabilities.join(', ')}`,
+      ...(entry.promptCacheSupported === undefined
+        ? []
+        : [entry.promptCacheSupported ? 'Prompt caching supported' : 'Prompt caching unavailable']),
+      `Lifecycle ${entry.lifecycle ?? (entry.deprecated ? 'deprecated' : 'active')}`,
+      entry.hidden === true
+        ? 'Hidden from the model picker.'
+        : entry.available
+          ? 'Available to select'
+          : unavailableModelReason(entry, models.providerName),
+      ...(entry.creditVerificationRequired === true
+        ? [creditBillingDetail]
+        : entry.effectiveRateLabel === undefined
+          ? []
+          : [entry.effectiveRateLabel]),
+      ...(entry.rateEffectiveFrom === undefined ? [] : [`Effective ${entry.rateEffectiveFrom}`]),
+      ...(entry.observedAt === undefined
+        ? []
+        : [`Account listing ${new Date(entry.observedAt).toISOString()}`]),
+    ].flatMap((label) => wrapRows(scrubPopupText(label), 56));
+  };
+  const inspectUnavailable = (context: PopupContext, entry: ModelPickerEntry): void => {
+    const repair = canRepair(entry);
+    const aliasBody: PopupContent = {
+      kind: 'report',
+      lines: ['Enter a local label. Leave the field empty to clear it.'],
+    };
+    context.openChild(
+      {
+        id: 'model-availability',
+        title: 'Model details',
+        origin,
+        steps: [
+          {
+            name: 'Availability',
+            content: {
+              kind: 'report',
+              page: true,
+              lines: [
+                ...detailsLines(entry),
+                ...(repair && models.repairConnection === undefined
+                  ? wrapRows(repairHint(), 56)
+                  : []),
+              ],
+            },
+            controls: [
+              { key: 'f', verb: entry.favorite === true ? 'unfavorite' : 'favorite' },
+              { key: 'h', verb: entry.hidden === true ? 'show' : 'hide' },
+              { key: 'a', verb: 'alias' },
+              ...(repair && models.repairConnection !== undefined
+                ? [{ key: 'p', verb: 'providers' }]
+                : []),
+            ],
+          },
+          {
+            name: 'Alias',
+            content: aliasBody,
+            textEntry: true,
+            filter: true,
+            entryLabel: 'Alias',
+            deliberateEnter: true,
+            enter: 'save',
+          },
+        ],
+      },
+      {
+        enter: (child, _row, text) => {
+          if (child.stepIndex() !== 1 || text === undefined) return;
+          child.close();
+          savePreference(context, entry, { alias: text.trim() || null });
+        },
+        control: (child, key) => {
+          if (key === 'p' && repair && models.repairConnection !== undefined) {
+            child.close();
+            context.close();
+            models.repairConnection(entry.provider);
+          } else if (key === 'a') {
+            if (child.setContent(1, aliasBody, [], 'save', { value: entry.alias ?? '' }))
+              child.goToStep(1);
+          } else if (key === 'f' || key === 'h') {
+            child.close();
+            savePreference(
+              context,
+              entry,
+              key === 'f'
+                ? { favorite: entry.favorite !== true }
+                : { hidden: entry.hidden !== true },
+            );
+          }
+        },
+      },
+    );
+  };
   const modelAction = (context: PopupContext, key: string, entry: ModelPickerEntry): void => {
     if (key === 'm') {
       context.setContent(MODELS_STEP.actions, {
@@ -440,46 +569,17 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
       return;
     }
     if (key === 'i') {
-      const capabilities = modelViewFeatures(entry);
-      const labels = [
-        `${entry.provider}/${entry.modelId}`,
-        entry.catalogRouteId === undefined
-          ? `Route ${entry.routeId ?? 'default'}`
-          : `Catalog route ${entry.catalogRouteId}`,
-        `Context ${entry.contextWindowTokens ?? 'unknown'} · Output ${entry.maxOutputTokens ?? 'unknown'}`,
-        `Features ${capabilities.length === 0 ? 'unverified' : capabilities.join(', ')}`,
-        ...(entry.promptCacheSupported === undefined
-          ? []
-          : [
-              entry.promptCacheSupported
-                ? 'Prompt caching supported'
-                : 'Prompt caching unavailable',
-            ]),
-        `Lifecycle ${entry.lifecycle ?? (entry.deprecated ? 'deprecated' : 'active')}`,
-        entry.available
-          ? 'Available to select'
-          : unavailableModelReason(entry, models.providerName),
-        ...(entry.creditVerificationRequired === true
-          ? [creditBillingDetail]
-          : entry.effectiveRateLabel === undefined
-            ? []
-            : [entry.effectiveRateLabel]),
-        ...(entry.rateEffectiveFrom === undefined ? [] : [`Effective ${entry.rateEffectiveFrom}`]),
-        ...(entry.observedAt === undefined
-          ? []
-          : [`Account listing ${new Date(entry.observedAt).toISOString()}`]),
-      ];
       context.setContent(MODELS_STEP.details, {
         kind: 'report',
         page: true,
-        lines: labels.flatMap((label) => wrapRows(scrubPopupText(label), 56)),
+        lines: detailsLines(entry),
       });
       context.goToStep(MODELS_STEP.details);
       return;
     }
     if (key === 'p' && canRepair(entry) && models.repairConnection !== undefined) {
       context.close();
-      models.repairConnection();
+      models.repairConnection(entry.provider);
       return;
     }
     if (key === 'f') savePreference(context, entry, { favorite: entry.favorite !== true });
@@ -534,7 +634,7 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
           return;
         }
         if (inForce === undefined || context.stepIndex() !== MODELS_STEP.model) return;
-        // The list's own refresh row updates the built-in model lists.
+        // The refresh row checks the connected accounts without changing catalog metadata.
         if (row?.id === MODELS_REFRESH_ROW) {
           runRefresh(context, models.refresh, false);
           return;
@@ -576,6 +676,11 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
                 effectiveRateLabel: checked.label,
                 ...(checked.selectable ? {} : { connectionStatus: 'price_required' }),
               };
+        if (!entry.available || entry.hidden === true) {
+          chosen = undefined;
+          inspectUnavailable(context, entry);
+          return;
+        }
         const marked = currentModelEntry(
           view.entries,
           inForce.current,
@@ -613,39 +718,16 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
             : [
                 { key: 'm', verb: 'actions' },
                 { key: 'f', verb: entry.favorite === true ? 'unfavorite' : 'favorite' },
-                { key: 'h', verb: entry.hidden === true ? 'show' : 'hide' },
+                { key: 'h', verb: 'hide' },
                 { key: 'a', verb: 'alias' },
                 { key: 'i', verb: 'details' },
-                ...(canRepair(entry) && models.repairConnection !== undefined
-                  ? [{ key: 'p', verb: 'providers' }]
-                  : []),
               ];
-        const selectable = entry.available && entry.hidden !== true;
-        const detail: PopupContent = selectable
-          ? form
-          : {
-              kind: 'report',
-              lines: [
-                scrubPopupText(entry.modelId),
-                entry.hidden === true
-                  ? 'Hidden from the model picker.'
-                  : unavailableModelReason(entry, models.providerName),
-                ...(entry.creditVerificationRequired === true
-                  ? wrapRows(creditBillingDetail, 54)
-                  : entry.effectiveRateLabel === undefined
-                    ? []
-                    : [scrubPopupText(entry.effectiveRateLabel)]),
-                ...(canRepair(entry) && models.repairConnection === undefined
-                  ? wrapRows(repairHint(), 54)
-                  : []),
-              ],
-            };
         if (
           context.setContent(
             MODELS_STEP.scope,
-            detail,
+            form,
             controls,
-            selectable ? (models.scope === 'home' ? 'set default' : 'apply') : false,
+            models.scope === 'home' ? 'set default' : 'apply',
           )
         )
           context.goToStep(MODELS_STEP.scope);

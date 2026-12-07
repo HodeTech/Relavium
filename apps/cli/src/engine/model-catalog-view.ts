@@ -37,6 +37,7 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly creditVerificationRequired?: true;
   readonly connectionStatus?:
     | 'review'
+    | 'catalog_update'
     | 'connect'
     | 'retired'
     | 'disabled'

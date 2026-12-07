@@ -492,7 +492,18 @@ describe('verified catalog install', () => {
       await expect(chain.generate(request)).rejects.toThrow();
       expect(calls).toBe(1);
       clock += 26 * 3_600_000;
-      await expect(chain.generate(request)).rejects.toThrow();
+      const requiresTariff = new FallbackChain(
+        [{ provider: adapter, model: 'Lab/Model', maxAttempts: 1 }],
+        {
+          keyFor: () => '',
+          sleep: () => Promise.resolve(),
+          preAttempt: (info) => {
+            if (info.scopedSpend?.unit !== 'USD')
+              throw new Error('This request requires verified pricing.');
+          },
+        },
+      );
+      await expect(requiresTariff.generate(request)).rejects.toThrow();
       expect(calls).toBe(1);
       clock -= 26 * 3_600_000 - 1;
       await writeFile(join(context.directory, hash), 'torn');

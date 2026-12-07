@@ -191,7 +191,7 @@ export interface ModelsSettingsPort {
   readonly operatorDefault?: () => ModelChoice | undefined;
   readonly currentDeployment?: () => ModelChoice['deployment'];
   readonly defaultDeployment?: () => ModelChoice['deployment'];
-  readonly repairConnection?: () => void;
+  readonly repairConnection?: (provider?: string) => void;
   readonly inspectPrice?: import('../engine/model-catalog-port.js').ModelCatalogPort['inspectPrice'];
   readonly changePreference?: import('../engine/model-catalog-port.js').ModelCatalogPort['changePreference'];
   /**

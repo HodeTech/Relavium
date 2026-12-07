@@ -79,6 +79,27 @@ describe('operator and project model scopes', () => {
     expect(rig.step()?.index).toBe(1);
   });
 
+  it('shows the reason an unavailable catalog model cannot be selected and returns to its row', () => {
+    const entry = model('offline-chat', 'evren', {
+      available: false,
+      metadataSource: 'published-catalog',
+      connectionStatus: 'streaming_required',
+    });
+    const fake = fakeModels({ scope: 'home', entries: [entry] });
+    const rig = modelsRig({ ...fake.member, changePreference: () => 'saved' });
+    expect(rig.open().opened).toBe(true);
+    rig.settle();
+    highlight(rig, entry.modelId);
+    rig.press('', ENTER);
+    expect(rig.step()?.content).toMatchObject({ kind: 'report' });
+    expect(JSON.stringify(rig.step()?.content)).toContain(
+      'Streaming support awaits catalog verification',
+    );
+    expect(fake.saved).toEqual([]);
+    rig.press('', ESC);
+    expect(rig.step()).toMatchObject({ index: 0, highlighted: entry.modelId });
+  });
+
   it('saves an effective project model as the operator default when explicitly selected', async () => {
     const fake = fakeModels({ scope: 'home', current: OPENAI });
     const member = {

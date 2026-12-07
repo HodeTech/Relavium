@@ -78,6 +78,9 @@ export interface ProviderResolver {
         readonly modelPrices?: (db: Db, now: number) => (model: string) => ReviewedModelPrice;
       })
     | undefined;
+  readonly refreshReviewedModels?: ReturnType<
+    typeof createReviewedModelResolver
+  >['refreshReviewedModels'];
   readonly inspectReviewedDiscoveryRoute?: (
     id: ProviderId,
     route: string,
@@ -977,6 +980,7 @@ export function createProviderResolver(
       : {
           inspectReviewedRoute: reviewed.inspectRoute,
           inspectReviewedDiscoveryRoute: reviewed.inspectDiscovery,
+          refreshReviewedModels: reviewed.refreshReviewedModels,
           inspectModelPrice: reviewed.inspectPrice,
           inspectModelEffort: reviewed.inspectEffort,
           inspectModelDeployment: reviewed.inspectModel,

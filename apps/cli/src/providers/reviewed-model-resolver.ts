@@ -2,10 +2,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
 import {
+  createProviderObservationStore,
   isOwnedStorageFailure,
   openReadOnlyClient,
   RoutePriceOverrideError,
   type Db,
+  type EgressWorkOptions,
   type ProviderObservationKey,
 } from '@relavium/db';
 import { createProviderDraftStore, ProviderDraftStorageError } from '@relavium/db/provider-drafts';
@@ -19,9 +21,16 @@ import {
 
 import {
   permitsPublishedRouteModel,
+  publishedRouteModelIds,
   readPublishedModelRoster,
 } from '../engine/published-model-roster.js';
 import { globalConfigDir } from '../config/paths.js';
+import type { RefreshProviderResult } from '../engine/model-refresh.js';
+import {
+  prepareReviewedProviderRegistry,
+  readLocalConnectionInventory,
+} from './connection-inventory.js';
+import { discoverApprovedProviderModels, recordReviewedProviderModels } from './route-discovery.js';
 import { reviewedModelEffortTiers } from './route-adapter.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from './approved-route.js';
@@ -301,11 +310,76 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
       throw error;
     }
   };
+  const refreshReviewedModels = async (
+    db: Db,
+    now: () => number,
+    signal: AbortSignal,
+    work?: EgressWorkOptions,
+  ): Promise<readonly RefreshProviderResult[]> => {
+    const preparation = prepareReviewedProviderRegistry(db);
+    if (preparation !== undefined) await preparation;
+    signal.throwIfAborted();
+    const routes = readLocalConnectionInventory(db, now(), directory).flatMap((connection) =>
+      connection.routes
+        .filter(
+          ({ state, access, requiresKey, canDiscoverWithPolicy }) =>
+            state === 'reviewed' &&
+            (access !== undefined || (!requiresKey && canDiscoverWithPolicy)),
+        )
+        .map(({ id }) => ({ provider: connection.name, route: id })),
+    );
+    if (routes.length === 0) return [];
+    createProviderObservationStore(db).assertAvailable();
+    const refresh = async (target: (typeof routes)[number]): Promise<RefreshProviderResult> => {
+      try {
+        const { provider, route } = target;
+        const connection = openReviewedRoute(options, directory, provider, route, 'discover');
+        if (connection.credentialSource === 'environment')
+          return { ...target, status: 'skipped-no-key' };
+        const checkedAt = now();
+        const ids = publishedRouteModelIds(
+          readPublishedModelRoster(db, directory, checkedAt),
+          provider,
+          route,
+          connection.routeKey,
+        );
+        const result = await discoverApprovedProviderModels(connection, signal, work, ids);
+        signal.throwIfAborted();
+        if (result.kind === 'unsupported') return { ...target, status: 'skipped-unsupported' };
+        if (!recordReviewedProviderModels(db, connection, result, checkedAt, signal))
+          return { ...target, status: 'failed', reason: 'registration-changed' };
+        if (result.kind === 'complete') return { ...target, status: 'refreshed' };
+        return {
+          ...target,
+          status: 'failed',
+          ...(result.reason === 'credential_refused' ? { reason: 'credential-refused' } : {}),
+        };
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof ProviderRouteAdmissionError)
+          return { ...target, status: 'failed', reason: 'registration-changed' };
+        throw error;
+      }
+    };
+    const results: RefreshProviderResult[] = [];
+    for (let at = 0; at < routes.length; at += 4) {
+      signal.throwIfAborted();
+      // Join the batch before unwinding so a sibling cannot retain this database after the popup closes.
+      const batch = await Promise.allSettled(routes.slice(at, at + 4).map(refresh));
+      signal.throwIfAborted();
+      for (const result of batch) {
+        if (result.status === 'rejected') throw result.reason;
+        results.push(result.value);
+      }
+    }
+    return results;
+  };
   return Object.assign(resolve, {
     inspectRoute,
     inspectDiscovery,
     inspectEffort,
     inspectModel,
     inspectPrice,
+    refreshReviewedModels,
   });
 }

@@ -280,7 +280,11 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
    * `intro` is a note for the card itself (a host's reason for opening it): shown from the first row of the setup, where a person who is looking
    * at the setup can read it, and replaced by the notes of the steps that follow.
    */
-  readonly run: (mode: 'automatic' | 'explicit', intro?: string) => Promise<ProviderSetupOutcome>;
+  readonly run: (
+    mode: 'automatic' | 'explicit',
+    intro?: string,
+    preferredProvider?: string,
+  ) => Promise<ProviderSetupOutcome>;
 } {
   const reminder = {
     acknowledged: deps.globalConfig?.preferences?.keychain_unavailable_acknowledged === true,
@@ -361,6 +365,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
   async function run(
     mode: 'automatic' | 'explicit',
     intro?: string,
+    preferredProvider?: string,
   ): Promise<ProviderSetupOutcome> {
     deps.assertAdmitting();
     let observations = sampleProviderSetup(deps.resolver);
@@ -601,7 +606,11 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
               ...needsAttention.map(nativeOption),
               ...(deps.portable === undefined ? [] : [...addOptions, ...managementOptions]),
             ],
-        ...(selected === undefined ? {} : { initialValue: selected }),
+        ...(selected !== undefined
+          ? { initialValue: selected }
+          : preferredProvider === undefined
+            ? {}
+            : { initialValue: preferredProvider }),
         ...(firstRun ? { escape: 'back' as const } : {}),
       });
     };

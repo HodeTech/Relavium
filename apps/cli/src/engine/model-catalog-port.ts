@@ -40,7 +40,7 @@ export interface ModelCatalogPort {
   /** TTL-bounded background refresh (ADR-0064 §5c) — refreshes empty/stale providers; `undefined` when none were. */
   readonly refreshIfStale: () => Promise<RefreshReport | undefined>;
   /** User-initiated refresh, per-provider-isolated; an owned invocation can refuse entry after stop. */
-  readonly refresh: () => Promise<RefreshReport>;
+  readonly refresh: (signal?: AbortSignal) => Promise<RefreshReport>;
   readonly inspectPrice?: ProviderResolver['inspectModelPrice'];
   readonly changePreference: (
     entry: ModelPickerEntry,
@@ -147,6 +147,10 @@ export function createModelCatalogPort(params: {
         roster,
         params.requiresVerifiedPricing?.() === true,
       );
+      for (const entry of reviewed) {
+        if (entry.observedAt !== undefined)
+          refreshedAt = Math.max(refreshedAt ?? entry.observedAt, entry.observedAt);
+      }
       const preferenceByKey = new Map(
         preferences.list().map((row) => [modelPickerPreferenceIdentity(row), row]),
       );
@@ -176,9 +180,20 @@ export function createModelCatalogPort(params: {
           workOwner === undefined ? undefined : { signal: workOwner.signal },
         ),
       ),
-    refresh: () =>
-      retain(() =>
-        refreshService.refresh(workOwner === undefined ? undefined : { signal: workOwner.signal }),
-      ),
+    refresh: (popupSignal) =>
+      retain(async () => {
+        const signals = [popupSignal, workOwner?.signal].filter(
+          (signal): signal is AbortSignal => signal !== undefined,
+        );
+        const signal = AbortSignal.any(signals);
+        const [native, reviewed] = await Promise.allSettled([
+          refreshService.refresh({ signal }),
+          params.providers.refreshReviewedModels?.(params.db, params.now, signal, workOwner?.work),
+        ]);
+        signal.throwIfAborted();
+        if (native.status === 'rejected') throw native.reason;
+        if (reviewed.status === 'rejected') throw reviewed.reason;
+        return { providers: [...native.value.providers, ...(reviewed.value ?? [])] };
+      }),
   };
 }

@@ -618,7 +618,7 @@ it
           }
           expect(message).toBe('EVREN account checked');
           expect(details).toContain('The provider listed 1 declared model for this key.');
-          expect(options.map(({ value }) => value)).toEqual(['done']);
+          expect(options.map(({ value }) => value)).toEqual(['done', 'model']);
           return 'done';
         },
       };
@@ -642,7 +642,7 @@ it
         }),
       ).toEqual({
         kind: 'account-setup',
-        status: 'incomplete',
+        status: recovery === 'replace' || recovery === 'retry' ? 'ready' : 'incomplete',
       });
       expect(seen[0]).toBe('Connect to EVREN?');
       if (recovery === 'replace') {

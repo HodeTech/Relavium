@@ -132,7 +132,7 @@ describe('the rows of the first step', () => {
       [GRADED, GRADED, 'current · 200K ctx · $3 / $15 per M · Anthropic'],
       ['old-x', 'old-x', '$3 / $15 per M · Anthropic · deprecated'],
       // After the models this person can use, the row that refreshes the list (the host answers `Enter` on it; a letter is the filter's).
-      [MODELS_REFRESH_ROW, 'Refresh the list', 'update built-in model lists'],
+      [MODELS_REFRESH_ROW, 'Refresh the list', 'check connected accounts'],
     ]);
     expect(rows.every((row) => row.enabled !== false)).toBe(true);
   });
@@ -226,12 +226,12 @@ describe('the line above the rows (the refresh never blocks, and says so: ADR-00
     expect(catalogHeading(view, { kind: 'idle' }, NOW, NAME)).toEqual({
       status: 'completed',
       statusWord: 'completed',
-      text: '5 models · 3 providers · updated 3m ago',
+      text: '4 available · 5 models · 3 providers · updated 3m ago',
     });
     expect(catalogHeading(view, { kind: 'refreshing' }, NOW, NAME)).toEqual({
       status: 'running',
       statusWord: 'running',
-      text: '5 models · 3 providers · refreshing…',
+      text: '4 available · 5 models · 3 providers · refreshing…',
     });
     expect(catalogHeading(view, { kind: 'failed', providers: ['openai'] }, NOW, NAME)).toEqual({
       status: 'warning',

@@ -58,6 +58,7 @@ import {
   assertProviderRouteCatalogTrust,
   ProviderRouteAdmissionError,
   readProviderRouteWithdrawals,
+  type AdmittedProviderRoute,
 } from '../providers/approved-route.js';
 import {
   connectionRouteLabel,
@@ -509,14 +510,15 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const discoverLocalModel = async (
     definition: ProviderDefinitionV1,
     ui: PortableProviderPrompt,
+    connection?: AdmittedProviderRoute,
   ) => {
-    const route = providerRouteCoordinates(definition, 'default');
-    const discovery = definition.discovery;
+    const route = connection?.route ?? providerRouteCoordinates(definition, 'default');
+    const discovery = connection === undefined ? definition.discovery : connection.discovery;
     if (route?.loopback !== true || discovery === undefined) return undefined;
     const review = await ui.prompt.select({
       message: 'Read models from this local server?',
       details: [
-        definition.base_url,
+        prepareProviderRouteReview(definition, route.route)?.target ?? definition.base_url,
         'Relavium reads model identifiers without a key or a chat request.',
       ],
       initialValue: 'manual',
@@ -533,17 +535,35 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       operation: 'discover',
       route,
       discovery,
-      assertCurrent: () => ui.assertAdmitting(),
+      assertCurrent: (signal) => {
+        ui.assertAdmitting();
+        connection?.assertCurrent(signal);
+      },
+      ...(connection === undefined ? {} : { startConnection: connection.startConnection }),
       signal: ui.signal,
-      limits: { deadlineMs: 2_000, idleMs: 2_000, maxBytes: 512 * 1024 },
+      limits: {
+        deadlineMs: Math.min(connection?.limits?.request_timeout_ms ?? 2_000, 2_000),
+        idleMs: Math.min(connection?.limits?.stream_idle_ms ?? 2_000, 2_000),
+        maxBytes: Math.min(connection?.limits?.max_response_bytes ?? 512 * 1024, 512 * 1024),
+        ...(connection?.limits?.max_concurrency === undefined
+          ? {}
+          : { maxConcurrency: connection.limits.max_concurrency }),
+      },
       ...(ports.egressWork === undefined ? {} : { work: ports.egressWork }),
     });
     ui.assertAdmitting();
+    const declared = new Set(
+      definition.models
+        ?.filter((model) => (model.route ?? 'default') === route.route)
+        .map(({ id }) => id),
+    );
     const models =
       result.kind === 'complete'
         ? result.models.filter(
-            ({ kind, capabilities }) =>
-              (kind === undefined || kind === 'chat') && capabilities?.streaming !== false,
+            ({ id, kind, capabilities }) =>
+              !declared.has(id) &&
+              (kind === undefined || kind === 'chat') &&
+              capabilities?.streaming !== false,
           )
         : [];
     if (result.kind === 'failed' && result.reason === 'credential_refused') {
@@ -650,7 +670,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     ui.flow.note(
       preset === undefined
         ? 'Find the port in your runtime’s server settings. Include /v1 for a compatible API.'
-        : `Press Enter for ${preset.base}, or type a different local address.`,
+        : `Default address ${preset.base}. Leave the field empty to use it.`,
     );
     const addressFor = (value: string) => value.trim() || preset?.base || '';
     const writtenAddress = await ui.prompt.text({
@@ -1445,10 +1465,22 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   ): Promise<void> => {
     const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
     if (draft === undefined) return;
-    const model = await askModel(ui);
-    if (model === undefined) return;
     const review = prepareProviderRouteReview(draft.definition, route);
     if (review === undefined) return;
+    let observation: ProviderModelObservation | null | undefined = null;
+    if (review.destination === 'loopback' && review.authMode === 'none') {
+      let connection: AdmittedProviderRoute | undefined;
+      try {
+        connection = admitAccountRoute(provider, route);
+      } catch (error) {
+        if (!(error instanceof ProviderRouteAdmissionError)) throw error;
+      }
+      if (connection?.credentialSource === 'none' && connection.discovery?.enabled === true)
+        observation = await discoverLocalModel(draft.definition, ui, connection);
+      if (observation === undefined) return;
+    }
+    const model = await askModel(ui, observation ?? undefined);
+    if (model === undefined) return;
     const billing =
       review.destination === 'loopback' && review.authMode === 'none'
         ? await ui.prompt.select({
@@ -1643,7 +1675,15 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         refresh,
         { value: 'account_usage', label: 'Account usage' },
         { value: 'default', label: 'Choose a default model' },
-        ...(managedByCatalog ? [] : [{ value: 'add_model', label: 'Add local model by ID' }]),
+        ...(managedByCatalog
+          ? []
+          : [
+              {
+                value: 'add_model',
+                label: 'Add a model',
+                hint: 'Choose an installed model or enter its ID',
+              },
+            ]),
       ];
       const credentials = entry.canSaveKey ? [key] : [];
       const setup =
@@ -1921,11 +1961,16 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         ui.flow.note('That provider is no longer in the registry.');
         return;
       }
-      const managedByCatalog = readPublishedModelRoster(
-        ports.db,
-        directory,
-        ports.now(),
-      ).catalogProviderIds.has(provider);
+      const publishedRoster = readPublishedModelRoster(ports.db, directory, ports.now());
+      const managedByCatalog = publishedRoster.catalogProviderIds.has(provider);
+      const published = publishedRoster.definitions.find(({ id }) => id === provider);
+      const currentDraft =
+        published === undefined
+          ? undefined
+          : createProviderDraftStore(ports.db, ports.now).get(provider);
+      const catalogUpdate =
+        currentDraft !== undefined &&
+        canonicalJson(published) !== canonicalJson(currentDraft.definition);
       const route = await ui.prompt.select({
         message: connection.displayName,
         options: [
@@ -1950,9 +1995,12 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
                   {
                     value: '\u0000reconnect',
                     label:
-                      connection.state === 'enabled'
-                        ? 'Review catalog setup'
-                        : 'Find catalog setup',
+                      connection.state !== 'enabled'
+                        ? 'Find catalog setup'
+                        : catalogUpdate
+                          ? 'Review catalog update'
+                          : 'Review catalog setup',
+                    ...(catalogUpdate ? { hint: 'New model or connection details' } : {}),
                   },
                 ]
               : []),
@@ -1996,7 +2044,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             ? '\u0000enable'
             : connection.state === 'removed'
               ? '\u0000remove'
-              : (connection.routes[0]?.id ?? '')),
+              : catalogUpdate
+                ? '\u0000reconnect'
+                : (connection.routes[0]?.id ?? '')),
         escape: 'back',
       });
       if (typeof route !== 'string' || ui.signal.aborted) return NATIVE_PROMPT_BACK;
