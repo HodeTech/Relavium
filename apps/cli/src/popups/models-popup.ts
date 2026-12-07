@@ -711,7 +711,9 @@ export function modelsSpec(
             {
               name: 'Alias',
               content: { kind: 'report' as const, lines: [] },
+              filter: true as const,
               textEntry: true as const,
+              entryLabel: 'Alias',
               deliberateEnter: true as const,
               enter: 'save',
               legendKeep: ['Enter'],

@@ -157,7 +157,9 @@ export function openCatalogSettings(
           name: 'Input',
           back: menu,
           content: report(''),
+          filter: true,
           textEntry: true,
+          entryLabel: 'Path or digest',
           deliberateEnter: true,
           enter: 'review',
         },
@@ -204,6 +206,9 @@ export function openCatalogSettings(
                 ? 'Enter the full manifest digest.'
                 : 'Enter the bundle file path.',
             ),
+            undefined,
+            'review',
+            { value: '' },
           );
           context.goToStep(argument);
         } else if (action.id === 'update' || action.id === 'unpin') review(context, action);
