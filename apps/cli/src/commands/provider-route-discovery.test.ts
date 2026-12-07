@@ -22,6 +22,7 @@ import { admitProviderRoute, ProviderRouteAdmissionError } from '../providers/ap
 import { readProviderDefinition } from '../providers/definition-file.js';
 import { buildProviderRouteAdapter, runProviderTextProbe } from '../providers/route-adapter.js';
 import { previewProviderRoute } from '../providers/route-preview.js';
+import { createGovernedRouteAdapter } from '../providers/route-spending.js';
 import {
   assertNoRunRouteRedispatch,
   restoreRunRouteExposure,
@@ -907,6 +908,61 @@ unpriced_grant = { model = "${model}", max_input_tokens = 1024, max_output_token
         { mode: 0o600 },
       );
       expect(await run('provider.rebind', provider, options)).toMatchObject({ code: 0 });
+      const unpricedRoute = admitProviderRoute({
+        provider,
+        route: 'default',
+        home,
+        directory,
+        cwd: workspace,
+        operation: 'generate',
+        policyFile,
+        env: {},
+      });
+      const beforeRetirement = Date.now();
+      const retirement = beforeRetirement + 86_400_000;
+      let dispatchClockReads: number | undefined;
+      const retiringUnpriced = createGovernedRouteAdapter(
+        {
+          ...unpricedRoute,
+          definition: {
+            ...unpricedRoute.definition,
+            models: (unpricedRoute.definition.models ?? []).map((entry) =>
+              entry.id === model
+                ? { ...entry, retires_at: new Date(retirement).toISOString() }
+                : entry,
+            ),
+          },
+          startConnection: (signal, start) =>
+            unpricedRoute.startConnection(signal, () => {
+              dispatchClockReads = 0;
+              try {
+                return start();
+              } finally {
+                dispatchClockReads = undefined;
+              }
+            }),
+        },
+        model,
+        {
+          directory,
+          ownerScopeSha256: 'a'.repeat(64),
+          clock: () => {
+            if (dispatchClockReads === undefined) return beforeRetirement;
+            dispatchClockReads += 1;
+            return dispatchClockReads === 1 ? beforeRetirement : retirement;
+          },
+        },
+      );
+      if (retiringUnpriced === undefined) throw new Error('No adapter for the unpriced route.');
+      const retirementChain = new FallbackChain(
+        [{ provider: retiringUnpriced, model, maxAttempts: 1 }],
+        { keyFor: resolver.keyFor, costTracker: tracker, sleep: () => Promise.resolve() },
+      );
+      await expect(retirementChain.generate(req)).rejects.toMatchObject({
+        llmError: { code: 'model_retired' },
+      });
+      expect(requests).toHaveLength(9);
+      // The same grant remains usable because the refused call never dispatched.
       writeFileSync(workflowFile, approvalWorkflow.replace(/^ {2}budget:.*\n/mu, ''));
       const first = await enter('run', { positionals: [workflowFile], options: {} });
       expect(first.code, first.diagnostic).toBe(0);

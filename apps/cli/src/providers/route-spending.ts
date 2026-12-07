@@ -39,7 +39,7 @@ import {
   type CatalogChannelProfile,
 } from '../engine/signed-catalog/catalog-profile.js';
 import { CLI_VERSION } from '../version.js';
-import type { AdmittedProviderRoute } from './approved-route.js';
+import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './approved-route.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
 import {
   buildProviderRouteAdapter,
@@ -154,7 +154,7 @@ export function createGovernedRouteAdapter(
     connection.limits?.request_timeout_ms ?? PROVIDER_ROUTE_DEADLINE_MS,
     PROVIDER_ROUTE_DEADLINE_MS,
   );
-  return protectScopedProvider(raw, (request, plan, preparingOwner) => {
+  const prepare: Parameters<typeof protectScopedProvider>[1] = (request, plan, preparingOwner) => {
     const now = clock();
     const outputLimit = plan.effectiveCap ?? declaredOutputLimit;
     if (
@@ -380,16 +380,6 @@ export function createGovernedRouteAdapter(
                 ? undefined
                 : selectPriceView(connection, live, readView(), preparingOwner, dispatchAt);
             if (admitted === undefined || fingerprint(admitted) !== admittedPriceSha256) refuse();
-            // Check after the synchronous last price read, before recording native dispatch.
-            if (isProviderModelRetired(declaredModel, clock()))
-              throw new LlmProviderError(
-                makeLlmError({
-                  provider,
-                  kind: 'bad_request',
-                  code: 'model_retired',
-                  message: 'Choose another model. This model has retired on the approved route.',
-                }),
-              );
           },
           finish: (outcome) => {
             const finishedAt = clock();
@@ -409,6 +399,11 @@ export function createGovernedRouteAdapter(
         };
       },
     };
+  };
+  return protectScopedProvider(raw, prepare, () => {
+    // Run after the final priced or unpriced authority read, before claiming dispatch.
+    if (isProviderModelRetired(declaredModel, clock()))
+      throw new ProviderRouteAdmissionError('model_retired');
   });
 }
 

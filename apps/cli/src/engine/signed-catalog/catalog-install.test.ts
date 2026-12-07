@@ -451,7 +451,9 @@ describe('verified catalog install', () => {
         [{ provider: retiring, model: 'Lab/Model', maxAttempts: 1 }],
         { keyFor: () => '', costTracker: tracker, sleep: () => Promise.resolve() },
       );
-      await expect(retirementChain.generate(request)).rejects.toThrow();
+      await expect(retirementChain.generate(request)).rejects.toMatchObject({
+        llmError: { code: 'model_retired' },
+      });
       expect(calls).toBe(1);
       expect(tracker.cumulativeCostMicrocents).toBe(60);
 

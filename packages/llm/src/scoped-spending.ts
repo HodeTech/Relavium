@@ -154,7 +154,11 @@ export function scopeUncertain(provider: ProviderId) {
 }
 
 /** A governed route accepts only the locally admitted single-use call from the chain. */
-export function protectScopedProvider(provider: LlmProvider, prepare: Preparation): LlmProvider {
+export function protectScopedProvider(
+  provider: LlmProvider,
+  prepare: Preparation,
+  assertDispatch: () => void,
+): LlmProvider {
   function begin(options: LlmInvocationOptions | undefined) {
     const scoped = options === undefined ? undefined : scopedCalls.get(options);
     if (options === undefined || scoped?.attempt.provider !== adapter || scoped.attempt.consumed)
@@ -167,6 +171,7 @@ export function protectScopedProvider(provider: LlmProvider, prepare: Preparatio
     return {
       options: withChatDispatchObserver(options, () => {
         lease.beforeDispatch();
+        assertDispatch();
         dispatched = true;
         upstream?.();
       }),

@@ -205,7 +205,10 @@ function buildRouteAdapter(
               provider: route.provider,
               kind: 'bad_request',
               code: error instanceof ProviderRouteAdmissionError ? error.reason : 'route_busy',
-              message: 'Review the current provider route, credential and policy before retrying.',
+              message:
+                error instanceof ProviderRouteAdmissionError && error.reason === 'model_retired'
+                  ? 'Choose another model. This model has retired on the approved route.'
+                  : 'Review the current provider route, credential and policy before retrying.',
             }),
           );
         throw error;
