@@ -258,10 +258,11 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
     expect(descriptor('provider.remove-key').options).toMatchObject([
       { binding: 'force', spellings: ['--force'], model: false },
       { binding: 'route', spellings: ['--route'], model: false },
+      { binding: 'ifDraft', spellings: ['--if-draft'], model: false },
     ]);
     expect(
       compatibilityOptions(descriptor('provider.remove-key')).map((option) => option.binding),
-    ).toEqual(['force', 'route']);
+    ).toEqual(['force', 'route', 'ifDraft']);
   });
 
   it('retains the same shared error constructor through the supported pure subpath', () => {

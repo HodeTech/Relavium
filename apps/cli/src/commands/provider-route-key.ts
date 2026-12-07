@@ -28,7 +28,11 @@ import { isInteractiveTerminal } from '../process/output-mode.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
 import { inspectProviderBindingPolicy } from '../providers/binding-policy.js';
 import { containsProviderCredentialText } from '../providers/definition-text-safety.js';
-import { providerKeyRegistryScope, sameRegistry } from '../providers/draft-registry.js';
+import {
+  parseDraftVersion,
+  providerKeyRegistryScope,
+  sameRegistry,
+} from '../providers/draft-registry.js';
 import { claimProviderKeys, hasSupportedKeyStorage } from '../providers/provider-key-claim.js';
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
 import { writeRecordLines } from '../render/records.js';
@@ -54,7 +58,8 @@ type Action = 'provider set-key' | 'provider remove-key';
 
 const REPAIR = {
   invalid_definition: 'Choose an imported provider ID and a declared route ID.',
-  draft_not_found: 'Import the provider definition before setting a key.',
+  draft_not_found: 'Import the provider definition before setting or removing a key.',
+  invalid_draft_version: 'Pass the revision and SHA-256 shown by provider explain to --if-draft.',
   route_not_found: 'Choose a route declared in the imported provider draft.',
   route_review_required:
     'Review this destination with relavium provider rebind before setting a key.',
@@ -350,6 +355,13 @@ export async function providerRouteKeyCommand(
   if (!provider.success || !route.success) return keyOutcome(ctx, action, 'invalid_definition');
   const subject = { provider: provider.data, route: route.data };
   const policyPath = input.options['bindingPolicy'];
+  const rawDraftVersion = input.options['ifDraft'];
+  const expectedDraft = parseDraftVersion(rawDraftVersion);
+  if (
+    rawDraftVersion !== undefined &&
+    (action !== 'provider remove-key' || expectedDraft === undefined)
+  )
+    return keyOutcome(ctx, action, 'invalid_draft_version', subject);
 
   if (action === 'provider remove-key' && input.options['force'] !== true && !canPrompt(ctx))
     return keyOutcome(ctx, action, 'confirmation_required', subject);
@@ -396,6 +408,12 @@ export async function providerRouteKeyCommand(
         const { snapshot, binding, latestRevision } = store.inspect(subject);
         if (snapshot === undefined) return refuse('draft_not_found');
         const { approval, draft } = snapshot;
+        if (
+          expectedDraft !== undefined &&
+          (draft.revision !== expectedDraft.revision ||
+            draft.definitionSha256 !== expectedDraft.definitionSha256)
+        )
+          return refuse('conflict');
         if (containsProviderCredentialText(draft.definition)) return refuse('invalid_saved_draft');
         const preview = prepareProviderRouteReview(draft.definition, subject.route);
 
@@ -436,7 +454,7 @@ export async function providerRouteKeyCommand(
           if (blocked !== undefined) return refuse(blocked);
           const keychain = createOsKeychainStore(`relavium-provider-${registryScope}`);
           await cleanKeys(store, subject, keychain, baseGuards);
-          const revoked = await store.revoke(targetVersion, baseGuards);
+          const revoked = await store.revoke(targetVersion, baseGuards, draft);
           if (revoked.kind !== 'revoked' && revoked.kind !== 'unchanged')
             return refuse(revoked.kind);
           const cleanup = await cleanAfterCommit(store, subject, keychain, baseGuards, owned);

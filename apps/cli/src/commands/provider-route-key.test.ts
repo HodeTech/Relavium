@@ -222,25 +222,49 @@ describe.skipIf(process.platform === 'win32')('custom provider key custody', () 
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it('allows explicit key removal after the route is deleted from a revised draft', async () => {
+  it('removes former keys only from the reviewed draft when given a version', async () => {
     await invoke('provider.import', 'provider.toml');
     await approve();
     await setKey();
     const before = readProviderDefinition('provider.toml', workspace);
     if (!before.valid) throw new Error('Expected the original provider draft.');
     const fixture = join(workspace, 'provider.toml');
-    const content = readFileSync(fixture, 'utf8');
-    writeFileSync(fixture, content.slice(0, content.indexOf('[[routes]]')));
+    const original = readFileSync(fixture, 'utf8');
+    const reduced = original.slice(0, original.indexOf('[[routes]]'));
+    writeFileSync(fixture, reduced);
+    const after = readProviderDefinition('provider.toml', workspace);
+    if (!after.valid) throw new Error('Expected the reduced provider draft.');
     expect(
       await invoke('provider.import', 'provider.toml', { replace: '1:' + before.definitionSha256 }),
     ).toMatchObject({ code: 0, outcome: { revision: 2, removedRoutes: ['adopted'] } });
     expect(await setKey()).toMatchObject({ code: 2, outcome: { reason: 'route_not_found' } });
-    expect(stored.size).toBe(1);
+    const oldChallenge = '2:' + after.definitionSha256;
+    writeFileSync(fixture, original);
     expect(
-      await invoke('provider.remove-key', provider, { route: 'adopted', force: true }),
-    ).toMatchObject({ code: 0, outcome: { credentialState: 'removed' } });
+      await invoke('provider.import', 'provider.toml', { replace: oldChallenge }),
+    ).toMatchObject({
+      code: 0,
+      outcome: { revision: 3 },
+    });
+    await approve();
+    vi.mocked(readSecretFromStdin).mockResolvedValue(secondKey);
+    await setKey();
+    const removal = (ifDraft: string) =>
+      invoke('provider.remove-key', provider, { route: 'adopted', force: true, ifDraft });
+    expect(await removal(oldChallenge)).toMatchObject({ code: 2, outcome: { reason: 'conflict' } });
+    expect([...stored.values()]).toEqual([secondKey]);
+
+    writeFileSync(fixture, reduced);
+    expect(
+      await invoke('provider.import', 'provider.toml', { replace: '3:' + before.definitionSha256 }),
+    ).toMatchObject({ code: 0, outcome: { revision: 4 } });
+    expect(await removal(oldChallenge)).toMatchObject({ code: 2, outcome: { reason: 'conflict' } });
+    expect(await removal('4:' + after.definitionSha256)).toMatchObject({
+      code: 0,
+      outcome: { credentialState: 'removed' },
+    });
     expect(stored.size).toBe(0);
-    expect(remove).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledTimes(2);
   });
 
   it('reports an expired policy in terminal and JSON with a recorded key', async () => {

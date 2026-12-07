@@ -1948,12 +1948,12 @@ will use after migration.
 | `provider add <id>` | Stage a known catalog definition. Add `--base-url <url> --protocol <protocol> [--auth-mode <mode>]` to stage a custom definition. Bare custom input uses the selected protocol's safe default auth. To use a legacy custom endpoint in the new registry, import a separate provider ID and supply its credential through the reviewed source. |
 | `provider init <id> [--format toml\|yaml] [--output <file>]` | Generate an editable scaffold with a documentation-only example API base. |
 | `provider validate <file>` | Available in the Step 2 increment. Check one explicitly selected TOML or YAML definition offline. Syntax diagnostics include source positions when available. Schema diagnostics identify the field to repair. Successful validation reports separately whether the ID can be used for a custom local draft. |
-| `provider import <file> [--replace <revision:sha256>]` | Validate and save a local draft. An identical import returns the saved revision. A conflicting definition or an existing registration keeps its current record. The draft requires explicit route approval before it becomes a connection. |
+| `provider import <file> [--replace <revision:sha256>]` | Validate and save a local draft. An identical import returns the saved revision. A different definition replaces the saved draft only with its current version. Existing registered connections keep their record. The draft requires explicit route approval before it becomes a connection. |
 | `provider export <id> [--format toml\|yaml] [--output <file>]` | Export the saved portable definition of an imported draft. |
 | `provider list [--verify]` | Inspect registered connections or request explicit verification. |
 | `provider explain <id> [--route <route>]` | Read an imported draft's state, revision, definition digest and counts from the operator database. Inspect the default or named route's protocol and fingerprint. Each route remains a proposal until the operator approves it. |
 | `provider set-key <id> [--route <id>] [--binding-policy <file>]` | Store a fresh API key for an approved custom route. Select a declared route or omit the flag for `default`. Use a masked terminal prompt or the bounded stdin path for automation. For a policy-approved route, supply the same private policy file. |
-| `provider remove-key <id> [--route <id>] [--force]` | Remove custody for the selected imported route. The terminal defaults to Cancel. Headless removal requires `--force`. |
+| `provider remove-key <id> [--route <id>] [--force] [--if-draft <revision:sha256>]` | Remove custody for the selected imported route. The optional draft version binds removal to a reviewed revision. The terminal defaults to Cancel. Headless removal requires `--force`. |
 | `provider refresh <id> [--route <route>]`, `provider test <id> [--model <model>]`, `provider probe <id> [--model <model>] [--deep]` | Refresh one account's model list, do a minimal connection/model check, or do an explicitly bounded capability test. Network use follows the current approved route. Headless testing with possible charges requires an admitted operator policy and never prompts. |
 | `provider rebind <id> [--route <route>] [--binding-policy <file>]` | Review the exact destination and choose a credential source on a TTY, or supply a private operator policy for the exact route. Save or return the current approval revision while the draft awaits connection activation. |
 | `provider enable <id>`, `provider disable <id>`, `provider remove <id>` | Review the exact connection effect. Explicit confirmation is required for destructive actions. Re-enable revalidates the previous binding before it becomes usable. |
@@ -2004,7 +2004,8 @@ command manifest.
   selects the format unless a matching `--format` is supplied. Without a
   file or format, use TOML. The writer publishes the complete file
   exclusively and preserves any existing destination.
-  `provider import` always creates a draft. `provider validate` and
+  `provider import` creates or explicitly revises an inactive draft.
+  `provider validate` and
   `provider explain` need no credential reads to report definition errors,
   route and definition digests, and known availability. Provider enable,
   disable and removal are explicit on TTY. Preserve the existing
@@ -2049,9 +2050,10 @@ To save an edit to an imported draft, copy its current
 line in the terminal and run `provider import <file> --replace <revision:sha256>`.
 The registry compares the revision and digest together before saving the edit.
 Review the new revision before using any of its routes. An identical re-import
-keeps the existing revision. When a revised draft removes a route, its earlier
-key remains dormant. Run `provider remove-key <id> --route <route>` to
-delete it after reviewing the confirmation.
+keeps the existing revision. If a removed route had a stored key, its
+earlier binding remains dormant. Use the suggested `provider remove-key`
+command with `--if-draft <revision:sha256>` to remove that binding for the
+reviewed draft revision. A stale token refuses removal.
 
 Long API paths are shown over review pages that keep the origin in view.
 Run the review again if the terminal changes size before confirmation.
@@ -2114,13 +2116,19 @@ and `manifestSha256`. No absent value stands in for free or verified.
 
 Successful draft import and inspection return `provider` (the slug),
 `state: "draft"`, `revision` (positive integer), `createdAt` (ISO UTC),
-`definitionSha256` (hex SHA-256), `routeCount` (including the default)
+`definitionSha256` (hex SHA-256), `replaceVersion` (the guarded update token),
+`routeCount` (including the default)
 and `modelCount` (declared model entries, including distinct route memberships).
 Validation, import and inspection return `route`, `protocol` and `routeKey`
 for the proposed deployment when known. An accessible SQLite registry in
 an invalid format gets a storage or saved-draft reason. Unexpected driver
 or cleanup faults follow the existing infrastructure exit family.
 Successful `provider rebind` adds `approvalRevision` and `credentialSource`.
+A replacement includes `removedRoutes`. If a prior identifier is unsafe to
+display, the result omits it and adds `removedRouteIdentifiersOmitted: true`.
+`models explain` reads exact local model metadata. Logical registry contents
+stay read-only. SQLite can open WAL sidecars when reading an existing database.
+Known storage failures report status `failed` and exit 1.
 Draft inspection includes `routeApproval` for the current definition with
 `state` (`approved` or `expired`), `revision`, `credentialSource` and
 `approvedAt`. If a keychain binding was recorded for that approval,

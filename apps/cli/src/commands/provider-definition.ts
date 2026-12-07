@@ -1,27 +1,30 @@
-import type {
-  ProviderDraft,
-  ProviderDraftVersion,
-  StageProviderDraftResult,
-} from '@relavium/db/provider-drafts';
+import { join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
+import type { ProviderDraft, StageProviderDraftResult } from '@relavium/db/provider-drafts';
 import {
   CustomProviderIdentitySchema,
-  ProviderDigestSchema,
   ProviderIdentitySchema,
 } from '@relavium/shared/provider-definition';
 
 import { resolveHomeDir } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { projectCliError } from '../process/cli-error.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
+import { approvalRegistryState } from '../providers/approval-registry.js';
 import {
   readProviderDefinition,
   type ProviderDefinitionDiagnostic,
   type ProviderDefinitionResult,
 } from '../providers/definition-file.js';
+import { containsCredentialText } from '../providers/definition-text-safety.js';
 import {
   draftRegistryState,
+  formatDraftVersion,
+  parseDraftVersion,
   inspectProviderDraft,
   sameFileIdentity,
+  sameRegistry,
 } from '../providers/draft-registry.js';
 import { previewProviderRoute, type ProviderRoutePreview } from '../providers/route-preview.js';
 import { writeRecordLines } from '../render/records.js';
@@ -97,7 +100,7 @@ function draftSummary(draft: ProviderDraft) {
     state: 'draft',
     definitionSha256: draft.definitionSha256,
     revision: draft.revision,
-    replaceVersion: [draft.revision, draft.definitionSha256].join(':'),
+    replaceVersion: formatDraftVersion(draft),
     createdAt: draft.createdAt,
     protocol: draft.definition.protocol,
     routeCount: 1 + (draft.definition.routes?.length ?? 0),
@@ -149,22 +152,6 @@ function registryFailure(
   return EXIT_CODES.workflowFailed;
 }
 
-function parseDraftVersion(input: unknown): ProviderDraftVersion | undefined {
-  if (typeof input !== 'string' || input.length > 81) return undefined;
-  const [revisionText, digest, extra] = input.split(':');
-  if (
-    revisionText === undefined ||
-    !/^[1-9][0-9]{0,15}$/u.test(revisionText) ||
-    extra !== undefined
-  )
-    return undefined;
-  const revision = Number(revisionText);
-  const checked = ProviderDigestSchema.safeParse(digest);
-  return Number.isSafeInteger(revision) && checked.success
-    ? { revision, definitionSha256: checked.data }
-    : undefined;
-}
-
 export async function providerImportCommand(
   input: CommandInput,
   ctx: DispatchContext,
@@ -194,7 +181,7 @@ export async function providerImportCommand(
   const [
     { openLocalDb },
     { createProviderDraftStore, ProviderDraftStorageError },
-    { isOwnedStorageFailure },
+    { isOwnedStorageFailure, openExistingRegistryWriter },
     lifetime,
   ] = await Promise.all([
     import('../db/open.js'),
@@ -203,10 +190,17 @@ export async function providerImportCommand(
     import('../process/command-lifetime.js'),
   ]);
   if (ctx.invocation?.registry.termination !== undefined) return EXIT_CODES.success;
-  return lifetime.withCommandLifetime(ctx, (owned) => {
+  return lifetime.withCommandLifetime(ctx, async (owned) => {
     const home = resolveHomeDir({});
     const directory = globalConfigDir(home);
-    const previous = draftRegistryState(directory);
+    const work = owned.commandLifetime?.work;
+    if (expected !== undefined) {
+      await preparePermissionState();
+      work?.assertAdmitting();
+    }
+    const inspectRegistry = () =>
+      expected === undefined ? draftRegistryState(directory) : approvalRegistryState(directory);
+    const previous = inspectRegistry();
     if (previous.kind === 'unavailable') {
       return Promise.resolve(registryFailure(owned, action, 'commit_failed', evidence));
     }
@@ -220,22 +214,27 @@ export async function providerImportCommand(
           evidence,
         ),
       );
-    let opened: ReturnType<typeof openLocalDb>;
+    let opened: Pick<ReturnType<typeof openLocalDb>, 'db' | 'close'>;
     try {
-      opened = lifetime.acquireCommandResource(owned.commandLifetime, (capture) =>
-        openLocalDb(home, undefined, capture, {
+      opened = lifetime.acquireCommandResource(owned.commandLifetime, (capture) => {
+        if (expected !== undefined) {
+          const client = openExistingRegistryWriter(join(directory, 'history.db'), capture);
+          return { db: client.db, close: () => client.sqlite.close() };
+        }
+        return openLocalDb(home, undefined, capture, {
           io: owned.io,
           invocation: owned.invocation,
-        }),
-      );
+        });
+      });
     } catch (cause) {
-      if (owned.commandLifetime?.work.isStoppedFailure(cause) === true) throw cause;
-      if (projectCliError(cause)?.code !== 'storage_unavailable') throw cause;
+      if (work?.isStoppedFailure(cause) === true) throw cause;
+      if (!isOwnedStorageFailure(cause) && projectCliError(cause)?.code !== 'storage_unavailable')
+        throw cause;
       return Promise.resolve(registryFailure(owned, action, 'commit_failed', evidence));
     }
     try {
-      owned.commandLifetime?.work.assertAdmitting();
-      const current = draftRegistryState(directory);
+      work?.assertAdmitting();
+      const current = inspectRegistry();
       if (
         current.kind !== 'regular' ||
         (previous.parent !== undefined && !sameFileIdentity(previous.parent, current.parent)) ||
@@ -245,7 +244,26 @@ export async function providerImportCommand(
       }
       let staged: StageProviderDraftResult;
       try {
-        staged = createProviderDraftStore(opened.db).stage(result.definition, expected);
+        const store = createProviderDraftStore(opened.db);
+        staged =
+          expected === undefined
+            ? store.stage(result.definition)
+            : await store.replace(result.definition, expected, {
+                verifyRegistry: () => sameRegistry(previous, inspectRegistry()),
+                ...(work === undefined
+                  ? {}
+                  : {
+                      assertAdmitting: work.assertAdmitting,
+                      sleep: async (ms: number) => {
+                        try {
+                          await setTimeout(ms, undefined, { signal: work.signal });
+                        } catch (cause) {
+                          work.signal.throwIfAborted();
+                          throw cause;
+                        }
+                      },
+                    }),
+              });
       } catch (cause) {
         if (!(cause instanceof ProviderDraftStorageError) && !isOwnedStorageFailure(cause))
           throw cause;
@@ -289,6 +307,14 @@ export async function providerImportCommand(
               evidence,
             ),
           );
+        case 'registry_changed':
+          return refusal(
+            owned,
+            action,
+            'conflict',
+            'The local registry changed while saving. Inspect the current draft and retry.',
+            evidence,
+          );
         case 'conflict':
           return Promise.resolve(
             refusal(
@@ -305,7 +331,13 @@ export async function providerImportCommand(
           return Promise.resolve(refusedDefinition(owned, action, []));
         case 'created':
         case 'updated':
-        case 'unchanged':
+        case 'unchanged': {
+          const removed =
+            staged.kind === 'updated'
+              ? staged.removedRoutes.filter((id) => !containsCredentialText(id))
+              : [];
+          const omittedRoutes =
+            staged.kind === 'updated' && removed.length < staged.removedRoutes.length;
           if (owned.global.json) {
             writeRecordLines(owned.io, [
               {
@@ -315,7 +347,8 @@ export async function providerImportCommand(
                 valid: true,
                 diagnostics: [],
                 ...draftSummary(staged.draft),
-                ...(staged.kind === 'updated' ? { removedRoutes: staged.removedRoutes } : {}),
+                ...(staged.kind === 'updated' ? { removedRoutes: removed } : {}),
+                ...(omittedRoutes ? { removedRouteIdentifiersOmitted: true } : {}),
                 ...evidence,
               },
             ]);
@@ -329,14 +362,19 @@ export async function providerImportCommand(
                   : `Draft already saved for ${id}. Use relavium provider explain ${id} to inspect its routes.\n`,
             );
             if (staged.kind === 'updated') {
-              for (const route of staged.removedRoutes) {
+              for (const route of removed) {
                 owned.io.writeOut(
-                  `Removed route ${route}. To delete its saved key, run relavium provider remove-key ${id} --route ${route}.\n`,
+                  `Removed route ${route}. If you stored an API key for it, remove it for this revision with:\n  relavium provider remove-key ${id} --route ${route} --if-draft ${formatDraftVersion(staged.draft)}\n`,
                 );
               }
             }
+            if (omittedRoutes)
+              owned.io.writeOut(
+                'A former route identifier was omitted. Inspect local registry integrity before key cleanup.\n',
+              );
           }
-          return Promise.resolve(EXIT_CODES.success);
+          return EXIT_CODES.success;
+        }
       }
     } finally {
       if (owned.commandLifetime === undefined) opened.close();

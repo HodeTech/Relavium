@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createClient } from '@relavium/db';
+import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { readProviderDefinition } from '../providers/definition-file.js';
@@ -257,6 +258,49 @@ describe('provider draft updates', () => {
   });
 });
 
+it('omits a credential-shaped identifier removed from an earlier schema-valid draft', async () => {
+  writeFileSync(join(cwd, 'fixture.toml'), toml);
+  const initial = await invoke('import', 'fixture.toml');
+  expect(initial.code).toBe(0);
+  const checked = readProviderDefinition('fixture.toml', cwd);
+  if (!checked.valid) throw new Error('Expected the fixture definition.');
+  const synthetic = 'sk-' + 'fixtureonlyabcdefghijkl';
+  const client = createClient(join(cwd, '.relavium', 'history.db'));
+  try {
+    const store = createProviderDraftStore(client.db);
+    const saved = store.get('example-ai');
+    if (saved === undefined) throw new Error('Expected the saved draft.');
+    const changed = await store.replace(
+      {
+        ...checked.definition,
+        routes: [
+          {
+            id: synthetic,
+            protocol: 'openai-chat',
+            base_url: 'https://example.com/v1',
+            auth: { mode: 'bearer' },
+          },
+        ],
+      },
+      saved,
+      { verifyRegistry: () => true },
+    );
+    if (changed.kind !== 'updated') throw new Error('Expected the schema-valid fixture revision.');
+    const repaired = await invoke('import', 'fixture.toml', true, {
+      replace: '2:' + changed.draft.definitionSha256,
+    });
+    expect(repaired.code).toBe(0);
+    expect(repaired.out).not.toContain(synthetic);
+    expect(JSON.parse(repaired.out)).toMatchObject({
+      revision: 3,
+      removedRoutes: [],
+      removedRouteIdentifiersOmitted: true,
+    });
+  } finally {
+    client.sqlite.close();
+  }
+});
+
 describe('qualified model inspection', () => {
   async function explain(model: string, options: CommandInput['options'] = {}, json = true) {
     const output = captureIo();
@@ -315,6 +359,39 @@ routes:
     expect((await explain(qualified, { route: 'local' }, false)).out).toContain(
       'Context window  Unknown',
     );
+  });
+
+  it('separates invalid invocation from a classified registry failure', async () => {
+    const malformed = await explain('example-ai/Team/Model-1', { provider: true });
+    expect(malformed.code).toBe(2);
+    expect(JSON.parse(malformed.out)).toMatchObject({
+      status: 'refused',
+      reason: 'invalid_model_reference',
+    });
+    mkdirSync(join(cwd, '.relavium', 'history.db'), { recursive: true });
+    const failed = await explain('example-ai/Team/Model-1');
+    expect(failed).toMatchObject({ code: 1, err: '' });
+    expect(JSON.parse(failed.out)).toMatchObject({
+      status: 'failed',
+      reason: 'registry_unavailable',
+    });
+    expect((await explain('openai/gpt-5.5')).code).toBe(0);
+  });
+
+  it('escapes Unicode line separators without changing the decoded model ID', async () => {
+    const model = 'Team/Model' + '\u2028' + 'Suffix';
+    writeFileSync(
+      join(cwd, 'separator.yaml'),
+      yaml.replace('Team/Model-1', '"Team/Model\\u2028Suffix"'),
+    );
+    expect((await invoke('import', 'separator.yaml')).code).toBe(0);
+    const machine = await explain('example-ai/' + model);
+    expect(machine.code).toBe(0);
+    expect(JSON.parse(machine.out)).toMatchObject({ reference: { model } });
+    expect(machine.out).not.toContain('\u2028');
+    const human = await explain('example-ai/' + model, {}, false);
+    expect(human.out).not.toContain('\u2028');
+    expect(human.out).toContain('Team/Model' + String.fromCharCode(92) + 'u2028Suffix');
   });
 
   it('does not borrow shipped metadata from another provider or create a local registry', async () => {

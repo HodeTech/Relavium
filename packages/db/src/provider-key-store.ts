@@ -6,6 +6,7 @@ import type { Db, TxDb } from './client.js';
 import {
   inspectProviderDraftSnapshot,
   ProviderDraftStorageError,
+  type ProviderDraftVersion,
   type ProviderRouteApproval,
 } from './provider-draft-store.js';
 import { custodySchemaReady, safeKeyRevision, verifyKeyId } from './provider-key-evidence.js';
@@ -310,8 +311,17 @@ export function createProviderKeyStore(
     revoke(
       target: ProviderKeyVersion,
       guards: KeyGuards,
+      expectedDraft?: ProviderDraftVersion,
     ): Promise<KeyChange<{ readonly kind: 'revoked' | 'unchanged' }>> {
       return mutate(guards, (tx) => {
+        if (expectedDraft !== undefined) {
+          const draft = inspectProviderDraftSnapshot(tx, target.provider)?.draft;
+          if (
+            draft?.revision !== expectedDraft.revision ||
+            draft.definitionSha256 !== expectedDraft.definitionSha256
+          )
+            return { kind: 'conflict' };
+        }
         if (currentWriter(tx, target) !== undefined) return { kind: 'write_in_progress' };
         const binding = currentBinding(tx, target);
         if (

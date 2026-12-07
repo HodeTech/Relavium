@@ -6,7 +6,7 @@ export function containsProviderCredentialText(definition: ProviderDefinitionV1)
   return containsCredentialText(definition);
 }
 
-function containsCredentialText(value: unknown): boolean {
+export function containsCredentialText(value: unknown): boolean {
   if (typeof value === 'string') return scrubSecrets(value) !== value;
   return (
     value !== null && typeof value === 'object' && Object.values(value).some(containsCredentialText)

@@ -1,7 +1,32 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, type BigIntStats } from 'node:fs';
 import { join } from 'node:path';
-import type { ProviderDraft, ProviderRouteApproval } from '@relavium/db/provider-drafts';
+import type {
+  ProviderDraft,
+  ProviderDraftVersion,
+  ProviderRouteApproval,
+} from '@relavium/db/provider-drafts';
+import { ProviderDigestSchema } from '@relavium/shared/provider-definition';
+
+export function parseDraftVersion(input: unknown): ProviderDraftVersion | undefined {
+  if (typeof input !== 'string' || input.length > 81) return undefined;
+  const [revisionText, digest, extra] = input.split(':');
+  if (
+    revisionText === undefined ||
+    !/^[1-9][0-9]{0,15}$/u.test(revisionText) ||
+    extra !== undefined
+  )
+    return undefined;
+  const revision = Number(revisionText);
+  const checked = ProviderDigestSchema.safeParse(digest);
+  return Number.isSafeInteger(revision) && checked.success
+    ? { revision, definitionSha256: checked.data }
+    : undefined;
+}
+
+export function formatDraftVersion(draft: ProviderDraftVersion): string {
+  return `${draft.revision}:${draft.definitionSha256}`;
+}
 
 export const HISTORY_SIDECARS = ['-wal', '-shm', '-journal'];
 

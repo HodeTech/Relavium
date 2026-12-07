@@ -113,6 +113,31 @@ describe('provider key custody persistence', () => {
     }
   });
 
+  it('refuses revocation if the draft changes after the removal confirmation was prepared', async () => {
+    await withKeys(async (first, second, target, setup) => {
+      const write = await first.reserve(target, guards);
+      if (write.kind !== 'reserved') throw new Error('Expected a write intent.');
+      expect(await first.publish(write.write, guards)).toMatchObject({ revision: 1 });
+      const drafts = createProviderDraftStore(setup.db);
+      const original = drafts.get(definition.id);
+      if (original === undefined) throw new Error('Expected the original draft.');
+      const changed = await drafts.replace({ ...definition, name: 'Updated AI' }, original, {
+        verifyRegistry: () => true,
+      });
+      if (changed.kind !== 'updated') throw new Error('Expected a revised draft.');
+      const targetBinding = {
+        ...target,
+        expectedLatestRevision: 1,
+        expectedBindingRevision: 1,
+      };
+      expect(await second.revoke(targetBinding, guards, original)).toEqual({ kind: 'conflict' });
+      expect(first.inspect(target).binding).toMatchObject({ revision: 1 });
+      expect(await second.revoke(targetBinding, guards, changed.draft)).toEqual({
+        kind: 'revoked',
+      });
+    });
+  });
+
   it('rejects an absent-state challenge after an intervening publish and revoke', async () => {
     await withKeys(async (first, second, target) => {
       const reserved = await second.reserve(target, guards);

@@ -53,7 +53,8 @@ export type StageProviderDraftResult =
         | 'legacy_provider'
         | 'draft_not_found'
         | 'conflict'
-        | 'invalid_definition';
+        | 'invalid_definition'
+        | 'registry_changed';
     };
 
 export interface ProviderRouteApproval {
@@ -79,6 +80,10 @@ interface ApproveRouteGuards {
   readonly verifyPolicy?: (authority: PolicyAuthority) => boolean;
   readonly sleep?: AsyncBusyRetryOptions['sleep'];
 }
+
+type DraftReplacementGuards = Pick<ApproveRouteGuards, 'assertAdmitting' | 'sleep'> & {
+  readonly verifyRegistry: () => boolean;
+};
 
 // Canonical JSON can expand whitespace escapes from the bounded TOML or YAML.
 const MAX_DRAFT_JSON_BYTES = 1024 * 1024;
@@ -324,6 +329,86 @@ function saveRouteApproval(
   return { kind: 'approved', approval };
 }
 
+/** Validation is done once and then the complete proposal is reused across lock attempts. */
+function prepareDraftWrite(
+  db: Db,
+  input: unknown,
+  createdAt: number,
+  expected?: ProviderDraftVersion,
+  verifyRegistry?: () => boolean,
+): () => StageProviderDraftResult {
+  if (
+    expected !== undefined &&
+    (!Number.isSafeInteger(expected.revision) ||
+      expected.revision < 1 ||
+      !ProviderDigestSchema.safeParse(expected.definitionSha256).success)
+  )
+    return () => ({ kind: 'invalid_definition' });
+  const definition = ProviderDefinitionV1Schema.safeParse(input);
+  if (!definition.success) return () => ({ kind: 'invalid_definition' });
+  const providerId = definition.data.id;
+  if (!CustomProviderIdentitySchema.safeParse(providerId).success)
+    return () => ({ kind: 'reserved_id' });
+  const definitionJson = canonicalJson(definition.data);
+  if (Buffer.byteLength(definitionJson, 'utf8') > MAX_DRAFT_JSON_BYTES)
+    return () => ({ kind: 'invalid_definition' });
+  const definitionSha256 = sha256(definitionJson);
+  return () =>
+    db.transaction(
+      (tx): StageProviderDraftResult => {
+        if (verifyRegistry?.() === false) return { kind: 'registry_changed' };
+        const legacy = tx
+          .select({ id: llmProviders.id })
+          .from(llmProviders)
+          .where(eq(llmProviders.name, providerId))
+          .get();
+        if (legacy !== undefined) return { kind: 'legacy_provider' };
+        const existing = tx
+          .select(draftColumns)
+          .from(providerDefinitionDrafts)
+          .where(eq(providerDefinitionDrafts.providerId, providerId))
+          .get();
+        if (existing !== undefined) {
+          const draft = readDraft(existing);
+          if (
+            expected !== undefined &&
+            (expected.revision !== draft.revision ||
+              expected.definitionSha256 !== draft.definitionSha256)
+          )
+            return { kind: 'conflict' };
+          if (existing.definitionJson === definitionJson) return { kind: 'unchanged', draft };
+          if (expected === undefined) return { kind: 'conflict' };
+          const revision = draft.revision + 1;
+          const settings = { revision, definitionJson, definitionSha256 };
+          const updated = readDraft({ ...existing, ...settings });
+          tx.update(providerDefinitionDrafts)
+            .set(settings)
+            .where(eq(providerDefinitionDrafts.providerId, providerId))
+            .run();
+          const configured = new Set(updated.definition.routes?.map(({ id }) => id));
+          const removedRoutes = (draft.definition.routes ?? [])
+            .map(({ id }) => id)
+            .filter((id) => !configured.has(id))
+            .sort();
+          return { kind: 'updated', draft: updated, removedRoutes };
+        }
+        if (expected !== undefined) return { kind: 'draft_not_found' };
+        const row = {
+          providerId,
+          schemaVersion: definition.data.schema_version,
+          revision: 1,
+          definitionJson,
+          definitionSha256,
+          createdAt,
+        };
+        const draft = readDraft(row);
+        tx.insert(providerDefinitionDrafts).values(row).run();
+        return { kind: 'created', draft };
+      },
+      { behavior: 'immediate' },
+    );
+}
+
 /** Store portable proposals separately from the existing executable provider registry. */
 export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
   const owned = <Value>(operation: () => Value): Value =>
@@ -399,80 +484,27 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
     get(providerId: string): ProviderDraft | undefined {
       return owned(() => currentDraft(db, providerId));
     },
-    stage(input: unknown, expected?: ProviderDraftVersion): StageProviderDraftResult {
-      if (
-        expected !== undefined &&
-        (!Number.isSafeInteger(expected.revision) ||
-          expected.revision < 1 ||
-          !ProviderDigestSchema.safeParse(expected.definitionSha256).success)
-      )
-        return { kind: 'invalid_definition' };
-      const definition = ProviderDefinitionV1Schema.safeParse(input);
-      if (!definition.success) return { kind: 'invalid_definition' };
-      const providerId = definition.data.id;
-      if (!CustomProviderIdentitySchema.safeParse(providerId).success)
-        return { kind: 'reserved_id' };
-      const definitionJson = canonicalJson(definition.data);
-      if (Buffer.byteLength(definitionJson, 'utf8') > MAX_DRAFT_JSON_BYTES)
-        return { kind: 'invalid_definition' };
-      const definitionSha256 = sha256(definitionJson);
-      const createdAt = now();
-      const write = (): StageProviderDraftResult =>
-        withBusyRetry(() =>
-          db.transaction(
-            (tx): StageProviderDraftResult => {
-              const legacy = tx
-                .select({ id: llmProviders.id })
-                .from(llmProviders)
-                .where(eq(llmProviders.name, providerId))
-                .get();
-              if (legacy !== undefined) return { kind: 'legacy_provider' };
-              const existing = tx
-                .select(draftColumns)
-                .from(providerDefinitionDrafts)
-                .where(eq(providerDefinitionDrafts.providerId, providerId))
-                .get();
-              if (existing !== undefined) {
-                const draft = readDraft(existing);
-                if (
-                  expected !== undefined &&
-                  (expected.revision !== draft.revision ||
-                    expected.definitionSha256 !== draft.definitionSha256)
-                )
-                  return { kind: 'conflict' };
-                if (existing.definitionJson === definitionJson) return { kind: 'unchanged', draft };
-                if (expected === undefined) return { kind: 'conflict' };
-                const revision = draft.revision + 1;
-                const settings = { revision, definitionJson, definitionSha256 };
-                const updated = readDraft({ ...existing, ...settings });
-                tx.update(providerDefinitionDrafts)
-                  .set(settings)
-                  .where(eq(providerDefinitionDrafts.providerId, providerId))
-                  .run();
-                const configured = new Set(updated.definition.routes?.map(({ id }) => id));
-                const removedRoutes = (draft.definition.routes ?? [])
-                  .map(({ id }) => id)
-                  .filter((id) => !configured.has(id))
-                  .sort();
-                return { kind: 'updated', draft: updated, removedRoutes };
-              }
-              if (expected !== undefined) return { kind: 'draft_not_found' };
-              const row = {
-                providerId,
-                schemaVersion: definition.data.schema_version,
-                revision: 1,
-                definitionJson,
-                definitionSha256,
-                createdAt,
-              };
-              const draft = readDraft(row);
-              tx.insert(providerDefinitionDrafts).values(row).run();
-              return { kind: 'created', draft };
-            },
-            { behavior: 'immediate' },
-          ),
-        );
-      return owned(write);
+    stage(input: unknown): StageProviderDraftResult {
+      const attempt = prepareDraftWrite(db, input, now());
+      return owned(() => withBusyRetry(attempt));
+    },
+    async replace(
+      input: unknown,
+      expected: ProviderDraftVersion,
+      guards: DraftReplacementGuards,
+    ): Promise<StageProviderDraftResult> {
+      const attempt = prepareDraftWrite(db, input, now(), expected, guards.verifyRegistry);
+      return withBusyRetryAsync(
+        () => {
+          guards.assertAdmitting?.();
+          return owned(attempt);
+        },
+        {
+          maxAttempts: 8,
+          baseDelayMs: 40,
+          ...(guards.sleep === undefined ? {} : { sleep: guards.sleep }),
+        },
+      );
     },
   };
 }

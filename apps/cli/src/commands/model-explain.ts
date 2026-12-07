@@ -24,7 +24,8 @@ function refuse(
   code: ExitCode = EXIT_CODES.invalidInvocation,
 ): ExitCode {
   if (ctx.global.json) {
-    writeRecordLines(ctx.io, [{ ...record, status: 'refused', reason, message, ...detail }]);
+    const status = code === EXIT_CODES.workflowFailed ? 'failed' : 'refused';
+    writeRecordLines(ctx.io, [{ ...record, status, reason, message, ...detail }]);
   } else {
     ctx.io.writeErr(message + '\n');
   }
@@ -42,14 +43,20 @@ interface ModelExplanation {
   readonly replacement?: QualifiedModelReference;
 }
 
+function displayReference({ provider, model }: QualifiedModelReference): string {
+  return sanitizeInline(provider + '/' + model).replace(/[\u2028\u2029]/gu, (separator) =>
+    separator === '\u2028' ? '\\u2028' : '\\u2029',
+  );
+}
+
 function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [{ ...record, status: 'ok', ...explanation }]);
     return EXIT_CODES.success;
   }
-  const { provider, model } = explanation.reference;
+  const { provider } = explanation.reference;
   const { route, source, contextTokens, maxOutputTokens, lifecycle, replacement } = explanation;
-  ctx.io.writeOut(sanitizeInline(provider + '/' + model) + '\n');
+  ctx.io.writeOut(displayReference(explanation.reference) + '\n');
   if (source === 'operator-draft') {
     ctx.io.writeOut('Route ' + route + ' · Local draft · Revision ' + explanation.revision + '\n');
     ctx.io.writeOut('Model limits shown here are declared by the operator.\n');
@@ -60,11 +67,7 @@ function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
   ctx.io.writeOut('Maximum output  ' + (maxOutputTokens ?? 'Unknown') + '\n');
   if (lifecycle !== undefined) ctx.io.writeOut('Lifecycle  ' + lifecycle + '\n');
   if (replacement !== undefined)
-    ctx.io.writeOut(
-      'Suggested replacement  ' +
-        sanitizeInline(replacement.provider + '/' + replacement.model) +
-        '\n',
-    );
+    ctx.io.writeOut('Suggested replacement  ' + displayReference(replacement) + '\n');
   if (source === 'operator-draft') {
     ctx.io.writeOut(
       'Inspect this connection with relavium provider explain ' +
@@ -83,10 +86,9 @@ export async function modelExplainCommand(
   ctx: DispatchContext,
 ): Promise<ExitCode> {
   const suppliedProvider = input.options['provider'];
-  const reference = parseQualifiedModelReference(
-    input.positionals[0] ?? '',
-    typeof suppliedProvider === 'string' ? suppliedProvider : undefined,
-  );
+  if (suppliedProvider !== undefined && typeof suppliedProvider !== 'string')
+    return refuse(ctx, 'invalid_model_reference', 'Use an exact provider ID with --provider.');
+  const reference = parseQualifiedModelReference(input.positionals[0] ?? '', suppliedProvider);
   if (reference === undefined) {
     return refuse(
       ctx,
@@ -146,7 +148,7 @@ export async function modelExplainCommand(
       inspected.kind,
       'The local provider registry could not be read. Inspect its storage and retry.',
       {},
-      EXIT_CODES.infrastructureFailed,
+      EXIT_CODES.workflowFailed,
     );
 
   const { draft } = inspected;
@@ -156,7 +158,7 @@ export async function modelExplainCommand(
       'invalid_saved_draft',
       'The local provider draft failed its integrity checks. Inspect its storage and retry.',
       {},
-      EXIT_CODES.infrastructureFailed,
+      EXIT_CODES.workflowFailed,
     );
   const models = (draft.definition.models ?? []).filter(({ id }) => id === reference.model);
   const routes = models.map((model) => model.route ?? 'default').sort();

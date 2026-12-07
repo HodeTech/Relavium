@@ -62,6 +62,36 @@ describe('provider draft registry', () => {
     });
   });
 
+  it('rechecks registry identity under the acquired lock after a contended edit', async () => {
+    await withRegistry(async (left, right) => {
+      right.sqlite.pragma('busy_timeout = 0');
+      const first = createProviderDraftStore(left.db, now);
+      const second = createProviderDraftStore(right.db, now);
+      const original = first.stage(proposal);
+      if (original.kind !== 'created') throw new Error('Expected a saved draft.');
+      let current = true;
+      let delays = 0;
+      left.sqlite.exec('BEGIN IMMEDIATE');
+      try {
+        const revised = { ...proposal, name: 'Revised provider' };
+        const change = await second.replace(revised, original.draft, {
+          verifyRegistry: () => current,
+          sleep: () => {
+            delays += 1;
+            current = false;
+            left.sqlite.exec('ROLLBACK');
+            return Promise.resolve();
+          },
+        });
+        expect(change).toEqual({ kind: 'registry_changed' });
+        expect(delays).toBe(1);
+        expect(first.get(proposal.id)).toEqual(original.draft);
+      } finally {
+        if (left.sqlite.inTransaction) left.sqlite.exec('ROLLBACK');
+      }
+    });
+  });
+
   it('reserves built-in and historical provider IDs and preserves legacy rows', async () => {
     await withRegistry((left, right) => {
       const registered = createProviderStore(left.db, { uuid: () => 'legacy-id', now });

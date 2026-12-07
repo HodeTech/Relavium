@@ -198,6 +198,7 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
     expect(discoverCommands(['provider', 'remove-key']).commands[0]?.options).toMatchObject([
       { binding: 'force', spellings: ['--force'] },
       { binding: 'route', spellings: ['--route'] },
+      { binding: 'ifDraft', spellings: ['--if-draft'] },
     ]);
   });
 

@@ -337,9 +337,18 @@ const cases: readonly Case[] = [
   },
   {
     id: 'provider.remove-key',
-    argv: ['provider', 'remove-key', 'example-ai', '--route', 'eu', '--force'],
+    argv: [
+      'provider',
+      'remove-key',
+      'example-ai',
+      '--route',
+      'eu',
+      '--force',
+      '--if-draft',
+      '2:' + 'a'.repeat(64),
+    ],
     positionals: ['example-ai'],
-    options: { route: 'eu', force: true },
+    options: { route: 'eu', force: true, ifDraft: '2:' + 'a'.repeat(64) },
   },
   {
     id: 'provider.test',

@@ -986,7 +986,11 @@ function providerKeyExecutor(action: 'set-key' | 'remove-key'): CommandExecutor 
   return async (input, ctx) => {
     const name = reqPositional(input, 0, 'name');
     if (KNOWN_PROVIDER_IDS.some((id) => id === name)) {
-      if (input.options['route'] !== undefined || input.options['bindingPolicy'] !== undefined)
+      if (
+        input.options['route'] !== undefined ||
+        input.options['bindingPolicy'] !== undefined ||
+        input.options['ifDraft'] !== undefined
+      )
         throw new CliError(
           'invalid_invocation',
           'Route options apply to imported custom providers.',
