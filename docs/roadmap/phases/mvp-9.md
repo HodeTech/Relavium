@@ -793,8 +793,10 @@ tracks provider-governed admission and account information for uncapped BYOK.
   published identity and capabilities.
 
 The EVREN catalog qualification authorizes text streaming and terminal token
-usage for the exact `gemma-4-31b` deployment. Other listed EVREN deployments
-retain their metadata and need their own stream qualification. The bundled
+usage for the exact `gemma-4-31b` and `deepseek-v4.1-flash` deployments.
+The DeepSeek check completed its text stream and reported terminal usage
+under the same approved route. The other three listed EVREN deployments
+retain their metadata and need exact stream qualification. The bundled
 setup uses the reviewed Pages deployment selection with the new catalog
 source metadata. Public publication and production signed rate authority have
 their own release checks.

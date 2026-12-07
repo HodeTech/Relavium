@@ -1,5 +1,5 @@
 {
-  "sourceCommit": "a5ed37b1b9d28ce3f7d471734dd3c30c273635cf",
+  "sourceCommit": "b7a2733b2ec41aeaf81570439563654317d640c1",
   "publicationCommit": "8716d454ac2344673428f3c50dd834646750b6f1",
   "providers": [
     {
@@ -964,10 +964,21 @@
             "usage_layout": "evren"
           },
           "model": "gemma-4-31b"
+        },
+        {
+          "compat": {
+            "error_profile": "evren",
+            "stream_usage": "include_usage",
+            "usage_layout": "evren"
+          },
+          "model": "deepseek-v4.1-flash"
         }
       ],
       "models": [
         {
+          "capabilities": {
+            "streaming": true
+          },
           "id": "deepseek-v4.1-flash",
           "kind": "chat",
           "limits": {
