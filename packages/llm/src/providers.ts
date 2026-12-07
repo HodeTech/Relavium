@@ -3,6 +3,9 @@ import type { ProviderKind } from '@relavium/shared';
 import { createAnthropicAdapter } from './adapters/anthropic.js';
 import { createGeminiAdapter } from './adapters/gemini.js';
 import { createOpenAiAdapter, endpointKindFor } from './adapters/openai.js';
+import { createOpenAiResponsesAdapter } from './adapters/openai-responses.js';
+import { createProfiledChatAdapter } from './adapters/profiled-chat.js';
+import type { ProfiledRouteBinding } from './adapters/profiled-route-call.js';
 import type { ProviderFetch } from './adapters/invocation-work.js';
 import type { LlmProvider, BuiltInProviderId } from './types.js';
 import type { EndpointKind } from './output-cap.js';
@@ -72,4 +75,17 @@ export function createCustomOpenAiProvider(deps: {
 /** Match adapter routing without constructing an adapter or opening credentials. */
 export function configuredEndpointKind(id: BuiltInProviderId, baseUrl?: string): EndpointKind {
   return id === 'openai' || id === 'deepseek' ? endpointKindFor(id, baseUrl) : 'official';
+}
+
+/** Build a portable adapter with the exact host-reviewed profile and transport. */
+export function createProfiledProvider(binding: ProfiledRouteBinding): LlmProvider | undefined {
+  switch (binding.profile.protocol) {
+    case 'openai-chat':
+      return createProfiledChatAdapter(binding);
+    case 'openai-responses':
+      return createOpenAiResponsesAdapter(binding);
+    case 'anthropic-messages':
+    case 'gemini':
+      return undefined;
+  }
 }

@@ -1048,7 +1048,34 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
   ['provider.add', providerExecutor(buildProviderAddArgs)],
   ['provider.set-key', providerKeyExecutor('set-key')],
   ['provider.remove-key', providerKeyExecutor('remove-key')],
-  ['provider.test', providerExecutor(buildProviderTestArgs)],
+  [
+    'provider.test',
+    async (input, ctx) => {
+      const name = reqPositional(input, 0, 'name');
+      if (KNOWN_PROVIDER_IDS.some((id) => id === name)) {
+        if (input.options['route'] !== undefined || input.options['bindingPolicy'] !== undefined)
+          throw new CliError(
+            'invalid_invocation',
+            'Route options apply to imported custom providers.',
+          );
+        return providerExecutor(buildProviderTestArgs)(input, ctx);
+      }
+      if (input.options['model'] !== undefined)
+        throw new CliError(
+          'invalid_invocation',
+          'Test the custom route without --model to verify its listing.',
+        );
+      const { providerRouteDiscoveryCommand } = await import('./provider-route-discovery.js');
+      return providerRouteDiscoveryCommand('provider test', input, ctx);
+    },
+  ],
+  [
+    'provider.refresh',
+    async (input, ctx) => {
+      const { providerRouteDiscoveryCommand } = await import('./provider-route-discovery.js');
+      return providerRouteDiscoveryCommand('provider refresh', input, ctx);
+    },
+  ],
   [
     'provider.validate',
     async (input, ctx) => {

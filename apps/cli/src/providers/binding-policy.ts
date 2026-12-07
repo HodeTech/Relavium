@@ -126,6 +126,9 @@ export function inspectProviderBindingPolicy(
       policySha256: createHash('sha256').update(bytes).digest('hex'),
       expiresAt,
       operations: binding.allow_operations,
+      ...(binding.intranet_addresses === undefined
+        ? {}
+        : { intranetAddresses: binding.intranet_addresses }),
     },
   };
 }

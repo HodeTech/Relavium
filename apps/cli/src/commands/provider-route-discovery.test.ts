@@ -1,0 +1,262 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createProviderObservationStore, openReadOnlyClient } from '@relavium/db';
+import { describe, expect, it, vi } from 'vitest';
+
+import { globalConfigDir } from '../config/paths.js';
+import { admitProviderRoute } from '../providers/approved-route.js';
+import { readProviderDefinition } from '../providers/definition-file.js';
+import { buildProviderRouteAdapter } from '../providers/route-adapter.js';
+import { previewProviderRoute } from '../providers/route-preview.js';
+import { captureIo } from '../test-support.js';
+import type { CommandInput } from './input.js';
+import { executeLazyCommand } from './lazy-dispatch.js';
+
+describe.skipIf(process.platform === 'win32')('approved local provider journey', () => {
+  it('imports and approves the literal route, probes real chat, and preserves last good discovery', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-approved-discovery-'));
+    const workspace = join(home, 'work');
+    const directory = globalConfigDir(home);
+    mkdirSync(join(workspace, '.git'), { recursive: true });
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    const provider = 'local-fixture';
+    const model = 'Lab/Chat-V1';
+    const ambient = 'synthetic-never-forwarded';
+    const seen: {
+      method: string | undefined;
+      path: string | undefined;
+      auth: string | undefined;
+    }[] = [];
+    const requests: unknown[] = [];
+    let invalidList = false;
+    const server = createServer((request, response) => {
+      seen.push({ method: request.method, path: request.url, auth: request.headers.authorization });
+      if (request.url === '/v1/models') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            data: invalidList
+              ? [{ id: 'Lab/Partial' }, { id: '../unsafe' }]
+              : [
+                  {
+                    id: model,
+                    display_name: 'Local fixture',
+                    limits: { context: 4096, output: 256 },
+                  },
+                ],
+          }),
+        );
+        return;
+      }
+      if (request.url === '/v1/chat/completions') {
+        const frames: Buffer[] = [];
+        request.on('data', (chunk: Buffer) => frames.push(chunk));
+        request.on('end', () => {
+          const parsed: unknown = JSON.parse(Buffer.concat(frames).toString('utf8'));
+          requests.push(parsed);
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(
+            JSON.stringify({
+              id: 'fixture-reply',
+              model,
+              choices: [
+                {
+                  index: 0,
+                  finish_reason: 'stop',
+                  message: { role: 'assistant', content: 'pong' },
+                },
+              ],
+              usage: { prompt_tokens: 8, completion_tokens: 3, total_tokens: 11 },
+            }),
+          );
+        });
+        return;
+      }
+      response.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+
+    const run = async (id: string, value: string, options: CommandInput['options'] = {}) => {
+      const captured = captureIo({ RELAVIUM_PROVIDER_LOCAL_FIXTURE_API_KEY: ambient });
+      const code = await executeLazyCommand(
+        id,
+        { positionals: [value], options },
+        {
+          io: captured.io,
+          global: {
+            cwd: workspace,
+            json: true,
+            color: false,
+            configPath: undefined,
+            verbosity: 'normal',
+          },
+        },
+      );
+      expect(captured.err()).toBe('');
+      expect(captured.out()).not.toContain(ambient);
+      const result: unknown = JSON.parse(captured.out());
+      return { code, result };
+    };
+    try {
+      const address = server.address();
+      if (address === null || typeof address === 'string')
+        throw new Error('Missing local fixture.');
+      const file = join(workspace, 'provider.toml');
+      writeFileSync(
+        file,
+        `schema_version = 1
+id = "${provider}"
+name = "Local fixture"
+protocol = "openai-chat"
+base_url = "http://127.0.0.1:${address.port}/v1"
+[auth]
+mode = "none"
+[discovery]
+enabled = true
+[discovery.field_map]
+context_tokens = "/limits/context"
+max_output_tokens = "/limits/output"
+[[models]]
+id = "${model}"
+kind = "chat"
+[models.limits]
+context_tokens = 4096
+max_output_tokens = 256
+[models.capabilities]
+streaming = true
+`,
+        { mode: 0o600 },
+      );
+      const recipe = readProviderDefinition(file, workspace);
+      if (!recipe.valid) throw new Error('Invalid fixture definition.');
+      const route = previewProviderRoute(recipe.definition);
+      if (route === undefined) throw new Error('Missing reviewed destination.');
+      const policyFile = join(home, 'binding.toml');
+      writeFileSync(
+        policyFile,
+        `schema_version = 1
+[[bindings]]
+provider = "${provider}"
+route = "default"
+route_key = "${route.routeKey}"
+definition_sha256 = "${recipe.definitionSha256}"
+credential_source = "none"
+expires_at = "2090-01-01T00:00:00Z"
+allow_operations = ["bind", "discover", "probe"]
+`,
+        { mode: 0o600 },
+      );
+      const options = { bindingPolicy: policyFile };
+      expect(await run('provider.import', file)).toMatchObject({ code: 0 });
+      expect(await run('provider.refresh', provider, options)).toMatchObject({
+        code: 2,
+        result: { reason: 'route_not_approved' },
+      });
+      expect(seen).toHaveLength(0);
+      expect(await run('provider.rebind', provider, options)).toMatchObject({ code: 0 });
+      expect(await run('provider.test', provider)).toMatchObject({
+        code: 2,
+        result: { reason: 'policy_required' },
+      });
+      expect(seen).toHaveLength(0);
+      expect(await run('provider.test', provider, options)).toMatchObject({
+        code: 0,
+        result: { status: 'complete', modelCount: 1 },
+      });
+      expect(await run('provider.refresh', provider, options)).toMatchObject({
+        code: 0,
+        result: {
+          status: 'complete',
+          saved: true,
+          models: [
+            {
+              id: model,
+              name: 'Local fixture',
+              contextTokens: 4096,
+              maxOutputTokens: 256,
+            },
+          ],
+        },
+      });
+
+      const admitted = admitProviderRoute({
+        provider,
+        route: 'default',
+        home,
+        directory,
+        cwd: workspace,
+        operation: 'probe',
+        policyFile,
+        env: { RELAVIUM_PROVIDER_LOCAL_FIXTURE_API_KEY: ambient },
+      });
+      const adapter = buildProviderRouteAdapter(admitted, model);
+      if (adapter === undefined) throw new Error('Fixture adapter is unavailable.');
+      expect(adapter.contextLimit?.(model)).toBe(4096);
+      const req = {
+        model,
+        messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'ping' }] }],
+        maxTokens: 16,
+      };
+      await expect(adapter.generate({ ...req, maxTokens: 257 }, ambient)).rejects.toMatchObject({
+        llmError: { kind: 'bad_request' },
+      });
+      await expect(adapter.generate(req, ambient)).resolves.toMatchObject({
+        content: [{ type: 'text', text: 'pong' }],
+        stopReason: 'stop',
+      });
+      expect(requests).toEqual([
+        {
+          model,
+          messages: [{ role: 'user', content: 'ping' }],
+          max_tokens: 16,
+          stream: false,
+        },
+      ]);
+
+      invalidList = true;
+      expect(await run('provider.refresh', provider, options)).toMatchObject({
+        code: 1,
+        result: { status: 'partial', reason: 'invalid_response' },
+      });
+      const read = openReadOnlyClient(join(directory, 'history.db'));
+      try {
+        const stored = createProviderObservationStore(read.db).load({
+          providerUuid: admitted.providerUuid,
+          routeId: 'default',
+          approvalRevision: admitted.approvalRevision,
+          bindingRevision: 0,
+        });
+        expect(stored).toMatchObject({
+          refresh: { status: 'partial' },
+          models: [{ id: model, contextTokens: 4096 }],
+        });
+        expect(typeof stored?.refresh.lastCompleteAt).toBe('number');
+      } finally {
+        read.sqlite.close();
+      }
+      expect(seen).toEqual([
+        { method: 'GET', path: '/v1/models', auth: undefined },
+        { method: 'GET', path: '/v1/models', auth: undefined },
+        { method: 'POST', path: '/v1/chat/completions', auth: undefined },
+        { method: 'GET', path: '/v1/models', auth: undefined },
+      ]);
+
+      writeFileSync(policyFile, '# replaced policy\n', { mode: 0o600 });
+      await expect(adapter.generate(req, ambient)).rejects.toMatchObject({
+        llmError: { kind: 'unknown', retryable: false },
+      });
+      expect(seen).toHaveLength(4);
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});

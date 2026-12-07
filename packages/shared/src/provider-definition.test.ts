@@ -6,6 +6,7 @@ import {
   ProviderIdentitySchema,
   QualifiedModelReferenceSchema,
   providerDefinitionV1JsonSchema,
+  resolveProviderProfile,
 } from './provider-definition.js';
 
 const definition = {
@@ -115,6 +116,56 @@ describe('portable provider definitions v1 (ADR-0186)', () => {
       ['routes', 0, 'compat', 'error_profile'],
       ['model_overrides', 0, 'compat', 'reasoning_control'],
     ]);
+  });
+
+  it('applies preset, provider, route and exact model compatibility in order', () => {
+    const parsed = ProviderDefinitionV1Schema.parse({
+      ...definition,
+      preset: 'openai-official-chat-v1',
+      compat: { system_role: 'developer', parallel_tools: 'omit' },
+      routes: [
+        {
+          id: 'secondary',
+          protocol: 'openai-chat',
+          base_url: 'https://secondary.example.com/v1',
+          auth: { mode: 'bearer' },
+          compat: { system_role: 'system', stream_usage: 'omit' },
+        },
+        {
+          id: 'responses',
+          protocol: 'openai-responses',
+          base_url: 'https://other.example.com/v1',
+          auth: { mode: 'api-key' },
+        },
+      ],
+      model_overrides: [{ model: 'Team/Model-1', compat: { output_field: 'max_tokens' } }],
+    });
+    expect(resolveProviderProfile(parsed, 'default', 'Team/model-1')).toMatchObject({
+      compat: {
+        system_role: 'developer',
+        output_field: 'max_completion_tokens',
+        parallel_tools: 'omit',
+      },
+    });
+    const named = resolveProviderProfile(parsed, 'secondary', 'Team/Model-1');
+    expect(named).toMatchObject({
+      route: 'secondary',
+      preset: 'openai-official-chat-v1',
+      compat: { system_role: 'system', output_field: 'max_tokens', stream_usage: 'omit' },
+    });
+    expect(Object.isFrozen(named)).toBe(true);
+    expect(Object.isFrozen(named?.compat)).toBe(true);
+    // A discovered model can have a provider-local override that is incompatible
+    // with the selected protocol. Reject the merged result before wire preparation.
+    expect(resolveProviderProfile(parsed, 'responses', 'Team/Model-1')).toBeUndefined();
+    const responses = resolveProviderProfile(parsed, 'responses', 'Team/model-1');
+    expect(responses).toMatchObject({
+      preset: 'openai-responses-stateless-v1',
+      compat: { usage_layout: 'responses', parallel_tools: 'boolean' },
+    });
+    expect(responses?.compat).not.toHaveProperty('system_role');
+    expect(resolveProviderProfile(parsed, 'missing')).toBeUndefined();
+    expect(resolveProviderProfile(parsed, 'default', 'Team/../Model-1')).toBeUndefined();
   });
 
   it('preserves an identical opaque model ID on distinct routes', () => {

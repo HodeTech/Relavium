@@ -851,6 +851,26 @@ function toOpenAiMessages(
   }
 }
 
+/** Lower reviewed Chat Completions messages using the same role and tool mapping as built-ins. */
+export function profiledChatMessages(
+  request: LlmRequest,
+  provider: ProviderId,
+  systemRole: 'system' | 'developer',
+  textParts: boolean,
+): readonly object[] {
+  assertToolResultMediaSupported(provider, request);
+  const serialize = (message: OpenAI.ChatCompletionMessageParam): object =>
+    textParts && 'content' in message && typeof message.content === 'string'
+      ? { ...message, content: [{ type: 'text', text: message.content }] }
+      : message;
+  const messages = request.messages.flatMap((message) =>
+    toOpenAiMessages(message, provider).map(serialize),
+  );
+  return request.system === undefined
+    ? messages
+    : [serialize({ role: systemRole, content: request.system }), ...messages];
+}
+
 function toOpenAiTool(toolDef: ToolDef): OpenAI.ChatCompletionTool {
   const wire = toWire(toolDef, 'openai');
   if (!('function' in wire)) {

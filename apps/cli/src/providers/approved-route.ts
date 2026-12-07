@@ -1,0 +1,274 @@
+import { join } from 'node:path';
+import {
+  isOwnedStorageFailure,
+  openReadOnlyClient,
+  SafeEgressError,
+  type TxDb,
+} from '@relavium/db';
+import { canonicalJson } from '@relavium/shared';
+import {
+  createProviderDraftStore,
+  inspectProviderConnectionSnapshot,
+  ProviderDraftStorageError,
+  type ProviderRouteApproval,
+} from '@relavium/db/provider-drafts';
+import {
+  providerRouteCoordinates,
+  type ProviderDefinitionV1,
+  type ProviderRouteCoordinates,
+} from '@relavium/shared/provider-definition';
+
+import {
+  keychainAccount,
+  KeychainUnavailableError,
+  type KeychainStore,
+} from '../secrets/keychain.js';
+import { approvalRegistryState } from './approval-registry.js';
+import { inspectProviderBindingPolicy } from './binding-policy.js';
+import { containsProviderCredentialText } from './definition-text-safety.js';
+import { providerKeyRegistryScope, sameRegistry } from './draft-registry.js';
+import { hasSupportedKeyStorage } from './provider-key-claim.js';
+import { prepareProviderRouteReview } from './route-preview.js';
+
+type Operation = 'discover' | 'probe' | 'generate';
+type ApprovalFailure =
+  | 'registry_unavailable'
+  | 'route_changed'
+  | 'route_not_approved'
+  | 'policy_required'
+  | 'policy_changed'
+  | 'operation_refused'
+  | 'credential_missing'
+  | 'keychain_unavailable'
+  | 'destination_unsupported';
+
+interface RouteAdmission {
+  readonly home: string;
+  readonly directory: string;
+  readonly cwd: string;
+  readonly provider: string;
+  readonly route: string;
+  readonly operation: Operation;
+  readonly policyFile?: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}
+
+interface AdmissionDeps {
+  readonly keychain?: (service: string) => KeychainStore;
+  readonly now?: () => number;
+}
+
+export class ProviderRouteAdmissionError extends SafeEgressError {
+  constructor(readonly reason: ApprovalFailure) {
+    super('insecure_url', 'The provider route could not be authorized.');
+  }
+}
+
+export interface AdmittedProviderRoute {
+  readonly operation: Operation;
+  readonly route: ProviderRouteCoordinates;
+  readonly definition: ProviderDefinitionV1;
+  readonly discovery: ProviderDefinitionV1['discovery'];
+  readonly limits: ProviderDefinitionV1['limits'];
+  readonly providerUuid: string;
+  readonly draftRevision: number;
+  readonly definitionSha256: string;
+  readonly routeKey: string;
+  readonly approvalRevision: number;
+  readonly keyBindingRevision: number | undefined;
+  readonly credentialSource: ProviderRouteApproval['authority']['credentialSource'];
+  readonly intranetAddresses?: readonly string[];
+  readonly assertCurrent: (signal: AbortSignal) => void;
+  readonly assertSnapshot: (transaction: TxDb, signal: AbortSignal) => void;
+  readonly readCredential?: (signal: AbortSignal) => Promise<string | undefined>;
+}
+
+function fail(reason: ApprovalFailure): never {
+  throw new ProviderRouteAdmissionError(reason);
+}
+
+function assertPolicy(input: RouteAdmission, approval: ProviderRouteApproval, now: () => number) {
+  if (approval.authority.kind === 'interactive') {
+    if (input.policyFile !== undefined) fail('policy_changed');
+    return;
+  }
+  if (!approval.authority.operations.includes(input.operation)) fail('operation_refused');
+  if (input.policyFile === undefined) fail('policy_required');
+  const current = inspectProviderBindingPolicy(
+    input.home,
+    input.cwd,
+    input.policyFile,
+    {
+      provider: input.provider,
+      route: input.route,
+      routeKey: approval.routeKey,
+      definitionSha256: approval.definitionSha256,
+    },
+    now(),
+  );
+  if (
+    current.kind !== 'accepted' ||
+    current.authority.policySha256 !== approval.authority.policySha256 ||
+    current.authority.credentialSource !== approval.authority.credentialSource ||
+    current.authority.expiresAt <= now() ||
+    !current.authority.operations.includes(input.operation)
+  )
+    fail('policy_changed');
+}
+
+/** Capture a recipient and privately recheck its current approval and key binding at every hop. */
+export function admitProviderRoute(
+  input: RouteAdmission,
+  deps: AdmissionDeps = {},
+): AdmittedProviderRoute {
+  const directory = input.directory;
+  const registry = approvalRegistryState(directory);
+  if (registry.kind !== 'regular') fail('registry_unavailable');
+  const scope = providerKeyRegistryScope(registry);
+  if (scope === undefined) fail('registry_unavailable');
+  const now = deps.now ?? Date.now;
+  const assertRegistry = () => {
+    const current = approvalRegistryState(directory);
+    if (
+      current.kind !== 'regular' ||
+      !sameRegistry(registry, current) ||
+      providerKeyRegistryScope(current) !== scope
+    )
+      fail('route_changed');
+  };
+  const readSnapshot = () => {
+    assertRegistry();
+    try {
+      const opened = openReadOnlyClient(join(directory, 'history.db'));
+      try {
+        assertRegistry();
+        const snapshot = createProviderDraftStore(opened.db).inspectForConnection(
+          input.provider,
+          input.route,
+          scope,
+        );
+        assertRegistry();
+        return snapshot;
+      } finally {
+        opened.sqlite.close();
+      }
+    } catch (error) {
+      if (error instanceof ProviderDraftStorageError || isOwnedStorageFailure(error))
+        fail('registry_unavailable');
+      throw error;
+    }
+  };
+
+  const snapshot = readSnapshot();
+  const draft = snapshot?.draft;
+  const approval = snapshot?.approval;
+  const providerUuid = snapshot?.providerUuid;
+  if (
+    providerUuid === undefined ||
+    snapshot === undefined ||
+    draft === undefined ||
+    approval === undefined ||
+    approval.draftRevision !== draft.revision ||
+    approval.definitionSha256 !== draft.definitionSha256 ||
+    containsProviderCredentialText(draft.definition)
+  )
+    fail('route_not_approved');
+  const preview = prepareProviderRouteReview(draft.definition, input.route);
+  const route = providerRouteCoordinates(draft.definition, input.route);
+  if (preview === undefined || route === undefined || preview.routeKey !== approval.routeKey)
+    fail('route_not_approved');
+  const intranetAddresses =
+    approval.authority.kind === 'policy' ? approval.authority.intranetAddresses : undefined;
+  if (
+    (preview.destination === 'private' && intranetAddresses === undefined) ||
+    (intranetAddresses !== undefined && (route.loopback || route.scheme !== 'https'))
+  )
+    fail('destination_unsupported');
+  const source = approval.authority.credentialSource;
+  if (source === 'none' ? !route.loopback || route.authMode !== 'none' : route.authMode === 'none')
+    fail('route_not_approved');
+  const binding = snapshot.keyBinding;
+  if (source === 'keychain' && !hasSupportedKeyStorage(directory)) fail('keychain_unavailable');
+  if (source === 'keychain' && binding === undefined) fail('credential_missing');
+  assertPolicy(input, approval, now);
+  const authority = canonicalJson(approval.authority);
+  const environmentName =
+    input.route === 'default'
+      ? `RELAVIUM_PROVIDER_${input.provider.replaceAll('-', '_').toUpperCase()}_API_KEY`
+      : `RELAVIUM_ROUTE_${approval.routeKey.toUpperCase()}_API_KEY`;
+  const assertMatch = (current: ReturnType<typeof readSnapshot>, signal: AbortSignal): void => {
+    signal.throwIfAborted();
+    if (
+      current === undefined ||
+      current.providerUuid !== providerUuid ||
+      current.draft.revision !== draft.revision ||
+      current.draft.definitionSha256 !== draft.definitionSha256 ||
+      current.approval?.revision !== approval.revision ||
+      current.approval.routeKey !== approval.routeKey ||
+      canonicalJson(current.approval.authority) !== authority ||
+      current.keyBinding?.id !== binding?.id ||
+      current.keyBinding?.revision !== binding?.revision
+    )
+      fail('route_changed');
+    assertPolicy(input, current.approval, now);
+    signal.throwIfAborted();
+  };
+  const assertCurrent = (signal: AbortSignal) => {
+    signal.throwIfAborted();
+    assertMatch(readSnapshot(), signal);
+  };
+  const assertSnapshot = (transaction: TxDb, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    assertRegistry();
+    assertMatch(
+      inspectProviderConnectionSnapshot(transaction, input.provider, input.route, scope),
+      signal,
+    );
+    assertRegistry();
+  };
+  const readCredential = async (signal: AbortSignal) => {
+    if (source === 'environment') {
+      const key = input.env[environmentName];
+      if (key === undefined || key === '') fail('credential_missing');
+      return key;
+    }
+    if (binding === undefined) fail('credential_missing');
+    try {
+      const makeKeychain =
+        deps.keychain ?? (await import('../secrets/os-keychain.js')).createOsKeychainStore;
+      assertCurrent(signal);
+      const key = makeKeychain(`relavium-provider-${scope}`).get(
+        keychainAccount(input.provider, binding.id),
+      );
+      if (key === null || key === '') fail('credential_missing');
+      return key;
+    } catch (error) {
+      if (error instanceof KeychainUnavailableError) fail('keychain_unavailable');
+      throw error;
+    }
+  };
+  const declared =
+    input.route === 'default'
+      ? draft.definition
+      : draft.definition.routes?.find(({ id }) => id === input.route);
+  return {
+    operation: input.operation,
+    route,
+    definition: draft.definition,
+    discovery: declared?.discovery,
+    limits: declared?.limits,
+    providerUuid,
+    draftRevision: draft.revision,
+    definitionSha256: draft.definitionSha256,
+    routeKey: approval.routeKey,
+    approvalRevision: approval.revision,
+    keyBindingRevision: binding?.revision,
+    credentialSource: source,
+    ...(intranetAddresses === undefined
+      ? {}
+      : { intranetAddresses: Object.freeze([...intranetAddresses]) }),
+    assertCurrent,
+    assertSnapshot,
+    ...(source === 'none' ? {} : { readCredential }),
+  };
+}

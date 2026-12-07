@@ -479,49 +479,76 @@ function prepareDraftWrite(
     );
 }
 
+/** Read authority and a private keychain reference in the caller's existing SQLite snapshot. */
+export function inspectProviderConnectionSnapshot(
+  tx: Db | TxDb,
+  provider: string,
+  route?: string,
+  registryScope?: string,
+):
+  | (ProviderDraftInspection & {
+      readonly keyBinding?: { readonly id: string; readonly revision: number };
+    })
+  | undefined {
+  const snapshot = inspectProviderDraftSnapshot(tx, provider, route);
+  const approval = snapshot?.approval;
+  if (
+    snapshot === undefined ||
+    route === undefined ||
+    approval?.authority.credentialSource !== 'keychain' ||
+    registryScope === undefined ||
+    !custodySchemaReady(tx)
+  )
+    return snapshot;
+  const row = tx
+    .select({
+      revision: providerRouteBindings.revision,
+      keyId: providerRouteBindings.keyId,
+    })
+    .from(providerRouteBindings)
+    .where(
+      and(
+        eq(providerRouteBindings.providerId, provider),
+        eq(providerRouteBindings.routeId, route),
+        eq(providerRouteBindings.approvalRevision, approval.revision),
+        eq(providerRouteBindings.source, 'keychain'),
+        eq(providerRouteBindings.registryScope, registryScope),
+        isNull(providerRouteBindings.retiredAt),
+      ),
+    )
+    .get();
+  if (row === undefined) return snapshot;
+  return {
+    ...snapshot,
+    keyBinding: { id: verifyKeyId(row.keyId), revision: safeKeyRevision(row.revision) },
+  };
+}
+
 /** Store portable proposals separately from the existing executable provider registry. */
 export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
   const owned = <Value>(operation: () => Value): Value =>
     hasOwnedClient(db) ? withOwnedSqlite(operation) : operation();
+
   return {
-    inspect(
-      provider: string,
-      route?: string,
-      registryScope?: string,
-    ): (ProviderDraftInspection & { readonly keyBindingRevision?: number }) | undefined {
+    inspect(provider: string, route?: string, registryScope?: string) {
+      const snapshot = owned(() =>
+        db.transaction((tx) =>
+          inspectProviderConnectionSnapshot(tx, provider, route, registryScope),
+        ),
+      );
+      if (snapshot === undefined) return undefined;
+      const { keyBinding, ...facts } = snapshot;
+      return {
+        ...facts,
+        ...(keyBinding === undefined ? {} : { keyBindingRevision: keyBinding.revision }),
+      };
+    },
+    /** The host alone consumes the scoped keychain reference. */
+    inspectForConnection(provider: string, route: string, registryScope: string) {
       return owned(() =>
-        db.transaction((tx) => {
-          const snapshot = inspectProviderDraftSnapshot(tx, provider, route);
-          const approval = snapshot?.approval;
-          if (
-            snapshot === undefined ||
-            route === undefined ||
-            approval?.authority.credentialSource !== 'keychain' ||
-            registryScope === undefined ||
-            !custodySchemaReady(tx)
-          )
-            return snapshot;
-          const row = tx
-            .select({
-              revision: providerRouteBindings.revision,
-              keyId: providerRouteBindings.keyId,
-            })
-            .from(providerRouteBindings)
-            .where(
-              and(
-                eq(providerRouteBindings.providerId, provider),
-                eq(providerRouteBindings.routeId, route),
-                eq(providerRouteBindings.approvalRevision, approval.revision),
-                eq(providerRouteBindings.source, 'keychain'),
-                eq(providerRouteBindings.registryScope, registryScope),
-                isNull(providerRouteBindings.retiredAt),
-              ),
-            )
-            .get();
-          if (row === undefined) return snapshot;
-          verifyKeyId(row.keyId);
-          return { ...snapshot, keyBindingRevision: safeKeyRevision(row.revision) };
-        }),
+        db.transaction((tx) =>
+          inspectProviderConnectionSnapshot(tx, provider, route, registryScope),
+        ),
       );
     },
     async approveRoute(

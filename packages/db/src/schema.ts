@@ -182,6 +182,65 @@ export const providerRouteApprovals = sqliteTable(
   ],
 );
 
+/** Discovery status is independent of the last complete model observation. */
+export const providerDiscoveryRefreshes = sqliteTable(
+  'provider_discovery_refreshes',
+  {
+    providerUuid: text('provider_uuid')
+      .notNull()
+      .references(() => operatorProviderIdentities.id),
+    routeId: text('route_id').notNull(),
+    approvalRevision: integer('approval_revision').notNull(),
+    bindingRevision: integer('binding_revision').notNull(),
+    checkedAt: integer('checked_at').notNull(),
+    status: text('status', { enum: ['complete', 'partial', 'failed', 'unsupported'] }).notNull(),
+    reason: text('reason'),
+    lastCompleteAt: integer('last_complete_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision] }),
+    check(
+      'provider_discovery_refreshes_revisions',
+      sql`${t.approvalRevision} > 0 AND ${t.bindingRevision} >= 0`,
+    ),
+    check(
+      'provider_discovery_refreshes_status',
+      sql`${t.status} IN ('complete', 'partial', 'failed', 'unsupported')`,
+    ),
+  ],
+);
+
+/** An exact model ID observed through an approved route and physical credential binding. */
+export const providerModelObservations = sqliteTable(
+  'provider_model_observations',
+  {
+    providerUuid: text('provider_uuid').notNull(),
+    routeId: text('route_id').notNull(),
+    approvalRevision: integer('approval_revision').notNull(),
+    bindingRevision: integer('binding_revision').notNull(),
+    modelId: text('model_id').notNull(),
+    observationJson: jsonText('observation_json').notNull(),
+  },
+  (t) => [
+    primaryKey({
+      columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision, t.modelId],
+    }),
+    foreignKey({
+      columns: [t.providerUuid, t.routeId, t.approvalRevision, t.bindingRevision],
+      foreignColumns: [
+        providerDiscoveryRefreshes.providerUuid,
+        providerDiscoveryRefreshes.routeId,
+        providerDiscoveryRefreshes.approvalRevision,
+        providerDiscoveryRefreshes.bindingRevision,
+      ],
+    }),
+    check(
+      'provider_model_observations_bytes',
+      sql`length(CAST(${t.observationJson} AS BLOB)) <= 4096`,
+    ),
+  ],
+);
+
 /** A credential stored for one exact review. The route still needs runtime qualification. */
 export const providerRouteBindings = sqliteTable(
   'provider_route_bindings',

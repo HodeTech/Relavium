@@ -31,6 +31,7 @@ const RUNTIME_IDS = Object.freeze([
   'provider.set-key',
   'provider.remove-key',
   'provider.test',
+  'provider.refresh',
 ]);
 
 const routes = new Map<string, DispatchCommand>();

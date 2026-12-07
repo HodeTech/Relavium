@@ -5,7 +5,9 @@ import {
   type EgressDeps,
   type EgressMethod,
   type EgressWorkOptions,
+  type HopRequest,
   type HopResponse,
+  type LocalEndpoint,
 } from '@relavium/db';
 
 import { EgressWorkScope, egressWorkEntryFailure } from './egress-work.js';
@@ -49,38 +51,71 @@ export type FetchLike = (
  *  status is itself out-of-range for `new Response` — handled by the range check in {@link toResponse}). */
 const NULL_BODY_STATUS: ReadonlySet<number> = new Set([204, 205, 304]);
 
+/** Additional authority supplied by a host after reviewing one provider route. */
+export interface ProviderFetchPolicy {
+  readonly admitTarget: (url: string, method: EgressMethod) => void;
+  readonly acquire: () => () => void;
+  readonly beforeResolve: (signal: AbortSignal) => void | Promise<void>;
+  readonly localEndpoint?: LocalEndpoint;
+  readonly deadlineMs: number;
+  readonly idleMs: number;
+  readonly maxBytes: number;
+  readonly maxRequestBytes: number;
+  readonly headersForConnection: (
+    request: HopRequest,
+    signal: AbortSignal,
+  ) => Promise<Readonly<Record<string, string>>>;
+}
+
 /** Build the validated `fetch`. `deps` default to Node's real DNS + pinned-HTTPS connect. */
-export function createValidatedFetch(deps: EgressDeps = nodeEgressDeps): FetchLike {
+export function createValidatedFetch(
+  deps: EgressDeps = nodeEgressDeps,
+  policy?: ProviderFetchPolicy,
+): FetchLike {
   return async (input, init, options) => {
     let work: EgressWorkScope | undefined;
     try {
       const signal = composeEgressSignal(
         init?.signal ?? (input instanceof Request ? input.signal : undefined),
         options?.signal,
+        policy?.deadlineMs,
       );
       assertNotCancelled(signal);
       work = new EgressWorkScope(options);
       const admitted = work;
       const raw = admitted.retainWork(async () => {
-        const req = await admitted.retainWork(() => normalizeRequest(input, init, signal));
+        const req = await admitted.retainWork(() => normalizeRequest(input, init, signal, policy));
+        if (policy !== undefined) {
+          const release = policy.acquire();
+          // The permit follows actual DNS, socket and response-reader work through disposal.
+          void admitted.done.then(release);
+        }
+        await policy?.beforeResolve(signal);
         assertNotCancelled(signal);
         const markChatDispatched = options?.markChatDispatched;
         const transport: EgressDeps =
-          markChatDispatched === undefined
+          markChatDispatched === undefined && policy === undefined
             ? deps
             : {
                 resolveHost: (host) => deps.resolveHost(host),
-                openConnection: (request, signal, work) => {
-                  markChatDispatched();
-                  return deps.openConnection(request, signal, work);
+                async openConnection(request, signal, work) {
+                  const headers =
+                    policy === undefined
+                      ? request.headers
+                      : await policy.headersForConnection(request, signal);
+                  assertNotCancelled(signal);
+                  markChatDispatched?.();
+                  return deps.openConnection({ ...request, headers }, signal, work);
                 },
               };
         const hop = await admitted.retainWork(() =>
           connectValidated(
             req.url,
             {
-              // Authored custom URLs retain the existing public-only policy and pinned transport.
               method: req.method,
+              ...(policy?.localEndpoint === undefined
+                ? {}
+                : { localEndpoint: policy.localEndpoint }),
               ...(req.headers === undefined ? {} : { headers: req.headers }),
               ...(req.body === undefined ? {} : { body: req.body }),
             },
@@ -93,7 +128,11 @@ export function createValidatedFetch(deps: EgressDeps = nodeEgressDeps): FetchLi
           hop.dispose();
           assertNotCancelled(signal);
         }
-        return toResponse(hop, admitted, signal);
+        if (policy !== undefined && hop.status >= 300 && hop.status < 400) {
+          hop.dispose();
+          throw new SafeEgressError('insecure_url', 'the approved provider route may not redirect');
+        }
+        return toResponse(hop, admitted, signal, policy);
       });
       return await raceCancellation(raw, signal);
     } catch (err) {
@@ -137,6 +176,7 @@ async function normalizeRequest(
   input: string | URL | Request,
   init: RequestInit | undefined,
   signal: AbortSignal,
+  policy?: ProviderFetchPolicy,
 ): Promise<NormalizedRequest> {
   const isRequest = input instanceof Request;
   const url = inputToUrl(input);
@@ -146,8 +186,16 @@ async function normalizeRequest(
     // silently downgrading a method (a secret-free, typed failure the SDK surfaces as a request error).
     throw new SafeEgressError('network', `unsupported egress method '${rawMethod}'`);
   }
+  policy?.admitTarget(url, rawMethod);
   let headers = headersToRecord(init?.headers ?? (isRequest ? input.headers : undefined));
-  const normalizedBody = await bodyToString(init?.body ?? (isRequest ? input.body : undefined));
+  const rawBody = init?.body ?? (isRequest ? input.body : undefined);
+  if (policy !== undefined && rawBody != null) {
+    if (rawMethod !== 'POST' || typeof rawBody !== 'string')
+      throw new SafeEgressError('insecure_url', 'the provider request body is unsupported');
+    if (Buffer.byteLength(rawBody) > policy.maxRequestBytes)
+      throw new SafeEgressError('too_large', 'the provider request exceeds the configured limit');
+  }
+  const normalizedBody = await bodyToString(rawBody);
   if (normalizedBody.contentType !== undefined && headers?.['content-type'] === undefined) {
     headers = { ...headers, 'content-type': normalizedBody.contentType };
   }
@@ -168,8 +216,9 @@ const DEFAULT_EGRESS_CEILING_MS = 15 * 60_000; // 15 minutes — a backstop, not
 function composeEgressSignal(
   callerSignal: AbortSignal | null | undefined,
   retirementSignal?: AbortSignal,
+  deadlineMs = DEFAULT_EGRESS_CEILING_MS,
 ): AbortSignal {
-  const ceiling = AbortSignal.timeout(DEFAULT_EGRESS_CEILING_MS);
+  const ceiling = AbortSignal.timeout(Math.min(deadlineMs, DEFAULT_EGRESS_CEILING_MS));
   const signals = [ceiling];
   if (callerSignal !== undefined && callerSignal !== null) signals.push(callerSignal);
   if (retirementSignal !== undefined) signals.push(retirementSignal);
@@ -213,7 +262,12 @@ async function bodyToString(
 }
 
 /** Map a validated {@link HopResponse} to a standard `Response` with a backpressure-aware streaming body. */
-function toResponse(hop: HopResponse, work: EgressWorkScope, signal: AbortSignal): Response {
+function toResponse(
+  hop: HopResponse,
+  work: EgressWorkScope,
+  signal: AbortSignal,
+  policy?: ProviderFetchPolicy,
+): Response {
   // `new Response(..., { status })` throws a RangeError for a status outside [200, 599]. A hostile custom endpoint
   // can emit a `999` (or a malformed line ⇒ `statusCode ?? 0`), so guard it into the typed, reason-only failure —
   // never a raw RangeError escaping this wrapper — and reap the socket.
@@ -230,7 +284,9 @@ function toResponse(hop: HopResponse, work: EgressWorkScope, signal: AbortSignal
       hop.dispose();
       return new Response(null, { status: hop.status, headers });
     }
-    prepared = hopBodyToStream(hop, work, signal);
+    if (policy !== undefined && Number(headers.get('content-length')) > policy.maxBytes)
+      throw new SafeEgressError('too_large', 'the provider response exceeds the configured limit');
+    prepared = hopBodyToStream(hop, work, signal, policy);
     return new Response(prepared.stream, { status: hop.status, headers });
   } catch (err) {
     prepared?.close();
@@ -247,6 +303,7 @@ function hopBodyToStream(
   hop: HopResponse,
   parent: EgressWorkScope,
   signal: AbortSignal,
+  policy?: ProviderFetchPolicy,
 ): { readonly stream: ReadableStream<Uint8Array>; readonly close: () => void } {
   // Transfer before iterator acquisition or the eager first Web Streams pull.
   const body = parent.fork();
@@ -261,6 +318,7 @@ function hopBodyToStream(
   let closed = false;
   let disposed = false;
   let returnStarted = false;
+  let bytes = 0;
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
   const dispose = (): void => {
     if (disposed) return;
@@ -309,6 +367,21 @@ function hopBodyToStream(
       },
       async pull(value) {
         if (closed) return;
+        const idle =
+          policy === undefined
+            ? undefined
+            : setTimeout(() => {
+                if (closed) return;
+                try {
+                  finish();
+                } catch {
+                  // The native close remains owned even if the idle limit won.
+                }
+                value.error(
+                  new SafeEgressError('network', 'the provider response stopped arriving'),
+                );
+              }, policy.idleMs);
+        idle?.unref();
         try {
           const next = await body.retainWork(() => iterator.next());
           // A cancellation can win while the source ignores it. Its late result grants no fresh pull
@@ -323,15 +396,27 @@ function hopBodyToStream(
             }
             value.close();
           } else {
+            bytes += next.value.byteLength;
+            if (policy !== undefined && bytes > policy.maxBytes)
+              throw new SafeEgressError(
+                'too_large',
+                'the provider response exceeds the configured limit',
+              );
             value.enqueue(next.value);
           }
-        } catch {
+        } catch (cause) {
           if (closed) return;
           try {
             finish();
           } finally {
-            value.error(new SafeEgressError('network', 'egress response body read failed'));
+            value.error(
+              cause instanceof SafeEgressError
+                ? cause
+                : new SafeEgressError('network', 'egress response body read failed'),
+            );
           }
+        } finally {
+          clearTimeout(idle);
         }
       },
       cancel() {

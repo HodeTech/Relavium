@@ -265,6 +265,46 @@ export class AnthropicUsageAccumulator {
     return ownUsageEvidence({ kind: 'partial', known, reason: 'invalid_fields' });
   }
 }
+/** OpenAI Responses reports cache and reasoning as subsets of its gross totals. */
+export function responsesUsage(
+  raw: unknown,
+  authoritative = true,
+  applicable: UsageApplicability = {},
+): UsageEvidence {
+  if (raw === undefined || raw === null) return missingUsage();
+  const observation = new Observation();
+  const input = observation.count(field(raw, 'input_tokens'));
+  const output = observation.count(field(raw, 'output_tokens'));
+  const cache = observation.count(field(field(raw, 'input_tokens_details'), 'cached_tokens'));
+  const reasoning = observation.count(
+    field(field(raw, 'output_tokens_details'), 'reasoning_tokens'),
+  );
+  const total = observation.count(field(raw, 'total_tokens'));
+  if (output !== undefined) observation.known.outputTokens = output;
+  if (reasoning !== undefined) observation.known.reasoningTokens = reasoning;
+  let disjoint = false;
+  if (input !== undefined && cache !== undefined) {
+    if (cache > input) observation.contradiction();
+    else {
+      observation.known.inputTokens = input - cache;
+      observation.known.cacheReadTokens = cache;
+      disjoint = true;
+    }
+  }
+  if (input !== undefined && output !== undefined) {
+    const expected = observation.sum(input, output);
+    if (total !== undefined && expected !== total) observation.contradiction();
+  }
+  return observation.finish(
+    disjoint &&
+      (!applicable.thinking || reasoning !== undefined) &&
+      !applicable.inputAudio &&
+      !applicable.outputAudio &&
+      !applicable.unreportedMedia,
+    authoritative,
+  );
+}
+
 export function anthropicUsage(raw: unknown, authoritative = true): UsageEvidence {
   if (raw === undefined || raw === null) return missingUsage();
   const o = new Observation();

@@ -1,0 +1,626 @@
+import { z } from 'zod';
+import type { ContentPart } from '@relavium/shared';
+
+import { assertStreamable, assertSupported, mediaSupportReason } from '../capabilities.js';
+import { LlmProviderError, makeLlmError } from '../llm-error.js';
+import { prepareOwnedRequest } from '../output-cap.js';
+import { toWire } from '../tool-normalizer.js';
+import type {
+  LlmProvider,
+  LlmRequest,
+  LlmResult,
+  StreamChunk,
+  ToolChoice,
+  UsageEvidence,
+} from '../types.js';
+import {
+  captureInvocationOptions,
+  ProviderInvocationWork,
+  retiringStream,
+  trackNativeInvocation,
+} from './invocation-work.js';
+import { responsesUsage, usageApplicability } from './native-usage.js';
+import { providerServerEvents } from './provider-event-stream.js';
+import {
+  decodeRouteJson as decodeJson,
+  failedRouteCall as failedCall,
+  postProfiledRoute,
+  routeCallError as invalid,
+  type ProfiledRouteBinding as ResponsesBinding,
+} from './profiled-route-call.js';
+
+const MAX_TOOL_ARGS = 128 * 1024;
+const MAX_FRAME_REASONING_CHARS = 256 * 1024;
+const MAX_STREAM_TEXT = 4 * 1024 * 1024;
+const MIN_OUTPUT_TOKENS = 16;
+const nativeId = z
+  .string()
+  .min(1)
+  .max(256)
+  .regex(/^[A-Za-z0-9_-]+$/u);
+const nativeToolName = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9_-]+$/u);
+const outputItem = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('message'),
+    content: z
+      .array(
+        z.discriminatedUnion('type', [
+          z.object({ type: z.literal('output_text'), text: z.string().max(MAX_STREAM_TEXT) }),
+          z.object({ type: z.literal('refusal'), refusal: z.string().max(MAX_STREAM_TEXT) }),
+        ]),
+      )
+      .max(512),
+  }),
+  z.object({
+    type: z.literal('function_call'),
+    id: nativeId,
+    call_id: nativeId,
+    name: nativeToolName,
+    arguments: z.string().max(MAX_TOOL_ARGS),
+  }),
+  z.object({
+    type: z.literal('reasoning'),
+    id: nativeId,
+    summary: z.array(z.object({ text: z.string().max(MAX_FRAME_REASONING_CHARS) })).max(128),
+    encrypted_content: z.string().max(MAX_TOOL_ARGS).nullish(),
+  }),
+]);
+const nativeResult = z.object({
+  model: z.string().min(1).max(256),
+  status: z.enum(['completed', 'incomplete', 'failed']),
+  output: z.array(outputItem).max(512),
+  usage: z.unknown(),
+  incomplete_details: z.object({ reason: z.string().max(128) }).nullish(),
+});
+const streamFrame = z.object({
+  type: z.string().min(1).max(96),
+  sequence_number: z.number().int().nonnegative(),
+  delta: z.string().optional(),
+  item_id: nativeId.optional(),
+  arguments: z.string().max(MAX_TOOL_ARGS).optional(),
+  response: z.unknown(),
+});
+const usageFrame = z.object({ usage: z.unknown() });
+
+const terminalStatus = {
+  'response.completed': 'completed',
+  'response.incomplete': 'incomplete',
+  'response.failed': 'failed',
+} as const;
+
+function expectedStatus(type: string): 'completed' | 'incomplete' | 'failed' | undefined {
+  if (type === 'response.completed' || type === 'response.incomplete' || type === 'response.failed')
+    return terminalStatus[type];
+  return undefined;
+}
+
+type ContinuationItem = {
+  readonly type: 'reasoning';
+  readonly id: string;
+  readonly encrypted_content: string;
+  readonly summary: [];
+};
+
+function choice(
+  input: ToolChoice | undefined,
+  binding: ResponsesBinding,
+): Exclude<ToolChoice, object> | { readonly type: 'function'; readonly name: string } | undefined {
+  if (input === undefined) return undefined;
+  const mode = binding.profile.compat.tool_choice;
+  if (mode === 'omit' && input === 'auto' && binding.support.tools) return undefined;
+  if (!binding.support.tools || mode === 'omit' || (mode === 'auto_only' && input !== 'auto'))
+    throw invalid(
+      binding.id,
+      'bad_request',
+      'The selected route does not support this tool choice.',
+    );
+  return typeof input === 'string' ? input : { type: 'function', name: input.name };
+}
+
+function wireInput(
+  req: LlmRequest,
+  binding: ResponsesBinding,
+  continuation: (signature: string) => ContinuationItem | undefined,
+): object[] {
+  const input: object[] = [];
+  const knownCalls = new Set<string>();
+  const pendingCalls = new Set<string>();
+  for (const message of req.messages) {
+    for (const part of message.content) {
+      switch (part.type) {
+        case 'text':
+          if (message.role === 'tool')
+            throw invalid(
+              binding.id,
+              'bad_request',
+              'A tool message needs a correlated tool result.',
+            );
+          input.push({ role: message.role, content: part.text });
+          break;
+        case 'tool_call':
+          if (
+            message.role !== 'assistant' ||
+            part.providerExecuted === true ||
+            !binding.support.tools ||
+            !nativeId.safeParse(part.id).success ||
+            !nativeToolName.safeParse(part.name).success ||
+            knownCalls.has(part.id)
+          )
+            throw invalid(
+              binding.id,
+              'bad_request',
+              'The selected route cannot replay this tool call.',
+            );
+          knownCalls.add(part.id);
+          pendingCalls.add(part.id);
+          input.push({
+            type: 'function_call',
+            call_id: part.id,
+            name: part.name,
+            arguments: JSON.stringify(part.args) ?? '{}',
+          });
+          break;
+        case 'tool_result':
+          if (
+            message.role !== 'tool' ||
+            part.providerExecuted === true ||
+            !binding.support.tools ||
+            (part.media?.length ?? 0) > 0 ||
+            !pendingCalls.delete(part.toolCallId)
+          )
+            throw invalid(
+              binding.id,
+              'bad_request',
+              'The selected route cannot replay this tool result.',
+            );
+          input.push({
+            type: 'function_call_output',
+            call_id: part.toolCallId,
+            output:
+              typeof part.result === 'string' ? part.result : (JSON.stringify(part.result) ?? ''),
+          });
+          break;
+        case 'reasoning': {
+          const owned = part.signature === undefined ? undefined : continuation(part.signature);
+          if (message.role === 'assistant' && owned !== undefined) input.push(owned);
+          break;
+        }
+        case 'media':
+          throw invalid(
+            binding.id,
+            'bad_request',
+            'The selected Responses profile requires text input.',
+          );
+      }
+    }
+  }
+  return input;
+}
+
+function requestBody(
+  request: LlmRequest,
+  binding: ResponsesBinding,
+  stream: boolean,
+  continuation: (signature: string) => ContinuationItem | undefined,
+): { readonly body: object; readonly req: LlmRequest } {
+  const { request: req, plan } = prepareOwnedRequest(request, binding.id, 'custom');
+  const cap = plan.mappedValue;
+  const compat = binding.profile.compat;
+  if (
+    req.model !== binding.model ||
+    cap === undefined ||
+    !Number.isSafeInteger(cap) ||
+    cap < MIN_OUTPUT_TOKENS ||
+    (binding.outputLimit !== undefined && cap > binding.outputLimit)
+  )
+    throw invalid(
+      binding.id,
+      'bad_request',
+      'Use the bound model and a qualified Responses output limit.',
+    );
+  if ((req.stopSequences?.length ?? 0) !== 0 || Object.keys(req.providerOptions ?? {}).length > 0)
+    throw invalid(
+      binding.id,
+      'bad_request',
+      'The selected Responses profile cannot apply these request options.',
+    );
+  assertSupported(binding.id, binding.support, req, { catalogAuthoritative: false });
+  const media = mediaSupportReason(binding.support, req);
+  if (media !== null)
+    throw invalid(
+      binding.id,
+      'bad_request',
+      'The selected Responses profile cannot use that media.',
+    );
+  if (stream) assertStreamable(binding.id, binding.support);
+  const toolChoice = choice(req.toolChoice, binding);
+  const tools = req.tools?.map((definition) => {
+    const normalized = toWire(definition, 'openai');
+    if (!('function' in normalized))
+      throw invalid(binding.id, 'bad_request', 'A local tool schema could not be normalized.');
+    return {
+      ...normalized.function,
+      type: 'function',
+      ...(typeof compat.tool_strict === 'boolean' ? { strict: compat.tool_strict } : {}),
+    };
+  });
+  const format = req.responseFormat;
+  if (format?.type === 'json' && compat.structured_output !== 'json_schema')
+    throw invalid(
+      binding.id,
+      'bad_request',
+      'The selected route does not support a JSON schema response.',
+    );
+  const effort =
+    req.reasoningEffort === undefined ? undefined : binding.effortValues?.[req.reasoningEffort];
+  if (
+    req.reasoningEffort !== undefined &&
+    (compat.reasoning_control !== 'openai-effort' || effort === undefined)
+  )
+    throw invalid(
+      binding.id,
+      'bad_request',
+      'Choose a reasoning effort supported by the selected model.',
+    );
+  return {
+    req,
+    body: {
+      model: binding.model,
+      store: false,
+      stream,
+      input: wireInput(req, binding, continuation),
+      max_output_tokens: cap,
+      ...(req.system === undefined ? {} : { instructions: req.system }),
+      ...(req.temperature === undefined ? {} : { temperature: req.temperature }),
+      ...(tools === undefined || tools.length === 0 ? {} : { tools }),
+      ...(toolChoice === undefined ? {} : { tool_choice: toolChoice }),
+      ...(tools !== undefined && tools.length > 0 && compat.parallel_tools === 'boolean'
+        ? { parallel_tool_calls: binding.support.parallelToolCalls }
+        : {}),
+      ...(format?.type !== 'json'
+        ? {}
+        : {
+            text: {
+              format: {
+                type: 'json_schema',
+                name: format.name?.replace(/[^A-Za-z0-9_-]/gu, '_').slice(0, 64) || 'response',
+                schema: format.schema,
+                ...(format.strict === undefined ? {} : { strict: format.strict }),
+              },
+            },
+          }),
+      ...(effort === undefined ? {} : { reasoning: { effort } }),
+      ...(compat.reasoning_continuation === 'responses-encrypted'
+        ? { include: ['reasoning.encrypted_content'] }
+        : {}),
+    },
+  };
+}
+
+function resultFromWire(
+  value: unknown,
+  req: LlmRequest,
+  binding: ResponsesBinding,
+  remember: (item: ContinuationItem) => string | undefined,
+  argumentsByItem: ReadonlyMap<string, string> = new Map(),
+  statusHint?: 'completed' | 'incomplete' | 'failed',
+): LlmResult {
+  const checked = nativeResult.safeParse(value);
+  if (!checked.success)
+    throw invalid(binding.id, 'protocol', 'The provider returned an invalid response.');
+  const {
+    output,
+    status,
+    model,
+    incomplete_details: incomplete,
+    usage: nativeUsage,
+  } = checked.data;
+  const usage = responsesUsage(
+    nativeUsage,
+    status !== 'failed',
+    usageApplicability(req, req.reasoningEffort !== undefined),
+  );
+  if (status === 'failed')
+    throw new LlmProviderError({
+      ...makeLlmError({
+        provider: binding.id,
+        kind: 'unknown',
+        message: 'The provider could not complete the response.',
+      }),
+      usage,
+    });
+  const content: ContentPart[] = [];
+  const calls = new Set<string>();
+  const itemIds = new Set<string>();
+  const toolNames = new Set(req.tools?.map(({ name }) => name));
+  let observedItems = 0;
+  let refused = false;
+  if (model !== binding.model || (statusHint !== undefined && status !== statusHint))
+    throw invalid(binding.id, 'protocol', 'The provider returned an unverified response identity.');
+  for (const item of output) {
+    if (item.type === 'message') {
+      for (const part of item.content) {
+        if (part.type === 'refusal') refused = true;
+        else content.push({ type: 'text', text: part.text });
+      }
+    } else if (item.type === 'function_call') {
+      if (status !== 'completed') continue;
+      const observed = argumentsByItem.get(item.id);
+      if (observed !== undefined) observedItems += 1;
+      if (
+        (observed !== undefined && item.arguments !== observed) ||
+        calls.has(item.call_id) ||
+        itemIds.has(item.id) ||
+        !toolNames.has(item.name) ||
+        (calls.size > 0 && !binding.support.parallelToolCalls)
+      )
+        throw invalid(
+          binding.id,
+          'protocol',
+          'The provider returned an unknown or duplicate tool call.',
+        );
+      calls.add(item.call_id);
+      itemIds.add(item.id);
+      const args = decodeJson(item.arguments, binding.id);
+      if (typeof args !== 'object' || args === null || Array.isArray(args))
+        throw invalid(binding.id, 'protocol', 'Tool arguments must be an object.');
+      content.push({
+        type: 'tool_call',
+        id: item.call_id,
+        name: item.name,
+        args,
+      });
+    } else {
+      const signature =
+        status !== 'completed' ||
+        item.encrypted_content == null ||
+        binding.profile.compat.reasoning_continuation !== 'responses-encrypted'
+          ? undefined
+          : remember({
+              type: 'reasoning',
+              id: item.id,
+              encrypted_content: item.encrypted_content,
+              summary: [],
+            });
+      content.push({
+        type: 'reasoning',
+        text: item.summary.map(({ text }) => text).join('\n'),
+        ...(signature === undefined ? {} : { signature }),
+      });
+    }
+  }
+  if (status === 'completed' && observedItems !== argumentsByItem.size)
+    throw invalid(binding.id, 'protocol', 'A streamed tool call is missing from the response.');
+  if (req.exactOneShot === true && (status !== 'completed' || calls.size > 0 || refused))
+    throw invalid(binding.id, 'protocol', 'The response did not complete the requested text call.');
+  return {
+    content: refused ? content.filter(({ type }) => type !== 'tool_call') : content,
+    stopReason:
+      refused || incomplete?.reason === 'content_filter'
+        ? 'content_filter'
+        : status === 'incomplete'
+          ? incomplete?.reason === 'max_output_tokens'
+            ? 'length'
+            : 'error'
+          : calls.size > 0
+            ? 'tool_use'
+            : 'stop',
+    usage,
+    raw: undefined,
+  };
+}
+
+/** A stateless Responses adapter for one reviewed model and destination. */
+export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProvider {
+  if (binding.profile.protocol !== 'openai-responses')
+    throw invalid(binding.id, 'bad_request', 'Select a Responses protocol profile for this route.');
+  const continuations = new Map<string, ContinuationItem>();
+  const pendingContinuation = () => {
+    const items = new Map<string, ContinuationItem>();
+    return {
+      remember: (item: ContinuationItem): string | undefined => {
+        if (items.size === 32) return undefined;
+        const handle = globalThis.crypto.randomUUID();
+        items.set(handle, item);
+        return handle;
+      },
+      publish() {
+        for (const [handle, item] of items) {
+          continuations.set(handle, item);
+          if (continuations.size > 32) {
+            const oldest = continuations.keys().next().value;
+            if (oldest !== undefined) continuations.delete(oldest);
+          }
+        }
+      },
+    };
+  };
+  const continuation = (signature: string) => continuations.get(signature);
+  return trackNativeInvocation({
+    id: binding.id,
+    customEndpoint: true,
+    supports: binding.support,
+    ...(binding.contextLimit === undefined
+      ? {}
+      : {
+          contextLimit: (model: string) =>
+            model === binding.model ? binding.contextLimit : undefined,
+        }),
+    async generate(request, _key, options) {
+      const { body, req } = requestBody(request, binding, false, continuation);
+      const work = new ProviderInvocationWork(options, req.signal);
+      let usage: UsageEvidence | undefined;
+      try {
+        const response = await postProfiledRoute(binding, '/responses', body, work, options);
+        const wire: unknown = await work.retainWork(() => response.json());
+        const frame = usageFrame.safeParse(wire);
+        if (frame.success)
+          usage = responsesUsage(
+            frame.data.usage,
+            false,
+            usageApplicability(req, req.reasoningEffort !== undefined),
+          );
+        const pending = pendingContinuation();
+        const result = resultFromWire(wire, req, binding, pending.remember);
+        if (result.stopReason !== 'content_filter') pending.publish();
+        return result;
+      } catch (error) {
+        throw failedCall(binding.id, error, work.signal, usage);
+      } finally {
+        work.retire();
+      }
+    },
+    stream(request, _key, invocation) {
+      const options = captureInvocationOptions(invocation);
+      return retiringStream(async function* (setWork) {
+        let work: ProviderInvocationWork | undefined;
+        let terminal: LlmResult | undefined;
+        let usage: UsageEvidence | undefined;
+        try {
+          const { body, req } = requestBody(request, binding, true, continuation);
+          const active = new ProviderInvocationWork(options, req.signal);
+          work = active;
+          setWork(active);
+          const response = await postProfiledRoute(binding, '/responses', body, active, options);
+          let sequence = -1;
+          let textLength = 0;
+          const textChunks: string[] = [];
+          const argumentChunks = new Map<string, { length: number; chunks: string[] }>();
+          const completedArguments = new Map<string, string>();
+          const pending = pendingContinuation();
+          for await (const { event, data } of active.ownIterator(providerServerEvents(response))) {
+            if (terminal !== undefined)
+              throw invalid(
+                binding.id,
+                'protocol',
+                'The provider sent an event after completing the response.',
+              );
+            const frame = streamFrame.safeParse(decodeJson(data, binding.id));
+            if (
+              !frame.success ||
+              (event !== undefined && event !== frame.data.type) ||
+              frame.data.sequence_number <= sequence
+            )
+              throw invalid(
+                binding.id,
+                'protocol',
+                'The provider sent an invalid Responses stream event.',
+              );
+            const value = frame.data;
+            sequence = value.sequence_number;
+            if (value.type === 'response.output_text.delta') {
+              if (value.delta === undefined)
+                throw invalid(binding.id, 'protocol', 'A text event is missing its delta.');
+              textLength += value.delta.length;
+              if (textLength > MAX_STREAM_TEXT)
+                throw invalid(binding.id, 'protocol', 'The provider text exceeded its limit.');
+              textChunks.push(value.delta);
+              yield { type: 'text_delta', text: value.delta };
+            } else if (value.type === 'response.function_call_arguments.delta') {
+              const { item_id: id, delta } = value;
+              if (id === undefined || delta === undefined || completedArguments.has(id))
+                throw invalid(binding.id, 'protocol', 'The provider sent an invalid tool delta.');
+              const previous = argumentChunks.get(id) ?? { length: 0, chunks: [] };
+              previous.length += delta.length;
+              if (previous.length > MAX_TOOL_ARGS || argumentChunks.size > 512)
+                throw invalid(binding.id, 'protocol', 'Tool arguments exceeded their limit.');
+              previous.chunks.push(delta);
+              argumentChunks.set(id, previous);
+            } else if (value.type === 'response.function_call_arguments.done') {
+              const { item_id: id, arguments: args } = value;
+              if (
+                id === undefined ||
+                args === undefined ||
+                completedArguments.has(id) ||
+                completedArguments.size >= 512 ||
+                (argumentChunks.has(id) && argumentChunks.get(id)?.chunks.join('') !== args)
+              )
+                throw invalid(binding.id, 'protocol', 'Streamed tool arguments disagree.');
+              completedArguments.set(id, args);
+              argumentChunks.delete(id);
+            } else if (value.type === 'error') {
+              throw invalid(
+                binding.id,
+                'unknown',
+                'The provider reported a Responses stream failure.',
+              );
+            } else {
+              const outcome = expectedStatus(value.type);
+              if (outcome !== undefined) {
+                const frame = usageFrame.safeParse(value.response);
+                if (frame.success)
+                  usage = responsesUsage(
+                    frame.data.usage,
+                    false,
+                    usageApplicability(req, req.reasoningEffort !== undefined),
+                  );
+                if (outcome === 'completed' && argumentChunks.size > 0)
+                  throw invalid(binding.id, 'protocol', 'A streamed tool call is incomplete.');
+                terminal = resultFromWire(
+                  value.response,
+                  req,
+                  binding,
+                  pending.remember,
+                  completedArguments,
+                  outcome,
+                );
+              }
+            }
+          }
+          if (terminal === undefined)
+            throw invalid(
+              binding.id,
+              'unknown',
+              'The provider stream ended before the response was confirmed.',
+            );
+          const text = terminal.content
+            .filter((part) => part.type === 'text')
+            .map(({ text }) => text)
+            .join('');
+          if (textChunks.length > 0 && textChunks.join('') !== text)
+            throw invalid(
+              binding.id,
+              'protocol',
+              'The provider text disagrees with its completed response.',
+            );
+          if (textChunks.length === 0 && text.length > 0) yield { type: 'text_delta', text };
+          if (terminal.stopReason !== 'content_filter') pending.publish();
+          yield* finalChunks(terminal);
+        } catch (error) {
+          yield {
+            type: 'error',
+            error: failedCall(binding.id, error, work?.signal, terminal?.usage ?? usage).llmError,
+          };
+        } finally {
+          work?.retire();
+        }
+      });
+    },
+  });
+}
+
+function* finalChunks(result: LlmResult): Iterable<StreamChunk> {
+  let index = 0;
+  for (const part of result.content) {
+    if (part.type === 'tool_call' && result.stopReason === 'tool_use') {
+      yield { type: 'tool_call_start', id: part.id, name: part.name };
+      yield { type: 'tool_call_delta', id: part.id, argsJsonDelta: JSON.stringify(part.args) };
+      yield { type: 'tool_call_end', id: part.id };
+    }
+    if (part.type === 'reasoning') {
+      const id = `reasoning-${++index}`;
+      yield { type: 'reasoning_start', id };
+      if (part.text.length > 0) yield { type: 'reasoning_delta', id, text: part.text };
+      yield {
+        type: 'reasoning_end',
+        id,
+        ...(part.signature === undefined ? {} : { signature: part.signature }),
+      };
+    }
+  }
+  yield { type: 'stop', stopReason: result.stopReason, usage: result.usage };
+}

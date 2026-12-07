@@ -183,6 +183,25 @@ const capabilities = z.strictObject({
   reasoning: z.boolean().optional(),
   prompt_cache: z.boolean().optional(),
 });
+
+/** Bounded account observations carry no execution, pricing or credential authority. */
+export const ProviderModelObservationSchema = z
+  .strictObject({
+    id: UpstreamModelIdSchema,
+    name: utf8String(128).optional(),
+    kind: utf8String(64).optional(),
+    contextTokens: positive.optional(),
+    maxOutputTokens: positive.optional(),
+    capabilities,
+  })
+  .refine(
+    (model) =>
+      model.contextTokens === undefined ||
+      model.maxOutputTokens === undefined ||
+      model.maxOutputTokens <= model.contextTokens,
+    'Maximum output must fit the observed context window.',
+  );
+export type ProviderModelObservation = z.infer<typeof ProviderModelObservationSchema>;
 const discovery = z.strictObject({
   enabled: z.boolean().optional(),
   path: utf8String(512)
@@ -305,9 +324,12 @@ export type ProviderDefinitionV1 = z.infer<typeof definition>;
 type Route = Pick<ProviderDefinitionV1, 'protocol' | 'base_url' | 'auth' | 'preset' | 'compat'>;
 type Issue = (path: (string | number)[], message: string) => void;
 
+function selectProviderRoute(definition: ProviderDefinitionV1, route: string) {
+  return route === 'default' ? definition : definition.routes?.find(({ id }) => id === route);
+}
+
 export function providerRouteCoordinates(definition: ProviderDefinitionV1, route: string) {
-  const selected =
-    route === 'default' ? definition : definition.routes?.find(({ id }) => id === route);
+  const selected = selectProviderRoute(definition, route);
   if (selected === undefined) return undefined;
   // The definition schema checks the authored spelling before normalizing it for review.
   const normalized = urlSyntax.safeParse(selected.base_url);
@@ -355,6 +377,28 @@ const bindingOperations = z
   .max(4)
   .refine((operations) => new Set(operations).size === operations.length);
 
+/** Private unicast only. Literal-loopback approval is a separate permission. */
+export function normalizeProviderIntranetAddress(address: string): string | undefined {
+  if (z.ipv4().safeParse(address).success) {
+    return /^(?:10\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|192\.168\.)/u.test(address)
+      ? address
+      : undefined;
+  }
+  if (!z.ipv6().safeParse(address).success || !/^f[cd][a-f0-9]{2}:/iu.test(address))
+    return undefined;
+  const normalized = urlSyntax.safeParse(`https://[${address}]`);
+  return normalized.success ? extractEgressAuthority(normalized.data)?.host : undefined;
+}
+
+const intranetAddresses = boundedArray(utf8String(45), 16).refine((addresses) => {
+  const normalized = addresses.map(normalizeProviderIntranetAddress);
+  return (
+    normalized.length > 0 &&
+    !normalized.includes(undefined) &&
+    new Set(normalized).size === normalized.length
+  );
+}, 'Use distinct private unicast IP addresses for the approved intranet route.');
+
 export const ProviderBindingPolicyV1Schema = z.strictObject({
   schema_version: z.literal(1),
   bindings: boundedArray(
@@ -364,6 +408,7 @@ export const ProviderBindingPolicyV1Schema = z.strictObject({
       route_key: ProviderDigestSchema,
       definition_sha256: ProviderDigestSchema,
       credential_source: credentialSource,
+      intranet_addresses: intranetAddresses.optional(),
       expires_at: z.iso
         .datetime({ offset: true })
         .refine((value) => /T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/u.test(value)),
@@ -386,6 +431,7 @@ export const ProviderRouteApprovalAuthoritySchema = z.discriminatedUnion('kind',
     policySha256: ProviderDigestSchema,
     expiresAt: z.int().positive(),
     operations: bindingOperations.refine((operations) => operations.includes('bind')),
+    intranetAddresses: intranetAddresses.optional(),
   }),
 ]);
 
@@ -529,6 +575,121 @@ export const ProviderDefinitionV1Schema = definition.superRefine((value, context
     }
   }
 });
+
+export type ProviderProtocol = ProviderDefinitionV1['protocol'];
+export type ProviderPreset = NonNullable<ProviderDefinitionV1['preset']>;
+export type ProviderProfileSettings = NonNullable<ProviderDefinitionV1['compat']>;
+
+const DEFAULT_PRESET: Readonly<Record<ProviderProtocol, ProviderPreset>> = {
+  'openai-chat': 'openai-chat-compatible-v1',
+  'openai-responses': 'openai-responses-stateless-v1',
+  'anthropic-messages': 'anthropic-messages-v1',
+  gemini: 'gemini-v1',
+};
+
+const SHARED_DEFAULTS = Object.freeze({
+  tool_choice: 'omit',
+  parallel_tools: 'omit',
+  tool_strict: 'omit',
+  structured_output: 'omit',
+  reasoning_control: 'omit',
+  reasoning_continuation: 'off',
+  prompt_cache: 'omit',
+  error_profile: 'standard',
+} satisfies ProviderProfileSettings);
+
+const CHAT_DEFAULTS = Object.freeze({
+  ...SHARED_DEFAULTS,
+  output_field: 'max_tokens',
+  system_role: 'system',
+  text_parts: 'string',
+  stream_usage: 'omit',
+  usage_layout: 'openai',
+  reasoning_field: 'none',
+} satisfies ProviderProfileSettings);
+
+const PRESET_SETTINGS = {
+  'openai-chat-compatible-v1': CHAT_DEFAULTS,
+  'openai-official-chat-v1': {
+    ...CHAT_DEFAULTS,
+    output_field: 'max_completion_tokens',
+    stream_usage: 'include_usage',
+    tool_choice: 'auto_required_named',
+    parallel_tools: 'boolean',
+    structured_output: 'json_schema',
+    reasoning_control: 'openai-effort',
+    prompt_cache: 'provider_default',
+  },
+  'openai-responses-stateless-v1': {
+    ...SHARED_DEFAULTS,
+    usage_layout: 'responses',
+    tool_choice: 'auto_required_named',
+    parallel_tools: 'boolean',
+    structured_output: 'json_schema',
+    reasoning_control: 'openai-effort',
+  },
+  'anthropic-messages-v1': {
+    ...SHARED_DEFAULTS,
+    usage_layout: 'anthropic',
+    tool_choice: 'auto_required_named',
+    reasoning_control: 'anthropic-thinking',
+  },
+  'gemini-v1': {
+    ...SHARED_DEFAULTS,
+    usage_layout: 'gemini',
+    tool_choice: 'auto_required_named',
+    structured_output: 'json_schema',
+    reasoning_control: 'gemini-thinking',
+  },
+  'deepseek-chat-v1': {
+    ...CHAT_DEFAULTS,
+    usage_layout: 'deepseek',
+    tool_choice: 'auto_required_named',
+    structured_output: 'json_object',
+    reasoning_control: 'deepseek-thinking',
+    reasoning_field: 'reasoning_content',
+    error_profile: 'deepseek',
+  },
+} satisfies Readonly<Record<ProviderPreset, ProviderProfileSettings>>;
+
+export interface EffectiveProviderProfile {
+  readonly protocol: ProviderProtocol;
+  readonly preset: ProviderPreset;
+  readonly compat: Readonly<ProviderProfileSettings>;
+  readonly route: string;
+}
+
+/**
+ * Resolve the reviewed data profile. Activation and limits for a dispatched
+ * request remain the host's responsibility.
+ */
+export function resolveProviderProfile(
+  definition: ProviderDefinitionV1,
+  route: string,
+  model?: string,
+): EffectiveProviderProfile | undefined {
+  const location = selectProviderRoute(definition, route);
+  if (location === undefined || (model !== undefined && !isExactUpstreamModelId(model)))
+    return undefined;
+  const protocol = location.protocol;
+  const inherited = protocol === definition.protocol;
+  const preset =
+    location.preset ?? (inherited ? definition.preset : undefined) ?? DEFAULT_PRESET[protocol];
+  if (presetProtocol[preset] !== protocol) return undefined;
+  const modelOverride = definition.model_overrides?.find((entry) => entry.model === model);
+  const compat = {
+    ...PRESET_SETTINGS[preset],
+    ...(inherited ? definition.compat : undefined),
+    ...(route === 'default' ? undefined : location.compat),
+    ...modelOverride?.compat,
+  };
+  let invalid = false;
+  checkCompatibility(protocol, compat, [], () => {
+    invalid = true;
+  });
+  if (invalid) return undefined;
+  return Object.freeze({ protocol, preset, compat: Object.freeze(compat), route });
+}
 
 /** Machine-readable shape; byte counts and cross-field checks also run through the decoder. */
 export function providerDefinitionV1JsonSchema() {

@@ -1,0 +1,269 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  ProviderDefinitionV1Schema,
+  resolveProviderProfile,
+} from '@relavium/shared/provider-definition';
+
+import type { CapabilityFlags, LlmRequest, StreamChunk } from '../types.js';
+import type { ProviderFetch } from './invocation-work.js';
+import { createOpenAiResponsesAdapter } from './openai-responses.js';
+
+const model = 'lab/model-v1';
+const baseUrl = 'https://relay.example.test/v1';
+const supports: CapabilityFlags = {
+  tools: true,
+  streaming: true,
+  parallelToolCalls: false,
+  vision: false,
+  promptCache: false,
+  reasoning: true,
+  media: {
+    input: { image: false, audio: false, video: false, document: false },
+    outputCombinations: [],
+  },
+};
+const request: LlmRequest = {
+  model,
+  system: 'Respond briefly.',
+  messages: [{ role: 'user', content: [{ type: 'text', text: 'ping' }] }],
+  maxTokens: 32,
+};
+const nativeUsage = {
+  input_tokens: 16,
+  input_tokens_details: { cached_tokens: 3 },
+  output_tokens: 4,
+  output_tokens_details: { reasoning_tokens: 1 },
+  total_tokens: 20,
+};
+const completed = {
+  model,
+  status: 'completed',
+  output: [{ type: 'message', content: [{ type: 'output_text', text: 'pong' }] }],
+  usage: nativeUsage,
+};
+
+function adapter(fetch: ProviderFetch) {
+  const definition = ProviderDefinitionV1Schema.parse({
+    schema_version: 1,
+    id: 'laboratory',
+    name: 'Laboratory',
+    protocol: 'openai-responses',
+    base_url: baseUrl,
+    auth: { mode: 'bearer' },
+    compat: { reasoning_continuation: 'responses-encrypted' },
+  });
+  const profile = resolveProviderProfile(definition, 'default', model);
+  if (profile === undefined) throw new Error('Fixture profile is invalid.');
+  return createOpenAiResponsesAdapter({
+    id: 'laboratory',
+    model,
+    baseUrl,
+    profile,
+    support: supports,
+    effortValues: { low: 'low' },
+    fetch,
+  });
+}
+
+function wireEvents(events: readonly object[]): Response {
+  const encoder = new TextEncoder();
+  const source = events
+    .map(
+      (event, sequence_number) =>
+        'data: ' + JSON.stringify({ ...event, sequence_number }) + '\r\n\r\n',
+    )
+    .join('');
+  const bytes = encoder.encode(source);
+  let offset = 0;
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (offset >= bytes.length) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(bytes.subarray(offset, offset + 7));
+        offset += 7;
+      },
+    }),
+    { headers: { 'content-type': 'text/event-stream; charset=utf-8' } },
+  );
+}
+
+async function collect(stream: AsyncIterable<StreamChunk>): Promise<StreamChunk[]> {
+  const chunks: StreamChunk[] = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return chunks;
+}
+
+describe('route-bound stateless Responses', () => {
+  it('sends typed inputs and the authorized cap and accounts for disjoint usage', async () => {
+    const fetch = vi.fn<ProviderFetch>(() => Promise.resolve(Response.json(completed)));
+    const provider = adapter(fetch);
+    const result = await provider.generate(
+      {
+        ...request,
+        reasoningEffort: 'low',
+        responseFormat: {
+          type: 'json',
+          name: 'short json',
+          schema: { type: 'object' },
+          strict: true,
+        },
+      },
+      'the-seam-key-is-never-sent',
+    );
+    expect(result).toEqual({
+      content: [{ type: 'text', text: 'pong' }],
+      stopReason: 'stop',
+      usage: {
+        kind: 'complete',
+        usage: {
+          inputTokens: 13,
+          cacheReadTokens: 3,
+          outputTokens: 4,
+          reasoningTokens: 1,
+        },
+      },
+      raw: undefined,
+    });
+    const [target, init] = fetch.mock.calls[0] ?? [];
+    expect(target).toBe(baseUrl + '/responses');
+    expect(new Headers(init?.headers).has('authorization')).toBe(false);
+    const wire: unknown = JSON.parse(typeof init?.body === 'string' ? init.body : '');
+    expect(wire).toEqual({
+      model,
+      store: false,
+      stream: false,
+      instructions: request.system,
+      input: [{ role: 'user', content: 'ping' }],
+      max_output_tokens: 32,
+      text: {
+        format: {
+          type: 'json_schema',
+          name: 'short_json',
+          schema: { type: 'object' },
+          strict: true,
+        },
+      },
+      reasoning: { effort: 'low' },
+      include: ['reasoning.encrypted_content'],
+    });
+  });
+
+  it('refuses a mismatched model, a small cap and unowned options before fetch', async () => {
+    const fetch = vi.fn<ProviderFetch>();
+    const provider = adapter(fetch);
+    const mismatches = [
+      { ...request, model: 'lab/other' },
+      { ...request, maxTokens: 15 },
+      { ...request, providerOptions: { previous_response_id: 'foreign-response' } },
+      { ...request, reasoningEffort: 'max' as const },
+    ];
+    for (const invalid of mismatches)
+      await expect(provider.generate(invalid, '')).rejects.toMatchObject({
+        llmError: { kind: 'bad_request' },
+      });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('commits fragmented UTF-8 and a correlated tool call after its final result', async () => {
+    const tool = {
+      id: 'fc_1',
+      call_id: 'call_1',
+      type: 'function_call',
+      name: 'echo',
+      arguments: '{"word":"çiçek"}',
+    };
+    const stream = wireEvents([
+      { type: 'response.output_text.delta', delta: 'çiçek' },
+      { type: 'response.function_call_arguments.delta', item_id: 'fc_1', delta: '{"word":' },
+      { type: 'response.function_call_arguments.delta', item_id: 'fc_1', delta: '"çiçek"}' },
+      { type: 'response.function_call_arguments.done', item_id: 'fc_1', arguments: tool.arguments },
+      {
+        type: 'response.completed',
+        response: {
+          ...completed,
+          output: [{ type: 'message', content: [{ type: 'output_text', text: 'çiçek' }] }, tool],
+        },
+      },
+    ]);
+    const provider = adapter(() => Promise.resolve(stream));
+    const chunks = await collect(
+      provider.stream(
+        {
+          ...request,
+          tools: [
+            { name: 'echo', description: 'Echo a synthetic word.', parameters: { type: 'object' } },
+          ],
+        },
+        '',
+      ),
+    );
+    expect(chunks).toEqual([
+      { type: 'text_delta', text: 'çiçek' },
+      { type: 'tool_call_start', id: 'call_1', name: 'echo' },
+      { type: 'tool_call_delta', id: 'call_1', argsJsonDelta: tool.arguments },
+      { type: 'tool_call_end', id: 'call_1' },
+      {
+        type: 'stop',
+        stopReason: 'tool_use',
+        usage: {
+          kind: 'complete',
+          usage: {
+            inputTokens: 13,
+            cacheReadTokens: 3,
+            outputTokens: 4,
+            reasoningTokens: 1,
+          },
+        },
+      },
+    ]);
+  });
+
+  it.each([
+    [
+      'late event',
+      [
+        { type: 'response.completed', response: completed },
+        { type: 'response.output_text.delta', delta: 'late' },
+      ],
+    ],
+    ['unconfirmed stop', [{ type: 'response.output_text.delta', delta: 'pong' }]],
+    ['mismatched status', [{ type: 'response.incomplete', response: completed }]],
+    [
+      'mismatched model',
+      [{ type: 'response.completed', response: { ...completed, model: 'lab/other' } }],
+    ],
+    [
+      'mismatched tool arguments',
+      [
+        { type: 'response.function_call_arguments.delta', item_id: 'fc_1', delta: '{}' },
+        {
+          type: 'response.function_call_arguments.done',
+          item_id: 'fc_1',
+          arguments: '{"changed":true}',
+        },
+      ],
+    ],
+  ])('does not acknowledge an ambiguous result with %s', async (_, events) => {
+    const provider = adapter(() => Promise.resolve(wireEvents(events)));
+    const chunks = await collect(provider.stream(request, ''));
+    expect(chunks.some(({ type }) => type === 'stop' || type === 'tool_call_start')).toBe(false);
+    expect(chunks.at(-1)).toMatchObject({
+      type: 'error',
+      error: { kind: 'unknown', retryable: false },
+    });
+  });
+
+  it('preserves partial usage for contradictory totals', async () => {
+    const provider = adapter(() =>
+      Promise.resolve(
+        Response.json({ ...completed, usage: { ...nativeUsage, total_tokens: 400 } }),
+      ),
+    );
+    await expect(provider.generate(request, '')).resolves.toMatchObject({
+      usage: { kind: 'partial', reason: 'contradictory_fields' },
+    });
+  });
+});

@@ -218,12 +218,12 @@ export async function providerRebindCommand(
     };
     const refuse = (reason: RebindReason) =>
       rebindOutcome(owned, reason, { ...identity, valid: true });
-    if (review.destination === 'private') return refuse('unsupported_destination');
     const inspectPolicy = (file: string) =>
       inspectProviderBindingPolicy(home, owned.global.cwd, file, identity, Date.now());
 
     let authority: ProviderRouteApprovalAuthority;
     if (policyFile === undefined) {
+      if (review.destination === 'private') return refuse('unsupported_destination');
       const confirmed = await reviewInteractively(owned, provider.data, review);
       if (typeof confirmed === 'string') return refuse(confirmed);
       authority = confirmed;
@@ -232,6 +232,12 @@ export async function providerRebindCommand(
       const selected = inspectPolicy(policyFile);
       if (selected.kind !== 'accepted') return refuse(selected.kind);
       authority = selected.authority;
+      if (
+        (review.destination === 'private' && selected.authority.intranetAddresses === undefined) ||
+        (selected.authority.intranetAddresses !== undefined &&
+          (review.destination === 'loopback' || !review.origin.startsWith('https://')))
+      )
+        return refuse('unsupported_destination');
       if ((review.authMode === 'none') !== (authority.credentialSource === 'none'))
         return refuse('credential_source_mismatch');
     }

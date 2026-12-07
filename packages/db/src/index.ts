@@ -68,6 +68,10 @@ export {
   type DbOpenErrorCode,
   type RunMigrationsOptions,
 } from './client.js';
+export {
+  createProviderObservationStore,
+  type ProviderObservationKey,
+} from './provider-observation-store.js';
 export { isOwnedStorageFailure } from './storage-failure-facts.js';
 
 export {

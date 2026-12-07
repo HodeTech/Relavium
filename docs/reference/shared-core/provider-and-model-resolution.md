@@ -164,6 +164,10 @@ pages, 5,000 rows, 2 MiB decoded per page and 10 seconds overall. Treat
 unexpected empty lists and cancellation as non-authoritative. Preserve the
 last complete list and a redacted reason. A vetted complete empty list may
 mark entries inactive if the adapter can prove that response means zero models.
+Portable profiles currently treat an empty payload as inconclusive. A custom
+route with an operator-provisioned environment credential returns listing
+evidence for the invocation. Durable account observations require a versioned
+keychain binding or an explicitly approved no-key loopback route.
 Apply a complete batch atomically and retain manual entries, previous
 historical rows, overrides, visibility and aliases.
 Refreshing a model list leaves the connection definition untouched. Check
@@ -373,6 +377,13 @@ and policy revision before dispatch.
 A missing or changed policy
 causes a local refusal until re-admitted. Interactive approvals and existing
 built-in defaults do not require a headless policy file.
+
+For an intranet HTTPS route, add `intranet_addresses` to its operator policy
+entry. Supply 1–16 distinct RFC 1918 IPv4 or unique-local IPv6 literals.
+Every DNS answer must be in that set. The transport dials an admitted address
+and verifies TLS for the reviewed hostname. Changing the address set requires
+reviewing the new policy digest. Exact loopback continues to use its own route
+permission and a literal `127.0.0.1` or `[::1]` API base.
 
 For a named local route, copy `routeKey` and `definitionSha256` returned by
 `relavium provider explain example-ai --route local --json` into a private

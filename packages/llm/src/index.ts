@@ -219,6 +219,7 @@ export type {
 export {
   configuredEndpointKind,
   createCustomOpenAiProvider,
+  createProfiledProvider,
   defaultProviders,
   providerKind,
 } from './providers.js';

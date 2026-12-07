@@ -1275,6 +1275,8 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
       },
     ],
     options: [
+      { ...PROVIDER_ROUTE_OPTION, model: false },
+      { ...PROVIDER_BINDING_POLICY_OPTION, model: false },
       {
         binding: 'model',
         spellings: ['--model'],
@@ -1291,6 +1293,30 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     ],
     executorId: 'provider.test',
     legacyModelOrder: 23,
+  },
+  {
+    path: ['provider', 'refresh'],
+    label: 'Refresh provider models',
+    description: 'Refresh model availability for one approved custom provider route.',
+    effect: 'write',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [
+      {
+        name: 'name',
+        binding: 'name',
+        type: 'string',
+        required: true,
+        variadic: false,
+        description: 'imported provider ID',
+      },
+    ],
+    options: [
+      { ...PROVIDER_ROUTE_OPTION, model: false },
+      { ...PROVIDER_BINDING_POLICY_OPTION, model: false },
+    ],
+    executorId: 'provider.refresh',
+    legacyModelOrder: 34,
   },
   {
     path: ['provider', 'validate'],
