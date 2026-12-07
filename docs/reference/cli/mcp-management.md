@@ -1,6 +1,6 @@
 # MCP management in the CLI
 
-- **Status**: Accepted design for [MVP-9](../../roadmap/phases/mvp-9.md). Implementation and activation follow its gates.
+- **Status**: Local management implemented on `development` under [MVP-9](../../roadmap/phases/mvp-9.md). MVP-7/D90 governs built-in network activation.
 - **Related**: [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md), [Phase 2.6.I](../../roadmap/phases/phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [surface language](surface-language.md).
 
 ## Entry and lifecycle

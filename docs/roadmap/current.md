@@ -673,7 +673,10 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
    [protocol, discovery and local provider step](phases/mvp-9.md#step-3-local-acceptance--2026-12-07)
    and [verified catalog installation and spending step](phases/mvp-9.md#step-4-local-acceptance--2026-12-07)
    passed local acceptance on `development`. The [provider and model experience](phases/mvp-9.md#step-5-local-acceptance--2026-12-07)
-   passed both review rounds and the separate security sitting. Step 6 covers MCP management and milestone integration.
+   passed both review rounds and the separate security sitting. Step 6 adds the
+   [public catalog directory and guided provider setup](phases/mvp-9.md#step-6-provider-and-catalog-evidence--2026-12-07)
+   and [local MCP management](phases/mvp-9.md#step-6-mcp-implementation-and-review--2026-12-07).
+   Production signing, the catalog operating trial and cross-platform qualification remain in V7.
 10. **MVP-10 — Ship v0.2.0.** The D59 release path (superseding ADR, guard change, security sitting); the final
     `development`→`main` checkpoint; release prerequisites and checks (MVP-A22, MVP-A23); v0.2.0 closes 2.6.F's
     release clause and M2.6-1.

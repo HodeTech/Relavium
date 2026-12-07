@@ -642,7 +642,7 @@ key custody does not mean the adapter can call a provider without reading its cr
 [the keychain/secret contract](../desktop/keychain-and-secrets.md).
 The commands below cover the built-in providers `anthropic`, `openai`,
 `gemini` and `deepseek`. For imported providers, use the
-[route-aware commands](#mvp-9-provider-model-and-catalog-commands-proposed).
+[route-aware commands](#mvp-9-provider-model-and-catalog-commands).
 
 ```bash
 relavium provider list                                  # registered providers + whether a key is set
@@ -1946,18 +1946,18 @@ The other ids that appear (`OD-U3-10`, `OD-U9-11`) are defined in [unit 3](../..
 7. The two new events are accepted by the lenient session schema and ignored by a consumer that does not know them; they never reach `history.db`; `agent run --json` emits neither.
 8. The reviewer adds no command, flag or status segment: the registry pins are those of the counts above, no descriptor names it, and the `/doctor` row is in the fast tier.
 
-## MVP-9 provider, model and catalog commands (proposed)
+## MVP-9 provider, model and catalog commands
 
 The [MVP-9 plan](../../roadmap/phases/mvp-9.md) owns delivery and acceptance.
 The [provider and model experience](provider-and-model-management.md)
-owns the corresponding interactive flows. Existing command forms continue
-under their documented compatibility contract until the new implementation
-lands. The descriptor registry owns discovery and supplied-argument checks.
+owns the corresponding interactive flows. The descriptor registry owns
+discovery and supplied-argument checks. The built-in command forms above
+cover official endpoints and their existing compatibility paths.
 The accepted [signed catalog publication contract](../shared-core/signed-model-catalog.md)
-defines the verification and install path that both catalog command forms
-will use after migration.
+defines verification and installation. Production signed activation requires
+the release trust profile and qualification recorded in the MVP-9 plan.
 
-| Proposed operation | TTY and headless behavior |
+| Operation | TTY and headless behavior |
 |---|---|
 | `provider add <id>` | Stage a known catalog definition. Add `--base-url <url> --protocol <protocol> [--auth-mode <mode>]` to stage a custom definition. Bare custom input uses the selected protocol's safe default auth. Use `--auth-mode none` for a keyless loopback API. To use a legacy custom endpoint in the new registry, import a separate provider ID and supply its credential through the reviewed source. |
 | `provider init <id> [--format toml\|yaml] [--output <file>]` | Generate an editable scaffold with a documentation-only example API base. |

@@ -1,6 +1,6 @@
 # Provider and model management
 
-- **Status**: Proposed for [MVP-9](../../roadmap/phases/mvp-9.md).
+- **Status**: Implemented on `development` under [MVP-9](../../roadmap/phases/mvp-9.md). The plan records production catalog qualification.
 - **Related**: [Home](home.md), [surface language](surface-language.md), [accessibility](accessibility.md), [settings](settings.md), [provider and model resolution](../shared-core/provider-and-model-resolution.md), [signed catalog](../shared-core/signed-model-catalog.md).
 
 ## Entry points
@@ -11,7 +11,7 @@ and interactive chat share the `/models` picker and use the same connection
 and model facts. `/settings`
 opens the operator's catalog and model preferences. `/doctor` shows diagnostics
 and opens the relevant in-app recovery. Shell and script uses share the same
-operations through the [command reference](commands.md#mvp-9-provider-model-and-catalog-commands-proposed).
+operations through the [command reference](commands.md#mvp-9-provider-model-and-catalog-commands).
 
 | Where the user starts | What they can do | What returns to the caller |
 |---|---|---|

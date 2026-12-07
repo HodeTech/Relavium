@@ -65,7 +65,7 @@ commit a key to the repo or print it in CI logs.
 
 For an imported custom provider in the CLI, review the exact destination with
 `provider rebind` and then enter a fresh key for that route. The
-[route-aware command reference](../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands-proposed)
+[route-aware command reference](../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands)
 covers terminal entry, policy-bound automation, rotation and removal.
 Local custody records the credential source before runtime connection qualification.
 

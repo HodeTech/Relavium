@@ -25,7 +25,7 @@ and the integration with MCP on the shared Home.
 | Scope, review units and acceptance | This plan |
 | CLI journeys, screens and copy | [Provider and model experience](../../reference/cli/provider-and-model-management.md) |
 | MCP registration, tool grants and management | [MCP management](../../reference/cli/mcp-management.md) · [MCP transport contract](../../reference/shared-core/mcp-integration.md#mvp-9-credential-discovery-and-authority-contract) |
-| Command names, scripting and compatibility | [CLI commands](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands-proposed) |
+| Command names, scripting and compatibility | [CLI commands](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands) |
 | Model identity, route admission, pricing and durable history | [Provider and model resolution](../../reference/shared-core/provider-and-model-resolution.md) |
 | Provider wire profile, account discovery dialects and probe matrix | [Protocol profiles](../../reference/shared-core/provider-protocol-profiles.md) |
 | Catalog build, delivery and verification | [Signed model catalog](../../reference/shared-core/signed-model-catalog.md) |
@@ -219,7 +219,7 @@ work after PR #105 landed on `main`. The discovery checkpoint joined
 #### Provider draft checkpoint — 2026-12-07
 
 The [portable definition decoder](../../reference/shared-core/provider-and-model-resolution.md#definition-contract),
-[CLI draft commands](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands-proposed)
+[CLI draft commands](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands)
 and [draft storage](../../reference/shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed)
 landed together in `3f1ab0eb0`. Validation is offline. Import saves an
 inactive draft and preserves an existing connection or conflicting draft.
@@ -249,7 +249,7 @@ provider row through import and upgrade.
 
 #### Provider route approval checkpoint — 2026-12-07
 
-The [CLI route review](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands-proposed)
+The [CLI route review](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands)
 and its [approval lifecycle](../../reference/shared-core/provider-and-model-resolution.md#approval-and-credential-lifecycle)
 landed in `65669036c`. The first independent review and security corrections
 are in `97a06c390`. The second independent review corrections are in
@@ -280,7 +280,7 @@ definitions and operator homes.
 Custom `provider set-key` and `provider remove-key` reached the normal CLI
 entry points in `f4058763a`. The first review corrections are in
 `9080609a9`. The second review corrections are in `74637d0`.
-The [operator commands](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands-proposed),
+The [operator commands](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands),
 [credential lifecycle](../../reference/shared-core/provider-and-model-resolution.md#approval-and-credential-lifecycle)
 and [persistence contract](../../reference/shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed)
 own the implementation details.
@@ -309,7 +309,7 @@ still govern runtime enablement.
 
 `cf121e5e9` added conditional draft replacement and read-only qualified
 model inspection. Review corrections landed in `fac05a84b` and
-`bb22e0ab6`. The [CLI command contract](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands-proposed)
+`bb22e0ab6`. The [CLI command contract](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands)
 owns revision tokens, former-route cleanup, exact model spelling and
 structured outcomes. The [registry specification](../../reference/shared-core/provider-and-model-resolution.md)
 owns draft and route authority.
@@ -535,9 +535,12 @@ network delay, account state and the remaining platform and usability runs.
 Two independent provider reviews covered the catalog connection path,
 local model discovery, review focus, billing classification and exact
 effort translation. Corrections through `88d71e705` keep the operator's
-stored connection labels, preserve signed withdrawals when combining
-the directories, bound native picker pages, and require an explicit
-on-device and no-charge confirmation for the chosen local model.
+stored connection labels and bound native picker pages. The separate
+D64 review and follow-up bind an on-device and no-charge declaration
+to the exact model deployment and approved definition revision. Retained
+provider and route withdrawals apply to setup and discovery even when the
+selected catalog bundle is unavailable. Discovery rechecks the retained
+trust in the same write fence that starts the native connection.
 Generation-only entries remain available to compatible scripted work.
 Interactive chat selection requires declared streaming support.
 
@@ -547,6 +550,9 @@ the live directory. On a loopback fixture, discovered and manually
 entered models each streamed a real turn through the reviewed adapter
 and spending chain. A hosted-model declaration declined at the local
 review made only the approved model-list read and created no new route.
+The local fixture also checks that input and reasoning overages and a
+contradictory receipt stop the turn with uncertainty. Aggregate counts
+enforce the reviewed limits without supplying a missing cache split.
 The [provider guide](../../reference/cli/provider-and-model-management.md#local-server-wizard)
 documents the resulting flow.
 
@@ -561,6 +567,16 @@ That delivery completes the public directory path. V7 still owns stable
 signature authority and migration of the built-in connections to verified
 catalog metadata.
 
+Thirty paired trials on the Step 5 reference machine compared the
+pre-MVP-9 checkout with the provider review candidate in an 80×24
+monochrome pseudo-terminal under an empty operator registry. Cold Home
+frame p95 was 628 ms, from 602 ms. First `/providers` open was 45 ms,
+from 39 ms. Reopening in the same Home was 23 ms, from 12 ms. RSS after
+the popup was 222 MiB p95, from 170 MiB. The integrated packaged Home
+entry loads a larger static import graph than the baseline. These readings
+measure the whole binary and do not attribute the memory increase to one
+component. V7 retains the 10,000-model, 300-provider and platform checks.
+
 #### Step 6 MCP implementation and review — 2026-12-07
 
 Two independent MCP reviews and the follow-up commits through
@@ -574,11 +590,14 @@ chat. The 300-registration fixture measured 118 ms p95 for first open
 and 79 ms for reopen. It used unprovisioned HTTP registrations with
 separate readiness evidence for stdio.
 
-The separate D64 sitting returned NO-GO on the reviewed runtime
-snapshot. Its findings cover credential echoes, canonical workflow
+The separate D64 sitting found credential echoes, canonical workflow
 provenance, exact executable display, project authority after rollback,
-and authenticated dispatch. The Step 6 acceptance record remains open
-until the correction and independent follow-up. The
+and authenticated dispatch defects. The corrected runtime makes the
+credential check and byte budget agree with the installed SDK's response
+framing. The independent follow-up passed 700 focused CLI, SDK and native
+tests, including delivery of CRLF, split CRLF and lone CR events on a
+connection that stays open. Canonical launch and resume, withdrawal,
+and cross-agent refusal were covered. The
 [ADR-0193 D90 gate](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate)
 continues to govern activation.
 

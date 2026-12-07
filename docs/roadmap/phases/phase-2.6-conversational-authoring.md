@@ -769,9 +769,11 @@ ADR-0036 additively).
 > and model lifecycle across 2.6.I and the catalog successor. This workstream retains the original
 > MCP scope and acceptance, as well as the history of the provider work.
 
-Closing the two biggest "must drop to shell / must hand-edit TOML" gaps: provider/key CRUD outside the
-onboarding wizard, and MCP servers, which today are managed **only** by hand-editing `[[mcp_servers]]`
-config (there is no `relavium mcp` command at all; the only runtime visibility is `/doctor --deep`).
+This workstream addressed two gaps in the original CLI, provider and key management
+outside the onboarding wizard and MCP registration through hand-edited `[[mcp_servers]]`
+config. The implemented [provider](../../reference/cli/provider-and-model-management.md)
+and [MCP](../../reference/cli/mcp-management.md) guides own the current entry points.
+The [MVP-9 evidence](mvp-9.md#step-6-mcp-implementation-and-review--2026-12-07) records the local qualification.
 
 **Tasks:**
 
