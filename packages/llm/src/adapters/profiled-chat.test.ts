@@ -21,7 +21,7 @@ const structuredReply = {
   model,
   choices: [{ index: 0, finish_reason: 'stop', message: { content: 'pong' } }],
 };
-function adapter(fetch: ProviderFetch, named = false) {
+function adapter(fetch: ProviderFetch, named: boolean | 'deepseek' = false) {
   const definition = ProviderDefinitionV1Schema.parse({
     schema_version: 1,
     id: 'controlled-chat',
@@ -29,12 +29,14 @@ function adapter(fetch: ProviderFetch, named = false) {
     protocol: 'openai-chat',
     base_url: 'https://chat.example.test/api',
     auth: { mode: 'bearer' },
-    ...(named
-      ? {
-          preset: 'openai-official-chat-v1',
-          compat: { system_role: 'developer', text_parts: 'parts', tool_strict: false },
-        }
-      : {}),
+    ...(named === 'deepseek'
+      ? { compat: { usage_layout: 'deepseek' } }
+      : named
+        ? {
+            preset: 'openai-official-chat-v1',
+            compat: { system_role: 'developer', text_parts: 'parts', tool_strict: false },
+          }
+        : {}),
   });
   const profile = resolveProviderProfile(definition, 'default', model);
   if (profile === undefined) throw new Error('Fixture profile unavailable.');
@@ -253,6 +255,33 @@ describe('portable Chat Completions wire', () => {
     expect((await collect(incompleteFirst.stream(request, ''))).at(-1)).toMatchObject({
       type: 'error',
       error: { usage: { kind: 'missing', reason: 'contradictory_fields' } },
+    });
+  });
+
+  it('checks native cache partitions even when the provider omits gross input', async () => {
+    const terminal = {
+      ...event({ content: 'pong' }, 'stop'),
+      usage: {
+        prompt_cache_hit_tokens: 3,
+        prompt_cache_miss_tokens: 13,
+        completion_tokens: 4,
+        total_tokens: 20,
+      },
+    };
+    const footer = {
+      ...terminal,
+      choices: [],
+      usage: {
+        prompt_cache_hit_tokens: 1,
+        prompt_cache_miss_tokens: 1,
+        prompt_tokens_details: { audio_tokens: 3 },
+        total_tokens: 3,
+      },
+    };
+    const provider = adapter(() => Promise.resolve(events([terminal, footer])), 'deepseek');
+    expect((await collect(provider.stream(request, ''))).at(-1)).toMatchObject({
+      type: 'stop',
+      usage: { kind: 'complete', usage: { inputTokens: 13, cacheReadTokens: 3, outputTokens: 4 } },
     });
   });
 

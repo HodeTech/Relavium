@@ -93,24 +93,24 @@ function verifyOpenAiTotal(
   },
 ): void {
   const { total, gross, cache, regular, output, inputSubset, outputSubset } = counters;
+  const splitMinimum = observation.sum(cache ?? 0, regular ?? 0);
+  if (splitMinimum === undefined) return;
+  const fullSplit = cache !== undefined && regular !== undefined;
+  const exactInput = gross ?? (fullSplit ? splitMinimum : undefined);
   if (
-    (gross !== undefined && inputSubset > gross) ||
+    (gross !== undefined && (splitMinimum > gross || (fullSplit && splitMinimum !== gross))) ||
+    (exactInput !== undefined && inputSubset > exactInput) ||
     (output !== undefined && outputSubset > output)
   ) {
     observation.contradiction();
     return;
   }
   if (total === undefined) return;
-  const splitMinimum = observation.sum(cache ?? 0, regular ?? 0);
-  if (splitMinimum === undefined) return;
-  const input = gross ?? Math.max(splitMinimum, inputSubset);
+  const input = exactInput ?? Math.max(splitMinimum, inputSubset);
   const minimum = observation.sum(input, output ?? outputSubset);
   if (
     minimum !== undefined &&
-    (total < minimum ||
-      ((gross !== undefined || (cache !== undefined && regular !== undefined)) &&
-        output !== undefined &&
-        total !== minimum))
+    (total < minimum || (exactInput !== undefined && output !== undefined && total !== minimum))
   )
     observation.contradiction();
 }
