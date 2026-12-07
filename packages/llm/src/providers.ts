@@ -79,6 +79,11 @@ export function configuredEndpointKind(id: BuiltInProviderId, baseUrl?: string):
 
 /** Build a portable adapter with the exact host-reviewed profile and transport. */
 export function createProfiledProvider(binding: ProfiledRouteBinding): LlmProvider | undefined {
+  if (
+    binding.profile.compat.prompt_cache === 'native_hint' ||
+    binding.profile.compat.reasoning_continuation === 'native-opaque'
+  )
+    return undefined;
   switch (binding.profile.protocol) {
     case 'openai-chat':
       return createProfiledChatAdapter(binding);

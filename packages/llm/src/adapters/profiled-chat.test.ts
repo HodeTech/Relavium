@@ -4,6 +4,7 @@ import {
 } from '@relavium/shared/provider-definition';
 import { describe, expect, it, vi } from 'vitest';
 
+import { FallbackChain } from '../fallback-chain.js';
 import type { LlmRequest, StreamChunk } from '../types.js';
 import type { ProviderFetch } from './invocation-work.js';
 import { createProfiledChatAdapter } from './profiled-chat.js';
@@ -143,6 +144,113 @@ describe('portable Chat Completions wire', () => {
     ])
       expect(wire).not.toHaveProperty(option);
   });
+
+  it('requires terminal usage evidence and retains counters when shape verification fails', async () => {
+    const usage = {
+      prompt_tokens: 8,
+      prompt_tokens_details: { cached_tokens: 1 },
+      completion_tokens: 3,
+      total_tokens: 11,
+    };
+    const probe = (frames: readonly object[]) =>
+      collect(adapter(() => Promise.resolve(events(frames))).stream(request, ''));
+    const intermediate = await probe([{ ...event({ content: 'pong' }), usage }, event({}, 'stop')]);
+    expect(intermediate.at(-1)).toMatchObject({
+      type: 'stop',
+      usage: { kind: 'partial', reason: 'interrupted', known: { inputTokens: 7 } },
+    });
+    const terminal = await probe([{ ...event({ content: 'pong' }, 'stop'), usage }]);
+    expect(terminal.at(-1)).toMatchObject({ type: 'stop', usage: { kind: 'complete' } });
+    const falseTotal = await probe([
+      {
+        ...event({ content: 'pong' }, 'stop'),
+        usage: { ...usage, total_tokens: 900 },
+      },
+    ]);
+    expect(falseTotal.at(-1)).toMatchObject({
+      type: 'stop',
+      usage: { kind: 'partial', reason: 'contradictory_fields' },
+    });
+    const invalid = await probe([{ ...event({ content: 'undelivered' }, 'invalid'), usage }]);
+    expect(invalid.at(-1)).toMatchObject({
+      type: 'error',
+      error: { usage: { kind: 'partial', known: { inputTokens: 7 } } },
+    });
+  });
+
+  it('refuses the exact dispatched credential even split across text frames', async () => {
+    const nativeKey = 'synthetic-opaque-credential';
+    const provider = adapter((_input, _init, work) => {
+      work?.protectResponseCredential?.(nativeKey);
+      return Promise.resolve(
+        events([
+          event({ content: 'readable synthetic-' }),
+          event({ content: 'opaque-credential' }, 'stop'),
+        ]),
+      );
+    });
+    const chunks = await collect(provider.stream(request, 'unused'));
+    expect(chunks[0]).toEqual({ type: 'text_delta', text: 'readable ' });
+    expect(chunks.at(-1)).toMatchObject({
+      type: 'error',
+      error: { kind: 'unknown', code: 'protocol_invalid' },
+    });
+    expect(JSON.stringify(chunks)).not.toContain(nativeKey);
+  });
+
+  it.each(['generate', 'stream'] as const)(
+    'does not advance an already dispatched %s after the chain deadline',
+    async (mode) => {
+      let sent: () => void = () => undefined;
+      const started = new Promise<void>((resolve) => {
+        sent = resolve;
+      });
+      const primary = adapter((_url, _init, work) => {
+        work?.markChatDispatched?.();
+        sent();
+        return new Promise<Response>((_resolve, reject) => {
+          work?.signal.addEventListener('abort', () => reject(new Error('controlled close')), {
+            once: true,
+          });
+        });
+      });
+      const nextFetch = vi.fn<ProviderFetch>(() => Promise.resolve(Response.json(structuredReply)));
+      const fallback = adapter(nextFetch);
+      let expire: () => void = () => undefined;
+      const chain = new FallbackChain(
+        [
+          { provider: primary, model, maxAttempts: 1 },
+          { provider: fallback, model, maxAttempts: 1 },
+        ],
+        {
+          keyFor: () => 'unused',
+          sleep: () => Promise.resolve(),
+          newAbortController: () => new AbortController(),
+          setTimer(_ms, fire) {
+            expire = fire;
+            return () => undefined;
+          },
+        },
+      );
+      if (mode === 'generate') {
+        const outcome = expect(chain.generate(request)).rejects.toMatchObject({
+          llmError: { kind: 'unknown', code: 'outcome_unknown', retryable: false },
+        });
+        await started;
+        expire();
+        await outcome;
+      } else {
+        const outcome = collect(chain.stream(request));
+        await started;
+        expire();
+        expect((await outcome).at(-1)).toMatchObject({
+          type: 'error',
+          error: { kind: 'unknown', code: 'outcome_unknown', retryable: false },
+        });
+      }
+      expect(nextFetch).not.toHaveBeenCalled();
+    },
+  );
 
   it('preserves an uncertain terminal reason without committing or falling back', async () => {
     const cases = [

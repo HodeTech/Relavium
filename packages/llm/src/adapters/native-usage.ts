@@ -163,6 +163,7 @@ export function openAiUsage(
   raw: unknown,
   deepseek = false,
   applicable: UsageApplicability = {},
+  validateNativeTotal = false,
 ): UsageEvidence {
   if (raw === undefined || raw === null) return missingUsage();
   const o = new Observation();
@@ -219,10 +220,21 @@ export function openAiUsage(
       unit: 'count' as const,
     });
   if (media.length > 0) o.known.mediaUnits = media;
+  if (validateNativeTotal) {
+    const total = o.count(field(raw, 'total_tokens'));
+    if (
+      total !== undefined &&
+      gross !== undefined &&
+      output !== undefined &&
+      o.sum(gross, output) !== total
+    )
+      o.contradiction();
+  }
   return o.finish(
     validSplit &&
       hit !== undefined &&
       miss !== undefined &&
+      (!validateNativeTotal || !applicable.thinking || reasoning !== undefined) &&
       (!applicable.inputAudio || inputAudio !== undefined) &&
       (!applicable.outputAudio || outputAudio !== undefined) &&
       !applicable.unreportedMedia,

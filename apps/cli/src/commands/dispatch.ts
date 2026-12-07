@@ -1077,6 +1077,13 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
     },
   ],
   [
+    'provider.probe',
+    async (input, ctx) => {
+      const { providerRouteProbeCommand } = await import('./provider-route-probe.js');
+      return providerRouteProbeCommand(input, ctx);
+    },
+  ],
+  [
     'provider.validate',
     async (input, ctx) => {
       const { providerValidateCommand } = await import('./provider-definition.js');

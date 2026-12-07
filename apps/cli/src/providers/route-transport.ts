@@ -189,7 +189,7 @@ export function createProviderRouteTransport(
     idleMs: withinLimit(IDLE_MS, input.limits?.idleMs),
     maxBytes: withinLimit(MAX_RESPONSE_BYTES, input.limits?.maxBytes),
     maxRequestBytes: MAX_REQUEST_BYTES,
-    headersForConnection: async (request, signal) => {
+    headersForConnection: async (request, signal, protectResponseCredential) => {
       await assertCurrent(signal);
       const headers = wireHeaders(request, route);
       if (route.authMode === 'none') return headers;
@@ -206,6 +206,7 @@ export function createProviderRouteTransport(
           'insecure_url',
           'the approved provider credential is unavailable',
         );
+      protectResponseCredential?.(key);
       headers[AUTH_HEADER[route.authMode]] = route.authMode === 'bearer' ? `Bearer ${key}` : key;
       return headers;
     },

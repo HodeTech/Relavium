@@ -542,6 +542,9 @@ interface CapturedHttpsOptions {
   readonly method?: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly servername?: string;
+  readonly agent?: false;
+  readonly rejectUnauthorized?: boolean;
+  readonly family?: number;
   readonly lookup?: (
     hostname: string,
     options: unknown,
@@ -653,6 +656,9 @@ describe('nodeEgressDeps.openConnection — the concrete body/headers wire path 
     // SNI + certificate host stay the validated hostname (TLS verification is against api.example.com), while
     // the socket is pinned to the pre-validated IP — the lookup callback returns pinnedIp, never re-resolving.
     expect(options.servername).toBe('api.example.com');
+    expect(options.agent).toBe(false);
+    expect(options.rejectUnauthorized).toBe(true);
+    expect(options.family).toBe(4);
     expect(options.hostname).toBe('api.example.com');
     let pinnedTo: string | undefined;
     let pinnedFamily: number | undefined;

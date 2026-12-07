@@ -36,6 +36,7 @@ const nativeUsage = {
   total_tokens: 20,
 };
 const completed = {
+  id: 'resp_fixture',
   model,
   status: 'completed',
   output: [{ type: 'message', content: [{ type: 'output_text', text: 'pong' }] }],
@@ -60,10 +61,28 @@ function adapter(fetch: ProviderFetch) {
     baseUrl,
     profile,
     support: supports,
+    structuredOutput: true,
     effortValues: { low: 'low' },
     fetch,
   });
 }
+
+const tool = {
+  id: 'fc_1',
+  call_id: 'call_1',
+  type: 'function_call',
+  name: 'echo',
+  arguments: '{"word":"çiçek"}',
+};
+const toolStart = {
+  type: 'response.output_item.added',
+  output_index: 1,
+  item: { ...tool, arguments: '' },
+};
+const responseStart = { type: 'response.created', response: { id: completed.id } };
+const definitions: NonNullable<LlmRequest['tools']> = [
+  { name: 'echo', description: 'Echo a synthetic word.', parameters: { type: 'object' } },
+];
 
 function wireEvents(events: readonly object[]): Response {
   const encoder = new TextEncoder();
@@ -168,18 +187,29 @@ describe('route-bound stateless Responses', () => {
   });
 
   it('commits fragmented UTF-8 and a correlated tool call after its final result', async () => {
-    const tool = {
-      id: 'fc_1',
-      call_id: 'call_1',
-      type: 'function_call',
-      name: 'echo',
-      arguments: '{"word":"çiçek"}',
-    };
     const stream = wireEvents([
+      responseStart,
       { type: 'response.output_text.delta', delta: 'çiçek' },
-      { type: 'response.function_call_arguments.delta', item_id: 'fc_1', delta: '{"word":' },
-      { type: 'response.function_call_arguments.delta', item_id: 'fc_1', delta: '"çiçek"}' },
-      { type: 'response.function_call_arguments.done', item_id: 'fc_1', arguments: tool.arguments },
+      toolStart,
+      {
+        type: 'response.function_call_arguments.delta',
+        output_index: 1,
+        item_id: 'fc_1',
+        delta: '{"word":',
+      },
+      {
+        type: 'response.function_call_arguments.delta',
+        output_index: 1,
+        item_id: 'fc_1',
+        delta: '"çiçek"}',
+      },
+      {
+        type: 'response.function_call_arguments.done',
+        output_index: 1,
+        item_id: 'fc_1',
+        arguments: tool.arguments,
+      },
+      { type: 'response.output_item.done', output_index: 1, item: tool },
       {
         type: 'response.completed',
         response: {
@@ -238,7 +268,12 @@ describe('route-bound stateless Responses', () => {
     [
       'mismatched tool arguments',
       [
-        { type: 'response.function_call_arguments.delta', item_id: 'fc_1', delta: '{}' },
+        {
+          type: 'response.function_call_arguments.delta',
+          output_index: 1,
+          item_id: 'fc_1',
+          delta: '{}',
+        },
         {
           type: 'response.function_call_arguments.done',
           item_id: 'fc_1',
@@ -253,6 +288,92 @@ describe('route-bound stateless Responses', () => {
     expect(chunks.at(-1)).toMatchObject({
       type: 'error',
       error: { kind: 'unknown', retryable: false },
+    });
+  });
+
+  it('refuses a changed response or function identity even when the final tool is allowed', async () => {
+    const provider = adapter(() =>
+      Promise.resolve(
+        wireEvents([
+          responseStart,
+          toolStart,
+          {
+            type: 'response.function_call_arguments.done',
+            item_id: tool.id,
+            output_index: 1,
+            arguments: tool.arguments,
+          },
+          { type: 'response.output_item.done', output_index: 1, item: tool },
+          {
+            type: 'response.completed',
+            response: {
+              ...completed,
+              output: [completed.output[0], { ...tool, call_id: 'changed' }],
+            },
+          },
+        ]),
+      ),
+    );
+    const chunks = await collect(provider.stream({ ...request, tools: definitions }, ''));
+    expect(chunks).toMatchObject([
+      {
+        type: 'error',
+        error: { code: 'protocol_invalid' },
+      },
+    ]);
+  });
+
+  it('replays typed local functions and keeps encrypted continuation scoped to its original adapter', async () => {
+    const returned = {
+      ...completed,
+      output: [
+        {
+          type: 'reasoning',
+          id: 'reason_1',
+          summary: [],
+          encrypted_content: 'fixture-encrypted-state',
+        },
+        tool,
+      ],
+    };
+    const fetch = vi
+      .fn<ProviderFetch>()
+      .mockImplementationOnce(() => Promise.resolve(Response.json(returned)))
+      .mockImplementation(() => Promise.resolve(Response.json(completed)));
+    const provider = adapter(fetch);
+    const result = await provider.generate({ ...request, tools: definitions }, '');
+    const next: LlmRequest = {
+      ...request,
+      tools: definitions,
+      messages: [
+        ...request.messages,
+        { role: 'assistant', content: result.content },
+        {
+          role: 'tool',
+          content: [{ type: 'tool_result', toolCallId: tool.call_id, result: 'echoed' }],
+        },
+      ],
+    };
+    await provider.generate(next, '');
+    await adapter(fetch).generate(next, '');
+    const body = (index: number): unknown => {
+      const raw = fetch.mock.calls[index]?.[1]?.body;
+      return JSON.parse(typeof raw === 'string' ? raw : '');
+    };
+    expect(body(1)).toMatchObject({
+      input: [
+        { role: 'user', content: 'ping' },
+        { type: 'reasoning', id: 'reason_1', encrypted_content: 'fixture-encrypted-state' },
+        { type: 'function_call', call_id: tool.call_id },
+        { type: 'function_call_output', call_id: tool.call_id, output: 'echoed' },
+      ],
+    });
+    expect(body(2)).toMatchObject({
+      input: [
+        { role: 'user', content: 'ping' },
+        { type: 'function_call', call_id: tool.call_id },
+        { type: 'function_call_output', call_id: tool.call_id },
+      ],
     });
   });
 

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ContentPart, ReasoningEffort, StopReason } from '@relavium/shared';
+import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
 
 import { assertStreamable, assertSupported, mediaSupportReason } from '../capabilities.js';
 import { prepareOwnedRequest } from '../output-cap.js';
@@ -23,6 +24,7 @@ import {
   decodeRouteJson,
   failedRouteCall,
   postProfiledRoute,
+  ProviderOutputGuard,
   routeCallError,
   type ProfiledRouteBinding,
 } from './profiled-route-call.js';
@@ -67,7 +69,7 @@ const message = z.object({
 });
 const responseSchema = z.object({
   id: z.string().min(1).max(256),
-  model: z.string().min(1).max(256),
+  model: z.string().refine((model) => UpstreamModelIdSchema.safeParse(model).success),
   choices: z
     .array(
       z.object({
@@ -181,7 +183,12 @@ function requestPayload(request: LlmRequest, binding: ProfiledRouteBinding, stre
     };
   });
   const format = req.responseFormat;
-  if (format?.type === 'json' && compat.structured_output === 'omit')
+  if (
+    format?.type === 'json' &&
+    (binding.structuredOutput !== true ||
+      compat.structured_output === 'omit' ||
+      (compat.structured_output === 'json_object' && format.strict === true))
+  )
     throw routeCallError(
       binding.id,
       'bad_request',
@@ -323,6 +330,15 @@ class ChatFold {
       this.#invalid('The provider returned an unsupported tool result.');
     if (this.stop === 'stop' && this.#calls.size !== 0)
       this.#invalid('The provider returned a tool call with a different finish reason.');
+    const choice = request.toolChoice;
+    if (
+      (this.stop === 'tool_use' &&
+        (choice === 'none' ||
+          (typeof choice === 'object' &&
+            [...this.#calls.values()].some(({ name }) => name !== choice.name)))) ||
+      (this.stop === 'stop' && (choice === 'required' || typeof choice === 'object'))
+    )
+      this.#invalid('The provider failed to honor the requested tool choice.');
     if (request.exactOneShot === true && this.stop !== 'stop')
       this.#invalid('The response did not complete the requested text call.');
   }
@@ -342,11 +358,23 @@ class ChatFold {
   }
 }
 
-function chatUsage(raw: unknown, binding: ProfiledRouteBinding, req: LlmRequest): UsageEvidence {
+const usageFrame = z.object({ usage: z.unknown() });
+
+function chatUsage(
+  raw: unknown,
+  binding: ProfiledRouteBinding,
+  req: LlmRequest,
+  authoritative: boolean,
+): UsageEvidence {
   const applicable = usageApplicability(req, req.reasoningEffort !== undefined);
-  const usage = openAiUsage(raw, binding.profile.compat.usage_layout === 'deepseek', applicable);
+  const usage = openAiUsage(
+    raw,
+    binding.profile.compat.usage_layout === 'deepseek',
+    applicable,
+    true,
+  );
   // Hosted credit routes require their native receipt before claiming complete settlement.
-  return interruptedUsage(usage, binding.profile.compat.usage_layout !== 'evren');
+  return interruptedUsage(usage, authoritative && binding.profile.compat.usage_layout !== 'evren');
 }
 
 export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmProvider {
@@ -356,151 +384,206 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
       'bad_request',
       'Select a Chat Completions profile for this route.',
     );
-  return trackNativeInvocation({
-    id: binding.id,
-    supports: binding.support,
-    customEndpoint: true,
-    ...(binding.contextLimit === undefined
-      ? {}
-      : {
-          contextLimit: (model: string) =>
-            model === binding.model ? binding.contextLimit : undefined,
-        }),
-    async generate(request, _key, options) {
-      const { req, body } = requestPayload(request, binding, false);
-      const work = new ProviderInvocationWork(options, req.signal);
-      let usage: UsageEvidence | undefined;
-      try {
-        const response = await postProfiledRoute(binding, '/chat/completions', body, work, options);
-        const value: unknown = await work.retainWork(() => response.json());
-        const reply = completion(value, binding);
-        usage = chatUsage(reply.usage, binding, req);
-        const choice = reply.choices[0];
-        if (
-          choice?.message === undefined ||
-          choice.finish_reason == null ||
-          choice.delta !== undefined
-        )
-          throw routeCallError(
-            binding.id,
-            'protocol',
-            'The provider returned an incomplete chat result.',
-          );
-        const fold = new ChatFold(binding, req);
-        const content: ContentPart[] = [];
-        const part = fold.acceptMessage(choice.message, false);
-        fold.finish(choice.finish_reason, req);
-        if (part.reasoning !== undefined) content.push({ type: 'reasoning', text: part.reasoning });
-        if (part.text !== undefined) content.push({ type: 'text', text: part.text });
-        content.push(...fold.tools());
-        return { content, stopReason: fold.stop ?? 'error', usage, raw: undefined };
-      } catch (error) {
-        throw failedRouteCall(binding.id, error, work.signal, usage);
-      } finally {
-        work.retire();
-      }
-    },
-    stream(request, _key, invocation) {
-      const options = captureInvocationOptions(invocation);
-      return retiringStream(async function* (setWork) {
-        let work: ProviderInvocationWork | undefined;
-        let usage = missingUsage();
+  return trackNativeInvocation(
+    {
+      id: binding.id,
+      supports: binding.support,
+      customEndpoint: true,
+      ...(binding.contextLimit === undefined
+        ? {}
+        : {
+            contextLimit: (model: string) =>
+              model === binding.model ? binding.contextLimit : undefined,
+          }),
+      async generate(request, _key, options) {
+        const { req, body } = requestPayload(request, binding, false);
+        const work = new ProviderInvocationWork(options, req.signal);
+        const output = new ProviderOutputGuard(binding.id);
+        let usage: UsageEvidence | undefined;
         try {
-          const { req, body } = requestPayload(request, binding, true);
-          const active = new ProviderInvocationWork(options, req.signal);
-          work = active;
-          setWork(active);
           const response = await postProfiledRoute(
             binding,
             '/chat/completions',
             body,
-            active,
+            work,
+            output,
             options,
           );
-          const fold = new ChatFold(binding, req);
-          let sawDone = false;
-          let reasoningOpen = false;
-          for await (const { data } of active.ownIterator(providerServerEvents(response))) {
-            if (sawDone)
-              throw routeCallError(
-                binding.id,
-                'protocol',
-                'The provider sent an event after completion.',
-              );
-            if (data === '[DONE]') {
-              if (fold.stop === undefined)
-                throw routeCallError(
-                  binding.id,
-                  'protocol',
-                  'The provider omitted the finish reason.',
-                );
-              sawDone = true;
-              continue;
-            }
-            const reply = completion(decodeRouteJson(data, binding.id), binding);
-            fold.expectResponse(reply.id);
-            if (reply.usage != null)
-              usage = retainUsageObservation(usage, chatUsage(reply.usage, binding, req));
-            const choice = reply.choices[0];
-            if (choice === undefined) {
-              if (reply.usage == null)
-                throw routeCallError(
-                  binding.id,
-                  'protocol',
-                  'The provider sent an empty chat stream event.',
-                );
-              continue;
-            }
-            if (choice.delta === undefined || choice.message !== undefined)
-              throw routeCallError(
-                binding.id,
-                'protocol',
-                'The provider sent an invalid chat stream event.',
-              );
-            const part = fold.acceptMessage(choice.delta, true);
-            if (part.reasoning !== undefined) {
-              if (!reasoningOpen) {
-                reasoningOpen = true;
-                yield { type: 'reasoning_start', id: 'reasoning' };
-              }
-              yield { type: 'reasoning_delta', id: 'reasoning', text: part.reasoning };
-            }
-            if (part.text !== undefined) {
-              if (reasoningOpen) {
-                yield { type: 'reasoning_end', id: 'reasoning' };
-                reasoningOpen = false;
-              }
-              yield { type: 'text_delta', text: part.text };
-            }
-            if (choice.finish_reason != null) fold.finish(choice.finish_reason, req);
-          }
-          if (fold.stop === undefined)
+          const value: unknown = await work.retainWork(() => response.json());
+          const observed = usageFrame.safeParse(value);
+          if (observed.success) usage = chatUsage(observed.data.usage, binding, req, false);
+          const reply = completion(value, binding);
+          const choice = reply.choices[0];
+          if (
+            choice?.message === undefined ||
+            choice.finish_reason == null ||
+            choice.delta !== undefined
+          )
             throw routeCallError(
               binding.id,
               'protocol',
-              'The provider stream ended without a finish reason.',
+              'The provider returned an incomplete chat result.',
             );
-          if (reasoningOpen) yield { type: 'reasoning_end', id: 'reasoning' };
-          const tools = [...fold.tools()];
-          for (const tool of tools) {
-            yield { type: 'tool_call_start', id: tool.id, name: tool.name };
-            yield {
-              type: 'tool_call_delta',
-              id: tool.id,
-              argsJsonDelta: JSON.stringify(tool.args),
-            };
-            yield { type: 'tool_call_end', id: tool.id };
-          }
-          yield { type: 'stop', stopReason: fold.stop, usage };
+          const fold = new ChatFold(binding, req);
+          const content: ContentPart[] = [];
+          const part = fold.acceptMessage(choice.message, false);
+          fold.finish(choice.finish_reason, req);
+          if (part.reasoning !== undefined)
+            content.push({ type: 'reasoning', text: part.reasoning });
+          if (part.text !== undefined) content.push({ type: 'text', text: part.text });
+          content.push(...fold.tools());
+          output.assertClean(content);
+          usage = chatUsage(reply.usage, binding, req, true);
+          return { content, stopReason: fold.stop ?? 'error', usage, raw: undefined };
         } catch (error) {
-          yield {
-            type: 'error',
-            error: failedRouteCall(binding.id, error, work?.signal, usage).llmError,
-          };
+          throw failedRouteCall(binding.id, error, work.signal, usage);
         } finally {
-          work?.retire();
+          work.retire();
         }
-      });
+      },
+      stream(request, _key, invocation) {
+        const options = captureInvocationOptions(invocation);
+        return retiringStream(async function* (setWork) {
+          let work: ProviderInvocationWork | undefined;
+          let usage = missingUsage();
+          const output = new ProviderOutputGuard(binding.id);
+          try {
+            const { req, body } = requestPayload(request, binding, true);
+            const active = new ProviderInvocationWork(options, req.signal);
+            work = active;
+            setWork(active);
+            const response = await postProfiledRoute(
+              binding,
+              '/chat/completions',
+              body,
+              active,
+              output,
+              options,
+            );
+            const fold = new ChatFold(binding, req);
+            let sawDone = false;
+            let reasoningOpen = false;
+            let textStarted = false;
+            for await (const { data } of active.ownIterator(providerServerEvents(response))) {
+              if (sawDone)
+                throw routeCallError(
+                  binding.id,
+                  'protocol',
+                  'The provider sent an event after completion.',
+                );
+              if (data === '[DONE]') {
+                if (fold.stop === undefined)
+                  throw routeCallError(
+                    binding.id,
+                    'protocol',
+                    'The provider omitted the finish reason.',
+                  );
+                sawDone = true;
+                continue;
+              }
+              const wire = decodeRouteJson(data, binding.id);
+              const observed = usageFrame.safeParse(wire);
+              if (observed.success && observed.data.usage != null)
+                usage = retainUsageObservation(
+                  usage,
+                  chatUsage(observed.data.usage, binding, req, false),
+                );
+              const reply = completion(wire, binding);
+              fold.expectResponse(reply.id);
+              const choice = reply.choices[0];
+              if (choice === undefined) {
+                if (reply.usage == null)
+                  throw routeCallError(
+                    binding.id,
+                    'protocol',
+                    'The provider sent an empty chat stream event.',
+                  );
+                if (fold.stop !== undefined)
+                  usage = retainUsageObservation(usage, chatUsage(reply.usage, binding, req, true));
+                continue;
+              }
+              if (choice.delta === undefined || choice.message !== undefined)
+                throw routeCallError(
+                  binding.id,
+                  'protocol',
+                  'The provider sent an invalid chat stream event.',
+                );
+              const part = fold.acceptMessage(choice.delta, true);
+              if (part.reasoning !== undefined) {
+                if (textStarted)
+                  throw routeCallError(
+                    binding.id,
+                    'protocol',
+                    'The provider sent reasoning after response text.',
+                  );
+                const text = output.chunk('reasoning', part.reasoning);
+                if (text !== '' && !reasoningOpen) {
+                  reasoningOpen = true;
+                  yield { type: 'reasoning_start', id: 'reasoning' };
+                }
+                if (text !== '') yield { type: 'reasoning_delta', id: 'reasoning', text };
+              }
+              if (part.text !== undefined) {
+                textStarted = true;
+                const tail = output.finish('reasoning');
+                if (tail !== '') {
+                  if (!reasoningOpen) {
+                    reasoningOpen = true;
+                    yield { type: 'reasoning_start', id: 'reasoning' };
+                  }
+                  yield { type: 'reasoning_delta', id: 'reasoning', text: tail };
+                }
+                if (reasoningOpen) {
+                  yield { type: 'reasoning_end', id: 'reasoning' };
+                  reasoningOpen = false;
+                }
+                const text = output.chunk('text', part.text);
+                if (text !== '') yield { type: 'text_delta', text };
+              }
+              if (choice.finish_reason != null) {
+                fold.finish(choice.finish_reason, req);
+                if (reply.usage != null)
+                  usage = retainUsageObservation(usage, chatUsage(reply.usage, binding, req, true));
+              }
+            }
+            if (fold.stop === undefined)
+              throw routeCallError(
+                binding.id,
+                'protocol',
+                'The provider stream ended without a finish reason.',
+              );
+            const tools = [...fold.tools()];
+            output.assertClean(tools);
+            const reasoningTail = output.finish('reasoning');
+            if (reasoningTail !== '') {
+              if (!reasoningOpen) yield { type: 'reasoning_start', id: 'reasoning' };
+              reasoningOpen = true;
+              yield { type: 'reasoning_delta', id: 'reasoning', text: reasoningTail };
+            }
+            if (reasoningOpen) yield { type: 'reasoning_end', id: 'reasoning' };
+            const textTail = output.finish('text');
+            if (textTail !== '') yield { type: 'text_delta', text: textTail };
+            for (const tool of tools) {
+              yield { type: 'tool_call_start', id: tool.id, name: tool.name };
+              yield {
+                type: 'tool_call_delta',
+                id: tool.id,
+                argsJsonDelta: JSON.stringify(tool.args),
+              };
+              yield { type: 'tool_call_end', id: tool.id };
+            }
+            yield { type: 'stop', stopReason: fold.stop, usage };
+          } catch (error) {
+            yield {
+              type: 'error',
+              error: failedRouteCall(binding.id, error, work?.signal, usage).llmError,
+            };
+          } finally {
+            work?.retire();
+          }
+        });
+      },
     },
-  });
+    true,
+  );
 }

@@ -5,9 +5,12 @@ import {
   wireValueFor,
   type CapabilityFlags,
   type LlmProvider,
+  type LlmInvocationOptions,
+  type LlmRequest,
+  type UsageEvidence,
   type ReasoningControls,
 } from '@relavium/llm';
-import type { ReasoningEffort } from '@relavium/shared';
+import type { AbortSignalLike, ReasoningEffort } from '@relavium/shared';
 import {
   resolveProviderProfile,
   type EffectiveProviderProfile,
@@ -82,7 +85,16 @@ export function buildProviderRouteAdapter(
   model: string,
   deps?: EgressDeps,
 ): LlmProvider | undefined {
-  if (connection.operation === 'discover') return undefined;
+  return connection.operation === 'generate'
+    ? buildRouteAdapter(connection, model, deps)
+    : undefined;
+}
+
+function buildRouteAdapter(
+  connection: AdmittedProviderRoute,
+  model: string,
+  deps?: EgressDeps,
+): LlmProvider | undefined {
   const { route, definition, limits } = connection;
   const profile = resolveProviderProfile(definition, route.route, model);
   const entry = definition.models?.find(
@@ -130,6 +142,7 @@ export function buildProviderRouteAdapter(
     baseUrl: review.target,
     profile,
     support: qualifiedCapabilities(entry, profile),
+    structuredOutput: entry.capabilities?.structured_output === true,
     effortValues: qualifiedEfforts(entry, profile.compat),
     ...(entry.limits?.context_tokens === undefined
       ? {}
@@ -139,4 +152,107 @@ export function buildProviderRouteAdapter(
       : { outputLimit: entry.limits.max_output_tokens }),
     fetch,
   });
+}
+
+const PROBE_DEADLINE_MS = 30_000;
+const PROBE_PROMPT = 'Reply with the word ready.';
+const PROBE_MAX_OUTPUT_TOKENS = 128;
+const PROBE_MAX_INPUT_TOKENS = 256;
+
+export type ProviderTextProbe =
+  | { readonly status: 'unsupported' | 'skipped_budget' | 'fail'; readonly reason: string }
+  | { readonly status: 'pass'; readonly elapsedMs: number; readonly usage: UsageEvidence };
+
+interface ProbeSpend {
+  readonly providerUuid: string;
+  readonly routeKey: string;
+  readonly approvalRevision: number;
+  readonly model: string;
+  readonly maxRequests: 1;
+  readonly maxInputTokens: number;
+  readonly maxOutputTokens: number;
+  readonly signal: AbortSignal;
+}
+
+interface ProbeOptions {
+  readonly signal?: AbortSignal;
+  readonly work?: LlmInvocationOptions;
+  /** Trusted local spending admission, with the current route, quantity caps and deadline. */
+  readonly authorize?: (attempt: ProbeSpend) => Promise<boolean>;
+  readonly transport?: EgressDeps;
+}
+
+/** A regular probe can issue one fixed synthetic request, only after independent spending admission. */
+export async function runProviderTextProbe(
+  connection: AdmittedProviderRoute,
+  model: string,
+  options: ProbeOptions = {},
+): Promise<ProviderTextProbe> {
+  if (connection.operation !== 'probe')
+    return { status: 'unsupported', reason: 'operation_refused' };
+  const adapter = buildRouteAdapter(connection, model, options.transport);
+  const declared = connection.definition.models?.find(
+    (item) => item.id === model && (item.route ?? 'default') === connection.route.route,
+  );
+  if (adapter === undefined || declared === undefined)
+    return { status: 'unsupported', reason: 'model_or_protocol_unqualified' };
+  const deadline = AbortSignal.timeout(PROBE_DEADLINE_MS);
+  const signal =
+    options.signal === undefined ? deadline : AbortSignal.any([deadline, options.signal]);
+  const limit = declared.limits?.max_output_tokens;
+  const context = declared.limits?.context_tokens;
+  if (
+    limit === undefined ||
+    context === undefined ||
+    context < PROBE_MAX_INPUT_TOKENS + 16 ||
+    limit < (connection.route.protocol === 'openai-responses' ? 16 : 1)
+  )
+    return { status: 'skipped_budget', reason: 'token_bounds_unavailable' };
+  const maxOutputTokens = Math.min(
+    limit,
+    PROBE_MAX_OUTPUT_TOKENS,
+    context - PROBE_MAX_INPUT_TOKENS,
+  );
+  if (options.authorize === undefined)
+    return { status: 'skipped_budget', reason: 'price_admission_unavailable' };
+  connection.assertCurrent(signal);
+  const allowed = await options.authorize({
+    providerUuid: connection.providerUuid,
+    routeKey: connection.routeKey,
+    approvalRevision: connection.approvalRevision,
+    model,
+    maxRequests: 1,
+    maxInputTokens: PROBE_MAX_INPUT_TOKENS,
+    maxOutputTokens,
+    signal,
+  });
+  if (!allowed) return { status: 'skipped_budget', reason: 'price_admission_refused' };
+  connection.assertCurrent(signal);
+  signal.throwIfAborted();
+  const request: LlmRequest = {
+    model,
+    messages: [{ role: 'user', content: [{ type: 'text', text: PROBE_PROMPT }] }],
+    maxTokens: maxOutputTokens,
+    exactOneShot: true,
+    signal: signal satisfies AbortSignalLike,
+  };
+  const started = performance.now();
+  try {
+    const result = await adapter.generate(request, '', options.work);
+    if (
+      result.stopReason !== 'stop' ||
+      !result.content.some((part) => part.type === 'text' && part.text !== '')
+    )
+      return { status: 'fail', reason: 'outcome_unconfirmed' };
+    return {
+      status: 'pass',
+      elapsedMs: Math.round(performance.now() - started),
+      usage: result.usage,
+    };
+  } catch {
+    return {
+      status: 'fail',
+      reason: signal.aborted ? 'cancelled_or_deadline' : 'provider_refused',
+    };
+  }
 }

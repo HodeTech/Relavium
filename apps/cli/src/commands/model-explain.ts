@@ -8,6 +8,7 @@ import {
 import { resolveHomeDir } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
+import { findAccountModelObservations } from '../providers/account-observation.js';
 import { inspectProviderDraft } from '../providers/draft-registry.js';
 import { containsProviderCredentialText } from '../providers/definition-text-safety.js';
 import { writeRecordLines } from '../render/records.js';
@@ -35,7 +36,8 @@ function refuse(
 interface ModelExplanation {
   readonly reference: QualifiedModelReference;
   readonly route: string;
-  readonly source: 'operator-draft' | 'builtin-catalog';
+  readonly source: 'operator-draft' | 'builtin-catalog' | 'account-observation';
+  readonly observedAt?: number;
   readonly revision?: number;
   readonly contextTokens?: number;
   readonly maxOutputTokens?: number;
@@ -60,6 +62,9 @@ function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
   if (source === 'operator-draft') {
     ctx.io.writeOut('Route ' + route + ' · Local draft · Revision ' + explanation.revision + '\n');
     ctx.io.writeOut('Model limits shown here are declared by the operator.\n');
+  } else if (source === 'account-observation') {
+    ctx.io.writeOut('Route ' + route + ' · Last complete account listing\n');
+    ctx.io.writeOut('Observed  ' + new Date(explanation.observedAt ?? 0).toISOString() + '\n');
   } else {
     ctx.io.writeOut('Route default · Shipped metadata · Account availability unchecked\n');
   }
@@ -68,7 +73,7 @@ function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
   if (lifecycle !== undefined) ctx.io.writeOut('Lifecycle  ' + lifecycle + '\n');
   if (replacement !== undefined)
     ctx.io.writeOut('Suggested replacement  ' + displayReference(replacement) + '\n');
-  if (source === 'operator-draft') {
+  if (source !== 'builtin-catalog') {
     ctx.io.writeOut(
       'Inspect this connection with relavium provider explain ' +
         provider +
@@ -128,8 +133,9 @@ export async function modelExplainCommand(
     });
   }
 
+  const directory = globalConfigDir(resolveHomeDir({}));
   const inspected = await inspectProviderDraft(
-    globalConfigDir(resolveHomeDir({})),
+    directory,
     reference.provider,
     undefined,
     () => ctx.invocation?.registry.termination !== undefined,
@@ -162,12 +168,38 @@ export async function modelExplainCommand(
     );
   const models = (draft.definition.models ?? []).filter(({ id }) => id === reference.model);
   const routes = models.map((model) => model.route ?? 'default').sort();
-  if (models.length === 0)
-    return refuse(
-      ctx,
-      'model_not_found',
-      'The provider draft has no model with this exact ID. Check case and spelling.',
-    );
+  if (models.length === 0) {
+    const observations = findAccountModelObservations(directory, draft, reference.model);
+    if (route === undefined && observations.length > 1) {
+      const eligible = observations.map((entry) => entry.route);
+      return refuse(
+        ctx,
+        'ambiguous_route',
+        'Select one model route with --route. Available routes: ' + eligible.join(', ') + '.',
+        { routes: eligible },
+      );
+    }
+    const observed =
+      route === undefined ? observations[0] : observations.find((entry) => entry.route === route);
+    if (observed === undefined)
+      return refuse(
+        ctx,
+        'model_not_found',
+        'No local declaration or account listing has this exact model ID.',
+      );
+    return show(ctx, {
+      reference,
+      source: 'account-observation',
+      route: observed.route,
+      observedAt: observed.observedAt,
+      ...(observed.model.contextTokens === undefined
+        ? {}
+        : { contextTokens: observed.model.contextTokens }),
+      ...(observed.model.maxOutputTokens === undefined
+        ? {}
+        : { maxOutputTokens: observed.model.maxOutputTokens }),
+    });
+  }
   if (route === undefined && models.length > 1)
     return refuse(
       ctx,

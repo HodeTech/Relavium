@@ -108,7 +108,10 @@ function modelFromWire(
 ): ProviderModelObservation | undefined {
   const isGemini = shape === 'gemini-models';
   const rawId = pointer(value, fields?.id ?? (isGemini ? '/name' : '/id'));
-  const id = isGemini && typeof rawId === 'string' ? rawId.replace(/^models\//u, '') : rawId;
+  const id =
+    isGemini && fields?.id === undefined && typeof rawId === 'string'
+      ? rawId.replace(/^models\//u, '')
+      : rawId;
   const parsed = UpstreamModelIdSchema.safeParse(id);
   if (!parsed.success || containsCredentialText(parsed.data)) return undefined;
   const name = publicLabel(
@@ -152,7 +155,15 @@ function nextCursor(
     if (cursor === undefined) throw new DiscoveryFailure('invalid_response');
     return cursor;
   }
-  if (shape !== 'gemini-models') return undefined;
+  if (shape !== 'gemini-models') {
+    if (
+      own(value, 'has_more') === true ||
+      typeof own(value, 'nextPageToken') === 'string' ||
+      typeof own(value, 'next_cursor') === 'string'
+    )
+      throw new DiscoveryFailure('invalid_response');
+    return undefined;
+  }
   const token = own(value, 'nextPageToken');
   if (token === undefined || token === null || token === '') return undefined;
   const cursor = publicLabel(token, MAX_CURSOR_LENGTH);
@@ -253,6 +264,7 @@ export async function discoverRouteModels(
       );
       if (!response.ok) {
         await response.body?.cancel();
+        await input.assertCurrent(signal);
         if (page === 0 && (response.status === 404 || response.status === 405))
           return { kind: 'unsupported' };
         throw new DiscoveryFailure(httpFailure(response.status));
@@ -260,6 +272,7 @@ export async function discoverRouteModels(
       const type = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
       if (type !== 'application/json') {
         await response.body?.cancel();
+        await input.assertCurrent(signal);
         throw new DiscoveryFailure('invalid_response');
       }
       const value: unknown = await response.json();
@@ -292,6 +305,8 @@ export async function discoverRouteModels(
     throw new DiscoveryFailure('limit_reached');
   } catch (error) {
     const reason = failureReason(error, deadline, input.signal);
+    if (reason === 'route_changed' || reason === 'cancelled')
+      return { kind: 'failed', reason, models: [] };
     const rows = Object.freeze([...models.values()]);
     return { kind: rows.length === 0 ? 'failed' : 'partial', reason, models: rows };
   }

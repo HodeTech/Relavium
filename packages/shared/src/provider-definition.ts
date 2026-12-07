@@ -328,6 +328,16 @@ function selectProviderRoute(definition: ProviderDefinitionV1, route: string) {
   return route === 'default' ? definition : definition.routes?.find(({ id }) => id === route);
 }
 
+/** Project the exact discovery operation disclosed during approval and executed by the host. */
+export function providerRouteDiscovery(definition: ProviderDefinitionV1, route: string) {
+  const discovery = selectProviderRoute(definition, route)?.discovery;
+  if (discovery === undefined || discovery.enabled === false) return undefined;
+  return Object.freeze({
+    ...discovery,
+    path: '/' + (discovery.path ?? 'models').replace(/^\//u, ''),
+  });
+}
+
 export function providerRouteCoordinates(definition: ProviderDefinitionV1, route: string) {
   const selected = selectProviderRoute(definition, route);
   if (selected === undefined) return undefined;

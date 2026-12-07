@@ -619,10 +619,16 @@ export const nodeEgressDeps: EgressDeps = {
             path: `${parsed.pathname}${parsed.search}`,
             method: request.method,
             ...(request.headers === undefined ? {} : { headers: request.headers }),
-            // SNI + certificate hostname — TLS verification stays ON. Meaningless on the plaintext local
-            // branch (there is no TLS to verify), and harmless there: `node:http` ignores it.
-            servername: request.hostname,
-            // Pin to the pre-validated IP: the agent connects to exactly this address, never re-resolving.
+            // A pooled or environment-proxy agent can bypass the validated address and lookup.
+            agent: false,
+            ...(request.scheme === 'https'
+              ? {
+                  rejectUnauthorized: true,
+                  ...(isIP(request.hostname) === 0 ? { servername: request.hostname } : {}),
+                }
+              : {}),
+            // One validated address is supplied even on Node versions with family autoselection enabled.
+            family,
             lookup: (_hostname, _opts, callback) => callback(null, request.pinnedIp, family),
             signal,
           },

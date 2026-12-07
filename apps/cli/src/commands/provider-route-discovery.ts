@@ -3,6 +3,7 @@ import {
   createProviderObservationStore,
   isOwnedStorageFailure,
   openExistingRegistryWriter,
+  openReadOnlyClient,
 } from '@relavium/db';
 import { ProviderDraftStorageError } from '@relavium/db/provider-drafts';
 import {
@@ -150,6 +151,26 @@ export async function providerRouteDiscoveryCommand(
       if (!(cause instanceof ProviderRouteAdmissionError)) throw cause;
       return refused(owned, action, cause.reason, EXIT_CODES.invalidInvocation, identity);
     }
+    const signal = owner?.signal ?? new AbortController().signal;
+    const canPersist =
+      action === 'provider refresh' && connection.credentialSource !== 'environment';
+    if (canPersist) {
+      try {
+        const opened = openReadOnlyClient(join(directory, 'history.db'));
+        try {
+          createProviderObservationStore(opened.db).assertAvailable();
+          connection.assertCurrent(signal);
+        } finally {
+          opened.sqlite.close();
+        }
+      } catch (cause) {
+        if (cause instanceof ProviderRouteAdmissionError)
+          return refused(owned, action, cause.reason, EXIT_CODES.invalidInvocation, identity);
+        if (cause instanceof ProviderDraftStorageError || isOwnedStorageFailure(cause))
+          return refused(owned, action, 'cache_unavailable', EXIT_CODES.workflowFailed, identity);
+        throw cause;
+      }
+    }
     const limits = connection.limits;
     const discover = () =>
       discoverRouteModels({
@@ -175,9 +196,16 @@ export async function providerRouteDiscoveryCommand(
     const startedAt = Date.now();
     const result = await (owner === undefined ? discover() : owner.work.retainWork(discover));
     owner?.assertAdmitting();
+    if (result.kind === 'failed' && result.reason === 'route_changed')
+      return refused(owned, action, result.reason, EXIT_CODES.invalidInvocation, identity);
+    try {
+      connection.assertCurrent(signal);
+    } catch (cause) {
+      if (!(cause instanceof ProviderRouteAdmissionError)) throw cause;
+      return refused(owned, action, cause.reason, EXIT_CODES.invalidInvocation, identity);
+    }
     let saved = false;
-    if (action === 'provider refresh' && connection.credentialSource !== 'environment') {
-      const signal = owner?.signal ?? new AbortController().signal;
+    if (canPersist) {
       try {
         const resource = acquireCommandResource(owned.commandLifetime, (captureClose) => {
           const opened = openExistingRegistryWriter(join(directory, 'history.db'), captureClose);

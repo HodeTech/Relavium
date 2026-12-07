@@ -2,6 +2,7 @@ import {
   ignoreObserverRejection,
   ProviderInvocationWork,
   reportsNativeInvocation,
+  requiresConfirmedOutcome,
   retiringStream,
   withChatDispatchObserver,
 } from './adapters/invocation-work.js';
@@ -936,7 +937,14 @@ export class FallbackChain {
       const generate = method.bind(entry.provider);
       const request = deadline === undefined ? entryReq : withSignal(entryReq, deadline.signal);
       const observeInvocation = this.#observeInvocation(info, request, () => primaryClosed);
-      const reportsNative = observeInvocation !== undefined && reportsNativeInvocation(method);
+      let dispatched = false;
+      const acknowledgeDispatch = requiresConfirmedOutcome(method)
+        ? () => {
+            dispatched = true;
+            observeInvocation?.();
+          }
+        : observeInvocation;
+      const reportsNative = acknowledgeDispatch !== undefined && reportsNativeInvocation(method);
       if (this.#aborted(entryReq)) {
         throw new LlmProviderError(this.#cancelledError(entry.provider.id));
       }
@@ -966,7 +974,7 @@ export class FallbackChain {
               (failure) => {
                 nativeBoundaryFailure = failure;
               },
-              reportsNative ? observeInvocation : undefined,
+              reportsNative ? acknowledgeDispatch : undefined,
             ),
           ),
         );
@@ -997,7 +1005,7 @@ export class FallbackChain {
           lateReceipt = true;
           record = { ...record, receiptPending: true };
         }
-        throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
+        throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id, dispatched));
       }
       outcome = { status: 'success', result: raced === undefined ? await call : raced.value };
       providerSucceeded = true;
@@ -1303,7 +1311,14 @@ export class FallbackChain {
       const stream = method.bind(entry.provider);
       const request = deadline === undefined ? entryReq : withSignal(entryReq, deadline.signal);
       const observeInvocation = this.#observeInvocation(info, request, () => primaryClosed);
-      const reportsNative = observeInvocation !== undefined && reportsNativeInvocation(method);
+      let dispatched = false;
+      const acknowledgeDispatch = requiresConfirmedOutcome(method)
+        ? () => {
+            dispatched = true;
+            observeInvocation?.();
+          }
+        : observeInvocation;
+      const reportsNative = acknowledgeDispatch !== undefined && reportsNativeInvocation(method);
       if (this.#aborted(entryReq)) {
         throw new LlmProviderError(this.#cancelledError(entry.provider.id));
       }
@@ -1336,7 +1351,7 @@ export class FallbackChain {
               (failure) => {
                 nativeBoundaryFailure = failure;
               },
-              reportsNative ? observeInvocation : undefined,
+              reportsNative ? acknowledgeDispatch : undefined,
             ),
           ),
         );
@@ -1381,7 +1396,9 @@ export class FallbackChain {
             lateReceipt = readReceipt;
             record = { ...record, receiptPending: true };
           }
-          throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
+          throw new LlmProviderError(
+            this.#classifyDeadline(deadline, entry.provider.id, dispatched),
+          );
         }
         if (step.kind === 'done') break;
         const chunk = step.chunk;
@@ -1892,14 +1909,24 @@ export class FallbackChain {
   }
 
   /** A deadline abort is `timeout`; a caller abort in the same window stays `cancelled` (ADR-0082 §5). */
-  #classifyDeadline(deadline: DeadlineScope | undefined, provider: ProviderId): LlmError {
-    return deadline?.classify() === 'caller'
-      ? this.#cancelledError(provider)
-      : makeLlmError({
-          provider,
-          kind: 'timeout',
-          message: `the provider did not respond within the ${String(this.#attemptTimeoutMs)}ms attempt deadline`,
-        });
+  #classifyDeadline(
+    deadline: DeadlineScope | undefined,
+    provider: ProviderId,
+    dispatched = false,
+  ): LlmError {
+    if (deadline?.classify() === 'caller') return this.#cancelledError(provider);
+    if (dispatched)
+      return makeLlmError({
+        provider,
+        kind: 'unknown',
+        code: 'outcome_unknown',
+        message: 'The dispatched provider request did not confirm its outcome before the deadline.',
+      });
+    return makeLlmError({
+      provider,
+      kind: 'timeout',
+      message: `the provider did not respond within the ${String(this.#attemptTimeoutMs)}ms attempt deadline`,
+    });
   }
 
   #abortAware(error: LlmError, req: LlmRequest, provider: ProviderId): LlmError {

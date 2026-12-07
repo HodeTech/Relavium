@@ -4,13 +4,17 @@ import type { LlmInvocationOptions, LlmProvider } from '../types.js';
 const observePromise: unknown = Object.getOwnPropertyDescriptor(Promise.prototype, 'then')?.value;
 const cancellations = new WeakSet<object>();
 const nativeInvocationReporters = new WeakSet<object>();
+const conservativeOutcomes = new WeakSet<object>();
 const chatDispatchObservers = new WeakMap<LlmInvocationOptions, () => void>();
 
 /** Native chat adapters acknowledge dispatch after their local request checks. */
-export function trackNativeInvocation(provider: LlmProvider): LlmProvider {
+export function trackNativeInvocation(provider: LlmProvider, conservative = false): LlmProvider {
   for (const method of ['generate', 'stream'] as const) {
     const entry: unknown = Object.getOwnPropertyDescriptor(provider, method)?.value;
-    if (typeof entry === 'function') nativeInvocationReporters.add(entry);
+    if (typeof entry === 'function') {
+      nativeInvocationReporters.add(entry);
+      if (conservative) conservativeOutcomes.add(entry);
+    }
   }
   return provider;
 }
@@ -19,6 +23,12 @@ export function reportsNativeInvocation(
   method: LlmProvider['generate'] | LlmProvider['stream'],
 ): boolean {
   return nativeInvocationReporters.has(method);
+}
+
+export function requiresConfirmedOutcome(
+  method: LlmProvider['generate'] | LlmProvider['stream'],
+): boolean {
+  return conservativeOutcomes.has(method);
 }
 
 /** Only the chain's exact invocation options carry a dispatch observer. */
@@ -63,6 +73,7 @@ export function isProviderInvocationCancelled(error: unknown): boolean {
 export interface ProviderFetchWorkOptions extends LlmInvocationOptions {
   readonly signal: AbortSignal;
   readonly markChatDispatched?: () => void;
+  readonly protectResponseCredential?: (value: string) => void;
 }
 
 export type ProviderFetch = (
@@ -172,12 +183,27 @@ export class ProviderInvocationWork {
   };
 
   /** Closure-bound to exactly one SDK client/invocation, including delayed request preparation. */
-  bindFetch(fetcher: ProviderFetch, deferDispatch = false): ProviderFetch {
+  bindFetch(
+    fetcher: ProviderFetch,
+    deferDispatch = false,
+    protectResponseCredential?: (value: string) => void,
+  ): ProviderFetch {
     return (input, init) => {
       this.assertActive();
       return this.retainWork(() => {
         if (!deferDispatch && init?.signal?.aborted !== true) this.markChatDispatched();
-        return fetcher(input, init, this);
+        return fetcher(
+          input,
+          init,
+          protectResponseCredential === undefined
+            ? this
+            : {
+                signal: this.signal,
+                retainWork: this.retainWork,
+                markChatDispatched: this.markChatDispatched,
+                protectResponseCredential,
+              },
+        );
       });
     };
   }

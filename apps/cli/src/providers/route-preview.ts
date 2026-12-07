@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { isPrivateOrLocalHost } from '@relavium/shared';
 import {
   providerRouteCoordinates,
+  providerRouteDiscovery,
   providerRouteIdentity,
   type ProviderDefinitionV1,
   type ProviderRouteCoordinates,
@@ -17,6 +18,7 @@ export interface ProviderRouteReview extends ProviderRoutePreview {
   readonly target: string;
   readonly origin: string;
   readonly apiPath: string;
+  readonly discoveryPath?: string;
   readonly authMode: ProviderRouteCoordinates['authMode'];
   readonly destination: 'public' | 'loopback' | 'private';
 }
@@ -40,6 +42,7 @@ export function prepareProviderRouteReview(
   const { scheme, host, port, basePath, protocol, authMode, loopback } = coordinates;
   const authority = host.includes(':') ? `[${host}]` : host;
   const origin = `${scheme}://${authority}:${port}`;
+  const discoveryPath = providerRouteDiscovery(definition, route)?.path;
   return {
     route,
     routeKey: createHash('sha256')
@@ -49,6 +52,7 @@ export function prepareProviderRouteReview(
     origin,
     target: origin + basePath,
     apiPath: basePath,
+    ...(discoveryPath === undefined ? {} : { discoveryPath }),
     authMode,
     destination: loopback ? 'loopback' : isPrivateOrLocalHost(host) ? 'private' : 'public',
   };
@@ -83,11 +87,15 @@ export function routeReviewPages(
     'Approval records your choice. Connection activation is pending.',
     width,
   );
-  const single = [...header, ...target, ...protocol, ...notice];
+  const discovery =
+    review.discoveryPath === undefined
+      ? []
+      : wrapReviewLine(`Account discovery GET ${review.discoveryPath} under the API base`, width);
+  const single = [...header, ...target, ...protocol, ...discovery, ...notice];
   if (single.length <= available) return [single.join('\n') + '\n'];
 
   const origin = wrapReviewLine(`Origin ${review.origin}`, width);
-  const path = wrapReviewLine(`API path ${review.apiPath || '/'}`, width);
+  const path = [...wrapReviewLine(`API path ${review.apiPath || '/'}`, width), ...discovery];
   const perPage = available - header.length - origin.length - protocol.length - 1;
   if (perPage < 1) return undefined;
   const pageCount = Math.ceil(path.length / perPage);

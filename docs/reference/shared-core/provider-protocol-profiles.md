@@ -70,6 +70,11 @@ An exact model override must fit every declared route for that model.
   Validate cumulative totals and disjoint cache/reasoning quantities.
   Contradictions and incomplete terminal usage use the existing coverage
   types. A late frame cannot reopen a settled attempt.
+- The profiled transport checks the attached credential against decoded
+  response fields before text, reasoning or tool data is published. Text
+  screening keeps a partial match across frames and leaves ordinary
+  deltas progressive. An opaque Responses continuation carries the
+  serialized replay size in its ephemeral handle for request estimation.
 - Normalize bounded reasons `invalid_key`, `permission_denied`,
   `model_unavailable`, `feature_unsupported`, `terms_required`,
   `quota_exhausted`, `rate_limited`, `overloaded`, `network`,
@@ -130,6 +135,13 @@ No qualified token/request bound means no implicit generation. Per-step
 result is `pass`, `fail`, `unsupported`, `skipped_budget` or `inconclusive`.
 Retain checked time, latency, profile and binding revision and typed
 status class. Use synthetic content and export no raw payload or secrets.
+
+The shell's regular text probe uses one fixed synthetic prompt, an input
+allowance of 256 tokens, no tools and at most 128 output tokens. The
+route's verified context, output and spending limits can narrow that
+allowance. The 30-second probe deadline starts before spending admission.
+Use fixture-owned admission for protocol tests and the live spending
+authority for a real request.
 
 Keep independent adapter golden fixtures and compare baseline built-in
 requests field-for-field. Model evidence, estimation and cancellation

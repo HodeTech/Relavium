@@ -377,6 +377,22 @@ const cases: readonly Case[] = [
     options: { route: 'local', bindingPolicy: 'policy.toml' },
   },
   {
+    id: 'provider.probe',
+    argv: [
+      'provider',
+      'probe',
+      'example-ai',
+      '--route',
+      'local',
+      '--binding-policy',
+      'policy.toml',
+      '--model',
+      'm1',
+    ],
+    positionals: ['example-ai'],
+    options: { route: 'local', bindingPolicy: 'policy.toml', model: 'm1' },
+  },
+  {
     id: 'provider.validate',
     argv: ['provider', 'validate', 'example.toml'],
     positionals: ['example.toml'],
@@ -530,6 +546,7 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
             'provider.remove-key': 'name',
             'provider.test': 'name',
             'provider.refresh': 'name',
+            'provider.probe': 'name',
             'provider.validate': 'file',
             'provider.import': 'file',
             'provider.explain': 'id',
@@ -563,7 +580,7 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
     );
     expect(
       options.filter((option) => option.mandatory).map((option) => [option.path, option.binding]),
-    ).toEqual([['models.pricing', 'provider']]);
+    ).toEqual([['models.pricing', 'provider'], ['provider.probe', 'model']]);
     expect(
       options.filter((option) => option.variadic).map((option) => [option.path, option.binding]),
     ).toEqual([

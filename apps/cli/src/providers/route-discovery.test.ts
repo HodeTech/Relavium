@@ -150,8 +150,9 @@ describe('reviewed account discovery dialects', () => {
     const input = request();
     input.readCredential.mockResolvedValueOnce(ownedKey).mockResolvedValueOnce('other-fixture-key');
     await expect(discoverRouteModels(input, deps)).resolves.toMatchObject({
-      kind: 'partial',
+      kind: 'failed',
       reason: 'route_changed',
+      models: [],
     });
     expect(deps.openConnection).toHaveBeenCalledOnce();
   });

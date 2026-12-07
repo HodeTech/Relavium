@@ -200,6 +200,22 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
         ],
         effect: 'write',
       },
+      {
+        id: 'provider.probe',
+        label: 'Probe provider model',
+        description:
+          'Check the approved route and spending eligibility for a synthetic model request.',
+        args: [
+          { name: 'name', type: 'string', required: true, description: 'imported provider ID' },
+          {
+            name: 'model',
+            type: 'string',
+            required: true,
+            description: 'exact model ID on the reviewed route',
+          },
+        ],
+        effect: 'read',
+      },
     ];
     expect(legacyManifestEntries().slice(0, 24)).toEqual(revisedLegacy);
     expect(legacyManifestEntries()).toEqual(expected);
@@ -227,7 +243,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
     const ids = COMMAND_DESCRIPTORS.flatMap((entry) =>
       entry.executorId === undefined ? [] : [entry.executorId],
     );
-    expect(ids).toHaveLength(35);
+    expect(ids).toHaveLength(36);
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual([...DISPATCHABLE_COMMAND_IDS].sort());
     expect(

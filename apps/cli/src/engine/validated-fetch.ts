@@ -39,6 +39,7 @@ import { EgressWorkScope, egressWorkEntryFailure } from './egress-work.js';
 export interface FetchWorkOptions extends EgressWorkOptions {
   readonly signal?: AbortSignal;
   readonly markChatDispatched?: () => void;
+  readonly protectResponseCredential?: (value: string) => void;
 }
 
 export type FetchLike = (
@@ -64,6 +65,7 @@ export interface ProviderFetchPolicy {
   readonly headersForConnection: (
     request: HopRequest,
     signal: AbortSignal,
+    protectResponseCredential?: (value: string) => void,
   ) => Promise<Readonly<Record<string, string>>>;
 }
 
@@ -102,7 +104,11 @@ export function createValidatedFetch(
                   const headers =
                     policy === undefined
                       ? request.headers
-                      : await policy.headersForConnection(request, signal);
+                      : await policy.headersForConnection(
+                          request,
+                          signal,
+                          options?.protectResponseCredential,
+                        );
                   assertNotCancelled(signal);
                   markChatDispatched?.();
                   return deps.openConnection({ ...request, headers }, signal, work);

@@ -14,6 +14,7 @@ import {
 } from '@relavium/db/provider-drafts';
 import {
   providerRouteCoordinates,
+  providerRouteDiscovery,
   type ProviderDefinitionV1,
   type ProviderRouteCoordinates,
 } from '@relavium/shared/provider-definition';
@@ -255,7 +256,7 @@ export function admitProviderRoute(
     operation: input.operation,
     route,
     definition: draft.definition,
-    discovery: declared?.discovery,
+    discovery: providerRouteDiscovery(draft.definition, route.route),
     limits: declared?.limits,
     providerUuid,
     draftRevision: draft.revision,

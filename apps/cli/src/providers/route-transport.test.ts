@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { describe, expect, it, vi } from 'vitest';
-import type { EgressDeps, HopResponse } from '@relavium/db';
+import { nodeEgressDeps, type EgressDeps, type HopResponse } from '@relavium/db';
 import {
   ProviderDefinitionV1Schema,
   providerRouteCoordinates,
@@ -51,6 +51,42 @@ function fakeTransport(
 }
 
 describe('reviewed provider HTTP transport', () => {
+  it('uses the pinned native address for a named fixture without resolving its name again', async () => {
+    const server = createServer((request, response) => {
+      response.end(request.headers.host);
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      const address = server.address();
+      if (address === null || typeof address === 'string') throw new Error('Missing fixture.');
+      const hostname = 'native-fixture.invalid';
+      const origin = `http://${hostname}:${address.port}`;
+      const hop = await nodeEgressDeps.openConnection(
+        {
+          url: origin + '/models',
+          hostname,
+          pinnedIp: '127.0.0.1',
+          scheme: 'http',
+          port: address.port,
+          method: 'GET',
+        },
+        AbortSignal.timeout(1_000),
+      );
+      try {
+        const chunks: Uint8Array[] = [];
+        for await (const part of hop.body) chunks.push(part);
+        expect(Buffer.concat(chunks).toString()).toBe(`${hostname}:${address.port}`);
+      } finally {
+        hop.dispose();
+      }
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+    }
+  });
   it('pins the approved hop and attaches only the bound header after validation', async () => {
     const deps = fakeTransport();
     const observations: string[] = [];

@@ -2,13 +2,17 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createProviderObservationStore, openReadOnlyClient } from '@relavium/db';
+import {
+  createProviderObservationStore,
+  openExistingRegistryWriter,
+  openReadOnlyClient,
+} from '@relavium/db';
 import { describe, expect, it, vi } from 'vitest';
 
 import { globalConfigDir } from '../config/paths.js';
 import { admitProviderRoute } from '../providers/approved-route.js';
 import { readProviderDefinition } from '../providers/definition-file.js';
-import { buildProviderRouteAdapter } from '../providers/route-adapter.js';
+import { buildProviderRouteAdapter, runProviderTextProbe } from '../providers/route-adapter.js';
 import { previewProviderRoute } from '../providers/route-preview.js';
 import { captureIo } from '../test-support.js';
 import type { CommandInput } from './input.js';
@@ -24,6 +28,7 @@ describe.skipIf(process.platform === 'win32')('approved local provider journey',
     vi.stubEnv('USERPROFILE', home);
     const provider = 'local-fixture';
     const model = 'Lab/Chat-V1';
+    const observedModel = 'Lab/Observed-Only';
     const ambient = 'synthetic-never-forwarded';
     const seen: {
       method: string | undefined;
@@ -46,6 +51,7 @@ describe.skipIf(process.platform === 'win32')('approved local provider journey',
                     display_name: 'Local fixture',
                     limits: { context: 4096, output: 256 },
                   },
+                  { id: observedModel, limits: { context: 512, output: 128 } },
                 ],
           }),
         );
@@ -147,7 +153,7 @@ route_key = "${route.routeKey}"
 definition_sha256 = "${recipe.definitionSha256}"
 credential_source = "none"
 expires_at = "2090-01-01T00:00:00Z"
-allow_operations = ["bind", "discover", "probe"]
+allow_operations = ["bind", "discover", "probe", "generate"]
 `,
         { mode: 0o600 },
       );
@@ -164,9 +170,23 @@ allow_operations = ["bind", "discover", "probe"]
         result: { reason: 'policy_required' },
       });
       expect(seen).toHaveLength(0);
+      const previous = openExistingRegistryWriter(join(directory, 'history.db'));
+      try {
+        previous.sqlite.exec('DROP TABLE provider_model_observations');
+        previous.sqlite.exec('DROP TABLE provider_discovery_refreshes');
+        previous.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at = 1796612496976');
+      } finally {
+        previous.sqlite.close();
+      }
+      expect(await run('provider.refresh', provider, options)).toMatchObject({
+        code: 1,
+        result: { reason: 'cache_unavailable' },
+      });
+      expect(seen).toHaveLength(0);
+      expect(await run('provider.import', file)).toMatchObject({ code: 0 });
       expect(await run('provider.test', provider, options)).toMatchObject({
         code: 0,
-        result: { status: 'complete', modelCount: 1 },
+        result: { status: 'complete', modelCount: 2 },
       });
       expect(await run('provider.refresh', provider, options)).toMatchObject({
         code: 0,
@@ -180,17 +200,23 @@ allow_operations = ["bind", "discover", "probe"]
               contextTokens: 4096,
               maxOutputTokens: 256,
             },
+            { id: observedModel, contextTokens: 512, maxOutputTokens: 128 },
           ],
         },
       });
 
+      expect(await run('provider.probe', provider, { ...options, model })).toMatchObject({
+        code: 2,
+        result: { status: 'skipped_budget', reason: 'price_admission_unavailable' },
+      });
+      expect(seen).toHaveLength(2);
       const admitted = admitProviderRoute({
         provider,
         route: 'default',
         home,
         directory,
         cwd: workspace,
-        operation: 'probe',
+        operation: 'generate',
         policyFile,
         env: { RELAVIUM_PROVIDER_LOCAL_FIXTURE_API_KEY: ambient },
       });
@@ -218,6 +244,34 @@ allow_operations = ["bind", "discover", "probe"]
         },
       ]);
 
+      const probe = admitProviderRoute({
+        provider,
+        route: 'default',
+        home,
+        directory,
+        cwd: workspace,
+        operation: 'probe',
+        policyFile,
+        env: {},
+      });
+      expect(buildProviderRouteAdapter(probe, model)).toBeUndefined();
+      const authorize = vi.fn(() => Promise.resolve(true));
+      await expect(runProviderTextProbe(probe, model, { authorize })).resolves.toMatchObject({
+        status: 'pass',
+      });
+      expect(authorize).toHaveBeenCalledWith(
+        expect.objectContaining({
+          maxRequests: 1,
+          maxInputTokens: 256,
+          maxOutputTokens: 128,
+        }),
+      );
+      expect(requests[1]).toMatchObject({
+        model,
+        max_tokens: 128,
+        messages: [{ role: 'user', content: 'Reply with the word ready.' }],
+      });
+
       invalidList = true;
       expect(await run('provider.refresh', provider, options)).toMatchObject({
         code: 1,
@@ -233,15 +287,23 @@ allow_operations = ["bind", "discover", "probe"]
         });
         expect(stored).toMatchObject({
           refresh: { status: 'partial' },
-          models: [{ id: model, contextTokens: 4096 }],
+          models: [
+            { id: model, contextTokens: 4096 },
+            { id: observedModel, contextTokens: 512 },
+          ],
         });
         expect(typeof stored?.refresh.lastCompleteAt).toBe('number');
       } finally {
         read.sqlite.close();
       }
+      expect(await run('models.explain', `${provider}/${observedModel}`)).toMatchObject({
+        code: 0,
+        result: { source: 'account-observation', contextTokens: 512, maxOutputTokens: 128 },
+      });
       expect(seen).toEqual([
         { method: 'GET', path: '/v1/models', auth: undefined },
         { method: 'GET', path: '/v1/models', auth: undefined },
+        { method: 'POST', path: '/v1/chat/completions', auth: undefined },
         { method: 'POST', path: '/v1/chat/completions', auth: undefined },
         { method: 'GET', path: '/v1/models', auth: undefined },
       ]);
@@ -250,7 +312,7 @@ allow_operations = ["bind", "discover", "probe"]
       await expect(adapter.generate(req, ambient)).rejects.toMatchObject({
         llmError: { kind: 'unknown', retryable: false },
       });
-      expect(seen).toHaveLength(4);
+      expect(seen).toHaveLength(5);
     } finally {
       await new Promise<void>((resolve) => {
         server.close(() => resolve());

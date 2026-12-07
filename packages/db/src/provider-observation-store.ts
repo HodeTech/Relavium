@@ -2,7 +2,7 @@ import {
   ProviderModelObservationSchema,
   type ProviderModelObservation,
 } from '@relavium/shared/provider-definition';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import { ProviderDraftStorageError } from './provider-registry-error.js';
@@ -33,6 +33,19 @@ function checkedObservation(value: unknown): ProviderModelObservation {
   return parsed.data;
 }
 
+function decodeObservation(modelId: string, observationJson: string): ProviderModelObservation {
+  if (Buffer.byteLength(observationJson) > 4096) throw new ProviderDraftStorageError();
+  let value: unknown;
+  try {
+    value = JSON.parse(observationJson);
+  } catch {
+    throw new ProviderDraftStorageError();
+  }
+  const model = checkedObservation(value);
+  if (model.id !== modelId) throw new ProviderDraftStorageError();
+  return model;
+}
+
 function refreshKey(key: ProviderObservationKey) {
   return and(
     eq(providerDiscoveryRefreshes.providerUuid, key.providerUuid),
@@ -51,11 +64,40 @@ function observationKey(key: ProviderObservationKey) {
   );
 }
 
+/** Lookup one exact model in the same snapshot as route and credential authority. */
+export function readProviderModelObservation(
+  tx: TxDb,
+  key: ProviderObservationKey,
+  modelId: string,
+) {
+  const refresh = tx.select().from(providerDiscoveryRefreshes).where(refreshKey(key)).get();
+  if (refresh?.lastCompleteAt == null) return undefined;
+  const row = tx
+    .select()
+    .from(providerModelObservations)
+    .where(and(observationKey(key), eq(providerModelObservations.modelId, modelId)))
+    .get();
+  return row === undefined
+    ? undefined
+    : { refresh, model: decodeObservation(row.modelId, row.observationJson) };
+}
+
 export function createProviderObservationStore(db: Db) {
   const owned = <Value>(action: () => Value): Value =>
     hasOwnedClient(db) ? withOwnedSqlite(action) : action();
 
   return {
+    assertAvailable(): void {
+      owned(() => {
+        for (const table of ['provider_discovery_refreshes', 'provider_model_observations']) {
+          if (
+            db.get(sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ${table}`) ===
+            undefined
+          )
+            throw new ProviderDraftStorageError();
+        }
+      });
+    },
     load(key: ProviderObservationKey) {
       return owned(() =>
         db.transaction((tx) => {
@@ -69,18 +111,9 @@ export function createProviderObservationStore(db: Db) {
             .limit(MAX_MODELS + 1)
             .all();
           if (rows.length > MAX_MODELS) throw new ProviderDraftStorageError();
-          const models = rows.map(({ modelId, observationJson }) => {
-            if (Buffer.byteLength(observationJson) > 4096) throw new ProviderDraftStorageError();
-            let value: unknown;
-            try {
-              value = JSON.parse(observationJson);
-            } catch {
-              throw new ProviderDraftStorageError();
-            }
-            const model = checkedObservation(value);
-            if (model.id !== modelId) throw new ProviderDraftStorageError();
-            return model;
-          });
+          const models = rows.map(({ modelId, observationJson }) =>
+            decodeObservation(modelId, observationJson),
+          );
           return { refresh, models };
         }),
       );
