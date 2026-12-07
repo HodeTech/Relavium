@@ -288,6 +288,7 @@ export interface FallbackChainOptions {
    */
   readonly preAttempt?: PreAttemptHook;
   /** Synchronous host observer of the selected chat request at provider dispatch. */
+  readonly admitRequest?: (request: LlmRequest) => boolean;
   readonly onProviderInvoked?: (info: PreAttemptInfo, request: LlmRequest) => undefined;
   readonly beginUsageInvocation?: (info: PreAttemptInfo) => Promise<UsageInvocation>;
   readonly scopedSpendOwner?: ScopedSpendOwner;
@@ -984,6 +985,7 @@ export class FallbackChain {
         this.#throwIfAborted(entryReq, entry.provider.id);
         if (this.#aborted(request))
           throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
+        this.#assertCurrentRequest(request, info.provider);
         if (!tracksDispatch) record = { ...record, providerInvoked: true };
         return this.#callProvider(reportsNative ? undefined : observeInvocation, () =>
           generate(
@@ -1006,6 +1008,16 @@ export class FallbackChain {
               },
               reportsNative ? acknowledgeDispatch : undefined,
               tracksDispatch,
+              this.#options.admitRequest === undefined
+                ? undefined
+                : () => {
+                    try {
+                      this.#assertCurrentRequest(request, info.provider);
+                    } catch (error) {
+                      nativeBoundaryFailure = { kind: 'admission', error };
+                      throw error;
+                    }
+                  },
             ),
           ),
         );
@@ -1378,6 +1390,7 @@ export class FallbackChain {
         this.#throwIfAborted(entryReq, entry.provider.id);
         if (this.#aborted(request))
           throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
+        this.#assertCurrentRequest(request, info.provider);
         if (!tracksDispatch) record = { ...record, providerInvoked: true };
         const source = this.#callProvider(reportsNative ? undefined : observeInvocation, () =>
           stream(
@@ -1400,6 +1413,16 @@ export class FallbackChain {
               },
               reportsNative ? acknowledgeDispatch : undefined,
               tracksDispatch,
+              this.#options.admitRequest === undefined
+                ? undefined
+                : () => {
+                    try {
+                      this.#assertCurrentRequest(request, info.provider);
+                    } catch (error) {
+                      nativeBoundaryFailure = { kind: 'admission', error };
+                      throw error;
+                    }
+                  },
             ),
           ),
         );
@@ -1906,6 +1929,18 @@ export class FallbackChain {
     };
   }
 
+  #assertCurrentRequest(request: LlmRequest, provider: ProviderId): void {
+    if (this.#options.admitRequest?.(request) === false)
+      throw new LlmProviderError(
+        makeLlmError({
+          provider,
+          kind: 'bad_request',
+          message:
+            'The tools available to this chat changed before the request was sent. Try again.',
+        }),
+      );
+  }
+
   #callProvider<T>(observeInvocation: (() => void) | undefined, invoke: () => T): T {
     const result = invoke();
     observeInvocation?.();
@@ -2235,6 +2270,7 @@ export class FallbackChain {
     boundaryFailure: (failure: NativeBoundaryFailure) => void,
     observeInvocation?: () => void,
     tracksDispatch = false,
+    assertCurrentRequest?: () => void,
   ): LlmInvocationOptions {
     const options: LlmInvocationOptions = {
       retainWork:
@@ -2243,6 +2279,7 @@ export class FallbackChain {
           : work.retainWork.bind(work),
       nativeInvocationStarted: () => {
         assertActive();
+        assertCurrentRequest?.();
         if (!tracksDispatch) setRecord({ ...getRecord(), providerInvoked: true });
       },
       beforeNativeRetry: async (error) => {
@@ -2329,7 +2366,7 @@ export class FallbackChain {
     const owner = this.#options.scopedSpendOwner;
     const invocation = getRecord().invocation;
     return bindScopedSpend(
-      withChatDispatchObserver(effective, observeInvocation),
+      withChatDispatchObserver(effective, observeInvocation, assertCurrentRequest),
       this.#scopedSpending.get(info),
       {
         ...(owner === undefined ? {} : { owner }),

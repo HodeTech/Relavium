@@ -93,6 +93,36 @@ function entry(fake: FakeProvider, model: string, maxAttempts = 1): FallbackPlan
   return { provider: fake.provider, model, maxAttempts };
 }
 
+describe('request admission at provider dispatch', () => {
+  it('refuses an unchanged prepared request after tools are withdrawn while its key resolves', async () => {
+    const fake = makeProvider({ id: 'openai', generate: resolves('fixture') });
+    let accepted = true;
+    const attempts: AttemptRecord[] = [];
+    const chain = new FallbackChain([entry(fake, 'gpt-4o')], {
+      keyFor: async () => {
+        await Promise.resolve();
+        accepted = false;
+        return 'fixture';
+      },
+      sleep: () => Promise.resolve(),
+      admitRequest: (request) => request.tools === undefined || accepted,
+      onAttempt: (record) => attempts.push(record),
+    });
+    await expect(
+      chain.generate({
+        model: 'gpt-4o',
+        messages: [],
+        tools: [
+          { name: 'mcp_fixture_echo', description: 'Fixture', parameters: { type: 'object' } },
+        ],
+      }),
+    ).rejects.toMatchObject({ llmError: { kind: 'bad_request' } });
+    expect(fake.calls).toHaveLength(0);
+    expect(attempts).toEqual([expect.objectContaining({ providerInvoked: false })]);
+    expect(attempts[0]).not.toHaveProperty('usage');
+  });
+});
+
 const USAGE: Usage = { inputTokens: 1000, outputTokens: 500 };
 
 function result(text: string, usage: Usage = USAGE): LlmResult {

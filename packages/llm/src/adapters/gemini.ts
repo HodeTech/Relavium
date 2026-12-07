@@ -1016,6 +1016,7 @@ async function* streamChunks(
   key: string,
   applicability: UsageApplicability,
   chatDispatched?: () => void,
+  assertAdmitting?: () => void,
 ): AsyncIterable<StreamChunk> {
   const state: GeminiStreamState = {
     reasoningOpen: false,
@@ -1030,6 +1031,7 @@ async function* streamChunks(
   };
   let sdkStream: AsyncIterable<GeminiResponse>;
   try {
+    assertAdmitting?.();
     sdkStream = await transport.stream(request, key);
     // The Gemini chat SDK owns fetch. Its completed handshake is positive dispatch evidence.
     chatDispatched?.();
@@ -1337,6 +1339,7 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
       try {
         const lowered = lowerGeminiRequest(mutableOwnedRequest(req), owned.plan);
         const applicable = billingApplicability(req, lowered);
+        options?.nativeInvocationStarted?.();
         const response = await transport.generate(lowered, key);
         chatDispatchObserver(options)?.();
         usage = mapUsage(response.usageMetadata, applicable);
@@ -1420,6 +1423,7 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
         key,
         billingApplicability(req, lowered),
         chatDispatchObserver(options),
+        options?.nativeInvocationStarted?.bind(options),
       );
     },
     /**

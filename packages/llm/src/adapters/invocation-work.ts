@@ -6,6 +6,7 @@ const cancellations = new WeakSet<object>();
 const nativeInvocationReporters = new WeakSet<object>();
 const conservativeOutcomes = new WeakSet<object>();
 const chatDispatchObservers = new WeakMap<LlmInvocationOptions, () => void>();
+const chatDispatchGuards = new WeakMap<LlmInvocationOptions, () => void>();
 
 /** Native chat adapters acknowledge dispatch after their local request checks. */
 export function trackNativeInvocation(provider: LlmProvider, conservative = false): LlmProvider {
@@ -35,8 +36,10 @@ export function requiresConfirmedOutcome(
 export function withChatDispatchObserver(
   options: LlmInvocationOptions,
   observer: (() => void) | undefined,
+  guard?: () => void,
 ): LlmInvocationOptions {
   if (observer !== undefined) chatDispatchObservers.set(options, observer);
+  if (guard !== undefined) chatDispatchGuards.set(options, guard);
   return options;
 }
 
@@ -73,6 +76,7 @@ export function isProviderInvocationCancelled(error: unknown): boolean {
 export interface ProviderFetchWorkOptions extends LlmInvocationOptions {
   readonly signal: AbortSignal;
   readonly markChatDispatched?: () => void;
+  readonly assertChatDispatch?: () => void;
   readonly protectResponseCredential?: (value: string) => void;
 }
 
@@ -98,6 +102,7 @@ export function captureInvocationOptions(
         : { beforeNativeRetry: options.beforeNativeRetry.bind(options) }),
     }),
     chatDispatchObserver(options),
+    chatDispatchGuards.get(options),
   );
 }
 
@@ -107,6 +112,7 @@ export class ProviderInvocationWork {
   readonly #controller = new AbortController();
   readonly #caller: AbortSignalLike | undefined;
   #chatDispatched: (() => void) | undefined;
+  readonly #guardChatDispatch: (() => void) | undefined;
   #acknowledge: () => void = () => {};
   #pending = 0;
   #sealed = false;
@@ -116,6 +122,7 @@ export class ProviderInvocationWork {
   constructor(options: LlmInvocationOptions | undefined, caller: AbortSignalLike | undefined) {
     this.#caller = caller;
     this.#chatDispatched = chatDispatchObserver(options);
+    this.#guardChatDispatch = options === undefined ? undefined : chatDispatchGuards.get(options);
     this.#done = new Promise<void>((resolve) => {
       this.#acknowledge = resolve;
     });
@@ -175,6 +182,10 @@ export class ProviderInvocationWork {
     return raw;
   };
 
+  readonly assertChatDispatch = (): void => {
+    this.#guardChatDispatch?.();
+  };
+
   /** Record the first admitted connection or a confirmed response for this invocation. */
   readonly markChatDispatched = (): void => {
     this.#dispatched = true;
@@ -197,7 +208,10 @@ export class ProviderInvocationWork {
     return (input, init) => {
       this.assertActive();
       return this.retainWork(() => {
-        if (!deferDispatch && init?.signal?.aborted !== true) this.markChatDispatched();
+        if (!deferDispatch && init?.signal?.aborted !== true) {
+          this.assertChatDispatch();
+          this.markChatDispatched();
+        }
         return fetcher(
           input,
           init,
@@ -207,6 +221,7 @@ export class ProviderInvocationWork {
                 signal: this.signal,
                 retainWork: this.retainWork,
                 markChatDispatched: this.markChatDispatched,
+                assertChatDispatch: this.assertChatDispatch,
                 protectResponseCredential,
               },
         );
