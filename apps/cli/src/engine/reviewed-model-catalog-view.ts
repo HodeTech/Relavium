@@ -105,14 +105,6 @@ export function readReviewedModelChoices(
           (declared !== undefined && isProviderModelRetired(declared, now));
         const pricing = !qualified || retired ? undefined : prices?.(model.id);
         const requiresUsdRate = requiresVerifiedPricing && !qualifiesForUsdChatCap(pricing);
-        const needsCreditReview =
-          key !== undefined &&
-          declared !== undefined &&
-          !retired &&
-          qualified &&
-          definition.billing?.class === 'credits' &&
-          !requiresUsdRate &&
-          pricing?.selectable === false;
         const needsCatalogUpdate =
           routeChanged ||
           (published !== undefined &&
@@ -146,6 +138,8 @@ export function readReviewedModelChoices(
                             : pricing?.selectable === false
                               ? 'price_required'
                               : undefined;
+        const needsCreditReview =
+          connectionStatus === 'price_required' && definition.billing?.class === 'credits';
         const onAccount =
           published === undefined ||
           declared === undefined ||
