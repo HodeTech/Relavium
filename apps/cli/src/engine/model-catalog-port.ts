@@ -37,6 +37,7 @@ export interface ModelCatalogPort {
   readonly refreshIfStale: () => Promise<RefreshReport | undefined>;
   /** User-initiated refresh, per-provider-isolated; an owned invocation can refuse entry after stop. */
   readonly refresh: () => Promise<RefreshReport>;
+  readonly inspectPrice?: ProviderResolver['inspectModelPrice'];
   readonly changePreference: (
     entry: ModelPickerEntry,
     patch: ModelPickerPreferencePatch,
@@ -88,6 +89,9 @@ export function createModelCatalogPort(params: {
     return workOwner.work.retainWork(operation);
   };
   return {
+    ...(params.providers.inspectModelPrice === undefined
+      ? {}
+      : { inspectPrice: params.providers.inspectModelPrice }),
     load: () => {
       params.workOwner?.assertAdmitting();
       // Rebuild the UUID→slug map on every load (NOT memoized): a refresh may register a provider's FK row, and the

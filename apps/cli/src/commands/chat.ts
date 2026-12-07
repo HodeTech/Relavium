@@ -460,6 +460,7 @@ function chatModelsSettings(
     load: picker.load,
     refreshIfStale: picker.refreshIfStale,
     refresh: picker.refresh,
+    inspectPrice: picker.inspectPrice,
     changePreference: picker.changePreference,
     current: () => built.agent.model,
     currentProvider: () => built.agent.provider,

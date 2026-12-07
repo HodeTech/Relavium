@@ -347,6 +347,17 @@ export interface PopupBodyState {
   readonly tab?: number | undefined;
 }
 
+interface ListSearchIndex {
+  readonly matches: readonly {
+    readonly row: PopupListRow;
+    readonly fields: readonly string[];
+  }[];
+  lastQuery?: string;
+  lastRows?: readonly PopupListRow[];
+}
+
+const listSearch = new WeakMap<readonly PopupListRow[], ListSearchIndex>();
+
 /**
  * The rows of a list a filter leaves: the rows whose label, detail or match words contain it, case folded, and the rows pinned to the list
  * whatever is typed; every row with no filter typed. The ONE filter of a list: the key fold reads it (the highlighted row is an index into
@@ -358,13 +369,27 @@ export function filterListRows(
 ): readonly PopupListRow[] {
   const query = (filter ?? '').trim().toLowerCase();
   if (query.length === 0) return rows;
-  return rows.filter(
-    (row) =>
-      row.pinned === true ||
-      row.label.toLowerCase().includes(query) ||
-      (row.detail?.toLowerCase().includes(query) ?? false) ||
-      (row.match?.toLowerCase().includes(query) ?? false),
-  );
+  let index = listSearch.get(rows);
+  if (index === undefined) {
+    index = {
+      matches: rows.map((row) => ({
+        row,
+        fields: [
+          row.label.toLowerCase(),
+          row.detail?.toLowerCase() ?? '',
+          row.match?.toLowerCase() ?? '',
+        ],
+      })),
+    };
+    listSearch.set(rows, index);
+  }
+  if (index.lastQuery === query && index.lastRows !== undefined) return index.lastRows;
+  const shown: PopupListRow[] = [];
+  for (const { row, fields } of index.matches)
+    if (row.pinned === true || fields.some((text) => text.includes(query))) shown.push(row);
+  index.lastQuery = query;
+  index.lastRows = shown;
+  return shown;
 }
 
 /** The columns a row is counted at when a caller gives none: the inner width of a standard popup at the floor (80 columns). */
@@ -385,8 +410,18 @@ function effectRows(row: PopupListRow | undefined, width: number): readonly stri
 }
 
 /** The rows the effect paragraph keeps under a list of `rows` at `width`: the longest effect's, or 0 when no row has one. */
+const listEffectRoom = new WeakMap<
+  readonly PopupListRow[],
+  { width: number; plain: boolean; rows: number }
+>();
+
 function effectRoom(rows: readonly PopupListRow[], width: number): number {
-  return rows.reduce((room, row) => Math.max(room, effectRows(row, width).length), 0);
+  const plain = plainFormInForce();
+  const cached = listEffectRoom.get(rows);
+  if (cached?.width === width && cached.plain === plain) return cached.rows;
+  const needed = rows.reduce((room, row) => Math.max(room, effectRows(row, width).length), 0);
+  listEffectRoom.set(rows, { width, plain, rows: needed });
+  return needed;
 }
 
 /**

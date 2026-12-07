@@ -393,9 +393,28 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
           context.setContent(MODELS_STEP.model, listed({ kind: 'idle' }));
           return;
         }
-        const entry = view.entries.find((candidate) => modelRowId(candidate) === row?.id);
-        if (entry === undefined || (!entry.available && models.changePreference === undefined))
+        const rowEntry = view.entries.find((candidate) => modelRowId(candidate) === row?.id);
+        if (
+          rowEntry === undefined ||
+          (!rowEntry.available && models.changePreference === undefined)
+        )
           return;
+        const checked =
+          rowEntry.deployment === undefined || models.inspectPrice === undefined
+            ? undefined
+            : (models.inspectPrice(rowEntry.deployment) ?? {
+                selectable: false,
+                label: 'Route unavailable',
+              });
+        const entry: ModelPickerEntry =
+          checked === undefined
+            ? rowEntry
+            : {
+                ...rowEntry,
+                available: rowEntry.available && checked.selectable,
+                effectiveRateLabel: checked.label,
+                ...(checked.selectable ? {} : { connectionStatus: 'price_required' }),
+              };
         const marked = currentModelEntry(
           view.entries,
           inForce.current,
@@ -445,6 +464,9 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
                 entry.hidden === true
                   ? 'Hidden from the model picker.'
                   : unavailableModelReason(entry, models.providerName),
+                ...(entry.effectiveRateLabel === undefined
+                  ? []
+                  : [scrubPopupText(entry.effectiveRateLabel)]),
               ],
             };
         if (

@@ -289,6 +289,149 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
         description: 'Show published changes for a local generation.',
         args: [{ name: 'generation', type: 'string', description: 'full manifest digest' }],
       },
+      {
+        id: 'models.alias',
+        label: 'Set or clear the local label of a model.',
+        description: 'Set or clear the local label of a model.',
+        effect: 'write',
+        args: [
+          {
+            name: 'model',
+            type: 'string',
+            required: true,
+            description: 'exact provider/model reference',
+          },
+          {
+            name: 'alias',
+            type: 'string',
+            required: true,
+            description: 'local label, or an empty string to clear',
+          },
+        ],
+      },
+      {
+        id: 'models.favorite',
+        label: 'Add or remove a model from Favorites.',
+        description: 'Add or remove a model from Favorites.',
+        effect: 'write',
+        args: [
+          {
+            name: 'model',
+            type: 'string',
+            required: true,
+            description: 'exact provider/model reference',
+          },
+          { name: 'remove', type: 'boolean', description: 'remove from Favorites' },
+        ],
+      },
+      {
+        id: 'models.hide',
+        label: 'Hide a model from the default picker view.',
+        description: 'Hide a model from the default picker view.',
+        effect: 'write',
+        args: [
+          {
+            name: 'model',
+            type: 'string',
+            required: true,
+            description: 'exact provider/model reference',
+          },
+        ],
+      },
+      {
+        id: 'models.show',
+        label: 'Restore a hidden model to the picker.',
+        description: 'Restore a hidden model to the picker.',
+        effect: 'write',
+        args: [
+          {
+            name: 'model',
+            type: 'string',
+            required: true,
+            description: 'exact provider/model reference',
+          },
+        ],
+      },
+      {
+        id: 'models.default',
+        label: 'Choose the default model for the operator or this project.',
+        description: 'Choose the default model for the operator or this project.',
+        effect: 'write',
+        args: [
+          {
+            name: 'model',
+            type: 'string',
+            required: true,
+            description: 'exact provider/model reference',
+          },
+        ],
+      },
+      {
+        id: 'provider.enable',
+        label: 'Enable a reviewed provider',
+        description: 'Enable a reviewed provider.',
+        effect: 'write',
+        args: [
+          {
+            name: 'provider',
+            type: 'string',
+            required: true,
+            description: 'exact imported provider ID',
+          },
+        ],
+      },
+      {
+        id: 'provider.disable',
+        label: 'Disable a provider',
+        description: 'Disable a provider.',
+        effect: 'destructive',
+        args: [
+          {
+            name: 'provider',
+            type: 'string',
+            required: true,
+            description: 'exact imported provider ID',
+          },
+          {
+            name: 'force',
+            type: 'boolean',
+            description: 'confirm the connection change in an unattended command',
+          },
+        ],
+      },
+      {
+        id: 'provider.remove',
+        label: 'Remove a provider',
+        description: 'Remove a provider.',
+        effect: 'destructive',
+        args: [
+          {
+            name: 'provider',
+            type: 'string',
+            required: true,
+            description: 'exact imported provider ID',
+          },
+          {
+            name: 'force',
+            type: 'boolean',
+            description: 'confirm the connection change in an unattended command',
+          },
+        ],
+      },
+      {
+        id: 'models.add',
+        label: 'Add a model',
+        description: 'Declare an exact chat model on an imported provider route.',
+        effect: 'write',
+        args: [
+          {
+            name: 'model',
+            type: 'string',
+            required: true,
+            description: 'exact provider/model reference',
+          },
+        ],
+      },
     ];
     expect(legacyManifestEntries().slice(0, 24)).toEqual(revisedLegacy);
     expect(legacyManifestEntries()).toEqual(expected);
@@ -316,7 +459,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
     const ids = COMMAND_DESCRIPTORS.flatMap((entry) =>
       entry.executorId === undefined ? [] : [entry.executorId],
     );
-    expect(ids).toHaveLength(44);
+    expect(ids).toHaveLength(53);
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual([...DISPATCHABLE_COMMAND_IDS].sort());
     expect(

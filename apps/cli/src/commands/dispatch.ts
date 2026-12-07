@@ -44,6 +44,11 @@ import { Readable } from 'node:stream';
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
 import { InvocationWorkOwner } from '../process/invocation-work-owner.js';
 import { reviewedRouteOptions } from '../providers/reviewed-model-resolver.js';
+import {
+  createReviewedModelResolver,
+  reviewedRouteOptions,
+} from '../providers/reviewed-model-resolver.js';
+import { readReviewedModelChoices } from '../engine/reviewed-model-catalog-view.js';
 import { readConnectionInventory } from '../providers/connection-inventory.js';
 import { withSynchronousResource } from '../process/synchronous-resource.js';
 import {
@@ -870,6 +875,17 @@ async function withModelsDepsOwned(
       io: ctx.io,
       global: ctx.global,
       catalog: catalogStore,
+      reviewedModels: () => {
+        const reviewed = createReviewedModelResolver({
+          ...reviewedRouteOptions(homeDir, ctx.global.cwd, ctx.io.env),
+          env: ctx.io.env,
+        });
+        return readReviewedModelChoices(
+          db,
+          { inspectReviewedRoute: reviewed.inspectRoute },
+          Date.now(),
+        );
+      },
       refreshService,
       // ADR-0071 §4a: the catalog half. The command holds a THUNK, not a socket — so a test drives it with a fake
       // fetch, and the pure `@relavium/llm` catalog keeps taking data as an argument rather than reaching out itself.
@@ -1073,6 +1089,13 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
       return modelExplainCommand(input, ctx);
     },
   ],
+  [
+    'models.add',
+    async (input, ctx) => {
+      const { addManualModelCommand } = await import('./provider-manual.js');
+      return addManualModelCommand(input, ctx);
+    },
+  ],
   ['models.refresh', executeModelsRefresh],
   ['models.pricing', executeModelsPricing],
   ...MODEL_PREFERENCE_COMMANDS.map(({ action }): [string, CommandExecutor] => [
@@ -1097,7 +1120,20 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
     },
   ]),
   ['provider.list', providerExecutor(buildProviderListArgs)],
-  ['provider.add', providerExecutor(buildProviderAddArgs)],
+  [
+    'provider.add',
+    async (input, ctx) => {
+      const name = reqPositional(input, 0, 'name');
+      if (
+        input.options['protocol'] === undefined &&
+        input.options['authMode'] === undefined &&
+        KNOWN_PROVIDER_IDS.some((id) => id === name)
+      )
+        return providerExecutor(buildProviderAddArgs)(input, ctx);
+      const { addCustomProviderCommand } = await import('./provider-manual.js');
+      return addCustomProviderCommand(input, ctx);
+    },
+  ],
   ['provider.set-key', providerKeyExecutor('set-key')],
   ['provider.remove-key', providerKeyExecutor('remove-key')],
   [

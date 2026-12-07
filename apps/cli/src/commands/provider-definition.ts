@@ -1,6 +1,10 @@
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
-import type { ProviderDraft, StageProviderDraftResult } from '@relavium/db/provider-drafts';
+import type {
+  ProviderDraft,
+  ProviderDraftVersion,
+  StageProviderDraftResult,
+} from '@relavium/db/provider-drafts';
 import {
   CustomProviderIdentitySchema,
   ProviderIdentitySchema,
@@ -32,7 +36,7 @@ import type { CommandInput, DispatchContext } from './input.js';
 
 function refusedDefinition(
   ctx: DispatchContext,
-  action: 'provider validate' | 'provider import',
+  action: 'provider validate' | 'provider import' | 'provider add' | 'models add',
   diagnostics: readonly ProviderDefinitionDiagnostic[],
 ): ExitCode {
   if (ctx.global.json) {
@@ -110,7 +114,12 @@ function draftSummary(draft: ProviderDraft) {
 
 function refusal(
   ctx: DispatchContext,
-  action: 'provider import' | 'provider explain' | 'provider export',
+  action:
+    | 'provider import'
+    | 'provider add'
+    | 'models add'
+    | 'provider explain'
+    | 'provider export',
   reason: string,
   message: string,
   evidence?: DefinitionEvidence,
@@ -126,7 +135,12 @@ function refusal(
 
 function registryFailure(
   ctx: DispatchContext,
-  action: 'provider import' | 'provider explain' | 'provider export',
+  action:
+    | 'provider import'
+    | 'provider add'
+    | 'models add'
+    | 'provider explain'
+    | 'provider export',
   reason: 'commit_failed' | 'registry_unavailable' | 'invalid_saved_draft',
   evidence?: DefinitionEvidence,
 ): ExitCode {
@@ -144,7 +158,7 @@ function registryFailure(
     ctx.io.writeErr(
       reason === 'invalid_saved_draft'
         ? 'The saved provider draft or registry failed integrity checks. Inspect it or restore a verified backup.\n'
-        : action === 'provider import'
+        : action === 'provider import' || action === 'provider add' || action === 'models add'
           ? 'Could not save the provider draft. Check that the local registry is a regular writable file and try again.\n'
           : 'Could not read provider drafts. Check that the local registry is a regular readable file and try again.\n',
     );
@@ -152,7 +166,7 @@ function registryFailure(
   return EXIT_CODES.workflowFailed;
 }
 
-export async function providerImportCommand(
+export function providerImportCommand(
   input: CommandInput,
   ctx: DispatchContext,
 ): Promise<ExitCode> {
@@ -160,13 +174,28 @@ export async function providerImportCommand(
   const rawReplacement = input.options['replace'];
   const expected = parseDraftVersion(rawReplacement);
   if (rawReplacement !== undefined && expected === undefined)
-    return refusal(
-      ctx,
-      action,
-      'invalid_definition',
-      'Pass the revision and SHA-256 shown by provider explain to --replace.',
+    return Promise.resolve(
+      refusal(
+        ctx,
+        action,
+        'invalid_definition',
+        'Pass the revision and SHA-256 shown by provider explain to --replace.',
+      ),
     );
-  const result = readProviderDefinition(input.positionals[0] ?? '', ctx.global.cwd);
+  return saveProviderProposal(
+    ctx,
+    action,
+    readProviderDefinition(input.positionals[0] ?? '', ctx.global.cwd),
+    expected,
+  );
+}
+
+export async function saveProviderProposal(
+  ctx: DispatchContext,
+  action: 'provider import' | 'provider add' | 'models add',
+  result: ProviderDefinitionResult,
+  expected?: ProviderDraftVersion,
+): Promise<ExitCode> {
   if (!result.valid) return refusedDefinition(ctx, action, result.diagnostics);
   const evidence = definitionEvidence(result);
   if (!CustomProviderIdentitySchema.safeParse(result.definition.id).success) {

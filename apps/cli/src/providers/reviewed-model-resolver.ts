@@ -17,7 +17,7 @@ import {
 
 import { globalConfigDir } from '../config/paths.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from './approved-route.js';
-import { createGovernedRouteAdapter } from './route-spending.js';
+import { createGovernedRouteAdapter, inspectReviewedModelRate } from './route-spending.js';
 
 export interface ReviewedModelResolverOptions {
   readonly home: string;
@@ -155,6 +155,37 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
       throw error;
     }
   };
+  const inspectPrice = (selected: ReviewedModelDeployment) => {
+    try {
+      const connection = openReviewedRoute(options, directory, selected.provider, selected.route);
+      if (
+        connection.routeKey !== selected.routeKey ||
+        connection.credentialSource === 'environment'
+      )
+        return undefined;
+      const reader = openReadOnlyClient(join(directory, 'history.db'));
+      try {
+        return inspectReviewedModelRate(
+          connection,
+          selected.model,
+          reader.db,
+          directory,
+          Date.now(),
+        );
+      } finally {
+        reader.sqlite.close();
+      }
+    } catch (error) {
+      if (
+        error instanceof ProviderRouteAdmissionError ||
+        error instanceof ProviderDraftStorageError ||
+        error instanceof RoutePriceOverrideError ||
+        isOwnedStorageFailure(error)
+      )
+        return undefined;
+      throw error;
+    }
+  };
   const inspectModel = (
     provider: ProviderId,
     model: string,
@@ -171,5 +202,5 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
       throw error;
     }
   };
-  return Object.assign(resolve, { inspectRoute, inspectModel });
+  return Object.assign(resolve, { inspectRoute, inspectModel, inspectPrice });
 }

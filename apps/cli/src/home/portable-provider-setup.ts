@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { setImmediate, setTimeout } from 'node:timers/promises';
 import {
   createProviderObservationStore,
@@ -6,11 +6,16 @@ import {
   openExistingRegistryWriter,
   type Db,
 } from '@relavium/db';
-import { createProviderDraftStore, ProviderDraftStorageError } from '@relavium/db/provider-drafts';
+import {
+  createProviderDraftStore,
+  ProviderDraftStorageError,
+  type ProviderDraft,
+} from '@relavium/db/provider-drafts';
 import {
   CustomProviderIdentitySchema,
   ProviderDefinitionV1Schema,
   UpstreamModelIdSchema,
+  type ProviderDefinitionV1,
   type ReviewedModelDeployment,
 } from '@relavium/shared/provider-definition';
 
@@ -21,6 +26,7 @@ import {
   providerModelAvailable,
   type ProviderResolver,
 } from '../engine/providers.js';
+import { readCatalogConnectionOffers } from '../engine/signed-catalog/connection-offers.js';
 import type { OnboardingDefaultResult } from '../onboarding/wizard.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from '../providers/approved-route.js';
@@ -28,9 +34,19 @@ import {
   connectionRouteLabel,
   readConnectionInventory,
 } from '../providers/connection-inventory.js';
+import {
+  definitionFormatFromPath,
+  publishProviderDefinition,
+  renderProviderDefinition,
+} from '../providers/definition-output.js';
 import { readProviderDefinition } from '../providers/definition-file.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { sameRegistry } from '../providers/draft-registry.js';
+import {
+  appendManualChatModel,
+  manualProviderDefinition,
+  readManualLimit,
+} from '../providers/manual-provider-definition.js';
 import {
   discoverApprovedProviderModels,
   recordReviewedProviderModels,
@@ -69,6 +85,8 @@ export interface PortableProviderPrompt {
 
 export const IMPORT_PROVIDER = '\u0000import-provider';
 export const ADD_LOCAL_PROVIDER = '\u0000add-local-provider';
+export const ADD_CUSTOM_PROVIDER = '\u0000add-custom-provider';
+export const BROWSE_CATALOG_PROVIDERS = '\u0000browse-catalog-providers';
 
 export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const directory = globalConfigDir(ports.home);
@@ -118,8 +136,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     return stage(result.definition, ui);
   };
 
-  const addLocal = async (ui: PortableProviderPrompt): Promise<string | undefined> => {
-    const provider = await ui.prompt.text({
+  const askProviderId = (ui: PortableProviderPrompt) =>
+    ui.prompt.text({
       message: 'Provider ID',
       validate: (value) =>
         CustomProviderIdentitySchema.safeParse(value).success && !containsCredentialText(value)
@@ -127,6 +145,42 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           : 'Use 2–32 lowercase letters, digits or hyphens and choose your own ID.',
       escape: 'back',
     });
+
+  const askModel = async (ui: PortableProviderPrompt) => {
+    const model = await ui.prompt.text({
+      message: 'Exact chat model ID',
+      validate: (value) =>
+        UpstreamModelIdSchema.safeParse(value).success && !containsCredentialText(value)
+          ? undefined
+          : 'Enter the exact model ID reported by the local server.',
+      escape: 'back',
+    });
+    if (typeof model !== 'string') return undefined;
+    const contextValue = await ui.prompt.text({
+      message: 'Context window in tokens (from the local model settings)',
+      validate: (value) =>
+        readManualLimit(value) === undefined
+          ? 'Enter the model’s positive context window in tokens.'
+          : undefined,
+      escape: 'back',
+    });
+    const context = typeof contextValue === 'string' ? readManualLimit(contextValue) : undefined;
+    if (context === undefined) return undefined;
+    const outputValue = await ui.prompt.text({
+      message: 'Maximum output tokens',
+      validate: (value) =>
+        (readManualLimit(value) ?? Infinity) > context
+          ? 'Enter a positive output limit that fits the context window.'
+          : undefined,
+      escape: 'back',
+    });
+    const output = typeof outputValue === 'string' ? readManualLimit(outputValue) : undefined;
+    if (output === undefined || output > context) return undefined;
+    return { model, context, output };
+  };
+
+  const addLocal = async (ui: PortableProviderPrompt): Promise<string | undefined> => {
+    const provider = await askProviderId(ui);
     if (typeof provider !== 'string') return undefined;
     const shape = (base: string) => ({
       schema_version: 1,
@@ -150,56 +204,104 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       escape: 'back',
     });
     if (typeof address !== 'string') return undefined;
-    const model = await ui.prompt.text({
-      message: 'Exact chat model ID',
-      validate: (value) =>
-        UpstreamModelIdSchema.safeParse(value).success && !containsCredentialText(value)
-          ? undefined
-          : 'Enter the exact model ID reported by the local server.',
-      escape: 'back',
-    });
-    if (typeof model !== 'string') return undefined;
-    const tokenLimit = (value: string, max: number): number | undefined => {
-      if (!/^[1-9][0-9]*$/u.test(value)) return undefined;
-      const parsed = Number(value);
-      return Number.isSafeInteger(parsed) && parsed <= max ? parsed : undefined;
-    };
-    const contextValue = await ui.prompt.text({
-      message: 'Context window in tokens (from the local model settings)',
-      validate: (value) =>
-        tokenLimit(value, Number.MAX_SAFE_INTEGER) === undefined
-          ? 'Enter the model’s positive context window in tokens.'
-          : undefined,
-      escape: 'back',
-    });
-    const context =
-      typeof contextValue === 'string'
-        ? tokenLimit(contextValue, Number.MAX_SAFE_INTEGER)
-        : undefined;
-    if (context === undefined) return undefined;
-    const outputValue = await ui.prompt.text({
-      message: 'Maximum output tokens',
-      validate: (value) =>
-        tokenLimit(value, context) === undefined
-          ? 'Enter a positive output limit that fits the context window.'
-          : undefined,
-      escape: 'back',
-    });
-    const output = typeof outputValue === 'string' ? tokenLimit(outputValue, context) : undefined;
-    if (output === undefined) return undefined;
+    const model = await askModel(ui);
+    if (model === undefined) return undefined;
     return stage(
       {
         ...shape(address),
         models: [
           {
-            id: model,
+            id: model.model,
             kind: 'chat',
-            limits: { context_tokens: context, max_output_tokens: output },
+            limits: { context_tokens: model.context, max_output_tokens: model.output },
           },
         ],
       },
       ui,
     );
+  };
+
+  const addCustom = async (ui: PortableProviderPrompt): Promise<string | undefined> => {
+    const provider = await askProviderId(ui);
+    if (typeof provider !== 'string') return undefined;
+    const protocol = await ui.prompt.select({
+      message: 'API protocol',
+      options: [
+        { value: 'openai-chat', label: 'Chat Completions' },
+        { value: 'openai-responses', label: 'Responses' },
+      ],
+      escape: 'back',
+    });
+    if (typeof protocol !== 'string') return undefined;
+    const candidate = (base: string) => manualProviderDefinition({ provider, protocol, base });
+    const address = await ui.prompt.text({
+      message: 'Public HTTPS API base',
+      validate: (base) => {
+        const parsed = candidate(base);
+        return parsed.valid &&
+          prepareProviderRouteReview(parsed.definition, 'default')?.destination === 'public'
+          ? undefined
+          : 'Use an exact HTTPS API base without credentials for a public service.';
+      },
+      escape: 'back',
+    });
+    if (typeof address !== 'string') return undefined;
+    const parsed = candidate(address);
+    if (
+      !parsed.valid ||
+      prepareProviderRouteReview(parsed.definition, 'default')?.destination !== 'public'
+    )
+      return undefined;
+    return stage(parsed.definition, ui);
+  };
+
+  const browseCatalog = async (ui: PortableProviderPrompt): Promise<string | undefined> => {
+    ui.flow.busy('Reading the local signed catalog');
+    const offers = await readCatalogConnectionOffers(ports.db, directory, ui.signal);
+    ui.assertAdmitting();
+    if (offers.state !== 'available') {
+      ui.flow.note(
+        offers.state === 'unconfigured'
+          ? 'This build includes the shipped choices. Signed offers are unavailable.'
+          : 'Open Settings → Catalog to install or verify a catalog generation.',
+      );
+      return undefined;
+    }
+    const registered = new Set(list().map(({ name }) => name));
+    const entries = offers.definitions
+      .filter(({ id }) => !registered.has(id))
+      .map((definition) => ({
+        definition,
+        searchable: `${definition.id} ${definition.name}`.toLowerCase(),
+      }));
+    if (entries.length === 0) {
+      ui.flow.note('All eligible providers in this catalog are already listed.');
+      return undefined;
+    }
+    const choice = await ui.flow.pick({
+      message: 'Published providers',
+      load: (query, _scope, signal) => {
+        signal.throwIfAborted();
+        const text = query.trim().toLowerCase();
+        const options = entries
+          .filter(({ searchable }) => searchable.includes(text))
+          .map(({ definition }) => ({
+            value: definition.id,
+            label: definition.name,
+            hint: definition.id,
+          }));
+        const page = (offset: number) =>
+          Promise.resolve({
+            options: options.slice(offset, offset + 24),
+            ...(offset > 0 ? { previous: () => page(offset - 24) } : {}),
+            ...(offset + 24 < options.length ? { next: () => page(offset + 24) } : {}),
+          });
+        return page(0);
+      },
+    });
+    const selected = entries.find(({ definition }) => definition.id === choice)?.definition;
+    if (selected === undefined) return undefined;
+    return stage(selected, ui);
   };
 
   const reviewRoute = async (
@@ -402,6 +504,122 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     return ports.writeDefault(selected.id, provider, ui.assertAdmitting, deployment);
   };
 
+  const replaceDefinition = async (
+    draft: ProviderDraft,
+    definition: ProviderDefinitionV1,
+    ui: PortableProviderPrompt,
+  ): Promise<void> => {
+    await preparePermissionState();
+    ui.assertAdmitting();
+    const registry = approvalRegistryState(directory);
+    if (registry.kind !== 'regular') throw new ProviderDraftStorageError();
+    const prompt = await ui.prompt.select({
+      message: 'Save a new provider revision?',
+      details: [
+        'New calls pause until the routes are reviewed again.',
+        'Save a new key for routes that use the OS keychain.',
+      ],
+      options: [
+        { value: 'cancel', label: 'Cancel' },
+        { value: 'save', label: 'Save revision', guarded: true },
+      ],
+      initialValue: 'cancel',
+      escape: 'back',
+    });
+    if (prompt !== 'save') return;
+    await setImmediate();
+    ui.assertAdmitting();
+    const verifyRegistry = () => sameRegistry(registry, approvalRegistryState(directory));
+    if (!verifyRegistry()) {
+      ui.flow.note('The provider registry changed. Reopen this connection and try again.');
+      return;
+    }
+    const opened = openExistingRegistryWriter(join(directory, 'history.db'));
+    try {
+      const result = await createProviderDraftStore(opened.db, ports.now).replace(
+        definition,
+        draft,
+        {
+          verifyRegistry,
+          assertAdmitting: ui.assertAdmitting,
+          sleep: (ms) => setTimeout(ms, undefined, { signal: ui.signal }),
+        },
+      );
+      ui.flow.note(
+        result.kind === 'updated'
+          ? 'Revision saved. Review the destination before use.'
+          : result.kind === 'unchanged'
+            ? 'The saved definition already matches.'
+            : 'The revision changed or could not be saved. Reopen the provider to retry.',
+      );
+    } finally {
+      opened.sqlite.close();
+    }
+  };
+
+  const addModel = async (
+    provider: string,
+    route: string,
+    ui: PortableProviderPrompt,
+  ): Promise<void> => {
+    const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
+    if (draft === undefined) return;
+    const model = await askModel(ui);
+    if (model === undefined) return;
+    const candidate = appendManualChatModel(draft.definition, { ...model, route });
+    if (candidate?.valid !== true) {
+      ui.flow.note('Choose a new model ID and supported limits for this route.');
+      return;
+    }
+    await replaceDefinition(draft, candidate.definition, ui);
+  };
+
+  const importRevision = async (provider: string, ui: PortableProviderPrompt): Promise<void> => {
+    const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
+    if (draft === undefined) return;
+    const file = await ui.prompt.text({
+      message: 'Updated provider definition file',
+      escape: 'back',
+    });
+    if (typeof file !== 'string') return;
+    const candidate = readProviderDefinition(file, ports.cwd);
+    if (!candidate.valid || candidate.definition.id !== provider) {
+      ui.flow.note('Choose a valid definition with the existing provider ID.');
+      return;
+    }
+    await replaceDefinition(draft, candidate.definition, ui);
+  };
+
+  const exportDefinition = async (provider: string, ui: PortableProviderPrompt): Promise<void> => {
+    const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
+    if (draft === undefined || containsCredentialText(draft.definition)) return;
+    const file = await ui.prompt.text({
+      message: 'New export file (.toml or .yaml)',
+      validate: (value) =>
+        definitionFormatFromPath(value) === undefined || containsCredentialText(value)
+          ? 'Choose a new TOML or YAML file.'
+          : undefined,
+      escape: 'back',
+    });
+    if (typeof file !== 'string' || containsCredentialText(file)) return;
+    const format = definitionFormatFromPath(file);
+    if (format === undefined) return;
+    const text = renderProviderDefinition(draft.definition, format);
+    if (text === undefined) {
+      ui.flow.note('This definition exceeds the size limit for that format.');
+      return;
+    }
+    ui.assertAdmitting();
+    const result = publishProviderDefinition(resolve(ports.cwd, file), text);
+    ui.flow.note(
+      result === 'written'
+        ? 'Exported the provider definition.'
+        : result === 'conflict'
+          ? 'That file exists. Choose a new name.'
+          : 'Could not write the export. Check the destination.',
+    );
+  };
+
   const manageRoute = async (
     provider: string,
     route: string,
@@ -419,6 +637,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
                 { value: 'review', label: 'Review destination' },
                 { value: 'key', label: 'Save or replace API key' },
                 { value: 'refresh', label: 'Refresh account models' },
+                { value: 'add_model', label: 'Add model by ID' },
                 { value: 'default', label: 'Choose a default model' },
               ]),
           { value: 'remove_key', label: 'Remove API key' },
@@ -429,6 +648,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       else if (choice === 'key' || choice === 'remove_key')
         await changePortableProviderKey(directory, provider, route, choice, ui);
       else if (choice === 'refresh') await refreshRoute(provider, route, ui);
+      else if (choice === 'add_model') await addModel(provider, route, ui);
       else if (choice === 'default') {
         const result = await chooseDefault(provider, route, ui);
         if (result !== undefined && result.kind !== 'cancelled') return result;
@@ -443,7 +663,11 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           ? await importDefinition(ui)
           : choice === ADD_LOCAL_PROVIDER
             ? await addLocal(ui)
-            : choice;
+            : choice === ADD_CUSTOM_PROVIDER
+              ? await addCustom(ui)
+              : choice === BROWSE_CATALOG_PROVIDERS
+                ? await browseCatalog(ui)
+                : choice;
       if (provider === undefined || ui.signal.aborted) return;
       const connection = list().find(({ name }) => name === provider);
       if (connection === undefined) {
@@ -458,17 +682,27 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             label: entry.id,
             hint: `${connectionRouteLabel(entry.state)} · ${entry.protocol}`,
           })),
+          { value: '\u0000export', label: 'Export definition' },
           ...(connection.state === 'removed'
             ? []
             : [
                 connection.state === 'disabled'
                   ? { value: '\u0000enable', label: 'Enable provider' }
                   : { value: '\u0000disable', label: 'Disable provider' },
+                { value: '\u0000replace', label: 'Import an updated definition' },
                 { value: '\u0000remove', label: 'Remove provider' },
               ]),
         ],
         escape: 'back',
       });
+      if (route === '\u0000export') {
+        await exportDefinition(provider, ui);
+        return undefined;
+      }
+      if (route === '\u0000replace') {
+        await importRevision(provider, ui);
+        return undefined;
+      }
       const target =
         route === '\u0000enable'
           ? 'enabled'

@@ -606,6 +606,41 @@ function effectiveRoutePrice(
   };
 }
 
+/** Show the currently admitted price for one selected deployment without reading a key. */
+export function inspectReviewedModelRate(
+  connection: AdmittedProviderRoute,
+  model: string,
+  db: Db,
+  directory: string,
+  now: number,
+) {
+  const current = effectiveRoutePrice(connection, model, db, directory, now);
+  if (current !== undefined) {
+    const { price } = current;
+    if (
+      current.recordedAt === 0 &&
+      nonMeteredPrice(connection, model) !== undefined &&
+      price.rates.every(({ amount }) => !/[1-9]/u.test(amount))
+    )
+      return { selectable: true, label: 'No usage charge' };
+    const input = price.rates.find(({ meter }) => meter === 'input_tokens');
+    const output = price.rates.find(({ meter }) => meter === 'output_tokens');
+    const source = current.authority.kind === 'catalog' ? 'signed catalog' : 'operator rate';
+    const label =
+      input?.per === 1_000_000 && output?.per === 1_000_000
+        ? `${input.amount} / ${output.amount} ${price.unit} per 1M · ${source}`
+        : `${price.unit} schedule · ${source}`;
+    return { selectable: true, label };
+  }
+  const allowed =
+    connection.policyAuthority?.unpricedGrant?.model === model &&
+    !signedCatalogWithdraws(connection, model, db, directory, now);
+  return {
+    selectable: allowed,
+    label: allowed ? 'One request approved without a rate' : 'Pricing evidence required',
+  };
+}
+
 function unpricedQuote(
   connection: AdmittedProviderRoute,
   model: string,

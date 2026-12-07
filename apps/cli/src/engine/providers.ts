@@ -62,6 +62,9 @@ export interface ProviderResolver {
     id: ProviderId,
     route: string,
   ) => (ProviderObservationKey & { readonly routeKey: string }) | undefined;
+  readonly inspectModelPrice?: (
+    selected: ReviewedModelDeployment,
+  ) => { readonly selectable: boolean; readonly label: string } | undefined;
   readonly inspectModelDeployment?: (
     id: ProviderId,
     model: string,
@@ -925,6 +928,7 @@ export function createProviderResolver(
       ? {}
       : {
           inspectReviewedRoute: reviewed.inspectRoute,
+          inspectModelPrice: reviewed.inspectPrice,
           inspectModelDeployment: reviewed.inspectModel,
         }),
     endpointKind: (id) =>

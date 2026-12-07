@@ -1035,6 +1035,51 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
   },
   ...modelPreferenceDescriptors(),
   {
+    path: ['models', 'add'],
+    label: 'Add a model',
+    description: 'Declare an exact chat model on an imported provider route.',
+    effect: 'write',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [
+      {
+        name: 'model',
+        binding: 'model',
+        type: 'string',
+        required: true,
+        variadic: false,
+        description: 'exact provider/model reference',
+      },
+    ],
+    options: [
+      managedOption('route', '--route', 'id', 'an exact declared custom route'),
+      {
+        ...managedOption(
+          'contextTokens',
+          '--context-tokens',
+          'tokens',
+          'verified model context limit',
+        ),
+        required: true,
+      },
+      {
+        ...managedOption(
+          'maxOutputTokens',
+          '--max-output-tokens',
+          'tokens',
+          'verified model output limit',
+        ),
+        required: true,
+      },
+    ],
+    executorId: 'models.add',
+    legacyModelOrder:
+      36 +
+      CATALOG_COMMANDS.length +
+      MODEL_PREFERENCE_COMMANDS.length +
+      PROVIDER_LIFECYCLE_COMMANDS.length,
+  },
+  {
     path: ['models', 'explain'],
     label: 'Inspect model',
     description: 'Inspect an exact provider and model in the local catalog or an imported draft.',
@@ -1393,6 +1438,14 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
       },
     ],
     options: [
+      managedOption('protocol', '--protocol', 'protocol', 'API protocol for a custom provider'),
+      managedOption(
+        'authMode',
+        '--auth-mode',
+        'mode',
+        'authentication header mode for a custom provider',
+      ),
+
       {
         binding: 'baseUrl',
         spellings: ['--base-url'],

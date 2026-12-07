@@ -36,6 +36,12 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
       'budget',
       'budget resume',
       'models',
+      'models alias',
+      'models favorite',
+      'models hide',
+      'models show',
+      'models default',
+      'models add',
       'models explain',
       'models refresh',
       'models pricing',
@@ -49,6 +55,9 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
       'catalog unpin',
       'catalog diff',
       'provider',
+      'provider enable',
+      'provider disable',
+      'provider remove',
       'provider list',
       'provider add',
       'provider set-key',
@@ -82,7 +91,7 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
       executorId: 'init',
       effect: 'write',
     });
-    expect(dto.commands.filter((entry) => entry.executorId !== undefined)).toHaveLength(44);
+    expect(dto.commands.filter((entry) => entry.executorId !== undefined)).toHaveLength(53);
     for (const path of ['chat', 'gate', 'models'])
       expect(dto.commands.find((entry) => entry.path.join(' ') === path)?.executorId).toBe(path);
     expect(dto.commands.find((entry) => entry.path.join(' ') === 'agent')).not.toHaveProperty(
@@ -94,11 +103,28 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
 
   it.each([
     [['chat'], ['chat', 'chat resume', 'chat list', 'chat export']],
-    [['models'], ['models', 'models explain', 'models refresh', 'models pricing']],
+    [
+      ['models'],
+      [
+        'models',
+        'models alias',
+        'models favorite',
+        'models hide',
+        'models show',
+        'models default',
+        'models add',
+        'models explain',
+        'models refresh',
+        'models pricing',
+      ],
+    ],
     [
       ['provider'],
       [
         'provider',
+        'provider enable',
+        'provider disable',
+        'provider remove',
         'provider list',
         'provider add',
         'provider set-key',

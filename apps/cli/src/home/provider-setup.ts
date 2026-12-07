@@ -43,6 +43,8 @@ import { NATIVE_PROMPT_BACK, type NativePromptFlow } from '../render/tui/native-
 import { framedFlow, type FramedDone, type FramedFlow } from './framed-flow.js';
 import {
   ADD_LOCAL_PROVIDER,
+  ADD_CUSTOM_PROVIDER,
+  BROWSE_CATALOG_PROVIDERS,
   IMPORT_PROVIDER,
   type createPortableProviderSetup,
 } from './portable-provider-setup.js';
@@ -506,9 +508,19 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
             ? []
             : [
                 {
+                  value: BROWSE_CATALOG_PROVIDERS,
+                  label: 'Browse published providers',
+                  hint: 'Verified local catalog',
+                },
+                {
                   value: ADD_LOCAL_PROVIDER,
                   label: 'Connect a local server',
                   hint: 'OpenAI-compatible API',
+                },
+                {
+                  value: ADD_CUSTOM_PROVIDER,
+                  label: 'Connect a public API',
+                  hint: 'Custom HTTPS endpoint',
                 },
                 {
                   value: IMPORT_PROVIDER,

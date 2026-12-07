@@ -232,6 +232,97 @@ const cases: readonly Case[] = [
   { id: 'status', argv: ['status'], positionals: [], options: {} },
   { id: 'status', argv: ['status', 'r1'], positionals: ['r1'], options: {} },
   { id: 'models', argv: ['models'], positionals: [], options: {} },
+  {
+    id: 'chat',
+    argv: ['chat', '--provider', 'demo', '--model', 'Lab/Chat', '--route', 'local'],
+    positionals: [],
+    options: { provider: 'demo', model: 'Lab/Chat', route: 'local' },
+  },
+  {
+    id: 'provider.add',
+    argv: [
+      'provider',
+      'add',
+      'demo',
+      '--base-url',
+      'https://api.example.test/v1',
+      '--protocol',
+      'openai-chat',
+      '--auth-mode',
+      'bearer',
+    ],
+    positionals: ['demo'],
+    options: {
+      baseUrl: 'https://api.example.test/v1',
+      protocol: 'openai-chat',
+      authMode: 'bearer',
+    },
+  },
+  {
+    id: 'models.alias',
+    argv: ['models', 'alias', 'demo/model', '', '--route', 'local'],
+    positionals: ['demo/model', ''],
+    options: { route: 'local' },
+  },
+  {
+    id: 'models.favorite',
+    argv: ['models', 'favorite', 'demo/model', '--remove', '--route', 'local'],
+    positionals: ['demo/model'],
+    options: { remove: true, route: 'local' },
+  },
+  {
+    id: 'models.hide',
+    argv: ['models', 'hide', 'demo/model', '--route', 'local'],
+    positionals: ['demo/model'],
+    options: { route: 'local' },
+  },
+  {
+    id: 'models.show',
+    argv: ['models', 'show', 'demo/model', '--route', 'local'],
+    positionals: ['demo/model'],
+    options: { route: 'local' },
+  },
+  {
+    id: 'models.default',
+    argv: ['models', 'default', 'demo/model', '--scope', 'project', '--route', 'local'],
+    positionals: ['demo/model'],
+    options: { scope: 'project', route: 'local' },
+  },
+  {
+    id: 'models.add',
+    argv: [
+      'models',
+      'add',
+      'demo/model',
+      '--context-tokens',
+      '2048',
+      '--max-output-tokens',
+      '256',
+      '--route',
+      'local',
+    ],
+    positionals: ['demo/model'],
+    options: { contextTokens: '2048', maxOutputTokens: '256', route: 'local' },
+  },
+  {
+    id: 'provider.enable',
+    argv: ['provider', 'enable', 'demo'],
+    positionals: ['demo'],
+    options: {},
+  },
+  {
+    id: 'provider.disable',
+    argv: ['provider', 'disable', 'demo', '--force'],
+    positionals: ['demo'],
+    options: { force: true },
+  },
+  {
+    id: 'provider.remove',
+    argv: ['provider', 'remove', 'demo', '--force'],
+    positionals: ['demo'],
+    options: { force: true },
+  },
+
   { id: 'catalog.status', argv: ['catalog', 'status'], positionals: [], options: {} },
   { id: 'catalog.verify', argv: ['catalog', 'verify'], positionals: [], options: {} },
   { id: 'catalog.update', argv: ['catalog', 'update'], positionals: [], options: {} },
@@ -584,6 +675,15 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
             status: 'runId',
             'models.pricing': 'model',
             'models.explain': 'model',
+            'models.alias': 'model',
+            'models.favorite': 'model',
+            'models.hide': 'model',
+            'models.show': 'model',
+            'models.default': 'model',
+            'models.add': 'model',
+            'provider.enable': 'provider',
+            'provider.disable': 'provider',
+            'provider.remove': 'provider',
             'catalog.import': 'file',
             'catalog.export': 'file',
             'catalog.pin': 'generation',
@@ -602,6 +702,7 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
             'provider.rebind': 'id',
             'permissions.revoke': 'number',
           };
+          if (testCase.id === 'models.alias' && index === 1) return ['alias', true, false];
           expect(index).toBe(0);
           return [
             names[testCase.id],
@@ -633,6 +734,8 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
     expect(
       options.filter((option) => option.mandatory).map((option) => [option.path, option.binding]),
     ).toEqual([
+      ['models.add', 'contextTokens'],
+      ['models.add', 'maxOutputTokens'],
       ['models.pricing', 'provider'],
       ['provider.probe', 'model'],
     ]);
@@ -669,6 +772,7 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
   it.each(
     [
       ['models', 'pricing', 'm1', '--input', '1'],
+      ['models', 'add', 'demo/model', '--context-tokens', '2048'],
       ['run'],
       ['logs'],
       ['agent', 'run'],

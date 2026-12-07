@@ -61,6 +61,7 @@ const UNAVAILABLE_SECTION_ID = 'unavailable-section';
  * (user or catalog) pricing, or ADR-0064 §6's honest `no price — cost cap will not apply` when it is unknown: a session cap cannot bound it.
  */
 export function formatModelPrice(entry: ModelPickerEntry): string {
+  if (entry.effectiveRateLabel !== undefined) return scrubPopupText(entry.effectiveRateLabel);
   if (entry.routeId !== undefined && !entry.priceKnown) return 'price unverified';
   if (!entry.priceKnown || entry.pricing === undefined) return 'no price — cost cap will not apply';
   const { inputPerMtokMicrocents, outputPerMtokMicrocents } = entry.pricing;
@@ -201,7 +202,9 @@ function rowFacts(
     ...(isCurrent ? ['current'] : []),
     ...(entry.favorite === true ? ['favorite'] : []),
     ...(ctx.length > 0 ? [ctx] : []),
-    formatModelPrice(entry),
+    entry.effectiveRateLabel === undefined
+      ? formatModelPrice(entry)
+      : scrubPopupText(entry.effectiveRateLabel),
     scrubPopupText(providerName(entry.provider)),
     ...(entry.routeId === undefined ? [] : [scrubPopupText(entry.routeId)]),
     ...(entry.deprecated ? ['deprecated'] : []),
@@ -225,6 +228,8 @@ export function unavailableModelReason(
       return `${provider} · retired`;
     case 'unsupported':
       return `${provider} · unsupported for chat`;
+    case 'price_required':
+      return `${provider} · review the price or route authorization`;
     case 'limits_required':
       return `${provider} · review token limits`;
     case 'declare_model':

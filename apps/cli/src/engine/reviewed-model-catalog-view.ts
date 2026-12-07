@@ -16,7 +16,7 @@ type DeclaredModel = NonNullable<ProviderDefinitionV1['models']>[number];
 /** Project current local declarations and account observations. Request admission still verifies the exact route. */
 export function readReviewedModelChoices(
   db: Db,
-  providers: ProviderResolver,
+  providers: Pick<ProviderResolver, 'inspectReviewedRoute'>,
   now: number,
 ): readonly ModelPickerEntry[] {
   const inspection = providers.inspectReviewedRoute;

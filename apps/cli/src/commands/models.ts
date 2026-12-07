@@ -5,6 +5,7 @@ import type {
   RefreshProviderResult,
   RefreshReport,
 } from '../engine/model-refresh.js';
+import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import type { CatalogRefreshResult } from '../engine/catalog-refresh.js';
 import { CliError } from '../process/errors.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -55,6 +56,7 @@ export interface ModelsCommandDeps {
   readonly io: CliIo;
   readonly global: GlobalOptions;
   readonly catalog: ModelsCatalogReader;
+  readonly reviewedModels?: () => readonly ModelPickerEntry[];
   readonly refreshService: ModelRefreshService;
   /**
    * Fetch models.dev and install it (ADR-0071 §4a). Injected so the command stays testable without a network — and
@@ -189,18 +191,33 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
   // (applied in `buildMergedCatalog`), not what this scripting/inventory surface reports; a hidden model is still a
   // real, callable model that a `--json` consumer must see.
   let listings = deps.catalog.listAll();
+  const reviewed = deps.reviewedModels?.() ?? [];
   let firstRunReport: RefreshReport | undefined;
-  if (listings.length === 0) {
+  if (listings.length === 0 && reviewed.length === 0) {
     // First-run: a minimal blocking refresh so the very first `models` shows a real catalog, then re-read. A
     // provider with no key is skipped inside `refresh`, so this stays a no-op (still exit 0) when no key is set.
     firstRunReport = await deps.refreshService.refresh();
     listings = deps.catalog.listAll();
   }
   if (deps.global.json) {
-    writeRecordLines(
-      deps.io,
-      listings.map((m) => toModelJson(m, deps.providerSlug)),
-    );
+    writeRecordLines(deps.io, [
+      ...listings.map((m) => toModelJson(m, deps.providerSlug)),
+      ...reviewed.map((model) => ({
+        provider: model.provider,
+        modelId: model.modelId,
+        displayName: model.displayName,
+        route: model.routeId,
+        status: model.connectionStatus ?? 'reviewed',
+        contextWindowTokens: model.contextWindowTokens ?? null,
+        maxOutputTokens: model.maxOutputTokens ?? null,
+        source:
+          model.connectionStatus === 'declare_model'
+            ? 'account-observation'
+            : 'operator-definition',
+        lastRefreshedAt: null,
+        deprecationDate: null,
+      })),
+    ]);
     return EXIT_CODES.success;
   }
   // Human mode only (FIX 4/6): when the catalog is STILL empty after a first-run refresh because a CONNECTED
@@ -226,7 +243,18 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
       return EXIT_CODES.success;
     }
   }
-  renderModelList(deps.io, listings, deps.providerSlug);
+  if (listings.length > 0 || reviewed.length === 0)
+    renderModelList(deps.io, listings, deps.providerSlug);
+  for (const model of reviewed) {
+    const route = oneLine(model.routeId ?? 'default');
+    const details =
+      model.connectionStatus === undefined
+        ? 'Route reviewed'
+        : model.connectionStatus.replaceAll('_', ' ');
+    deps.io.writeOut(
+      `${oneLine(model.provider)}/${oneLine(model.modelId)} · ${route} · ${details}\n`,
+    );
+  }
   return EXIT_CODES.success;
 }
 

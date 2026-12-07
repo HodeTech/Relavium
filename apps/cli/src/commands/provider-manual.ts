@@ -1,0 +1,131 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { openReadOnlyClient } from '@relavium/db';
+import {
+  CustomProviderIdentitySchema,
+  parseQualifiedModelReference,
+  ProviderRouteIdSchema,
+} from '@relavium/shared/provider-definition';
+
+import { resolveHomeDir } from '../config/load.js';
+import { globalConfigDir } from '../config/paths.js';
+import { readCatalogConnectionOffers } from '../engine/signed-catalog/connection-offers.js';
+import { withCommandLifetime } from '../process/command-lifetime.js';
+import { CliError } from '../process/cli-error.js';
+import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
+import { validateProviderDefinition } from '../providers/definition-file.js';
+import { containsCredentialText } from '../providers/definition-text-safety.js';
+import { inspectProviderDraft } from '../providers/draft-registry.js';
+import {
+  appendManualChatModel,
+  manualProviderDefinition,
+  readManualLimit,
+} from '../providers/manual-provider-definition.js';
+import type { CommandInput, DispatchContext } from './input.js';
+import { saveProviderProposal } from './provider-definition.js';
+
+export function addCustomProviderCommand(
+  input: CommandInput,
+  ctx: DispatchContext,
+): Promise<ExitCode> {
+  const provider = CustomProviderIdentitySchema.safeParse(input.positionals[0]);
+  const base = input.options['baseUrl'];
+  const protocol = input.options['protocol'];
+  const auth = input.options['authMode'];
+  const pricing = input.options['pricingUrl'];
+  if (
+    provider.success &&
+    base === undefined &&
+    protocol === undefined &&
+    auth === undefined &&
+    pricing === undefined
+  )
+    return withCommandLifetime(ctx, async (owned) => {
+      const directory = globalConfigDir(resolveHomeDir({}));
+      const path = join(directory, 'history.db');
+      if (!existsSync(path))
+        throw new CliError(
+          'invalid_invocation',
+          'Install a signed catalog or supply a custom API base and protocol.',
+        );
+      const reader = openReadOnlyClient(path);
+      let selected;
+      try {
+        const signal = owned.commandLifetime?.work.signal ?? new AbortController().signal;
+        const offers = await readCatalogConnectionOffers(reader.db, directory, signal);
+        selected = offers.definitions.find(({ id }) => id === provider.data);
+      } finally {
+        reader.sqlite.close();
+      }
+      if (selected === undefined)
+        throw new CliError(
+          'invalid_invocation',
+          'This provider has no current signed offer. Supply a custom API base and protocol or import a definition.',
+        );
+      return saveProviderProposal(owned, 'provider add', validateProviderDefinition(selected));
+    });
+  if (
+    !provider.success ||
+    typeof base !== 'string' ||
+    typeof protocol !== 'string' ||
+    (auth !== undefined && typeof auth !== 'string') ||
+    (pricing !== undefined && typeof pricing !== 'string')
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'Choose a custom provider ID, --base-url and --protocol.',
+    );
+  return saveProviderProposal(
+    ctx,
+    'provider add',
+    manualProviderDefinition({
+      provider: provider.data,
+      base,
+      protocol,
+      ...(auth === undefined ? {} : { auth }),
+      ...(pricing === undefined ? {} : { pricing }),
+    }),
+  );
+}
+
+export async function addManualModelCommand(
+  input: CommandInput,
+  ctx: DispatchContext,
+): Promise<ExitCode> {
+  const qualified = input.positionals[0];
+  const model = qualified === undefined ? undefined : parseQualifiedModelReference(qualified);
+  const route = ProviderRouteIdSchema.safeParse(input.options['route'] ?? 'default');
+  const context = readManualLimit(input.options['contextTokens']);
+  const output = readManualLimit(input.options['maxOutputTokens']);
+  if (
+    model === undefined ||
+    !CustomProviderIdentitySchema.safeParse(model.provider).success ||
+    containsCredentialText(model) ||
+    !route.success ||
+    context === undefined ||
+    output === undefined ||
+    output > context
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'Use the exact provider/model ID and positive context and output limits.',
+    );
+  const found = await inspectProviderDraft(
+    globalConfigDir(resolveHomeDir({})),
+    model.provider,
+    route.data,
+    () => ctx.invocation?.registry.termination !== undefined,
+  );
+  if (found.kind === 'stopped') return EXIT_CODES.success;
+  if (found.kind !== 'found')
+    throw new CliError('invalid_invocation', 'Import this provider before adding a model.');
+  const definition = appendManualChatModel(found.draft.definition, {
+    route: route.data,
+    model: model.model,
+    context,
+    output,
+  });
+  if (definition === undefined)
+    throw new CliError('invalid_invocation', 'Choose an existing route and a new model ID for it.');
+  return saveProviderProposal(ctx, 'models add', definition, found.draft);
+}

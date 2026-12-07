@@ -159,6 +159,15 @@ endpoint for its account listing. **Choose a default model** records the
 specific reviewed deployment for new chats. Portable definitions support
 additional profiles and named routes through **Import a provider definition**.
 
+**Browse published providers** reads the verified local catalog and stages a
+selected provider for destination review. **Connect a public API** accepts
+Chat Completions or Responses over HTTPS. To add an unlisted model, open its
+provider and route, choose **Add model by ID**, and enter the exact ID plus
+the model's context and output limits. **Import an updated definition** replaces
+a saved draft after confirmation. A resulting revision requires fresh route
+review and, for keychain routes, a new key binding before dispatch. **Export
+definition** writes a portable TOML or YAML file at a fresh path.
+
 An approved custom route keeps its own key binding and account observations.
 The model picker distinguishes matching upstream IDs on different routes.
 An active chat keeps its reviewed destination fingerprint over restart and

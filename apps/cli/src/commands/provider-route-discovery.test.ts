@@ -225,6 +225,23 @@ allow_operations = ["bind", "discover"]
         });
         return { code, diagnostic: captured.err() + captured.out() };
       }
+      expect(
+        await run('provider.add', 'local-manual', {
+          baseUrl: `http://127.0.0.1:${address.port}/v1`,
+          protocol: 'openai-chat',
+          authMode: 'none',
+        }),
+      ).toMatchObject({ code: 0, result: { state: 'draft', revision: 1, modelCount: 0 } });
+      expect(
+        await run('models.add', 'local-manual/Lab/Manual-Case', {
+          contextTokens: '4096',
+          maxOutputTokens: '512',
+        }),
+      ).toMatchObject({ code: 0, result: { state: 'draft', revision: 2, modelCount: 1 } });
+      expect(await run('models.explain', 'local-manual/Lab/Manual-Case')).toMatchObject({
+        code: 0,
+        result: { model: 'Lab/Manual-Case' },
+      });
       expect(await run('provider.import', file)).toMatchObject({ code: 0 });
       expect(await run('provider.refresh', provider, options)).toMatchObject({
         code: 2,

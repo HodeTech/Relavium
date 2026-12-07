@@ -153,6 +153,10 @@ export function readProviderDefinition(file: string, cwd: string): ProviderDefin
           : 'Fix the TOML syntax at the indicated location.';
     return failure('syntax', message, sourcePosition(error, counter));
   }
+  return validateProviderDefinition(data);
+}
+
+export function validateProviderDefinition(data: unknown): ProviderDefinitionResult {
   if (!isPlainData(data, 0))
     return failure(
       'data',

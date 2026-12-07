@@ -193,6 +193,7 @@ export interface ModelsSettingsPort {
   readonly defaultProvider?: (() => string | undefined) | undefined;
   readonly currentDeployment?: () => ModelChoice['deployment'];
   readonly defaultDeployment?: () => ModelChoice['deployment'];
+  readonly inspectPrice?: import('../engine/model-catalog-port.js').ModelCatalogPort['inspectPrice'];
   readonly changePreference?: import('../engine/model-catalog-port.js').ModelCatalogPort['changePreference'];
   /**
    * A chat's: the reasoning tier new chats start with today (`undefined`: the provider's default). With {@link defaultModel} and

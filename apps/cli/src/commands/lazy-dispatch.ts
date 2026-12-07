@@ -70,6 +70,11 @@ routes.set('models.explain', async (_id, input, ctx) => {
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return modelExplainCommand(input, ctx);
 });
+routes.set('models.add', async (_id, input, ctx) => {
+  const { addManualModelCommand } = await import('./provider-manual.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return addManualModelCommand(input, ctx);
+});
 for (const { action } of MODEL_PREFERENCE_COMMANDS) {
   routes.set('models.' + action, async (_id, input, ctx) => {
     const { modelPreferenceCommand } = await import('./model-preferences.js');
