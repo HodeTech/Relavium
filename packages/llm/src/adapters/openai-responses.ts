@@ -31,6 +31,7 @@ import { providerServerEvents } from './provider-event-stream.js';
 import { assertStrictOpenAiSchema } from './profiled-openai-schema.js';
 import { responsesContinuationHandle } from './responses-continuation.js';
 import {
+  assertReportedInputLimit,
   decodeRouteJson as decodeJson,
   failedRouteCall as failedCall,
   postProfiledRoute,
@@ -624,7 +625,7 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
           );
           const wire: unknown = await work.retainWork(() => response.json());
           const frame = usageFrame.safeParse(wire);
-          if (frame.success) usage = screenedUsage(frame.data.usage, req, output);
+          if (frame.success) usage = screenedUsage(frame.data.usage, req, output, binding);
           const pending = pendingContinuation(output);
           const result = resultFromWire(wire, req, binding, pending.remember);
           assertResultClean(result, output);
@@ -681,6 +682,7 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
                         replay.data.usage,
                         req,
                         output,
+                        binding,
                         status !== 'failed',
                       );
                       const report = terminalOpenAiUsage(candidate, replay.data.usage, 'responses');
@@ -744,7 +746,7 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
                 const outcome = expectedStatus(value.type);
                 if (outcome !== undefined) {
                   const frame = usageFrame.safeParse(value.response);
-                  if (frame.success) usage = screenedUsage(frame.data.usage, req, output);
+                  if (frame.success) usage = screenedUsage(frame.data.usage, req, output, binding);
                   const confirmed = resultFromWire(
                     value.response,
                     req,
@@ -811,9 +813,11 @@ function screenedUsage(
   raw: unknown,
   request: LlmRequest,
   guard: ProviderOutputGuard,
+  binding: ResponsesBinding,
   authoritative = false,
 ): UsageEvidence {
   guard.assertClean(raw);
+  assertReportedInputLimit(binding, raw, 'responses');
   const usage = responsesUsage(
     raw,
     authoritative,

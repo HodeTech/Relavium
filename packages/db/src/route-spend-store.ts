@@ -8,7 +8,11 @@ import {
 } from '@relavium/shared';
 import { RelaviumError } from '@relavium/shared/relavium-error';
 import { ProviderDigestSchema } from '@relavium/shared/provider-definition';
-import { reserveRouteSpend, settleRouteSpend } from '@relavium/shared/route-spend';
+import {
+  reserveRouteSpend,
+  routeUsageWithinLimits,
+  settleRouteSpend,
+} from '@relavium/shared/route-spend';
 import {
   NON_METERED_ROUTE_EVIDENCE,
   RouteSpendBasisSchema,
@@ -266,14 +270,11 @@ function closeOutcome(row: RouteSpendAttempt, outcome: RouteSpendOutcome, now: n
       : evidence.kind === 'partial'
         ? evidence.known
         : undefined;
-  const withinTokenLimits =
-    (known?.inputTokens ?? 0) + (known?.cacheReadTokens ?? 0) + (known?.cacheWriteTokens ?? 0) <=
-      basis.limits.inputTokens &&
-    Math.max(known?.outputTokens ?? 0, known?.reasoningTokens ?? 0) <= basis.limits.outputTokens;
-  if (inWindow && withinTokenLimits && nonMetered && evidence.kind !== 'complete')
+  const withinLimits = routeUsageWithinLimits(basis.limits, known);
+  if (inWindow && withinLimits && nonMetered && evidence.kind !== 'complete')
     return { status: 'settled' as const, realized: 0 };
   const realized =
-    inWindow && withinTokenLimits && evidence.kind === 'complete'
+    inWindow && withinLimits && evidence.kind === 'complete'
       ? settleRouteSpend(basis.price, basis.metering, evidence, outcome)
       : undefined;
   return realized === undefined || realized > row.reserved

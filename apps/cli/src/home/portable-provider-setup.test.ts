@@ -17,7 +17,9 @@ import { reviewedModelRateReader } from '../providers/route-spending.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { ADD_LOCAL_PROVIDER, createPortableProviderSetup } from './portable-provider-setup.js';
 
-it.skipIf(process.platform === 'win32').each(['manual', 'discovered', 'hosted'] as const)(
+it
+  .skipIf(process.platform === 'win32')
+  .each(['manual', 'discovered', 'hosted', 'over-limit'] as const)(
   'handles a %s model through the real local connection path',
   async (source) => {
     const requests: string[] = [];
@@ -49,7 +51,10 @@ it.skipIf(process.platform === 'win32').each(['manual', 'discovered', 'hosted'] 
           id: 'reply',
           model,
           choices: [{ index: 0, delta: { content: 'Local reply' }, finish_reason: 'stop' }],
-          usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+          usage:
+            source === 'over-limit'
+              ? { prompt_tokens: 32769, completion_tokens: 2, total_tokens: 32771 }
+              : { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
         };
         res.end(`data: ${JSON.stringify(message)}\n\ndata: [DONE]\n\n`);
         return;
@@ -201,14 +206,24 @@ it.skipIf(process.platform === 'win32').each(['manual', 'discovered', 'hosted'] 
         costTracker: new CostTracker(),
         sleep: () => Promise.resolve(),
       });
-      const chunks = [];
-      for await (const chunk of chain.stream({
-        model,
-        messages: [{ role: 'user', content: [{ type: 'text', text: 'ping' }] }],
-        maxTokens: 32,
-      }))
-        chunks.push(chunk);
-      expect(chunks).toEqual(
+      const stream = async () => {
+        const chunks = [];
+        for await (const chunk of chain.stream({
+          model,
+          messages: [{ role: 'user', content: [{ type: 'text', text: 'ping' }] }],
+          maxTokens: 32,
+        }))
+          chunks.push(chunk);
+        return chunks;
+      };
+      if (source === 'over-limit') {
+        expect(await stream()).toMatchObject([
+          { type: 'error', error: { code: 'route_spend_uncertain', retryable: false } },
+        ]);
+        expect(requests).toEqual(['GET /v1/models', 'POST /v1/chat/completions']);
+        return;
+      }
+      expect(await stream()).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ type: 'text_delta', text: 'Local reply' }),
           expect.objectContaining({ type: 'stop' }),

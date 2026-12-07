@@ -43,7 +43,7 @@ const completed = {
   usage: nativeUsage,
 };
 
-function adapter(fetch: ProviderFetch) {
+function adapter(fetch: ProviderFetch, reportedInputLimit?: number) {
   const definition = ProviderDefinitionV1Schema.parse({
     schema_version: 1,
     id: 'laboratory',
@@ -63,6 +63,7 @@ function adapter(fetch: ProviderFetch) {
     support: supports,
     structuredOutput: true,
     effortValues: { low: 'low' },
+    ...(reportedInputLimit === undefined ? {} : { reportedInputLimit }),
     fetch,
   });
 }
@@ -116,6 +117,25 @@ async function collect(stream: AsyncIterable<StreamChunk>): Promise<StreamChunk[
 }
 
 describe('route-bound stateless Responses', () => {
+  it('enforces a reported aggregate input above the route limit without a cache split', async () => {
+    const usage = { input_tokens: 17, output_tokens: 4, total_tokens: 21 };
+    const excessive = { ...completed, usage };
+    const provider = adapter(() => Promise.resolve(Response.json(excessive)), 16);
+    await expect(provider.generate(request, '')).rejects.toMatchObject({
+      llmError: { code: 'route_usage_limit', kind: 'unknown', retryable: false },
+    });
+    const streaming = adapter(
+      () =>
+        Promise.resolve(
+          wireEvents([responseStart, { type: 'response.completed', response: excessive }]),
+        ),
+      16,
+    );
+    expect(await collect(streaming.stream(request, ''))).toMatchObject([
+      { type: 'error', error: { code: 'route_usage_limit', retryable: false } },
+    ]);
+  });
+
   it('sends typed inputs and the authorized cap and accounts for disjoint usage', async () => {
     const fetch = vi.fn<ProviderFetch>(() => Promise.resolve(Response.json(completed)));
     const provider = adapter(fetch);

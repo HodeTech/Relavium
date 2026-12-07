@@ -586,7 +586,8 @@ including when a loopback API also offers hosted models. A remote `free` or `pla
 matching `non_metered_billing` in the operator binding. A reviewed
 zero-rate basis can settle the charge at zero while the original missing
 or partial provider usage remains visible. A reported quantity above the approved
-limits keeps settlement uncertain even when other counters are missing. This uses the approved
+limits keeps settlement uncertain even when other counters are missing. Input
+aggregates can enforce the input limit without inferring a cache split. This uses the approved
 classification as the billing evidence. It leaves metered settlement
 subject to complete usage.
 

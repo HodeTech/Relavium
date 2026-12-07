@@ -103,10 +103,20 @@ export function buildProviderRouteAdapter(
   connection: AdmittedProviderRoute,
   model: string,
   deps?: EgressDeps,
-  maxRequestBytes?: number,
+  maxInputTokens?: number,
 ): LlmProvider | undefined {
   return connection.operation === 'generate'
-    ? buildRouteAdapter(connection, model, deps, maxRequestBytes)
+    ? buildRouteAdapter(
+        connection,
+        model,
+        deps,
+        maxInputTokens === undefined
+          ? {}
+          : {
+              maxRequestBytes: maxInputTokens,
+              reportedInputLimit: maxInputTokens,
+            },
+      )
     : undefined;
 }
 
@@ -114,7 +124,13 @@ function buildRouteAdapter(
   connection: AdmittedProviderRoute,
   model: string,
   deps?: EgressDeps,
-  maxRequestBytes?: number,
+  {
+    maxRequestBytes,
+    reportedInputLimit,
+  }: {
+    readonly maxRequestBytes?: number;
+    readonly reportedInputLimit?: number;
+  } = {},
 ): LlmProvider | undefined {
   const { route, definition, limits } = connection;
   const profile = resolveProviderProfile(definition, route.route, model);
@@ -189,6 +205,7 @@ function buildRouteAdapter(
     ...(entry.limits?.max_output_tokens === undefined
       ? {}
       : { outputLimit: entry.limits.max_output_tokens }),
+    ...(reportedInputLimit === undefined ? {} : { reportedInputLimit }),
     async fetch(...args) {
       try {
         return await transport(...args);
@@ -294,6 +311,7 @@ export async function runProviderTextProbe(
     },
     model,
     options.transport,
+    { reportedInputLimit: PROBE_MAX_INPUT_TOKENS },
   );
   const declared = connection.definition.models?.find(
     (item) => item.id === model && (item.route ?? 'default') === connection.route.route,

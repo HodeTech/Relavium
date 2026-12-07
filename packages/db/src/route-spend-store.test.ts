@@ -127,6 +127,16 @@ describe('route spending receipts', () => {
         [4, { inputTokens: 80, cacheReadTokens: 21 }, true],
         [5, { outputTokens: 101 }, true],
         [6, { reasoningTokens: 101 }, true],
+        [
+          7,
+          { mediaUnits: [{ modality: 'audio', direction: 'output', unit: 'second', units: 1 }] },
+          true,
+        ],
+        [
+          8,
+          { mediaUnits: [{ modality: 'audio', direction: 'output', unit: 'count', units: 4 }] },
+          true,
+        ],
       ] as const) {
         const invocationId = id(index);
         store.reserve({ invocationId, ownerScopeSha256, basis: { ...basis, price }, now });

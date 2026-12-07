@@ -13,6 +13,11 @@ function field(value: unknown, key: string): unknown {
   return descriptor !== undefined && 'value' in descriptor ? descriptor.value : undefined;
 }
 
+/** This native aggregate can enforce an input bound without implying a cache split. */
+export function reportedOpenAiInputTokens(raw: unknown, protocol: 'chat' | 'responses'): unknown {
+  return field(raw, protocol === 'chat' ? 'prompt_tokens' : 'input_tokens');
+}
+
 class Observation {
   readonly known: KnownUsageQuantities = {};
   reason: UsageEvidenceReason | undefined;
@@ -128,7 +133,7 @@ export function terminalOpenAiUsage(
     return undefined;
   const prefix = protocol === 'responses' ? 'input' : 'prompt';
   const count = new Observation();
-  const gross = count.count(field(raw, prefix + '_tokens'));
+  const gross = count.count(reportedOpenAiInputTokens(raw, protocol));
   const declaredCache = count.count(field(field(raw, prefix + '_tokens_details'), 'cached_tokens'));
   const output = count.count(
     field(raw, protocol === 'responses' ? 'output_tokens' : 'completion_tokens'),

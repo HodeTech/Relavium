@@ -5,7 +5,7 @@ import {
   type RoutePriceRate,
   type RoutePriceRecord,
 } from './route-price.js';
-import type { UsageEvidence } from './usage-evidence.js';
+import type { KnownUsageQuantities, MediaUnitsEntry, UsageEvidence } from './usage-evidence.js';
 
 const DAY = 86_400_000;
 const MINUTE = 60_000;
@@ -30,6 +30,33 @@ export interface RouteQuoteLimits {
   readonly outputTokens: number;
   readonly media: Readonly<Partial<Record<MediaMeter, number>>>;
   readonly requests: number;
+}
+
+function outputMediaMeter({ modality, unit }: MediaUnitsEntry): MediaMeter | undefined {
+  if (modality === 'image' && unit === 'count') return 'output_images';
+  if (modality === 'audio' && unit === 'second') return 'output_audio_seconds';
+  if (modality === 'video' && unit === 'second') return 'output_video_seconds';
+  return undefined;
+}
+
+/** Missing counters cannot hide a lower bound already above the reviewed quote. */
+export function routeUsageWithinLimits(
+  limits: RouteQuoteLimits,
+  known: KnownUsageQuantities | undefined,
+): boolean {
+  if (known === undefined) return true;
+  const input =
+    (known.inputTokens ?? 0) + (known.cacheReadTokens ?? 0) + (known.cacheWriteTokens ?? 0);
+  const output = Math.max(known.outputTokens ?? 0, known.reasoningTokens ?? 0);
+  return (
+    input <= limits.inputTokens &&
+    output <= limits.outputTokens &&
+    (known.mediaUnits ?? []).every((item) => {
+      if (item.direction === 'input' || item.units === 0) return true;
+      const meter = outputMediaMeter(item);
+      return meter !== undefined && item.units <= (limits.media[meter] ?? 0);
+    })
+  );
 }
 
 function clockMinute(value: string): number {
@@ -239,14 +266,7 @@ export function settleRouteSpend(
   };
   for (const item of usage.mediaUnits ?? []) {
     if (item.direction === 'input') continue;
-    const meter =
-      item.modality === 'image' && item.unit === 'count'
-        ? 'output_images'
-        : item.modality === 'audio' && item.unit === 'second'
-          ? 'output_audio_seconds'
-          : item.modality === 'video' && item.unit === 'second'
-            ? 'output_video_seconds'
-            : undefined;
+    const meter = outputMediaMeter(item);
     if (meter === undefined || !selected.has(meter)) return undefined;
     quantity[meter] = item.units;
   }

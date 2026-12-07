@@ -24,6 +24,7 @@ import {
 } from './native-usage.js';
 import { mapStopReason, profiledChatMessages } from './openai.js';
 import {
+  assertReportedInputLimit,
   decodeRouteJson,
   failedRouteCall,
   postProfiledRoute,
@@ -388,6 +389,7 @@ function chatUsage(
   guard: ProviderOutputGuard,
 ): UsageEvidence {
   guard.assertClean(raw);
+  assertReportedInputLimit(binding, raw, 'chat');
   const applicable = usageApplicability(req, req.reasoningEffort !== undefined);
   const usage = openAiUsage(
     raw,
