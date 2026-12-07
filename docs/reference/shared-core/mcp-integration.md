@@ -575,8 +575,12 @@ Record each local stdio attachment decision with an independent marker
 bound to its subject, revision, state and exact approval payload. The host
 publishes the private marker before the SQLite decision under the same
 operator claim. Missing or mismatched markers require review and clear
-live authority. At native stdio send, check the current scoped decision,
-registration and live tool listing under that claim. After a restrictive
+live authority. Attachment and credential review tokens identify the exact
+local decision and its independent marker. A managed change advances the
+marker for its registration. Unrelated changes to operator TOML preserve
+the current proof. At native stdio spawn and send, hold the claim through
+native admission and check the scoped decision, registration and applicable
+live tool listing under that claim. After a restrictive
 change, leave already dispatched calls on their normal outcome path.
 
 ### Discovery cache and registry boundaries
@@ -584,8 +588,8 @@ change, leave already dispatched calls on their normal outcome path.
 Store complete normalized discovery evidence under the private operator
 directory `~/.relavium/mcp-cache/v1/`, with one file named by SHA-256 of the
 canonical connection key. Include transport, normalized destination or stdio
-proof, registration and credential revisions, negotiated protocol and peer
-version. Use owner-only directories/files and bounded atomic publication.
+proof, registration and credential revisions, the negotiated protocol, and a
+digest of the peer version. Use owner-only directories/files and bounded atomic publication.
 Serialize competing publishers per key and retain the newer complete
 observation. Admit at most the existing discovery count and schema limits,
 a 2 MiB record and 64 retained records per operator. Reclaim expired records
@@ -594,9 +598,11 @@ one hour. Use fixed timestamps, reason codes and safe labels to distinguish
 complete, partial, stale and invalid observations. Keep only the complete
 projection in this cache.
 
-Reapply the existing tool schema compiler, semantic refusals, text sanitizer
-and provider-facing source label on both write and load. Persist no secrets,
-arguments, tool results, live connections or grants. Reject linked, corrupt,
+Apply the existing tool schema compiler, semantic refusals and text
+sanitizer before deriving the cache projection. Persist digests of the
+namespaced tool identities and the normalized input schemas. Validate that
+projection and the negotiated protocol on load. Persist no server text,
+secrets, arguments, tool results, live connections or grants. Reject linked, corrupt,
 over-limit or incompatible entries as misses. Local management may show a
 miss and a refresh action without opening a connection. Cache corruption
 does not change recorded authority. Authority corruption refuses dispatch.
@@ -607,8 +613,10 @@ schema for new registry assembly and attachment approval. Cache can paint
 local management immediately. Scope validation still precedes provider
 request assembly. If a server notifies `tools/list_changed`, the connection
 changes or a schema-related refusal arrives, invalidate affected observations
-and fence affected calls until fresh validation. Rebuild an immutable registry
-at the next safe boundary. During a healthy connection without a notification,
+and fence affected calls until fresh validation. Rediscover at the next
+safe turn or tool-round boundary. Keep only the already-reviewed tools whose
+live identities and schemas still match. A provider dispatch whose prepared
+tool advertisement has become stale refuses before native request entry. During a healthy connection without a notification,
 an unannounced remote change may remain undetected until explicit refresh,
 reconnect, expiry or a refusal. The host checks the latest admitted live
 schema on every dispatch and retires an older grant as soon as it learns of a

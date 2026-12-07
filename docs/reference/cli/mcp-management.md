@@ -39,9 +39,11 @@ popup framework.
 
 Select a registration to inspect its connection, credential and discovery
 status, run a bounded test, or review its attachments. The list keeps the
-last complete local discovery through a failed or partial test. Review
-credential provisioning and the exact tool selection through the
-interactive shell commands. The MCP permissions view uses the same scoped
+last complete local discovery through a failed or partial test. Manage
+credentials with masked input and review exact tool selections in `/mcp`
+or through the interactive shell commands. In `/mcp`, review the local
+program and scope, select tools from the live listing, and confirm a fresh
+check before publishing the attachment. The MCP permissions view uses the same scoped
 revision for a withdrawal as the shell. A successful withdrawal fences
 new calls in an open chat. Fresh and resumed built-in chats verify the
 current local decisions when establishing their live tool registry.
