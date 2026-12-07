@@ -82,23 +82,35 @@ type TerminalUsageReport = KnownUsageQuantities & {
 
 function verifyOpenAiTotal(
   observation: Observation,
-  reportedTotal: number | undefined,
-  gross: number | undefined,
-  cache: number | undefined,
-  regular: number | undefined,
-  output: number | undefined,
+  counters: {
+    readonly total: number | undefined;
+    readonly gross: number | undefined;
+    readonly cache: number | undefined;
+    readonly regular: number | undefined;
+    readonly output: number | undefined;
+    readonly inputSubset: number;
+    readonly outputSubset: number;
+  },
 ): void {
-  if (reportedTotal === undefined) return;
+  const { total, gross, cache, regular, output, inputSubset, outputSubset } = counters;
+  if (
+    (gross !== undefined && inputSubset > gross) ||
+    (output !== undefined && outputSubset > output)
+  ) {
+    observation.contradiction();
+    return;
+  }
+  if (total === undefined) return;
   const splitMinimum = observation.sum(cache ?? 0, regular ?? 0);
   if (splitMinimum === undefined) return;
-  const input = gross ?? splitMinimum;
-  const minimum = observation.sum(input, output ?? 0);
+  const input = gross ?? Math.max(splitMinimum, inputSubset);
+  const minimum = observation.sum(input, output ?? outputSubset);
   if (
     minimum !== undefined &&
-    (reportedTotal < minimum ||
+    (total < minimum ||
       ((gross !== undefined || (cache !== undefined && regular !== undefined)) &&
         output !== undefined &&
-        reportedTotal !== minimum))
+        total !== minimum))
   )
     observation.contradiction();
 }
@@ -129,7 +141,21 @@ export function terminalOpenAiUsage(
         ? evidence.known
         : {};
   const cache = known.cacheReadTokens ?? declaredCache;
-  verifyOpenAiTotal(count, total, gross, cache, known.inputTokens, output);
+  const inputAudio = known.mediaUnits?.find(
+    (entry) => entry.modality === 'audio' && entry.direction === 'input',
+  )?.units;
+  const outputAudio = known.mediaUnits?.find(
+    (entry) => entry.modality === 'audio' && entry.direction === 'output',
+  )?.units;
+  verifyOpenAiTotal(count, {
+    total,
+    gross,
+    cache,
+    regular: known.inputTokens,
+    output,
+    inputSubset: inputAudio ?? 0,
+    outputSubset: Math.max(known.reasoningTokens ?? 0, outputAudio ?? 0),
+  });
   const grossInput =
     gross ??
     (known.inputTokens === undefined || cache === undefined
@@ -331,7 +357,15 @@ export function openAiUsage(
     });
   if (media.length > 0) o.known.mediaUnits = media;
   if (validateNativeTotal)
-    verifyOpenAiTotal(o, o.count(field(raw, 'total_tokens')), gross, hit, miss, output);
+    verifyOpenAiTotal(o, {
+      total: o.count(field(raw, 'total_tokens')),
+      gross,
+      cache: hit,
+      regular: miss,
+      output,
+      inputSubset: inputAudio ?? 0,
+      outputSubset: Math.max(reasoning ?? 0, outputAudio ?? 0),
+    });
   return o.finish(
     validSplit &&
       hit !== undefined &&
@@ -405,7 +439,15 @@ export function responsesUsage(
       disjoint = true;
     }
   }
-  verifyOpenAiTotal(observation, total, input, cache, observation.known.inputTokens, output);
+  verifyOpenAiTotal(observation, {
+    total,
+    gross: input,
+    cache,
+    regular: observation.known.inputTokens,
+    output,
+    inputSubset: 0,
+    outputSubset: reasoning ?? 0,
+  });
   return observation.finish(
     disjoint &&
       (!applicable.thinking || reasoning !== undefined) &&

@@ -447,6 +447,8 @@ describe('route-bound stateless Responses', () => {
       { output_tokens: 7, input_tokens: 'invalid' },
       { input_tokens_details: { cached_tokens: 5 }, total_tokens: 4 },
       { input_tokens_details: { cached_tokens: 5 }, output_tokens: 4, total_tokens: 8 },
+      { output_tokens_details: { reasoning_tokens: 7 }, total_tokens: 6 },
+      { input_tokens: 8, output_tokens_details: { reasoning_tokens: 7 }, total_tokens: 14 },
       { output_tokens: 4 },
     ]) {
       expect((await stream({ ...completed, usage: trailingUsage })).at(-1)).toMatchObject({

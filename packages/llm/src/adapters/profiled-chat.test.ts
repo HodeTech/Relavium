@@ -199,6 +199,9 @@ describe('portable Chat Completions wire', () => {
       { completion_tokens: 2, prompt_tokens: 'invalid' },
       { prompt_tokens_details: { cached_tokens: 5 }, total_tokens: 4 },
       { prompt_tokens_details: { cached_tokens: 5 }, completion_tokens: 4, total_tokens: 8 },
+      { completion_tokens_details: { reasoning_tokens: 7 }, total_tokens: 6 },
+      { prompt_tokens: 8, completion_tokens_details: { reasoning_tokens: 7 }, total_tokens: 14 },
+      { prompt_tokens_details: { audio_tokens: 9 }, completion_tokens: 2, total_tokens: 10 },
       { completion_tokens: 10 },
     ]) {
       const replay = { ...terminal, usage: trailingUsage };
