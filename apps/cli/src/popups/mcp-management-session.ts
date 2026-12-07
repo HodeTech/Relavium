@@ -18,6 +18,12 @@ const TEST_RESULT = 5;
 const CREDENTIAL = 6;
 const CREDENTIAL_PATH = 7;
 
+function armReviewedAction(context: PopupContext, step: number, summary: string): boolean {
+  if (!context.reportRead()) return false;
+  context.setContent(step, report([summary]), [], false);
+  return context.armReviewedChord();
+}
+
 function report(lines: readonly string[]): PopupContent {
   return {
     kind: 'report',
@@ -234,17 +240,17 @@ export function openMcpManagement(
           return;
         }
         if (context.stepIndex() === CREDENTIAL && credential !== undefined) {
-          if (context.reportRead()) context.armReviewedChord();
+          armReviewedAction(context, CREDENTIAL, 'Apply credential change?');
           return;
         }
         if (context.stepIndex() === TEST && preparedTest !== undefined) {
-          if (context.reportRead()) context.armReviewedChord();
-          else context.notify('Read the full connection review before testing.');
+          if (!armReviewedAction(context, TEST, 'Test reviewed connection?'))
+            context.notify('Read the full connection review before testing.');
           return;
         }
         if (context.stepIndex() === WITHDRAW && withdrawal !== undefined) {
-          if (context.reportRead()) context.armReviewedChord();
-          else context.notify('Read the full withdrawal before confirming.');
+          if (!armReviewedAction(context, WITHDRAW, 'Detach reviewed tools?'))
+            context.notify('Read the full withdrawal before confirming.');
           return;
         }
         if (context.stepIndex() === ACTIONS) {
@@ -375,6 +381,7 @@ export function openMcpManagement(
               'Detach tools from ' + item.serverId,
               'Scope: ' + attachment.scope,
               'Selected tools: ' + attachment.tools,
+              ...attachment.toolIds,
               'The current grant ends for new calls. Any call already dispatched keeps its outcome.',
             ]),
           );

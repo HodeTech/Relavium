@@ -186,8 +186,19 @@ export function openMcpAttachmentEditor(
           (step === DISCOVERY_REVIEW || step === ATTACH_REVIEW) &&
           prepared !== undefined &&
           context.reportRead()
-        )
+        ) {
+          context.setContent(
+            step,
+            report(
+              step === DISCOVERY_REVIEW
+                ? ['Discover reviewed tools?']
+                : ['Attach reviewed tools?', `Selected tools ${chosen.size}`],
+            ),
+            [],
+            false,
+          );
           context.armReviewedChord();
+        }
       },
       chord(context) {
         const review = prepared;

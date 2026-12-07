@@ -240,7 +240,10 @@ export function openMcpRegistrationEditor(
       enter: (context, row, text) => {
         const step = context.stepIndex();
         if (step === REVIEW) {
-          if (selected !== undefined && context.reportRead()) context.armReviewedChord();
+          if (selected !== undefined && context.reportRead()) {
+            context.setContent(REVIEW, report(['Save reviewed change?']), [], false);
+            context.armReviewedChord();
+          }
           return;
         }
         if (step === TRANSPORT) {
