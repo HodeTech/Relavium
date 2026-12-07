@@ -1718,9 +1718,11 @@ Model selection uses the merged local catalog sources shared with `/models`. Wit
 argument is an opaque upstream ID, including internal slashes. The exact case-sensitive spelling takes precedence.
 
 In `--model` alone, `provider/model` can qualify a selection. Relavium checks whether the full spelling is an existing
-upstream ID. If both interpretations match, pass the intended `--provider` and exact upstream ID separately. Bare input
-prefers exact matches. It can fall back to the legacy case-insensitive lookup when that fold identifies a single stored
-spelling. The same compatibility rule applies within the explicit provider. The qualified short form uses exact spelling.
+upstream ID. If both interpretations exist in the catalog or retained registry, pass the intended `--provider`
+and exact upstream ID separately. A hidden or inactive model can still establish that ambiguity. Exact matches take
+precedence over legacy case-insensitive lookup, which can supply a single stored spelling when neither exact interpretation
+matches. The same compatibility rule applies within the explicit provider. The portable grammar governs the qualified short
+form. A stored full upstream ID can use the legacy spelling accepted by the built-in model inventory.
 
 Locally cached provider discovery can supply models absent from the static catalog. Selection performs no refresh or live
 availability probe. Admitted refreshed metadata in the local database takes precedence over the file cache. When a model
@@ -1740,7 +1742,7 @@ invocation diagnostic under [ADR-0110](../../decisions/0110-cli-diagnostics-and-
 | `--provider` has an empty or whitespace-only value | `chat: --provider needs a provider id.` |
 | `--provider` names a provider outside the currently executable set | List provider connections or inspect the draft with `relavium provider explain <id>`. |
 | Both flags are given and this provider has no matching entry | Check case and spelling in `relavium models`. |
-| A slash-containing input matches both a full upstream ID and a qualified pair | Pass the intended provider with `--provider` and its exact upstream model ID. |
+| A slash-containing input has both a full upstream ID and a qualified pair in active or retained data | Pass the intended provider with `--provider` and its exact upstream model ID. |
 | Bare input case-folds to more than one stored spelling | Use the exact ID and `--provider`. |
 | A qualified provider has no active connection and there is no legacy match | Check `relavium provider explain` or `relavium provider list`. |
 | `--model` alone has no model match | `chat: no model matches this selection. List models with relavium models.` |

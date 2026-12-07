@@ -60,7 +60,7 @@ fallback_chain:             # ordered alternates tried after the primary is exha
 | `name` | recommended | Display name. |
 | `description` | recommended | Surfaced in pickers and, when the agent is exposed via MCP, in the tool description. |
 | `model` | yes | Provider model id. For the supported model matrix see [../../architecture/multi-llm-providers.md](../../architecture/multi-llm-providers.md). |
-| `provider` | yes | `anthropic`, `openai`, `gemini`, `deepseek`. The `gemini` adapter backs Google Gemini models — see [../shared-core/llm-provider-seam.md](../shared-core/llm-provider-seam.md). |
+| `provider` | yes | Validated [provider identity](../shared-core/provider-and-model-resolution.md#identity-and-lookup). Execution requires a corresponding admitted connection. |
 | `system_prompt` | yes | Literal multiline YAML scalar. Session interpolation is opt-in through the [session context literals](#session-context-literals). Workflow node user prompts have their own [template fields](workflow-yaml-spec.md#context-and-interpolation). |
 | `session_context` | no | Optional authored literal mapping for session interpolation under [ADR-0060](../../decisions/0060-session-ctx-prompt-interpolation.md). |
 | `temperature` | no | Sampling temperature. |
@@ -76,14 +76,14 @@ fallback_chain:             # ordered alternates tried after the primary is exha
 | `tools` | no | The tools this agent may call. A single model RESPONSE may request at most **16** tool calls ([ADR-0086](../../decisions/0086-absolute-admission-ceilings-on-authored-values.md) §2) — a turn over that is refused before any of them is dispatched, so no effect fires. This is the model's width, not the author's; there is no field to raise it. |
 
 
-### MVP-9 provider identity (proposed)
+### MVP-9 provider identity
 
-`provider` becomes a validated registry slug. `model` stays the exact
+`provider` is a validated registry slug. `model` stays the exact
 case-sensitive upstream id, even when it contains slashes. Export and
 authoring keep the two separate fields for the primary agent and every
-fallback. Resolve them locally against the approved route selection.
-An unavailable, retired or unrecognized id remains readable in history
-and produces a typed execution refusal with repair information. Shared
+fallback. An unavailable, retired or unrecognized id remains readable
+in history. Execution resolves the pair against an admitted route and
+explains an unavailable selection. Shared
 [identity rules](../shared-core/provider-and-model-resolution.md#identity-and-lookup)
 also govern CLI selectors and route ambiguity.
 

@@ -1,14 +1,12 @@
 import Database from 'better-sqlite3';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { createModelMetadataStore, llmProviders, modelCatalog } from '@relavium/db';
 import { catalogModel, catalogModelIds, type BuiltInProviderId } from '@relavium/llm';
-import {
-  parseQualifiedModelReference,
-  UpstreamModelIdSchema,
-} from '@relavium/shared/provider-definition';
+import { UsageModelSchema } from '@relavium/shared';
+import { parseQualifiedModelReference } from '@relavium/shared/provider-definition';
 
 import { globalConfigDir } from '../config/paths.js';
 import { installCatalogFromDb } from '../engine/catalog-metadata.js';
@@ -22,6 +20,7 @@ import {
 import { CliError } from '../process/cli-error.js';
 import type { CliInvocation } from '../process/invocation.js';
 import { withSynchronousResource } from '../process/synchronous-resource.js';
+import { modelIdFault } from './pricing-fields.js';
 
 export interface EntryModelSelection {
   readonly modelId: string;
@@ -46,6 +45,7 @@ type MembershipRow = {
   readonly provider: string;
   readonly source: string;
   readonly visible: boolean;
+  readonly active?: boolean;
   readonly tokenRatesStated: boolean;
 };
 
@@ -123,21 +123,15 @@ function readMembershipRows(
             provider: llmProviders.name,
             source: modelCatalog.source,
             visible: hasColumn(columns, 'visible') ? modelCatalog.visible : sql<boolean>`1`,
+            active: sql<boolean>`${modelCatalog.isActive} AND ${modelCatalog.deletedAt} IS NULL
+              AND ${llmProviders.isActive} AND ${llmProviders.deletedAt} IS NULL`.mapWith(Boolean),
             tokenRatesStated: hasColumn(columns, 'token_rates_stated')
               ? modelCatalog.tokenRatesStated
               : sql<number>`1`.mapWith(Boolean),
           })
           .from(modelCatalog)
           .innerJoin(llmProviders, eq(llmProviders.id, modelCatalog.providerId))
-          .where(
-            and(
-              eq(modelCatalog.isActive, true),
-              isNull(modelCatalog.deletedAt),
-              isNull(llmProviders.deletedAt),
-              eq(llmProviders.isActive, true),
-              membership,
-            ),
-          )
+          .where(membership)
           .all();
       } catch (cause) {
         // Old or empty stores do not have all of the catalogue fields yet.
@@ -154,6 +148,8 @@ function exactModelMembership(
   rows: readonly MembershipRow[],
   selectedProvider?: BuiltInProviderId,
 ): readonly EntryModelSelection[] {
+  if (modelIdFault(modelId) !== undefined || !UsageModelSchema.safeParse(modelId).success)
+    return [];
   const lookup = catalogModel(modelId);
   const catalogued = lookup?.modelId === modelId ? lookup : undefined;
   const candidates: EntryModelSelection[] = [];
@@ -161,7 +157,9 @@ function exactModelMembership(
   for (const provider of providers) {
     // The legacy money and wire paths still treat a shipped ID as owned by its provider.
     if (catalogued !== undefined && catalogued.provider !== provider) continue;
-    const offered = rows.filter((row) => row.provider === provider && row.modelId === modelId);
+    const offered = rows.filter(
+      (row) => row.active !== false && row.provider === provider && row.modelId === modelId,
+    );
     if (offered.some((row) => !row.visible)) continue;
     if (
       catalogued !== undefined ||
@@ -181,7 +179,14 @@ export function modelMembership(
   provider?: BuiltInProviderId,
 ): readonly EntryModelSelection[] {
   const exact = exactModelMembership(requested, rows, provider);
-  if (exact.length > 0) return exact;
+  return exact.length > 0 ? exact : legacyModelMembership(requested, rows, provider);
+}
+
+function legacyModelMembership(
+  requested: string,
+  rows: readonly MembershipRow[],
+  provider?: BuiltInProviderId,
+): readonly EntryModelSelection[] {
   const folded = requested.toLowerCase();
   const known = catalogModelIds().filter((id) => id.toLowerCase() === folded);
   const offered = rows.map((row) => row.modelId).filter((id) => id.toLowerCase() === folded);
@@ -207,15 +212,14 @@ export function entryModelCandidates(
       ? undefined
       : [{ provider, modelId: KNOWN_PROVIDERS[provider].starterModel }];
   }
+  if (modelIdFault(model) !== undefined || !UsageModelSchema.safeParse(model).success)
+    throw new CliError(
+      'invalid_invocation',
+      'chat: use a visible, exact model ID from relavium models.',
+    );
   if (provider !== undefined) {
-    const reference = parseQualifiedModelReference(model, provider);
-    if (reference === undefined)
-      throw new CliError(
-        'invalid_invocation',
-        'chat: --provider requires an exact upstream model ID.',
-      );
-    const rows = readMembershipRows(homeDir, [reference.model], invocation, provider);
-    const candidates = modelMembership(reference.model, rows, provider);
+    const rows = readMembershipRows(homeDir, [model], invocation, provider);
+    const candidates = modelMembership(model, rows, provider);
     if (candidates.length > 0) return candidates;
     throw new CliError(
       'invalid_invocation',
@@ -224,17 +228,11 @@ export function entryModelCandidates(
   }
 
   const qualified = parseQualifiedModelReference(model);
-  const bareAllowed = UpstreamModelIdSchema.safeParse(model).success;
-  if (!bareAllowed && qualified === undefined)
-    throw new CliError(
-      'invalid_invocation',
-      'chat: use the exact model ID or the provider/model form.',
-    );
   const qualifiedProvider = KNOWN_PROVIDER_IDS.find((id) => id === qualified?.provider);
-  const lookupIds = bareAllowed ? [model] : [];
-  if (qualified !== undefined && qualifiedProvider !== undefined) lookupIds.push(qualified.model);
-  const rows = lookupIds.length === 0 ? [] : readMembershipRows(homeDir, lookupIds, invocation);
-  const bare = bareAllowed ? modelMembership(model, rows) : [];
+  const lookupIds = [model];
+  if (qualified !== undefined) lookupIds.push(qualified.model);
+  const rows = readMembershipRows(homeDir, lookupIds, invocation);
+  const bare = exactModelMembership(model, rows);
   const named =
     qualified === undefined || qualifiedProvider === undefined
       ? []
@@ -244,8 +242,23 @@ export function entryModelCandidates(
       'invalid_invocation',
       'chat: this ID matches both a complete model ID and a provider/model pair. Pass the intended provider with --provider and its exact upstream model ID.',
     );
-  if (bare.length > 0) return bare;
-  if (named.length > 0) return named;
+  // A retired or hidden spelling can establish ambiguity even though it
+  // cannot be used. A stale command must not move to the other connection.
+  const retainedFull = rows.some((row) => row.modelId === model);
+  const retainedPair =
+    qualified !== undefined &&
+    (catalogModel(qualified.model, qualified.provider) !== undefined ||
+      rows.some((row) => row.provider === qualified.provider && row.modelId === qualified.model));
+  const chosen =
+    bare.length > 0 ? bare : named.length > 0 ? named : legacyModelMembership(model, rows);
+  if (chosen.length > 0) {
+    if (named.length > 0 ? retainedFull : retainedPair)
+      throw new CliError(
+        'invalid_invocation',
+        'chat: this spelling also identifies an unavailable model selection. Pass the intended provider with --provider and its exact upstream model ID.',
+      );
+    return chosen;
+  }
   if (qualified !== undefined && qualifiedProvider === undefined)
     throw new CliError(
       'invalid_invocation',

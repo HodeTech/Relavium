@@ -31,7 +31,6 @@ import {
 } from '@relavium/shared';
 
 import type { ChatSkills } from '../skills/session.js';
-import { providerForBoundModel } from '../engine/pricing-overlay.js';
 
 import type { GovernorWiring, SessionUsageWriter } from './session-host.js';
 import type { SessionHostOwner } from './session-host-owner.js';
@@ -40,10 +39,13 @@ import { deriveSessionTitle } from './session-title.js';
 /**
  * A model-string → `model_catalog.id` resolver ([ADR-0059]) — the FK target of `session_messages.model_id` /
  * `agent_sessions.model_id`. Returns the authoritative active catalog row's UUID for a model string, or `undefined`
- * when the model is not cataloged (→ a NULL column, the "unknown" attribution bucket). Live per lookup, so a
+ * when the model is uncataloged or its provider is ambiguous (the unknown attribution bucket). Live per lookup, so a
  * mid-session `/models` refresh that discovers the model makes SUBSEQUENT turns attributable.
  */
-export type ModelCatalogIdResolver = (modelId: string) => string | undefined;
+export type ModelCatalogIdResolver = (
+  modelId: string,
+  knownProvider?: AgentDefinition['provider'],
+) => string | undefined;
 
 /** Build a {@link ModelCatalogIdResolver} over a `history.db` handle — every `createSessionPersister` call site
  *  derives one from the SAME `opened.db` the session store rides, so attribution needs no threading. */
@@ -53,10 +55,21 @@ export function makeCatalogIdResolver(
   binding?: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain'>,
 ): ModelCatalogIdResolver {
   const catalog = createModelCatalogStore(db, deps);
-  const provider = binding === undefined ? undefined : providerForBoundModel(binding);
-  return (modelId) => {
-    if (provider === undefined || binding?.model !== modelId)
+  const providersByModel = new Map<string, Set<AgentDefinition['provider']>>();
+  if (binding !== undefined) {
+    for (const { model, provider } of [binding, ...(binding.fallback_chain ?? [])]) {
+      const providers = providersByModel.get(model) ?? new Set<AgentDefinition['provider']>();
+      providers.add(provider);
+      providersByModel.set(model, providers);
+    }
+  }
+  return (modelId, knownProvider) => {
+    if (knownProvider === undefined && binding === undefined)
       return catalog.catalogIdByModelId(modelId);
+    const candidates = providersByModel.get(modelId);
+    const provider =
+      knownProvider ?? (candidates?.size === 1 ? candidates.values().next().value : undefined);
+    if (provider === undefined) return undefined;
     return db
       .select({ id: modelCatalog.id })
       .from(modelCatalog)
@@ -232,7 +245,7 @@ export function createSessionPersister(
   let turnModelCatalogId: string | undefined;
   // The session's coarse primary model catalog id (the bound model), resolved ONCE — it is constant for a persister
   // instance (a reseat builds a NEW persister with the switched model). NULL when the bound model is not cataloged.
-  const sessionModelCatalogId = deps.resolveModelCatalogId?.(deps.agent.model);
+  const sessionModelCatalogId = deps.resolveModelCatalogId?.(deps.agent.model, deps.agent.provider);
   let unsubscribe: (() => void) | undefined;
   let started = false;
   let closed = false;

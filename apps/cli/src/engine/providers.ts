@@ -182,9 +182,16 @@ export function providerKeyAvailabilityMessage(
   surface: Surface = 'shell',
 ): string {
   if (!isBuiltInLlmProviderId(id)) {
-    return surface === 'shell'
-      ? 'This provider has no active runtime connection. Inspect it with `relavium provider explain <id>` or choose an available provider.'
-      : 'This provider has no active connection. Choose an available provider from Models or review the connection from Home.';
+    switch (surface) {
+      case 'shell':
+        return 'This provider has no active runtime connection. Inspect it with `relavium provider explain <id>` or choose an available provider with `--provider`.';
+      case 'home':
+        return 'This provider has no active connection. Choose an available model in /models.';
+      case 'home-chat':
+        return `This provider has no active connection. Return to the Home (${keyToken('Ctrl+C')} twice) and choose an available model in /models.`;
+      case 'standalone-chat':
+        return 'This provider has no active connection. Start Relavium without arguments and choose an available model in /models from the Home.';
+    }
   }
   // Where a credential message is read decides its remedy: `home` is the bare Home (`/providers` opens setup); `home-chat` is a chat the Home
   // hosts, which answers `/providers` with a pointer only, so its remedy names the way back; `standalone-chat` is `relavium chat`, which cannot

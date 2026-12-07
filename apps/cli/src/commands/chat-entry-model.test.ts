@@ -60,6 +60,24 @@ describe('chat entry model selection', () => {
       expect(entryModelCandidates({ model: name.toLowerCase() }, home, undefined)).toEqual([
         { modelId: name, provider: 'openai' },
       ]);
+      createModelMetadataStore(client.db, deps).upsert([
+        catalogModelToRow(
+          {
+            modelId: '__proto__',
+            provider: 'openai',
+            displayName: 'Opaque model',
+            contextWindowTokens: 100_000,
+            maxOutputTokens: 10_000,
+            inputPerMtokMicrocents: 1_000_000,
+            outputPerMtokMicrocents: 2_000_000,
+          },
+          'refreshed',
+          0,
+        ),
+      ]);
+      expect(entryModelCandidates({ model: '__proto__' }, home, undefined)).toEqual([
+        { modelId: '__proto__', provider: 'openai' },
+      ]);
       const provider = createProviderStore(client.db, { ...deps, uuid: () => 'provider' }).upsert({
         name: 'openai',
         displayName: 'OpenAI',
@@ -154,9 +172,29 @@ describe('chat entry model selection', () => {
         fallback_chain: [{ model: modelId, provider: 'openai', max_attempts: 1 }],
       } satisfies Parameters<typeof sessionAgentPricing>[0];
       expect(sessionAgentPricing(authored, overlay)).toBe(overlay);
-      expect(makeCatalogIdResolver(client.db, deps, authored)(modelId)).toBe(
-        catalog.catalogIdByModelId(modelId),
+      const resolve = makeCatalogIdResolver(client.db, deps, authored);
+      expect(resolve(modelId)).toBeUndefined();
+      expect(resolve(modelId, 'deepseek')).toBe(
+        client.db
+          .select({ id: modelCatalog.id })
+          .from(modelCatalog)
+          .where(eq(modelCatalog.providerId, second.id))
+          .get()?.id,
       );
+
+      const retired = makeCatalogIdResolver(client.db, deps, {
+        model: modelId,
+        provider: 'example-relay',
+        fallback_chain: [{ model: modelId, provider: 'retired-relay', max_attempts: 1 }],
+      });
+      client.db
+        .update(modelCatalog)
+        .set({ isActive: false })
+        .where(eq(modelCatalog.providerId, second.id))
+        .run();
+      expect(catalog.catalogIdByModelId(modelId)).toBeDefined();
+      expect(retired(modelId)).toBeUndefined();
+      expect(retired(modelId, 'example-relay')).toBeUndefined();
     } finally {
       client.sqlite.close();
     }
@@ -239,6 +277,25 @@ describe('chat entry model selection', () => {
 
       catalog.replaceProviderModels(
         anthropic.id,
+        [
+          { modelId: 'OpenAI/' + modelId, displayName: 'Mixed case' },
+          { modelId: 'OPENAI/' + modelId, displayName: 'Uppercase' },
+          { modelId: 'tenant/model#2026', displayName: 'Legacy external ID' },
+        ],
+        0,
+      );
+      expect(entryModelCandidates({ model: qualified }, home, undefined)).toEqual(selected);
+      for (const selection of [
+        { model: 'tenant/model#2026' },
+        { model: 'tenant/model#2026', provider: 'anthropic' as const },
+      ]) {
+        expect(entryModelCandidates(selection, home, undefined)).toEqual([
+          { modelId: 'tenant/model#2026', provider: 'anthropic' },
+        ]);
+      }
+
+      catalog.replaceProviderModels(
+        anthropic.id,
         [{ modelId: qualified, displayName: 'Full ID' }],
         0,
       );
@@ -251,9 +308,37 @@ describe('chat entry model selection', () => {
       expect(entryModelCandidates({ model: modelId, provider: 'openai' }, home, undefined)).toEqual(
         selected,
       );
-      expect(() =>
-        entryModelCandidates({ model: 'draft-ai/Org/Model-v1' }, home, undefined),
-      ).toThrow(/no active provider/u);
+      for (const state of [{ visible: false }, { visible: true, isActive: false }]) {
+        client.db.update(modelCatalog).set(state).where(eq(modelCatalog.modelId, qualified)).run();
+        expect(() => entryModelCandidates({ model: qualified }, home, undefined)).toThrow(
+          /also identifies an unavailable model selection/u,
+        );
+        expect(
+          entryModelCandidates({ model: modelId, provider: 'openai' }, home, undefined),
+        ).toEqual(selected);
+      }
+
+      const draftPair = 'draft-ai/' + modelId;
+      expect(() => entryModelCandidates({ model: draftPair }, home, undefined)).toThrow(
+        /no active provider/u,
+      );
+      const retained = providers.upsert({
+        name: 'draft-ai',
+        displayName: 'Retained provider',
+        baseUrl: 'https://example.com',
+      });
+      catalog.replaceProviderModels(retained.id, [{ modelId, displayName: 'Retained model' }], 0);
+      catalog.replaceProviderModels(
+        openai.id,
+        [{ modelId: draftPair, displayName: 'Literal vendor ID' }],
+        0,
+      );
+      expect(() => entryModelCandidates({ model: draftPair }, home, undefined)).toThrow(
+        /also identifies an unavailable model selection/u,
+      );
+      expect(
+        entryModelCandidates({ model: draftPair, provider: 'openai' }, home, undefined),
+      ).toEqual([{ modelId: draftPair, provider: 'openai' }]);
     } finally {
       client.sqlite.close();
       clearCatalogRefresh();

@@ -2408,7 +2408,7 @@ export function createChatModeControl(
   // the chosen one, while this line decided the model was not capable and suppressed the footer — so the user was
   // billed for extended thinking with no indicator that it was on, and `/effort` could never show a ✓ on the tier
   // it had itself just bound.
-  const tiers = effortTiersFor(built.agent.model);
+  const tiers = effortTiersFor(built.agent.model, built.agent.provider);
   const seeded = built.session.reasoningEffort;
   const seedAccepted = seeded !== undefined && tiers.includes(seeded);
   store.setReasoningEffort(seedAccepted ? seeded : undefined);
@@ -2424,6 +2424,7 @@ export function createChatModeControl(
         seeded,
         tiers,
         noticeSurfaceOf(chatSurface(interactive)),
+        built.agent.provider,
       ),
     );
   }
@@ -3450,14 +3451,14 @@ export function createChatLineHandler(
       // against the fixed five, and on twenty-four shipped models it would happily accept a tier the engine then
       // silently dropped. `/effort low` on `gpt-5.4-pro` (ladder: medium, high, xhigh) said "applies to your next
       // message", showed `low` in the footer, and sent nothing — the user paid for the provider's default.
-      const offered = effortTiersFor(built.agent.model);
+      const offered = effortTiersFor(built.agent.model, built.agent.provider);
       if (requested.length === 0) {
         // Bare `/effort`: show the current tier + EXPLAIN each one it can actually take (a discovery affordance —
         // the palette submits this bare form), marking the active one.
         const current = store.getSnapshot().reasoningEffort;
         if (offered.length === 0) {
           emitOutput(
-            `reasoning effort: ${effortUnavailableNote(built.agent.model, noticeSurface)}`,
+            `reasoning effort: ${effortUnavailableNote(built.agent.model, noticeSurface, built.agent.provider)}`,
           );
           return;
         }
@@ -3494,7 +3495,9 @@ export function createChatLineHandler(
       if (!offered.includes(tier)) {
         // A REAL tier that THIS model rejects. Refuse it here rather than binding it and letting the gate drop it
         // at send: a tier that is set, displayed, and never sent is the silent-billing bug this work removes.
-        emitOutput(effortRejectedNote(built.agent.model, tier, offered, noticeSurface));
+        emitOutput(
+          effortRejectedNote(built.agent.model, tier, offered, noticeSurface, built.agent.provider),
+        );
         return;
       }
       const already = store.getSnapshot().reasoningEffort === tier;
@@ -4385,7 +4388,7 @@ export function createChatLineHandler(
               }),
           effort: {
             model: () => built.agent.model,
-            tiers: () => effortTiersFor(built.agent.model),
+            tiers: () => effortTiersFor(built.agent.model, built.agent.provider),
             current: () => store.getSnapshot().reasoningEffort,
             apply: modeControl.onSetEffort,
           },

@@ -1,4 +1,4 @@
-import { REASONING_EFFORTS, type ReasoningEffort } from '@relavium/shared';
+import { isBuiltInLlmProviderId, REASONING_EFFORTS, type ReasoningEffort } from '@relavium/shared';
 
 import type { ReasoningControls } from './catalog/catalog-model.js';
 import type { ProviderId } from './types.js';
@@ -119,6 +119,7 @@ export function wireValueFor(
   tier: Exclude<ReasoningEffort, 'off'>,
   controls?: ReasoningControls,
 ): string | undefined {
+  if (!isBuiltInLlmProviderId(provider)) return undefined;
   switch (provider) {
     case 'openai':
       return openAiWireValue(tier, controls ?? {});
@@ -128,8 +129,6 @@ export function wireValueFor(
       return GEMINI_WIRE[tier];
     case 'deepseek':
       return DEEPSEEK_WIRE[tier];
-    default:
-      return undefined;
   }
 }
 
@@ -177,6 +176,7 @@ export function canDisableReasoning(provider: ProviderId, controls: ReasoningCon
   // relying on every caller to pre-gate — is what stops the next adapter from sending `thinking: {disabled}` to
   // `deepseek-reasoner` on the strength of "well, the PROVIDER can usually disable it".
   if (!hasAnyControl(controls)) return false;
+  if (!isBuiltInLlmProviderId(provider)) return false;
   switch (provider) {
     case 'anthropic':
     case 'deepseek':
@@ -189,8 +189,6 @@ export function canDisableReasoning(provider: ProviderId, controls: ReasoningCon
       // Disabling is `thinkingBudget: 0`. A model whose budget floor is above zero cannot express it; a `toggle`
       // is an explicit on/off and can.
       return controls.toggle === true || controls.budgetTokens?.min === 0;
-    default:
-      return false;
   }
 }
 

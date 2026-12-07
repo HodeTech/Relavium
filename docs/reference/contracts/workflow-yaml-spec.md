@@ -469,7 +469,7 @@ owns the estimation rule.
 ### MVP-9 provider routing and credit caps (proposed)
 
 Inline and referenced agents retain the same
-[provider and model fields](agent-yaml-spec.md#mvp-9-provider-identity-proposed).
+[provider and model fields](agent-yaml-spec.md#mvp-9-provider-identity).
 A project supplies authored selections within locally approved routing.
 Workflow import and session export preserve the exact models and fallbacks
 in those fields. Portable YAML carries no approved connection, credential,

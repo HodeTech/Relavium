@@ -253,7 +253,7 @@ interface LlmInvocationOptions {
 }
 
 interface LlmProvider {
-  readonly id: 'anthropic' | 'openai' | 'gemini' | 'deepseek';
+  readonly id: ProviderId; // validated provider identity
   readonly customEndpoint?: boolean; // actual adapter-factory identity; absent means official
   generate(req: LlmRequest, key: string, options?: LlmInvocationOptions): Promise<LlmResult>;
   stream(req: LlmRequest, key: string, options?: LlmInvocationOptions): AsyncIterable<StreamChunk>;
@@ -761,19 +761,14 @@ conformance suite; the runner never inspects a provider code directly.
 
 ### Adding a provider id is an additive, backwards-compatible amendment
 
-The `LlmProvider.id` union (`'anthropic' | 'openai' | 'gemini' | 'deepseek'`) is
-part of the seam, but **extending it with a new id is an *additive* amendment, not
-a change to the immovable contract.** Adding a value to the union does not alter
-any existing type, method signature, or normalization rule, so it does **not**
-require a superseding ADR — it is recorded as an additive note under
-[ADR-0011](../../decisions/0011-internal-llm-abstraction.md) (the seam ADR). This
-is what lets the add-llm-adapter workflow ship a new adapter (a new `LlmProvider`
-implementation plus its `id`) **without** "changing the immovable seam": the seam's
-*shape* (request/result/stream types, the normalization contract) is what is
-frozen — the *set* of conforming implementations behind it is meant to grow. What
-would require a real (superseding) ADR is changing the seam shape itself: the
-request/result/stream types, the normalization rules, or the `LlmError` contract
-above.
+The seam and its durable readers use a validated [provider identity](provider-and-model-resolution.md#identity-and-lookup).
+A new identity can be read before the host has an active connection for it.
+The host admits the route and supplies the keyless adapter. The set of
+built-in factories uses the finite `BuiltInProviderId` type. An additional
+conforming implementation uses the same request, result, stream and error
+types under [ADR-0011](../../decisions/0011-internal-llm-abstraction.md) and
+[ADR-0186](../../decisions/0186-provider-identities-resolve-to-approved-routes.md).
+Changes to those seam shapes or normalization rules require their own decision.
 
 ### Seam-shape amendments ([ADR-0030](../../decisions/0030-llm-seam-shape-amendment-reasoning-response-format-provider-executed.md))
 
@@ -1262,13 +1257,13 @@ interface ModelListing {
 }
 ```
 
-**The `kind` protocol axis.** A provider's **`ProviderKind`** ∈ `{ anthropic, openai-compatible, gemini }`
-(owned by `@relavium/shared` as `PROVIDER_KINDS`; derived from a `ProviderId` by `@relavium/llm`'s
-`providerKind(id)`) selects — **once per protocol rather than per provider** — the adapter factory, the
-list-models endpoint, the auth style, and the response mapper: `anthropic → anthropic`, `gemini → gemini`,
-`openai`/`deepseek → openai-compatible`. This is a **separate axis** from the provider **id** enum
-(`LLM_PROVIDERS`), which stays the closed persisted-contract set; the `kind` enum stays closed too
-(ADR-0064 §6). No vendor type crosses either axis.
+**The built-in protocol axis.** `providerKind(id)` maps a `BuiltInProviderId`
+to `anthropic`, `openai-compatible` or `gemini` (ADR-0064 §6).
+The built-in model-listing factories use this mapping to choose their
+endpoint, authentication and response normalization. Provider identities
+in authored and retained data follow the shared
+[identity rules](provider-and-model-resolution.md#identity-and-lookup).
+Both axes use Relavium types.
 
 **Behaviour every implementation shares** (ADR-0064 §3/§8): the call is **bounded + abortable + secret-free**,
 mirroring `validateProviderKey` — `signal` (or a hard internal timeout) aborts the in-flight request, the

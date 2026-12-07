@@ -30,7 +30,7 @@ and the integration with MCP on the shared Home.
 | Provider wire profile, account discovery dialects and probe matrix | [Protocol profiles](../../reference/shared-core/provider-protocol-profiles.md) |
 | Catalog build, delivery and verification | [Signed model catalog](../../reference/shared-core/signed-model-catalog.md) |
 | Catalog publishing and incident procedures | [Operator runbook](../../runbooks/operate-the-model-catalog.md) |
-| Settings, authored files, DB and events | [Config](../../reference/contracts/config-spec.md#mvp-9-provider-and-catalog-configuration-proposed) · [Agent YAML](../../reference/contracts/agent-yaml-spec.md#mvp-9-provider-identity-proposed) · [Workflow YAML](../../reference/contracts/workflow-yaml-spec.md#mvp-9-provider-routing-and-credit-caps-proposed) · [SQLite storage](../../reference/shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed) · [Events](../../reference/contracts/sse-event-schema.md#mvp-9-catalog-and-route-provenance-proposed) |
+| Settings, authored files, DB and events | [Config](../../reference/contracts/config-spec.md#mvp-9-provider-and-catalog-configuration-proposed) · [Agent YAML](../../reference/contracts/agent-yaml-spec.md#mvp-9-provider-identity) · [Workflow YAML](../../reference/contracts/workflow-yaml-spec.md#mvp-9-provider-routing-and-credit-caps-proposed) · [SQLite storage](../../reference/shared-core/database-schema.md#mvp-9-provider-catalog-and-spend-persistence-proposed) · [Events](../../reference/contracts/sse-event-schema.md#mvp-9-catalog-and-route-provenance-proposed) |
 | Technical decisions | [Open decisions](#decisions-and-release-gates) |
 
 ## Research and current baseline

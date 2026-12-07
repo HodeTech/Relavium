@@ -325,9 +325,15 @@ describe('inactive provider identities', () => {
     );
     for (const surface of ['home', 'home-chat', 'standalone-chat'] as const) {
       const message = providerKeyAvailabilityMessage('example-relay', status, surface);
-      expect(message).toContain('Models');
+      expect(message).toContain('/models');
       expect(message).not.toContain('relavium provider');
     }
+    expect(providerKeyAvailabilityMessage('example-relay', status, 'standalone-chat')).toContain(
+      'Start Relavium without arguments',
+    );
+    expect(providerKeyAvailabilityMessage('example-relay', status, 'home-chat')).toContain(
+      'Return to the Home',
+    );
   });
 
   it.each(['example-relay', 'constructor'])(
