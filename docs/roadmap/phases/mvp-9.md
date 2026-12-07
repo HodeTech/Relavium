@@ -337,6 +337,44 @@ Step 2 continues with the authoring, history and session identity migration.
 The MCP architecture was accepted independently in `dda07d065`. MVP-7/D90
 still gates built-in network activation.
 
+#### Provider identity readers checkpoint — 2026-12-07
+
+Implementation landed in `cdea69c57`. Review corrections landed in
+`3f9e41476` and `e0c75d3a2`.
+
+The shared schemas accept a well-formed [provider identity](../../reference/shared-core/provider-and-model-resolution.md#identity-and-lookup)
+in authored agents, workflow history, preferences and provider events. The built-in
+adapter and standard credential maps remain finite. A disconnected
+identity can be read without asking the built-in credential lane.
+Local authoring facts and chat reasoning controls qualify catalog
+metadata by the selected provider.
+
+[Fresh chat](../../reference/cli/commands.md#relavium-chat-model-provider-one-shot) accepts the exact
+qualified short form and the opaque `--provider` plus model form. The selection snapshot reads active and
+retained inventory and checks exact declarations in the draft registry.
+An exact unavailable identity or ambiguous folded spelling asks for an
+explicit repair before credentials are sampled. Unqualified stored
+defaults use the same provider evidence. The existing usage bound and
+terminal-safety checks still apply to legacy spelling.
+
+Two independent review rounds corrected recipient ambiguity, stale defaults,
+provider-scoped reasoning controls and model catalog foreign keys.
+Session receipts from an inline workflow leave provider attribution
+unknown until the originating route is available. An existing raw-model
+cost bucket keeps its identifier only when every realized call and
+outstanding estimate agrees. The mixed-attribution fixture preserves
+four realized calls totaling 42,000 microcents across both the ledger
+and session. The targeted D64 recheck exercised that fixture, subsequent
+settlements and a conservative commitment. It also checked genuine
+draft collisions, stale names, opaque identifiers and unreadable storage.
+The final `e0c75d3a2` tree passed all 28 workspace lint, type check and
+test tasks, with 32,587 CLI passes and 83 skips. Bundle closure verified
+149 outputs and the database schema matched the migrations.
+
+Step 2 continues with exact authored model admission and route identity
+and registry integration. The production protocol and spend cutover
+follow in their scheduled steps.
+
 ### Units and dependencies
 
 V1–V7 are the coverage areas of MVP-9. Each area has vertical acceptance
