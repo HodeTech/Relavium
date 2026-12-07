@@ -87,6 +87,8 @@ export interface PopupStep {
   readonly integerEntry?: true | undefined;
   /** A bounded text entry uses the text line and discards its draft on Esc. */
   readonly textEntry?: true | undefined;
+  /** A visible label for an input serving as a field. */
+  readonly entryLabel?: string | undefined;
   /** A deliberate selection may write. Ignore Enter repeated through step transitions. */
   readonly deliberateEnter?: true | undefined;
   /** The row a list step opens on: the CURRENT value, so a bare `Enter` changes nothing (§3). Absent ⇒ the first row that can act. */

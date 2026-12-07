@@ -328,6 +328,7 @@ function HostPopup(
           ...state,
           filter: spec.filter === true ? state.filter : undefined,
           integerEntry: spec.integerEntry,
+          entryLabel: spec.entryLabel,
         },
         geometry,
         // Nothing ticks inline (the accessible mode, ADR-0148 §4).

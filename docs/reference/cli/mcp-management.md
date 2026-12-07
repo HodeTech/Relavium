@@ -9,7 +9,13 @@
 name, source and scope, transport, last checked status, credential state,
 attachment state and unattended permission. Opening the list reads local
 records and returns without connecting, spawning or resolving a credential.
-Use the ordinary popup flow for edits and existing sheets for consent.
+Choose **Add MCP server**, select a transport, and enter the registration
+name and destination in the labeled fields. Local programs accept arguments
+and environment references. Network connections to local endpoints ask for
+explicit approval. For public HTTPS, enter a Bearer credential name when
+needed and use masked input to store its value separately. Leave the timeout
+blank to use the transport default or keep the saved timeout when editing.
+Review and save the registration before testing it.
 [Commands](commands.md#mvp-9-mcp-commands) owns shell grammar and machine
 output. [MCP integration](../shared-core/mcp-integration.md#mvp-9-credential-discovery-and-authority-contract)
 owns credential, discovery and dispatch authority.

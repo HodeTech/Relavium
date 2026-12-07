@@ -69,6 +69,8 @@ export async function readMcpManagementView(context: McpRegistrationContext) {
       return {
         ...safe,
         connection: describeMcpConnection(row.registration),
+        localEndpoint: row.registration.allow_local_endpoint === true,
+        connectTimeoutMs: row.registration.connect_timeout_ms,
         lastCheck: check?.status ?? safe.lastCheck,
         attachment:
           decisions === undefined || scoped?.[effectiveScope]?.state === 'repair_required'

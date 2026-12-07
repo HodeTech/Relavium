@@ -1,0 +1,270 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { describe, expect, it, vi } from 'vitest';
+
+import { createStartingModeRuntime } from '../chat/starting-mode.js';
+import { loadResolvedConfig } from '../config/load.js';
+import { prepareMcpRegistration } from '../config/write.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import { readMcpRegistrations } from '../mcp/registrations.js';
+import { popupBody } from './frame-model.js';
+import { createOperatorSettingsPort } from './operator-settings-port.js';
+import { currentStep } from './popup-reducer.js';
+import { DOWN, ENTER, ESC, settingsRig } from './settings.test-support.js';
+
+async function withEditor(
+  run: (home: string, editor: ReturnType<typeof openEditor>) => Promise<void>,
+) {
+  await preparePermissionState();
+  const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-editor-'));
+  const editor = openEditor(home);
+  try {
+    await vi.waitFor(() => expect(editor.rows().all).toContain('Add MCP server'));
+    editor.enter();
+    await run(home, editor);
+  } finally {
+    editor.host.dispose();
+    rmSync(home, { force: true, recursive: true });
+  }
+}
+
+function openEditor(home: string) {
+  const mcpTest = vi.fn();
+  const runtime = createStartingModeRuntime(loadResolvedConfig({ cwd: home, home }), true);
+  const operator = {
+    ...createOperatorSettingsPort(runtime, home, { configPath: undefined }, () => undefined),
+    mcpTest,
+  };
+  const rig = settingsRig();
+  expect(rig.open({ operator }, 'mcp', 'home').opened).toBe(true);
+  const key = (input: string, event: Parameters<typeof rig.press>[1]) => {
+    rig.settle();
+    rig.press(input, event);
+  };
+  const step = () => {
+    const frame = rig.host.getSnapshot().frame;
+    if (frame === undefined) throw new Error('Missing the MCP editor.');
+    return currentStep(frame);
+  };
+  return {
+    ...rig,
+    mcpTest,
+    step,
+    enter: () => key('', ENTER),
+    down: () => key('', DOWN),
+    back: () => key('', ESC),
+    approve: () => key('y', { ctrl: true }),
+    paste: (text: string) => {
+      rig.settle();
+      rig.host.paste(text);
+    },
+    body: () => {
+      const { spec, state } = step();
+      return popupBody(
+        state.content,
+        {
+          ...state,
+          filter: spec.filter === true ? state.filter : undefined,
+          entryLabel: spec.entryLabel,
+        },
+        { bodyRows: 8, listRows: 8, innerWidth: 66 },
+      ).lines.map(({ text }) => text);
+    },
+  };
+}
+
+describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
+  it('shows a live name field, reviews a remote reference and saves only after confirmation', async () => {
+    await withEditor(async (home, editor) => {
+      editor.enter();
+      expect(editor.body()[0]).toContain('Registration name: ');
+      editor.paste('remote-fixture');
+      expect(editor.body()[0]).toContain('Registration name: remote-fixture');
+      editor.enter();
+      expect(editor.body()[0]).toContain('Server URL: ');
+      editor.paste('https://fixture.invalid/mcp');
+      editor.enter();
+      expect(editor.body()[0]).toContain('Credential reference: ');
+      editor.paste('fixture-reference');
+      editor.enter();
+      expect(editor.body()[0]).toContain('Timeout: ');
+      editor.paste('4500');
+      editor.enter();
+      await vi.waitFor(() =>
+        expect(editor.body().join('\n')).toContain('Connection deadline: 4500 ms'),
+      );
+      expect(readMcpRegistrations({ cwd: home, home })).toEqual([]);
+      editor.enter();
+      editor.approve();
+      await vi.waitFor(() =>
+        expect(editor.rows().highlighted).toBe('server/operator/remote-fixture'),
+      );
+      expect(readMcpRegistrations({ cwd: home, home })[0]?.registration).toMatchObject({
+        name: 'remote-fixture',
+        transport: 'http',
+        url: 'https://fixture.invalid/mcp',
+        auth: { mode: 'bearer', secret: 'fixture-reference' },
+        connect_timeout_ms: 4500,
+      });
+      expect(editor.mcpTest).not.toHaveBeenCalled();
+    });
+  });
+
+  it('rebuilds a stale review without saving or losing the candidate fields', async () => {
+    await withEditor(async (home, editor) => {
+      editor.enter();
+      editor.paste('pending-fixture');
+      editor.enter();
+      editor.paste('https://fixture.invalid/path');
+      editor.enter();
+      editor.enter();
+      editor.paste('5600');
+      editor.enter();
+      await vi.waitFor(() =>
+        expect(editor.body().join('\n')).toContain('Connection deadline: 5600 ms'),
+      );
+      editor.enter();
+      prepareMcpRegistration(
+        { cwd: home, home },
+        {
+          action: 'add',
+          registration: { name: 'other-fixture', transport: 'stdio', command: 'fixture' },
+        },
+      ).publish();
+      editor.approve();
+      expect(
+        readMcpRegistrations({ cwd: home, home }).map(({ registration }) => registration.name),
+      ).toEqual(['other-fixture']);
+      await vi.waitFor(() =>
+        expect(editor.body().join('\n')).toContain('Connection deadline: 5600 ms'),
+      );
+      expect(editor.body().join('\n')).toContain('https://fixture.invalid/path');
+      editor.enter();
+      editor.approve();
+      await vi.waitFor(() =>
+        expect(editor.rows().highlighted).toBe('server/operator/pending-fixture'),
+      );
+      expect(editor.mcpTest).not.toHaveBeenCalled();
+    });
+  });
+
+  it('goes back through stdio arguments and keeps exact arguments and named references', async () => {
+    await withEditor(async (home, editor) => {
+      editor.down();
+      editor.enter();
+      editor.paste('local-program');
+      editor.enter();
+      editor.paste('mcp-fixture');
+      editor.enter();
+      editor.paste('["serve","argument with spaces"]');
+      editor.enter();
+      expect(editor.body()[0]).toContain('Environment: ');
+      editor.back();
+      expect(editor.body()[0]).toContain('Arguments: ["serve","argument with spaces"]');
+      editor.enter();
+      editor.paste('{"TOKEN":"fixture-ref"}');
+      editor.enter();
+      editor.enter();
+      await vi.waitFor(() => expect(editor.body().join('\n')).toContain('fixture-ref'));
+      editor.enter();
+      editor.approve();
+      await vi.waitFor(() =>
+        expect(editor.rows().highlighted).toBe('server/operator/local-program'),
+      );
+      expect(readMcpRegistrations({ cwd: home, home })[0]?.registration).toMatchObject({
+        name: 'local-program',
+        transport: 'stdio',
+        command: 'mcp-fixture',
+        args: ['serve', 'argument with spaces'],
+        env: { TOKEN: '{{secrets.fixture-ref}}' },
+      });
+      expect(editor.mcpTest).not.toHaveBeenCalled();
+    });
+  });
+
+  it('keeps a saved destination and credential when restoring the default timeout', async () => {
+    await preparePermissionState();
+    const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-edit-'));
+    try {
+      prepareMcpRegistration(
+        { cwd: home, home },
+        {
+          action: 'add',
+          registration: {
+            name: 'existing-fixture',
+            transport: 'http',
+            url: 'https://fixture.invalid/api/long/path/mcp',
+            auth: { mode: 'bearer', secret: 'saved-reference' },
+            connect_timeout_ms: 6000,
+          },
+        },
+      ).publish();
+      const editor = openEditor(home);
+      try {
+        await vi.waitFor(() =>
+          expect(editor.rows().highlighted).toBe('server/operator/existing-fixture'),
+        );
+        editor.enter();
+        for (let tries = 0; editor.rows().highlighted !== 'edit' && tries < 20; tries++)
+          editor.down();
+        expect(editor.rows().highlighted).toBe('edit');
+        editor.enter();
+        expect(editor.body().join('\n')).toContain(
+          'Current: https://fixture.invalid/api/long/path/mcp',
+        );
+        editor.enter();
+        editor.enter();
+        expect(editor.body().join('\n')).toContain('keep 6000 ms');
+        editor.paste('default');
+        editor.enter();
+        await vi.waitFor(() => expect(editor.body().join('\n')).toContain('saved-reference'));
+        editor.enter();
+        editor.approve();
+        await vi.waitFor(() =>
+          expect(editor.rows().highlighted).toBe('server/operator/existing-fixture'),
+        );
+        const registration = readMcpRegistrations({ cwd: home, home })[0]?.registration;
+        expect(registration).toMatchObject({
+          url: 'https://fixture.invalid/api/long/path/mcp',
+          auth: { mode: 'bearer', secret: 'saved-reference' },
+        });
+        expect(registration?.connect_timeout_ms).toBeUndefined();
+        expect(editor.mcpTest).not.toHaveBeenCalled();
+      } finally {
+        editor.host.dispose();
+      }
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  });
+
+  it('requires a local endpoint decision and skips the Bearer reference field', async () => {
+    await withEditor(async (home, editor) => {
+      editor.enter();
+      editor.paste('local-http');
+      editor.enter();
+      editor.paste('http://127.0.0.1:8453/mcp');
+      editor.enter();
+      expect(editor.rows().all).toContain('Allow local endpoint http://127.0.0.1:8453/mcp');
+      expect(readMcpRegistrations({ cwd: home, home })).toEqual([]);
+      editor.enter();
+      expect(editor.body()[0]).toContain('Timeout: ');
+      editor.enter();
+      await vi.waitFor(() =>
+        expect(editor.body().join('\n')).toContain('Allow the reviewed local endpoint.'),
+      );
+      editor.enter();
+      editor.approve();
+      await vi.waitFor(() => expect(editor.rows().highlighted).toBe('server/operator/local-http'));
+      expect(readMcpRegistrations({ cwd: home, home })[0]?.registration).toMatchObject({
+        name: 'local-http',
+        transport: 'http',
+        url: 'http://127.0.0.1:8453/mcp',
+        allow_local_endpoint: true,
+      });
+      expect(editor.mcpTest).not.toHaveBeenCalled();
+    });
+  });
+});

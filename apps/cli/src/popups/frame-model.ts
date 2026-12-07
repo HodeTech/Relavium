@@ -56,7 +56,7 @@ import {
   type SheetRole,
   type SheetSpan,
 } from '../render/tui/sheet-frame.js';
-import { displayWidth, padTo, wrapWords } from '../render/tui/viewport.js';
+import { displayWidth, padTo, sliceDisplayColumns, wrapWords } from '../render/tui/viewport.js';
 import {
   POPUP_FLOOR,
   POPUP_SIDE_MARGIN,
@@ -343,6 +343,7 @@ export interface PopupBodyState {
   /** The filter's text, when the step has a filter line (`undefined` ⇒ no filter line). */
   readonly filter?: string | undefined;
   readonly integerEntry?: true | undefined;
+  readonly entryLabel?: string | undefined;
   /** The chosen option of a form's tabs (absent ⇒ the first). */
   readonly tab?: number | undefined;
 }
@@ -1005,6 +1006,22 @@ export function reportMaxOffset(total: number, height: number): number {
  * The body rows of `content` in a body of `bodyRows` rows, a list in at most `listRows` of them (fewer inline): what the frame draws between
  * its rail and its legend. `elapsed` is the loading clock's text (the host's display value; absent inline, where nothing ticks).
  */
+function inputRow(state: PopupBodyState, input: string, width: number): string {
+  const caret = glyph('caret');
+  const label = state.entryLabel;
+  const value = popupText(input);
+  if (label === undefined)
+    return `${state.integerEntry === true ? 'Value' : 'Filter'}: ${value}${caret}`;
+  const prefix = popupText(label) + ': ';
+  const available = width - displayWidth(prefix + caret);
+  const used = displayWidth(value);
+  const visible =
+    used <= available
+      ? value
+      : '…' + sliceDisplayColumns(value, Math.max(0, used - available + 2), used);
+  return prefix + visible + caret;
+}
+
 export function popupBody(
   content: PopupContent,
   state: PopupBodyState,
@@ -1014,13 +1031,7 @@ export function popupBody(
   const width = geometry.innerWidth;
   const lines: SheetLine[] = [];
   if (state.filter !== undefined)
-    lines.push(
-      bodyLine(
-        'row',
-        `${state.integerEntry === true ? 'Value' : 'Filter'}: ${popupText(state.filter)}${glyph('caret')}`,
-        width,
-      ),
-    );
+    lines.push(bodyLine('row', inputRow(state, state.filter, width), width));
   const room = Math.max(1, geometry.bodyRows - lines.length);
   switch (content.kind) {
     case 'loading': {

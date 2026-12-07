@@ -1,63 +1,53 @@
-import { z } from 'zod';
-import { McpRegistrationRestrictedError } from '../config/write.js';
-import type { McpServerRegistration } from '@relavium/shared';
+import { McpAuthorityDatabaseError } from '@relavium/db';
+import {
+  MCP_CONNECT_TIMEOUT_CEILING_MS,
+  McpBearerSecretNameSchema,
+  McpConnectTimeoutSchema,
+  permitsMcpNetworkBearer,
+  type McpServerRegistration,
+} from '@relavium/shared';
 
-import type {
-  McpRegistrationDraftRequest,
-  McpRegistrationSelection,
+import { ConfigError } from '../config/errors.js';
+import { ConfigRevisionChangedError, McpRegistrationRestrictedError } from '../config/write.js';
+import { assertSafeNetworkEndpoint } from '../mcp/endpoint.js';
+import {
+  validMcpRegistrationName,
+  type McpRegistrationDraftRequest,
+  type McpRegistrationSelection,
 } from '../mcp/registration-review.js';
-import { wrapRows, type PopupContent, type PopupOrigin } from './frame-model.js';
+import { CliError } from '../process/cli-error.js';
+import { containsCredentialText } from '../providers/definition-text-safety.js';
+import { wrapRows, type PopupContent, type PopupListRow, type PopupOrigin } from './frame-model.js';
 import type { OperatorSettingsPort } from './operator-settings-port.js';
 import type { PopupContext } from './popup-host.js';
+import type { PopupStep } from './popup-reducer.js';
 import { scrubPopupText } from './popup-text.js';
-import { startPopupWork, type PopupWorkOwner } from './popup-work.js';
+import { macrotask, startPopupWork, type PopupWorkOwner } from './popup-work.js';
 import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
 
-const TRANSPORT = 0;
-const NAME = 1;
-const TARGET = 2;
-const ARGS = 3;
-const CREDENTIAL = 4;
-const CONNECTION_OPTIONS = 5;
-const REVIEW = 6;
+type Transport = McpServerRegistration['transport'];
 const transports = [
-  { id: 'http', label: 'Streamable HTTP', detail: 'HTTPS server URL' },
-  {
-    id: 'stdio',
-    label: 'Local program',
-    detail: 'Start an executable after a separate consent review',
-  },
-  { id: 'sse', label: 'Legacy SSE', detail: 'HTTPS server URL' },
-  { id: 'websocket', label: 'Local WebSocket', detail: 'Explicit loopback only' },
+  { id: 'http', label: 'Streamable HTTP', detail: 'Recommended for an HTTPS server' },
+  { id: 'stdio', label: 'Local program', detail: 'Run an executable with separate consent' },
+  { id: 'sse', label: 'Legacy SSE', detail: 'For servers that require SSE' },
+  { id: 'websocket', label: 'Local WebSocket', detail: 'Requires local endpoint approval' },
 ] as const;
-
-const connectionOptions = z
-  .object({
-    allowLocalEndpoint: z.boolean().optional(),
-    connectTimeoutMs: z.number().int().positive().nullable().optional(),
-  })
-  .strict();
-
-type CredentialFields = Pick<
-  Extract<McpRegistrationDraftRequest, { action: 'add' }>,
-  'bearerSecret' | 'stdioEnvironment'
->;
-
-function parseOptions(text: string) {
-  try {
-    return connectionOptions.safeParse(text.length === 0 ? {} : JSON.parse(text));
-  } catch {
-    return undefined;
-  }
-}
 
 type Existing = {
   readonly selection: McpRegistrationSelection;
-  readonly transport: McpServerRegistration['transport'];
+  readonly transport: Transport;
+  readonly connection: string;
+  readonly localEndpoint: boolean;
+  readonly connectTimeoutMs?: number | undefined;
 };
 type Edit =
   | { readonly action: 'add' }
   | ({ readonly action: 'edit' | 'enable' | 'disable' | 'remove' | 'copy' } & Existing);
+type Fields = Omit<
+  Extract<McpRegistrationDraftRequest, { action: 'edit' }>,
+  'action' | 'selection'
+>;
+type StepAnswer = (context: PopupContext, row?: PopupListRow, text?: string) => void;
 
 function report(lines: readonly string[]): PopupContent {
   return {
@@ -67,14 +57,22 @@ function report(lines: readonly string[]): PopupContent {
   };
 }
 
+function connectionRefused(error: unknown): boolean {
+  return (
+    error instanceof CliError ||
+    error instanceof ConfigError ||
+    error instanceof McpAuthorityDatabaseError
+  );
+}
+
 function readArgs(text: string): readonly string[] | undefined {
-  if (text.length === 0) return [];
   try {
     const value: unknown = JSON.parse(text);
     if (
       Array.isArray(value) &&
       value.length <= 128 &&
-      value.every((entry) => typeof entry === 'string')
+      value.every((entry) => typeof entry === 'string') &&
+      !containsCredentialText(value)
     )
       return value;
   } catch {
@@ -92,15 +90,28 @@ function readEnvironmentReferences(text: string): Record<string, string> | undef
       if (
         !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(variable) ||
         typeof name !== 'string' ||
-        !/^[A-Za-z0-9._-]{1,64}$/u.test(name)
+        !/^[A-Za-z0-9._-]{1,64}$/u.test(name) ||
+        containsCredentialText(name)
       )
         return undefined;
-      refs.push([variable, `{{secrets.${name}}}`]);
+      refs.push([variable, '{{secrets.' + name + '}}']);
     }
     return Object.fromEntries(refs);
   } catch {
     return undefined;
   }
+}
+
+function textStep(label: string, lines: readonly string[], back: number | undefined): PopupStep {
+  return {
+    name: label,
+    back,
+    content: report(lines),
+    filter: true,
+    textEntry: true,
+    entryLabel: label,
+    enter: 'continue',
+  };
 }
 
 export function openMcpRegistrationEditor(
@@ -111,242 +122,402 @@ export function openMcpRegistrationEditor(
   owner: PopupWorkOwner | undefined,
   refresh: (namespace: string) => void,
 ): void {
-  let transport = edit.action === 'add' ? undefined : edit.transport;
-  let name: string | undefined;
-  let target: string | undefined;
-  let args: readonly string[] | undefined;
-  let credentials: CredentialFields = {};
+  const steps: PopupStep[] = [];
+  const answers = new Map<number, StepAnswer>();
+  const addStep = (step: PopupStep, answer: StepAnswer): number => {
+    const index = steps.length;
+    steps.push(step);
+    answers.set(index, answer);
+    return index;
+  };
   let selected: Awaited<ReturnType<typeof prepare>> | undefined;
-  const formattedTarget = () =>
-    report([
-      transport === 'stdio' ? 'Executable command' : 'Server URL',
-      transport === 'stdio'
-        ? 'Enter an executable path or name. Arguments are entered separately.'
-        : 'Enter the exact server URL.',
-    ]);
-  const showReview = (context: PopupContext, request: McpRegistrationDraftRequest) => {
-    selected = undefined;
-    context.setContent(
-      REVIEW,
-      { kind: 'loading', what: 'Preparing registration change' },
-      [],
-      false,
-    );
-    context.goToStep(REVIEW);
-    startPopupWork(
-      owner,
-      async () => {
-        const prepared = await prepare(request, context.signal);
-        if (context.signal.aborted || context.stepIndex() !== REVIEW) return;
-        selected = prepared;
-        context.setContent(REVIEW, report(prepared.lines), [], 'review');
+  let generation = 0;
+  let reviewStep: number | undefined;
+  let reviewRequest: McpRegistrationDraftRequest | undefined;
+
+  const newReview = (back: number | undefined): number => {
+    const step = addStep(
+      {
+        name: 'Review',
+        back,
+        content: { kind: 'loading', what: 'Preparing registration review' },
+        holds: 'chord',
+        chordOnDemand: true,
+        chord: { verb: 'save' },
+        enter: 'review',
       },
-      () => {
-        if (context.signal.aborted || context.stepIndex() !== REVIEW) return;
+      (context) => {
+        if (selected === undefined || !context.reportRead()) return;
         context.setContent(
-          REVIEW,
+          step,
+          report(['Save this reviewed change to your operator config?']),
+          [],
+          false,
+        );
+        context.armReviewedChord();
+      },
+    );
+    return step;
+  };
+
+  const showReview = (
+    context: PopupContext,
+    step: number,
+    request: McpRegistrationDraftRequest,
+  ) => {
+    selected = undefined;
+    context.setContent(step, { kind: 'loading', what: 'Preparing registration review' }, [], false);
+    context.goToStep(step);
+    reviewStep = step;
+    reviewRequest = request;
+    const version = ++generation;
+    const current = () =>
+      !context.signal.aborted && context.stepIndex() === step && generation === version;
+    const showRefusal = () => {
+      if (current())
+        context.setContent(
+          step,
           report([
             'The registration could not be prepared.',
-            'Go back and check the values or reload the registration.',
+            'Go back to check the fields or reload the registration.',
           ]),
           [],
           false,
         );
+    };
+    startPopupWork(
+      owner,
+      async () => {
+        await macrotask();
+        if (!current()) return;
+        try {
+          const prepared = await prepare(request, context.signal);
+          if (!current()) return;
+          selected = prepared;
+          context.setContent(step, report(prepared.lines), [], 'review');
+        } catch (error) {
+          if (context.signal.aborted) return;
+          if (!connectionRefused(error)) throw error;
+          showRefusal();
+        }
       },
+      showRefusal,
     );
   };
+
+  let transport: Transport | undefined;
+  let name: string | undefined;
+  const destinations = new Map<Transport, number>();
+  const prepareFields = (
+    context: PopupContext,
+    step: number,
+    selectedTransport: Transport,
+    fields: Fields,
+  ) => {
+    if (edit.action === 'add' && name !== undefined && fields.target !== undefined) {
+      showReview(context, step, {
+        action: 'add',
+        name,
+        transport: selectedTransport,
+        ...fields,
+        target: fields.target,
+      });
+    } else if (edit.action === 'edit') {
+      showReview(context, step, { action: 'edit', selection: edit.selection, ...fields });
+    }
+  };
+
+  const addTimeout = (back: number, selectedTransport: Transport, fields: () => Fields): number => {
+    const lines = [
+      'Connection deadline in milliseconds. Use a whole number from 1 to ' +
+        String(MCP_CONNECT_TIMEOUT_CEILING_MS) +
+        '.',
+      ...(edit.action === 'edit' && edit.connectTimeoutMs !== undefined
+        ? [
+            'Leave blank to keep ' + String(edit.connectTimeoutMs) + ' ms.',
+            'Type default to use the transport default.',
+          ]
+        : ['Leave blank to use the transport default.']),
+    ];
+    const timeout = addStep(textStep('Timeout', lines, back), (context, _row, text) => {
+      const value = text?.trim() ?? '';
+      const parsed = /^[0-9]+$/u.test(value)
+        ? McpConnectTimeoutSchema.safeParse(Number(value))
+        : undefined;
+      if (value !== '' && value !== 'default' && parsed?.success !== true) {
+        context.notify('Enter a valid timeout in milliseconds or type default.');
+        return;
+      }
+      prepareFields(context, review, selectedTransport, {
+        ...fields(),
+        ...(parsed?.success === true ? { connectTimeoutMs: parsed.data } : {}),
+        ...(value === 'default' ? { connectTimeoutMs: null } : {}),
+      });
+    });
+    const review = newReview(timeout);
+    return timeout;
+  };
+
+  const addConnection = (selectedTransport: Transport, back: number | undefined): number => {
+    const localProgram = selectedTransport === 'stdio';
+    const websocket = selectedTransport === 'websocket';
+    let target: string | undefined;
+    let next: number;
+    const keep =
+      edit.action === 'edit'
+        ? ['Current: ' + edit.connection, 'Leave blank to keep this destination.']
+        : [];
+    const destination = addStep(
+      textStep(
+        localProgram ? 'Executable' : 'Server URL',
+        [
+          localProgram
+            ? 'Use an executable name or path. Arguments go on the next step.'
+            : websocket
+              ? 'Use a local ws:// or wss:// URL and its full path.'
+              : 'Use the full HTTPS server URL. A local HTTP endpoint needs approval.',
+          ...keep,
+        ],
+        back,
+      ),
+      (context, _row, text) => {
+        const value = text?.trim() ?? '';
+        if (value === '' && edit.action !== 'edit') {
+          context.notify(
+            localProgram ? 'Enter an executable name or path.' : 'Enter a server URL.',
+          );
+          return;
+        }
+        if (containsCredentialText(value)) {
+          context.notify('Keep credential values out of the registration.');
+          return;
+        }
+        if (selectedTransport === 'stdio') {
+          target = value || undefined;
+          context.goToStep(next);
+          return;
+        }
+        if (value === '') {
+          target = undefined;
+          context.goToStep(edit.action === 'edit' && edit.localEndpoint ? local : next);
+          return;
+        }
+        try {
+          if (!(websocket ? /^wss?:\/\//iu : /^https?:\/\//iu).test(value))
+            throw new CliError('invalid_invocation', 'Unsupported URL scheme.');
+          const endpoint = assertSafeNetworkEndpoint(
+            'registration',
+            value,
+            selectedTransport,
+            true,
+          );
+          target = value;
+          if (endpoint === undefined) {
+            context.goToStep(next);
+          } else {
+            context.setContent(local, {
+              kind: 'list',
+              lead: 'Allow this exact local endpoint. The registration still needs a separate test.',
+              rows: [{ id: 'allow', label: 'Allow local endpoint', detail: value }],
+            });
+            context.goToStep(local);
+          }
+        } catch (error) {
+          if (!(error instanceof CliError)) throw error;
+          context.notify(
+            websocket
+              ? 'Use a local WebSocket URL without embedded credentials.'
+              : 'Use HTTPS, or an allowed local URL without embedded credentials.',
+          );
+        }
+      },
+    );
+    const targetFields = (): Fields => (target === undefined ? {} : { target });
+    if (localProgram) {
+      let args: readonly string[] | undefined;
+      let environment: Readonly<Record<string, string>> | undefined;
+      next = addStep(
+        textStep(
+          'Arguments',
+          [
+            'Use a JSON list for arguments, such as ["serve", "--stdio"].',
+            edit.action === 'edit'
+              ? 'Leave blank to keep the current list, or use [] to clear it.'
+              : 'Leave blank when the program takes no arguments.',
+            'Do not enter credentials as arguments.',
+          ],
+          destination,
+        ),
+        (context, _row, text) => {
+          const value = text?.trim() ?? '';
+          args = value === '' ? undefined : readArgs(value);
+          if (value !== '' && args === undefined) {
+            context.notify('Use a JSON list of argument strings without credentials.');
+            return;
+          }
+          context.goToStep(references);
+        },
+      );
+      const references = addStep(
+        textStep(
+          'Environment',
+          [
+            'Map variable names to saved secret names, such as {"TOKEN":"my-reference"}.',
+            edit.action === 'edit'
+              ? 'Leave blank to keep references, or use {} to clear them.'
+              : 'Leave blank if the program needs none. Store values separately.',
+          ],
+          next,
+        ),
+        (context, _row, text) => {
+          const value = text?.trim() ?? '';
+          environment = value === '' ? undefined : readEnvironmentReferences(value);
+          if (value !== '' && environment === undefined) {
+            context.notify('Use variable names and saved secret names in a JSON object.');
+            return;
+          }
+          context.goToStep(timeout);
+        },
+      );
+      const timeout = addTimeout(references, selectedTransport, () => ({
+        ...targetFields(),
+        ...(args === undefined ? {} : { args }),
+        ...(environment === undefined ? {} : { stdioEnvironment: environment }),
+      }));
+      return destination;
+    }
+    const local = addStep(
+      {
+        name: 'Local access',
+        back: destination,
+        content: {
+          kind: 'list',
+          lead: 'Keep this registration’s local endpoint approval.',
+          rows: [{ id: 'allow', label: 'Allow local endpoint' }],
+        },
+        enter: 'allow',
+      },
+      (context, row) => {
+        if (row?.id === 'allow') context.goToStep(localTimeout);
+      },
+    );
+    const localTimeout = addTimeout(local, selectedTransport, () => ({
+      ...targetFields(),
+      allowLocalEndpoint: true,
+      ...(edit.action === 'edit' && target !== undefined ? { bearerSecret: null } : {}),
+    }));
+    let credential: string | null | undefined;
+    next = websocket
+      ? local
+      : addStep(
+          textStep(
+            'Credential reference',
+            [
+              'Use a saved Bearer credential name, such as team-mcp.',
+              edit.action === 'edit'
+                ? 'Leave blank to keep the reference, or use - to remove it.'
+                : 'Leave blank for no authentication. Store credential values separately.',
+            ],
+            destination,
+          ),
+          (context, _row, text) => {
+            const value = text?.trim() ?? '';
+            if (
+              value !== '' &&
+              !(edit.action === 'edit' && value === '-') &&
+              (!McpBearerSecretNameSchema.safeParse(value).success ||
+                containsCredentialText(value) ||
+                (target !== undefined &&
+                  (!permitsMcpNetworkBearer(selectedTransport, target, undefined) ||
+                    /[?#]/u.test(target))))
+            ) {
+              context.notify('Use a saved name with a public HTTPS URL and no query or fragment.');
+              return;
+            }
+            credential = value === '' ? undefined : value === '-' ? null : value;
+            context.goToStep(timeout);
+          },
+        );
+    const timeout = websocket
+      ? localTimeout
+      : addTimeout(next, selectedTransport, () => ({
+          ...targetFields(),
+          ...(target === undefined ? {} : { allowLocalEndpoint: false }),
+          ...(credential === undefined ? {} : { bearerSecret: credential }),
+        }));
+    return destination;
+  };
+
+  let initial: { step: number; request: McpRegistrationDraftRequest } | undefined;
+  if (edit.action === 'add') {
+    addStep(
+      {
+        name: 'Transport',
+        content: { kind: 'list', lead: 'How does the MCP server connect?', rows: transports },
+        enter: 'choose',
+      },
+      (context, row) => {
+        transport = transports.find(({ id }) => id === row?.id)?.id;
+        if (transport !== undefined) context.goToStep(nameStep);
+      },
+    );
+    const nameStep = addStep(
+      textStep('Registration name', ['Choose a name you will use to find this server.'], 0),
+      (context, _row, text) => {
+        const value = text?.trim() ?? '';
+        if (!validMcpRegistrationName(value)) {
+          context.notify('Enter a visible registration name up to 128 characters.');
+          return;
+        }
+        name = value;
+        const next = transport === undefined ? undefined : destinations.get(transport);
+        if (next !== undefined) context.goToStep(next);
+      },
+    );
+    for (const { id } of transports) destinations.set(id, addConnection(id, nameStep));
+  } else if (edit.action === 'edit') addConnection(edit.transport, undefined);
+  else if (edit.action === 'copy') {
+    const step = addStep(
+      textStep('Registration name', ['Choose a new name for the operator copy.'], undefined),
+      (context, _row, text) => {
+        const value = text?.trim() ?? '';
+        if (!validMcpRegistrationName(value)) {
+          context.notify('Enter a visible registration name up to 128 characters.');
+          return;
+        }
+        showReview(context, review, { action: 'copy', selection: edit.selection, name: value });
+      },
+    );
+    const review = newReview(step);
+  } else
+    initial = {
+      step: newReview(undefined),
+      request: { action: edit.action, selection: edit.selection },
+    };
+
   const opened = parent.openChild(
     {
       id: 'mcp-registration-edit',
-      title: edit.action === 'add' ? 'Add MCP server' : 'MCP registration',
-      origin,
-      initialStep:
+      title:
         edit.action === 'add'
-          ? TRANSPORT
+          ? 'Add MCP server'
           : edit.action === 'edit'
-            ? TARGET
-            : edit.action === 'copy'
-              ? NAME
-              : REVIEW,
-      steps: [
-        { name: 'Transport', content: { kind: 'list', rows: transports }, enter: 'choose' },
-        {
-          name: 'Name',
-          ...(edit.action === 'copy' ? {} : { back: TRANSPORT }),
-          content: report([
-            edit.action === 'copy' ? 'New operator registration name' : 'Registration name',
-          ]),
-          textEntry: true,
-          enter: 'continue',
-          deliberateEnter: true,
-        },
-        {
-          name: 'Connection',
-          ...(edit.action === 'add' ? { back: NAME } : {}),
-          content: formattedTarget(),
-          textEntry: true,
-          enter: 'continue',
-          deliberateEnter: true,
-        },
-        {
-          name: 'Arguments',
-          back: TARGET,
-          content: report([
-            'Arguments',
-            'Enter a JSON list such as ["serve", "--stdio"]. Leave empty to omit arguments.',
-          ]),
-          textEntry: true,
-          deliberateEnter: true,
-          enter: 'review',
-        },
-        {
-          name: 'Credential reference',
-          back: TARGET,
-          content: report([]),
-          textEntry: true,
-          enter: 'review',
-          deliberateEnter: true,
-        },
-        {
-          name: 'Connection options',
-          back: CREDENTIAL,
-          content: report([
-            'Optional JSON settings. Leave blank to keep current values.',
-            ...(transport === 'stdio'
-              ? []
-              : ['Set "allowLocalEndpoint": true to opt into a literal loopback URL.']),
-            'Set "connectTimeoutMs" to a deadline in milliseconds or null to clear it.',
-          ]),
-          textEntry: true,
-          enter: 'review',
-          deliberateEnter: true,
-        },
-        {
-          name: 'Review',
-          ...(edit.action === 'add' || edit.action === 'edit'
-            ? { back: CONNECTION_OPTIONS }
-            : edit.action === 'copy'
-              ? { back: NAME }
-              : {}),
-          content: report([]),
-          holds: 'chord',
-          chordOnDemand: true,
-          chord: { verb: 'save' },
-          enter: 'review',
-        },
-      ],
+            ? 'Edit MCP connection'
+            : 'MCP registration',
+      origin,
+      rail: 'path',
+      steps,
     },
     {
       enter: (context, row, text) => {
         const step = context.stepIndex();
-        if (step === REVIEW) {
-          if (selected !== undefined && context.reportRead()) {
-            context.setContent(REVIEW, report(['Save reviewed change?']), [], false);
-            context.armReviewedChord();
-          }
-          return;
-        }
-        if (step === TRANSPORT) {
-          transport = transports.find(({ id }) => id === row?.id)?.id;
-          if (transport !== undefined) context.goToStep(NAME);
-          return;
-        }
-        if (step === NAME) {
-          name = text?.trim();
-          if (name === undefined || name.length === 0) {
-            context.notify('Enter a registration name.');
-            return;
-          }
-          if (edit.action === 'copy') {
-            showReview(context, { action: 'copy', name, selection: edit.selection });
-            return;
-          }
-          context.setContent(TARGET, formattedTarget());
-          context.goToStep(TARGET);
-          return;
-        }
-        const nextCredential = () => {
-          context.setContent(
-            CREDENTIAL,
-            report(
-              transport === 'stdio'
-                ? [
-                    'Optional stdio references, as a JSON object of environment variable names to secret names.',
-                    'Use {} to clear references or leave blank to keep the current fields.',
-                  ]
-                : [
-                    'Optional bearer credential name. Enter - to remove the reference or leave blank to keep the current fields.',
-                  ],
-            ),
-          );
-          context.goToStep(CREDENTIAL);
-        };
-        if (step === TARGET) {
-          target = text?.trim();
-          if (target === undefined || target.length === 0) {
-            context.notify('Enter the connection destination.');
-            return;
-          }
-          if (transport === 'stdio') context.goToStep(ARGS);
-          else nextCredential();
-          return;
-        }
-        if (step === ARGS) {
-          const edited = text?.trim() ?? '';
-          args = edit.action === 'add' || context.entryEdited() ? readArgs(edited) : undefined;
-          if (edited.length > 0 && args === undefined) {
-            context.notify('Enter a JSON list of argument strings.');
-            return;
-          }
-          nextCredential();
-          return;
-        }
-        if (target === undefined || transport === undefined) return;
-        if (step === CONNECTION_OPTIONS) {
-          const checked = parseOptions(text?.trim() ?? '');
-          if (checked?.success !== true) {
-            context.notify('Review the optional JSON connection settings.');
-            return;
-          }
-          const { allowLocalEndpoint, connectTimeoutMs } = checked.data;
-          const fields = {
-            target,
-            ...(args === undefined ? {} : { args }),
-            ...credentials,
-            ...(allowLocalEndpoint === undefined ? {} : { allowLocalEndpoint }),
-            ...(connectTimeoutMs === undefined ? {} : { connectTimeoutMs }),
-          };
-          if (edit.action === 'add' && name !== undefined)
-            showReview(context, { action: 'add', name, transport, ...fields });
-          if (edit.action === 'edit')
-            showReview(context, { action: 'edit', selection: edit.selection, ...fields });
-          return;
-        }
-        if (step !== CREDENTIAL) return;
-        const reference = text?.trim() ?? '';
-        credentials = {};
-        if (reference.length > 0) {
-          if (transport === 'stdio') {
-            const env = readEnvironmentReferences(reference);
-            if (env === undefined) {
-              context.notify('Enter a JSON object of environment variable names to secret names.');
-              return;
-            }
-            credentials = { stdioEnvironment: env };
-          } else {
-            if (reference !== '-' && !/^[A-Za-z0-9._-]{1,64}$/u.test(reference)) {
-              context.notify('Enter a referenced secret name.');
-              return;
-            }
-            credentials = { bearerSecret: reference === '-' ? null : reference };
-          }
-        }
-        context.goToStep(CONNECTION_OPTIONS);
+        if (step !== undefined) answers.get(step)?.(context, row, text);
       },
       chord: (context) => {
         const change = selected;
+        const step = reviewStep;
         selected = undefined;
-        if (change === undefined || context.stepIndex() !== REVIEW) return;
+        if (change === undefined || step === undefined || context.stepIndex() !== step) return;
         try {
           const result = change.publish(() => context.signal.throwIfAborted());
           context.close(
@@ -358,21 +529,37 @@ export function openMcpRegistrationEditor(
         } catch (error) {
           if (error instanceof McpRegistrationRestrictedError) {
             context.close(
-              `Registration save failed after MCP authority was ${error.attachmentDisposition}. Review current authority.`,
+              'Registration save failed after MCP authority was ' +
+                error.attachmentDisposition +
+                '. Review current authority.',
             );
             refresh(change.namespace);
             return;
           }
-          context.notify(
-            'The registration changed or could not be saved. Reload and review again.',
+          if (error instanceof ConfigRevisionChangedError && reviewRequest !== undefined) {
+            showReview(context, step, reviewRequest);
+            context.notify('Config changed. Review the updated preview.');
+            return;
+          }
+          if (!connectionRefused(error)) throw error;
+          context.setContent(
+            step,
+            report([
+              'Save could not finish. Go back to revise the registration or close and retry.',
+            ]),
+            [],
+            false,
           );
         }
       },
       stepChanged: (_context, from) => {
-        if (from === REVIEW) selected = undefined;
+        if (from !== reviewStep) return;
+        generation += 1;
+        selected = undefined;
+        reviewRequest = undefined;
       },
     },
   );
-  if (opened.opened && edit.action !== 'add' && edit.action !== 'edit' && edit.action !== 'copy')
-    showReview(opened.context, { action: edit.action, selection: edit.selection });
+  if (opened.opened && initial !== undefined)
+    showReview(opened.context, initial.step, initial.request);
 }

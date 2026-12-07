@@ -45,7 +45,7 @@ export type McpRegistrationDraftRequest =
   | {
       readonly action: 'edit';
       readonly selection: McpRegistrationSelection;
-      readonly target: string;
+      readonly target?: string;
       readonly args?: readonly string[];
       readonly bearerSecret?: string | null;
       readonly stdioEnvironment?: Readonly<Record<string, string>>;
@@ -119,6 +119,15 @@ export function describeMcpRegistrationImpact(
   ];
 }
 
+export function validMcpRegistrationName(name: string): boolean {
+  return (
+    name.length > 0 &&
+    name.length <= 128 &&
+    !/[\p{Cc}\p{Cf}]/u.test(name) &&
+    !containsCredentialText(name)
+  );
+}
+
 export function prepareMcpRegistrationReview(
   context: McpRegistrationContext,
   request: McpRegistrationDraftRequest,
@@ -131,13 +140,7 @@ export function prepareMcpRegistrationReview(
     'selection' in request ? findMcpSelection(context, request.selection) : undefined;
   if ('selection' in request && request.action !== 'copy' && previous?.source !== 'operator')
     throw new ConfigWriteRefusedError();
-  if (
-    'name' in request &&
-    (request.name.length === 0 ||
-      request.name.length > 128 ||
-      /[\p{Cc}\p{Cf}]/u.test(request.name) ||
-      containsCredentialText(request.name))
-  )
+  if ('name' in request && !validMcpRegistrationName(request.name))
     throw new CliError('invalid_invocation', 'Use a visible, non-empty MCP registration name.');
   let change: McpRegistrationChange;
   if (request.action === 'copy') {
@@ -183,8 +186,13 @@ export function prepareMcpRegistrationReview(
         : {}),
       ...(request.stdioEnvironment === undefined ? {} : { env: request.stdioEnvironment }),
       ...(transport === 'stdio'
-        ? { command: request.target, ...(request.args === undefined ? {} : { args: request.args }) }
-        : { url: request.target }),
+        ? {
+            ...(request.target === undefined ? {} : { command: request.target }),
+            ...(request.args === undefined ? {} : { args: request.args }),
+          }
+        : request.target === undefined
+          ? {}
+          : { url: request.target }),
     });
     if (!candidate.success)
       throw new CliError('invalid_invocation', 'Review the MCP registration fields.');
@@ -203,7 +211,7 @@ export function prepareMcpRegistrationReview(
     lines: [
       `${request.action} · ${safe.serverId} · operator · ${safe.transport}`,
       describeMcpConnection(row),
-      ...(row.allow_local_endpoint === true ? ['Allow the reviewed loopback endpoint.'] : []),
+      ...(row.allow_local_endpoint === true ? ['Allow the reviewed local endpoint.'] : []),
       ...(row.connect_timeout_ms === undefined
         ? []
         : ['Connection deadline: ' + row.connect_timeout_ms + ' ms']),
