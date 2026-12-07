@@ -1,7 +1,8 @@
 import { parseAgent, type AgentDefinition } from '@relavium/core';
-import type { LlmProviderId, ReasoningEffort } from '@relavium/shared';
+import { isBuiltInLlmProviderId, type LlmProviderId, type ReasoningEffort } from '@relavium/shared';
 
 import { KNOWN_PROVIDER_IDS, KNOWN_PROVIDERS } from '../engine/providers.js';
+import { CliError } from '../process/errors.js';
 import { sourceLabel } from '../process/source-label.js';
 import { resolveYamlSource } from '../workflows/resolve.js';
 import { buildDefaultChatAgent } from './default-agent.js';
@@ -55,6 +56,12 @@ export function defaultChatModel(
     opts.defaultProvider ??
     (hasKey === undefined ? undefined : KNOWN_PROVIDER_IDS.find((id) => hasKey(id))) ??
     'anthropic';
+  if (!isBuiltInLlmProviderId(provider)) {
+    throw new CliError(
+      'invalid_invocation',
+      'Select an exact model for the configured provider before starting chat.',
+    );
+  }
   return {
     model: KNOWN_PROVIDERS[provider].starterModel,
     provider,

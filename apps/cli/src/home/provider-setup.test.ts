@@ -235,7 +235,7 @@ describe('provider setup coordinator', () => {
     const f = fixture(['openai']);
     const resolver = {
       ...f.resolver,
-      availability: (id: 'anthropic' | 'openai' | 'gemini' | 'deepseek') =>
+      availability: (id: string) =>
         id === 'openai'
           ? {
               status: 'ineligible-custom-endpoint' as const,
@@ -463,7 +463,7 @@ describe('provider setup coordinator', () => {
     const KEYCHAIN_CARD = 'The OS keychain is unavailable, so a key cannot be stored.';
     const customEndpointResolver = (f: ReturnType<typeof fixture>) => ({
       ...f.resolver,
-      availability: (id: 'anthropic' | 'openai' | 'gemini' | 'deepseek') =>
+      availability: (id: string) =>
         id === 'anthropic'
           ? {
               status: 'ineligible-custom-endpoint' as const,

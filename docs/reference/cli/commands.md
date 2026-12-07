@@ -1714,12 +1714,19 @@ parts of the pair by the rules below. Configuration writes and Home defaults are
 and provider in the authored definition. To move a saved chat to another model, resume it and use `/models`, which discloses a provider
 change before sending the conversation to the new provider.
 
-Model selection uses the merged local catalog sources shared with `/models`. Membership is by provider and model id, with a
-case-insensitive model lookup. Locally cached provider discovery can supply models absent from the static catalog. Selection
-performs no refresh or live availability probe. Admitted refreshed metadata in the local database takes precedence over the
-file cache. When a model has catalog metadata, its provider owns the model's wire capabilities and catalog price. Live-only IDs
-can identify multiple providers. An authored price and history attribution apply to the selected provider's entry. A custom
-endpoint can back a known provider.
+Model selection uses the merged local catalog sources shared with `/models`. With an explicit `--provider`, the model
+argument is an opaque upstream ID, including internal slashes. The exact case-sensitive spelling takes precedence.
+
+In `--model` alone, `provider/model` can qualify a selection. Relavium checks whether the full spelling is an existing
+upstream ID. If both interpretations match, pass the intended `--provider` and exact upstream ID separately. Bare input
+prefers exact matches. It can fall back to the legacy case-insensitive lookup when that fold identifies a single stored
+spelling. The same compatibility rule applies within the explicit provider. The qualified short form uses exact spelling.
+
+Locally cached provider discovery can supply models absent from the static catalog. Selection performs no refresh or live
+availability probe. Admitted refreshed metadata in the local database takes precedence over the file cache. When a model
+has catalog metadata, its provider owns the model's wire capabilities and catalog price. Live-only IDs can identify multiple
+providers. An authored price and history attribution apply to the selected provider's entry. A custom endpoint can back a
+known provider.
 
 Each refusal exits `2` and sends a message to stderr. In `--json` that message is in the error envelope. The fixed semantic
 diagnostics omit supplied values. The parser can reject invalid grammar before semantic validation, using its normal
@@ -1731,8 +1738,12 @@ invocation diagnostic under [ADR-0110](../../decisions/0110-cli-diagnostics-and-
 | `--model` or `--provider` passed to a chat subcommand or the Home | Unsupported-option diagnostic |
 | `--model` has an empty or whitespace-only value | `chat: --model needs a model id.` |
 | `--provider` has an empty or whitespace-only value | `chat: --provider needs a provider id.` |
-| `--provider` names an id outside the CLI's known providers | `chat: unknown provider. List providers with relavium provider list.` |
-| Both flags are given and the catalog has no entry for that provider and model, or `--model` alone matches no known provider | `chat: no model matches this selection. List models with relavium models.` |
+| `--provider` names a provider outside the currently executable set | List provider connections or inspect the draft with `relavium provider explain <id>`. |
+| Both flags are given and this provider has no matching entry | Check case and spelling in `relavium models`. |
+| A slash-containing input matches both a full upstream ID and a qualified pair | Pass the intended provider with `--provider` and its exact upstream model ID. |
+| Bare input case-folds to more than one stored spelling | Use the exact ID and `--provider`. |
+| A qualified provider has no active connection and there is no legacy match | Check `relavium provider explain` or `relavium provider list`. |
+| `--model` alone has no model match | `chat: no model matches this selection. List models with relavium models.` |
 | Both flags match a catalog pair | Select that pair and require a usable key for its provider |
 | `--provider` alone | Select that provider's first-run starter model and require a usable key for the provider |
 | `--model` alone matches one provider | Select that pair and require a usable key for its provider |

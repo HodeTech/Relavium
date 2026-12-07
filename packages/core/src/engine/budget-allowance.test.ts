@@ -316,6 +316,7 @@ test('text-stream skips and inline-generate eligibility differ', () => {
 test('per-model capability remains authoritative only on official endpoint', () => {
   const p: CatalogModel = {
     ...price(),
+    provider: 'openai',
     modelId: 'review-capability',
     requestCapabilities: { toolCall: false },
   };

@@ -72,6 +72,20 @@ describe('resolveChatAgent', () => {
     expect(isCliError(caught)).toBe(true);
   });
 
+  it('preserves a paired default for a provider outside the built-ins', () => {
+    const selected = resolveChatAgent(undefined, {
+      cwd: dir,
+      homeDir: home,
+      projectConfigDir: undefined,
+      defaultModel: 'vendor/Exact-Model',
+      defaultProvider: 'example-relay',
+      hasKey: () => {
+        throw new Error('a saved pair does not inspect the starter keys');
+      },
+    });
+    expect(selected).toMatchObject({ provider: 'example-relay', model: 'vendor/Exact-Model' });
+  });
+
   it('falls back to DEFAULT_CHAT_MODEL when neither --agent nor [chat].default_model is set', () => {
     const agent = resolveChatAgent(undefined, {
       cwd: dir,
@@ -317,7 +331,7 @@ describe('resolveChatAgent', () => {
 
   it('surfaces an invalid .agent.yaml as a field-named AgentParseError (not a silent default or CliError)', () => {
     const path = join(dir, 'bad.agent.yaml');
-    writeFileSync(path, 'id: bad\nprovider: not-a-provider\nmodel: m\nsystem_prompt: x');
+    writeFileSync(path, 'id: bad\nprovider: Not/A-Provider\nmodel: m\nsystem_prompt: x');
     let caught: unknown;
     try {
       resolveChatAgent(path, {

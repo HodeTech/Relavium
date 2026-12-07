@@ -1,4 +1,4 @@
-import type { ProviderId } from '@relavium/llm';
+import type { BuiltInProviderId } from '@relavium/llm';
 import type { ManagerSkippedTool } from '@relavium/mcp';
 import type { McpServerRef } from '@relavium/shared';
 
@@ -39,7 +39,7 @@ export interface ProviderProbeDeps {
   /** The candidate provider ids to consider (default: every known provider, {@link KNOWN_PROVIDER_IDS}). Each is
    *  validated ONLY if its key actually resolves (keychain ∪ env) — the filter runs lazily INSIDE the probe so
    *  assembling the probe does no I/O (never reads a key until `/doctor --deep` runs). */
-  readonly candidateIds?: readonly ProviderId[];
+  readonly candidateIds?: readonly BuiltInProviderId[];
   /** Per-provider request bound (ms) — threaded to {@link validateProviderKey}; default there. */
   readonly timeoutMs?: number;
 }
@@ -51,7 +51,7 @@ export function buildProviderProbe(deps: ProviderProbeDeps): () => Promise<reado
     const candidates = deps.candidateIds ?? KNOWN_PROVIDER_IDS;
     // Resolve each candidate's key ONCE (keychain → env → skip). All reads happen here, lazily, when the probe
     // runs — never at assembly. A provider with no key is simply not configured, so it is skipped (not failed).
-    const configured: { readonly id: ProviderId; readonly key: string }[] = [];
+    const configured: { readonly id: BuiltInProviderId; readonly key: string }[] = [];
     for (const id of candidates) {
       deps.workOwner?.assertAdmitting();
       try {
@@ -68,7 +68,7 @@ export function buildProviderProbe(deps: ProviderProbeDeps): () => Promise<reado
 }
 
 async function probeProvider(
-  id: ProviderId,
+  id: BuiltInProviderId,
   key: string,
   deps: ProviderProbeDeps,
 ): Promise<DoctorCheck> {
@@ -96,7 +96,7 @@ async function probeProvider(
  * (`providerEndpointOrigin`, the resolver's pinned destination). The run is given exactly these and refuses anything else.
  */
 export interface ConsentTarget {
-  readonly providerId: ProviderId;
+  readonly providerId: BuiltInProviderId;
   readonly origin: string;
 }
 

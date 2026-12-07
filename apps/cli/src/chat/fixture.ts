@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 
 import {
   CapabilityFlagsSchema,
-  ProviderIdSchema,
+  BuiltInProviderIdSchema,
   StreamChunkSchema,
   type CapabilityFlags,
   type LlmProvider,
@@ -25,7 +25,7 @@ import { CliError } from '../process/errors.js';
 /** A cassette: the recorded `StreamChunk[]` per `provider.stream()` call, answered as `provider`. */
 export const CassetteSchema = z.object({
   schema_version: z.literal('2.0'),
-  provider: ProviderIdSchema,
+  provider: BuiltInProviderIdSchema,
   model: z.string().optional(),
   /** One entry per `stream()` call in the turn (call N → `calls[N]`); each is the ordered chunk list. */
   calls: z.array(z.array(StreamChunkSchema)),

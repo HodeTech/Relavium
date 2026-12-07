@@ -383,9 +383,26 @@ export const ENGINE_NODE_TYPES = [
 ] as const;
 export type EngineNodeType = (typeof ENGINE_NODE_TYPES)[number];
 
-/** The four supported LLM providers (the `LLMProvider` seam's closed id set). */
+/** Providers with a built-in adapter and default endpoint. */
 export const LLM_PROVIDERS = ['anthropic', 'openai', 'gemini', 'deepseek'] as const;
-export type LlmProviderId = (typeof LLM_PROVIDERS)[number];
+export type BuiltInLlmProviderId = (typeof LLM_PROVIDERS)[number];
+
+/** Validated provider identities may outlive their currently installed connection. */
+export type LlmProviderId = string;
+
+const builtInProviderIds: ReadonlySet<string> = new Set(LLM_PROVIDERS);
+
+export function isBuiltInLlmProviderId(id: string | undefined): id is BuiltInLlmProviderId {
+  return id !== undefined && builtInProviderIds.has(id);
+}
+
+export const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,31}$/u;
+const reservedProviderId =
+  /^(?:(?:relavium|builtin|host|system|mcp|secrets?)(?:-|$)|(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$)/u;
+
+export function isReservedProviderId(id: string): boolean {
+  return reservedProviderId.test(id);
+}
 
 /**
  * The normalized, provider-agnostic **reasoning-effort** tiers ([ADR-0066](../decisions/0066-normalized-reasoning-effort-control.md)).

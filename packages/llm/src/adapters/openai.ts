@@ -67,6 +67,7 @@ import type {
   MediaJobStatus,
   ModelListing,
   ProviderId,
+  BuiltInProviderId,
   StreamChunk,
   ToolChoice,
   ToolDef,
@@ -850,8 +851,8 @@ function toOpenAiMessages(
   }
 }
 
-function toOpenAiTool(toolDef: ToolDef, provider: ProviderId): OpenAI.ChatCompletionTool {
-  const wire = toWire(toolDef, provider);
+function toOpenAiTool(toolDef: ToolDef): OpenAI.ChatCompletionTool {
+  const wire = toWire(toolDef, 'openai');
   if (!('function' in wire)) {
     throw new Error('unreachable: the OpenAI wire shape always carries a function');
   }
@@ -931,7 +932,7 @@ function buildCommonBody(
     messages,
   };
   if (req.tools !== undefined) {
-    body.tools = req.tools.map((tool) => toOpenAiTool(tool, provider));
+    body.tools = req.tools.map(toOpenAiTool);
   }
   if (req.toolChoice !== undefined) {
     body.tool_choice = toOpenAiToolChoice(req.toolChoice);
@@ -1400,7 +1401,7 @@ async function* streamChunks(
 // --- The adapter -----------------------------------------------------------------------------
 
 /** The two provider ids the OpenAI-compatible adapter can serve (a strict subset of `ProviderId`). */
-type OpenAiProviderId = Extract<ProviderId, 'openai' | 'deepseek'>;
+type OpenAiProviderId = Extract<BuiltInProviderId, 'openai' | 'deepseek'>;
 
 /** Dependencies the conformance replayer / tests inject (and the provider id + base URL selector). */
 export interface OpenAiAdapterDeps {

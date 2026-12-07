@@ -11,7 +11,9 @@ import {
   temperatureSchema,
 } from './common.js';
 import {
+  isReservedProviderId,
   LLM_PROVIDERS,
+  PROVIDER_ID_PATTERN,
   MCP_CONNECT_TIMEOUT_CEILING_MS,
   REASONING_EFFORTS,
   RETRYABLE_ERROR_CODES,
@@ -31,8 +33,13 @@ import { SessionContextLiteralsSchema } from './session-context-data.js';
  * error, not a silently stripped field (ADR-0023).
  */
 
-/** The supported provider id (the `LLMProvider` seam's closed set). */
-export const ProviderSchema = z.enum(LLM_PROVIDERS);
+export const BuiltInProviderSchema = z.enum(LLM_PROVIDERS);
+
+/** The authored and durable syntax for an ID. The host resolves connection eligibility. */
+export const ProviderSchema = z
+  .string()
+  .regex(PROVIDER_ID_PATTERN, 'Use 2–32 lowercase ASCII letters, digits or hyphens.')
+  .refine((id) => !isReservedProviderId(id), 'Choose an ID outside the reserved namespaces.');
 
 /** Backoff curve for `retry` and for engine-side retry config. */
 export const BackoffStrategySchema = z.enum(['linear', 'exponential']);

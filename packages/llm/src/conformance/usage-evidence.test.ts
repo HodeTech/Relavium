@@ -4,15 +4,21 @@ import { createAnthropicAdapter } from '../adapters/anthropic.js';
 import { createGeminiAdapter } from '../adapters/gemini.js';
 import { createOpenAiAdapter } from '../adapters/openai.js';
 import { FallbackChain, type AttemptRecord } from '../fallback-chain.js';
-import type { LlmProvider, LlmRequest, ProviderId, StreamChunk, LlmResult } from '../types.js';
+import type {
+  LlmProvider,
+  LlmRequest,
+  BuiltInProviderId,
+  StreamChunk,
+  LlmResult,
+} from '../types.js';
 
 const key = 'offline-w8-evidence';
-const providers: readonly ProviderId[] = ['openai', 'deepseek', 'anthropic', 'gemini'];
-const request = (provider: ProviderId): LlmRequest => ({
+const providers: readonly BuiltInProviderId[] = ['openai', 'deepseek', 'anthropic', 'gemini'];
+const request = (provider: BuiltInProviderId): LlmRequest => ({
   model: provider === 'gemini' ? 'gemini-2.5-flash' : `w8-evidence-${provider}`,
   messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
 });
-const zeros: Record<ProviderId, Record<string, unknown>> = {
+const zeros: Record<BuiltInProviderId, Record<string, unknown>> = {
   openai: { prompt_tokens: 0, completion_tokens: 0, prompt_tokens_details: { cached_tokens: 0 } },
   deepseek: {
     prompt_tokens: 0,
@@ -37,7 +43,7 @@ function sse(data: unknown, event?: string): string {
   return `${event === undefined ? '' : `event: ${event}\n`}data: ${JSON.stringify(data)}\n\n`;
 }
 function response(
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   streaming: boolean,
   usage: unknown,
   terminal = true,
@@ -111,7 +117,7 @@ function response(
     headers: { 'content-type': streaming ? 'text/event-stream' : 'application/json' },
   });
 }
-function adapter(provider: ProviderId, fetch: typeof globalThis.fetch): LlmProvider {
+function adapter(provider: BuiltInProviderId, fetch: typeof globalThis.fetch): LlmProvider {
   if (provider === 'anthropic') return createAnthropicAdapter({ fetch });
   if (provider === 'gemini') {
     vi.stubGlobal('fetch', fetch);
@@ -259,7 +265,7 @@ describe('native usage evidence through actual offline SDK HTTP', () => {
   });
   for (const provider of providers)
     it(`${provider}: truncation preserves trustworthy observed quantities`, async () => {
-      const observed: Record<ProviderId, Record<string, unknown>> = {
+      const observed: Record<BuiltInProviderId, Record<string, unknown>> = {
         openai: {
           prompt_tokens: 14,
           completion_tokens: 7,

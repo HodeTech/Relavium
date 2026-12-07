@@ -8,7 +8,7 @@ import { inertLegendText, keyToken } from '../render/tui/legend.js';
 import { authorLine } from '../render/tui/run-card-model.js';
 import { foldLineSeparators } from '../popups/frame-model.js';
 import type { ProviderStore } from '@relavium/db';
-import type { ProviderId } from '@relavium/llm';
+import type { BuiltInProviderId } from '@relavium/llm';
 
 import { runProviderCommand } from '../commands/provider.js';
 import type { PreparedConfigWrite } from '../config/write.js';
@@ -131,7 +131,7 @@ export interface NativeOnboarding {
   readonly flow: NativePromptFlow;
   readonly signal: AbortSignal;
   readonly assertAdmitting: () => void;
-  readonly endpointContext: (id: ProviderId) => string;
+  readonly endpointContext: (id: BuiltInProviderId) => string;
   /** Only a first usable-source setup chooses a starter; key maintenance preserves model preferences. */
   readonly selectStarterDefault?: boolean;
   readonly surface?: SetupSurface;
@@ -142,7 +142,7 @@ export interface NativeOnboarding {
 /** The setup's ports besides its prompts ({@link NativeOnboarding}): the keychain-write path, the resolver, the default-model writer. */
 export interface OnboardingDeps {
   readonly workOwner?: SessionWorkOwner;
-  readonly initialProvider?: ProviderId;
+  readonly initialProvider?: BuiltInProviderId;
   readonly store: ProviderStore;
   readonly keychain: KeychainStore;
   readonly resolver: ProviderResolver;
@@ -152,7 +152,7 @@ export interface OnboardingDeps {
    *  model whose key was just stored, and persisting the provider means that first chat skips id inference. */
   readonly writeDefaultModel: (
     modelId: string,
-    provider: ProviderId,
+    provider: BuiltInProviderId,
     assertAdmitting?: () => void,
     /**
      * The setup run's own view of the write the host prepares (MVP-11 unit 6, W7 item 5): a global config this run created a moment before
@@ -169,7 +169,7 @@ export interface OnboardingDeps {
    * abandoned (the person stepped back out of it with `Esc`, or left the setup): the check should stop, and its answer is never read.
    */
   readonly validate?: (
-    id: ProviderId,
+    id: BuiltInProviderId,
     key: string,
     signal?: AbortSignal,
   ) => Promise<ProviderKeyValidation>;
@@ -241,10 +241,10 @@ function isKeychainDown(err: unknown): boolean {
 /** The real key check: the bounded, key-redacted probe against the provider's starter model (a stub resolver with no adapter passes). */
 function defaultValidate(
   deps: OnboardingDeps,
-): (id: ProviderId, key: string, signal?: AbortSignal) => Promise<ProviderKeyValidation> {
+): (id: BuiltInProviderId, key: string, signal?: AbortSignal) => Promise<ProviderKeyValidation> {
   return async (id, k, signal) => {
     const adapter = deps.resolver.resolveProvider(id);
-    // A NON-PRODUCTION path only: the real `createProviderResolver` returns an adapter for every `ProviderId`, so
+    // A NON-PRODUCTION path only: the real `createProviderResolver` returns an adapter for every `BuiltInProviderId`, so
     // this `undefined` branch is reachable ONLY by a test stub (`resolveProvider: () => undefined`). There it
     // can't probe, so it treats the key as ok to avoid blocking the scripted flow; in production every first-run
     // key is genuinely probed, so the "Verified and stored" copy is never shown for an un-probed key.
@@ -351,7 +351,7 @@ export const FIRST_RUN_SENTENCE = 'A model provider is needed to start chatting.
  * changes it; `providerEndpointOrigin`: an `https:` origin exactly, scheme and port included, the same words the doctor's deep-tier consent
  * uses), scrubbed, or a fixed phrase when the resolver cannot say (never the provider's known URL alone).
  */
-export function keyDestinationHost(resolver: ProviderResolver, id: ProviderId): string {
+export function keyDestinationHost(resolver: ProviderResolver, id: BuiltInProviderId): string {
   const origin = providerEndpointOrigin(resolver, id);
   const shown = origin === undefined ? '' : scrubSetupText(origin);
   return shown === '' ? UNKNOWN_KEY_HOST : shown;
@@ -433,7 +433,7 @@ function leaveSetup(
  */
 async function chooseProvider(
   run: NativeRun,
-): Promise<ProviderId | Extract<LeftSetup, { readonly kind: 'skipped' | 'cancelled' }>> {
+): Promise<BuiltInProviderId | Extract<LeftSetup, { readonly kind: 'skipped' | 'cancelled' }>> {
   const prompts = run.native.stages?.provider ?? run.native.flow;
   const picked = await prompts.select({
     message: 'Which provider?',
@@ -456,7 +456,7 @@ async function chooseProvider(
  */
 async function keyStep(
   run: NativeRun,
-  provider: ProviderId,
+  provider: BuiltInProviderId,
 ): Promise<Exclude<KeyOutcome, { readonly kind: 'again' }>> {
   const prompts = run.native.stages?.key ?? run.native.flow;
   const words = {
@@ -487,7 +487,7 @@ const STEPPED_BACK = Symbol('the key check was stepped back out of');
 async function checkKey(
   run: NativeRun,
   prompts: SetupPrompts,
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   key: string,
   words: { readonly name: string; readonly host: string },
 ): Promise<KeyOutcome> {
@@ -516,7 +516,7 @@ async function checkKey(
 async function checkOnce(
   run: NativeRun,
   prompts: SetupPrompts,
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   key: string,
   words: { readonly name: string; readonly host: string },
 ): Promise<ProviderKeyValidation | typeof STEPPED_BACK> {
@@ -537,7 +537,7 @@ async function checkOnce(
  */
 function runCheck(
   run: NativeRun,
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   key: string,
   stop: AbortSignal,
 ): Promise<ProviderKeyValidation> {
@@ -601,7 +601,7 @@ async function report(
 /** Store the key (the tested `provider set-key` path, unchanged), then choose the starter default and report. */
 async function storeKey(
   run: NativeRun,
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   keyToStore: string,
   verified: boolean,
 ): Promise<NativeSetupResult> {
@@ -694,7 +694,7 @@ async function storeKey(
 /** The key could not be stored: the keychain was unreachable (the variable is the way to use it anyway), or the store failed otherwise. */
 async function reportStoreFault(
   run: NativeRun,
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   name: string,
   keychainDown: boolean,
 ): Promise<NativeSetupResult> {
@@ -746,7 +746,7 @@ interface StoredWords {
   readonly interrupted: string;
 }
 
-function storedWords(provider: ProviderId, verified: boolean): StoredWords {
+function storedWords(provider: BuiltInProviderId, verified: boolean): StoredWords {
   const displayName = providerDisplayName(provider);
   const name = scrubSetupText(displayName);
   const starterModel = KNOWN_PROVIDERS[provider].starterModel;
@@ -816,7 +816,7 @@ const STARTER_WORDS: Record<
  */
 async function chooseStarter(
   run: NativeRun,
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   verified: boolean,
 ): Promise<NativeSetupResult> {
   const words = storedWords(provider, verified);

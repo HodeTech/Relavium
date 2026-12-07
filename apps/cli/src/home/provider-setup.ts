@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 
-import type { ProviderId } from '@relavium/llm';
+import type { BuiltInProviderId } from '@relavium/llm';
 import type { GlobalConfig } from '@relavium/shared';
 
 import { ConfigError } from '../config/errors.js';
@@ -67,7 +67,7 @@ export interface ProviderSetupDeps {
   readonly globalConfigIsDefault?: boolean;
   readonly home: string;
   readonly assertAdmitting: () => void;
-  readonly endpointContext: (id: ProviderId) => string;
+  readonly endpointContext: (id: BuiltInProviderId) => string;
   /** Paint any rewrite notice before calling publish; return its result even after a late cancellation. */
   readonly publishPreference: (
     prepared: PreparedConfigWrite,
@@ -410,7 +410,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
      * step that opened it (the default), or, on the automatic first run where it is the first step, the skip.
      */
     async function manual(
-      id?: ProviderId,
+      id?: BuiltInProviderId,
       exit: StepExit = fromList,
     ): Promise<ProviderSetupOutcome | Back> {
       assertAdmitting();
@@ -507,7 +507,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
 
     /** A keychain that is down: the automatic offer of a person who already acknowledged it only says how to retry; any other asks. */
     const settleKeychainDown = async (
-      id: ProviderId,
+      id: BuiltInProviderId,
       exit: StepExit,
     ): Promise<ProviderSetupOutcome | Back> => {
       if (mode === 'automatic' && reminder.acknowledged)
@@ -524,7 +524,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
 
     /** A key that already works: say so, and offer to replace it. */
     const settleUsable = async (
-      id: ProviderId,
+      id: BuiltInProviderId,
       availability: Parameters<typeof providerKeyAvailabilityMessage>[1],
     ): Promise<ProviderSetupOutcome | Back> => {
       flow.note(

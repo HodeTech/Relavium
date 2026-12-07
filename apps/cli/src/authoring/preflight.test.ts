@@ -10,7 +10,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseWorkflow } from '@relavium/core';
 import {
   createClient,
@@ -18,6 +18,7 @@ import {
   createProviderStore,
   runMigrations,
 } from '@relavium/db';
+import { createProviderResolver } from '../engine/providers.js';
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 
 import { prepareAuthoredWorkflow, withAuthoringFacts } from './preflight.js';
@@ -69,6 +70,31 @@ workflow:
   it('checks the resolved tool grant through the same run pre-flight', () => {
     writeFileSync(agent, content + 'tools: [notify]\n');
     expect(() => prepareAuthoredWorkflow(workflow(), source, home)).toThrow(/notify/);
+  });
+
+  it('keeps an external provider and exact model in authoring without borrowing official facts', () => {
+    const customProvider = 'example-relay';
+    writeFileSync(
+      agent,
+      content.replace('fixture-model', 'vendor/Exact-Model').replace('anthropic', customProvider),
+    );
+    const authored = prepareAuthoredWorkflow(workflow(), source, home);
+    expect(authored.definition.workflow.agents).toEqual([
+      expect.objectContaining({ provider: customProvider, model: 'vendor/Exact-Model' }),
+    ]);
+
+    const get = vi.fn(() => null);
+    const providers = createProviderResolver({}, { get, set: vi.fn(), delete: vi.fn(() => false) });
+    withAuthoringFacts(
+      home,
+      (facts) => {
+        expect(facts.maxOutputTokens?.('openai', 'gpt-5.5')).toBeGreaterThan(0);
+        expect(facts.maxOutputTokens?.(customProvider, 'gpt-5.5')).toBeUndefined();
+        expect(facts.verifiedTextChatRoute?.(customProvider, 'gpt-5.5')).toBe(false);
+      },
+      providers,
+    );
+    expect(get).not.toHaveBeenCalled();
   });
 
   it('keeps the offline catalog read side effect free', () => {

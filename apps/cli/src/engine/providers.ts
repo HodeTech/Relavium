@@ -10,9 +10,10 @@ import {
   LlmProviderError,
   type LlmProvider,
   type LlmRequest,
+  type BuiltInProviderId,
   type ProviderId,
 } from '@relavium/llm';
-import type { Agent } from '@relavium/shared';
+import { isBuiltInLlmProviderId, type Agent } from '@relavium/shared';
 
 import { CliError } from '../process/errors.js';
 import type { Surface } from '../render/surface.js';
@@ -66,7 +67,7 @@ export interface ProviderResolver {
   /** Normalized exact official API base captured with the adapter; no custom or credential data. */
   readonly endpointBaseIdentity?: (id: ProviderId) => string | undefined;
   /** Exact configured API base captured with the current adapter, for private discovery checks. */
-  readonly discoveryBaseUrl?: (id: ProviderId) => string;
+  readonly discoveryBaseUrl?: (id: BuiltInProviderId) => string;
   /**
    * The surface this resolver's diagnostics are written for, so a message built OUTSIDE the resolver (the session pre-flight) names the
    * same remedy `keyFor` does. Absent on a scripting path and on an injected stub, where the shell wording is the right one.
@@ -77,6 +78,7 @@ export interface ProviderResolver {
 /** Both native setup hosts disclose the resolver's pinned recipient, never a fresh registry read. */
 export function providerEndpointContext(resolver: ProviderResolver, id: ProviderId): string {
   if (resolver.endpointContext !== undefined) return resolver.endpointContext(id);
+  if (!isBuiltInLlmProviderId(id)) return 'Endpoint unavailable.';
   // Injected test/embedding resolvers may omit destination metadata. Production always supplies it.
   return resolver.endpointKind?.(id) === 'custom'
     ? 'Configured custom endpoint (origin unavailable).'
@@ -132,9 +134,9 @@ const RELAVIUM_PROVIDER_KEY_ENV_VARS = {
   openai: 'RELAVIUM_OPENAI_API_KEY',
   gemini: 'RELAVIUM_GEMINI_API_KEY',
   deepseek: 'RELAVIUM_DEEPSEEK_API_KEY',
-} as const satisfies Readonly<Record<ProviderId, string>>;
+} as const satisfies Readonly<Record<BuiltInProviderId, string>>;
 
-type RelaviumKeyEnvName = (typeof RELAVIUM_PROVIDER_KEY_ENV_VARS)[ProviderId];
+type RelaviumKeyEnvName = (typeof RELAVIUM_PROVIDER_KEY_ENV_VARS)[BuiltInProviderId];
 export type ProviderKeySource =
   | { readonly kind: 'keychain'; readonly label: 'OS keychain' }
   | { readonly kind: 'relavium-env'; readonly name: RelaviumKeyEnvName }
@@ -169,7 +171,7 @@ export function providerKeyAvailability(
 }
 
 /** The fixed Relavium variable, permitted directly on every endpoint. */
-export function providerKeyEnvVar(id: ProviderId): RelaviumKeyEnvName {
+export function providerKeyEnvVar(id: BuiltInProviderId): RelaviumKeyEnvName {
   return RELAVIUM_PROVIDER_KEY_ENV_VARS[id];
 }
 
@@ -179,6 +181,11 @@ export function providerKeyAvailabilityMessage(
   availability: ProviderKeyAvailability,
   surface: Surface = 'shell',
 ): string {
+  if (!isBuiltInLlmProviderId(id)) {
+    return surface === 'shell'
+      ? 'This provider has no active runtime connection. Inspect it with `relavium provider explain <id>` or choose an available provider.'
+      : 'This provider has no active connection. Choose an available provider from Models or review the connection from Home.';
+  }
   // Where a credential message is read decides its remedy: `home` is the bare Home (`/providers` opens setup); `home-chat` is a chat the Home
   // hosts, which answers `/providers` with a pointer only, so its remedy names the way back; `standalone-chat` is `relavium chat`, which cannot
   // open setup itself (it opens it once, at its start, and only when no provider is usable); `shell` is a script or a plain command.
@@ -281,42 +288,16 @@ export interface ProviderMeta {
 }
 
 /**
- * The known providers (each has an `@relavium/llm` adapter). The single home for CLI provider metadata:
- * `displayName`, `baseUrl`, the `starterModel` (the one starter table), and the public `pricingUrl`. Every
- * provider-facing CLI surface is **data-driven off this map + {@link KNOWN_PROVIDER_IDS}** — registering a provider
- * here (plus its `LLM_PROVIDERS` id — see below) lights up every surface with **no per-surface edit**, via one of
- * two access patterns:
- *  - **Iterate `KNOWN_PROVIDER_IDS`** (enumerate every known provider): the first-run onboarding **wizard**
- *    ([onboarding/wizard.ts](../onboarding/wizard.ts)), the `/doctor --deep` key probe, and the `/models` Home
- *    key-gate ([drive-home.tsx](../home/drive-home.tsx)). A provider absent from `KNOWN_PROVIDER_IDS` is simply
- *    invisible / mis-dimmed here (see the {@link KNOWN_PROVIDER_IDS} lock-step note).
- *  - **Validate one supplied id, then index `KNOWN_PROVIDERS[id]`** for its metadata: `relavium provider add` /
- *    `set-key` / `remove-key` / `test`, which accept a single name gated by the WIDER `ProviderIdSchema`
- *    (`z.enum(LLM_PROVIDERS)`) — so an `LLM_PROVIDERS` id absent from `KNOWN_PROVIDERS` would pass validation and
- *    then throw on the `undefined` metadata lookup (the second reason the two lists must stay in lock-step).
- * A new provider's starter model / display name is thus defined once. See the `add-llm-adapter` skill for the
- * end-to-end checklist.
+ * Built-in provider order shared by the legacy commands, onboarding, and the
+ * deep doctor checks. Draft and historical identities use separate resolution.
+ * The lock-step test pins alignment with the built-in factory set.
  */
-/** The provider ids the CLI knows how to validate + onboard (those with a `starterModel`). The const tuple is the
- *  SOURCE OF TRUTH — `satisfies readonly ProviderId[]` validates each is a real `ProviderId` (no cast, no
- *  widening), and {@link KNOWN_PROVIDERS} is keyed on it, so THOSE two cannot drift; the wizard, `provider`, and
- *  `/doctor` probe all iterate it directly.
- *
- *  LOCK-STEP with `LLM_PROVIDERS` (`@relavium/shared` — the canonical closed `ProviderId` enum): the `satisfies`
- *  above only enforces `KNOWN_PROVIDER_IDS ⊆ LLM_PROVIDERS`. The REVERSE is NOT compiler-checked — a provider
- *  added to `LLM_PROVIDERS` (so a live/static `model_catalog` row can exist for it) but MISSING here is silently
- *  mis-dimmed in the Home: the key-probe ([drive-home.tsx](../home/drive-home.tsx)) filters `KNOWN_PROVIDER_IDS`,
- *  so the new provider is never in `keyedProviders`, and `mergeModelCatalog` marks its models `available: false` +
- *  `unavailableReason: 'no-key'` EVEN WITH a stored key (the 2.5.G Step-A latent coupling). The `provider`
- *  commands (`add`/`set-key`/`test`), whose id-validation accepts the wider `LLM_PROVIDERS`, would instead throw on
- *  the `undefined` `KNOWN_PROVIDERS[id]` metadata lookup. A guard test (`providers.test.ts`) pins the two as equal
- *  sets, so a missed registration is a red CI run — not either runtime failure. */
 export const KNOWN_PROVIDER_IDS = [
   'anthropic',
   'openai',
   'gemini',
   'deepseek',
-] as const satisfies readonly ProviderId[];
+] as const satisfies readonly BuiltInProviderId[];
 
 export const KNOWN_PROVIDERS: Record<(typeof KNOWN_PROVIDER_IDS)[number], ProviderMeta> = {
   anthropic: {
@@ -608,23 +589,23 @@ export function createProviderResolver(
   // Keyless adapters built once and reused; the key is injected per call via `keyFor`. The default provider→adapter
   // mapping lives in the seam package (`@relavium/llm`); a stored CUSTOM `base_url` (ADR-0065 §3) rebinds its
   // provider's adapter to a validated per-provider endpoint here.
-  const adapters: Record<ProviderId, LlmProvider> = { ...defaultProviders() };
-  const officialContext = (id: ProviderId): string =>
+  const adapters: Record<BuiltInProviderId, LlmProvider> = { ...defaultProviders() };
+  const officialContext = (id: BuiltInProviderId): string =>
     `Official endpoint: ${new URL(KNOWN_PROVIDERS[id].baseUrl).origin}`;
-  const endpointContexts: Record<ProviderId, string> = {
+  const endpointContexts: Record<BuiltInProviderId, string> = {
     anthropic: officialContext('anthropic'),
     openai: officialContext('openai'),
     gemini: officialContext('gemini'),
     deepseek: officialContext('deepseek'),
   };
   // Endpoint identity comes from the same adapter factory that lowers the wire cap (ADR-0101).
-  const endpointBases: Record<ProviderId, string | undefined> = {
+  const endpointBases: Record<BuiltInProviderId, string | undefined> = {
     anthropic: KNOWN_PROVIDERS.anthropic.baseUrl,
     openai: KNOWN_PROVIDERS.openai.baseUrl,
     gemini: KNOWN_PROVIDERS.gemini.baseUrl,
     deepseek: KNOWN_PROVIDERS.deepseek.baseUrl,
   };
-  const discoveryBases: Partial<Record<ProviderId, string>> = {};
+  const discoveryBases: Partial<Record<BuiltInProviderId, string>> = {};
   applyCustomEndpoints(adapters, options, endpointContexts, endpointBases, discoveryBases);
   // A private key-bearing result never crosses the observation boundary. Every entry point uses the
   // same current-value resolution so consent cannot be bypassed by keyFor/hasKey or a replacement host.
@@ -634,6 +615,9 @@ export function createProviderResolver(
     readonly key?: string;
     readonly observation: ProviderKeyAvailability;
   } => {
+    if (!isBuiltInLlmProviderId(id)) {
+      return { observation: { status: 'missing', keychainHealth: 'unknown' } };
+    }
     let keychainHealth: KeychainHealth = keychain === undefined ? 'not-configured' : 'available';
     if (keychain !== undefined) {
       let fromKeychain: string | null = null;
@@ -690,10 +674,12 @@ export function createProviderResolver(
     };
   };
   return {
-    resolveProvider: (id) => adapters[id],
-    endpointKind: (id) => (adapters[id].customEndpoint === true ? 'custom' : 'official'),
-    endpointContext: (id) => endpointContexts[id],
-    endpointBaseIdentity: (id) => endpointBases[id],
+    resolveProvider: (id) => (isBuiltInLlmProviderId(id) ? adapters[id] : undefined),
+    endpointKind: (id) =>
+      !isBuiltInLlmProviderId(id) || adapters[id].customEndpoint === true ? 'custom' : 'official',
+    endpointContext: (id) =>
+      isBuiltInLlmProviderId(id) ? endpointContexts[id] : 'Endpoint unavailable.',
+    endpointBaseIdentity: (id) => (isBuiltInLlmProviderId(id) ? endpointBases[id] : undefined),
     discoveryBaseUrl: (id) => discoveryBases[id] ?? KNOWN_PROVIDERS[id].baseUrl,
     keyFor: (id) => {
       const result = resolveKey(id);
@@ -727,11 +713,11 @@ type StoredProviderRow = ReturnType<ProviderStore['list']>[number];
  * the defensive net for a pre-S9 / tampered row.
  */
 function applyCustomEndpoints(
-  adapters: Record<ProviderId, LlmProvider>,
+  adapters: Record<BuiltInProviderId, LlmProvider>,
   options: ProviderResolverOptions,
-  endpointContexts: Record<ProviderId, string>,
-  endpointBases: Record<ProviderId, string | undefined>,
-  discoveryBases: Partial<Record<ProviderId, string>>,
+  endpointContexts: Record<BuiltInProviderId, string>,
+  endpointBases: Record<BuiltInProviderId, string | undefined>,
+  discoveryBases: Partial<Record<BuiltInProviderId, string>>,
 ): void {
   const store = options.providerStore;
   if (store === undefined) return; // no registry ⇒ default endpoints only (the pre-S9 behavior)
@@ -755,14 +741,14 @@ function applyCustomEndpoints(
 /** Rebind ONE stored row to a custom OpenAI-compatible adapter, or leave the default adapter standing. */
 function applyCustomEndpointForRow(
   row: StoredProviderRow,
-  adapters: Record<ProviderId, LlmProvider>,
+  adapters: Record<BuiltInProviderId, LlmProvider>,
   getValidatedFetch: () => FetchLike,
-  endpointContexts: Record<ProviderId, string>,
-  endpointBases: Record<ProviderId, string | undefined>,
-  discoveryBases: Partial<Record<ProviderId, string>>,
+  endpointContexts: Record<BuiltInProviderId, string>,
+  endpointBases: Record<BuiltInProviderId, string | undefined>,
+  discoveryBases: Partial<Record<BuiltInProviderId, string>>,
 ): void {
   const id = KNOWN_PROVIDER_IDS.find((known) => known === row.name);
-  if (id === undefined) return; // a non-enum name (provider add enforces the closed enum) — ignore
+  if (id === undefined) return; // this lane only owns legacy built-in connections
   const baseURL = row.baseUrl;
   if (baseURL === KNOWN_PROVIDERS[id].baseUrl) return; // the default endpoint — keep the default adapter
   if (id !== 'openai' && id !== 'deepseek') return; // custom base_url is openai-compatible only this round (§3)
@@ -797,7 +783,7 @@ function applyCustomEndpointForRow(
 }
 
 /** Only an exact, credential-free official API base is a profile identity. */
-function officialBaseIdentity(id: ProviderId, effectiveBase: string): string | undefined {
+function officialBaseIdentity(id: BuiltInProviderId, effectiveBase: string): string | undefined {
   if (/[?#]/u.test(effectiveBase)) return undefined;
   const effective = new URL(effectiveBase);
   if (effective.username || effective.password || effective.search || effective.hash)

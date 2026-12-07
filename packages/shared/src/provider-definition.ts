@@ -2,27 +2,23 @@ import { z } from 'zod/v4';
 
 import { utf8ByteLength } from './bytes.js';
 import { extractEgressAuthority, isPrivateOrLocalHost } from './content.js';
-import { LLM_PROVIDERS } from './constants.js';
+import { isBuiltInLlmProviderId, isReservedProviderId, PROVIDER_ID_PATTERN } from './constants.js';
 
-const providerSlug = /^[a-z0-9][a-z0-9-]{1,31}$/u;
-const reservedProviderSlug =
-  /^(?:(?:relavium|builtin|host|system|mcp|secrets?)(?:-|$)|(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$)/u;
 const invisible = /[\p{Cc}\p{Cf}\p{Cs}]/u;
 const unsafePath = /(?:^|\/)\.{1,2}(?:\/|$)|\/\/|%25|%2e|%2f|%5c|%0[0-9a-f]|%1[0-9a-f]|%7f/iu;
 const literalLoopback = /^(?:https?):\/\/(?:127\.0\.0\.1|\[::1\])(?::[0-9]+)?(?:\/|$)/iu;
-const builtInProviderIds: ReadonlySet<string> = new Set(LLM_PROVIDERS);
 
 /** A provider identity can be readable without having an executable connection. */
 export const ProviderIdentitySchema = z
   .string()
   .regex(
-    providerSlug,
+    PROVIDER_ID_PATTERN,
     'Use 2–32 lowercase ASCII letters, digits or hyphens, starting with a letter or digit.',
   )
-  .refine((id) => !reservedProviderSlug.test(id), 'Choose an ID outside the reserved namespaces.');
+  .refine((id) => !isReservedProviderId(id), 'Choose an ID outside the reserved namespaces.');
 
 export const CustomProviderIdentitySchema = ProviderIdentitySchema.refine(
-  (id) => !builtInProviderIds.has(id),
+  (id) => !isBuiltInLlmProviderId(id),
   'Choose an ID other than a built-in provider ID.',
 );
 
@@ -218,7 +214,10 @@ const routeFields = {
 };
 export const ProviderRouteIdSchema = z
   .string()
-  .regex(providerSlug, 'Use a route ID with 2–32 lowercase ASCII letters, digits or hyphens.');
+  .regex(
+    PROVIDER_ID_PATTERN,
+    'Use a route ID with 2–32 lowercase ASCII letters, digits or hyphens.',
+  );
 const model = z.strictObject({
   id: UpstreamModelIdSchema,
   alias: UpstreamModelIdSchema.optional(),

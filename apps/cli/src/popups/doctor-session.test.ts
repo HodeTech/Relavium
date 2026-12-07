@@ -1366,7 +1366,7 @@ describe('the deep tier’s run is refused a destination it can no longer name (
   it('a destination the resolver can no longer name after arming is never contacted', async () => {
     const { r, anthropic, seam } = await openedWithKey();
     await arm(r);
-    delete seam.origins.anthropic; // the resolver can no longer say where the key would go
+    delete seam.origins['anthropic']; // the resolver can no longer say where the key would go
     r.clock.advance(1000);
     ctrlY(r);
     await settleWork();
@@ -1427,7 +1427,7 @@ describe('what a kept result shows is the session’s own (D6, B32, B48)', () =>
     const r = doctorRig();
     const anthropic = recordingProvider('anthropic');
     const seam = stubResolver({ keys: { anthropic: KEY }, providers: { anthropic } });
-    delete seam.origins.anthropic;
+    delete seam.origins['anthropic'];
     r.open({ probes: stubProbes(seam.resolver) });
     r.show();
     await settleWork();

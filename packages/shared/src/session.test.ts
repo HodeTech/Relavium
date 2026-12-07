@@ -150,7 +150,7 @@ describe('AgentSessionSchema', () => {
     expect(
       AgentSessionSchema.safeParse(
         baseSession({
-          agentSnapshot: { ...agentSnapshot, provider: 'unknown' },
+          agentSnapshot: { ...agentSnapshot, provider: 'system-reserved' },
         }),
       ).success,
     ).toBe(false);
@@ -161,6 +161,18 @@ describe('AgentSessionSchema', () => {
         }),
       ).success,
     ).toBe(false);
+  });
+
+  it('reads a saved provider identity after its connection has been retired', () => {
+    const agentSnapshot = {
+      id: 'chatter',
+      model: 'Team/OpaqueModel',
+      provider: 'retired-gateway',
+      system_prompt: 'hello',
+    };
+    expect(AgentSessionSchema.parse(baseSession({ agentSnapshot })).agentSnapshot).toEqual(
+      agentSnapshot,
+    );
   });
 
   it('rejects a status outside the closed set', () => {

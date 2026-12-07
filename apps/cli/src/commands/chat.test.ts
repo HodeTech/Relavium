@@ -616,30 +616,35 @@ describe('chatCommand', () => {
     expect(out()).toBe('');
   });
 
-  it('admits known offline model flags for a first run and rejects unknown flags before key lookup', async () => {
-    const resolveKeys = vi.fn(() => ({}));
-    const { d, store, sessionId } = deps([], [textTurn('ready')], { resolveKeys });
-    await expect(
-      chatCommand({ agent: undefined, model: 'not-in-catalog', print: 'hello' }, d),
-    ).rejects.toThrow('no model matches this selection');
-    expect(resolveKeys).not.toHaveBeenCalled();
-    expect(store.loadFull(sessionId)).toBeUndefined();
-    expect(existsSync(join(home, '.relavium', 'history.db'))).toBe(false);
-    expect(
-      await chatCommand(
-        {
-          agent: undefined,
-          model: 'CLAUDE-SONNET-4-6',
-          provider: 'anthropic',
-          print: 'hello',
-          noInstructions: true,
-        },
-        d,
-      ),
-    ).toBe(EXIT_CODES.success);
-    expect(resolveKeys).toHaveBeenCalledOnce();
-    expect(store.loadFull(sessionId)?.session.status).toBe('ended');
-  });
+  it.each([
+    { model: 'CLAUDE-SONNET-4-6', provider: 'anthropic' as const },
+    { model: 'anthropic/claude-sonnet-4-6' },
+  ])(
+    'admits a known offline model $model and refuses unknown entries before key lookup',
+    async (selection) => {
+      const resolveKeys = vi.fn(() => ({}));
+      const { d, store, sessionId } = deps([], [textTurn('ready')], { resolveKeys });
+      await expect(
+        chatCommand({ agent: undefined, model: 'not-in-catalog', print: 'hello' }, d),
+      ).rejects.toThrow('no model matches this selection');
+      expect(resolveKeys).not.toHaveBeenCalled();
+      expect(store.loadFull(sessionId)).toBeUndefined();
+      expect(existsSync(join(home, '.relavium', 'history.db'))).toBe(false);
+      expect(
+        await chatCommand(
+          {
+            agent: undefined,
+            ...selection,
+            print: 'hello',
+            noInstructions: true,
+          },
+          d,
+        ),
+      ).toBe(EXIT_CODES.success);
+      expect(resolveKeys).toHaveBeenCalledOnce();
+      expect(store.loadFull(sessionId)?.session.status).toBe('ended');
+    },
+  );
 
   it('refuses authored stdio in print mode before running an MCP consent gate', async () => {
     const agentRef = join(cwd, 'stdio.agent.yaml');

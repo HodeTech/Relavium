@@ -238,6 +238,12 @@ const ALLOWANCES: readonly Allowance[] = [
     reason:
       'the `shell` surface of the surface-aware key remedy; the Home and the stand-alone chat take their own branches',
   },
+  {
+    file: 'engine/providers.ts',
+    includes: '`relavium provider explain <id>`',
+    reason:
+      'the shell branch for an inactive provider; interactive surfaces point to Models and the Home',
+  },
   // ── Script-only by design: no action of the TUI does it ──
   {
     file: 'engine/providers.ts',

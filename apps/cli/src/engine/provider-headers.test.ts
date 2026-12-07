@@ -3,7 +3,7 @@ import {
   LlmProviderError,
   type LlmProvider,
   type LlmRequest,
-  type ProviderId,
+  type BuiltInProviderId,
   type StreamChunk,
 } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -74,14 +74,18 @@ function requireProvider(provider: LlmProvider | undefined): LlmProvider {
   return provider;
 }
 
-function assertTrustedLegacy(client: DbClient, store: ProviderStore, provider: ProviderId): void {
+function assertTrustedLegacy(
+  client: DbClient,
+  store: ProviderStore,
+  provider: BuiltInProviderId,
+): void {
   expect(store.get(provider)?.defaultHeaders).toEqual(LEGACY_HEADERS);
   expect(store.list()).toHaveLength(1);
   expect(store.list()[0]?.defaultHeaders).toEqual(LEGACY_HEADERS);
   expect(client.db.select().from(llmProviders).get()?.defaultHeaders).toBe(LEGACY_HEADERS_JSON);
 }
 
-function assertEffectiveHeaders(capture: CapturedRequest, provider: ProviderId): void {
+function assertEffectiveHeaders(capture: CapturedRequest, provider: BuiltInProviderId): void {
   const headers = capture.request.headers;
   for (const name of Object.keys(LEGACY_HEADERS)) {
     expect(headers.has(name), 'FS_CAUSAL_PROVIDER_HEADER_WIRE: legacy header name').toBe(false);
@@ -182,7 +186,7 @@ async function assertRefusedOperation(
   });
 }
 
-function defaultUrl(provider: ProviderId, operation: Operation, model: string): string {
+function defaultUrl(provider: BuiltInProviderId, operation: Operation, model: string): string {
   switch (provider) {
     case 'openai':
       return `https://api.openai.com/v1/${operation === 'listModels' ? 'models' : 'chat/completions'}`;
@@ -197,7 +201,7 @@ function defaultUrl(provider: ProviderId, operation: Operation, model: string): 
   }
 }
 
-function defaultRefusal(provider: ProviderId): Response {
+function defaultRefusal(provider: BuiltInProviderId): Response {
   if (provider === 'anthropic') {
     return Response.json(
       { type: 'error', error: { type: 'invalid_request_error', message: 'offline refusal' } },

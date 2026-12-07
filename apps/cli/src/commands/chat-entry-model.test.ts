@@ -204,6 +204,74 @@ describe('chat entry model selection', () => {
     expect(keyFor).not.toHaveBeenCalled();
   });
 
+  it('resolves qualified models and refuses to reinterpret an existing full slash ID', () => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-entry-qualified-'));
+    const config = globalConfigDir(home);
+    mkdirSync(config, { recursive: true });
+    const client = createClient(join(config, 'history.db'));
+    let row = 0;
+    const deps = { now: () => 0, uuid: () => 'fixture-' + ++row };
+    try {
+      runMigrations(client.db);
+      const providers = createProviderStore(client.db, deps);
+      const catalog = createModelCatalogStore(client.db, deps);
+      const openai = providers.upsert({
+        name: 'openai',
+        displayName: 'OpenAI',
+        baseUrl: 'https://api.openai.com',
+      });
+      const anthropic = providers.upsert({
+        name: 'anthropic',
+        displayName: 'Anthropic',
+        baseUrl: 'https://api.anthropic.com',
+      });
+      const modelId = 'Org/Model-v1';
+      const qualified = 'openai/' + modelId;
+      catalog.replaceProviderModels(openai.id, [{ modelId, displayName: 'Opaque ID' }], 0);
+      const selected = [{ modelId, provider: 'openai' }];
+      expect(entryModelCandidates({ model: qualified }, home, undefined)).toEqual(selected);
+      expect(entryModelCandidates({ model: modelId, provider: 'openai' }, home, undefined)).toEqual(
+        selected,
+      );
+      expect(
+        entryModelCandidates({ model: modelId.toLowerCase(), provider: 'openai' }, home, undefined),
+      ).toEqual(selected);
+
+      catalog.replaceProviderModels(
+        anthropic.id,
+        [{ modelId: qualified, displayName: 'Full ID' }],
+        0,
+      );
+      expect(() => entryModelCandidates({ model: qualified }, home, undefined)).toThrow(
+        /both a complete model ID and a provider\/model pair/u,
+      );
+      expect(
+        entryModelCandidates({ model: qualified, provider: 'anthropic' }, home, undefined),
+      ).toEqual([{ modelId: qualified, provider: 'anthropic' }]);
+      expect(entryModelCandidates({ model: modelId, provider: 'openai' }, home, undefined)).toEqual(
+        selected,
+      );
+      expect(() =>
+        entryModelCandidates({ model: 'draft-ai/Org/Model-v1' }, home, undefined),
+      ).toThrow(/no active provider/u);
+    } finally {
+      client.sqlite.close();
+      clearCatalogRefresh();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('prefers an exact spelling and rejects a folded input with two distinct spellings', () => {
+    const rows = [
+      { ...live('anthropic'), modelId: 'Team/Model' },
+      { ...live('openai'), modelId: 'team/model' },
+    ];
+    expect(modelMembership('team/model', rows)).toEqual([
+      { modelId: 'team/model', provider: 'openai' },
+    ]);
+    expect(() => modelMembership('TEAM/MODEL', rows)).toThrow(/several model IDs/u);
+  });
+
   it('uses the known starter for a provider-only choice', () => {
     expect(entryModelCandidates({ provider: 'openai' }, '/unused', undefined)).toEqual([
       { provider: 'openai', modelId: KNOWN_PROVIDERS.openai.starterModel },

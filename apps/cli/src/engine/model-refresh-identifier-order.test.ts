@@ -6,7 +6,7 @@ import {
   createProviderStore,
   runMigrations,
 } from '@relavium/db';
-import type { LlmProvider, ProviderId } from '@relavium/llm';
+import type { LlmProvider, BuiltInProviderId } from '@relavium/llm';
 import { describe, expect, it, vi } from 'vitest';
 
 import { modelsCommand, type ModelsCommandDeps } from '../commands/models.js';
@@ -16,7 +16,7 @@ import { KNOWN_PROVIDERS } from './providers.js';
 
 const KEY = 'synthetic-refresh-key-private';
 
-function provider(id: ProviderId, canList: boolean): LlmProvider {
+function provider(id: BuiltInProviderId, canList: boolean): LlmProvider {
   return {
     id,
     generate: () => Promise.reject(new Error('generate must not run during model discovery')),
@@ -42,7 +42,7 @@ function fixture() {
     deepseek: provider('deepseek', false),
     gemini: provider('gemini', true),
     openai: provider('openai', true),
-  } satisfies Record<ProviderId, LlmProvider>;
+  } satisfies Record<BuiltInProviderId, LlmProvider>;
   const svc = createModelRefreshService({
     resolveProvider: (id) => adapters[id],
     keyFor: (id) => {

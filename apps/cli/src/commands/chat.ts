@@ -72,7 +72,7 @@ import {
 } from '@relavium/core';
 import { createActiveContextStore, createApprovalDecisionStore } from '@relavium/db';
 import { batchApprovalDecisions } from '../chat/approval-decision-log.js';
-import { catalogModel, type ProviderId } from '@relavium/llm';
+import { catalogModel, type BuiltInProviderId, type ProviderId } from '@relavium/llm';
 import {
   AUTO_RISKS_VERSION,
   DELEGATION_DELIVERY_MAX_CHARS,
@@ -341,7 +341,7 @@ export interface ChatCommandArgs extends InstructionFlags {
   /** `--agent <ref>` (path or bare id); `undefined` ⇒ the built-in default agent over `[chat].default_model`. */
   readonly agent: string | undefined;
   readonly model?: string;
-  readonly provider?: ProviderId;
+  readonly provider?: BuiltInProviderId;
   readonly print?: string;
   /** `--mode` of a one-shot run (ADR-0174 §3.5): absent or `ask` is the read-only turn; `auto` acts on its own with every hard stop refused. */
   readonly mode?: 'ask' | 'auto';

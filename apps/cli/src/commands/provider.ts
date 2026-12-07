@@ -1,4 +1,4 @@
-import { providerKind, ProviderIdSchema, type ProviderId } from '@relavium/llm';
+import { providerKind, BuiltInProviderIdSchema, type BuiltInProviderId } from '@relavium/llm';
 import type { ProviderRecord, ProviderStore } from '@relavium/db';
 import { isPrivateOrLocalHost, urlHasCredentials } from '@relavium/shared';
 
@@ -64,13 +64,13 @@ export interface ProviderCommandDeps {
   readonly global: GlobalOptions;
 }
 
-/** Validate a provider name against the known `@relavium/llm` providers (`ProviderId`), or fail (exit 2). */
-function parseProviderId(name: string): ProviderId {
-  const result = ProviderIdSchema.safeParse(name);
+/** Validate a provider name against the known `@relavium/llm` providers (`BuiltInProviderId`), or fail (exit 2). */
+function parseProviderId(name: string): BuiltInProviderId {
+  const result = BuiltInProviderIdSchema.safeParse(name);
   if (!result.success) {
     throw new CliError(
       'invalid_invocation',
-      `unknown provider '${name}' — known providers: ${ProviderIdSchema.options.join(', ')}.`,
+      `unknown provider '${name}' — known providers: ${BuiltInProviderIdSchema.options.join(', ')}.`,
     );
   }
   return result.data;
@@ -103,7 +103,7 @@ async function verifyProvider(
   record: ProviderRecord,
   deps: ProviderCommandDeps,
 ): Promise<VerifyOutcome> {
-  const parsed = ProviderIdSchema.safeParse(record.name);
+  const parsed = BuiltInProviderIdSchema.safeParse(record.name);
   if (!parsed.success) return { verified: false, detail: 'unknown provider' };
   const id = parsed.data;
   const provider = deps.resolver.resolveProvider(id);
@@ -214,7 +214,7 @@ async function providerList(args: ProviderCommandArgs, deps: ProviderCommandDeps
     // "key set" is derived from the stored keychain ref (no key read) — never echo the key here. The base URL is
     // stored VERBATIM (requireHttpsUrl keeps the user's exact endpoint — NOT href-normalized) and add-time REJECTS
     // control/bidi, but a directly-tampered at-rest row (ADR-0050) could still carry one: strip it at the render
-    // boundary too (defense-in-depth; the provider name is a closed kebab `ProviderId`, safe raw).
+    // boundary too (defense-in-depth; the provider name is a closed kebab `BuiltInProviderId`, safe raw).
     const status = statusColumn(p, args.verify === true, outcomes.get(p.name));
     deps.io.writeOut(`${p.name}\t${stripInline(p.baseUrl)}\t[${status}]\n`);
   }

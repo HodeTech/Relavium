@@ -11,7 +11,7 @@ import { catalogModelFixture } from './conformance/fixtures/catalog.js';
 import { catalogPricing } from './catalog/pricing.js';
 import { CATALOG_SNAPSHOT } from './catalog/snapshot.js';
 import type { ModelPricing } from './pricing.js';
-import type { ModelListing, ProviderId } from './types.js';
+import type { BuiltInProviderId, ModelListing, ProviderId } from './types.js';
 
 // The alias↔pin negative tests below install SYNTHETIC catalog rows (additive overlay) — clear it after each so a
 // leaked refresh never poisons a later test in the process.
@@ -19,7 +19,7 @@ afterEach(clearCatalogRefresh);
 
 /** A minimal well-formed refreshed catalog row for the synthetic alias/pin pairs the scoping tests need — the ONE
  *  shared fixture, keeping this suite's positional call shape. */
-const catModel = (modelId: string, provider: ProviderId): CatalogModel =>
+const catModel = (modelId: string, provider: BuiltInProviderId): CatalogModel =>
   catalogModelFixture({ modelId, provider });
 
 // A fixed clock so the deprecation check is deterministic. deepseek-chat/-reasoner deprecate 2026-07-24 15:59Z.

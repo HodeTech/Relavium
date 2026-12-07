@@ -128,6 +128,8 @@ export function wireValueFor(
       return GEMINI_WIRE[tier];
     case 'deepseek':
       return DEEPSEEK_WIRE[tier];
+    default:
+      return undefined;
   }
 }
 
@@ -187,6 +189,8 @@ export function canDisableReasoning(provider: ProviderId, controls: ReasoningCon
       // Disabling is `thinkingBudget: 0`. A model whose budget floor is above zero cannot express it; a `toggle`
       // is an explicit on/off and can.
       return controls.toggle === true || controls.budgetTokens?.min === 0;
+    default:
+      return false;
   }
 }
 

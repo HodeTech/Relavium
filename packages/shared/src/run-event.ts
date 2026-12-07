@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ProviderSchema } from './agent.js';
 import {
   UsageCoverageSchema,
   UsageInvocationSchema,
@@ -19,7 +20,6 @@ import {
   ERROR_CODES,
   EXECUTION_MODES,
   FS_SCOPE_TIERS,
-  LLM_PROVIDERS,
   MEDIA_BILLED_MODALITIES,
   SESSION_STOP_REASONS,
   STOP_REASONS,
@@ -587,7 +587,7 @@ export const MediaJobSubmittedEventSchema = z.object({
   ...runBase,
   nodeId: nonEmptyString,
   jobId: nonEmptyString, // the Relavium-opaque job id the engine polls (never the vendor op-name)
-  provider: z.enum(LLM_PROVIDERS),
+  provider: ProviderSchema,
   model: nonEmptyString, // canonical model id
   modality: z.enum(MEDIA_BILLED_MODALITIES), // image | audio | video
   startedAt: z.string().datetime({ offset: true }), // ISO-8601 job-SUBMIT time (when generateMedia returned the jobId; the deadlineAt anchor), not the node-start time

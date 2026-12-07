@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { McpConnectTimeoutSchema } from './agent.js';
+import { McpConnectTimeoutSchema, ProviderSchema } from './agent.js';
 import {
   URL_HAS_CREDENTIALS,
   chatLimit,
@@ -18,13 +18,7 @@ import { foldPathComponent } from './fs-path-component.js';
 import { OperatorNotesSchema } from './notes.js';
 import { OperatorSkillsSchema } from './skills.js';
 export { FS_ROOT_LIMITS } from './fs-root-limits.js';
-import {
-  CHAT_MODES,
-  FS_SCOPE_TIERS,
-  LLM_PROVIDERS,
-  ON_EXCEED_ACTIONS,
-  REASONING_EFFORTS,
-} from './constants.js';
+import { CHAT_MODES, FS_SCOPE_TIERS, ON_EXCEED_ACTIONS, REASONING_EFFORTS } from './constants.js';
 
 /**
  * Configuration schemas (config-spec.md). Validation only — no file IO. The global
@@ -309,7 +303,7 @@ export const GlobalConfigSchema = z
         // never re-inferred from the id). Written alongside `default_model` by the `/models` picker + the onboarding
         // wizard so a next-session chat over a live-discovered id whose spelling the prefix map cannot place (e.g.
         // `chatgpt-4o-latest`) still resolves its provider. Absent ⇒ fall back to prefix/catalog inference.
-        default_provider: z.enum(LLM_PROVIDERS).optional(),
+        default_provider: ProviderSchema.optional(),
         standard_env_key_consent: z
           .object({
             anthropic: z.literal('ANTHROPIC_API_KEY').optional(),
@@ -398,7 +392,7 @@ export const ChatConfigSchema = z
     default_model: z.string().optional(),
     // The provider serving `[chat].default_model`, persisted at pick time (ADR-0059). See the identical
     // `[preferences].default_provider` note above; the project layer overrides the global one, like `default_model`.
-    default_provider: z.enum(LLM_PROVIDERS).optional(),
+    default_provider: ProviderSchema.optional(),
     fs_scope: FsScopeSchema.optional(),
     // Select only within this invocation's independently admitted filesystem grants.
     extra_roots: z

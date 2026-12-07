@@ -12,7 +12,7 @@ import {
   CATALOG_SHA256,
   CATALOG_SNAPSHOT,
   installCatalogRefresh,
-  ProviderIdSchema,
+  BuiltInProviderIdSchema,
   type CatalogModel,
   type CatalogPriceTier,
   type ReasoningControls,
@@ -90,7 +90,7 @@ function parseJson<Out>(text: string | null, schema: z.ZodType<Out>): Out | unde
  *  a NULL cache rate becomes `undefined`, NEVER `0` (ADR-0071 §10). The row's `origin`/`catalog_schema_version`
  *  bookkeeping is not part of the shape — the caller filters on version before projecting. */
 export function rowToCatalogModel(row: ModelMetadataRow): CatalogModel | undefined {
-  const provider = ProviderIdSchema.safeParse(row.provider);
+  const provider = BuiltInProviderIdSchema.safeParse(row.provider);
   if (!provider.success) return undefined;
   const cachedInput = row.cachedInputCostPerMtokMicrocents;
   const cacheWrite = row.cacheWriteCostPerMtokMicrocents;

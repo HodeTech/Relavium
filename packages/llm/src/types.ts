@@ -5,7 +5,8 @@ import {
   containsInlineMediaBytes,
   ContentPartSchema,
   DurableMediaPartSchema,
-  LLM_PROVIDERS,
+  BuiltInProviderSchema,
+  ProviderSchema,
   MEDIA_BILLED_MODALITIES,
   MEDIA_SURFACES,
   REASONING_EFFORTS,
@@ -18,7 +19,7 @@ import {
   StopReasonSchema,
   UsageEvidenceSchema,
 } from '@relavium/shared';
-import type { AbortSignalLike, LlmProviderId } from '@relavium/shared';
+import type { AbortSignalLike, BuiltInLlmProviderId, LlmProviderId } from '@relavium/shared';
 import { isPreparedOutputCapPlan, type PreparedOutputCapPlan } from './output-cap.js';
 import { PromptCacheHintSchema } from './request-cache.js';
 
@@ -39,8 +40,11 @@ import { PromptCacheHintSchema } from './request-cache.js';
 /** Non-empty string — `@relavium/shared` keeps its Zod primitives internal, so the seam owns one. */
 const nonEmptyString = z.string().min(1);
 
-/** The seam's closed provider-id set (`LLM_PROVIDERS`; additive per ADR-0011). */
-export const ProviderIdSchema = z.enum(LLM_PROVIDERS);
+export const BuiltInProviderIdSchema = BuiltInProviderSchema;
+export type BuiltInProviderId = BuiltInLlmProviderId;
+
+/** The seam accepts validated identities. Only the host installs a route for one. */
+export const ProviderIdSchema = ProviderSchema;
 export type ProviderId = LlmProviderId;
 
 /**

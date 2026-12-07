@@ -6,6 +6,7 @@
 
 export {
   ProviderIdSchema,
+  BuiltInProviderIdSchema,
   ToolDefSchema,
   LlmRoleSchema,
   LlmMessageSchema,
@@ -38,6 +39,7 @@ export {
 
 export type {
   ProviderId,
+  BuiltInProviderId,
   ToolDef,
   LlmRole,
   LlmMessage,

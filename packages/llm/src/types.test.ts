@@ -20,7 +20,14 @@ import {
   ToolDefSchema,
   UsageSchema,
 } from './types.js';
-import type { LlmProvider, LlmResult, MediaGenResult, ProviderId, StreamChunk } from './types.js';
+import type {
+  BuiltInProviderId,
+  LlmProvider,
+  LlmResult,
+  MediaGenResult,
+  ProviderId,
+  StreamChunk,
+} from './types.js';
 
 const usage = { inputTokens: 10, outputTokens: 20 };
 
@@ -173,10 +180,14 @@ describe('seam result/usage/error/capability schemas', () => {
       LlmErrorSchema.safeParse({ kind: 'boom', retryable: false, provider: 'openai', message: 'x' })
         .success,
     ).toBe(false);
-    // provider is the closed seam id set
+    // Provider identities share the authored slug grammar.
     expect(
-      LlmErrorSchema.safeParse({ kind: 'auth', retryable: false, provider: 'cohere', message: 'x' })
-        .success,
+      LlmErrorSchema.safeParse({
+        kind: 'auth',
+        retryable: false,
+        provider: 'system-reserved',
+        message: 'x',
+      }).success,
     ).toBe(false);
   });
 
@@ -277,8 +288,11 @@ describe('StreamChunk union', () => {
 });
 
 describe('seam types are pure Relavium types (no vendor SDK type crosses the seam)', () => {
-  it('pins ProviderId to the closed Relavium id set', () => {
-    expectTypeOf<ProviderId>().toEqualTypeOf<'anthropic' | 'openai' | 'gemini' | 'deepseek'>();
+  it('keeps built-in adapter IDs finite and allows other provider identities across the seam', () => {
+    expectTypeOf<BuiltInProviderId>().toEqualTypeOf<
+      'anthropic' | 'openai' | 'gemini' | 'deepseek'
+    >();
+    expectTypeOf<ProviderId>().toEqualTypeOf<string>();
   });
 
   it('LlmResult is the Relavium shape end-to-end', () => {

@@ -8,7 +8,7 @@ import {
   type Db,
   type DbClient,
 } from '@relavium/db';
-import type { LlmProvider, ModelListing, ProviderId } from '@relavium/llm';
+import type { LlmProvider, ModelListing, BuiltInProviderId } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
@@ -26,7 +26,7 @@ const SECRET_KEY = 'sk-super-secret-key-value';
 
 /** A minimal {@link LlmProvider} — only `id` + the optional `listModels` matter to the refresh; the required
  *  seam methods throw (never reached here). No `any` / unsafe `as`: the object satisfies the interface. */
-function stubProvider(id: ProviderId, listModels?: LlmProvider['listModels']): LlmProvider {
+function stubProvider(id: BuiltInProviderId, listModels?: LlmProvider['listModels']): LlmProvider {
   return {
     id,
     generate: () => Promise.reject(new Error('stub generate not used')),
@@ -40,8 +40,8 @@ function stubProvider(id: ProviderId, listModels?: LlmProvider['listModels']): L
 
 /** A resolver stub: `adapters[id]` is the (keyless) adapter; `keys[id]` is that provider's key (absent ⇒ throw). */
 function stubResolver(config: {
-  readonly adapters: Partial<Record<ProviderId, LlmProvider>>;
-  readonly keys: Partial<Record<ProviderId, string>>;
+  readonly adapters: Partial<Record<BuiltInProviderId, LlmProvider>>;
+  readonly keys: Partial<Record<BuiltInProviderId, string>>;
 }): Pick<ModelRefreshDeps, 'resolveProvider' | 'keyFor'> {
   return {
     resolveProvider: (id) => config.adapters[id],
@@ -81,7 +81,7 @@ describe('createModelRefreshService', () => {
 
   function service(
     resolver: Pick<ModelRefreshDeps, 'resolveProvider' | 'keyFor' | 'discoveryBaseUrl'>,
-    ids: ProviderId[],
+    ids: BuiltInProviderId[],
   ) {
     const storeDeps = { uuid: () => randomUUID(), now: () => nowRef.value };
     const providerStore = createProviderStore(db, storeDeps);

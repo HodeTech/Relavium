@@ -415,6 +415,13 @@ pair. Try exact model matches first. A legacy case-insensitive spelling can
 resolve during compatibility only when an exact match is absent and exactly
 one compatible historical id remains. Report the qualified repair on ambiguity.
 An explicit `provider` plus opaque model sends the registered upstream id.
+A valid provider identity in an authored file, default or saved session can
+outlive its connection. Keep the reference readable. Runtime admission needs
+an active route for that identity before reading any route credentials. A
+draft or retained record alone supplies no endpoint, credentials, rates or
+capability verdicts. Built-in setup and vendor environment variable names
+apply only to the built-in adapters.
+
 Visibility, favorites and recent activity affect picker ranking. They cannot
 change an authored or saved selection. Project defaults live in the operator
 preference store under the admitted project identity and are subject to

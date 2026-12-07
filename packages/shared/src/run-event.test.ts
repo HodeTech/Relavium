@@ -584,7 +584,7 @@ const reject: Record<string, Record<string, unknown>> = {
   },
   'media_job:submitted (bad provider)': {
     ...valid['media_job:submitted'],
-    provider: 'cohere', // not in LLM_PROVIDERS
+    provider: 'system-reserved',
   },
   'media_job:submitted (bad modality)': {
     ...valid['media_job:submitted'],
@@ -709,6 +709,15 @@ describe('RunEvent union — every variant', () => {
 
   it.each(Object.keys(reject))('rejects %s', (name) => {
     expect(RunEventSchema.safeParse(reject[name]).success).toBe(false);
+  });
+
+  it('reads a retained media submission for a provider identity outside the built-ins', () => {
+    expect(
+      RunEventSchema.safeParse({
+        ...valid['media_job:submitted'],
+        provider: 'example-relay',
+      }).success,
+    ).toBe(true);
   });
 
   it('accepts the same long node identifier on start and dispatch-hold events', () => {

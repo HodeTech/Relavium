@@ -12,7 +12,7 @@
 import { Readable } from 'node:stream';
 
 import { createClient, createProviderStore, runMigrations, type DbClient } from '@relavium/db';
-import type { ProviderId } from '@relavium/llm';
+import type { BuiltInProviderId } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigError } from '../config/errors.js';
@@ -64,7 +64,7 @@ const ENTER = {
 const DOWN = { ...ENTER, return: false, downArrow: true };
 const REJECTED: ProviderKeyValidation = { ok: false, reason: 'auth', detail: 'rejected' };
 const OK: ProviderKeyValidation = { ok: true, reason: 'ok', detail: 'ok' };
-const PROVIDER: ProviderId = 'anthropic';
+const PROVIDER: BuiltInProviderId = 'anthropic';
 const NAME = KNOWN_PROVIDERS.anthropic.displayName;
 const MODEL = KNOWN_PROVIDERS.anthropic.starterModel;
 const KEY = 'sk-done-step-0000';

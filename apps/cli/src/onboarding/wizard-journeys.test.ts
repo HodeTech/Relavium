@@ -7,7 +7,7 @@
 import { Readable } from 'node:stream';
 
 import { createClient, createProviderStore, runMigrations, type DbClient } from '@relavium/db';
-import type { ProviderId } from '@relavium/llm';
+import type { BuiltInProviderId } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionWorkOwner } from '../chat/session-work-owner.js';
@@ -109,11 +109,11 @@ interface Journey {
 
 async function journey(options: {
   readonly steps: readonly Step[];
-  readonly validate?: (id: ProviderId, key: string) => Promise<ProviderKeyValidation>;
+  readonly validate?: (id: BuiltInProviderId, key: string) => Promise<ProviderKeyValidation>;
   readonly keychain?: KeychainStore;
   readonly providerStore?: ReturnType<typeof createProviderStore>;
   readonly writeDefaultModel?: ReturnType<typeof vi.fn>;
-  readonly initialProvider?: ProviderId;
+  readonly initialProvider?: BuiltInProviderId;
 }): Promise<Journey> {
   // An injected clock and a host that acknowledges every frame it is given, as the card's host does (`native-prompt-host.tsx`): a GUARDED
   // row (`Retry the check`, SE-L3) answers only on a frame that was shown, after its lockout.
@@ -307,7 +307,7 @@ describe('the check and the choices after it failed (ported)', () => {
     const checked: string[] = [];
     return {
       checked,
-      validate: (_id: ProviderId, key: string): Promise<ProviderKeyValidation> => {
+      validate: (_id: BuiltInProviderId, key: string): Promise<ProviderKeyValidation> => {
         checked.push(key);
         return Promise.resolve(results.shift() ?? OK);
       },

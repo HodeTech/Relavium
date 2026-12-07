@@ -10,7 +10,7 @@ import {
   type LlmInvocationOptions,
   type LlmProvider,
   type ModelListing,
-  type ProviderId,
+  type BuiltInProviderId,
 } from '@relavium/llm';
 
 import { keyHint } from './providers.js';
@@ -46,7 +46,7 @@ export type RefreshProviderStatus =
 
 /** One provider's line in a {@link RefreshReport} — key-free by construction (no key ever enters this shape). */
 export interface RefreshProviderResult {
-  readonly provider: ProviderId;
+  readonly provider: BuiltInProviderId;
   readonly status: RefreshProviderStatus;
   /** Live model ids newly added this refresh (present only on `refreshed`). */
   readonly added?: number;
@@ -68,7 +68,7 @@ export interface RefreshReport {
 /** Options common to {@link ModelRefreshService.refresh} / `refreshIfStale` / `refreshInBackground`. */
 export interface RefreshOptions {
   /** Restrict the refresh to these provider ids (default: {@link ModelRefreshDeps.knownProviderIds}). */
-  readonly providers?: readonly ProviderId[];
+  readonly providers?: readonly BuiltInProviderId[];
   /** Aborts each in-flight `listModels` request (threaded to the seam). */
   readonly signal?: AbortSignalLike;
 }
@@ -114,19 +114,19 @@ export interface ModelRefreshDeps {
   /** Observe local clock/key/store faults before sibling discovery can hold the refresh result. */
   readonly onHostFailure?: (cause: unknown) => void;
   /** The keyless `@relavium/llm` adapter for a provider id (from the injected {@link ProviderResolver}). */
-  readonly resolveProvider: (id: ProviderId) => LlmProvider | undefined;
+  readonly resolveProvider: (id: BuiltInProviderId) => LlmProvider | undefined;
   /** Resolve a provider's key (keychain → env → throw). Thrown ⇒ the provider is skipped (`skipped-no-key`). */
-  readonly keyFor: (id: ProviderId) => string;
+  readonly keyFor: (id: BuiltInProviderId) => string;
   readonly providerStore: RefreshProviderStore;
   /** Holds the registration check and live-model replacement in one local write transaction. */
   readonly atomically: <T>(write: () => T) => T;
   /** The host adapter's pinned base, independent from newer registry reads. */
-  readonly discoveryBaseUrl?: (id: ProviderId) => string;
+  readonly discoveryBaseUrl?: (id: BuiltInProviderId) => string;
   readonly catalogStore: RefreshCatalogStore;
   /** The provider ids to consider by default (production: `KNOWN_PROVIDER_IDS`). */
-  readonly knownProviderIds: readonly ProviderId[];
+  readonly knownProviderIds: readonly BuiltInProviderId[];
   /** Non-secret display/base-URL metadata for the FK-target `llm_providers` row (production: `KNOWN_PROVIDERS`). */
-  readonly knownProviders: Readonly<Record<ProviderId, RefreshProviderMeta>>;
+  readonly knownProviders: Readonly<Record<BuiltInProviderId, RefreshProviderMeta>>;
   /** Injected clock — the `last_refreshed_at` stamp + the TTL comparison read from here (never `Date.now()`). */
   readonly now: () => number;
 }
@@ -218,7 +218,7 @@ function sameRegistration(
 }
 
 function registrationConflict(
-  provider: ProviderId,
+  provider: BuiltInProviderId,
   before: RefreshRegistration | undefined,
   after: RefreshRegistration | undefined,
   pinnedBase: string,
@@ -261,11 +261,11 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
   // attempt caps a failed/empty provider's background re-egress to once per TTL per process while PRESERVING the
   // successful-row freshness signal. Only `refreshIfStale`/`refreshInBackground` is bounded — an explicit
   // `refresh()` always attempts.
-  const lastAttemptAt = new Map<ProviderId, number>();
+  const lastAttemptAt = new Map<BuiltInProviderId, number>();
 
   /** Refresh one already-selected provider; stopped admission rejects before any new attempt work. */
   const refreshOne = async (
-    id: ProviderId,
+    id: BuiltInProviderId,
     key: string,
     registration: RefreshRegistration | undefined,
     signal: AbortSignalLike | undefined,
@@ -383,7 +383,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
     // in parallel with per-provider isolation.
     const results: RefreshProviderResult[] = [];
     const connected: {
-      readonly id: ProviderId;
+      readonly id: BuiltInProviderId;
       readonly key: string;
       readonly registration: RefreshRegistration | undefined;
     }[] = [];
@@ -447,7 +447,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       deps.onHostFailure?.(cause);
       throw cause;
     }
-    const stale: ProviderId[] = [];
+    const stale: BuiltInProviderId[] = [];
     for (const id of candidates) {
       deps.assertAdmitting?.();
       // Only a CONNECTED provider can be refreshed — an unconnected one is never "stale" (nothing to fetch).

@@ -128,7 +128,7 @@ describe('runConsentedProviderChecks', () => {
   it('refuses a destination that is not the one named, and reads no key for it', async () => {
     const anthropic = recordingProvider('anthropic');
     const seam = stubResolver({ keys: { anthropic: KEY }, providers: { anthropic } });
-    seam.origins.anthropic = 'https://moved.example';
+    seam.origins['anthropic'] = 'https://moved.example';
     const checks = await runConsentedProviderChecks(
       [{ providerId: 'anthropic', origin: 'https://api.anthropic.com' }],
       { resolver: seam.resolver, lifecycle: lifecycle() },
@@ -142,7 +142,7 @@ describe('runConsentedProviderChecks', () => {
     const anthropic = recordingProvider('anthropic');
     const seam = stubResolver({ keys: { anthropic: KEY }, providers: { anthropic } });
     // The resolver’s pinned destination became the one it says when a custom endpoint was refused: no origin can be read from it.
-    delete seam.origins.anthropic;
+    delete seam.origins['anthropic'];
     expect(providerEndpointOrigin(seam.resolver, 'anthropic')).toBeUndefined();
     const checks = await runConsentedProviderChecks(
       [{ providerId: 'anthropic', origin: 'https://api.anthropic.com' }],

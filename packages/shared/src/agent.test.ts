@@ -44,8 +44,13 @@ describe('AgentSchema', () => {
     expect(AgentSchema.safeParse({ ...summarizer, model: undefined }).success).toBe(false);
   });
 
-  it('rejects an unknown provider', () => {
-    expect(AgentSchema.safeParse({ ...summarizer, provider: 'cohere' }).success).toBe(false);
+  it('accepts a portable provider identity and rejects invalid or reserved identities', () => {
+    expect(AgentSchema.parse({ ...summarizer, provider: 'example-relay' }).provider).toBe(
+      'example-relay',
+    );
+    for (const provider of ['UPPERCASE', 'system-reserved', 'with/slash']) {
+      expect(AgentSchema.safeParse({ ...summarizer, provider }).success).toBe(false);
+    }
   });
 
   it('rejects a fallback entry with a non-positive max_attempts', () => {

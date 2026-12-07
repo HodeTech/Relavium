@@ -1,4 +1,4 @@
-import { ProviderIdSchema, CATALOG_SNAPSHOT } from '@relavium/llm';
+import { BuiltInProviderIdSchema, CATALOG_SNAPSHOT } from '@relavium/llm';
 import {
   parseQualifiedModelReference,
   ProviderRouteIdSchema,
@@ -103,7 +103,7 @@ export async function modelExplainCommand(
     return refuse(ctx, 'invalid_route', 'Use a valid route ID.');
   }
   const route = checkedRoute?.data;
-  if (ProviderIdSchema.safeParse(reference.provider).success) {
+  if (BuiltInProviderIdSchema.safeParse(reference.provider).success) {
     if (route !== undefined && route !== 'default')
       return refuse(
         ctx,

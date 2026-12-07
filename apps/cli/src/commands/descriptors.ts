@@ -297,7 +297,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         repetition: 'single',
         negated: false,
         required: false,
-        description: 'select a model for this fresh built-in chat',
+        description: 'select a model by exact ID or provider/model',
         conflicts: ['agent', 'continue'],
         placeholder: 'id',
         model: false,

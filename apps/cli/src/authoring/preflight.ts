@@ -54,10 +54,7 @@ const CLI_WORKFLOW_ARMS = unwiredToolArms('workflow-read-write');
 const offlineFacts: AuthoringFacts = {
   catalog: () => undefined,
   unwired: CLI_WORKFLOW_ARMS,
-  maxOutputTokens: (provider, model) => {
-    const entry = catalogModel(model);
-    return entry?.provider === provider ? entry.maxOutputTokens : undefined;
-  },
+  maxOutputTokens: (provider, model) => catalogModel(model, provider)?.maxOutputTokens,
 };
 
 /** Use the same local capability rows as run preparation, with no key access or migration. */

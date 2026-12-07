@@ -377,6 +377,20 @@ describe('SessionStore (1.X) — persist + resume', () => {
     }).toThrow();
   });
 
+  it('restores the exact model and provider from a snapshot without a registered connection', () => {
+    const agentSnapshot = AgentSchema.parse({
+      id: 'chatter',
+      model: 'vendor/Exact-Model',
+      provider: 'example-relay',
+      system_prompt: 'You are concise.',
+    });
+    store.createSession(makeSession({ agentSnapshot }));
+
+    expect(store.loadSession('sess-1')?.agentSnapshot).toEqual(agentSnapshot);
+    expect(store.loadFull('sess-1')?.session.agentSnapshot).toEqual(agentSnapshot);
+    expect(store.listSessions()).toEqual([expect.objectContaining({ agentSnapshot })]);
+  });
+
   it('round-trips the optional fields — agentSnapshot + exportedWorkflowPath (loadSession), deletedAt (mapper)', () => {
     const agentSnapshot = AgentSchema.parse({
       id: 'chatter',

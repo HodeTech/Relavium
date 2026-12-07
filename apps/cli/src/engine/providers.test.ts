@@ -13,6 +13,8 @@ import {
   providerDisplayName,
   providerHasKey,
   providerKeyEnvVar,
+  providerKeyAvailabilityMessage,
+  providerEndpointOrigin,
   providerRowHint,
   validateProviderKey,
   type ProviderKeyAvailability,
@@ -313,6 +315,43 @@ describe('KNOWN_PROVIDER_IDS ↔ LLM_PROVIDERS lock-step (2.5.G Step-A latent co
       expect(KNOWN_PROVIDERS[id].starterModel.trim().length).toBeGreaterThan(0);
     }
   });
+});
+
+describe('inactive provider identities', () => {
+  it('offers repair actions in the surface showing the refusal', () => {
+    const status = { status: 'missing', keychainHealth: 'unknown' } as const;
+    expect(providerKeyAvailabilityMessage('example-relay', status)).toContain(
+      'relavium provider explain',
+    );
+    for (const surface of ['home', 'home-chat', 'standalone-chat'] as const) {
+      const message = providerKeyAvailabilityMessage('example-relay', status, surface);
+      expect(message).toContain('Models');
+      expect(message).not.toContain('relavium provider');
+    }
+  });
+
+  it.each(['example-relay', 'constructor'])(
+    'keeps %s outside the built-in credential lane',
+    (id) => {
+      const get = vi.fn(() => TEST_KEY);
+      const resolver = createProviderResolver(
+        { RELAVIUM_OPENAI_API_KEY: TEST_KEY },
+        { get, set: vi.fn(), delete: vi.fn(() => false) },
+      );
+
+      expect(resolver.resolveProvider(id)).toBeUndefined();
+      expect(resolver.endpointKind?.(id)).toBe('custom');
+      expect(resolver.endpointBaseIdentity?.(id)).toBeUndefined();
+      expect(providerEndpointOrigin(resolver, id)).toBeUndefined();
+      expect(resolver.hasKey?.(id)).toBe(false);
+      expect(resolver.availability?.(id)).toEqual({
+        status: 'missing',
+        keychainHealth: 'unknown',
+      });
+      expect(() => resolver.keyFor(id)).toThrow(/no active runtime connection/iu);
+      expect(get).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('resolver.hasKey / providerHasKey (2.5.G key-awareness)', () => {

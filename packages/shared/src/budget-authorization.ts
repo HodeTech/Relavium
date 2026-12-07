@@ -1,6 +1,7 @@
 /** Scalar durable budget authority and frozen price evidence (ADR-0097/0100/0101). */
 import { z } from 'zod';
-import { LLM_PROVIDERS, MEDIA_BILLED_MODALITIES } from './constants.js';
+import { ProviderSchema } from './agent.js';
+import { MEDIA_BILLED_MODALITIES } from './constants.js';
 
 // JSON has one zero representation. Normalise only durable budget scalars, leaving the
 // general structural comparator's Object.is semantics unchanged.
@@ -65,7 +66,7 @@ export type ResolvedRequestEstimate = z.infer<typeof ResolvedRequestEstimateSche
 const entryIdentity = {
   index: count,
   model: z.string().min(1),
-  provider: z.enum(LLM_PROVIDERS),
+  provider: ProviderSchema,
   endpoint: EndpointKindSchema,
 };
 export const AllowanceEntryIdentitySchema = z.object(entryIdentity).strict().readonly();
