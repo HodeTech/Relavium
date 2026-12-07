@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ContentPart } from '@relavium/shared';
+import { canonicalJson, type ContentPart } from '@relavium/shared';
 import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
 
 import { assertStreamable, assertSupported, mediaSupportReason } from '../capabilities.js';
@@ -20,7 +20,7 @@ import {
   retiringStream,
   trackNativeInvocation,
 } from './invocation-work.js';
-import { responsesUsage, usageApplicability } from './native-usage.js';
+import { contradictoryTerminalUsage, responsesUsage, usageApplicability } from './native-usage.js';
 import { providerServerEvents } from './provider-event-stream.js';
 import { assertStrictOpenAiSchema } from './profiled-openai-schema.js';
 import { responsesContinuationHandle } from './responses-continuation.js';
@@ -129,6 +129,10 @@ class ResponsesCorrelation {
     if (!identity.success || (this.#response !== undefined && this.#response !== identity.data.id))
       this.#invalid();
     this.#response = identity.data.id;
+  }
+
+  isCurrentResponse(id: string): boolean {
+    return this.#response === id;
   }
 
   item(frame: ResponsesFrame, complete: boolean): void {
@@ -654,13 +658,35 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
             for await (const { event, data } of active.ownIterator(
               providerServerEvents(response),
             )) {
-              if (terminal !== undefined)
+              const frame = streamFrame.safeParse(decodeJson(data, binding.id));
+              if (terminal !== undefined) {
+                if (frame.success && (event === undefined || event === frame.data.type)) {
+                  const status = expectedStatus(frame.data.type);
+                  if (status !== undefined) {
+                    const replay = nativeResult.safeParse(frame.data.response);
+                    if (
+                      replay.success &&
+                      replay.data.status === status &&
+                      replay.data.model === binding.model &&
+                      correlation.isCurrentResponse(replay.data.id)
+                    ) {
+                      const candidate = screenedUsage(
+                        replay.data.usage,
+                        req,
+                        output,
+                        status !== 'failed',
+                      );
+                      if (canonicalJson(terminal.usage) !== canonicalJson(candidate))
+                        usage = contradictoryTerminalUsage(terminal.usage);
+                    }
+                  }
+                }
                 throw invalid(
                   binding.id,
                   'protocol',
                   'The provider sent an event after completing the response.',
                 );
-              const frame = streamFrame.safeParse(decodeJson(data, binding.id));
+              }
               if (
                 !frame.success ||
                 (event !== undefined && event !== frame.data.type) ||
@@ -720,6 +746,7 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
                     correlation,
                   );
                   output.assertClean(confirmed.usage);
+                  usage = confirmed.usage;
                   terminal = confirmed;
                 }
               }
@@ -753,8 +780,8 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
                 binding.id,
                 error,
                 work,
-                terminal?.usage ?? usage,
-                terminal?.usage.kind === 'complete',
+                usage,
+                terminal !== undefined && usage?.kind === 'complete',
               ).llmError,
             };
           } finally {
@@ -771,11 +798,12 @@ function screenedUsage(
   raw: unknown,
   request: LlmRequest,
   guard: ProviderOutputGuard,
+  authoritative = false,
 ): UsageEvidence {
   guard.assertClean(raw);
   const usage = responsesUsage(
     raw,
-    false,
+    authoritative,
     usageApplicability(request, request.reasoningEffort !== undefined),
   );
   guard.assertClean(usage);

@@ -18,6 +18,7 @@ import {
   trackNativeInvocation,
 } from './invocation-work.js';
 import {
+  contradictoryTerminalUsage,
   interruptedUsage,
   missingUsage,
   openAiUsage,
@@ -490,9 +491,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                 finalUsage !== undefined &&
                 canonicalJson(finalUsage) !== canonicalJson(candidate)
               ) {
-                const first = interruptedUsage(finalUsage, false);
-                usage =
-                  first.kind === 'partial' ? { ...first, reason: 'contradictory_fields' } : first;
+                usage = contradictoryTerminalUsage(finalUsage);
                 throw routeCallError(
                   binding.id,
                   'protocol',
@@ -506,18 +505,14 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
             let reasoningOpen = false;
             let textStarted = false;
             for await (const { data } of active.ownIterator(providerServerEvents(response))) {
-              if (sawDone)
-                throw routeCallError(
-                  binding.id,
-                  'protocol',
-                  'The provider sent an event after completion.',
-                );
               if (data === '[DONE]') {
-                if (fold.stop === undefined)
+                if (sawDone || fold.stop === undefined)
                   throw routeCallError(
                     binding.id,
                     'protocol',
-                    'The provider omitted the finish reason.',
+                    sawDone
+                      ? 'The provider repeated the end of the stream.'
+                      : 'The provider omitted the finish reason.',
                   );
                 sawDone = true;
                 continue;
@@ -532,6 +527,22 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
               const reply = completion(wire, binding);
               fold.expectResponse(reply.id);
               const choice = reply.choices[0];
+              if (sawDone || (fold.stop !== undefined && choice !== undefined)) {
+                if (
+                  finalUsage !== undefined &&
+                  reply.usage != null &&
+                  (choice === undefined ||
+                    (choice.finish_reason != null &&
+                      choice.delta !== undefined &&
+                      choice.message === undefined))
+                )
+                  recordTerminalUsage(reply.usage);
+                throw routeCallError(
+                  binding.id,
+                  'protocol',
+                  'The provider sent an event after completion.',
+                );
+              }
               if (choice === undefined) {
                 if (reply.usage == null)
                   throw routeCallError(

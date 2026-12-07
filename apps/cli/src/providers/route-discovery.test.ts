@@ -160,7 +160,7 @@ describe('reviewed account discovery dialects', () => {
 
   it('refuses the wrong operation and screens numeric limits before publication', async () => {
     const deps = fixture([
-      { data: [{ id: 'Lab/Model', limits: { 'entire/window': 73198 } }], has_more: false },
+      { data: [{ id: 'Lab/Model', limits: { 'entire/window': 1731980 } }], has_more: false },
     ]);
     await expect(discoverRouteModels({ ...request(), operation: 'probe' }, deps)).resolves.toEqual({
       kind: 'failed',

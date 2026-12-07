@@ -41,7 +41,9 @@ export function containsResolvedCredential(value: unknown, credential: string): 
     if (typeof entry === 'string') {
       if (entry.includes(credential) || stripTerminalControls(entry).includes(credential))
         return true;
-    } else if (typeof entry === 'number' || typeof entry === 'boolean' || entry === null) {
+    } else if (typeof entry === 'number') {
+      if (JSON.stringify(entry).includes(credential)) return true;
+    } else if (typeof entry === 'boolean' || entry === null) {
       if (String(entry) === credential) return true;
     } else if (typeof entry === 'object') {
       for (const [key, item] of Object.entries(entry)) {

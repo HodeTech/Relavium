@@ -6,7 +6,20 @@ import {
   providerRouteCoordinates,
 } from '@relavium/shared/provider-definition';
 
-import { createProviderRouteTransport } from './route-transport.js';
+import { createProviderRouteTransport, ProviderRouteDiagnosticsError } from './route-transport.js';
+
+const diagnostics = vi.hoisted(() => new Set<string>());
+vi.mock('node:util', async (original) => {
+  const util = await original<typeof import('node:util')>();
+  return {
+    ...util,
+    debuglog: (section: string, callback?: Parameters<typeof util.debuglog>[1]) => {
+      const logger = util.debuglog(section, callback);
+      Object.defineProperty(logger, 'enabled', { get: () => diagnostics.has(section) });
+      return logger;
+    },
+  };
+});
 
 function coordinates(
   baseUrl = 'https://relay.example.com/v1',
@@ -51,6 +64,32 @@ function fakeTransport(
 }
 
 describe('reviewed provider HTTP transport', () => {
+  it.each(['http', 'stream'])(
+    'refuses authenticated native traffic with %s debugging',
+    async (category) => {
+      const readCredential = vi.fn(() => Promise.resolve('synthetic-fixture-key'));
+      const startConnection =
+        vi.fn<NonNullable<Parameters<typeof createProviderRouteTransport>[0]['startConnection']>>();
+      const transport = createProviderRouteTransport({
+        route: coordinates('http://127.0.0.1:4000/v1'),
+        operations: [{ method: 'GET', path: '/models' }],
+        assertCurrent: () => undefined,
+        readCredential,
+        startConnection,
+      });
+      diagnostics.add(category);
+      try {
+        await expect(transport('http://127.0.0.1:4000/v1/models')).rejects.toBeInstanceOf(
+          ProviderRouteDiagnosticsError,
+        );
+        expect(readCredential).not.toHaveBeenCalled();
+        expect(startConnection).not.toHaveBeenCalled();
+      } finally {
+        diagnostics.delete(category);
+      }
+    },
+  );
+
   it('uses the pinned native address for a named fixture without resolving its name again', async () => {
     const server = createServer((request, response) => {
       response.end(request.headers.host);

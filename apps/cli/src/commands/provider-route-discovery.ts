@@ -40,6 +40,8 @@ const REMEDY = {
   quota_exhausted: 'Check the quota for the approved account.',
   rate_limited: 'Wait for the provider rate limit to reset.',
   route_busy: 'Wait for an active request on this route to finish, then retry.',
+  unsafe_native_diagnostics:
+    'Disable HTTP and stream diagnostics in NODE_DEBUG and retry the account check.',
   unavailable: 'Check that the approved endpoint is reachable and retry.',
   invalid_response:
     'Review the discovery profile and try again. The response could not be verified.',
@@ -202,7 +204,10 @@ export async function providerRouteDiscoveryCommand(
     const startedAt = Date.now();
     const result = await (owner === undefined ? discover() : owner.work.retainWork(discover));
     owner?.assertAdmitting();
-    if (result.kind === 'failed' && result.reason === 'route_changed')
+    if (
+      result.kind === 'failed' &&
+      (result.reason === 'route_changed' || result.reason === 'unsafe_native_diagnostics')
+    )
       return refused(owned, action, result.reason, EXIT_CODES.invalidInvocation, identity);
     try {
       connection.assertCurrent(signal);

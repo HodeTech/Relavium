@@ -75,12 +75,19 @@ egress and preserves the authored schema. [DeepSeek thinking mode](https://api-d
   tool-argument assembly, absolute attempt deadline and idle bound.
   Validate cumulative totals and disjoint cache/reasoning quantities.
   Contradictions and incomplete terminal usage use the existing coverage
-  types. A late frame cannot reopen a settled attempt.
+  types. Conflicting usage from a second terminal receipt for the same
+  response downgrades settlement. An unrelated or malformed trailing event
+  preserves independently confirmed counters. A late frame cannot reopen
+  an attempt.
 - The profiled transport checks the attached credential against decoded
   response fields before text, reasoning or tool data is published. Text
   screening keeps a partial match across frames and leaves ordinary
   deltas progressive. An opaque Responses continuation carries the
   serialized replay size in its ephemeral handle for request estimation.
+- The native transport refuses authenticated profiled routes while Node HTTP
+  or stream diagnostics are active. Clear those categories from
+  `NODE_DEBUG` and restart the command. The transport checks this before
+  resolving an address or reading a credential.
 - Normalize bounded reasons `invalid_key`, `permission_denied`,
   `model_unavailable`, `feature_unsupported`, `terms_required`,
   `quota_exhausted`, `rate_limited`, `overloaded`, `network`,

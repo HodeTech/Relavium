@@ -625,6 +625,7 @@ export const nodeEgressDeps: EgressDeps = {
             ...(request.scheme === 'https'
               ? {
                   rejectUnauthorized: true,
+                  enableTrace: false,
                   ...(isIP(request.hostname) === 0 ? { servername: request.hostname } : {}),
                 }
               : {}),

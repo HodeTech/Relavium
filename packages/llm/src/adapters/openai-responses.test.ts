@@ -409,11 +409,43 @@ describe('route-bound stateless Responses', () => {
     ]);
   });
 
+  it('keeps a conflicting receipt for the same response from settling complete usage', async () => {
+    const alternate = {
+      ...completed,
+      usage: { ...nativeUsage, output_tokens: 7, total_tokens: 23 },
+    };
+    const stream = (second: typeof completed) =>
+      collect(
+        adapter(() =>
+          Promise.resolve(
+            wireEvents([
+              { type: 'response.completed', response: completed },
+              { type: 'response.completed', response: second },
+            ]),
+          ),
+        ).stream(request, ''),
+      );
+    expect((await stream(alternate)).at(-1)).toMatchObject({
+      type: 'error',
+      error: {
+        usage: {
+          kind: 'partial',
+          reason: 'contradictory_fields',
+          known: { inputTokens: 13, outputTokens: 4 },
+        },
+      },
+    });
+    expect((await stream({ ...alternate, id: 'resp_other' })).at(-1)).toMatchObject({
+      type: 'error',
+      error: { usage: { kind: 'complete', usage: { inputTokens: 13, outputTokens: 4 } } },
+    });
+  });
+
   it('rejects a credential reflected in opaque state or typed tool parameters', async () => {
     const numeric = '640113';
     const other = 'synthetic-private-opaque';
     const bodies = [
-      { key: numeric, output: [{ ...tool, arguments: '{"n":640113}' }] },
+      { key: numeric, output: [{ ...tool, arguments: '{"n":16401130}' }] },
       {
         key: other,
         output: [{ type: 'reasoning', id: 'reason_1', summary: [], encrypted_content: other }],

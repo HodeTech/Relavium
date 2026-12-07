@@ -68,6 +68,13 @@ export function interruptedUsage(evidence: UsageEvidence, authoritative: boolean
   return ownUsageEvidence({ kind: 'partial', known, reason: 'interrupted' });
 }
 
+export function contradictoryTerminalUsage(evidence: UsageEvidence): UsageEvidence {
+  if (evidence.kind !== 'complete') return { ...evidence, reason: 'contradictory_fields' };
+  const known = { ...evidence.usage };
+  delete known.costMicrocents;
+  return ownUsageEvidence({ kind: 'partial', known, reason: 'contradictory_fields' });
+}
+
 /** Cumulative frames replace reported quantities, but incomplete frames cannot erase earlier observations. */
 export function retainUsageObservation(
   previous: UsageEvidence,

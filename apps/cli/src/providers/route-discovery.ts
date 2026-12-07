@@ -8,7 +8,11 @@ import { containsResolvedCredential } from '@relavium/llm/scrub-secrets';
 
 import { containsCredentialText } from './definition-text-safety.js';
 import { ProviderRouteAdmissionError } from './approved-route.js';
-import { createProviderRouteTransport, ProviderRouteCapacityError } from './route-transport.js';
+import {
+  createProviderRouteTransport,
+  ProviderRouteCapacityError,
+  ProviderRouteDiagnosticsError,
+} from './route-transport.js';
 import type { FetchWorkOptions } from '../engine/validated-fetch.js';
 
 const MAX_PAGES = 10;
@@ -44,6 +48,7 @@ type FailureReason =
   | 'quota_exhausted'
   | 'rate_limited'
   | 'route_busy'
+  | 'unsafe_native_diagnostics'
   | 'unavailable'
   | 'operation_refused'
   | 'invalid_response'
@@ -195,6 +200,7 @@ function failureReason(error: unknown, deadline: AbortSignal, signal?: AbortSign
   if (deadline.aborted) return 'deadline';
   if (error instanceof DiscoveryFailure) return error.reason;
   if (error instanceof ProviderRouteCapacityError) return 'route_busy';
+  if (error instanceof ProviderRouteDiagnosticsError) return 'unsafe_native_diagnostics';
   if (error instanceof ProviderRouteAdmissionError) {
     if (error.reason === 'credential_missing' || error.reason === 'keychain_unavailable')
       return 'credential_refused';

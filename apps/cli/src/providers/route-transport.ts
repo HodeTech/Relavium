@@ -1,3 +1,4 @@
+import { debuglog } from 'node:util';
 import {
   nodeEgressDeps,
   SafeEgressError,
@@ -45,6 +46,8 @@ const activeRoutes = new Map<string, number>();
 const MAX_CREDENTIAL_BYTES = 8 * 1024;
 const MAX_REQUEST_URL = 4_096;
 const LOOPBACK = /^(?:127\.0\.0\.1|::1)$/u;
+const httpDiagnostics = debuglog('http');
+const streamDiagnostics = debuglog('stream');
 const AUTH_HEADER = {
   bearer: 'authorization',
   'x-api-key': 'x-api-key',
@@ -71,6 +74,12 @@ function rejectTarget(): never {
 export class ProviderRouteCapacityError extends SafeEgressError {
   constructor() {
     super('network', 'The provider route is busy.');
+  }
+}
+
+export class ProviderRouteDiagnosticsError extends SafeEgressError {
+  constructor() {
+    super('insecure_url', 'Disable HTTP and stream diagnostics before connecting this account.');
   }
 }
 
@@ -184,7 +193,16 @@ export function createProviderRouteTransport(
       JSON.stringify([route.provider, route.route]),
       withinLimit(MAX_ROUTE_CONCURRENCY, input.limits?.maxConcurrency),
     ),
-    beforeResolve: assertCurrent,
+    beforeResolve: (signal) => {
+      // Native diagnostics can emit received bytes before the provider output guard runs.
+      if (
+        deps === nodeEgressDeps &&
+        route.authMode !== 'none' &&
+        (httpDiagnostics.enabled || streamDiagnostics.enabled)
+      )
+        throw new ProviderRouteDiagnosticsError();
+      return assertCurrent(signal);
+    },
     ...(input.startConnection === undefined ? {} : { startConnection: input.startConnection }),
     ...(localEndpoint === undefined ? {} : { localEndpoint }),
     deadlineMs: withinLimit(DEADLINE_MS, input.limits?.deadlineMs),
