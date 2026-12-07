@@ -294,6 +294,55 @@ it('pages provider choices at 80×24 and returns to the owning flow on Escape', 
   }
 });
 
+it('keeps a loaded provider picker actionable when its loading position would cover the reserved bottom row', async () => {
+  const m = mountHome(
+    { renderer: 'alt', color: false, size: { cols: 120, rows: 30 } },
+    { nativePrompt: true },
+  );
+  const loading = Promise.withResolvers<void>();
+  try {
+    await m.settle();
+    const channel = m.channel;
+    if (channel === undefined) throw new Error('no channel');
+    channel.flow.begin();
+    channel.flow.popup?.({ ...descriptor('home'), title: '/providers', stepIndex: 0 });
+    const choice = channel.flow.pick({
+      message: 'Find a catalog provider',
+      purpose: 'choose',
+      escape: 'back',
+      load: async (query) => {
+        await loading.promise;
+        return {
+          options:
+            query === 'evren'
+              ? [{ value: 'evren', label: 'EVREN', hint: 'Catalog directory' }]
+              : Array.from({ length: NATIVE_PICKER_PAGE_SIZE }, (_, index) => ({
+                  value: `provider-${index}`,
+                  label: `Provider ${index + 1}`,
+                  hint: 'Catalog directory',
+                })),
+        };
+      },
+    });
+    await m.until(() => m.frame().join('\n').includes('Loading options…'));
+    await m.until(() => shownNow(channel));
+    loading.resolve();
+    await m.until(() => m.frame().join('\n').includes('Provider 6'));
+    await m.until(() => shownNow(channel));
+    await pause(PAST_THE_GUARDS_MS);
+    m.key(bracketed('evren'));
+    await m.until(() => m.frame().join('\n').includes('Filter: evren_'));
+    await m.until(() => shownNow(channel));
+    await pause(PAST_THE_GUARDS_MS);
+    m.key(KEYS.escape);
+    expect(await choice).toBe(NATIVE_PROMPT_BACK);
+    await channel.flow.end();
+  } finally {
+    loading.resolve();
+    m.unmount();
+  }
+});
+
 describe('a resize clears a masked field, framed, in each host’s resize path (ADR-0148 §4)', () => {
   it('the Home (its own resize subscription): no frame after the resize draws what was typed; the field says so and takes a new key', async () => {
     let size = { cols: 80, rows: 24 };

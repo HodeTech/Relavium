@@ -1065,14 +1065,14 @@ describe('the popup of one flow does not jump between its steps (the pin, the ov
     expect(moved?.top).not.toBe(first.top);
   });
 
-  it('R2-8 a box that ends exactly on the terminal’s last row keeps the pinned row (the edge is inclusive); one row lower, the geometry centres it', () => {
+  it('keeps a pin through the last overlay row and centres a box that would cover the reserved terminal row', () => {
     const natural = draw(prompt(6));
     const flush: NativePopupPin = {
       flow: 'x',
       cols: 80,
       rows: 24,
       bodyRows: 0,
-      top: SIZE.rows - natural.height,
+      top: SIZE.rows - 1 - natural.height,
     };
     expect(flush.top).not.toBe(natural.top);
     expect(draw(prompt(6), flush).top).toBe(flush.top);

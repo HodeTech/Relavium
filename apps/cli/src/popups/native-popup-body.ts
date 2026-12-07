@@ -518,10 +518,10 @@ export function pinnedBodyRows(naturalRows: number, pin: NativePopupPin | undefi
 export function pinnedTop(
   geometry: PopupBoxGeometry,
   pin: NativePopupPin | undefined,
-  terminalRows: number,
+  availableRows: number,
 ): number {
   if (pin === undefined || geometry.placement !== 'overlay') return geometry.top;
-  return pin.top + geometry.height <= terminalRows ? pin.top : geometry.top;
+  return pin.top + geometry.height <= availableRows ? pin.top : geometry.top;
 }
 
 /**
