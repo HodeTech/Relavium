@@ -546,7 +546,10 @@ export interface SessionDeps {
    * other an estimate the provider may already have billed. Folding them would present an upper bound as an
    * invoice. No-op by default; the host wires it to `governor.restoreConservativeCost`.
    */
-  readonly restoreConservativeCost?: (conservativeCostMicrocents: number) => void;
+  readonly restoreConservativeCost?: (
+    conservativeCostMicrocents: number,
+    routeHeldMicrocents?: number,
+  ) => void;
   /**
    * Automatic compaction permission when authored memory is omitted (ADR-0095/0096). Absent means
    * enabled; explicit memory owns permission. Triggers measure the next owned request at active and
@@ -927,7 +930,13 @@ export class AgentSession {
     // for an attempt that returned no trustworthy usage, so a resumed cap that forgets it hands already-owed
     // headroom back on the first turn, which is the bypass ADR-0074 exists to close. The governor takes the
     // maximum rather than assigning, so this can never LOWER a total a live governor already holds.
-    session.#deps.restoreConservativeCost?.(state.conservativeCostMicrocents);
+    if (state.routeHeldMicrocents === undefined)
+      session.#deps.restoreConservativeCost?.(state.conservativeCostMicrocents);
+    else
+      session.#deps.restoreConservativeCost?.(
+        state.conservativeCostMicrocents,
+        state.routeHeldMicrocents,
+      );
     session.#status = 'idle';
     return session;
   }

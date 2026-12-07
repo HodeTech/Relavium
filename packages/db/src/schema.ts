@@ -325,6 +325,17 @@ export const signedCatalogHeads = sqliteTable(
   ],
 );
 
+/** An anonymous origin can tell clients when to request the next update. */
+export const catalogRetryWindows = sqliteTable(
+  'catalog_retry_windows',
+  {
+    channel: text('channel').notNull(),
+    originSha256: text('origin_sha256').notNull(),
+    retryAt: epochMs('retry_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.channel, t.originSha256] })],
+);
+
 /** Installed effective-rate candidates are keyed independently of the browsed catalog pin. */
 export const catalogPriceAdmissions = sqliteTable(
   'catalog_price_admissions',
@@ -381,6 +392,7 @@ export const routeSpendAttempts = sqliteTable(
     usageSha256: text('usage_sha256'),
     runNodeId: text('run_node_id'),
     viewScopeSha256: text('view_scope_sha256'),
+    parentSessionScopeSha256: text('parent_session_scope_sha256'),
     viewRouteKey: text('view_route_key'),
     viewSha256: text('view_sha256'),
     viewSessionTurn: integer('view_session_turn'),
@@ -408,6 +420,7 @@ export const routeSpendAttempts = sqliteTable(
     index('idx_route_spend_cap').on(t.unit, t.billingScopeSha256, t.status),
     index('idx_route_spend_owner').on(t.ownerScopeSha256, t.createdAt, t.invocationId),
     uniqueIndex('idx_route_spend_usage').on(t.ownerScopeSha256, t.usageSha256),
+    index('idx_route_spend_parent').on(t.parentSessionScopeSha256),
     index('idx_route_spend_view').on(
       t.viewScopeSha256,
       t.viewRouteKey,

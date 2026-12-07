@@ -456,6 +456,26 @@ and 915 inputs. The committed database migrations matched the schema.
 Paid generation on new routes uses Step 4 admission. Independent stable
 catalog operations and broad activation evidence remain in V7.
 
+#### Step 4 local qualification in progress — 2026-12-07
+
+The client and publisher candidates went through two independent review rounds.
+The first corrections address exact price and usage receipts, retained price
+history, trusted dispatch observations and client–publisher withdrawal parity.
+The second corrections cover strict chat admission, parent-session receipt
+ownership, consistent budget approval quotes, rate-limit recovery and separate
+native-credit reporting.
+
+The controlled staging fixture uses independently signed bytes and scoped test
+roots. The publisher exercises the pinned validator against the fixture and
+the current 145 model declarations from 20 providers. The build retains 31
+qualified wire price periods. Editorial observations that require additional
+billing or capability evidence appear in the publisher review report. The
+fixture roots never become stable client pins.
+
+Step 4 remains open pending the final security review and local acceptance
+evidence. Production signing custody, the stable origin and the release seed
+qualification remain part of V7.
+
 ### Units and dependencies
 
 V1–V7 are the coverage areas of MVP-9. Each area has vertical acceptance

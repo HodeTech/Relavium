@@ -237,6 +237,7 @@ allow_operations = ["bind", "discover"]
       expect(seen).toHaveLength(0);
       const previous = openExistingRegistryWriter(join(directory, 'history.db'));
       try {
+        previous.sqlite.exec('DROP TABLE catalog_retry_windows');
         previous.sqlite.exec('DROP TABLE route_unpriced_grants');
         previous.sqlite.exec('DROP TABLE catalog_price_history');
         previous.sqlite.exec('DROP TABLE catalog_price_admissions');
@@ -554,12 +555,13 @@ workflow:
           .get();
         if (row === null || typeof row !== 'object' || !('id' in row) || typeof row.id !== 'string')
           throw new Error('The workflow did not persist an owner.');
-        expect(restoreRunRouteExposure(read.db, row.id, 0)).toBe(1400);
+        const runOwnerId = row.id;
+        expect(restoreRunRouteExposure(read.db, runOwnerId, 0)).toBe(1400);
         expect(() =>
-          assertNoRunRouteRedispatch(read.db, row.id, { nodeStates: new Map() }),
+          assertNoRunRouteRedispatch(read.db, runOwnerId, { nodeStates: new Map() }),
         ).toThrow('may already have been charged');
         expect(() =>
-          assertNoRunRouteRedispatch(read.db, row.id, {
+          assertNoRunRouteRedispatch(read.db, runOwnerId, {
             nodeStates: new Map([['task', { status: 'completed' }]]),
           }),
         ).not.toThrow();

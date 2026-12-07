@@ -2151,6 +2151,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       homeDir: opts.operatorHomeDir ?? homedir(),
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
+      parentStrictPricing: opts.chat.strictCostCap === true,
       parentSessionId: sessionId,
       parentTools: parentOfferedTools,
       onListenerError: opts.onListenerError,
@@ -2742,6 +2743,7 @@ export async function buildResumedChatSession(
       homeDir: opts.operatorHomeDir ?? homedir(),
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
+      parentStrictPricing: opts.chat.strictCostCap === true,
       parentSessionId: record.id,
       parentTools: parentOfferedTools,
       onListenerError: opts.onListenerError,
@@ -2771,6 +2773,7 @@ export async function buildResumedChatSession(
       ? storedState
       : {
           ...storedState,
+          routeHeldMicrocents: opts.recoveredRouteExposure,
           conservativeCostMicrocents: addRecoveredExposure(
             storedState.conservativeCostMicrocents,
             opts.recoveredRouteExposure,
@@ -3023,7 +3026,11 @@ export interface GovernorWiring {
    */
   readonly releaseConservativeCommitments: () => number;
   /** The session's conservative total, and whether its durability is known-broken — what a surface renders. */
-  readonly conservativeState: () => { microcents: number; durabilityBroken: boolean };
+  readonly conservativeState: () => {
+    microcents: number;
+    routeHeldMicrocents?: number;
+    durabilityBroken: boolean;
+  };
 }
 
 /**
@@ -3044,10 +3051,10 @@ export function buildGovernorWiring(
   maxTokensEstimate?: number,
   surface: NoticeSurface = 'shell',
 ): GovernorWiring | undefined {
-  const cap = chat.maxCostMicrocents;
-  if (cap === undefined || cap <= 0) return undefined;
+  const cap = chat.maxCostMicrocents ?? 0;
+  if (cap <= 0 && chat.strictCostCap !== true) return undefined;
   const budget: Budget = {
-    max_cost_microcents: cap,
+    ...(cap <= 0 ? {} : { max_cost_microcents: cap }),
     on_exceed: chat.onExceed ?? 'pause_for_approval',
     // ADR-0071 §K7: refuse a turn on a model we cannot price, instead of the silent degrade-to-allow. Default off.
     ...(chat.strictCostCap ? { strict_cost_cap: true } : {}),
@@ -3121,7 +3128,10 @@ export function buildGovernorWiring(
     recordExternalCost: (microcents) => governor.recordExternalCost(microcents),
     recordExternalCommitment: async (commitment) => {
       // Count it in memory FIRST: a failed write must not reopen headroom for money already committed.
-      governor.recordExternalConservativeCost(commitment.estimateMicrocents);
+      governor.recordExternalConservativeCost(
+        commitment.estimateMicrocents,
+        commitment.routeLedgerOwnsCommitment === true,
+      );
       if (commitment.routeLedgerOwnsCommitment === true) return;
       try {
         if (writeCommitment === undefined) {
@@ -3138,7 +3148,8 @@ export function buildGovernorWiring(
     get realizedCostMicrocents() {
       return governor.realizedCostMicrocents;
     },
-    restoreConservativeCost: (microcents) => governor.restoreConservativeCost(microcents),
+    restoreConservativeCost: (microcents, routeHeld) =>
+      governor.restoreConservativeCost(microcents, routeHeld),
     flushBudgetCommitments: () => governor.flushCommitments(),
     attachConservativeWriter: (write) => {
       writeCommitment = write;
@@ -3148,6 +3159,9 @@ export function buildGovernorWiring(
     releaseConservativeCommitments: () => governor.releaseConservativeCommitments(),
     conservativeState: () => ({
       microcents: governor.conservativeCostMicrocents,
+      ...(governor.routeHeldMicrocents === 0
+        ? {}
+        : { routeHeldMicrocents: governor.routeHeldMicrocents }),
       durabilityBroken: governor.conservativeDurabilityBroken,
     }),
   };

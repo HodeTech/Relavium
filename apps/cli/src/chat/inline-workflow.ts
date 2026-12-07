@@ -30,6 +30,7 @@ export interface InlineWorkflowInput {
   readonly homeDir: string;
   readonly nativeProcesses?: NativeProcessController | undefined;
   readonly parentCapMicrocents?: number | undefined;
+  readonly parentStrictPricing?: boolean;
   readonly parentSessionId?: string;
   readonly parentSpentMicrocents: () => number;
   /** Read-only tools this chat actually offers; a generated workflow may not ask for a tool outside it. */
@@ -113,6 +114,7 @@ function budgetFor(
   declared: WorkflowDefinition['workflow']['budget'],
   parentCapMicrocents: number | undefined,
   parentSpentMicrocents: number,
+  parentStrictPricing: boolean,
 ): WorkflowDefinition['workflow']['budget'] {
   const parentRemaining =
     parentCapMicrocents !== undefined && parentCapMicrocents > 0
@@ -121,11 +123,13 @@ function budgetFor(
   const caps = [declared?.max_cost_microcents, parentRemaining].filter(
     (value): value is number => value !== undefined,
   );
-  if (caps.length === 0) return undefined;
+  const credits = declared?.credit_caps;
+  if (caps.length === 0 && !parentStrictPricing && credits === undefined) return undefined;
   // A pause_for_approval gate would leave the parent turn blocked with nothing able to answer it, and an
   // unpriced model would silently fall through the cap. The inline run fails on the first condition it meets.
   return {
-    max_cost_microcents: Math.min(...caps),
+    ...(caps.length === 0 ? {} : { max_cost_microcents: Math.min(...caps) }),
+    ...(credits === undefined ? {} : { credit_caps: credits }),
     on_exceed: 'fail',
     strict_cost_cap: true,
   };
@@ -213,7 +217,21 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     );
   const timeoutMs = Math.min(spec.timeout_ms ?? DEFAULT_INLINE_TIMEOUT_MS, MAX_INLINE_TIMEOUT_MS);
   const maxParallel = Math.min(spec.max_parallel ?? MAX_INLINE_PARALLEL, MAX_INLINE_PARALLEL);
-  const budget = budgetFor(spec.budget, input.parentCapMicrocents, input.parentSpentMicrocents());
+  const parentSpent = input.parentSpentMicrocents();
+  if (
+    input.parentCapMicrocents !== undefined &&
+    input.parentCapMicrocents > 0 &&
+    parentSpent >= input.parentCapMicrocents
+  )
+    return refused(
+      'The conversation has reached its budget. Review /cost before running a workflow.',
+    );
+  const budget = budgetFor(
+    spec.budget,
+    input.parentCapMicrocents,
+    parentSpent,
+    input.parentStrictPricing === true,
+  );
   const workflow: WorkflowDefinition = {
     ...parsed.definition,
     workflow: {

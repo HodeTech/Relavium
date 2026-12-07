@@ -1,6 +1,6 @@
 import { RelaviumError } from '@relavium/shared/relavium-error';
 import type { SignedCatalogChannel } from '@relavium/shared/signed-catalog';
-import { and, asc, desc, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, lte, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import {
@@ -9,7 +9,12 @@ import {
   type SignedPriceCandidate,
 } from './catalog-price-admission-store.js';
 import { withBusyRetry } from './retry.js';
-import { signedCatalogHeads, signedCatalogKeySets, signedCatalogReceipts } from './schema.js';
+import {
+  catalogRetryWindows,
+  signedCatalogHeads,
+  signedCatalogKeySets,
+  signedCatalogReceipts,
+} from './schema.js';
 import { withOwnedSqlite } from './storage-failure-facts.js';
 
 export type SignedCatalogHead = typeof signedCatalogHeads.$inferSelect;
@@ -85,6 +90,47 @@ export function createSignedCatalogStore(db: Db) {
           };
         }),
       );
+    },
+
+    retryAt(channel: SignedCatalogChannel, originSha256: string): number | undefined {
+      return withOwnedSqlite(
+        () =>
+          db
+            .select({ retryAt: catalogRetryWindows.retryAt })
+            .from(catalogRetryWindows)
+            .where(
+              and(
+                eq(catalogRetryWindows.channel, channel),
+                eq(catalogRetryWindows.originSha256, originSha256),
+              ),
+            )
+            .get()?.retryAt,
+      );
+    },
+
+    deferOrigin(
+      channel: SignedCatalogChannel,
+      originSha256: string,
+      now: number,
+      retryAt: number,
+    ): void {
+      if (
+        !Number.isSafeInteger(now) ||
+        !Number.isSafeInteger(retryAt) ||
+        retryAt <= now ||
+        !/^[a-f0-9]{64}$/u.test(originSha256)
+      )
+        throw new SignedCatalogStateError('stale_candidate');
+      write((tx) => {
+        tx.delete(catalogRetryWindows).where(lte(catalogRetryWindows.retryAt, now)).run();
+        tx.insert(catalogRetryWindows)
+          .values({ channel, originSha256, retryAt })
+          .onConflictDoUpdate({
+            target: [catalogRetryWindows.channel, catalogRetryWindows.originSha256],
+            set: { retryAt: sql`MAX(${catalogRetryWindows.retryAt}, excluded.retry_at)` },
+          })
+          .run();
+      });
     },
 
     generation(channel: SignedCatalogChannel, sha256: string) {

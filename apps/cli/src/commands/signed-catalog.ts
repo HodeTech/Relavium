@@ -166,12 +166,68 @@ async function useCatalog(
     await writeCatalogExchangeFile(resolve(ctx.global.cwd, argument ?? ''), exchange, local.signal);
     return ok({}, 'The portable signed catalog was exported.');
   }
-  const view = await readInstalledCatalog(local, action === 'diff' ? argument : undefined);
-  if (view === undefined) return refuse(ctx, action, 'empty', action === 'status');
+  const head = action === 'status' ? local.store.head(profile.channel) : undefined;
+  const recorded =
+    head === undefined
+      ? {}
+      : {
+          latestManifestSha256: head.latestSha256,
+          activeManifestSha256: head.activeSha256,
+          pinnedManifestSha256: head.pinnedSha256,
+          keySetVersion: head.keySetVersion,
+          clockRewound: local.now() < head.observedAt,
+        };
+  const selected = head?.pinnedSha256 ?? head?.activeSha256;
+  const view = await readInstalledCatalog(local, action === 'diff' ? argument : undefined).catch(
+    (error: unknown) => {
+      if (
+        action !== 'status' ||
+        local.signal.aborted ||
+        (diagnostics(error, local.signal) !== 'verification_failed' &&
+          diagnostics(error, local.signal) !== 'invalid_file')
+      )
+        throw error;
+      return undefined;
+    },
+  );
+  if (view === undefined) {
+    if (action === 'status' && head !== undefined)
+      return result(
+        ctx,
+        action,
+        {
+          status: 'partial',
+          channel: profile.channel,
+          ...recorded,
+          seedSha256: CATALOG_SHA256,
+          source: 'shipped_seed',
+          reason: selected == null ? 'empty' : 'verification_failed',
+        },
+        [
+          'The shipped model list is available offline.',
+          ...(head.latestSha256 === null ? [] : ['Latest signed manifest ' + head.latestSha256]),
+          ...(selected == null
+            ? []
+            : [
+                'Selected local generation ' + selected,
+                'Use catalog update or import to repair the verified local generation.',
+              ]),
+        ].join('\n'),
+        EXIT_CODES.success,
+      );
+    return refuse(ctx, action, 'empty', action === 'status');
+  }
   if (action === 'verify' && !view.canExecute) return refuse(ctx, action, 'revoked');
   const generation = view.manifest.identity;
   const ageDays = Math.max(0, Math.floor((local.now() - view.admittedAt) / 86_400_000));
-  const installed = { ageDays, seedSha256: CATALOG_SHA256, pinned: view.pinned };
+  const onlineExpired = local.now() >= view.manifest.expiresAt;
+  const installed = {
+    ageDays,
+    onlineExpired,
+    seedSha256: CATALOG_SHA256,
+    pinned: view.pinned,
+    source: view.pinned ? 'pinned_generation' : 'installed_generation',
+  };
   if (action === 'diff') {
     return ok(
       { generation, ...installed, changes: view.bundle.changes, revocations: view.revocations },
@@ -186,6 +242,7 @@ async function useCatalog(
   return ok(
     {
       generation,
+      ...recorded,
       ...installed,
       verified: view.canExecute,
       clockRewound: view.clockRewound,
@@ -203,6 +260,12 @@ async function useCatalog(
         (view.pinned ? ' · pinned' : ''),
       'Model catalog seed ' + CATALOG_SHA256,
       view.canExecute ? 'Signature and local data verified.' : repair.revoked,
+      ...(onlineExpired
+        ? ['The publication window has ended. Use catalog update before sharing this generation.']
+        : []),
+      ...(head?.latestSha256 == null || head.latestSha256 === generation.manifestSha256
+        ? []
+        : ['Latest signed manifest ' + head.latestSha256]),
       ...(view.clockRewound ? [repair.clock_changed] : []),
     ].join('\n'),
   );
@@ -248,7 +311,7 @@ export function signedCatalogCommand(
           action,
           {
             directory: join(directory, 'catalog-objects'),
-            policy: { ...profile, clientVersion: CLI_VERSION },
+            policy: { ...profile, clientVersion: profile.clientVersion ?? CLI_VERSION },
             store: createSignedCatalogStore(resource.db),
             now: Date.now,
             signal,

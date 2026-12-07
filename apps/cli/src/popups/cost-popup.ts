@@ -77,7 +77,10 @@ function rowsHeld(reading: CostReading): number {
  * where the first is larger.
  */
 export function heldMicrocents(reading: CostReading): number {
-  return Math.max(rowsHeld(reading), reading.governor?.microcents ?? 0);
+  return Math.max(
+    rowsHeld(reading),
+    (reading.governor?.microcents ?? 0) - (reading.governor?.routeHeldMicrocents ?? 0),
+  );
 }
 
 /**
@@ -103,9 +106,7 @@ function partsOf(reading: CostReading) {
     ...reading.presentation,
     ...(reading.coverage === undefined ? {} : { coverage: reading.coverage }),
     ...(reading.models === undefined ? {} : { models: reading.models }),
-    ...(reading.governor === undefined
-      ? {}
-      : { durabilityBroken: reading.governor.durabilityBroken }),
+    ...(reading.governor === undefined ? {} : reading.governor),
   });
 }
 

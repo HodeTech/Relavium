@@ -95,15 +95,35 @@ function priceSeriesKey(row: Pick<AdmissionRow, 'deployment' | 'routeKey'>): str
   return JSON.stringify([row.deployment, row.routeKey]);
 }
 
-function indexSeries(rows: readonly AdmissionRow[]): Map<string, AdmissionRow[]> {
-  const series = new Map<string, AdmissionRow[]>();
+interface PriceSeries {
+  readonly byStart: Map<number, AdmissionRow>;
+  readonly timeline: AdmissionRow[];
+}
+
+function indexSeries(rows: readonly AdmissionRow[]): Map<string, PriceSeries> {
+  const series = new Map<string, PriceSeries>();
   for (const row of rows) {
-    const seriesKey = priceSeriesKey(row);
-    const existing = series.get(seriesKey);
-    if (existing === undefined) series.set(seriesKey, [row]);
-    else existing.push(row);
+    const key = priceSeriesKey(row);
+    const group = series.get(key) ?? { byStart: new Map<number, AdmissionRow>(), timeline: [] };
+    group.byStart.set(row.effectiveFrom, row);
+    group.timeline.push(row);
+    series.set(key, group);
   }
   return series;
+}
+
+function pricePeriodAt(series: PriceSeries | undefined, at: number): AdmissionRow | undefined {
+  if (series === undefined) return undefined;
+  const rows = series.timeline;
+  let lower = 0;
+  let upper = rows.length;
+  while (lower < upper) {
+    const middle = Math.floor((lower + upper) / 2);
+    const candidate = rows[middle];
+    if (candidate !== undefined && candidate.effectiveFrom <= at) lower = middle + 1;
+    else upper = middle;
+  }
+  return rows[lower - 1];
 }
 
 /** Called in the same immediate transaction that advances the verified bundle pointer. */
@@ -164,13 +184,13 @@ export function recordCatalogPriceCandidates(
     const effectiveFrom = Date.parse(price.effectiveFrom);
     const effectiveUntil =
       price.effectiveUntil === undefined ? null : Date.parse(price.effectiveUntil);
-    const existing = previous?.find((row) => row.effectiveFrom === effectiveFrom);
+    const existing = previous?.byStart.get(effectiveFrom);
     const unchanged = existing?.candidateSha256 === candidateSha256;
     let baselineJson = unchanged ? existing.baselineJson : null;
     if (!unchanged) {
       const compareAt = Math.max(now, effectiveFrom);
       const predecessor = observed.get(seriesKey);
-      const previousPeriod = previous?.findLast((row) => row.effectiveFrom <= compareAt);
+      const previousPeriod = pricePeriodAt(previous, compareAt);
       const comparable =
         previousPeriod === undefined ||
         (predecessor !== undefined && predecessor.effectiveFrom >= previousPeriod.effectiveFrom)
@@ -183,6 +203,23 @@ export function recordCatalogPriceCandidates(
         );
         const effective = classify(tx, comparable, sampleAt).price;
         if (effective !== undefined) baselineJson = canonicalJson(effective);
+      }
+      if (baselineJson === null) {
+        const retained = tx
+          .select({ json: catalogPriceHistory.priceJson })
+          .from(catalogPriceHistory)
+          .where(
+            and(
+              eq(catalogPriceHistory.channel, channel),
+              eq(catalogPriceHistory.deployment, deployment),
+              eq(catalogPriceHistory.routeKey, routeKey),
+              gt(catalogPriceHistory.lastEffectiveAt, oldest),
+            ),
+          )
+          .orderBy(desc(catalogPriceHistory.lastEffectiveAt))
+          .limit(1)
+          .get();
+        if (retained !== undefined) baselineJson = retained.json;
       }
     }
     const next: AdmissionRow = {

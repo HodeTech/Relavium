@@ -2766,6 +2766,9 @@ async function driveAgentTurn(
                 allowanceQuoteContext: {
                   route: 'text',
                   entries: params.planEntries,
+                  ...(params.scopedSpendOwner === undefined
+                    ? {}
+                    : { scopedSpendOwner: params.scopedSpendOwner }),
                   request,
                   inputTokensEstimate,
                   maxTokensEstimate: params.maxTokensEstimate,

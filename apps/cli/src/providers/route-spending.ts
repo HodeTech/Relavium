@@ -12,6 +12,7 @@ import {
   spendOwnerSha256,
   spendUsageSha256,
   type Db,
+  type EgressDeps,
 } from '@relavium/db';
 import { canonicalJson } from '@relavium/shared';
 import {
@@ -30,7 +31,10 @@ import {
 import { LlmProviderError, makeLlmError, type LlmProvider } from '@relavium/llm';
 
 import { readCatalogExecutionAuthority } from '../engine/signed-catalog/catalog-install.js';
-import { catalogChannelProfile } from '../engine/signed-catalog/catalog-profile.js';
+import {
+  catalogChannelProfile,
+  type CatalogChannelProfile,
+} from '../engine/signed-catalog/catalog-profile.js';
 import { CLI_VERSION } from '../version.js';
 import type { AdmittedProviderRoute } from './approved-route.js';
 import {
@@ -54,6 +58,8 @@ interface RuntimeSpending {
   readonly directory: string;
   readonly ownerScopeSha256: string;
   readonly clock?: () => number;
+  readonly catalogProfile?: CatalogChannelProfile;
+  readonly transport?: EgressDeps;
 }
 
 function registryWork<T>(directory: string, run: (db: Db) => T): T {
@@ -80,6 +86,7 @@ export function createGovernedRouteAdapter(
   )
     return undefined;
   const clock = runtime.clock ?? Date.now;
+  const catalogProfile = runtime.catalogProfile ?? catalogChannelProfile('stable');
   const policy = connection.policyAuthority;
   const candidateGrant = policy?.unpricedGrant;
   const grant =
@@ -99,7 +106,16 @@ export function createGovernedRouteAdapter(
   };
   const readPrice = (now: number, preparedOnly = false) => {
     return readRegistry((db) =>
-      effectiveRoutePrice(connection, model, db, runtime.directory, now, undefined, preparedOnly),
+      effectiveRoutePrice(
+        connection,
+        model,
+        db,
+        runtime.directory,
+        now,
+        undefined,
+        preparedOnly,
+        catalogProfile,
+      ),
     );
   };
   const unpriced = readPrice(clock()) === undefined;
@@ -122,7 +138,7 @@ export function createGovernedRouteAdapter(
   // the reviewed charged-context bound before DNS, credential custody or native I/O.
   const inputLimit =
     unpriced && grant !== undefined ? Math.min(contextLimit, grant.max_input_tokens) : contextLimit;
-  const raw = buildProviderRouteAdapter(connection, model, undefined, inputLimit);
+  const raw = buildProviderRouteAdapter(connection, model, runtime.transport, inputLimit);
   if (raw === undefined) return undefined;
   const declaredOutputLimit = limits?.max_output_tokens;
   const deadline = Math.min(
@@ -146,7 +162,17 @@ export function createGovernedRouteAdapter(
         (request.tools?.length ?? 0) > 0 ||
         outputLimit > grant.max_output_tokens ||
         now + deadline > grant.expiresAt ||
-        readRegistry((db) => signedCatalogWithdraws(connection, model, db, runtime.directory, now))
+        readRegistry((db) =>
+          signedCatalogWithdraws(
+            connection,
+            model,
+            db,
+            runtime.directory,
+            now,
+            false,
+            catalogProfile,
+          ),
+        )
       )
         return refuse();
       return unpricedQuote(
@@ -161,7 +187,15 @@ export function createGovernedRouteAdapter(
         (observed) =>
           readPrice(observed, true) !== undefined ||
           readRegistry((db) =>
-            signedCatalogWithdraws(connection, model, db, runtime.directory, observed, true),
+            signedCatalogWithdraws(
+              connection,
+              model,
+              db,
+              runtime.directory,
+              observed,
+              true,
+              catalogProfile,
+            ),
           ),
       );
     }
@@ -267,6 +301,14 @@ export function createGovernedRouteAdapter(
                   ? runtime.ownerScopeSha256
                   : spendOwnerSha256(receiptOwner),
               ...(owner?.runNodeId === undefined ? {} : { runNodeId: owner.runNodeId }),
+              ...(owner?.inlineSessionId === undefined
+                ? {}
+                : {
+                    parentSessionScopeSha256: spendOwnerSha256({
+                      kind: 'session',
+                      id: owner.inlineSessionId,
+                    }),
+                  }),
               ...(invocation === undefined ? {} : { usageSha256: spendUsageSha256(invocation) }),
               ...(accountLimit === undefined ? {} : { cap: accountLimit }),
               ...(runLimit === undefined ? {} : { ownerCreditMaximum: runLimit.max_minor_units }),
@@ -372,7 +414,15 @@ function selectPriceView(
   // the receipt and reservation checks independently enforce its validity.
   const before = scheduleShape(frozen.price);
   const candidate = scheduleShape(price);
-  if (routePriceEconomicFacts(before) === routePriceEconomicFacts(candidate)) return frozen;
+  if (routePriceEconomicFacts(before) === routePriceEconomicFacts(candidate)) {
+    const oldExpiry = frozen.price.effectiveUntil;
+    if (
+      oldExpiry !== undefined &&
+      Date.parse(oldExpiry) < now + ROUTE_QUOTE_ADMISSION_WINDOW_MS + PROVIDER_ROUTE_DEADLINE_MS
+    )
+      return { price, authority };
+    return frozen;
+  }
   const compare = (next: typeof candidate, prior: typeof before) =>
     admitCatalogRoutePrice({
       candidate: next,
@@ -397,8 +447,8 @@ function installedCatalogAuthority(
   now: number,
   signal: AbortSignal,
   preparedOnly: boolean,
+  profile: CatalogChannelProfile | undefined,
 ) {
-  const profile = catalogChannelProfile('stable');
   const store = createSignedCatalogStore(db);
   return profile === undefined
     ? undefined
@@ -406,7 +456,7 @@ function installedCatalogAuthority(
         {
           store,
           directory: join(directory, 'catalog-objects'),
-          policy: { ...profile, clientVersion: CLI_VERSION },
+          policy: { ...profile, clientVersion: profile.clientVersion ?? CLI_VERSION },
           now: () => now,
           signal,
         },
@@ -439,11 +489,19 @@ function signedCatalogWithdraws(
   directory: string,
   now: number,
   preparedOnly = false,
+  profile = catalogChannelProfile('stable'),
 ): boolean {
   return withdrawn(
     connection,
     model,
-    installedCatalogAuthority(db, directory, now, new AbortController().signal, preparedOnly),
+    installedCatalogAuthority(
+      db,
+      directory,
+      now,
+      new AbortController().signal,
+      preparedOnly,
+      profile,
+    ),
   );
 }
 
@@ -455,10 +513,11 @@ function effectiveRoutePrice(
   now: number,
   signal: AbortSignal = new AbortController().signal,
   preparedOnly = false,
+  profile = catalogChannelProfile('stable'),
 ): CurrentRoutePrice | undefined {
   const { provider, route } = connection.route;
   const deployment = catalogDeploymentId(provider, route, model);
-  const trust = installedCatalogAuthority(db, directory, now, signal, preparedOnly);
+  const trust = installedCatalogAuthority(db, directory, now, signal, preparedOnly, profile);
   if (withdrawn(connection, model, trust)) return undefined;
   if (connection.credentialSource === 'environment') return undefined;
   const approved = createRoutePriceOverrideStore(db).latest(approvedPriceScope(connection, model));
@@ -467,7 +526,12 @@ function effectiveRoutePrice(
   const signed =
     active === undefined || now - active.admittedAt > STRICT_CATALOG_AGE_MS
       ? undefined
-      : createSignedCatalogStore(db).price('stable', deployment, connection.routeKey, now);
+      : createSignedCatalogStore(db).price(
+          active.manifest.channel,
+          deployment,
+          connection.routeKey,
+          now,
+        );
   if (approved?.status === 'review_required') return undefined;
   const ordinary = approved?.status === 'present' ? approved.value : signed?.price;
   const price = ordinary ?? nonMeteredPrice(connection, model);

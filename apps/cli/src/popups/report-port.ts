@@ -48,7 +48,11 @@ export interface CostReading {
    * governor, so nothing is held in memory and nothing can be broken).
    */
   readonly governor:
-    | { readonly microcents: number; readonly durabilityBroken: boolean }
+    | {
+        readonly microcents: number;
+        readonly routeHeldMicrocents?: number;
+        readonly durabilityBroken: boolean;
+      }
     | undefined;
 }
 

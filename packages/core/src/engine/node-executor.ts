@@ -275,6 +275,7 @@ export type NodePreparationContext = Pick<
 export interface BudgetDispatchPreparation {
   quote(context: {
     readonly strictCostCap: boolean;
+    readonly scopedSpendOwner?: NonNullable<NodeExecContext['scopedSpendOwner']>;
     readonly resolvePrice?: import('@relavium/llm').PricingOverlay;
   }): import('@relavium/shared').AllowanceQuoteResult;
   execute(ctx: NodeExecContext): Promise<NodeOutcome>;

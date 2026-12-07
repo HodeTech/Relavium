@@ -2523,6 +2523,29 @@ describe('buildGovernorWiring', () => {
     expect(buildGovernorWiring({ ...EMPTY_CHAT, maxCostMicrocents: 0 })).toBeUndefined();
   });
 
+  it('enforces strict pricing without a USD cap', async () => {
+    const governor = buildGovernorWiring({ ...EMPTY_CHAT, strictCostCap: true });
+    if (governor === undefined) throw new Error('Strict policy needs a governor.');
+    await expect(
+      governor.preEgress(requestInfo({ model: 'synthetic-unpriced-model', maxTokens: 10 })),
+    ).rejects.toThrow('has no price');
+  });
+
+  it('keeps route receipts held when the operator releases legacy conservative estimates', () => {
+    const governor = buildGovernorWiring({
+      ...EMPTY_CHAT,
+      maxCostMicrocents: 10_000_000,
+      onExceed: 'fail',
+    });
+    if (governor === undefined) throw new Error('The fixture needs a governor.');
+    governor.restoreConservativeCost(1700, 1200);
+    expect(governor.releaseConservativeCommitments()).toBe(500);
+    expect(governor.conservativeState()).toMatchObject({
+      microcents: 1200,
+      routeHeldMicrocents: 1200,
+    });
+  });
+
   describe('durable conservative commitments (ADR-0074 §4)', () => {
     const wiringWithCap = () =>
       buildGovernorWiring({ ...EMPTY_CHAT, maxCostMicrocents: 10_000_000, onExceed: 'fail' });

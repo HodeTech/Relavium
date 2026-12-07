@@ -1,6 +1,7 @@
 import {
   createRouteSpendStore,
   createRunHistoryReader,
+  type createSessionStore,
   spendOwnerSha256,
   spendUsageSha256,
   type Db,
@@ -86,4 +87,25 @@ export function restoreSessionRouteExposure(db: Db, sessionId: string): number {
     rows.filter((row) => row.sessionCostAcknowledgedAt === null),
     () => false,
   );
+}
+
+/** Read the session money and its route acknowledgments in one SQLite snapshot. */
+export function loadSessionSpendSnapshot(
+  db: Db,
+  store: Pick<ReturnType<typeof createSessionStore>, 'loadFull'>,
+  id: string,
+) {
+  return db.transaction(() => {
+    const loaded = store.loadFull(id);
+    return loaded === undefined
+      ? undefined
+      : {
+          ...loaded,
+          recoveredRouteExposure: restoreSessionRouteExposure(db, id),
+        };
+  });
+}
+
+export function readNativeCreditSpending(db: Db, kind: 'run' | 'session', id: string) {
+  return createRouteSpendStore(db).nativeCreditSpending(spendOwnerSha256({ kind, id }));
 }

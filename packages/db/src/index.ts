@@ -87,6 +87,7 @@ export {
   spendUsageSha256,
   RouteSpendStateError,
   type RouteSpendAttempt,
+  type NativeCreditSpending,
 } from './route-spend-store.js';
 export { createRouteUnpricedStore } from './route-unpriced-store.js';
 export {

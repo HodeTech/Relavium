@@ -380,6 +380,7 @@ export class BudgetGovernor {
    * separate from the durable total: an unrelated lower/older cost event must never erase an uncertain bill and
    * silently reopen strict-cap capacity.
    */
+  #routeHeldMicrocents = 0;
   #conservativeCostMicrocents = 0;
   /**
    * The durability barrier for conservative commitments (ADR-0074 §2).
@@ -526,10 +527,11 @@ export class BudgetGovernor {
    * provider may already have billed. Additive like {@link recordExternalCost}: the nested governor owns its
    * own running conservative total, and its end must not erase what it committed.
    */
-  recordExternalConservativeCost(microcents: number): void {
+  recordExternalConservativeCost(microcents: number, routeHeld = false): void {
     if (!Number.isSafeInteger(microcents) || microcents <= 0) return;
     if (!Number.isSafeInteger(this.#conservativeCostMicrocents + microcents)) return;
     this.#conservativeCostMicrocents += microcents;
+    if (routeHeld) this.#routeHeldMicrocents += microcents;
     this.#warningArmed = true;
   }
 
@@ -684,7 +686,7 @@ export class BudgetGovernor {
     // reach the `thresholdPct` division below (which would be `/0` → NaN). A workflow `BudgetSchema` forbids
     // 0 (`positiveInt`), but the governor is reused for the `[chat]`/session path where 0 is valid. This
     // short-circuit stays BEFORE any estimate (ADR-0044 §3 — no `/0`, no estimate work when unbounded).
-    if (this.#usdCap <= 0 && token === undefined) {
+    if (this.#usdCap <= 0 && token === undefined && this.#budget.strict_cost_cap !== true) {
       return { result: { kind: 'allow' } };
     }
     const estimateResult = this.#estimate(info);
@@ -1102,7 +1104,7 @@ export class BudgetGovernor {
    * the MAXIMUM rather than assigning: seeding must never lower a total this process has already accumulated, so a
    * double-restore or a restore racing a live commitment cannot reopen capacity.
    */
-  restoreConservativeCost(microcents: number): void {
+  restoreConservativeCost(microcents: number, routeHeldMicrocents = 0): void {
     // VALIDATED, because this is the one public setter on a money path. Every internal figure is integer by
     // construction (`estimateMaxNextCost`/`estimateMediaCost` both round), but a fractional value here would be
     // carried into the next commitment's `cumulativeConservativeMicrocents`, fail `nonNegativeInt` at the bus, and
@@ -1115,6 +1117,8 @@ export class BudgetGovernor {
     if (microcents > this.#conservativeCostMicrocents) {
       this.#conservativeCostMicrocents = microcents;
     }
+    if (Number.isSafeInteger(routeHeldMicrocents) && routeHeldMicrocents <= microcents)
+      this.#routeHeldMicrocents = Math.max(this.#routeHeldMicrocents, routeHeldMicrocents);
   }
 
   /**
@@ -1137,9 +1141,13 @@ export class BudgetGovernor {
    * cap under `on_exceed`"). The gap is the SESSION path, where `[chat]` has neither a gate nor a per-run YAML —
    * which is why the marker for it lives in `session-host.ts`, next to the wiring §4 has to add.
    */
+  get routeHeldMicrocents(): number {
+    return this.#routeHeldMicrocents;
+  }
+
   releaseConservativeCommitments(): number {
-    const released = this.#conservativeCostMicrocents;
-    this.#conservativeCostMicrocents = 0;
+    const released = this.#conservativeCostMicrocents - this.#routeHeldMicrocents;
+    this.#conservativeCostMicrocents = this.#routeHeldMicrocents;
     this.#warningArmed = true;
     return released;
   }
@@ -1353,6 +1361,7 @@ export class BudgetGovernor {
         // A genuine zero or an unpriced call cannot manufacture a positive commitment row.
         if (reserved !== undefined && reserved > 0) {
           this.#conservativeCostMicrocents += reserved;
+          if (origin?.routeLedgerOwnsCommitment === true) this.#routeHeldMicrocents += reserved;
           this.#warningArmed = true;
           if (origin?.routeLedgerOwnsCommitment !== true || origin.forwardRouteCommitment === true)
             this.#persistCommitment({

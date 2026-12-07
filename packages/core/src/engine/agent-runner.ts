@@ -586,6 +586,9 @@ async function prepareAgentDispatch(
         quoteBudgetAllowance({
           route: 'text',
           entries: plan.entries,
+          ...(context.scopedSpendOwner === undefined
+            ? {}
+            : { scopedSpendOwner: context.scopedSpendOwner }),
           request: first.request,
           inputTokensEstimate: first.inputTokensEstimate,
           maxTokensEstimate,

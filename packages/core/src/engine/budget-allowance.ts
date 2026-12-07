@@ -12,6 +12,7 @@ import {
   LlmProviderError,
   UnknownModelError,
   type FallbackPlanEntry,
+  type FallbackChainOptions,
   type LlmRequest,
   type MediaUnitsEstimate,
   type PricingOverlay,
@@ -51,6 +52,7 @@ export type AllowanceQuoteContext = QuoteCommon &
         readonly route: 'text';
         /** The paused owned construction, before reasoning stripping; raw direct callers are owned here. */
         readonly request: LlmRequest;
+        readonly scopedSpendOwner?: NonNullable<FallbackChainOptions['scopedSpendOwner']>;
         readonly inputTokensEstimate: number;
         readonly maxTokensEstimate: number | undefined;
         readonly maxToolTurns?: number | undefined;
@@ -131,7 +133,12 @@ export function quoteBudgetAllowance(input: AllowanceQuoteInput): AllowanceQuote
       if (hasScopedSpending(entry.provider)) {
         let candidate;
         try {
-          candidate = quoteScopedSpend(entry.provider, selected.request, selected.plan);
+          candidate = quoteScopedSpend(
+            entry.provider,
+            selected.request,
+            selected.plan,
+            input.scopedSpendOwner,
+          );
         } catch (error) {
           if (!(error instanceof LlmProviderError)) throw error;
         }

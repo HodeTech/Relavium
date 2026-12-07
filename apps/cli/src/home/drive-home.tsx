@@ -131,7 +131,7 @@ import {
   providerModelAvailable,
   type ProviderResolver,
 } from '../engine/providers.js';
-import { restoreSessionRouteExposure } from '../providers/route-spend-replay.js';
+import { loadSessionSpendSnapshot } from '../providers/route-spend-replay.js';
 import { createStandardEnvKeyPolicy } from '../engine/standard-env-policy.js';
 import {
   createNativePromptChannel,
@@ -1565,7 +1565,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 cwd,
                 projectConfigDir: currentProjectConfigDir(),
                 homeDir,
-                hasKey: (id) => providerHasKey(providers, id),
+                hasKey: (id, model) => providerModelAvailable(providers, id, model),
               });
         const start = startingModes.resolve(cwd);
         // `altScreenActive` is assigned when the render mode resolves, BEFORE the first submit that calls this. The
@@ -1745,7 +1745,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       target: ReseatTarget | undefined,
       carriedTranscript: readonly TranscriptEntry[],
       initialRestore = false,
-      preloaded?: ReturnType<OpenedSessionStore['store']['loadFull']>,
+      preloaded?: ReturnType<typeof loadSessionSpendSnapshot>,
       restoreSignal?: AbortSignal,
       contextState?: ChatRequestContext,
       retainedUndo?: ChatUndo,
@@ -1753,7 +1753,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     ): Promise<HomeChatSession> =>
       constructRestoredChat(restoreSignal, async (host) => {
         let start = startingModes.resolve(deps.global.cwd);
-        const loaded = preloaded ?? opened.store.loadFull(sessionId);
+        const loaded = preloaded ?? loadSessionSpendSnapshot(opened.db, opened.store, sessionId);
         if (loaded === undefined || loaded.session.agentSnapshot === undefined) {
           throw new CliError(
             'invalid_invocation',
@@ -1848,7 +1848,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                   ),
             record,
             deferMissingKey: initialRestore,
-            recoveredRouteExposure: restoreSessionRouteExposure(opened.db, record.id),
+            recoveredRouteExposure: loaded.recoveredRouteExposure,
             ...(restoreSignal === undefined ? {} : { mcpConnectSignal: restoreSignal }),
             messages: loaded.messages,
             now,
@@ -1985,7 +1985,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       sessionId: string,
     ): Promise<HomeChatSession | { readonly notice: string } | undefined> => {
       assertHomeAdmitting();
-      const loaded = opened.store.loadFull(sessionId);
+      const loaded = loadSessionSpendSnapshot(opened.db, opened.store, sessionId);
       // What a resume that cannot start says, in one notification (54 columns): the popup closes on it (ADR-0148 §6).
       if (loaded === undefined || loaded.session.agentSnapshot === undefined)
         return { notice: 'This saved session is unavailable.' };

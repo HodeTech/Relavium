@@ -252,7 +252,10 @@ import {
   unavailableProviderMessage,
   type ProviderResolver,
 } from '../engine/providers.js';
-import { restoreSessionRouteExposure } from '../providers/route-spend-replay.js';
+import {
+  loadSessionSpendSnapshot,
+  readNativeCreditSpending,
+} from '../providers/route-spend-replay.js';
 import {
   createChatDefaultModelWriter,
   saveDefaultModel,
@@ -1658,7 +1661,7 @@ async function chatResumeCommandBody(
     try {
       // The current `[chat]` config governs the resumed turn/cost caps; the agent, model, and context are the
       // frozen originals from the record. An absent session is a clean exit-2 invocation fault.
-      const loaded = opened.store.loadFull(selectedSessionId);
+      const loaded = loadSessionSpendSnapshot(opened.db, opened.store, selectedSessionId);
       if (loaded === undefined) {
         throw new CliError('invalid_invocation', `no session found with id ${selectedSessionId}`);
       }
@@ -1840,7 +1843,7 @@ async function chatResumeCommandBody(
                   workOwner,
                 ),
           record: loaded.session,
-          recoveredRouteExposure: restoreSessionRouteExposure(opened.db, loaded.session.id),
+          recoveredRouteExposure: loaded.recoveredRouteExposure,
           messages: loaded.messages,
           // A keyless snapshot provider is refused before the REPL only where `/models` cannot rescue it.
           deferMissingKey: chatIsInteractive(deps.io, deps.global),
@@ -3415,12 +3418,11 @@ export function createChatLineHandler(
         emitOutput(
           costNotice(totalCostMicrocents, rows, {
             ...costPresentation(),
+            nativeCredits: readNativeCreditSpending(opened.db, 'session', built.sessionId),
             coverage,
             models,
             ...(released === undefined ? {} : { released }),
-            ...(built.governor === undefined
-              ? {}
-              : { durabilityBroken: built.governor.conservativeState().durabilityBroken }),
+            ...(built.governor === undefined ? {} : built.governor.conservativeState()),
           }),
         );
       } catch (err) {
@@ -4313,7 +4315,10 @@ export function createChatLineHandler(
                 rows,
                 coverage,
                 models,
-                presentation: costPresentation(),
+                presentation: {
+                  ...costPresentation(),
+                  nativeCredits: readNativeCreditSpending(opened.db, 'session', built.sessionId),
+                },
                 governor: built.governor?.conservativeState(),
               };
             },
@@ -4958,7 +4963,7 @@ async function buildReseatWiring(
   host?: SessionHostOwner,
 ): Promise<ReplWiring> {
   let start = deps.startingModes.resolve(deps.global.cwd);
-  const loaded = deps.opened.store.loadFull(oldSessionId);
+  const loaded = loadSessionSpendSnapshot(deps.opened.db, deps.opened.store, oldSessionId);
   if (loaded === undefined || loaded.session.agentSnapshot === undefined) {
     // The session we just drove is gone / has no snapshot — cannot resume it under a new model. Loud: runReplLoop
     // surfaces it and the prior conversation stays resumable (it was persisted before this fault).
@@ -5034,7 +5039,7 @@ async function buildReseatWiring(
         ? {}
         : { maxTokensEstimate: deps.maxTokensEstimate }),
       record,
-      recoveredRouteExposure: restoreSessionRouteExposure(deps.opened.db, record.id),
+      recoveredRouteExposure: loaded.recoveredRouteExposure,
       messages: loaded.messages,
       now: deps.now,
       providers: deps.providers,

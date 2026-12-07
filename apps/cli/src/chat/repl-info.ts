@@ -3,10 +3,10 @@ import type { CompactionResult, RequestComposition, TrimResult } from '@relavium
 import type { CatalogEntry } from '../workflows/catalog.js';
 import { sanitizeInline, stripTerminalControls } from '../render/sanitize.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
-import type { SessionCostRow } from '@relavium/db';
+import type { NativeCreditSpending, SessionCostRow } from '@relavium/db';
 import { isUsageCoverageComplete, type UsageCoverage } from '@relavium/shared';
 
-import { formatUsdExact } from '../render/notation.js';
+import { formatNativeCreditSpending, formatUsdExact } from '../render/notation.js';
 import type { Surface } from '../render/surface.js';
 import { formatReportedCost } from '../render/tui/format.js';
 import { blankMarkerGlyphs, glyph } from '../render/tui/glyphs.js';
@@ -45,6 +45,8 @@ export interface CostParts {
 
 export interface CostPresentation {
   readonly durabilityBroken?: boolean;
+  readonly nativeCredits?: readonly NativeCreditSpending[];
+  readonly routeHeldMicrocents?: number;
   readonly released?: number;
   readonly coverage?: UsageCoverage;
   readonly models?: readonly { readonly model: string; readonly coverage: UsageCoverage }[];
@@ -121,7 +123,8 @@ export function costParts(
   rows: readonly SessionCostRow[],
   opts: CostPresentation = {},
 ): CostParts {
-  const total = `Session cost: ${formatReportedCost(
+  const label = (opts.nativeCredits?.length ?? 0) === 0 ? 'Session cost' : 'Session USD cost';
+  const total = `${label}: ${formatReportedCost(
     totalCostMicrocents,
     opts.coverage,
     rows.reduce((sum, row) => sum + row.unpricedCalls, 0),
@@ -129,7 +132,16 @@ export function costParts(
   const modelCoverage = new Map(opts.models?.map((entry) => [entry.model, entry.coverage]));
   // ADR-0074 §1 requires the surface that RENDERS the committed amount to also expose clearing it, and to say
   // when the record behind it is no longer durable (#W15-3). Both were reachable in code and invisible here.
-  const notes: CostLine[] = [];
+  const notes: CostLine[] = (opts.nativeCredits ?? []).map((row) => ({
+    head: formatNativeCreditSpending(row),
+    tail: '',
+  }));
+  if ((opts.routeHeldMicrocents ?? 0) > 0) {
+    notes.push({
+      head: `Provider receipts hold ${formatUsdExact(opts.routeHeldMicrocents ?? 0)} of USD capacity pending reconciliation.`,
+      tail: '',
+    });
+  }
   if (opts.released !== undefined && opts.released > 0) {
     notes.push({
       head: `Released ~${formatUsdExact(opts.released)} of estimated-but-unconfirmed spend back to the cap.`,

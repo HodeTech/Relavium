@@ -78,7 +78,7 @@ export interface ResolveHomeAgentOptions {
   /** The operator home the project-artifact rule reads: the Home's own, so nothing falls back to the process's. */
   readonly homeDir: string;
   /** Whether a provider has a resolvable key: a boolean, never the key (the session build asks the same question again). */
-  readonly hasKey: (id: ProviderId) => boolean;
+  readonly hasKey: (id: ProviderId, model: string) => boolean;
 }
 
 /** The agent a `c` binds: the definition the one read produced, and the file's absolute path for the consent prompt (ADR-0084 §7). */
@@ -116,6 +116,7 @@ export function resolveHomeChatAgent(
   if (read.kind === 'refused') throw new HomeAgentStartError('unreadable');
   if (read.kind === 'invalid') throw new HomeAgentStartError('invalid');
   if (!isDeepStrictEqual(read.agent, request.listed)) throw new HomeAgentStartError('changed');
-  if (!options.hasKey(read.agent.provider)) throw new HomeAgentStartError('no_key');
+  if (!options.hasKey(read.agent.provider, read.agent.model))
+    throw new HomeAgentStartError('no_key');
   return { agent: read.agent, artifact: file };
 }

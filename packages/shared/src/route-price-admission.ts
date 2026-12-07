@@ -239,6 +239,7 @@ export function admitCatalogRoutePrice(input: AdmissionInput): CatalogPriceAdmis
       (factor, index) => decimal(factor) !== decimal(nextFactors[index] ?? ''),
     );
     let allowCondition = true;
+    let meterIncrease = false;
     const selection: {
       readonly next: RoutePriceRate;
       readonly prior: RoutePriceRate;
@@ -285,6 +286,7 @@ export function admitCatalogRoutePrice(input: AdmissionInput): CatalogPriceAdmis
           nearZero ||= negligible < 0;
         }
       }
+      meterIncrease ||= increase;
       const wait = firstSeenAt + (low ? 7 * day : day);
       const blocksReduction =
         decrease && ((nearZero && input.meteredBuiltIn) || (changedRule && increase));
@@ -294,8 +296,10 @@ export function admitCatalogRoutePrice(input: AdmissionInput): CatalogPriceAdmis
       selection.push({ next, prior, useNext });
       allowCondition &&= useNext;
     }
-    if (changedRule && !allowCondition && selection.some(({ useNext }) => useNext))
+    if (changedRule && !allowCondition && meterIncrease) {
+      review = true;
       enforceable = false;
+    }
     for (const [index, cell] of selection.entries()) {
       vectors[index]?.push(
         cell.useNext && (!changedRule || allowCondition) ? cell.next : cell.prior,

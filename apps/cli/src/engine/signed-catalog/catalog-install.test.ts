@@ -1,19 +1,26 @@
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-import { createClient, createSignedCatalogStore, runMigrations } from '@relavium/db';
-import { canonicalJson } from '@relavium/shared';
 import {
-  providerRouteCoordinates,
-  providerRouteIdentity,
-} from '@relavium/shared/provider-definition';
+  createClient,
+  createRouteSpendStore,
+  createSignedCatalogStore,
+  runMigrations,
+  type EgressDeps,
+} from '@relavium/db';
+import { CostTracker, FallbackChain } from '@relavium/llm';
+import { canonicalJson } from '@relavium/shared';
+import { providerRouteCoordinates } from '@relavium/shared/provider-definition';
 import { describe, expect, it } from 'vitest';
 
+import { prepareProviderRouteReview } from '../../providers/route-preview.js';
+import { createGovernedRouteAdapter } from '../../providers/route-spending.js';
 import { sha256 } from './catalog-bundle.js';
+import { updateSignedCatalog } from './catalog-download.js';
 import {
   exportInstalledCatalog,
   installCatalogParts,
@@ -212,6 +219,192 @@ async function withCatalog<T>(
 }
 
 describe('verified catalog install', () => {
+  it('installs the schema-qualified independent publisher exchange with fixture root pins', async () => {
+    await withCatalog(async (context) => {
+      const assets = new URL('./fixtures/qualified-publisher-v1/', import.meta.url);
+      const policy = JSON.parse(readFileSync(new URL('roots.json', assets), 'utf8'));
+      const transfer = readFileSync(new URL('offline.json', assets));
+      const ctx: CatalogInstallContext = {
+        ...context,
+        policy: { channel: 'staging', clientVersion: '0.2.0', publicRoots: policy.publicRoots },
+        qualifiedSeedManifestSha256:
+          '3ed719646e8bb5fdc9d5a7b9d1735af12ea966be64a4763fa6329d9006ebcd4a',
+      };
+      await expect(installOfflineCatalog(ctx, transfer)).resolves.toMatchObject({
+        manifestSha256: ctx.qualifiedSeedManifestSha256,
+        channel: 'staging',
+        sequence: 1,
+      });
+      expect(readCatalogExecutionAuthority(ctx)).toMatchObject({
+        active: { manifest: { sequence: 1 } },
+      });
+      expect(await readInstalledCatalog(ctx)).toMatchObject({ canExecute: true });
+    });
+  });
+
+  it('consumes the independent static publication and dispatches only with its verified price', async () => {
+    const assets = new URL('./fixtures/qualified-publisher-v1/', import.meta.url);
+    const pins: { readonly publicRoots: readonly string[] } = JSON.parse(
+      readFileSync(new URL('roots.json', assets), 'utf8'),
+    );
+    const exchange = openCatalogExchange(readFileSync(new URL('offline.json', assets)));
+    if (!Array.isArray(exchange.keySets)) throw new Error('Missing fixture key set.');
+    const bootstrap: unknown = exchange.keySets[0];
+    const binary = Buffer.from(String(exchange.bundle), 'base64');
+    const hash = sha256(binary);
+    const directory = mkdtempSync(join(tmpdir(), 'relavium-catalog-route-'));
+    const manifestSha256 = '3ed719646e8bb5fdc9d5a7b9d1735af12ea966be64a4763fa6329d9006ebcd4a';
+    const db = createClient(join(directory, 'history.db'));
+    const history = createRouteSpendStore(db.db);
+    const profile = {
+      channel: 'staging' as const,
+      base: 'https://catalog.example.test',
+      clientVersion: '0.2.0',
+      publicRoots: pins.publicRoots,
+    };
+    let clock = now;
+    let attempts = 0;
+    let lastValidator: string | undefined;
+    let calls = 0;
+    const transport: EgressDeps = {
+      resolveHost: () => Promise.resolve(['93.184.215.14']),
+      async openConnection(request) {
+        const path = new URL(request.url).pathname;
+        if (request.method === 'POST') {
+          calls += 1;
+          expect(path).toBe('/v1/chat/completions');
+          return response(
+            200,
+            Buffer.from(
+              JSON.stringify({
+                id: 'controlled',
+                model: 'Lab/Model',
+                choices: [
+                  {
+                    index: 0,
+                    message: { role: 'assistant', content: 'ready' },
+                    finish_reason: 'stop',
+                  },
+                ],
+                usage: {
+                  prompt_tokens: 4,
+                  prompt_tokens_details: { cached_tokens: 0 },
+                  completion_tokens: 2,
+                  total_tokens: 6,
+                },
+              }),
+            ),
+            { 'content-type': 'application/json' },
+          );
+        }
+        attempts += 1;
+        expect(request.headers).toMatchObject({ 'user-agent': 'Relavium/0.2.0' });
+        if (attempts === 1) return response(429, Buffer.alloc(0), { 'retry-after': '30' });
+        if (path.endsWith('/keys/latest.json'))
+          return response(200, Buffer.from(JSON.stringify(bootstrap)));
+        if (path.endsWith('/manifest.json')) {
+          lastValidator = request.headers?.['if-none-match'];
+          return response(200, Buffer.from(JSON.stringify(exchange.manifest)), {
+            etag: '"fixture"',
+          });
+        }
+        expect(path).toBe('/v1/objects/' + hash + '.json');
+        return response(200, binary);
+      },
+    };
+    function response(status: number, body: Buffer, headers = {}) {
+      return {
+        status,
+        headers,
+        location: undefined,
+        dispose: () => undefined,
+        body: (async function* () {
+          yield body;
+        })(),
+      };
+    }
+    try {
+      runMigrations(db.db);
+      const context: CatalogInstallContext = {
+        directory: join(directory, 'catalog-objects'),
+        store: createSignedCatalogStore(db.db),
+        policy: { ...profile, clientVersion: '0.2.0' },
+        qualifiedSeedManifestSha256: manifestSha256,
+        now: () => clock,
+        signal: new AbortController().signal,
+      };
+      const source = { base: profile.base, transport };
+      await expect(updateSignedCatalog(context, source)).rejects.toMatchObject({
+        retryAt: now + 30_000,
+      });
+      await expect(updateSignedCatalog(context, source)).rejects.toMatchObject({
+        retryAt: now + 30_000,
+      });
+      expect(attempts).toBe(1);
+      clock += 30_000;
+      await expect(updateSignedCatalog(context, source)).resolves.toMatchObject({ manifestSha256 });
+      const complete = await readInstalledCatalog(context);
+      const definition = complete?.bundle.providers[0];
+      if (definition === undefined) throw new Error('Missing fixture definition.');
+      const reviewed = prepareProviderRouteReview(definition, 'default');
+      const route = providerRouteCoordinates(definition, 'default');
+      if (reviewed === undefined || route === undefined) throw new Error('Missing fixture route.');
+      const common = {
+        operation: 'generate' as const,
+        route,
+        definition,
+        discovery: undefined,
+        limits: undefined,
+        providerUuid: 'catalog-fixture-account',
+        draftRevision: 1,
+        definitionSha256: sha256(Buffer.from(canonicalJson(definition), 'utf8')),
+        routeKey: reviewed.routeKey,
+        approvalRevision: 1,
+        keyBindingRevision: 1,
+        credentialSource: 'keychain' as const,
+        assertCurrent: (signal: AbortSignal) => signal.throwIfAborted(),
+        assertSnapshot: () => undefined,
+        startConnection: <T>(signal: AbortSignal, start: () => Promise<T>) => {
+          signal.throwIfAborted();
+          return start();
+        },
+        readCredential: () => Promise.resolve('synthetic-fixture-key'),
+      };
+      const holder = 'a'.repeat(64);
+      const adapter = createGovernedRouteAdapter(common, 'Lab/Model', {
+        directory,
+        ownerScopeSha256: holder,
+        clock: () => clock,
+        catalogProfile: profile,
+        transport,
+      });
+      if (adapter === undefined) throw new Error('No adapter for the fixture route.');
+      const tracker = new CostTracker();
+      const chain = new FallbackChain([{ provider: adapter, model: 'Lab/Model', maxAttempts: 1 }], {
+        keyFor: () => '',
+        costTracker: tracker,
+        sleep: () => Promise.resolve(),
+      });
+      const request = { model: 'Lab/Model', maxTokens: 16, messages: [] };
+      await chain.generate(request);
+      expect(calls).toBe(1);
+      expect(tracker.cumulativeCostMicrocents).toBe(60);
+      expect(history.readUsdExposure(holder)).toMatchObject([{ status: 'settled', realized: 60 }]);
+      clock -= 1;
+      await expect(chain.generate(request)).rejects.toThrow();
+      expect(calls).toBe(1);
+      clock += 1;
+      await writeFile(join(context.directory, hash), 'torn');
+      await expect(chain.generate(request)).rejects.toThrow();
+      expect(calls).toBe(1);
+      await expect(updateSignedCatalog(context, source)).resolves.toMatchObject({ manifestSha256 });
+      expect(lastValidator).toBeUndefined();
+    } finally {
+      db.sqlite.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('writes and verifies an immutable object before activating, exporting and pinning it', async () => {
     await withCatalog(async (ctx, publisher) => {
       const generation = publisher.generation(1);
@@ -273,10 +466,10 @@ describe('verified catalog install', () => {
       );
       const view = await readInstalledCatalog(ctx);
       const provider = view?.bundle.providers[0];
-      const coordinates =
-        provider === undefined ? undefined : providerRouteCoordinates(provider, 'default');
-      if (coordinates === undefined) throw new Error('Missing fixture route.');
-      const routeKey = sha256(Buffer.from(canonicalJson(providerRouteIdentity(coordinates))));
+      const reviewed =
+        provider === undefined ? undefined : prepareProviderRouteReview(provider, 'default');
+      if (reviewed === undefined) throw new Error('Missing fixture route.');
+      const routeKey = reviewed.routeKey;
       const price = () =>
         ctx.store.price('staging', 'catalog-fixture/default/Lab/Model', routeKey, clock);
       expect(price()).toMatchObject({
@@ -320,10 +513,10 @@ describe('verified catalog install', () => {
         );
         const view = await readInstalledCatalog(ctx);
         const provider = view?.bundle.providers[0];
-        const coordinates =
-          provider === undefined ? undefined : providerRouteCoordinates(provider, 'default');
-        if (coordinates === undefined) throw new Error('Missing fixture route.');
-        const routeKey = sha256(Buffer.from(canonicalJson(providerRouteIdentity(coordinates))));
+        const reviewed =
+          provider === undefined ? undefined : prepareProviderRouteReview(provider, 'default');
+        if (reviewed === undefined) throw new Error('Missing fixture route.');
+        const routeKey = reviewed.routeKey;
         const price = () =>
           ctx.store.price('staging', 'catalog-fixture/default/Lab/Model', routeKey, clock);
         const highUntil = '2026-12-07T13:00:00Z';
@@ -355,6 +548,38 @@ describe('verified catalog install', () => {
       });
     },
   );
+
+  it('retains the observed price floor across a withdrawn price record and reintroduction', async () => {
+    await withCatalog(async (context, publisher) => {
+      let clock = now;
+      const ctx = { ...context, now: () => clock };
+      const first = publisher.generation(1);
+      await installOfflineCatalog(
+        {
+          ...ctx,
+          qualifiedSeedManifestSha256: sha256(Buffer.from(first.manifest.payload, 'base64url')),
+        },
+        first.offline,
+      );
+      const definition = (await readInstalledCatalog(ctx))?.bundle.providers[0];
+      const preview =
+        definition === undefined ? undefined : prepareProviderRouteReview(definition, 'default');
+      if (preview === undefined) throw new Error('Missing fixture route.');
+      await installOfflineCatalog(ctx, publisher.generation(2, [], '1', []).offline);
+      expect(
+        ctx.store.price('staging', 'catalog-fixture/default/Lab/Model', preview.routeKey, clock),
+      ).toBeUndefined();
+      await installOfflineCatalog(ctx, publisher.generation(3, [], '0.01').offline);
+      clock += 25 * 3_600_000;
+      expect(
+        ctx.store.price('staging', 'catalog-fixture/default/Lab/Model', preview.routeKey, clock),
+      ).toMatchObject({
+        kind: 'pending',
+        retryAt: now + 7 * 86_400_000,
+        price: { rates: [{ amount: '1' }, { amount: '1' }] },
+      });
+    });
+  });
 
   it('rejects duplicate signed withdrawals before advancing manifest authority', async () => {
     await withCatalog(async (ctx, publisher) => {

@@ -4,6 +4,7 @@ export interface CatalogChannelProfile {
   readonly channel: SignedCatalogChannel;
   readonly publicRoots: readonly string[];
   readonly base: string;
+  readonly clientVersion?: string;
 }
 
 // Release qualification supplies channel-specific public pins. Fixture roots

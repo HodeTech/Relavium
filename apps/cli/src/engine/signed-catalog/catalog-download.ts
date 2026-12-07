@@ -2,13 +2,18 @@ import {
   connectValidated,
   nodeEgressDeps,
   readBounded,
+  SafeEgressError,
   withEgressTimeout,
   type EgressDeps,
   type EgressWorkOptions,
 } from '@relavium/db';
 
 import { MAX_ENVELOPE_BYTES, sha256, type JsonRecord } from './catalog-bundle.js';
-import { installCatalogParts, type CatalogInstallContext } from './catalog-install.js';
+import {
+  installCatalogParts,
+  readCatalogExecutionAuthority,
+  type CatalogInstallContext,
+} from './catalog-install.js';
 import {
   MAX_KEY_SETS,
   readCatalogEnvelope,
@@ -21,11 +26,12 @@ const CHECK_MS = 25_000;
 const HOP_MS = 8_000;
 const VALIDATOR_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-export class CatalogRateLimitError extends Error {
+export class CatalogRateLimitError extends SafeEgressError {
   readonly retryAt: number | undefined;
 
   constructor(retryAt: number | undefined) {
-    super('The catalog service is rate limiting updates.');
+    super('bad_status', 'The catalog service is rate limiting updates.');
+    this.name = 'CatalogRateLimitError';
     this.retryAt = retryAt;
   }
 }
@@ -33,8 +39,8 @@ export class CatalogRateLimitError extends Error {
 function retryAfter(value: string | undefined, now: number): number | undefined {
   if (value === undefined || value.length > 64) return undefined;
   const date = /^\d{1,8}$/u.test(value) ? now + Number(value) * 1000 : Date.parse(value);
-  return Number.isSafeInteger(date) && date >= now && date <= now + 7 * VALIDATOR_MAX_AGE_MS
-    ? date
+  return Number.isSafeInteger(date) && date >= now
+    ? Math.min(date, now + 7 * VALIDATOR_MAX_AGE_MS)
     : undefined;
 }
 
@@ -72,8 +78,13 @@ export async function updateSignedCatalog(
   },
 ): Promise<Watermark> {
   const base = validateBase(source.base);
-  const etagScope = sha256(Buffer.from(base, 'utf8')) + ' ';
+  const originSha256 = sha256(Buffer.from(base, 'utf8'));
+  const etagScope = originSha256 + ' ';
   const startedAt = ctx.now();
+  const channel = ctx.policy.channel;
+  const deferUntil = ctx.store.retryAt(channel, originSha256);
+  if (deferUntil !== undefined && deferUntil > startedAt)
+    throw new CatalogRateLimitError(deferUntil);
   const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(CHECK_MS)]);
   const deps = source.transport ?? nodeEgressDeps;
   const request = (
@@ -102,10 +113,13 @@ export async function updateSignedCatalog(
         );
         if (response.status !== 200) {
           response.dispose();
-          if (response.status === 429)
-            throw new CatalogRateLimitError(
-              retryAfter(response.headers?.['retry-after'], ctx.now()),
-            );
+          if (response.status === 429) {
+            const observed = ctx.now();
+            const advertised = retryAfter(response.headers?.['retry-after'], observed);
+            const until = Math.max(observed + 1000, advertised ?? observed + 60_000);
+            ctx.store.deferOrigin(channel, originSha256, observed, until);
+            throw new CatalogRateLimitError(until);
+          }
           wireCheck(response.status === 304 && etag !== null, 'Catalog HTTP response was refused');
           return { status: 'unchanged' };
         }
@@ -119,7 +133,6 @@ export async function updateSignedCatalog(
       },
       source.work,
     );
-  const channel = ctx.policy.channel;
   const directory = '/v1/' + channel;
   const previous = ctx.store.snapshot(channel);
   const latestKeys = await request(directory + '/keys/latest.json', MAX_ENVELOPE_BYTES);
@@ -154,7 +167,10 @@ export async function updateSignedCatalog(
     startedAt - previousCheck < VALIDATOR_MAX_AGE_MS &&
     previous.active?.sha256 === previous.latest?.sha256 &&
     previous.head?.keySetSha256 === latest.digest &&
-    storedEtag?.startsWith(etagScope) === true
+    storedEtag?.startsWith(etagScope) === true &&
+    previous.active !== undefined &&
+    readCatalogExecutionAuthority({ ...ctx, signal })?.active?.manifest.manifestSha256 ===
+      previous.active.sha256
       ? safeEtag(storedEtag.slice(etagScope.length))
       : null;
   return installCatalogParts(

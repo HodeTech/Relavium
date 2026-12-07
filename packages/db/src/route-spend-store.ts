@@ -10,11 +10,11 @@ import { RelaviumError } from '@relavium/shared/relavium-error';
 import { ProviderDigestSchema } from '@relavium/shared/provider-definition';
 import { reserveRouteSpend, settleRouteSpend } from '@relavium/shared/route-spend';
 import { RouteSpendBasisSchema, type RouteSpendBasis } from '@relavium/shared/route-spend-basis';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import { withBusyRetry } from './retry.js';
-import { routeSpendAttempts, routeUnpricedGrants } from './schema.js';
+import { routeSpendAttempts, routeUnpricedGrants, signedCatalogHeads } from './schema.js';
 import { withOwnedSqlite } from './storage-failure-facts.js';
 
 const invocationId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u;
@@ -84,6 +84,7 @@ interface ReserveInput {
   readonly ownerScopeSha256: string;
   readonly usageSha256?: string;
   readonly runNodeId?: string;
+  readonly parentSessionScopeSha256?: string;
   readonly basis: RouteSpendBasis;
   readonly cap?: Readonly<{ unit: string; scale: number; maximum: number }>;
   readonly ownerCreditMaximum?: number;
@@ -277,6 +278,22 @@ export function createRouteSpendStore(db: Db) {
             ownerLimit - addExposure(tx, unit, scale, billingScopeSha256, input.ownerScopeSha256)
         )
           throw new RouteSpendStateError('cap_exhausted');
+        if (basis.authority.kind === 'catalog') {
+          const channel = basis.authority.generation.channel;
+          // An accepted request observes this time durably. A later restart cannot
+          // reselect a cheaper dated schedule by moving the wall clock backwards.
+          const observed = tx
+            .update(signedCatalogHeads)
+            .set({ observedAt: input.now })
+            .where(
+              and(
+                eq(signedCatalogHeads.channel, channel),
+                sql`${signedCatalogHeads.observedAt} <= ${input.now}`,
+              ),
+            )
+            .run();
+          if (observed.changes !== 1) throw new RouteSpendStateError('clock_changed');
+        }
         const attempt = tx
           .insert(routeSpendAttempts)
           .values({
@@ -284,6 +301,7 @@ export function createRouteSpendStore(db: Db) {
             ownerScopeSha256: input.ownerScopeSha256,
             usageSha256: input.usageSha256 ?? null,
             runNodeId: input.runNodeId ?? null,
+            parentSessionScopeSha256: input.parentSessionScopeSha256 ?? null,
             viewScopeSha256: view?.scopeSha256 ?? null,
             viewRouteKey: view?.routeKey ?? null,
             viewSha256: view?.sha256 ?? null,
@@ -375,6 +393,45 @@ export function createRouteSpendStore(db: Db) {
       });
     },
 
+    nativeCreditSpending(ownerScopeSha256: string) {
+      return withOwnedSqlite(() => {
+        const rows = db
+          .select({
+            provider: routeSpendAttempts.provider,
+            unit: routeSpendAttempts.unit,
+            scale: routeSpendAttempts.scale,
+            realized: sql<number>`SUM(CASE WHEN ${routeSpendAttempts.status} = 'settled' THEN ${routeSpendAttempts.realized} ELSE 0 END)`,
+            held: sql<number>`SUM(CASE WHEN ${routeSpendAttempts.status} = 'settled' THEN 0 ELSE ${routeSpendAttempts.reserved} END)`,
+          })
+          .from(routeSpendAttempts)
+          .where(
+            and(
+              or(
+                eq(routeSpendAttempts.ownerScopeSha256, ownerScopeSha256),
+                eq(routeSpendAttempts.parentSessionScopeSha256, ownerScopeSha256),
+              ),
+              ne(routeSpendAttempts.unit, 'USD'),
+              inArray(routeSpendAttempts.status, [
+                'reserved',
+                'pending_dispatch',
+                'uncertain',
+                'settled',
+              ]),
+            ),
+          )
+          .groupBy(routeSpendAttempts.provider, routeSpendAttempts.unit, routeSpendAttempts.scale)
+          .orderBy(routeSpendAttempts.provider, routeSpendAttempts.unit, routeSpendAttempts.scale)
+          .all();
+        if (
+          rows.some(
+            (row) => !isCount(row.realized) || !isCount(row.held) || row.scale < 0 || row.scale > 8,
+          )
+        )
+          throw new RouteSpendStateError('invalid_basis');
+        return rows;
+      });
+    },
+
     readUsdExposure(ownerScopeSha256: string) {
       return withOwnedSqlite(() =>
         db
@@ -426,3 +483,7 @@ export function createRouteSpendStore(db: Db) {
     },
   };
 }
+
+export type NativeCreditSpending = ReturnType<
+  ReturnType<typeof createRouteSpendStore>['nativeCreditSpending']
+>[number];

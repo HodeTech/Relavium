@@ -9,15 +9,13 @@ import {
 import { canonicalJson, isBuiltInLlmProviderId } from '@relavium/shared';
 import { routePriceEconomicFacts } from '@relavium/shared/route-price-admission';
 import {
-  providerRouteCoordinates,
-  providerRouteIdentity,
-} from '@relavium/shared/provider-definition';
-import {
   CatalogBundleV1Schema,
   catalogDeploymentId,
   type CatalogBundleV1,
   type CatalogRevocation,
 } from '@relavium/shared/signed-catalog';
+
+import { previewProviderRoute } from '../../providers/route-preview.js';
 
 import { MAX_OFFLINE_BYTES, readBundle, type JsonRecord } from './catalog-bundle.js';
 import {
@@ -58,15 +56,13 @@ function installPrices(bundle: CatalogBundleV1, now: number, bootstrapQualified:
   return bundle.prices.flatMap((price) => {
     if (price.effectiveUntil !== undefined && Date.parse(price.effectiveUntil) <= now) return [];
     const definition = definitions.get(price.provider);
-    const coordinates =
-      definition === undefined ? undefined : providerRouteCoordinates(definition, price.route);
-    if (coordinates === undefined) return [];
+    const route =
+      definition === undefined ? undefined : previewProviderRoute(definition, price.route);
+    if (route === undefined) return [];
     return [
       {
         price,
-        routeKey: createHash('sha256')
-          .update(canonicalJson(providerRouteIdentity(coordinates)), 'utf8')
-          .digest('hex'),
+        routeKey: route.routeKey,
         meteredBuiltIn: isBuiltInLlmProviderId(price.provider),
         bootstrapQualified,
       },
@@ -266,7 +262,6 @@ interface PreparedObject {
 
 interface PreparedCatalogAuthority {
   readonly anchor: string;
-  readonly observedAt: number;
   readonly revocations: readonly CatalogRevocation[];
   readonly active?: PreparedObject;
   readonly pinned?: PreparedObject;
@@ -281,7 +276,6 @@ function executionAnchor(head: SignedCatalogHead): string {
     head.latestSha256,
     head.activeSha256,
     head.pinnedSha256,
-    head.observedAt,
   ]);
 }
 
@@ -310,7 +304,6 @@ function prepareAuthority(
     snapshot.pinned?.sha256 === snapshot.active?.sha256 ? active : installed(snapshot.pinned);
   return {
     anchor: executionAnchor(state.head),
-    observedAt: state.head.observedAt,
     revocations: snapshot.latest === undefined ? [] : read(snapshot.latest).revocations,
     ...(active === undefined ? {} : { active }),
     ...(pinned === undefined ? {} : { pinned }),
@@ -350,12 +343,11 @@ function decodeRetainedFacts(
   for (const definition of bundle.data.providers) {
     for (const model of definition.models ?? []) {
       const route = model.route ?? 'default';
-      const coordinates = providerRouteCoordinates(definition, route);
-      if (coordinates === undefined) continue;
-      const key = createHash('sha256')
-        .update(canonicalJson(providerRouteIdentity(coordinates)), 'utf8')
-        .digest('hex');
-      routes.add(routeFactKey(key, catalogDeploymentId(definition.id, route, model.id)));
+      const reviewed = previewProviderRoute(definition, route);
+      if (reviewed !== undefined)
+        routes.add(
+          routeFactKey(reviewed.routeKey, catalogDeploymentId(definition.id, route, model.id)),
+        );
     }
   }
   const candidates = new Set(
@@ -441,7 +433,7 @@ export function readCatalogExecutionAuthority(ctx: CatalogInstallContext, prepar
     }
     preparedByDirectory.set(key, prepared);
   }
-  const clockValid = ctx.now() >= prepared.observedAt;
+  const clockValid = ctx.now() >= current.observedAt;
   const active = clockValid ? availableObject(ctx, prepared.active, preparedOnly) : undefined;
   const selected =
     current.pinnedSha256 === null
@@ -499,6 +491,13 @@ export async function readInstalledCatalog(ctx: CatalogInstallContext, selected?
 export async function exportInstalledCatalog(ctx: CatalogInstallContext): Promise<Buffer> {
   const view = await readInstalledCatalog(ctx);
   wireCheck(view !== undefined && view.canExecute, 'No authorized signed catalog to export');
+  // Historical authority can keep a local view readable after its network
+  // expiry. A portable exchange must also pass fresh bootstrap admission.
+  const now = ctx.now();
+  const policy = { ...ctx.policy, now };
+  const keys = readKeyChain(view.keySets, policy);
+  readManifest(view.manifest.envelope, keys, policy);
+
   const bytes = Buffer.from(
     JSON.stringify({
       schemaVersion: 1,

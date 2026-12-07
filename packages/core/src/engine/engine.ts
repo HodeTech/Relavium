@@ -700,13 +700,15 @@ function assertBudgetQuoteCurrent(
   runId: string,
   strictCostCap: boolean,
   resolvePrice: PricingOverlay | undefined,
+  runStartedAt: number,
 ): void {
   const allowance = gate.allowance;
   if (allowance?.kind !== 'frozen') return;
   let matches = false;
   try {
     const current = preparation.quote({
-      strictCostCap: strictCostCap,
+      strictCostCap,
+      scopedSpendOwner: { kind: 'run', id: runId, runStartedAt },
       ...(resolvePrice === undefined ? {} : { resolvePrice: resolvePrice }),
     });
     matches = sameBudgetAllowanceQuote(allowance.quote, current);
@@ -2689,6 +2691,7 @@ class RunExecution {
       this.runId,
       this.#plan.budget?.strict_cost_cap === true,
       this.#resolvePrice,
+      this.#startEpochMs,
     );
   }
 
@@ -7339,6 +7342,7 @@ export class WorkflowEngine {
         input.runId,
         plan.budget.strict_cost_cap === true,
         this.#resolvePrice,
+        checkpoint.startedAtMs,
       );
       return { gateId: input.gateId, preparation: prepared.preparation, context, provenance };
     } catch {
