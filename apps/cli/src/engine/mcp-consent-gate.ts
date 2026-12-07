@@ -454,7 +454,7 @@ export const CONSENT_PATH_UNSHOWN =
  * not the shell's question. Refusing here, before the subject exists, is what keeps every surface's check on the raw text; a check in
  * a prompter only ever saw the cleaned one.
  */
-function exactPath(path: string): string {
+export function exactPath(path: string): string {
   if (!shownExactly(path)) throw new CliError('invalid_invocation', CONSENT_PATH_UNSHOWN);
   return path;
 }

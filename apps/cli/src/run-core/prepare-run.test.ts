@@ -7,7 +7,15 @@
  * that every one of those would be reached by a start that was not refused.
  */
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -18,7 +26,13 @@ import {
   parseWorkflow,
   type RunHandle,
 } from '@relavium/core';
-import { createClient, createRunHistoryStore, runMigrations, type DbClient } from '@relavium/db';
+import {
+  createClient,
+  createRunHistoryStore,
+  loadRunSnapshot,
+  runMigrations,
+  type DbClient,
+} from '@relavium/db';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import type { LlmRequest } from '@relavium/llm';
 import { startMcpClient as realStartMcpClient } from '@relavium/mcp';
@@ -31,10 +45,19 @@ import type { PrivateDraftReceipt } from '../authoring/private-drafts.js';
 import * as preflight from '../authoring/preflight.js';
 import { prepareAuthoredWorkflow } from '../authoring/preflight.js';
 import { HostedRunLifetime } from '../home/hosted-run-lifetime.js';
+import { loadResolvedConfig } from '../config/load.js';
+import { globalConfigPath, prepareMcpRegistration } from '../config/write.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { buildEngine } from '../engine/build-engine.js';
 import type { ResolvedStdioSpawn } from '../engine/mcp-consent.js';
 import { createProviderResolver, type ProviderResolver } from '../engine/providers.js';
 import type { OpenedHistory } from '../history/open.js';
+import {
+  approveMcpNetworkDestination,
+  inspectMcpNetworkCredential,
+  provisionMcpNetworkCredential,
+  readMcpNetworkTarget,
+} from '../mcp/network-custody.js';
 import { CliError, isCliError } from '../process/errors.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { SignalCustody } from '../process/signal-custody.js';
@@ -47,6 +70,7 @@ import {
   type PrepareRunRequest,
 } from './prepare-run.js';
 import { observePathIdentity } from './artifact-identity.js';
+import { resumeRun, type ResumeGateRunRequest } from './resume-run.js';
 import type { RunTerminalView } from './run-lifetime.js';
 import { RunResources } from './run-resources.js';
 import {
@@ -156,7 +180,7 @@ function rig(privateProviders?: ProviderResolver) {
       providers: createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'sk-ant-test' }),
       mcpSecretResolver: () => 'unused',
     })),
-    startMcpClient: vi.fn(() => realStartMcpClient([])),
+    startMcpClient: vi.fn<typeof realStartMcpClient>(() => realStartMcpClient([])),
     openRunStore: vi.fn(openDurable),
   };
   const ports = {
@@ -171,13 +195,14 @@ function rig(privateProviders?: ProviderResolver) {
   const prepare = (
     request: PrepareRunRequest,
     privateText?: PrivateTextRunPreparation,
+    configPath?: string,
   ): Promise<PreparedRun> =>
     prepareRun(
       request,
       {
         io: io.io,
         noticeSurface: 'shell',
-        global: { cwd: root, configPath: undefined },
+        global: { cwd: root, configPath },
         home: root,
         ...services,
         ...(privateProviders === undefined ? {} : { providers: privateProviders }),
@@ -187,8 +212,24 @@ function rig(privateProviders?: ProviderResolver) {
       resources,
       privateText,
     );
+  const resume = (request: ResumeGateRunRequest, configPath?: string) =>
+    resumeRun(
+      request,
+      {
+        io: io.io,
+        noticeSurface: 'shell',
+        global: { cwd: root, configPath },
+        ...services,
+        ...(privateProviders === undefined ? {} : { providers: privateProviders }),
+      },
+      loadResolvedConfig({ cwd: root, home: root, configPath }),
+      { ...ports, openDb: () => ({ db: client.db, close: () => undefined }) },
+      lifetime,
+      resources,
+    );
   return {
     prepare,
+    resume,
     services,
     ports,
     adoptEngine,
@@ -216,6 +257,171 @@ async function refusalOf(call: () => Promise<unknown>): Promise<{ code: string; 
   }
   throw new Error('the call was expected to refuse');
 }
+
+describe.skipIf(process.platform === 'win32')('authenticated authored workflow binding', () => {
+  it('freezes a canonical launch and resumes only the same binding through canonical config', async () => {
+    await preparePermissionState();
+    const context = { cwd: root, home: root };
+    const name = 'fixture';
+    prepareMcpRegistration(context, {
+      action: 'add',
+      registration: {
+        name,
+        transport: 'http',
+        url: 'https://offline.example/mcp',
+        auth: { mode: 'bearer', secret: 'fixture' },
+      },
+    }).publish();
+    const target = readMcpNetworkTarget(context, name);
+    if (target === undefined) throw new Error('Missing network target.');
+    const custody = new Map<string, string>();
+    const keychain = () => ({
+      get: (account: string) => custody.get(account) ?? null,
+      set: (account: string, value: string) => void custody.set(account, value),
+      delete: (account: string) => custody.delete(account),
+    });
+    const current = () => inspectMcpNetworkCredential(root, target).mutationVersion;
+    approveMcpNetworkDestination(context, target, current());
+    const token = 'synthetic-workflow-binding-opaque';
+    const provision = (value: string) =>
+      provisionMcpNetworkCredential(context, target, value, current(), () => undefined, keychain);
+    const { bindingVersion } = provision(token);
+
+    const path = writeWorkflow(`schema_version: '1.0'
+workflow:
+  id: frozen-mcp
+  agents:
+    - id: worker
+      model: claude-sonnet-4-6
+      provider: anthropic
+      system_prompt: fixture
+      mcp_servers: [{ ref: fixture }]
+  nodes:
+    - { id: gate, type: human_gate, gate_type: approval }
+    - { id: work, type: agent, agent_ref: worker, prompt_template: fixture }
+  edges:
+    - { from: gate, to: work }
+`);
+    const outOfScope = join(root, 'out-of-scope.relavium.yaml');
+    writeFileSync(
+      outOfScope,
+      readFileSync(path, 'utf8').replace(
+        '  nodes:',
+        `    - id: unrelated
+      model: claude-sonnet-4-6
+      provider: anthropic
+      system_prompt: fixture
+      tools: [mcp_fixture_read]
+  nodes:`,
+      ),
+    );
+    const foreign = rig(scriptedResolver([textTurn('unused')]));
+    foreign.services.startMcpClient.mockImplementation((servers, signal, work, lifecycle) =>
+      realStartMcpClient(
+        servers.map((server) => ({
+          ...server,
+          open: () =>
+            Promise.resolve({
+              listTools: () => Promise.resolve([{ name: 'read', inputSchema: { type: 'object' } }]),
+              callTool: () => Promise.reject(new Error('Fixture tool should not dispatch.')),
+              discoveryIdentity: () => ({
+                protocolVersion: '2025-11-25',
+                peerVersion: 'fixture',
+                toolListRevision: 0,
+              }),
+              installNetworkToolAdmission: () => true,
+              close: () => Promise.resolve(),
+            }),
+        })),
+        signal,
+        work,
+        lifecycle,
+      ),
+    );
+    try {
+      await expect(foreign.prepare({ workflow: outOfScope, rawInputs: {} })).rejects.toThrow(
+        'authenticated MCP tool is outside its selected registrations',
+      );
+      expect(foreign.services.buildEngine).not.toHaveBeenCalled();
+    } finally {
+      await foreign.cleanup();
+    }
+
+    const alternate = join(root, 'alternate.toml');
+    writeFileSync(alternate, readFileSync(globalConfigPath(root)), { mode: 0o600 });
+    const providers = scriptedResolver([textTurn('completed')]);
+    const prepare = { workflow: path, rawInputs: {} };
+    const denied = rig(providers);
+    try {
+      await expect(denied.prepare(prepare, undefined, alternate)).rejects.toThrow(
+        'requires a reviewed destination and credential binding',
+      );
+      expect(denied.services.startMcpClient).not.toHaveBeenCalled();
+    } finally {
+      await denied.cleanup();
+    }
+
+    async function park() {
+      const launch = rig(providers);
+      try {
+        const prepared = await launch.prepare(prepare);
+        expect(launch.services.startMcpClient.mock.calls[0]?.[0]).toMatchObject([
+          { id: name, authenticated: true },
+        ]);
+        const handle = prepared.start();
+        for await (const event of handle.events) {
+          if (event.type === 'run:paused') return handle.runId;
+        }
+        throw new Error('Fixture run did not pause.');
+      } finally {
+        await launch.cleanup();
+      }
+    }
+
+    const runId = await park();
+    const frozen = loadRunSnapshot(client.db, runId)?.triggerMetadata;
+    expect(frozen).toBe(JSON.stringify({ mcpNetworkBindingsV1: [[name, bindingVersion]] }));
+    expect(frozen).not.toContain(token);
+    const request = {
+      runId,
+      kind: 'human',
+      decision: { decision: 'approved', decidedBy: 'fixture-operator' },
+    } as const;
+    const alternateResume = rig(providers);
+    try {
+      await expect(alternateResume.resume(request, alternate)).rejects.toThrow(
+        'MCP route or credential is unavailable',
+      );
+      expect(alternateResume.services.startMcpClient).not.toHaveBeenCalled();
+    } finally {
+      await alternateResume.cleanup();
+    }
+
+    const resumed = rig(providers);
+    try {
+      const leg = await resumed.resume(request);
+      expect(leg.kind).toBe('resumed');
+      expect(resumed.services.startMcpClient.mock.calls[0]?.[0]).toMatchObject([
+        { id: name, authenticated: true },
+      ]);
+      if (leg.kind === 'resumed') await drain(leg.handle);
+    } finally {
+      await resumed.cleanup();
+    }
+
+    const staleId = await park();
+    provision('synthetic-workflow-binding-replaced');
+    const stale = rig(providers);
+    try {
+      await expect(stale.resume({ ...request, runId: staleId })).rejects.toThrow(
+        'MCP route or credential is unavailable',
+      );
+      expect(stale.services.startMcpClient).not.toHaveBeenCalled();
+    } finally {
+      await stale.cleanup();
+    }
+  });
+});
 
 describe('a confirmed start runs the file that was confirmed (LAUNCH-5)', () => {
   it.each([true, false])(

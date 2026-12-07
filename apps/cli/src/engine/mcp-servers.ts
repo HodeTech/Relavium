@@ -521,6 +521,7 @@ function buildNetworkConfig(
   const needsPreflight = transport === 'websocket';
   return {
     id: serverId,
+    ...(bearer === undefined ? {} : { authenticated: true as const }),
     ...toolsAllowlistFields(ref),
     // A parameter, not a capture — see the stdio sibling for what a zero-argument closure silently costs.
     open: async (signal, parent) => {
@@ -901,12 +902,15 @@ export interface WorkflowMcpRuntime {
   readonly client: McpClient;
   /** Fresh workflows union discovered ids; a frozen resume verifies its existing grant without rewriting it. */
   readonly workflow: WorkflowDefinition;
+  /** Exact network registration bindings admitted on this leg, with no credential values. */
+  readonly networkBindings: ReadonlyMap<string, string>;
 }
 
 /** Options for {@link connectWorkflowMcp} — the run cwd + an injectable client starter (tests). */
 export interface ConnectWorkflowMcpOptions {
   /** Resume compares the current discovered set with the frozen grant, without widening or reordering it. */
   readonly preserveFrozenGrants?: boolean;
+  readonly frozenNetworkBindings?: ReadonlyMap<string, string>;
   /** Agents without a viable provider plan do not acquire a tool connection. */
   readonly skipAgents?: ReadonlySet<string>;
   readonly cwd: string;
@@ -986,7 +990,7 @@ export async function connectWorkflowMcp(
   // spec ⇒ one shared connection; same id with a conflicting spec ⇒ fail loud (the namespaced tool ids would
   // otherwise collide across two different servers). The resolved id (a registration name for a `ref`) is also
   // the per-agent grant key below.
-  const byId = new Map<string, McpServerRef>();
+  const byId = new Map<string, ResolvedServerRef>();
   for (const agent of inlineAgents) {
     for (const entry of agent.mcp_servers ?? []) {
       const ref = resolveMcpServerRef(entry, registrations);
@@ -1008,18 +1012,42 @@ export async function connectWorkflowMcp(
   if (byId.size === 0) return undefined;
 
   opts.assertAdmitting?.();
-  requireGateForStdio([...byId.values()], opts.consentGate);
-  const consented = await opts.consentGate?.([...byId.values()], opts.cwd, opts.artifact);
+  const inline = [...byId.values()];
+  const authorize = await registeredNetworkAuthorization(opts, inline);
+  const networkBindings = new Map<string, string>();
+  const bearers = new Map<ResolvedServerRef, McpBearerHopAuthorization>();
+  for (const ref of inline) {
+    const name = ref.registrationName;
+    if (name === undefined) continue;
+    const bearer = ref.auth === undefined ? undefined : authorize?.(ref);
+    const frozen = opts.frozenNetworkBindings?.get(name);
+    if (
+      opts.preserveFrozenGrants === true &&
+      (ref.auth !== undefined || frozen !== undefined) &&
+      (frozen === undefined || bearer?.bindingVersion !== frozen)
+    )
+      throw new CliError(
+        'invalid_invocation',
+        'The frozen run’s MCP route or credential is unavailable. Review the registration and start a new run.',
+      );
+    if (bearer !== undefined) {
+      bearers.set(ref, bearer);
+      networkBindings.set(name, bearer.bindingVersion);
+    }
+  }
+  opts.assertAdmitting?.();
+  requireGateForStdio(inline, opts.consentGate);
+  const consented = await opts.consentGate?.(inline, opts.cwd, opts.artifact);
   opts.assertAdmitting?.();
   if (opts.connectSignal?.aborted) throw new CliError('internal', 'MCP connection was cancelled.');
   const configs = resolveServerConfigs(
-    [...byId.values()],
+    inline,
     opts.cwd,
     opts.resolveSecret,
     {},
     consented,
     opts.nativeProcesses,
-    await registeredNetworkAuthorization(opts, [...byId.values()]),
+    (ref) => bearers.get(ref),
   );
   opts.assertAdmitting?.();
   const client = await startMcpClientFailLoud(
@@ -1034,17 +1062,28 @@ export async function connectWorkflowMcp(
 
   try {
     opts.assertAdmitting?.();
+    // Authenticated namespaced tools are available only to an agent that selected their registration.
+    const authenticatedToolIds = new Set(
+      [...bearers.keys()].flatMap(({ id }) =>
+        id === undefined ? [] : (client.toolIdsByServer.get(id) ?? []),
+      ),
+    );
     // Augment each inline agent's grant with ONLY its own servers' discovered ids (a `$ref` entry passes through).
     const agents = (def.workflow.agents ?? []).map((entry) =>
       isInlineAgent(entry) && opts.skipAgents?.has(entry.id) !== true
-        ? withWorkflowMcpGrant(entry, client.toolIdsByServer, opts.preserveFrozenGrants === true)
+        ? withWorkflowMcpGrant(
+            entry,
+            client.toolIdsByServer,
+            authenticatedToolIds,
+            opts.preserveFrozenGrants === true,
+          )
         : entry,
     );
     const workflow: WorkflowDefinition = {
       ...def,
       workflow: { ...def.workflow, agents },
     };
-    return { client, workflow };
+    return { client, workflow, networkBindings };
   } catch (err) {
     // A resumed workflow's frozen-grant check can refuse after discovery. Tear down the live
     // connection before forwarding that refusal, just as the chat builders do on assembly failure.
@@ -1079,7 +1118,8 @@ function isInlineAgent(entry: Agent | AgentRef): entry is Agent {
 function withWorkflowMcpGrant(
   agent: Agent,
   toolIdsByServer: ReadonlyMap<string, readonly string[]>,
-  preserveFrozen = false,
+  authenticatedToolIds: ReadonlySet<string>,
+  preserveFrozen: boolean,
 ): Agent {
   // The grant key is the entry's server id — its `ref` registration name (Step 4b) or inline `id` — which is the
   // same id `resolveMcpServerRef` assigned the connection, so `toolIdsByServer` is keyed by it.
@@ -1087,13 +1127,18 @@ function withWorkflowMcpGrant(
     const serverId = entryServerId(server);
     return serverId === undefined ? [] : (toolIdsByServer.get(serverId) ?? []);
   });
+  const current = new Set(ids);
+  if ((agent.tools ?? []).some((id) => authenticatedToolIds.has(id) && !current.has(id)))
+    throw new CliError(
+      'invalid_invocation',
+      'An agent’s authenticated MCP tool is outside its selected registrations.',
+    );
   if (preserveFrozen && (agent.mcp_servers?.length ?? 0) > 0) {
     // Namespace classification only: dispatch still uses the manager's captured origin closures.
     // mcp_call is the existing builtin; it is not a discovered namespaced tool.
     const frozen = new Set(
       (agent.tools ?? []).filter((id) => id.startsWith('mcp_') && id !== 'mcp_call'),
     );
-    const current = new Set(ids);
     if (frozen.size !== current.size || [...frozen].some((id) => !current.has(id))) {
       throw new CliError(
         'invalid_invocation',
@@ -1123,7 +1168,7 @@ function withWorkflowMcpGrant(
  * (ADR-0053 §3): a same-id pair where one opts into a local endpoint and the other does not would otherwise
  * collapse first-wins, silently granting (or denying) BOTH the SSRF relaxation — so it must fail loud.
  */
-function serverFingerprint(ref: McpServerRef): string {
+function serverFingerprint(ref: ResolvedServerRef): string {
   const env = Object.entries(ref.env ?? {}).sort(([a], [b]) => byCodeUnit(a, b));
   const allowlist =
     ref.tools_allowlist === undefined ? null : [...ref.tools_allowlist].sort(byCodeUnit);
@@ -1133,6 +1178,7 @@ function serverFingerprint(ref: McpServerRef): string {
     a: ref.args ?? [],
     u: ref.url ?? null,
     auth: ref.auth ?? null,
+    authRegistration: ref.auth === undefined ? null : (ref.registrationName ?? null),
     e: env,
     w: allowlist,
     l: ref.allow_local_endpoint ?? false,

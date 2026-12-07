@@ -17,6 +17,9 @@ import {
 import { projectModelKey } from '../config/project-model-default.js';
 import { globalConfigPath } from '../config/write.js';
 import { fingerprint, resolveStdioSpawn, type ResolvedStdioSpawn } from '../engine/mcp-consent.js';
+import { CONSENT_PATH_UNSHOWN, exactPath } from '../engine/mcp-consent-gate.js';
+import { scrubPopupText } from '../popups/popup-text.js';
+import { CliError } from '../process/cli-error.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { mcpDigest } from './authority-store.js';
 import {
@@ -175,6 +178,11 @@ async function prepareStdioTarget(
     },
     context.cwd,
   );
+  for (const path of [spawn.resolvedCommand, spawn.cwd]) {
+    exactPath(path);
+    if (scrubPopupText(path) !== path)
+      throw new CliError('invalid_invocation', CONSENT_PATH_UNSHOWN);
+  }
   const proof = spawnProof(resolveHomeDir(context), entry, spawn, testOnly);
   if (proof === undefined) return undefined;
   return {

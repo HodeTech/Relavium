@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +20,11 @@ import {
   mcpLiveToolProofs,
   withdrawMcpAttachment,
 } from './attachment-authority.js';
-import { currentMcpAttachmentTarget, prepareMcpAttachmentTarget } from './attachment-target.js';
+import {
+  currentMcpAttachmentTarget,
+  prepareMcpAttachmentTarget,
+  prepareMcpStdioTestTarget,
+} from './attachment-target.js';
 import { readMcpManagementView } from './management-view.js';
 import { readMcpRegistrations } from './registrations.js';
 
@@ -51,133 +55,223 @@ describe.skipIf(process.platform === 'win32')(
       ).toMatchObject([{ id: 'mcp_server_read__', name: 'read😀' }]);
     });
 
-    it('requires live exact tool scope and fences the selected tool after a withdrawal', async () => {
+    it('preserves a project restriction after an attachment row disappears during restore', async () => {
       await preparePermissionState();
-      const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-attachment-'));
+      const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-anchor-'));
       try {
         const context = { home, cwd: home };
-        const script = fileURLToPath(
-          new URL('../../../../packages/mcp/test-fixtures/echo-mcp-server.mjs', import.meta.url),
-        );
-        const trigger = join(home, 'change-tool-list');
         prepareMcpRegistration(context, {
           action: 'add',
-          registration: {
-            name: 'fixture',
-            transport: 'stdio',
-            command: process.execPath,
-            args: [script, trigger],
-          },
+          registration: { name: 'local', transport: 'stdio', command: process.execPath },
         }).publish();
         const entry = readMcpRegistrations(context)[0];
         if (entry === undefined) throw new Error('Missing registration.');
-        const target = await prepareMcpAttachmentTarget(context, entry, 'operator');
-        if (target === undefined) throw new Error('Missing stdio proof.');
-        const options: ConnectAgentMcpOptions = {
-          cwd: home,
-          consentGate: () => Promise.resolve(new Map([[target.id, target.spawn]])),
+        const operator = await prepareMcpAttachmentTarget(context, entry, 'operator');
+        const project = await prepareMcpAttachmentTarget(context, entry, 'project');
+        if (operator === undefined || project === undefined) throw new Error('Missing scope.');
+        const live = {
+          identity: { protocolVersion: '2025-11-25', peerVersion: 'fixture', toolListRevision: 0 },
+          tools: [
+            { name: 'read', inputSchema: { type: 'object' } },
+            { name: 'write', inputSchema: { type: 'object' } },
+          ],
         };
-        await expect(connectAttachedMcp(context, options)).resolves.toBeUndefined();
-        const review = await connectAgentMcp([{ ref: 'fixture' }], {
-          ...options,
-          registrations: [entry.registration],
-          captureDiscovery: true,
+        const review = () => undefined;
+        approveMcpAttachment(
+          operator,
+          live,
+          ['mcp_local_read', 'mcp_local_write'],
+          undefined,
+          review,
+        );
+        const authority = join(home, '.relavium', 'mcp-authority.db');
+        const prior = readFileSync(authority);
+        approveMcpAttachment(project, live, ['mcp_local_read'], undefined, review);
+        writeFileSync(authority, prior);
+
+        expect(inspectMcpAttachment(context, 'local', 'project')).toMatchObject({
+          state: 'repair_required',
         });
-        if (review === undefined) throw new Error('Missing discovery client.');
-        let revision: string;
-        try {
-          const live = review.readDiscovery?.(target.id);
-          if (live === undefined) throw new Error('Missing complete discovery.');
-          revision = approveMcpAttachment(
-            target,
-            live,
-            ['mcp_fixture_echo', 'mcp_fixture_add'],
-            undefined,
-            () => undefined,
-          );
-        } finally {
-          await review.close();
-        }
-        const attached = await connectAttachedMcp(context, options);
-        if (attached === undefined) throw new Error('Missing approved discovery.');
-        try {
-          expect(attached.availableToolIds()).toEqual(
-            new Set(['mcp_fixture_echo', 'mcp_fixture_add']),
-          );
-          expect(attached.toolDefs.map(({ id }) => id)).toEqual([
-            'mcp_fixture_echo',
-            'mcp_fixture_add',
-          ]);
-          await expect(
-            attached.capability.call({ server: target.id, tool: 'whoami', args: {} }),
-          ).rejects.toThrow();
-          const call = { server: target.id, tool: 'echo', args: { text: 'fixture' } };
-          await expect(attached.capability.call(call)).resolves.toMatchObject({ isError: false });
-          prepareMcpRegistration(context, {
-            action: 'add',
-            registration: {
-              name: 'network-fixture',
-              transport: 'http',
-              url: 'https://example.invalid/mcp',
-            },
-          }).publish();
-          expect(currentMcpAttachmentTarget(target)).toBe(true);
-          writeFileSync(trigger, 'fixture');
-          await expect.poll(() => attached.availableToolIds()).toEqual(new Set());
-          await attached.refreshToolDiscovery(new AbortController().signal);
-          expect(attached.availableToolIds()).toEqual(new Set(['mcp_fixture_echo']));
-          await expect(
-            attached.capability.call({ server: target.id, tool: 'add', args: { a: 1, b: 2 } }),
-          ).rejects.toThrow();
-          rmSync(trigger);
-          const reopened = await connectAttachedMcp(context, options);
-          if (reopened === undefined)
-            throw new Error('The unchanged sibling tool should remain eligible.');
-          try {
-            expect(reopened.availableToolIds()).toEqual(new Set(['mcp_fixture_echo']));
-          } finally {
-            await reopened.close();
-          }
-          const local = (await readMcpManagementView(context)).find(
-            ({ serverId }) => serverId === 'fixture',
-          );
-          expect(local).toMatchObject({
-            attachment: 'review_required',
-            attachments: [{ retiredToolIds: ['mcp_fixture_add'] }],
-          });
-          renameFault.target = globalConfigPath(realpathSync.native(home));
-          try {
-            expect(() =>
-              prepareMcpRegistration(context, { action: 'remove', name: target.name }).publish(),
-            ).toThrow(McpRegistrationRestrictedError);
-          } finally {
-            renameFault.target = '';
-          }
-          expect(
-            readMcpRegistrations(context).some(
-              ({ registration }) => registration.name === target.name,
-            ),
-          ).toBe(true);
-          expect(inspectMcpAttachment(context, target.name, 'operator')?.state).toBe('withdrawn');
-          prepareMcpRegistration(context, { action: 'remove', name: target.name }).publish();
-          expect(inspectMcpAttachment(context, target.name, 'operator')?.state).toBe('withdrawn');
-          expect(mcpAttachmentVersion(target)).not.toBe(revision);
-          expect(() =>
-            withdrawMcpAttachment(context, target.name, 'operator', revision, () => undefined),
-          ).toThrow();
-          expect(attached.availableToolIds()).toEqual(new Set());
-          await expect(attached.capability.call(call)).rejects.toThrow();
-          const startMcpClient = vi.fn();
-          await expect(
-            connectAttachedMcp(context, { ...options, startMcpClient }),
-          ).resolves.toBeUndefined();
-          expect(startMcpClient).not.toHaveBeenCalled();
-        } finally {
-          await attached.close();
-        }
+        expect(inspectMcpAttachment(context, 'local', 'operator')).toMatchObject({
+          state: 'approved',
+          current: true,
+        });
+        expect((await readMcpManagementView(context))[0]).toMatchObject({
+          attachment: 'repair_required',
+        });
+        const consentGate = vi.fn(() => Promise.resolve(new Map([[operator.id, operator.spawn]])));
+        await expect(
+          connectAttachedMcp(context, { cwd: home, consentGate }),
+        ).resolves.toBeUndefined();
+        expect(consentGate).not.toHaveBeenCalled();
+
+        const revision = mcpAttachmentVersion(project);
+        expect(revision).toBeDefined();
+        approveMcpAttachment(project, live, ['mcp_local_read'], revision, review);
+        expect(inspectMcpAttachment(context, 'local', 'project')).toMatchObject({
+          state: 'approved',
+          current: true,
+        });
       } finally {
         rmSync(home, { recursive: true, force: true });
       }
     });
+
+    it('refuses ambiguous stdio paths before attaching or preparing one test spawn', async () => {
+      await preparePermissionState();
+      const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-path-'));
+      try {
+        // Fullwidth F looks like its ASCII sibling after the Home review scrub.
+        const cwd = join(home, '\uff26ixture');
+        mkdirSync(cwd);
+        const context = { home, cwd };
+        prepareMcpRegistration(context, {
+          action: 'add',
+          registration: { name: 'local', transport: 'stdio', command: process.execPath },
+        }).publish();
+        const entry = readMcpRegistrations(context)[0];
+        if (entry === undefined) throw new Error('Missing registration.');
+        await expect(prepareMcpStdioTestTarget(context, entry)).rejects.toThrow(
+          'a local program has a path that cannot be shown as it is',
+        );
+        await expect(prepareMcpAttachmentTarget(context, entry, 'operator')).rejects.toThrow(
+          'a local program has a path that cannot be shown as it is',
+        );
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
+
+    it.each(['changed', 'unsupported'])(
+      'retires only the affected tool after schema discovery returns %s',
+      async (schemaChange) => {
+        await preparePermissionState();
+        const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-attachment-'));
+        try {
+          const context = { home, cwd: home };
+          const script = fileURLToPath(
+            new URL('../../../../packages/mcp/test-fixtures/echo-mcp-server.mjs', import.meta.url),
+          );
+          const trigger = join(home, 'change-tool-list');
+          prepareMcpRegistration(context, {
+            action: 'add',
+            registration: {
+              name: 'fixture',
+              transport: 'stdio',
+              command: process.execPath,
+              args: [script, trigger, schemaChange],
+            },
+          }).publish();
+          const entry = readMcpRegistrations(context)[0];
+          if (entry === undefined) throw new Error('Missing registration.');
+          const target = await prepareMcpAttachmentTarget(context, entry, 'operator');
+          if (target === undefined) throw new Error('Missing stdio proof.');
+          const options: ConnectAgentMcpOptions = {
+            cwd: home,
+            consentGate: () => Promise.resolve(new Map([[target.id, target.spawn]])),
+          };
+          await expect(connectAttachedMcp(context, options)).resolves.toBeUndefined();
+          const review = await connectAgentMcp([{ ref: 'fixture' }], {
+            ...options,
+            registrations: [entry.registration],
+            captureDiscovery: true,
+          });
+          if (review === undefined) throw new Error('Missing discovery client.');
+          let revision: string;
+          try {
+            const live = review.readDiscovery?.(target.id);
+            if (live === undefined) throw new Error('Missing complete discovery.');
+            revision = approveMcpAttachment(
+              target,
+              live,
+              ['mcp_fixture_echo', 'mcp_fixture_add'],
+              undefined,
+              () => undefined,
+            );
+          } finally {
+            await review.close();
+          }
+          const attached = await connectAttachedMcp(context, options);
+          if (attached === undefined) throw new Error('Missing approved discovery.');
+          try {
+            expect(attached.availableToolIds()).toEqual(
+              new Set(['mcp_fixture_echo', 'mcp_fixture_add']),
+            );
+            expect(attached.toolDefs.map(({ id }) => id)).toEqual([
+              'mcp_fixture_echo',
+              'mcp_fixture_add',
+            ]);
+            await expect(
+              attached.capability.call({ server: target.id, tool: 'whoami', args: {} }),
+            ).rejects.toThrow();
+            const call = { server: target.id, tool: 'echo', args: { text: 'fixture' } };
+            await expect(attached.capability.call(call)).resolves.toMatchObject({ isError: false });
+            prepareMcpRegistration(context, {
+              action: 'add',
+              registration: {
+                name: 'network-fixture',
+                transport: 'http',
+                url: 'https://example.invalid/mcp',
+              },
+            }).publish();
+            expect(currentMcpAttachmentTarget(target)).toBe(true);
+            writeFileSync(trigger, 'fixture');
+            await expect.poll(() => attached.availableToolIds()).toEqual(new Set());
+            await attached.refreshToolDiscovery(new AbortController().signal);
+            expect(attached.availableToolIds()).toEqual(new Set(['mcp_fixture_echo']));
+            await expect(
+              attached.capability.call({ server: target.id, tool: 'add', args: { a: 1, b: 2 } }),
+            ).rejects.toThrow();
+            rmSync(trigger);
+            const reopened = await connectAttachedMcp(context, options);
+            if (reopened === undefined)
+              throw new Error('The unchanged sibling tool should remain eligible.');
+            try {
+              expect(reopened.availableToolIds()).toEqual(new Set(['mcp_fixture_echo']));
+            } finally {
+              await reopened.close();
+            }
+            const local = (await readMcpManagementView(context)).find(
+              ({ serverId }) => serverId === 'fixture',
+            );
+            expect(local).toMatchObject({
+              attachment: 'review_required',
+              attachments: [{ retiredToolIds: ['mcp_fixture_add'] }],
+            });
+            renameFault.target = globalConfigPath(realpathSync.native(home));
+            try {
+              expect(() =>
+                prepareMcpRegistration(context, { action: 'remove', name: target.name }).publish(),
+              ).toThrow(McpRegistrationRestrictedError);
+            } finally {
+              renameFault.target = '';
+            }
+            expect(
+              readMcpRegistrations(context).some(
+                ({ registration }) => registration.name === target.name,
+              ),
+            ).toBe(true);
+            expect(inspectMcpAttachment(context, target.name, 'operator')?.state).toBe('withdrawn');
+            prepareMcpRegistration(context, { action: 'remove', name: target.name }).publish();
+            expect(inspectMcpAttachment(context, target.name, 'operator')?.state).toBe('withdrawn');
+            expect(mcpAttachmentVersion(target)).not.toBe(revision);
+            expect(() =>
+              withdrawMcpAttachment(context, target.name, 'operator', revision, () => undefined),
+            ).toThrow();
+            expect(attached.availableToolIds()).toEqual(new Set());
+            await expect(attached.capability.call(call)).rejects.toThrow();
+            const startMcpClient = vi.fn();
+            await expect(
+              connectAttachedMcp(context, { ...options, startMcpClient }),
+            ).resolves.toBeUndefined();
+            expect(startMcpClient).not.toHaveBeenCalled();
+          } finally {
+            await attached.close();
+          }
+        } finally {
+          rmSync(home, { recursive: true, force: true });
+        }
+      },
+    );
   },
 );

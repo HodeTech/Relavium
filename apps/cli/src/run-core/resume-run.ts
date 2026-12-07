@@ -33,6 +33,8 @@ import {
   type RunStatus,
 } from '@relavium/shared';
 
+import { z } from 'zod';
+
 import { onceEffortNotice, unpricedModelNote } from '../chat/effort-notice.js';
 import {
   addRecoveredExposure,
@@ -47,6 +49,7 @@ import { assertWorkflowCatalogValid } from '../commands/drive.js';
 import type { ResolvedConfig } from '../config/resolve.js';
 import { terminalOutboxPath } from '../history/open.js';
 import { projectRootOf, recordedProjectRoot } from '../history/project-root.js';
+import { readMcpRegistrations } from '../mcp/registrations.js';
 import {
   buildEngine as defaultBuildEngine,
   type BuildEngineOptions,
@@ -236,7 +239,7 @@ export interface ResumeRunDeps {
   readonly io: CliIo;
   /** Where the warnings a leg writes to {@link io} are READ: the shell names shell commands, a hosted leg names the Home's actions. REQUIRED (see `PrepareRunDeps`). */
   readonly noticeSurface: NoticeSurface;
-  readonly global: Pick<GlobalOptions, 'cwd'>;
+  readonly global: Pick<GlobalOptions, 'cwd'> & Partial<Pick<GlobalOptions, 'configPath'>>;
   readonly buildEngine?: (options?: BuildEngineOptions) => Promise<WorkflowEngine>;
   readonly providers?: ProviderResolver;
   /** After selection/amount refusal, production reads providers from the command's existing db. */
@@ -443,7 +446,13 @@ export async function resumeRun(
     unavailable === undefined ? undefined : unavailableWorkflowAgents(workflow, unavailable);
   const mcpRuntime =
     skipAgents !== undefined && workflowDeclaresMcp(workflow, skipAgents)
-      ? await connectResumeMcp(ctx, { workflow, saveToRoot, keys, skipAgents })
+      ? await connectResumeMcp(ctx, {
+          workflow,
+          saveToRoot,
+          keys,
+          skipAgents,
+          snapshot: parked.snapshot,
+        })
       : undefined;
 
   const engine = await buildResumeEngine(ctx, {
@@ -523,7 +532,8 @@ async function loadParkedRun(ctx: ResumeContext): Promise<ParkedRun> {
         row.inputJson !== snapshot.inputJson ||
         row.projectRoot !== snapshot.projectRoot ||
         row.catalogAdmissionVersion !== snapshot.catalogAdmissionVersion ||
-        row.privateAuthorityBindingJson !== snapshot.privateAuthorityBindingJson
+        row.privateAuthorityBindingJson !== snapshot.privateAuthorityBindingJson ||
+        row.triggerMetadata !== snapshot.triggerMetadata
       )
         throw new CliError(
           'invalid_invocation',
@@ -678,6 +688,25 @@ function resumeInvocationFor(answer: GateAnswer | undefined, runId: string): str
   );
 }
 
+const runMcpNetworkBindings = z.object({
+  mcpNetworkBindingsV1: z
+    .array(z.tuple([z.string().min(1), z.string().regex(/^[a-f0-9]{64}$/u)]))
+    .min(1)
+    .max(512),
+});
+
+function readFrozenMcpNetworkBindings(metadata: string | undefined): ReadonlyMap<string, string> {
+  if (metadata === undefined) return new Map();
+  try {
+    const { mcpNetworkBindingsV1: entries } = runMcpNetworkBindings.parse(JSON.parse(metadata));
+    const bindings = new Map(entries);
+    if (bindings.size === entries.length) return bindings;
+  } catch {
+    // An absent, unknown or damaged record carries no authority.
+  }
+  return new Map();
+}
+
 /** Reconnect the workflow's MCP servers with the preserved grants; the runtime is registered in `resources` for the host to release. */
 async function connectResumeMcp(
   ctx: ResumeContext,
@@ -686,9 +715,23 @@ async function connectResumeMcp(
     readonly saveToRoot: string;
     readonly keys: ResumeKeys | undefined;
     readonly skipAgents: ReadonlySet<string>;
+    readonly snapshot: RunResumeSnapshot;
   },
 ): Promise<WorkflowMcpRuntime | undefined> {
   const { runId, deps, host, ports, lifetime, resources, nativeProcesses } = ctx;
+  const frozenNetworkBindings = readFrozenMcpNetworkBindings(input.snapshot.triggerMetadata);
+  const originalRoot = input.snapshot.projectRoot;
+  const canonical =
+    deps.global.configPath === undefined &&
+    frozenNetworkBindings.size > 0 &&
+    originalRoot !== null &&
+    isExistingDirectory(originalRoot) &&
+    projectRootOf(input.saveToRoot) === originalRoot;
+  const registrations = canonical
+    ? readMcpRegistrations({ cwd: input.saveToRoot, home: host.homeDir }).map(
+        ({ registration }) => registration,
+      )
+    : host.config.mcpServers;
   const mcpRuntime = await resources.connectMcp(() =>
     connectWorkflowMcp(input.workflow, {
       ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
@@ -703,7 +746,9 @@ async function connectResumeMcp(
       onCloseError: resources.reportMcpCloseFailure,
       budget: lifetime.invocation.registry.budget,
       work: resources.mcpWork,
-      registrations: host.config.mcpServers,
+      registrations,
+      frozenNetworkBindings,
+      ...(canonical ? { networkRegistrationHome: host.homeDir } : {}),
       resolveSecret:
         deps.mcpSecretResolver ??
         input.keys?.mcpSecretResolver ??

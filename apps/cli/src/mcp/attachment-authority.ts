@@ -14,7 +14,11 @@ import {
   type McpAttachmentScope,
   type McpAttachmentTarget,
 } from './attachment-target.js';
-import { publishMcpAttachmentAnchor, readMcpAttachmentAnchor } from './attachment-anchor.js';
+import {
+  mcpAttachmentAnchorReader,
+  publishMcpAttachmentAnchor,
+  readMcpAttachmentAnchor,
+} from './attachment-anchor.js';
 import {
   anchorDigest,
   attachmentSchema,
@@ -42,11 +46,16 @@ function reviewToken(decision: string | undefined, marker: string | undefined): 
     : mcpDigest(['mcp-attachment-review-v1', decision ?? null, marker ?? null]);
 }
 
-function inspectSubject(home: string, store: McpAuthorityDatabase, subject: string) {
+function inspectSubject(
+  home: string,
+  store: McpAuthorityDatabase,
+  subject: string,
+  readMarker = (key: string) => readMcpAttachmentAnchor(home, key),
+) {
   const row = store.read(attachmentSubject(subject));
   if (row === undefined) return undefined;
   const digest = anchorDigest(subject, row.revision, row.state, row.payload);
-  const marker = readMcpAttachmentAnchor(home, subject);
+  const marker = readMarker(subject);
   return {
     ...row,
     subject,
@@ -66,6 +75,10 @@ export function mcpAttachmentVersion(target: McpAttachmentTarget): string | unde
   );
 }
 
+function markerWithoutDecision(marker: string | undefined) {
+  return marker === undefined ? undefined : { state: 'repair_required' as const };
+}
+
 export function inspectMcpAttachment(
   context: McpRegistrationContext,
   name: string,
@@ -74,7 +87,10 @@ export function inspectMcpAttachment(
   const subject = mcpAttachmentSubject(context, name, scope);
   if (subject === undefined) return undefined;
   const home = resolveHomeDir(context);
-  return withLocalMcpAuthority(home, false, (store) => inspectSubject(home, store, subject));
+  return (
+    withLocalMcpAuthority(home, false, (store) => inspectSubject(home, store, subject)) ??
+    markerWithoutDecision(readMcpAttachmentAnchor(home, subject))
+  );
 }
 
 export function readMcpAttachmentDecisions(
@@ -84,24 +100,27 @@ export function readMcpAttachmentDecisions(
   const home = resolveHomeDir(context);
   const projectKey = mcpAttachmentProjectIdentity(context);
   type Decisions = Partial<
-    Record<McpAttachmentScope, NonNullable<ReturnType<typeof inspectSubject>>>
+    Record<McpAttachmentScope, NonNullable<ReturnType<typeof inspectMcpAttachment>>>
   >;
   const result = new Map<string, Decisions>();
-  return (
-    withLocalMcpAuthority(home, false, (store) => {
-      for (const name of names) {
-        const scopes: Decisions = {};
-        for (const scope of ['operator', 'project'] as const) {
-          const subject = mcpAttachmentSubject(context, name, scope, projectKey);
-          if (subject === undefined) continue;
-          const row = inspectSubject(home, store, subject);
-          if (row !== undefined) scopes[scope] = row;
-        }
-        result.set(name, scopes);
+  if (names.length === 0) return result;
+  const readMarker = mcpAttachmentAnchorReader(home);
+  const inspect = (store?: McpAuthorityDatabase) => {
+    for (const name of names) {
+      const scopes: Decisions = {};
+      for (const scope of ['operator', 'project'] as const) {
+        const subject = mcpAttachmentSubject(context, name, scope, projectKey);
+        if (subject === undefined) continue;
+        const row =
+          store === undefined ? undefined : inspectSubject(home, store, subject, readMarker);
+        const decision = row ?? markerWithoutDecision(readMarker(subject));
+        if (decision !== undefined) scopes[scope] = decision;
       }
-      return result;
-    }) ?? result
-  );
+      result.set(name, scopes);
+    }
+    return result;
+  };
+  return withLocalMcpAuthority(home, false, inspect) ?? inspect();
 }
 
 export function approveMcpAttachment(
@@ -166,7 +185,7 @@ export function withdrawMcpAttachment(
   const home = resolveHomeDir(context);
   return withMcpOperatorClaim(home, (verify) => {
     const current = inspectMcpAttachment(context, name, scope);
-    if (current === undefined || current.token !== revision)
+    if (current === undefined || current.state === 'repair_required' || current.token !== revision)
       throw new McpAuthorityDatabaseError('conflict');
     const result = withLocalMcpAuthority(
       home,

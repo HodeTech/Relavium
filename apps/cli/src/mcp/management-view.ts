@@ -22,7 +22,9 @@ export async function readMcpManagementView(context: McpRegistrationContext) {
     try {
       return readMcpAttachmentDecisions(
         context,
-        rows.map(({ registration }) => registration.name),
+        rows.flatMap(({ registration }) =>
+          registration.transport === 'stdio' ? [registration.name] : [],
+        ),
       );
     } catch {
       return undefined;
@@ -68,7 +70,10 @@ export async function readMcpManagementView(context: McpRegistrationContext) {
         ...safe,
         connection: describeMcpConnection(row.registration),
         lastCheck: check?.status ?? safe.lastCheck,
-        attachment: decisions === undefined ? 'repair_required' : (effective?.state ?? 'detached'),
+        attachment:
+          decisions === undefined || scoped?.[effectiveScope]?.state === 'repair_required'
+            ? 'repair_required'
+            : (effective?.state ?? 'detached'),
         credentialNames:
           row.registration.auth === undefined
             ? stdioCredentialNames(row.registration)

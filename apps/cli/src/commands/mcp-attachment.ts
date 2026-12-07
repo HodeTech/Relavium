@@ -120,6 +120,11 @@ export function mcpAttachmentCommand(
       assertAdmitting();
       const existing = inspectMcpAttachment(context, name, scope);
       if (action === 'detach') {
+        if (existing?.state === 'repair_required')
+          return refuse(
+            'attachment_repair_required',
+            'Review the attachment again to repair local state.',
+          );
         if (existing === undefined)
           return refuse('attachment_unknown', 'No attachment is recorded for that name and scope.');
         const supplied = input.options['ifRevision'];

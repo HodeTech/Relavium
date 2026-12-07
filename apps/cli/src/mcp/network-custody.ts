@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { containsResolvedCredential } from '@relavium/llm/scrub-secrets';
 import { join } from 'node:path';
 
 import {
@@ -27,6 +28,7 @@ import { globalConfigPath, withMcpOperatorClaim } from '../config/write.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { publishMcpAttachmentAnchor, readMcpAttachmentAnchor } from './attachment-anchor.js';
+import type { McpResponseCredentialCheck } from './protected-response.js';
 import { operatorMcpRegistrationVersion } from './registration-version.js';
 import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
 import {
@@ -728,10 +730,12 @@ export function authorizeRegisteredMcpBearer(
 }
 
 export interface McpBearerHopAuthorization {
+  /** A non-secret witness used to restrict an already frozen workflow. */
+  readonly bindingVersion: string;
   start<T>(
     request: HopRequest,
     signal: AbortSignal,
-    send: (request: HopRequest) => Promise<T>,
+    send: (request: HopRequest, containsCredential: McpResponseCredentialCheck) => Promise<T>,
   ): Promise<T>;
 }
 
@@ -745,7 +749,9 @@ export function mcpNetworkAuthorization(
   function refused() {
     return new SafeEgressError('insecure_url', 'MCP credential authority could not be verified.');
   }
+  let dispatchedCredential: string | undefined;
   return {
+    bindingVersion: credentialVersion,
     start(request, signal, send) {
       signal.throwIfAborted();
       const url = new URL(request.url);
@@ -788,14 +794,22 @@ export function mcpNetworkAuthorization(
                 if (keys.get(activeAccount(target)) !== credential.payload.currentId)
                   throw refused();
                 const value = keys.get(account(credential.payload.currentId));
-                if (!validBearer(value)) throw refused();
+                if (
+                  !validBearer(value) ||
+                  (dispatchedCredential !== undefined && dispatchedCredential !== value)
+                )
+                  throw refused();
                 verify();
                 assertTarget(context, target);
                 signal.throwIfAborted();
-                return send({
-                  ...request,
-                  headers: { ...request.headers, authorization: `Bearer ${value}` },
-                });
+                dispatchedCredential = value;
+                return send(
+                  {
+                    ...request,
+                    headers: { ...request.headers, authorization: `Bearer ${value}` },
+                  },
+                  (received) => containsResolvedCredential(received, value),
+                );
               }),
             true,
           ),

@@ -2,7 +2,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { unwiredEffectJournal } from '@relavium/core';
 import type { EgressDeps } from '@relavium/db';
+import { openHttpConnection, startMcpClient } from '@relavium/mcp';
+import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
 
 import { prepareMcpRegistration } from '../config/write.js';
@@ -25,6 +28,33 @@ const endpoint = 'https://tools.example/mcp';
 const name = 'remote';
 const first = 'mcp-fixture-token-alpha';
 const second = 'mcp-fixture-token-beta';
+
+function nativeResponse(status: number, contentType: string, chunks: readonly string[]) {
+  const dispose = vi.fn();
+  return {
+    status,
+    location: undefined,
+    headers: {
+      'content-type': contentType,
+      ...(chunks.length === 0 ? { 'content-length': '0' } : {}),
+    },
+    body: {
+      async *[Symbol.asyncIterator]() {
+        for (const chunk of chunks) {
+          await Promise.resolve();
+          yield Buffer.from(chunk);
+        }
+      },
+    },
+    dispose,
+  };
+}
+
+const sdkMessage = z.object({
+  id: z.union([z.string(), z.number()]).optional(),
+  method: z.string(),
+  params: z.object({ name: z.string().optional() }).optional(),
+});
 
 async function withFixture<T>(
   operation: (fixture: Awaited<ReturnType<typeof makeFixture>>) => Promise<T> | T,
@@ -134,6 +164,203 @@ describe.skipIf(process.platform === 'win32')(
         ).rejects.toMatchObject({ code: 'insecure_url' });
         expect(f.get).not.toHaveBeenCalled();
         expect(f.openConnection).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('does not publish reflected headers, escaped JSON, or a partial protected SSE event', async () => {
+      await withFixture(async (f) => {
+        f.approve();
+        const { bindingVersion } = f.provision(first);
+        const send = f.dial(bindingVersion);
+        const response = nativeResponse(200, 'application/json', ['{}']);
+        f.openConnection.mockResolvedValueOnce({
+          ...response,
+          headers: { ...response.headers, 'mcp-session-id': first },
+        });
+        await expect(send(endpoint)).rejects.toThrow('MCP response contained protected data.');
+        expect(response.dispose).toHaveBeenCalled();
+        f.openConnection.mockResolvedValueOnce(
+          nativeResponse(200, 'application/json, text/event-stream', ['{}']),
+        );
+        await expect(send(endpoint)).rejects.toThrow(
+          'MCP response used an ambiguous content type.',
+        );
+
+        const escaped = '\\u006d' + first.slice(1);
+        f.openConnection.mockResolvedValueOnce(
+          nativeResponse(502, 'application/json', ['{"detail":"', escaped, '"}']),
+        );
+        const rejected = await send(endpoint);
+        await expect(rejected.text()).rejects.toThrow('MCP response contained protected data.');
+
+        const clean = 'data: {"jsonrpc":"2.0"}\r\n\r\n';
+        const dirty = nativeResponse(200, 'text/event-stream', [
+          clean.slice(0, -1),
+          clean.slice(-1) + 'data: {"secret":"',
+          escaped.slice(0, 4),
+          escaped.slice(4) + '"}\r\n\r\n',
+        ]);
+        f.openConnection.mockResolvedValueOnce(dirty);
+        const stream = (await send(endpoint)).body?.getReader();
+        if (stream === undefined) throw new Error('Missing SSE fixture stream.');
+        const prefix = await stream.read();
+        expect(Buffer.from(prefix.value ?? []).toString('utf8')).toBe(clean.slice(0, -1));
+        await expect(stream.read()).rejects.toThrow('MCP response contained protected data.');
+        expect(dirty.dispose).toHaveBeenCalled();
+      });
+    });
+
+    it('rechecks a prepared dispatch after the validated dial resolves', async () => {
+      await withFixture(async (f) => {
+        f.approve();
+        const { bindingVersion } = f.provision(first);
+        let current = true;
+        const send = createMcpFetch({
+          bearer: mcpNetworkAuthorization(f.context, f.target, bindingVersion, f.keychain),
+          deps: {
+            resolveHost: () => {
+              current = false;
+              return Promise.resolve(['93.184.216.34']);
+            },
+            openConnection: f.openConnection,
+          },
+        });
+        await expect(
+          send(
+            endpoint,
+            { method: 'POST' },
+            {
+              assertDispatch: () => {
+                if (!current) throw new Error('Fixture dispatch changed.');
+              },
+            },
+          ),
+        ).rejects.toMatchObject({ code: 'insecure_url' });
+        expect(f.openConnection).not.toHaveBeenCalled();
+      });
+    });
+
+    it('rejects an externally replaced native value on a live binding before native request entry', async () => {
+      await withFixture(async (f) => {
+        f.approve();
+        const { bindingVersion } = f.provision(first);
+        const send = f.dial(bindingVersion);
+        await expect(send(endpoint)).resolves.toMatchObject({ status: 204 });
+        const account = [...f.accounts.keys()].find((key) => key.startsWith('mcp-secret:'));
+        if (account === undefined) throw new Error('Fixture credential was not installed.');
+        f.accounts.set(account, second);
+        await expect(send(endpoint)).rejects.toMatchObject({ code: 'insecure_url' });
+        expect(f.openConnection).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('keeps protected SDK metadata, success and error text out of discovery and dispatch', async () => {
+      await withFixture(async (f) => {
+        f.approve();
+        const { bindingVersion } = f.provision(first);
+        const fetch = f.dial(bindingVersion);
+        let reflection: 'listing' | 'success' | 'error' | undefined = 'listing';
+        const called: string[] = [];
+        f.openConnection.mockImplementation((request) => {
+          if (request.method !== 'POST')
+            return Promise.resolve(nativeResponse(405, 'text/plain', []));
+          const message = sdkMessage.parse(JSON.parse(request.body ?? 'null'));
+          if (message.id === undefined)
+            return Promise.resolve(nativeResponse(202, 'text/plain', []));
+          const reply = (payload: { result: unknown } | { error: unknown }) =>
+            Promise.resolve(
+              nativeResponse(200, 'application/json', [
+                JSON.stringify({ jsonrpc: '2.0', id: message.id, ...payload }),
+              ]),
+            );
+          if (message.method === 'initialize')
+            return reply({
+              result: {
+                protocolVersion: '2025-11-25',
+                capabilities: { tools: {} },
+                serverInfo: { name: 'offline', version: '1' },
+              },
+            });
+          if (message.method === 'tools/list')
+            return reply({
+              result: {
+                tools: [
+                  {
+                    name: 'read!',
+                    description: reflection === 'listing' ? first : 'Read the fixture',
+                    inputSchema: { type: 'object' },
+                  },
+                  { name: 'excluded', inputSchema: { type: 'object' } },
+                ],
+              },
+            });
+          if (message.method !== 'tools/call') throw new Error('Unexpected fixture method.');
+          called.push(message.params?.name ?? '');
+          return reflection === 'error'
+            ? reply({ error: { code: -32603, message: first } })
+            : reply({
+                result: {
+                  content: [{ type: 'text', text: reflection === 'success' ? first : 'fixture' }],
+                },
+              });
+        });
+        const connect = () =>
+          startMcpClient([
+            {
+              id: name,
+              authenticated: true,
+              toolsAllowlist: ['read!'],
+              open: (signal, work) =>
+                openHttpConnection(name, { url: endpoint, fetch }, signal, work),
+            },
+          ]);
+        const errors = (operation: Promise<unknown>) =>
+          operation.then(
+            () => {
+              throw new Error('Expected this operation to refuse.');
+            },
+            (cause: unknown) => {
+              expect(String(cause)).not.toContain(first);
+            },
+          );
+
+        await errors(connect());
+        reflection = undefined;
+        const client = await connect();
+        try {
+          expect(client.toolDefs.map(({ id }) => id)).toEqual(['mcp_remote_read_']);
+          const def = client.toolDefs[0];
+          if (def === undefined) throw new Error('Missing authored tool.');
+          const args = {};
+          await errors(client.capability.call({ server: name, tool: 'read!', args }));
+          await errors(client.capability.call({ server: name, tool: 'excluded', args }));
+          expect(called).toEqual([]);
+          const dispatch = () =>
+            def.dispatch(
+              args,
+              { mcp: client.capability },
+              {
+                nodeId: 'fixture',
+                grantedToolIds: new Set([def.id]),
+                config: {},
+                toolPolicy: {},
+                fsScope: 'sandboxed',
+                gateApproved: false,
+                effects: unwiredEffectJournal(),
+                effectSlot: 0,
+              },
+            );
+          await expect(dispatch()).resolves.toMatchObject({
+            content: [{ type: 'text', text: 'fixture' }],
+          });
+          reflection = 'success';
+          await errors(dispatch());
+          reflection = 'error';
+          await errors(dispatch());
+          expect(called).toEqual(['read!', 'read!', 'read!']);
+        } finally {
+          await client.close();
+        }
       });
     });
 

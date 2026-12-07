@@ -29,15 +29,21 @@ function folder(home: string, create: boolean) {
 
 /** A restored authority database cannot assert a different attachment from this independently owned marker. */
 export function readMcpAttachmentAnchor(home: string, subject: string): string | undefined {
-  if (!HEX.test(subject)) return undefined;
+  return mcpAttachmentAnchorReader(home)(subject);
+}
+
+/** Pin the owned marker directory once for a local projection across registrations. */
+export function mcpAttachmentAnchorReader(home: string) {
   const directory = folder(home, false);
-  if (directory === undefined) return undefined;
-  return withStateFile(directory, subject, 'read', (file) => {
-    checkedPermissionStateSync()?.(file.fd, file.path, false);
-    const value = Buffer.from(readStateFile(file, 64).bytes).toString('utf8');
-    if (!HEX.test(value)) throw new McpAuthorityDatabaseError('unavailable');
-    return value;
-  });
+  return (subject: string): string | undefined => {
+    if (!HEX.test(subject) || directory === undefined) return undefined;
+    return withStateFile(directory, subject, 'read', (file) => {
+      checkedPermissionStateSync()?.(file.fd, file.path, false);
+      const value = Buffer.from(readStateFile(file, 64).bytes).toString('utf8');
+      if (!HEX.test(value)) throw new McpAuthorityDatabaseError('unavailable');
+      return value;
+    });
+  };
 }
 
 /** Publish before the new decision while holding the operator claim. A partial write can only disarm. */

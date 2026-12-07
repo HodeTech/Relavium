@@ -1178,7 +1178,7 @@ export class RunHost {
       {
         io,
         noticeSurface: noticeSurfaceOf('home'),
-        global: { cwd: this.#cwd },
+        global: { cwd: this.#cwd, configPath: this.#global.configPath },
         ...this.#services,
       },
       { config: host.config, homeDir: host.homeDir },

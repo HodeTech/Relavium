@@ -521,7 +521,17 @@ and provisions or explicitly approves the exact active binding through a
 trusted local surface. A headless check can reuse already recorded authority. An explicit authored
 registration reference in the normal CLI agent or workflow path uses the same
 current local binding. Alternate config files and inline URLs cannot supply
-that binding.
+that binding. An authenticated workflow resume requires the original
+registration source and exact binding revision recorded at launch, then
+rechecks current custody. An unavailable or changed binding leaves the run
+parked. An agent can invoke an authenticated tool through its own registration's
+live, schema-checked namespaced definition, within its authored grant. Generic
+`mcp_call` refuses authenticated servers.
+
+Inspect authenticated response headers and each bounded JSON body or SSE event
+for the resolved credential before the SDK can read it. Check decoded fields as
+well as wire text. A refusal closes that response with a fixed diagnostic and
+excludes its contents from metadata, tool results and history.
 
 ### Built-in chat agent attachments
 
@@ -530,8 +540,10 @@ Keep a private, versioned SQLite authority store at
 and private file permissions. Its history and current state are independent of
 config, run history, stdio spawn consent and the cache. Use the shared native
 ownership and storage boundaries. A restored or copied authority store needs
-fresh confirmation before it can authorize dispatch. An unreadable or invalid
-store cannot authorize execution. Inspection reports a repair. The
+fresh confirmation before it can authorize dispatch. A retained project marker
+with a missing decision row fences fallback to broader operator authority, and
+inspection shows that the project attachment needs repair. An unreadable or
+invalid store cannot authorize execution. The
 [database reference](database-schema.md#mcp-authority-store--mvp-9) owns storage
 constraints and the atomic revision check.
 
@@ -599,7 +611,9 @@ a 2 MiB record and 64 retained records per operator. Reclaim expired records
 first, then the oldest observations. A complete result is fresh for at most
 one hour. Use fixed timestamps, reason codes and safe labels to distinguish
 complete, partial, stale and invalid observations. Keep only the complete
-projection in this cache.
+projection in this cache. A fully enumerated listing may still contain
+unadmittable descriptors. A previously reviewed tool now missing or refused
+in that listing is retired independently of tools with matching proof.
 
 Apply the existing tool schema compiler, semantic refusals and text
 sanitizer before deriving the cache projection. Persist digests of the

@@ -280,6 +280,7 @@ export function readMcpDiscoverySummaries(home: string, now = Date.now()) {
 }
 
 function toolDigests(server: string, live: McpDiscovery): readonly string[] | undefined {
+  if (live.hasUnadmittedTools === true) return undefined;
   const admitted = buildServerToolDefs(server, live.tools);
   if (admitted.skipped.length !== 0 || admitted.defs.length !== live.tools.length) return undefined;
   return admitted.defs.map((tool) => mcpDigest([tool.id, canonicalJson(tool.llmVisibleParams)]));
