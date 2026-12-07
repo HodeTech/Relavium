@@ -629,6 +629,7 @@ async function createWithParamFallback<T>(
       const param = rejectedDroppableParam(err);
       if (
         param === undefined ||
+        (provider === 'deepseek' && param === 'reasoning_effort') ||
         strippedHere.has(param) ||
         strippedHere.size >= DROPPABLE_PARAMS.size
       ) {

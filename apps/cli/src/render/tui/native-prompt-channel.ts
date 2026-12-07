@@ -202,7 +202,8 @@ export interface NativePromptSnapshot {
   readonly picker?: Pick<
     NativePickerSnapshot,
     'allDirectories' | 'page' | 'cursor' | 'loading' | 'hasNext' | 'hasPrevious' | 'retryable'
-  >;
+  > &
+    Pick<NativePickerOptions, 'purpose'>;
   readonly message: string;
   readonly note: string;
   readonly options: readonly NativePromptOption[];
@@ -1074,7 +1075,9 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
               selected: state.selected,
               display: state.display,
               error: state.error,
+              escape: options.escape ?? 'cancel',
               picker: {
+                ...(options.purpose === undefined ? {} : { purpose: options.purpose }),
                 allDirectories: state.allDirectories,
                 page: state.page,
                 cursor: state.cursor,

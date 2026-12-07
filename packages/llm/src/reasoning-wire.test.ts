@@ -132,14 +132,19 @@ describe('the live Gemini bug — the catalog says what Google says', () => {
 });
 
 describe('`off` is not an effort value on three of four providers — the asymmetry a literal read destroys', () => {
-  it('every reasoning ANTHROPIC model can be turned off — the switch is independent of the effort ladder', () => {
-    // `thinking: {type:'disabled'}`. `off` appears in NO Claude model's effortValues, so a literal read drops it
-    // from all of them.
+  it('offers Anthropic Off only on models whose catalog describes a thinking switch', () => {
     for (const [id, model] of Object.entries(CATALOG_SNAPSHOT)) {
       if (model.provider !== 'anthropic' || model.reasoning === undefined) continue;
-      if (Object.keys(model.reasoning).length === 0) continue; // no control at all — see below
-      expect(tiers(id), `${id} must be able to turn reasoning off`).toContain('off');
+      expect(tiers(id).includes('off'), id).toBe(model.reasoning.toggle === true);
     }
+    expect(tiers('claude-fable-5-2')).not.toContain('off');
+    expect(tiers('claude-sonnet-5')).toContain('off');
+  });
+
+  it('sends the documented XHIGH of Gemini 4 Neon and retains High as its own level', () => {
+    const source = CATALOG_SNAPSHOT['gemini-4-neon']?.reasoning;
+    expect(wireValueFor('gemini', 'max', source)).toBe('xhigh');
+    expect(wireValueFor('gemini', 'high', source)).toBe('high');
   });
 
   it('claude-haiku-4-5 is BUDGET-shaped — gradable, and off-able, with no effort axis at all', () => {
@@ -332,7 +337,10 @@ describe('the whole shipped catalog — no model is offered a tier it would reje
         model.reasoning.budgetTokens !== undefined && BUDGET_CAPABLE.has(model.provider);
       for (const tier of acceptedTiers(model.provider, model.reasoning)) {
         if (tier === 'off') continue; // `off` rides the provider's disable axis, checked below.
-        const wire = WIRE[model.provider][tier];
+        const wire =
+          model.provider === 'gemini' && tier === 'max' && published.has('xhigh')
+            ? 'xhigh'
+            : WIRE[model.provider][tier];
         const servable = (wire !== undefined && published.has(wire)) || viaBudget;
         expect(servable, `${id}: tier '${tier}' is offered but no adapter route can send it`).toBe(
           true,

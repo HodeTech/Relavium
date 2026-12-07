@@ -10,6 +10,7 @@ import { z } from 'zod/v4';
 
 import { ProviderIdentitySchema } from '@relavium/shared/provider-definition';
 import { containsCredentialText } from '../../providers/definition-text-safety.js';
+import type { CatalogConnectionOffers } from './connection-offers.js';
 import { CATALOG_DIRECTORY_SEED } from './directory-seed.js';
 import { catalogPublicBase } from './catalog-profile.js';
 
@@ -43,6 +44,28 @@ export type CatalogDirectoryEntry = z.infer<typeof entry>;
 
 export function localCatalogDirectory(): readonly CatalogDirectoryEntry[] {
   return CATALOG_DIRECTORY_SEED;
+}
+
+export interface CatalogProviderRow extends CatalogDirectoryEntry {
+  readonly verified: boolean;
+}
+
+export function projectCatalogDirectory(
+  offers: Pick<CatalogConnectionOffers, 'directory' | 'blockedProviderIds'>,
+  published: readonly CatalogDirectoryEntry[],
+): readonly CatalogProviderRow[] {
+  const signed = offers.directory.map((row) => ({
+    ...row,
+    publishedModels: row.modelCount,
+    verified: true,
+  }));
+  const reservedIds = new Set([...offers.blockedProviderIds, ...signed.map(({ id }) => id)]);
+  return [
+    ...signed,
+    ...published
+      .filter(({ id }) => !reservedIds.has(id))
+      .map((row) => ({ ...row, verified: false })),
+  ];
 }
 
 /** Explicit read of display-only source data. The signed install and route registry do not consume this payload. */

@@ -87,12 +87,14 @@ export function readReviewedModelChoices(
                     ? listingKey === undefined
                       ? 'connect'
                       : 'listing_only'
-                    : model.limits?.context_tokens === undefined ||
-                        model.limits.max_output_tokens === undefined
-                      ? 'limits_required'
-                      : pricing?.selectable === false
-                        ? 'price_required'
-                        : undefined;
+                    : model.capabilities?.streaming !== true
+                      ? 'streaming_required'
+                      : model.limits?.context_tokens === undefined ||
+                          model.limits.max_output_tokens === undefined
+                        ? 'limits_required'
+                        : pricing?.selectable === false
+                          ? 'price_required'
+                          : undefined;
         const context = restrictiveLimit(model.limits?.context_tokens, observed?.contextTokens);
         const features = (['reasoning', 'tools', 'vision'] as const).filter(
           (id) => model.capabilities?.[id] === true,

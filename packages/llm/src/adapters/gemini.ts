@@ -30,7 +30,7 @@ import {
 } from '../output-cap.js';
 import { LlmProviderError, kindFromHttpStatus, makeLlmError } from '../llm-error.js';
 import {
-  GEMINI_WIRE,
+  geminiWireValue,
   acceptedWireValue,
   canDisableReasoning,
   reasoningBudgetFor,
@@ -653,7 +653,9 @@ function buildThinkingConfig(
   ) {
     // MEMBERSHIP, not presence. `gemini-3-pro-preview` publishes ['low','high'] — no `medium` — and the old branch
     // tested only that an effort axis EXISTED, then sent `thinkingLevel: 'MEDIUM'` anyway.
-    return withThoughts({ thinkingLevel: toGeminiThinkingLevel(GEMINI_WIRE[reasoningEffort]) });
+    return withThoughts({
+      thinkingLevel: toGeminiThinkingLevel(geminiWireValue(reasoningEffort, controls)),
+    });
   }
 
   if (reasoningEffort === 'off') {

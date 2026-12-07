@@ -105,14 +105,23 @@ export const ANTHROPIC_WIRE: Record<
  * for reasoning they asked not to have.
  */
 /** Gemini's thinking ladder, in the CATALOG's (lowercase) vocabulary — the one name for the three levels it takes. */
-export type GeminiWireLevel = 'low' | 'medium' | 'high';
+export type GeminiWireLevel = 'low' | 'medium' | 'high' | 'xhigh';
 
-export const GEMINI_WIRE: Record<Exclude<ReasoningEffort, 'off'>, GeminiWireLevel> = {
+const GEMINI_WIRE: Record<Exclude<ReasoningEffort, 'off'>, GeminiWireLevel> = {
   low: 'low',
   medium: 'medium',
   high: 'high',
-  max: 'high', // Gemini's ladder stops at HIGH; `max` coarsens onto it, honestly and documentedly.
+  max: 'high', // Models that publish XHIGH override this through geminiWireValue.
 };
+
+export function geminiWireValue(
+  tier: Exclude<ReasoningEffort, 'off'>,
+  controls: ReasoningControls | undefined,
+): GeminiWireLevel {
+  return tier === 'max' && controls?.effortValues?.includes('xhigh') === true
+    ? 'xhigh'
+    : GEMINI_WIRE[tier];
+}
 
 /**
  * Every map above is spelled in the CATALOG's vocabulary — lowercase — because its first job is to be compared
@@ -120,12 +129,13 @@ export const GEMINI_WIRE: Record<Exclude<ReasoningEffort, 'off'>, GeminiWireLeve
  * is the **uppercase** form of the same tokens (`HIGH`, not `high`), so its adapter upper-cases at the wire and
  * nowhere else. One map, two spellings of the same token — never two maps that can drift.
  */
-const GEMINI_THINKING_LEVEL: Record<GeminiWireLevel, 'LOW' | 'MEDIUM' | 'HIGH'> = {
+const GEMINI_THINKING_LEVEL: Record<GeminiWireLevel, 'LOW' | 'MEDIUM' | 'HIGH' | 'XHIGH'> = {
   low: 'LOW',
   medium: 'MEDIUM',
   high: 'HIGH',
+  xhigh: 'XHIGH',
 };
-export const toGeminiThinkingLevel = (wire: GeminiWireLevel): 'LOW' | 'MEDIUM' | 'HIGH' =>
+export const toGeminiThinkingLevel = (wire: GeminiWireLevel): 'LOW' | 'MEDIUM' | 'HIGH' | 'XHIGH' =>
   GEMINI_THINKING_LEVEL[wire];
 
 /**
@@ -144,9 +154,8 @@ export const DEEPSEEK_WIRE: Readonly<
 /**
  * The wire value a provider would send for a NON-`off` tier, or `undefined` if the provider has no such map.
  *
- * `controls` is consulted only for OpenAI's top tier (the model's own `'max'` vs the static `'xhigh'`, review M1);
- * omit it (the picker's dedup/projection path) and OpenAI's `max` falls to the default `'xhigh'` — which never
- * collides with another tier, so a dedup is unaffected. The gate/adapter path passes it for wire-exact truth.
+ * Pass model controls for the provider's exact top tier. OpenAI may accept `max` above `xhigh`;
+ * Gemini may accept `xhigh` above `high`. Without controls the provider's default map applies.
  */
 export function wireValueFor(
   provider: ProviderId,
@@ -160,7 +169,7 @@ export function wireValueFor(
     case 'anthropic':
       return ANTHROPIC_WIRE[tier];
     case 'gemini':
-      return GEMINI_WIRE[tier];
+      return geminiWireValue(tier, controls);
     case 'deepseek':
       return DEEPSEEK_WIRE[tier];
   }
@@ -215,8 +224,7 @@ export function canDisableReasoning(provider: ProviderId, controls: ReasoningCon
     case 'deepseek':
       return controls.toggle === true || controls.effortValues?.includes('none') === true;
     case 'anthropic':
-      // An independent `thinking: {type:'disabled'}` switch — available on any model that has a knob at all.
-      return true;
+      return controls.toggle === true;
     case 'openai':
       // `off` IS an effort value here, so the model must actually accept `'none'`.
       return controls.effortValues?.includes(OPENAI_WIRE.off) === true;

@@ -763,13 +763,21 @@ describe('Gemini adapter — request building (buildGeminiRequest)', () => {
     expect(
       buildGeminiRequest({ ...req, reasoningEffort: 'high' }).config['thinkingConfig'],
     ).toEqual({ thinkingLevel: 'HIGH', includeThoughts: true });
-    // Gemini's ladder stops at HIGH — `max` coarsens onto it, honestly.
+    // This model's highest documented level is HIGH.
     expect(buildGeminiRequest({ ...req, reasoningEffort: 'max' }).config['thinkingConfig']).toEqual(
       {
         thinkingLevel: 'HIGH',
         includeThoughts: true,
       },
     );
+  });
+
+  it('uses XHIGH for Max when the exact Gemini model documents it', () => {
+    for (const model of ['gemini-4-neon', 'gemini-4-hydrogen']) {
+      expect(
+        buildGeminiRequest({ ...REQ, model, reasoningEffort: 'max' }).config['thinkingConfig'],
+      ).toEqual({ thinkingLevel: 'XHIGH', includeThoughts: true });
+    }
   });
 
   it('gemini-2.5-pro CANNOT be turned off — the field is WITHHELD, never downgraded to MINIMAL', () => {

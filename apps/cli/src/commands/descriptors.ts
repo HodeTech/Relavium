@@ -1754,6 +1754,11 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     ],
     options: [
       managedOption('protocol', '--protocol', 'protocol', 'API protocol for a custom provider'),
+      managedFlag(
+        'localExecution',
+        '--local-execution',
+        'confirm on-device execution without upstream charges',
+      ),
       managedOption(
         'authMode',
         '--auth-mode',

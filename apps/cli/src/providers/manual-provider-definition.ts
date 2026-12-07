@@ -10,9 +10,10 @@ export function manualProviderDefinition(fields: {
   readonly protocol: string;
   readonly base: string;
   readonly auth?: string;
+  readonly localExecution?: boolean;
   readonly pricing?: string;
 }): ProviderDefinitionResult {
-  const { provider, protocol, base, auth, pricing } = fields;
+  const { provider, protocol, base, auth, localExecution, pricing } = fields;
   const authMode =
     auth ??
     (protocol === 'anthropic-messages'
@@ -28,7 +29,7 @@ export function manualProviderDefinition(fields: {
     base_url: base,
     auth: { mode: authMode },
     ...(pricing === undefined ? {} : { links: { pricing } }),
-    ...(authMode === 'none' ? { billing: { class: 'local' } } : {}),
+    ...(localExecution === true && authMode === 'none' ? { billing: { class: 'local' } } : {}),
     ...(protocol === 'openai-chat' || protocol === 'openai-responses'
       ? { discovery: { enabled: true } }
       : {}),

@@ -37,6 +37,7 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
     | 'disabled'
     | 'unsupported'
     | 'declare_model'
+    | 'streaming_required'
     | 'limits_required'
     | 'price_required'
     | 'listing_only';

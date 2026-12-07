@@ -61,7 +61,7 @@ function distinctWireTiers(modelId: string): Exclude<ReasoningEffort, 'off'>[] {
   const seen = new Set<string>();
   const tiers: Exclude<ReasoningEffort, 'off'>[] = [];
   for (const tier of gradedTiersFor(modelId)) {
-    const wire = wireValueFor(entry.provider, tier);
+    const wire = wireValueFor(entry.provider, tier, entry.reasoning);
     if (wire !== undefined && !seen.has(wire)) {
       seen.add(wire);
       tiers.push(tier);

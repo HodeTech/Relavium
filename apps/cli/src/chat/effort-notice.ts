@@ -166,7 +166,7 @@ export function effortTiersFor(model: string, provider?: ProviderId): readonly R
   const repByWire = new Map<string, ReasoningEffort>();
   for (const tier of REASONING_EFFORTS) {
     if (tier === 'off' || !accepted.has(tier)) continue;
-    const wire = wireValueFor(entry.provider, tier);
+    const wire = wireValueFor(entry.provider, tier, entry.reasoning);
     if (wire === undefined) continue;
     const cur = repByWire.get(wire);
     // Ascending order, so a later tier is HIGHER. Overwrite unless the current rep is already the name-match for
@@ -216,9 +216,10 @@ export function projectEffortToRow(
     return rows.includes(CANONICAL_ON_TIER) ? CANONICAL_ON_TIER : undefined;
   }
   const provider = entry?.provider ?? 'openai';
-  const wire = wireValueFor(provider, tier);
+  const wire = wireValueFor(provider, tier, entry?.reasoning);
   return rows.find(
-    (r): r is Exclude<ReasoningEffort, 'off'> => r !== 'off' && wireValueFor(provider, r) === wire,
+    (r): r is Exclude<ReasoningEffort, 'off'> =>
+      r !== 'off' && wireValueFor(provider, r, entry?.reasoning) === wire,
   );
 }
 

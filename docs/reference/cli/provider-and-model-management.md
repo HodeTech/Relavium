@@ -97,7 +97,9 @@ API's model list, or enter a model manually. The wizard sends no key or
 prompt while listing local models. Use a keyless API bound to a loopback
 address for this wizard.
 
-Choose the exact model ID and supply context and output limits when the
+Choose the exact model ID and confirm that it runs on this device without
+upstream charges. Some local runtimes also list cloud-backed models, which
+need an approved metered provider route. Supply context and output limits when the
 server omits them. Use the configured context window and output cap from
 the running server. If the list is unavailable, start the runtime, enable
 its compatible API and load a chat model, or use the manual model option.

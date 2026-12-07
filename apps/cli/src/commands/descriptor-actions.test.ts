@@ -259,6 +259,28 @@ const cases: readonly Case[] = [
     },
   },
   {
+    id: 'provider.add',
+    argv: [
+      'provider',
+      'add',
+      'local-lab',
+      '--base-url',
+      'http://127.0.0.1:11434/v1',
+      '--protocol',
+      'openai-chat',
+      '--auth-mode',
+      'none',
+      '--local-execution',
+    ],
+    positionals: ['local-lab'],
+    options: {
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      protocol: 'openai-chat',
+      authMode: 'none',
+      localExecution: true,
+    },
+  },
+  {
     id: 'models.alias',
     argv: ['models', 'alias', 'demo/model', '', '--route', 'local'],
     positionals: ['demo/model', ''],

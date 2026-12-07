@@ -33,12 +33,14 @@ export function addCustomProviderCommand(
   const protocol = input.options['protocol'];
   const auth = input.options['authMode'];
   const pricing = input.options['pricingUrl'];
+  const localExecution = input.options['localExecution'] === true;
   if (
     provider.success &&
     base === undefined &&
     protocol === undefined &&
     auth === undefined &&
-    pricing === undefined
+    pricing === undefined &&
+    !localExecution
   )
     return withCommandLifetime(ctx, async (owned) => {
       const directory = globalConfigDir(resolveHomeDir({}));
@@ -75,6 +77,11 @@ export function addCustomProviderCommand(
       'invalid_invocation',
       'Choose a custom provider ID, --base-url and --protocol.',
     );
+  if (localExecution && auth !== 'none')
+    throw new CliError(
+      'invalid_invocation',
+      'Use --local-execution with an on-device loopback API and --auth-mode none.',
+    );
   return saveProviderProposal(
     ctx,
     'provider add',
@@ -82,6 +89,7 @@ export function addCustomProviderCommand(
       provider: provider.data,
       base,
       protocol,
+      localExecution,
       ...(auth === undefined ? {} : { auth }),
       ...(pricing === undefined ? {} : { pricing }),
     }),

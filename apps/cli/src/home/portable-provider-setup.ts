@@ -32,6 +32,7 @@ import {
 import { catalogChannelProfile } from '../engine/signed-catalog/catalog-profile.js';
 import {
   localCatalogDirectory,
+  projectCatalogDirectory,
   refreshCatalogDirectory,
   type CatalogDirectoryEntry,
 } from '../engine/signed-catalog/public-directory.js';
@@ -75,6 +76,7 @@ import {
 } from '../providers/provider-lifecycle.js';
 import { prepareProviderRouteReview, routeReviewPages } from '../providers/route-preview.js';
 import { NATIVE_PROMPT_BACK, type NativePromptFlow } from '../render/tui/native-prompt-channel.js';
+import { NATIVE_PICKER_PAGE_SIZE } from '../render/tui/native-picker.js';
 import { changePortableProviderKey } from './portable-provider-key.js';
 
 interface ProviderSetupPorts {
@@ -109,10 +111,6 @@ export const ADD_CUSTOM_PROVIDER = '\u0000add-custom-provider';
 export const BROWSE_CATALOG_PROVIDERS = '\u0000browse-catalog-providers';
 export const REFRESH_CATALOG_DIRECTORY = '\u0000refresh-catalog-directory';
 export const CATALOG_PROVIDER_PREFIX = '\u0000published/';
-interface CatalogProviderRow extends CatalogDirectoryEntry {
-  readonly verified: boolean;
-}
-
 export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const directory = globalConfigDir(ports.home);
   const list = () => readConnectionInventory(ports.db, ports.now());
@@ -135,12 +133,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       signal,
       catalogChannelProfile('stable', ports.catalogMirror?.()),
     );
-  const catalogRows = async (signal: AbortSignal): Promise<readonly CatalogProviderRow[]> => {
-    const offers = await readOffers(signal);
-    return offers.state === 'available'
-      ? offers.directory.map((row) => ({ ...row, publishedModels: row.modelCount, verified: true }))
-      : editorialDirectory().map((row) => ({ ...row, verified: false }));
-  };
+  const catalogRows = async (signal: AbortSignal) =>
+    projectCatalogDirectory(await readOffers(signal), editorialDirectory());
 
   const safe = async (
     work: () => Promise<OnboardingDefaultResult | undefined>,
@@ -233,24 +227,39 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     }
   };
 
-  const reviewStreaming = async (
+  const reviewChatModel = async (
     model: NonNullable<Awaited<ReturnType<typeof askModel>>>,
     ui: PortableProviderPrompt,
+    facts: { readonly streaming?: boolean; readonly localDestination?: string } = {},
   ): Promise<boolean> => {
+    const local = facts.localDestination !== undefined;
     const selected = await ui.prompt.select({
-      message: 'Review chat model',
+      message: local ? 'Review local chat model' : 'Review chat model',
       details: [
         model.model,
         `Context ${model.context} tokens · Output ${model.output} tokens`,
-        'Confirm that this model supports streamed chat completion responses.',
+        ...(facts.localDestination === undefined
+          ? []
+          : [
+              facts.localDestination,
+              'Confirm inference runs on this device and the model incurs no upstream charges.',
+              'Some local servers also offer cloud-backed models.',
+            ]),
+        ...(facts.streaming === true
+          ? []
+          : ['Confirm that this model supports streamed chat completion responses.']),
       ],
       options: [
-        { value: 'streaming', label: 'Model supports streaming chat' },
         { value: 'back', label: 'Back to providers' },
+        {
+          value: 'approve',
+          label: local ? 'Use this on-device model' : 'Model supports streaming chat',
+          ...(local ? { guarded: true as const } : {}),
+        },
       ],
       escape: 'back',
     });
-    return selected === 'streaming';
+    return selected === 'approve';
   };
 
   const suggestedProviderId = (label: string, fallback: string): string => {
@@ -343,6 +352,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     }
     const selected = await ui.flow.pick({
       message: 'Choose a model compatible with chat',
+      purpose: 'choose',
+      escape: 'back',
       load: (query, _scope, signal) => {
         signal.throwIfAborted();
         const filter = query.trim().toLowerCase();
@@ -350,18 +361,21 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           ({ id, name }) =>
             id.toLowerCase().includes(filter) || name?.toLowerCase().includes(filter) === true,
         );
+        const pageSize = NATIVE_PICKER_PAGE_SIZE - 1;
         const page = (offset: number) =>
           Promise.resolve({
             options: [
-              ...filtered.slice(offset, offset + 24).map(({ id, name }) => ({
+              ...filtered.slice(offset, offset + pageSize).map(({ id, name }) => ({
                 value: id,
                 label: name ?? id,
                 ...(name === undefined || name === id ? {} : { hint: id }),
               })),
               { value: '\u0000manual-model', label: 'Enter a different model ID' },
             ],
-            ...(offset === 0 ? {} : { previous: () => page(Math.max(0, offset - 24)) }),
-            ...(filtered.length <= offset + 24 ? {} : { next: () => page(offset + 24) }),
+            ...(offset === 0 ? {} : { previous: () => page(Math.max(0, offset - pageSize)) }),
+            ...(filtered.length <= offset + pageSize
+              ? {}
+              : { next: () => page(offset + pageSize) }),
           });
         return page(0);
       },
@@ -450,7 +464,14 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     if (observed === undefined) return undefined;
     const model = await askModel(ui, observed ?? undefined);
     if (model === undefined) return undefined;
-    if (observed?.capabilities?.streaming !== true && !(await reviewStreaming(model, ui)))
+    // Some loopback runtimes proxy hosted models. The exact selected model
+    // needs its own local-processing and no-charge confirmation.
+    if (
+      !(await reviewChatModel(model, ui, {
+        streaming: observed?.capabilities?.streaming === true,
+        localDestination: definition.data.base_url,
+      }))
+    )
       return undefined;
     const saved = stage(
       {
@@ -531,7 +552,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     ui.assertAdmitting();
     const definition = offers.definitions.find((candidate) => candidate.id === id);
     if (definition !== undefined) return stage(definition, ui);
-    if (offers.state === 'available') {
+    if (offers.blockedProviderIds.includes(id) || offers.directory.some((row) => row.id === id)) {
       ui.flow.note(
         'This catalog entry has no available connection offer. Review catalog status for details.',
       );
@@ -571,6 +592,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     }
     const choice = await ui.flow.pick({
       message: 'Find a catalog provider',
+      purpose: 'choose',
+      escape: 'back',
       load: (query, _scope, signal) => {
         signal.throwIfAborted();
         const text = query.trim().toLowerCase();
@@ -583,9 +606,11 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           }));
         const page = (offset: number) =>
           Promise.resolve({
-            options: options.slice(offset, offset + 24),
-            ...(offset > 0 ? { previous: () => page(offset - 24) } : {}),
-            ...(offset + 24 < options.length ? { next: () => page(offset + 24) } : {}),
+            options: options.slice(offset, offset + NATIVE_PICKER_PAGE_SIZE),
+            ...(offset > 0 ? { previous: () => page(offset - NATIVE_PICKER_PAGE_SIZE) } : {}),
+            ...(offset + NATIVE_PICKER_PAGE_SIZE < options.length
+              ? { next: () => page(offset + NATIVE_PICKER_PAGE_SIZE) }
+              : {}),
           });
         return page(0);
       },
@@ -750,11 +775,21 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     }
     const choice = await ui.prompt.select({
       message: 'Choose the default for new chats',
-      options: choices.map((model) => ({ value: model.id, label: model.name ?? model.id })),
+      options: choices.map((model) => ({
+        value: model.id,
+        label: model.name ?? model.id,
+        ...(model.capabilities?.streaming === true ? {} : { hint: 'Streaming support needed' }),
+      })),
       escape: 'back',
     });
     const selected = choices.find(({ id }) => id === choice);
     if (selected === undefined || ui.signal.aborted) return undefined;
+    if (selected.capabilities?.streaming !== true) {
+      ui.flow.note(
+        'Confirm streaming support in an updated definition before selecting this chat model.',
+      );
+      return undefined;
+    }
     const inspected = ports.providers.inspectReviewedRoute?.(provider, route);
     if (inspected === undefined) {
       ui.flow.note('Review or connect this route before choosing its model.');
@@ -854,7 +889,16 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     if (draft === undefined) return;
     const model = await askModel(ui);
     if (model === undefined) return;
-    if (!(await reviewStreaming(model, ui))) return;
+    const destination =
+      draft.definition.billing?.class === 'local'
+        ? prepareProviderRouteReview(draft.definition, route)?.target
+        : undefined;
+    if (
+      !(await reviewChatModel(model, ui, {
+        ...(destination === undefined ? {} : { localDestination: destination }),
+      }))
+    )
+      return;
     const candidate = appendManualChatModel(draft.definition, { ...model, route, streaming: true });
     if (candidate?.valid !== true) {
       ui.flow.note('Choose a new model ID and supported limits for this route.');

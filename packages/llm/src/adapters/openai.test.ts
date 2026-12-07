@@ -1,6 +1,6 @@
 import { knownUsage } from '../conformance/usage-test.js';
 import { APIConnectionError, APIConnectionTimeoutError, APIError, APIUserAbortError } from 'openai';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AbortSignalLike, ReasoningEffort } from '@relavium/shared';
 
@@ -160,6 +160,16 @@ const badParamResponse = (param: string): Response =>
 describe('param-rejection self-healing — a wrong models.dev tier the live API rejects (never a hard validation error)', () => {
   afterEach(clearCatalogRefresh);
   const messages = [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'selam' }] }];
+
+  it('keeps an explicit DeepSeek grade when the serving API refuses the parameter', async () => {
+    const fetch = vi.fn(() => Promise.resolve(badParamResponse('reasoning_effort')));
+    const adapter = createOpenAiAdapter({ providerId: 'deepseek', fetch, maxRetries: 0 });
+    const request = { model: 'deepseek-flash', messages, reasoningEffort: 'low' as const };
+    await expect(adapter.generate(request, 'k')).rejects.toBeInstanceOf(LlmProviderError);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect((await collect(adapter.stream(request, 'k'))).at(-1)?.type).toBe('error');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
 
   it('STRIPS reasoning_effort and retries on a 400 naming it, then LEARNS it so later turns skip it up front', async () => {
     // The catalog CLAIMS `luna` accepts `high` (models.dev), but the live API 400s on it — the exact gpt-5.6-luna case.

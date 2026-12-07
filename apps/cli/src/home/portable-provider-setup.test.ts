@@ -14,8 +14,8 @@ import { openSessionStore } from '../history/session-open.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { ADD_LOCAL_PROVIDER, createPortableProviderSetup } from './portable-provider-setup.js';
 
-it.skipIf(process.platform === 'win32').each(['manual', 'discovered'] as const)(
-  'opens a %s local connection, saves its exact deployment, and streams a turn',
+it.skipIf(process.platform === 'win32').each(['manual', 'discovered', 'hosted'] as const)(
+  'handles a %s model through the real local connection path',
   async (source) => {
     const requests: string[] = [];
     const model = 'Local/Model';
@@ -70,13 +70,9 @@ it.skipIf(process.platform === 'win32').each(['manual', 'discovered'] as const)(
       const choices = [
         'manual',
         source === 'manual' ? 'manual' : 'read',
-        ...(source === 'manual' ? ['streaming'] : []),
-        'default',
-        'review',
-        'continue',
-        'default',
-        'Local/Model',
-        'use',
+        ...(source === 'hosted'
+          ? ['back']
+          : ['approve', 'default', 'review', 'continue', 'default', model, 'use']),
       ];
       const notes: string[] = [];
       const answers = ['local-lab', base, ...(source === 'manual' ? [model, '32768', '2048'] : [])];
@@ -111,9 +107,13 @@ it.skipIf(process.platform === 'win32').each(['manual', 'discovered'] as const)(
             options.some(({ value }) => value === selected),
             `${message} / ${selected} / ${notes.join(' · ')}`,
           ).toBe(true);
-          if (message === 'Read models from this local server?' && source === 'discovered') {
+          if (message === 'Read models from this local server?' && source !== 'manual') {
             expect(options.find(({ value }) => value === selected)?.guarded).toBe(true);
             expect(requests).toEqual([]);
+          }
+          if (message === 'Review local chat model') {
+            expect(details?.join(' ')).toContain('incurs no upstream charges');
+            expect(options.find(({ value }) => value === 'approve')?.guarded).toBe(true);
           }
           if (message === 'Approve this destination?') {
             expect(options.find(({ value }) => value === selected)?.guarded).toBe(true);
@@ -146,14 +146,20 @@ it.skipIf(process.platform === 'win32').each(['manual', 'discovered'] as const)(
           return Promise.resolve({ kind: 'saved', durability: saved.durability });
         },
       });
-      await expect(
-        setup.open(ADD_LOCAL_PROVIDER, {
-          flow,
-          prompt: flow,
-          signal,
-          assertAdmitting: () => signal.throwIfAborted(),
-        }),
-      ).resolves.toMatchObject({ kind: 'saved' });
+      const openedProvider = await setup.open(ADD_LOCAL_PROVIDER, {
+        flow,
+        prompt: flow,
+        signal,
+        assertAdmitting: () => signal.throwIfAborted(),
+      });
+      if (source === 'hosted') {
+        expect(openedProvider).toBeUndefined();
+        expect(createProviderDraftStore(opened.db).get('local-lab')).toBeUndefined();
+        expect(requests).toEqual(['GET /v1/models']);
+        expect(choices).toEqual([]);
+        return;
+      }
+      expect(openedProvider).toMatchObject({ kind: 'saved' });
       expect(choices).toEqual([]);
       const config = loadResolvedConfig({ cwd: home, home }).config.chat;
       expect(config.defaultDeployment).toMatchObject({

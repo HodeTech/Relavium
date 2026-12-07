@@ -4,7 +4,11 @@ import type { EgressDeps, HopRequest, HopResponse } from '@relavium/db';
 import { GlobalConfigSchema, ProjectConfigSchema } from '@relavium/shared';
 import { expect, it, vi } from 'vitest';
 
-import { localCatalogDirectory, refreshCatalogDirectory } from './public-directory.js';
+import {
+  localCatalogDirectory,
+  projectCatalogDirectory,
+  refreshCatalogDirectory,
+} from './public-directory.js';
 
 const provider = { id: 'curated', name: 'Curated API', modelCount: 3, publishedModels: 2 };
 const payload = { schemaVersion: 1, providers: [provider] };
@@ -76,6 +80,21 @@ it('refuses redirects, private DNS results and unsigned route fields', async () 
     refreshCatalogDirectory(undefined, closed, undefined, augmented.deps),
   ).resolves.toBeUndefined();
   expect(augmented.dispose).toHaveBeenCalledOnce();
+});
+
+it('keeps new directory entries alongside signed facts and never revives a withdrawn provider', () => {
+  expect(
+    projectCatalogDirectory(
+      {
+        directory: [{ id: provider.id, name: 'Signed name', modelCount: 1 }],
+        blockedProviderIds: ['withdrawn'],
+      },
+      [provider, { ...provider, id: 'withdrawn' }, { ...provider, id: 'new-provider' }],
+    ),
+  ).toEqual([
+    { id: provider.id, name: 'Signed name', modelCount: 1, publishedModels: 1, verified: true },
+    { ...provider, id: 'new-provider', verified: false },
+  ]);
 });
 
 it('takes the mirror only from operator config and rejects ambiguous URLs', () => {

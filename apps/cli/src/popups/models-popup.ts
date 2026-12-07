@@ -240,6 +240,8 @@ export function unavailableModelReason(
       return `${provider} · listing only`;
     case 'price_required':
       return `${provider} · review the price or route authorization`;
+    case 'streaming_required':
+      return 'Declare streaming support';
     case 'limits_required':
       return `${provider} · review token limits`;
     case 'declare_model':

@@ -101,6 +101,7 @@ export const NATIVE_PICKER_NONE_HERE = keyHint([
 
 /** What the picker's page says when it has no row: {@link NATIVE_PICKER_NONE_HERE} in this directory with nothing typed, else {@link NATIVE_PICKER_EMPTY}. */
 export function pickerEmptyText(snapshot: NativePromptSnapshot): string {
+  if (snapshot.picker?.purpose === 'choose') return 'No matches';
   const here = snapshot.picker?.allDirectories !== true && snapshot.display === '';
   return here ? NATIVE_PICKER_NONE_HERE : NATIVE_PICKER_EMPTY;
 }
@@ -389,7 +390,14 @@ function pickerFilterRow(snapshot: NativePromptSnapshot, width: number): string 
 
 /** What the picker's page says instead of rows: loading, a failed read, or no row. */
 function pickerStateRows(snapshot: NativePromptSnapshot, width: number): SheetLine[] {
-  if (snapshot.picker?.loading === true) return [{ kind: 'message', text: NATIVE_PICKER_LOADING }];
+  if (snapshot.picker?.loading === true) {
+    return [
+      {
+        kind: 'message',
+        text: snapshot.picker.purpose === 'choose' ? 'Loading options…' : NATIVE_PICKER_LOADING,
+      },
+    ];
+  }
   if (snapshot.error !== '') return errorRows(snapshot, width);
   if (snapshot.options.length === 0) return [{ kind: 'text', text: pickerEmptyText(snapshot) }];
   return [];
@@ -401,10 +409,11 @@ function pickerLayout(
   geometry: NativeBodyGeometry,
 ): NativeBodyLayout {
   const width = geometry.innerWidth;
+  const page = `Page ${String(snapshot.picker?.page ?? 1)}`;
   const scope = snapshot.picker?.allDirectories === true ? 'All directories' : 'This directory';
   const head: SheetLine[] = [
     ...wrapped('message', popupText(snapshot.message), width),
-    { kind: 'text', text: `${scope} · Page ${String(snapshot.picker?.page ?? 1)}` },
+    { kind: 'text', text: snapshot.picker?.purpose === 'choose' ? page : `${scope} · ${page}` },
     { kind: 'row', text: pickerFilterRow(snapshot, width) },
     ...pickerStateRows(snapshot, width),
   ];
@@ -560,15 +569,16 @@ export function pickerLegendParts(snapshot: NativePromptSnapshot): {
   readonly exit: LegendExit;
 } {
   const { before, exit } = nativeLeave(snapshot.escape === 'back');
+  const choose = snapshot.picker?.purpose === 'choose';
   const resume: readonly LegendItem[] = pickerCanResume(snapshot)
-    ? [{ keys: 'Enter', verb: 'resume' }]
+    ? [{ keys: 'Enter', verb: choose ? 'choose' : 'resume' }]
     : [];
   if (snapshot.error === '')
     return {
       items: [
         { keys: '↑/↓', verb: 'select' },
         ...resume,
-        scopeKey(snapshot),
+        ...(choose ? [] : [scopeKey(snapshot)]),
         { keys: 'PgUp/PgDn', verb: 'page' },
         ...before,
       ],

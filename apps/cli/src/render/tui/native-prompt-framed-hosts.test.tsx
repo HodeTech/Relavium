@@ -22,6 +22,8 @@ import {
   mountStandaloneChat,
   type ChatMount,
 } from './surface-matrix/chat-host.js';
+import { NATIVE_PICKER_PAGE_SIZE } from './native-picker.js';
+import { NATIVE_PROMPT_BACK } from './native-prompt-channel.js';
 import { KEYS, mountHome, type HomeMount } from './surface-matrix/home-host.js';
 import type { Variant } from './surface-matrix/variants.js';
 import { APPROVAL_LOCKOUT_MS, APPROVAL_QUIET_MS, APPROVAL_SETTLE_MS } from './tool-review-model.js';
@@ -241,6 +243,55 @@ describe('the picker drawn in the popup frame', () => {
       }
     },
   );
+});
+
+it('pages provider choices at 80×24 and returns to the owning flow on Escape', async () => {
+  const m = mountHome(
+    { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } },
+    { nativePrompt: true },
+  );
+  try {
+    await m.settle();
+    const channel = m.channel;
+    if (channel === undefined) throw new Error('no channel');
+    const signal = channel.flow.begin();
+    channel.flow.popup?.({
+      ...descriptor('home'),
+      title: '/providers',
+      stepIndex: 0,
+      stepCount: 1,
+      stepNames: ['Catalog'],
+    });
+    const answer = channel.flow.pick({
+      message: 'Find a catalog provider',
+      purpose: 'choose',
+      escape: 'back',
+      load: () =>
+        Promise.resolve({
+          options: Array.from({ length: NATIVE_PICKER_PAGE_SIZE }, (_, index) => ({
+            value: `provider-${index}`,
+            label: `Provider ${index + 1}`,
+          })),
+          next: () => Promise.resolve({ options: [{ value: 'evren', label: 'EVREN' }] }),
+        }),
+    });
+    await m.until(() => m.frame().join('\n').includes('Provider 1'));
+    const first = m.frame().join('\n');
+    expect(first).toContain('Enter choose');
+    expect(first).not.toContain('This directory');
+    expect(first).not.toContain('Enter resume');
+    await pause(PAST_THE_GUARDS_MS);
+    m.key(KEYS.pageDown);
+    await m.until(() => m.frame().join('\n').includes('EVREN'));
+    expect(m.frame().join('\n')).toContain('Page 2');
+    await pause(PAST_THE_GUARDS_MS);
+    m.key(KEYS.escape);
+    expect(await answer).toBe(NATIVE_PROMPT_BACK);
+    expect(signal.aborted).toBe(false);
+    await channel.flow.end();
+  } finally {
+    m.unmount();
+  }
 });
 
 describe('a resize clears a masked field, framed, in each host’s resize path (ADR-0148 §4)', () => {

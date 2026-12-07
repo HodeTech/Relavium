@@ -175,9 +175,9 @@ export function providerModelAvailable(
   provider: ProviderId,
   model: string,
 ): boolean {
-  return isBuiltInLlmProviderId(provider)
-    ? providerHasKey(resolver, provider)
-    : resolver.resolveProvider(provider, model)?.id === provider;
+  if (isBuiltInLlmProviderId(provider)) return providerHasKey(resolver, provider);
+  const route = resolver.resolveProvider(provider, model);
+  return route?.id === provider && route.supports.streaming;
 }
 
 /** Bind one exact deployment for the session. Other model references retain their own resolution. */

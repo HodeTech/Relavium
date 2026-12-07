@@ -8,7 +8,7 @@ import {
   type ChatKey,
 } from './chat-input.js';
 import { exitKey, legend } from './legend.js';
-import type { NativePromptOption } from './native-prompt-channel.js';
+import type { NativePromptEscape, NativePromptOption } from './native-prompt-channel.js';
 
 export const NATIVE_PICKER_PAGE_SIZE = 6;
 export const NATIVE_PICKER_QUERY_LIMIT = 256;
@@ -25,6 +25,8 @@ export interface NativePickerPage {
 export type NativePickerResult = NativePickerPage | { readonly unavailable: true };
 export interface NativePickerOptions {
   readonly message: string;
+  readonly purpose?: 'choose';
+  readonly escape?: NativePromptEscape;
   readonly load: (
     query: string,
     allDirectories: boolean,
@@ -104,7 +106,7 @@ export function createNativePicker(
       if (!active() || identity !== generation) return;
       current = undefined;
       loading = false;
-      error = PICKER_READ_FAILED;
+      error = options.purpose === 'choose' ? 'Options could not be loaded' : PICKER_READ_FAILED;
       publish();
     };
     const source = Promise.resolve().then(() =>
@@ -178,7 +180,7 @@ export function createNativePicker(
     start: reload,
     input: (input, key) => {
       if (!active()) return;
-      if (key.tab && !invalid) {
+      if (key.tab && !invalid && options.purpose !== 'choose') {
         allDirectories = !allDirectories;
         reload();
         return;

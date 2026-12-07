@@ -24,6 +24,7 @@ export interface CatalogConnectionOffers {
     readonly modelCount: number;
   }[];
   readonly definitions: readonly ProviderDefinitionV1[];
+  readonly blockedProviderIds: readonly string[];
 }
 
 /** Read the verified local signed generation. Offers are proposals and grant no dispatch authority. */
@@ -33,7 +34,8 @@ export async function readCatalogConnectionOffers(
   signal: AbortSignal,
   profile: CatalogChannelProfile | undefined = catalogChannelProfile('stable'),
 ): Promise<CatalogConnectionOffers> {
-  if (profile === undefined) return { state: 'unconfigured', directory: [], definitions: [] };
+  if (profile === undefined)
+    return { state: 'unconfigured', directory: [], definitions: [], blockedProviderIds: [] };
   try {
     const view = await readInstalledCatalog({
       directory: join(directory, 'catalog-objects'),
@@ -44,15 +46,27 @@ export async function readCatalogConnectionOffers(
       signal,
     });
     signal.throwIfAborted();
-    if (view === undefined) return { state: 'missing', directory: [], definitions: [] };
+    if (view === undefined)
+      return { state: 'missing', directory: [], definitions: [], blockedProviderIds: [] };
+    const blockedProviderIds = new Set(
+      view.revocations.filter(({ kind }) => kind === 'provider').map(({ id }) => id),
+    );
     if (!view.canExecute || view.clockRewound)
-      return { state: 'unavailable', directory: [], definitions: [] };
+      return {
+        state: 'unavailable',
+        directory: [],
+        definitions: [],
+        blockedProviderIds: [
+          ...new Set([...blockedProviderIds, ...view.bundle.providers.map(({ id }) => id)]),
+        ],
+      };
     const blocked = new Set(view.revocations.map(({ kind, id }) => `${kind}:${id}`));
     const definitions: ProviderDefinitionV1[] = [];
     const entries: CatalogConnectionOffers['directory'][number][] = [];
     for (const provider of view.bundle.providers) {
       const { id } = provider;
-      if (blocked.has('provider:' + id) || containsProviderCredentialText(provider)) continue;
+      if (containsProviderCredentialText(provider)) blockedProviderIds.add(id);
+      if (blockedProviderIds.has(id)) continue;
       const routeAllowed = (route: string) => !blocked.has(`route:${id}/${route}`);
       const models = provider.models?.filter(
         ({ id: model, route = 'default' }) =>
@@ -69,7 +83,12 @@ export async function readCatalogConnectionOffers(
         ...(models === undefined ? {} : { models }),
       });
     }
-    return { state: 'available', directory: entries, definitions };
+    return {
+      state: 'available',
+      directory: entries,
+      definitions,
+      blockedProviderIds: [...blockedProviderIds],
+    };
   } catch (error) {
     signal.throwIfAborted();
     if (
@@ -78,7 +97,7 @@ export async function readCatalogConnectionOffers(
       isOwnedStorageFailure(error) ||
       (error instanceof Error && 'code' in error && error.code === 'ENOENT')
     )
-      return { state: 'unavailable', directory: [], definitions: [] };
+      return { state: 'unavailable', directory: [], definitions: [], blockedProviderIds: [] };
     throw error;
   }
 }
