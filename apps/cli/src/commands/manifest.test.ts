@@ -178,6 +178,7 @@ describe('command manifest (ADR-0056)', () => {
       'provider.remove',
       'mcp.disable',
       'mcp.remove',
+      'mcp.remove-secret',
     ]);
   });
 });

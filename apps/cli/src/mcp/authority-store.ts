@@ -25,19 +25,31 @@ export function mcpDigest(values: readonly unknown[]): string {
 export function withLocalMcpAuthority<T>(
   home: string,
   write: boolean,
-  operation: (store: McpAuthorityDatabase) => T,
+  operation: (store: McpAuthorityDatabase, identity: string) => T,
+  existingOnly = false,
 ): T | undefined {
   const uid = process.geteuid?.();
   if (uid === undefined) throw new McpAuthorityDatabaseError('unavailable');
   const nativeCheck = checkedPermissionStateSync();
   const checkPermissions = (fd: number, path: string) => nativeCheck?.(fd, path, false);
-  const folder = instructionStateDirectory(home, write, undefined, undefined, checkPermissions);
+  const folder = instructionStateDirectory(
+    home,
+    write && !existingOnly,
+    undefined,
+    undefined,
+    checkPermissions,
+  );
   if (folder === undefined) return undefined;
   if (!hasSupportedKeyStorage(folder.path)) throw new McpAuthorityDatabaseError('unavailable');
-  const file = withStateFile(folder, FILE, write ? 'append' : 'read', ({ fd, path, stat }) => {
-    checkPermissions(fd, path);
-    return { path, stat };
-  });
+  const file = withStateFile(
+    folder,
+    FILE,
+    write && !existingOnly ? 'append' : 'read',
+    ({ fd, path, stat }) => {
+      checkPermissions(fd, path);
+      return { path, stat };
+    },
+  );
   if (file === undefined) return undefined;
   const verify = () => {
     assertStateFilePath(folder, file.path, file.stat);
@@ -67,9 +79,9 @@ export function withLocalMcpAuthority<T>(
       path: file.path,
       identity,
       readonly: !write,
-      initialize: write && file.stat.size === 0n,
+      initialize: write && !existingOnly && file.stat.size === 0n,
       verify,
     },
-    operation,
+    (store) => operation(store, identity),
   );
 }

@@ -227,6 +227,8 @@ export const MCP_REGISTRATION_ACTIONS = [
 ] as const;
 
 export type McpRegistrationAction = (typeof MCP_REGISTRATION_ACTIONS)[number]['action'];
+export const MCP_SECRET_ACTIONS = ['set-secret', 'remove-secret'] as const;
+export type McpSecretAction = (typeof MCP_SECRET_ACTIONS)[number];
 
 function mcpFlag(binding: string, spelling: string, description: string): AuthoredOption {
   return {
@@ -1460,6 +1462,85 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         MODEL_PREFERENCE_COMMANDS.length +
         PROVIDER_LIFECYCLE_COMMANDS.length +
         1 +
+        index,
+    }),
+  ),
+  {
+    path: ['mcp', 'test'],
+    label: 'Test MCP connection',
+    description: 'Connect once and discover MCP tools without running them.',
+    effect: 'read',
+    availability: 'implemented',
+    aliases: [],
+    positionals: [
+      {
+        name: 'name',
+        binding: 'name',
+        type: 'string',
+        required: true,
+        variadic: false,
+        description: 'registered MCP server name',
+      },
+    ],
+    options: [
+      {
+        ...managedOption(
+          'allowMcpStdio',
+          '--allow-mcp-stdio',
+          'digest',
+          'approve the exact local program for this test',
+        ),
+        repetition: 'repeatable',
+      },
+    ],
+    executorId: 'mcp.test',
+    legacyModelOrder:
+      37 +
+      CATALOG_COMMANDS.length +
+      MODEL_PREFERENCE_COMMANDS.length +
+      PROVIDER_LIFECYCLE_COMMANDS.length +
+      MCP_REGISTRATION_ACTIONS.length,
+  },
+  ...MCP_SECRET_ACTIONS.map(
+    (action, index): CommandDescriptor => ({
+      path: ['mcp', action],
+      label: action === 'set-secret' ? 'Store MCP credential' : 'Remove MCP credential',
+      description:
+        action === 'set-secret'
+          ? 'Store an MCP secret using masked input or bounded stdin.'
+          : 'Withdraw and remove a stored MCP credential.',
+      effect: action === 'set-secret' ? 'write' : 'destructive',
+      availability: 'implemented',
+      aliases: [],
+      positionals: [
+        {
+          name: 'name',
+          binding: 'name',
+          type: 'string',
+          required: true,
+          variadic: false,
+          description: 'MCP secret reference name',
+        },
+      ],
+      options: [
+        managedOption('server', '--server', 'name', 'address a registered HTTPS server'),
+        managedOption(
+          'ifRevision',
+          '--if-revision',
+          'revision',
+          'compare the current credential revision',
+        ),
+        ...(action === 'remove-secret'
+          ? [mcpFlag('force', '--force', 'confirm credential removal in non-TTY use')]
+          : []),
+      ],
+      executorId: 'mcp.' + action,
+      legacyModelOrder:
+        38 +
+        CATALOG_COMMANDS.length +
+        MODEL_PREFERENCE_COMMANDS.length +
+        PROVIDER_LIFECYCLE_COMMANDS.length +
+        MCP_REGISTRATION_ACTIONS.length +
         index,
     }),
   ),

@@ -865,6 +865,23 @@ function withMcpConfigClaim<T>(
   }
 }
 
+/** Serialize operator registration edits and credential authority changes. */
+export function withMcpOperatorClaim<T>(
+  home: string,
+  operation: (verify: () => void) => T,
+  create = false,
+): T {
+  const folder = instructionStateDirectory(
+    home,
+    create,
+    undefined,
+    undefined,
+    verifyPreferenceStage,
+  );
+  if (folder === undefined) throw new ConfigWriteRefusedError();
+  return withMcpConfigClaim(folder, operation);
+}
+
 function preparePreferenceWrite(
   update: (existing: GlobalConfig) => NonNullable<GlobalConfig['preferences']>,
   home: string,

@@ -69,6 +69,7 @@ import { agentRunCommand, type AgentRunCommandArgs } from './agent-run.js';
 import {
   CATALOG_COMMANDS,
   MCP_REGISTRATION_ACTIONS,
+  MCP_SECRET_ACTIONS,
   MODEL_PREFERENCE_COMMANDS,
   PROVIDER_LIFECYCLE_COMMANDS,
 } from './descriptors.js';
@@ -1122,11 +1123,25 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
       return providerLifecycleCommand(operation, input, ctx);
     },
   ]),
+  [
+    'mcp.test',
+    async (input, ctx) => {
+      const { mcpTestCommand } = await import('./mcp-test.js');
+      return mcpTestCommand(input, ctx);
+    },
+  ],
   ...MCP_REGISTRATION_ACTIONS.map(({ action }): [string, CommandExecutor] => [
     'mcp.' + action,
     async (input, ctx) => {
       const { mcpRegistrationCommand } = await import('./mcp-registration.js');
       return mcpRegistrationCommand(action, input, ctx);
+    },
+  ]),
+  ...MCP_SECRET_ACTIONS.map((action): [string, CommandExecutor] => [
+    'mcp.' + action,
+    async (input, ctx) => {
+      const { mcpSecretCommand } = await import('./mcp-secret.js');
+      return mcpSecretCommand(action, input, ctx);
     },
   ]),
   ['provider.list', providerExecutor(buildProviderListArgs)],

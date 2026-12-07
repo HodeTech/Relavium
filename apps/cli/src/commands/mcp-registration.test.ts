@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it, vi } from 'vitest';
 
@@ -127,6 +128,61 @@ describe.skipIf(process.platform === 'win32')(
         expect(readFileSync(target, 'utf8')).toContain('winner');
         expect(readFileSync(target, 'utf8')).not.toContain('pending');
       } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
+
+    it('tests a registered stdio connection through the SDK using exact invocation consent', async () => {
+      await preparePermissionState();
+      const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-test-connection-'));
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      try {
+        const script = fileURLToPath(
+          new URL('../../../../packages/mcp/test-fixtures/echo-mcp-server.mjs', import.meta.url),
+        );
+        prepareMcpRegistration(
+          { home, cwd: home },
+          {
+            action: 'add',
+            registration: {
+              name: 'local-test',
+              transport: 'stdio',
+              command: process.execPath,
+              args: [script],
+            },
+          },
+        ).publish();
+        const run = async (allowed: readonly string[]) => {
+          const io = captureIo({});
+          const code = await executeLazyCommand(
+            'mcp.test',
+            { positionals: ['local-test'], options: { allowMcpStdio: allowed } },
+            {
+              io: io.io,
+              global: {
+                cwd: home,
+                json: true,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          );
+          return { code, record: JSON.parse(io.out()) as unknown, err: io.err() };
+        };
+        const review = await run([]);
+        expect(review).toMatchObject({ code: 2, record: { reason: 'stdio_consent_required' } });
+        const digest = /v1:[0-9a-f]{64}/u.exec(review.err)?.[0];
+        if (digest === undefined) throw new Error('The test did not show the consent digest.');
+        const actual = await run([digest]);
+        expect(actual, actual.err).toMatchObject({
+          code: 0,
+          record: { status: 'ok', discovery: 'complete', authentication: 'none', tools: 3 },
+        });
+        expect(existsSync(join(home, '.relavium', 'mcp-consent.ndjson'))).toBe(false);
+      } finally {
+        vi.unstubAllEnvs();
         rmSync(home, { recursive: true, force: true });
       }
     });

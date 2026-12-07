@@ -2,6 +2,7 @@ import {
   CATALOG_COMMANDS,
   COMMAND_DESCRIPTORS,
   MCP_REGISTRATION_ACTIONS,
+  MCP_SECRET_ACTIONS,
   MODEL_PREFERENCE_COMMANDS,
   PROVIDER_LIFECYCLE_COMMANDS,
 } from './descriptors.js';
@@ -81,6 +82,18 @@ for (const { action } of MODEL_PREFERENCE_COMMANDS) {
     const { modelPreferenceCommand } = await import('./model-preferences.js');
     if (ctx.invocation?.registry.termination !== undefined) return 0;
     return modelPreferenceCommand(action, input, ctx);
+  });
+}
+routes.set('mcp.test', async (_id, input, ctx) => {
+  const { mcpTestCommand } = await import('./mcp-test.js');
+  if (ctx.invocation?.registry.termination !== undefined) return 0;
+  return mcpTestCommand(input, ctx);
+});
+for (const action of MCP_SECRET_ACTIONS) {
+  routes.set('mcp.' + action, async (_id, input, ctx) => {
+    const { mcpSecretCommand } = await import('./mcp-secret.js');
+    if (ctx.invocation?.registry.termination !== undefined) return 0;
+    return mcpSecretCommand(action, input, ctx);
   });
 }
 for (const { action } of MCP_REGISTRATION_ACTIONS) {

@@ -155,6 +155,15 @@ export function withMcpAuthorityDatabase<T>(
       verify();
       return operation({
         read,
+        admit<Value>(operation: () => Value): Value {
+          if (insert === undefined) throw new McpAuthorityDatabaseError('unavailable');
+          return sqlite
+            .transaction(() => {
+              verify();
+              return { result: operation() };
+            })
+            .immediate().result;
+        },
         append<Value>(
           subject: McpDecisionSubject<Value>,
           expectedRevision: number,
@@ -188,6 +197,7 @@ export function withMcpAuthorityDatabase<T>(
 }
 
 export interface McpAuthorityDatabase {
+  admit<T>(operation: () => T): T;
   read<T>(subject: McpDecisionSubject<T>): McpAuthorityDecision<T> | undefined;
   append<T>(
     subject: McpDecisionSubject<T>,

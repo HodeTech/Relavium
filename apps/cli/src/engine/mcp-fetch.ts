@@ -10,6 +10,7 @@ import {
   type LocalEndpoint,
 } from '@relavium/db';
 import { INGRESS_BOUNDS } from '@relavium/mcp';
+import type { McpBearerHopAuthorization } from '../mcp/network-custody.js';
 import { EgressWorkScope, egressWorkEntryFailure } from './egress-work.js';
 
 /**
@@ -71,6 +72,8 @@ function isEventStream(headers: Readonly<Record<string, string>>): boolean {
 export interface McpFetchConfig {
   /** The authored local endpoint this server may reach, when it opted in. Absent ⇒ remote rules apply. */
   readonly localEndpoint?: LocalEndpoint;
+  /** Host-owned proof for an exact public HTTPS connection and credential revision. */
+  readonly bearer?: McpBearerHopAuthorization;
   /** Injectable DNS + pinned connect (Node by default; faked in tests so the policy is deterministic). */
   readonly deps?: EgressDeps;
   /** Override the per-message byte bound (tests use a small one); defaults to §5's 4 MiB. */
@@ -85,7 +88,20 @@ export interface McpFetchConfig {
  * scheduler question — the shape §1.1 already had to correct once.
  */
 export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
-  const deps = config.deps ?? nodeEgressDeps;
+  const native = config.deps ?? nodeEgressDeps;
+  const { bearer, localEndpoint } = config;
+  if (bearer !== undefined && localEndpoint !== undefined)
+    throw new SafeEgressError('insecure_url', 'MCP Bearer authentication requires public HTTPS.');
+  const deps: EgressDeps =
+    bearer === undefined
+      ? native
+      : {
+          resolveHost: native.resolveHost,
+          openConnection: (request, signal, work) =>
+            bearer.start(request, signal, (admitted) =>
+              native.openConnection(admitted, signal, work),
+            ),
+        };
   const maxMessageBytes = config.maxMessageBytes ?? INGRESS_BOUNDS.transportMessageBytes;
   return async (input, init, options) => {
     let work: EgressWorkScope | undefined;
@@ -179,6 +195,8 @@ function headersToRecord(
   if (headers === undefined) return undefined;
   const out: Record<string, string> = {};
   new Headers(headers).forEach((value, key) => {
+    if (key === 'authorization' || key === 'proxy-authorization')
+      throw new SafeEgressError('insecure_url', 'MCP authentication must use host-owned custody.');
     // Never negotiate compression: this fetch does not auto-decompress, so a gzip'd body would reach the SDK
     // as bytes it cannot parse. Same reason the provider-side validated fetch drops it.
     if (key === 'accept-encoding') return;

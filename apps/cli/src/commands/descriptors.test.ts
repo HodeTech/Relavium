@@ -469,6 +469,50 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
         ],
       })),
     ];
+    expected.push(
+      {
+        id: 'mcp.test',
+        label: 'Test MCP connection',
+        description: 'Connect once and discover MCP tools without running them.',
+        effect: 'read',
+        args: [
+          {
+            name: 'name',
+            type: 'string',
+            required: true,
+            description: 'registered MCP server name',
+          },
+        ],
+      },
+      {
+        id: 'mcp.set-secret',
+        label: 'Store MCP credential',
+        description: 'Store an MCP secret using masked input or bounded stdin.',
+        effect: 'write',
+        args: [
+          {
+            name: 'name',
+            type: 'string',
+            required: true,
+            description: 'MCP secret reference name',
+          },
+        ],
+      },
+      {
+        id: 'mcp.remove-secret',
+        label: 'Remove MCP credential',
+        description: 'Withdraw and remove a stored MCP credential.',
+        effect: 'destructive',
+        args: [
+          {
+            name: 'name',
+            type: 'string',
+            required: true,
+            description: 'MCP secret reference name',
+          },
+        ],
+      },
+    );
     expect(legacyManifestEntries().slice(0, 24)).toEqual(revisedLegacy);
     expect(legacyManifestEntries()).toEqual(expected);
     expect(COMMAND_MANIFEST).toEqual(expected);
@@ -495,7 +539,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
     const ids = COMMAND_DESCRIPTORS.flatMap((entry) =>
       entry.executorId === undefined ? [] : [entry.executorId],
     );
-    expect(ids).toHaveLength(59);
+    expect(ids).toHaveLength(62);
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual([...DISPATCHABLE_COMMAND_IDS].sort());
     expect(

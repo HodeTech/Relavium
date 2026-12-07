@@ -423,13 +423,13 @@ describe('createMcpFetch — it is a TRANSPORT, not only a refusal machine', () 
     const { deps, opened } = fakeDeps();
     await createMcpFetch({ deps })('https://api.example/mcp', {
       method: 'POST',
-      headers: { 'mcp-session-id': 'abc123', authorization: 'Bearer t' },
+      headers: { 'mcp-session-id': 'abc123', 'content-type': 'application/json' },
       body: '{"jsonrpc":"2.0"}',
     });
     expect(opened[0]?.method).toBe('POST');
     expect(opened[0]?.headers).toMatchObject({
       'mcp-session-id': 'abc123',
-      authorization: 'Bearer t',
+      'content-type': 'application/json',
     });
     expect(opened[0]?.body).toBe('{"jsonrpc":"2.0"}');
   });

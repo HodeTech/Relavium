@@ -18,6 +18,7 @@ import {
   projectMcpRegistration,
   readMcpRegistrations,
 } from '../mcp/registrations.js';
+import { readMcpManagementView } from '../mcp/management-view.js';
 import { withCommandLifetime } from '../process/command-lifetime.js';
 import { CliError } from '../process/cli-error.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -75,6 +76,8 @@ function connectionCandidate(
   if (Array.isArray(envSecret)) {
     const variables = new Map(Object.entries(fields.env ?? {}));
     for (const item of envSecret) {
+      if (typeof item !== 'string')
+        throw new CliError('invalid_invocation', 'Use --env-secret VARIABLE=name.');
       const match = /^([A-Za-z_][A-Za-z0-9_]*)=([A-Za-z0-9._-]+)$/u.exec(item);
       const variable = match?.[1];
       const secret = match?.[2];
@@ -192,9 +195,7 @@ export function mcpRegistrationCommand(
     try {
       await preparePermissionState();
       if (action === 'list') {
-        const registrations = readMcpRegistrations(options)
-          .slice(0, 512)
-          .map(projectMcpRegistration);
+        const registrations = readMcpManagementView(options);
         let revision: string | undefined;
         if (global.configPath === undefined) {
           try {
@@ -208,7 +209,15 @@ export function mcpRegistrationCommand(
           registrations.length === 0
             ? 'No MCP registrations.'
             : registrations
-                .map((row) => `${row.serverId} · ${row.source} · ${row.transport} · ${row.state}`)
+                .map(
+                  (row) =>
+                    `${row.serverId} · ${row.source} · ${row.transport} · ${row.state}` +
+                    (row.credential === 'none' ? '' : ` · ${row.credential.replaceAll('_', ' ')}`) +
+                    (row.credentialRevision === undefined
+                      ? ''
+                      : `
+  Credential revision: ${row.credentialRevision}`),
+                )
                 .join('\n'),
         );
       }

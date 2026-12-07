@@ -42,6 +42,7 @@ import {
 } from '@relavium/shared';
 
 import { assertSafeNetworkEndpoint } from '../mcp/endpoint.js';
+import type { McpBearerHopAuthorization } from '../mcp/network-custody.js';
 import { CLI_VERSION } from '../version.js';
 import { EgressWorkScope } from './egress-work.js';
 import { CliError } from '../process/errors.js';
@@ -116,6 +117,8 @@ export interface ConnectAgentMcpOptions {
    * `{ ref: <name> }` server entry to its self-contained connection. Absent ⇒ a `ref` entry fails loud.
    */
   readonly registrations?: readonly McpServerRegistration[];
+  /** The host may authorize only a resolved, approved network registration. */
+  readonly authorizeBearer?: (ref: ResolvedServerRef) => McpBearerHopAuthorization | undefined;
   /**
    * The consent gate ([ADR-0084](../../../docs/decisions/0084-consent-before-a-local-mcp-spawn.md) §1) —
    * called with the RESOLVED inline refs, before any `McpServerConfig` is built, so a refused server's
@@ -318,6 +321,7 @@ export function resolveServerConfigs(
    */
   consented?: ReadonlyMap<string, ResolvedStdioSpawn>,
   nativeProcesses?: NativeProcessController,
+  authorizeBearer?: ConnectAgentMcpOptions['authorizeBearer'],
 ): McpServerConfig[] {
   const openStdio = openers.stdio ?? openStdioConnection;
   const makeFetch = openers.makeFetch ?? createMcpFetch;
@@ -347,7 +351,15 @@ export function resolveServerConfigs(
             consented?.get(ref.id),
             nativeProcesses,
           )
-        : buildNetworkConfig(ref.id, ref.transport, ref, network, makeFetch, resolveHost),
+        : buildNetworkConfig(
+            ref.id,
+            ref.transport,
+            ref,
+            network,
+            makeFetch,
+            resolveHost,
+            ref.auth === undefined ? undefined : authorizeBearer?.(ref),
+          ),
     );
   }
   return configs;
@@ -444,6 +456,7 @@ function buildNetworkConfig(
   openers: NetworkOpeners,
   makeFetch: (config: McpFetchConfig) => McpFetch,
   resolveHost: (hostname: string) => Promise<readonly string[]>,
+  bearer?: McpBearerHopAuthorization,
 ): McpServerConfig {
   // The schema guarantees a `url` and forbids `env` on a network transport; re-assert both defensively so a
   // programmatic caller that bypassed the schema fails loud rather than silently dropping (an `env` secret).
@@ -459,7 +472,7 @@ function buildNetworkConfig(
       `MCP server '${serverId}': 'env' is not used by a network transport — it is injected only into a stdio child.`,
     );
   }
-  if (ref.auth !== undefined)
+  if (ref.auth !== undefined && (bearer === undefined || transport === 'websocket'))
     throw new CliError(
       'invalid_invocation',
       'MCP Bearer authentication requires a reviewed destination and credential binding.',
@@ -482,7 +495,10 @@ function buildNetworkConfig(
   const validatedFetch =
     transport === 'websocket'
       ? undefined
-      : makeFetch({ ...(localEndpoint === undefined ? {} : { localEndpoint }) });
+      : makeFetch({
+          ...(localEndpoint === undefined ? {} : { localEndpoint }),
+          ...(bearer === undefined ? {} : { bearer }),
+        });
   // **The check §2.3 promises and the first implementation omitted.** `websocket` cannot be pinned, but the
   // ADR still requires the pre-connect resolve-and-range-block — and without it the transport had NO address
   // check at all beyond the authored literal. That mattered because `isPrivateOrLocalHost` treats
@@ -656,6 +672,7 @@ export async function connectAgentMcp(
     {},
     consented,
     opts.nativeProcesses,
+    opts.authorizeBearer,
   );
   if (configs.length === 0) return undefined;
   opts.assertAdmitting?.();

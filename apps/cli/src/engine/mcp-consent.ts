@@ -28,6 +28,14 @@ const FILE_MODE = 0o600;
 /** The digest algorithm's version. A `v2:` reader must not recognise a `v1:` grant — see {@link fingerprint}. */
 const DIGEST_VERSION = 'v1';
 
+export function isMcpConsentDigest(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.startsWith(DIGEST_VERSION + ':') &&
+    /^[a-f0-9]{64}$/u.test(value.slice(DIGEST_VERSION.length + 1))
+  );
+}
+
 /**
  * An authored env value that is EXACTLY one secret reference — nothing before it, nothing after.
  *
