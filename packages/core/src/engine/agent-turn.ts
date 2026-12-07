@@ -265,8 +265,9 @@ export type ChainCapabilities = Pick<
   | 'attemptTimeoutMs'
 >;
 
-/** Everything one agent turn needs — no run/session correlation key, no `NodeExecContext`. */
+/** Everything one agent turn needs, with optional ownership for durable route spending. */
 export interface AgentTurnParams {
+  readonly scopedSpendOwner?: NonNullable<FallbackChainOptions['scopedSpendOwner']>;
   /**
    * Authored system text ONLY — and since [ADR-0081](../../../../docs/decisions/0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md)
    * the type says so rather than this comment.
@@ -2330,6 +2331,7 @@ async function driveAgentTurn(
   // callback identities keep that late lease separate from a newer failover or tool round.
   type AdmissionSlot = {
     acquiring: boolean;
+    readonly routeLedgerOwnsCommitment: boolean;
     admission?: BudgetAdmission;
     settle?: (admission: BudgetAdmission | undefined) => void;
   };
@@ -2370,8 +2372,12 @@ async function driveAgentTurn(
       // without inventing an attempt number. Pending acquisitions are disposed by their
       // exact eventual non-invoked record, never by another invocation's cleanup.
       try {
-        slot.admission?.settleAtReservedEstimate({ nodeId: params.nodeId });
-        slot.settle = (active) => active?.settleAtReservedEstimate({ nodeId: params.nodeId });
+        const commitment = {
+          nodeId: params.nodeId,
+          ...(slot.routeLedgerOwnsCommitment ? { routeLedgerOwnsCommitment: true as const } : {}),
+        };
+        slot.admission?.settleAtReservedEstimate(commitment);
+        slot.settle = (active) => active?.settleAtReservedEstimate(commitment);
         delete slot.admission;
         outstandingAdmissions.delete(slot);
       } catch (error) {
@@ -2405,6 +2411,8 @@ async function driveAgentTurn(
     ): void => dischargeAdmission(record.preAttemptInfo, action);
     const evidence = record.usage ?? { kind: 'missing', reason: 'not_reported' };
     const invocation = record.invocation;
+    const routeLedgerOwnsCommitment =
+      params.scopedSpendOwner !== undefined && record.preAttemptInfo?.scopedSpend !== undefined;
     const status = record.error?.status;
     // Only absent usage can authorize this release. Even a partial known zero leaves the
     // other quantities unknown; share this decision between coverage and budget settlement.
@@ -2531,6 +2539,7 @@ async function driveAgentTurn(
         active?.settleAtReservedEstimate({
           nodeId: params.nodeId,
           attemptNumber: accountingAttempt,
+          ...(routeLedgerOwnsCommitment ? { routeLedgerOwnsCommitment: true as const } : {}),
         }),
       );
       return;
@@ -2566,6 +2575,7 @@ async function driveAgentTurn(
         active?.settleAtReservedEstimate({
           nodeId: params.nodeId,
           attemptNumber: accountingAttempt,
+          ...(routeLedgerOwnsCommitment ? { routeLedgerOwnsCommitment: true as const } : {}),
         }),
       );
     } else {
@@ -2581,6 +2591,7 @@ async function driveAgentTurn(
             active?.settleAtReservedEstimate({
               nodeId: params.nodeId,
               attemptNumber: accountingAttempt,
+              ...(routeLedgerOwnsCommitment ? { routeLedgerOwnsCommitment: true as const } : {}),
             }),
           );
         } catch (secondary) {
@@ -2651,6 +2662,7 @@ async function driveAgentTurn(
 
   const chain = new FallbackChain([...params.planEntries], {
     ...params.chainCapabilities,
+    ...(params.scopedSpendOwner === undefined ? {} : { scopedSpendOwner: params.scopedSpendOwner }),
     ...(params.onRequestInvoked === undefined
       ? {}
       : {
@@ -2711,7 +2723,11 @@ async function driveAgentTurn(
           preAttempt: async (info: PreAttemptInfo) => {
             delete usage.preAttemptFailure;
             const currentRound = round;
-            const slot: AdmissionSlot = { acquiring: true };
+            const slot: AdmissionSlot = {
+              acquiring: true,
+              routeLedgerOwnsCommitment:
+                params.scopedSpendOwner !== undefined && info.scopedSpend !== undefined,
+            };
             admissions.set(info, slot);
             outstandingAdmissions.add(slot);
             try {

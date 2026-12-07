@@ -1,5 +1,10 @@
-import type { BuiltInProviderId } from '@relavium/llm';
-import { parseQualifiedModelReference } from '@relavium/shared/provider-definition';
+import type { ProviderId } from '@relavium/llm';
+import { isBuiltInLlmProviderId } from '@relavium/shared';
+import {
+  parseQualifiedModelReference,
+  ProviderIdentitySchema,
+  UpstreamModelIdSchema,
+} from '@relavium/shared/provider-definition';
 
 import {
   exactModelMembership,
@@ -16,35 +21,45 @@ import {
   KNOWN_PROVIDERS,
   providerKeyAvailability,
   providerKeyAvailabilityMessage,
+  providerModelAvailable,
+  unavailableProviderMessage,
   type ProviderResolver,
 } from '../engine/providers.js';
 import { CliError } from '../process/cli-error.js';
 import type { CliInvocation } from '../process/invocation.js';
 
-export function entryProvider(value: string): BuiltInProviderId {
+export function entryProvider(value: string): ProviderId {
   const trimmed = value.trim();
   if (trimmed.length === 0)
     throw new CliError('invalid_invocation', 'chat: --provider needs a provider id.');
-  const provider = KNOWN_PROVIDER_IDS.find((id) => id === trimmed);
-  if (provider === undefined)
+  const provider = ProviderIdentitySchema.safeParse(trimmed);
+  if (!provider.success)
     throw new CliError(
       'invalid_invocation',
       'chat: unknown provider or inactive connection. List providers with relavium provider list or inspect a draft with relavium provider explain <id>.',
     );
-  return provider;
+  return provider.data;
 }
 
 export function entryModelCandidates(
-  selection: { readonly model?: string; readonly provider?: BuiltInProviderId },
+  selection: { readonly model?: string; readonly provider?: ProviderId },
   homeDir: string,
   invocation: CliInvocation | undefined,
 ): readonly EntryModelSelection[] | undefined {
   const { model, provider } = selection;
-  if (model === undefined) {
+  if (provider !== undefined && !isBuiltInLlmProviderId(provider)) {
+    const exact = UpstreamModelIdSchema.safeParse(model);
+    if (!exact.success)
+      throw new CliError(
+        'invalid_invocation',
+        'chat: choose the exact upstream model with --model for this provider.',
+      );
+    return [{ provider, modelId: exact.data }];
+  }
+  if (model === undefined)
     return provider === undefined
       ? undefined
       : [{ provider, modelId: KNOWN_PROVIDERS[provider].starterModel }];
-  }
   if (!usableLegacyModelId(model))
     throw new CliError(
       'invalid_invocation',
@@ -88,14 +103,11 @@ export function entryModelCandidates(
     );
   if (bare.length > 0) return bare;
   if (named.length > 0) return named;
+  if (qualified !== undefined && qualifiedProvider === undefined && !retainedFull)
+    return [{ provider: qualified.provider, modelId: qualified.model }];
   if (retainedFull || retainedPair) throw new CliError('invalid_invocation', UNAVAILABLE_MODEL);
   const legacy = legacyModelMembership(model, rows);
   if (legacy.length > 0) return legacy;
-  if (qualified !== undefined && qualifiedProvider === undefined)
-    throw new CliError(
-      'invalid_invocation',
-      'chat: no active provider matches this pair. Use relavium provider explain or relavium provider list.',
-    );
   throw new CliError(
     'invalid_invocation',
     'chat: no model matches this selection. List models with relavium models.',
@@ -107,19 +119,36 @@ export function resolveEntryModel(
   providers: ProviderResolver,
 ): EntryModelSelection | undefined {
   if (candidates === undefined) return undefined;
-  const observations = candidates.map((candidate) => ({
-    candidate,
-    availability: providerKeyAvailability(providers, candidate.provider),
-  }));
-  const usable = observations.filter(({ availability }) => availability.status === 'usable');
+  const observations = candidates.map((candidate) => {
+    const availability = isBuiltInLlmProviderId(candidate.provider)
+      ? providerKeyAvailability(providers, candidate.provider)
+      : undefined;
+    return { candidate, availability };
+  });
+  const usable = observations.filter(({ candidate, availability }) =>
+    availability === undefined
+      ? providerModelAvailable(providers, candidate.provider, candidate.modelId)
+      : availability.status === 'usable',
+  );
   if (usable.length === 1) return usable[0]?.candidate;
   const only = observations.length === 1 ? observations[0] : undefined;
+  if (only !== undefined && only.availability === undefined)
+    throw new CliError(
+      'invalid_invocation',
+      unavailableProviderMessage(
+        {
+          provider: only.candidate.provider,
+          model: only.candidate.modelId,
+        },
+        providers.credentialSurface ?? 'shell',
+      ),
+    );
   if (only !== undefined)
     throw new CliError(
       'invalid_invocation',
       providerKeyAvailabilityMessage(
         only.candidate.provider,
-        only.availability,
+        only.availability ?? { status: 'missing', keychainHealth: 'unknown' },
         providers.credentialSurface,
       ),
     );

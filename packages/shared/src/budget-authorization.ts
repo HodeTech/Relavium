@@ -63,6 +63,18 @@ export const ResolvedRequestEstimateSchema = z
   .readonly();
 export type ResolvedRequestEstimate = z.infer<typeof ResolvedRequestEstimateSchema>;
 
+export const ScopedRouteAllowanceEstimateSchema = z
+  .strictObject({
+    kind: z.literal('scoped_route'),
+    microcents: BudgetMicrocentsSchema,
+    routeKey: z.string().regex(/^[a-f0-9]{64}$/u),
+    priceSha256: z.string().regex(/^[a-f0-9]{64}$/u),
+    inputLimit: positiveCount,
+    outputLimit: positiveCount,
+  })
+  .readonly();
+export type ScopedRouteAllowanceEstimate = z.infer<typeof ScopedRouteAllowanceEstimateSchema>;
+
 const entryIdentity = {
   index: count,
   model: z.string().min(1),
@@ -83,7 +95,7 @@ export const AllowancePricedEntrySchema = z
   .object({
     ...entryIdentity,
     attempts: positiveCount,
-    estimate: ResolvedRequestEstimateSchema,
+    estimate: z.union([ResolvedRequestEstimateSchema, ScopedRouteAllowanceEstimateSchema]),
   })
   .strict()
   .readonly();

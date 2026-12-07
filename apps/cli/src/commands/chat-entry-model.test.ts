@@ -317,9 +317,9 @@ describe('chat entry model selection', () => {
       }
 
       const draftPair = 'draft-ai/' + modelId;
-      expect(() => entryModelCandidates({ model: draftPair }, home, undefined)).toThrow(
-        /no active provider/u,
-      );
+      expect(entryModelCandidates({ model: draftPair }, home, undefined)).toEqual([
+        { modelId, provider: 'draft-ai' },
+      ]);
       const retained = providers.upsert({
         name: 'draft-ai',
         displayName: 'Retained provider',
@@ -407,7 +407,8 @@ describe('chat entry model selection', () => {
     expect(entryModelCandidates({ provider: 'openai' }, '/unused', undefined)).toEqual([
       { provider: 'openai', modelId: KNOWN_PROVIDERS.openai.starterModel },
     ]);
-    expect(() => entryProvider('private-user-value')).toThrow('unknown provider');
+    expect(() => entryProvider('private user value')).toThrow('unknown provider');
+    expect(entryProvider('local-fixture')).toBe('local-fixture');
     expect(() => entryProvider('  ')).toThrow('--provider needs a provider id');
   });
 });

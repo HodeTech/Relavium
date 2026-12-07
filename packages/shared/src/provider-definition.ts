@@ -380,6 +380,28 @@ export function providerRouteIdentity(route: ProviderRouteCoordinates) {
 }
 
 export const ProviderDigestSchema = z.string().regex(/^[a-f0-9]{64}$/u);
+export const ProviderCreditCapSchema = z
+  .strictObject({
+    provider: ProviderIdentitySchema,
+    unit: z
+      .string()
+      .max(65)
+      .regex(/^[a-z0-9][a-z0-9-]{1,31}:[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/u),
+    scale: z.int().min(0).max(8),
+    max_minor_units: z.int().positive(),
+  })
+  .refine(
+    ({ provider, unit }) => unit.startsWith(provider + ':'),
+    'The credit unit must belong to this provider.',
+  );
+export type ProviderCreditCap = z.infer<typeof ProviderCreditCapSchema>;
+
+const nonMeteredClass = z.enum(['local', 'free', 'plan']);
+const unpricedGrant = z.strictObject({
+  model: UpstreamModelIdSchema,
+  max_input_tokens: z.int().min(1).max(32_768),
+  max_output_tokens: z.int().min(1).max(4096),
+});
 const credentialSource = z.enum(['keychain', 'environment', 'none']);
 const bindingOperations = z
   .array(z.enum(['bind', 'discover', 'probe', 'generate']))
@@ -412,18 +434,29 @@ const intranetAddresses = boundedArray(utf8String(45), 16).refine((addresses) =>
 export const ProviderBindingPolicyV1Schema = z.strictObject({
   schema_version: z.literal(1),
   bindings: boundedArray(
-    z.strictObject({
-      provider: CustomProviderIdentitySchema,
-      route: ProviderRouteIdSchema,
-      route_key: ProviderDigestSchema,
-      definition_sha256: ProviderDigestSchema,
-      credential_source: credentialSource,
-      intranet_addresses: intranetAddresses.optional(),
-      expires_at: z.iso
-        .datetime({ offset: true })
-        .refine((value) => /T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/u.test(value)),
-      allow_operations: bindingOperations,
-    }),
+    z
+      .strictObject({
+        provider: CustomProviderIdentitySchema,
+        route: ProviderRouteIdSchema,
+        route_key: ProviderDigestSchema,
+        definition_sha256: ProviderDigestSchema,
+        credential_source: credentialSource,
+        intranet_addresses: intranetAddresses.optional(),
+        credit_cap: ProviderCreditCapSchema.optional(),
+        non_metered_billing: nonMeteredClass.optional(),
+        unpriced_grant: unpricedGrant.optional(),
+        expires_at: z.iso
+          .datetime({ offset: true })
+          .refine((value) => /T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/u.test(value)),
+        allow_operations: bindingOperations,
+      })
+      .refine(
+        ({ provider, credit_cap, non_metered_billing, unpriced_grant }) =>
+          (credit_cap === undefined || credit_cap.provider === provider) &&
+          [credit_cap, non_metered_billing, unpriced_grant].filter((value) => value !== undefined)
+            .length <= 1,
+        'Use one spending authorization for the selected provider.',
+      ),
     64,
   ).refine(
     (bindings) =>
@@ -442,6 +475,9 @@ export const ProviderRouteApprovalAuthoritySchema = z.discriminatedUnion('kind',
     expiresAt: z.int().positive(),
     operations: bindingOperations.refine((operations) => operations.includes('bind')),
     intranetAddresses: intranetAddresses.optional(),
+    creditCap: ProviderCreditCapSchema.optional(),
+    nonMeteredBilling: nonMeteredClass.optional(),
+    unpricedGrant: unpricedGrant.optional(),
   }),
 ]);
 

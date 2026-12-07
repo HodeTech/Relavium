@@ -204,6 +204,24 @@ export function compareEffectiveRouteRates(
   return first < second ? -1 : first > second ? 1 : 0;
 }
 
+/** Compare a rate against an exact integer ratio of another effective rate. */
+export function compareEffectiveRouteRateRatio(
+  candidate: RoutePriceRate,
+  candidateMultiplier: string,
+  reference: RoutePriceRate,
+  referenceMultiplier: string,
+  numerator: bigint,
+  denominator: bigint,
+): -1 | 0 | 1 | undefined {
+  const current = effectiveCoefficient(candidate, candidateMultiplier);
+  const referenceValue = effectiveCoefficient(reference, referenceMultiplier);
+  if (current === undefined || referenceValue === undefined) return undefined;
+  const left = boundedProduct(current, denominator);
+  const right = boundedProduct(referenceValue, numerator);
+  if (left === undefined || right === undefined) return undefined;
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 /** The caller supplies one qualified complete rate vector and its applicable multipliers. */
 export function priceRouteQuantities(
   rates: readonly RoutePriceRate[],

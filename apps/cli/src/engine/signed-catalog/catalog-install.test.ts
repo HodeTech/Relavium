@@ -6,6 +6,11 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 import { createClient, createSignedCatalogStore, runMigrations } from '@relavium/db';
+import { canonicalJson } from '@relavium/shared';
+import {
+  providerRouteCoordinates,
+  providerRouteIdentity,
+} from '@relavium/shared/provider-definition';
 import { describe, expect, it } from 'vitest';
 
 import { sha256 } from './catalog-bundle.js';
@@ -14,6 +19,7 @@ import {
   installCatalogParts,
   installOfflineCatalog,
   pinInstalledCatalog,
+  readCatalogExecutionAuthority,
   readInstalledCatalog,
   type CatalogInstallContext,
 } from './catalog-install.js';
@@ -83,7 +89,7 @@ function stagingPublisher() {
     rootSigners,
   );
 
-  function generation(sequence: number, revocations: readonly object[] = []) {
+  function generation(sequence: number, revocations: readonly object[] = [], outputRate = '1') {
     const provider = {
       schema_version: 1,
       id: 'catalog-fixture',
@@ -93,13 +99,43 @@ function stagingPublisher() {
       auth: { mode: 'bearer' },
       models: [{ id: 'Lab/Model', limits: { context_tokens: 8192, max_output_tokens: 512 } }],
     };
+    const id = 'catalog-fixture/default/Lab/Model';
+    const evidence = {
+      id: 'fixture-source',
+      provider: provider.id,
+      appliesTo: id,
+      sourceUrl: 'https://inference.example.test/prices',
+      retrievedAt: issuedAt,
+      effectiveFrom: issuedAt,
+      method: 'published_documentation',
+    };
     const decoded = Buffer.from(
       JSON.stringify({
         ...publication,
         sequence,
         providers: [provider],
-        prices: [],
-        evidence: [],
+        prices: [
+          {
+            provider: provider.id,
+            route: 'default',
+            model: 'Lab/Model',
+            unit: 'USD',
+            scale: 8,
+            effectiveFrom: issuedAt,
+            evidenceRef: evidence.id,
+            contextTiers: [],
+            rates: [
+              { meter: 'input_tokens', amount: '1', per: 1_000_000, quantityUnit: 'tokens' },
+              {
+                meter: 'output_tokens',
+                amount: outputRate,
+                per: 1_000_000,
+                quantityUnit: 'tokens',
+              },
+            ],
+          },
+        ],
+        evidence: [evidence],
         changes: [],
       }),
     );
@@ -204,9 +240,54 @@ describe('verified catalog install', () => {
         latest: { sequence: 2, installedAt: null },
       });
       expect(await readInstalledCatalog(ctx)).toMatchObject({ revocations });
+      expect(readCatalogExecutionAuthority(ctx)).toMatchObject({ revocations });
       await expect(installOfflineCatalog(ctx, publisher.generation(1).offline)).rejects.toThrow(
         'Sequence rollback',
       );
+    });
+  });
+
+  it('keeps a prior rate across pinning and does not restart equivalent price dwell', async () => {
+    await withCatalog(async (context, publisher) => {
+      let clock = now;
+      const ctx = { ...context, now: () => clock };
+      const bootstrap = publisher.generation(1);
+      const admittedSeed = sha256(Buffer.from(bootstrap.manifest.payload, 'base64url'));
+      const initial = await installOfflineCatalog(
+        {
+          ...ctx,
+          qualifiedSeedManifestSha256: admittedSeed,
+        },
+        bootstrap.offline,
+      );
+      const view = await readInstalledCatalog(ctx);
+      const provider = view?.bundle.providers[0];
+      const coordinates =
+        provider === undefined ? undefined : providerRouteCoordinates(provider, 'default');
+      if (coordinates === undefined) throw new Error('Missing fixture route.');
+      const routeKey = sha256(Buffer.from(canonicalJson(providerRouteIdentity(coordinates))));
+      const price = () =>
+        ctx.store.price('staging', 'catalog-fixture/default/Lab/Model', routeKey, clock);
+      expect(price()).toMatchObject({
+        kind: 'applied',
+        price: { rates: [{ amount: '1' }, { amount: '1' }] },
+      });
+      await pinInstalledCatalog(ctx, initial.manifestSha256);
+      await installOfflineCatalog(ctx, publisher.generation(2, [], '0.8').offline);
+      expect(price()).toMatchObject({
+        kind: 'pending',
+        firstSeenAt: now,
+        price: { rates: [{ amount: '1' }, { amount: '1' }] },
+      });
+      clock += 12 * 60 * 60 * 1000;
+      await installOfflineCatalog(ctx, publisher.generation(3, [], '0.80').offline);
+      expect(price()).toMatchObject({ kind: 'pending', firstSeenAt: now });
+      clock += 12 * 60 * 60 * 1000;
+      expect(price()).toMatchObject({
+        kind: 'applied',
+        price: { rates: [{ amount: '1' }, { amount: '0.80' }] },
+      });
+      expect((await readInstalledCatalog(ctx))?.manifest.identity.sequence).toBe(1);
     });
   });
 

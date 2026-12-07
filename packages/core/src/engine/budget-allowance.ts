@@ -1,12 +1,15 @@
 import {
   canUseExplicitPromptCache,
   estimateResolvedRequestCost,
+  hasScopedSpending,
   ownLlmRequest,
   selectOwnedRequest,
   ownedRequestSupportReason,
   ownedRequestShape,
   outputTokensReservation,
+  quoteScopedSpend,
   InvalidTokenEstimateError,
+  LlmProviderError,
   UnknownModelError,
   type FallbackPlanEntry,
   type LlmRequest,
@@ -14,14 +17,16 @@ import {
   type PricingOverlay,
 } from '@relavium/llm';
 
-import type {
-  AllowanceEntryIdentity,
-  AllowanceExcludedEntry,
-  AllowancePricedEntry,
-  AllowanceProvenance,
-  AllowanceQuote,
-  AllowanceQuoteResult,
-  ResolvedRequestEstimate,
+import {
+  ScopedRouteAllowanceEstimateSchema,
+  type ScopedRouteAllowanceEstimate,
+  type AllowanceEntryIdentity,
+  type AllowanceExcludedEntry,
+  type AllowancePricedEntry,
+  type AllowanceProvenance,
+  type AllowanceQuote,
+  type AllowanceQuoteResult,
+  type ResolvedRequestEstimate,
 } from '@relavium/shared';
 
 export type {
@@ -123,6 +128,35 @@ export function quoteBudgetAllowance(input: AllowanceQuoteInput): AllowanceQuote
         continue;
       }
       const selected = selectOwnedRequest(owned, identity);
+      if (hasScopedSpending(entry.provider)) {
+        let candidate;
+        try {
+          candidate = quoteScopedSpend(entry.provider, selected.request, selected.plan);
+        } catch (error) {
+          if (!(error instanceof LlmProviderError)) throw error;
+        }
+        const estimate =
+          candidate?.unit === 'USD' && candidate.scale === 8
+            ? ScopedRouteAllowanceEstimateSchema.safeParse({
+                kind: 'scoped_route',
+                microcents: candidate.reserved,
+                routeKey: candidate.routeKey,
+                priceSha256: candidate.priceSha256,
+                inputLimit: candidate.inputLimit,
+                outputLimit: candidate.outputLimit,
+              })
+            : undefined;
+        if (estimate?.success !== true) {
+          excluded.push(Object.freeze({ ...identity, reason: 'unpriced_model' }));
+          continue;
+        }
+        eligible.push(
+          Object.freeze({ ...identity, attempts: entryAttempts, estimate: estimate.data }),
+        );
+        attempts += entryAttempts;
+        largest = Math.max(largest, estimate.data.microcents);
+        continue;
+      }
       output = outputTokensReservation(selected.plan, input.maxTokensEstimate);
       cacheWritePossible =
         selected.request.cache?.enabled === true &&
@@ -202,7 +236,20 @@ function sameIdentity(left: AllowanceEntryIdentity, right: AllowanceEntryIdentit
   );
 }
 
-function sameEstimate(left: ResolvedRequestEstimate, right: ResolvedRequestEstimate): boolean {
+function sameEstimate(
+  left: AllowancePricedEntry['estimate'],
+  right: AllowancePricedEntry['estimate'],
+): boolean {
+  if (left.kind === 'scoped_route' || right.kind === 'scoped_route')
+    return (
+      left.kind === 'scoped_route' &&
+      right.kind === 'scoped_route' &&
+      left.microcents === right.microcents &&
+      left.routeKey === right.routeKey &&
+      left.priceSha256 === right.priceSha256 &&
+      left.inputLimit === right.inputLimit &&
+      left.outputLimit === right.outputLimit
+    );
   if (left.kind !== right.kind) return false;
   if (left.kind === 'priced' && right.kind === 'priced' && left.microcents !== right.microcents)
     return false;
@@ -233,10 +280,13 @@ function sameEstimate(left: ResolvedRequestEstimate, right: ResolvedRequestEstim
 export function budgetAllowancePricesMatch(
   recorded: AllowanceQuoteResult,
   overlay?: PricingOverlay,
+  matchesScope?: (entry: AllowancePricedEntry, scope: ScopedRouteAllowanceEstimate) => boolean,
 ): boolean {
   if (recorded.kind !== 'quoted') return false;
   try {
     return recorded.quote.provenance.entries.every((entry) => {
+      if (entry.estimate.kind === 'scoped_route')
+        return matchesScope?.(entry, entry.estimate) === true;
       const basis = entry.estimate.basis;
       const current = estimateResolvedRequestCost(
         entry.model,

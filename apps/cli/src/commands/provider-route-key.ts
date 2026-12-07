@@ -32,11 +32,12 @@ import {
   containsProviderCredentialText,
 } from '../providers/definition-text-safety.js';
 import {
+  hasSupportedKeyStorage,
   parseDraftVersion,
   providerKeyRegistryScope,
   sameRegistry,
 } from '../providers/draft-registry.js';
-import { claimProviderKeys, hasSupportedKeyStorage } from '../providers/provider-key-claim.js';
+import { claimProviderKeys } from '../providers/provider-key-claim.js';
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
 import { writeRecordLines } from '../render/records.js';
 import { stringifyJsonLine } from '../render/sanitize.js';

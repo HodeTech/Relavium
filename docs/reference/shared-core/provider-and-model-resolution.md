@@ -564,6 +564,30 @@ Unknown outcomes retain their exposure, and a call that proves it never
 dispatched releases its reservation. See the [database
 schema](database-schema.md) for the durable fields.
 
+The portable text transport bounds the serialized request before DNS and
+credentials. It sends the explicit output cap or a qualified model limit.
+A receipt outside the admitted bounds remains uncertain, and the chain
+stops automatic continuation. A signed withdrawal applies even while its
+new generation's bundle is unavailable.
+
+For native credits, set `credit_cap` in the exact operator binding entry.
+Use the provider id, qualified native unit, decimal scale and
+`max_minor_units`. A workflow supplies the matching
+[`credit_caps` entry](../contracts/workflow-yaml-spec.md#resource-governance)
+to narrow this authorization. The transaction enforces both the durable
+account exposure and that run's subset. A provider's credit balance remains
+separate from USD. An approved keyless loopback model may declare the
+`local` billing class. A remote `free` or `plan` route also needs the
+matching `non_metered_billing` in the operator binding.
+
+For an uncapped text invocation without a reliable rate, use
+`unpriced_grant = { model = "exact-model-id", max_input_tokens = 1024,
+max_output_tokens = 256 }` in the reviewed binding. The grant follows the
+binding expiry and allows one native request with tools disabled. A proven
+unsent attempt releases its claim. Once dispatched, the grant cannot be
+used again and the cost stays unverified. A financial cap, strict pricing,
+or a signed withdrawal refuses the grant before dispatch.
+
 - Normalize USD into Relavium's integer microcents with conservative upward
   rounding for reservation. Pin applicable time, context, modalities, cache and
   output meters, including unknown meter/condition behavior and output caps.

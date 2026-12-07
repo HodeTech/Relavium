@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, type BigIntStats } from 'node:fs';
+import { lstatSync, statfsSync, type BigIntStats } from 'node:fs';
 import { join } from 'node:path';
 import type {
   ProviderDraft,
@@ -7,6 +7,18 @@ import type {
   ProviderRouteApproval,
 } from '@relavium/db/provider-drafts';
 import { ProviderDigestSchema } from '@relavium/shared/provider-definition';
+
+export function hasSupportedKeyStorage(directory: string): boolean {
+  if (process.platform === 'darwin') return true; // The registry ACL guard requires local APFS.
+  if (process.platform !== 'linux') return false;
+  try {
+    const { type } = statfsSync(directory, { bigint: true });
+    // Local Linux profiles also qualified by the native write adapter.
+    return type === 0xef53n || type === 0x58465342n || type === 0x794c7630n;
+  } catch {
+    return false;
+  }
+}
 
 export function parseDraftVersion(input: unknown): ProviderDraftVersion | undefined {
   if (typeof input !== 'string' || input.length > 81) return undefined;

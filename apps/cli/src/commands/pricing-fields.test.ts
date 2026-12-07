@@ -48,7 +48,7 @@ function optionsFor(id: PricingFieldId, value: string): CommandInput['options'] 
 
 describe('the table and the command descriptor name the same flags, each way', () => {
   const descriptor = pricingDescriptor();
-  const NOT_PRICES = new Set(['provider', 'clear']);
+  const NOT_PRICES = new Set(['provider', 'clear', 'route', 'bindingPolicy', 'rateFile']);
 
   it('every price option the descriptor accepts is a row of the table', () => {
     const accepted = descriptor.options

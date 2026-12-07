@@ -602,6 +602,9 @@ async function prepareAgentDispatch(
             ...fields,
             preparedRequest: first.request,
             chainCapabilities: chainCapabilities(deps),
+            ...(execution.scopedSpendOwner === undefined
+              ? {}
+              : { scopedSpendOwner: execution.scopedSpendOwner }),
             ...(retainWork === undefined ? {} : { retainWork }),
             nodeId: node.id,
             emit: execution.emit,

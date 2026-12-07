@@ -61,8 +61,10 @@ import {
   bindScopedSpend,
   hasScopedSpending,
   prepareScopedSpend,
+  scopeUncertain,
   type ScopedAttempt,
   type ScopedSpendEstimate,
+  type ScopedSpendOwner,
 } from './scoped-spending.js';
 
 export type { BackoffStrategy };
@@ -288,6 +290,7 @@ export interface FallbackChainOptions {
   /** Synchronous host observer of the selected chat request at provider dispatch. */
   readonly onProviderInvoked?: (info: PreAttemptInfo, request: LlmRequest) => undefined;
   readonly beginUsageInvocation?: (info: PreAttemptInfo) => Promise<UsageInvocation>;
+  readonly scopedSpendOwner?: ScopedSpendOwner;
   /** Execution-local lifetime entry before invoking a raw producer; never request data or admission. */
   readonly retainWork?: <T>(factory: () => Promise<T>) => Promise<T>;
   /**
@@ -924,7 +927,7 @@ export class FallbackChain {
         record.customEndpoint ? 'custom' : 'official',
       );
       const scoped = hasScopedSpending(entry.provider)
-        ? await this.#retainWork(() => prepareScopedSpend(entry.provider, entryReq, plan))
+        ? prepareScopedSpend(entry.provider, entryReq, plan)
         : undefined;
       const info: PreAttemptInfo = Object.freeze({
         ...plan,
@@ -1233,6 +1236,15 @@ export class FallbackChain {
       delete localDiagnostic.usage;
       diagnostic = Object.freeze(localDiagnostic);
     }
+    const info = record.preAttemptInfo;
+    if (
+      record.providerInvoked &&
+      diagnostic.kind !== 'cancelled' &&
+      info?.scopedSpend !== undefined &&
+      this.#scopedSpending.get(info)?.receipt?.kind !== 'settled'
+    ) {
+      diagnostic = scopeUncertain(record.provider).llmError;
+    }
     let error =
       record.customEndpoint && diagnostic.kind === 'context_overflow'
         ? Object.freeze({ ...diagnostic, kind: 'bad_request' as const, retryable: false })
@@ -1302,7 +1314,7 @@ export class FallbackChain {
         record.customEndpoint ? 'custom' : 'official',
       );
       const scoped = hasScopedSpending(entry.provider)
-        ? await this.#retainWork(() => prepareScopedSpend(entry.provider, entryReq, plan))
+        ? prepareScopedSpend(entry.provider, entryReq, plan)
         : undefined;
       const info: PreAttemptInfo = Object.freeze({
         ...plan,
@@ -2108,16 +2120,11 @@ export class FallbackChain {
     if (usage.kind !== 'complete') return { unpriced: false };
     if (record.preAttemptInfo?.scopedSpend !== undefined) {
       const receipt = this.#scopedSpending.get(record.preAttemptInfo)?.receipt;
-      if (
-        receipt?.kind !== 'settled' ||
-        receipt.amount === undefined ||
-        record.preAttemptInfo.scopedSpend.unit !== 'USD'
-      )
-        return { unpriced: true };
+      if (receipt?.kind !== 'settled' || receipt.amount === undefined) return { unpriced: true };
       const cost = this.#options.costTracker?.recordScopedUsd?.(
         record.model,
         usage.usage,
-        receipt.amount,
+        record.preAttemptInfo.scopedSpend.unit === 'USD' ? receipt.amount : 0,
       );
       return cost === undefined ? { unpriced: true } : { unpriced: false, cost };
     }
@@ -2309,9 +2316,15 @@ export class FallbackChain {
               ? {}
               : { nativeInvocationStarted: options.nativeInvocationStarted }),
           });
+    const owner = this.#options.scopedSpendOwner;
+    const invocation = getRecord().invocation;
     return bindScopedSpend(
       withChatDispatchObserver(effective, observeInvocation),
       this.#scopedSpending.get(info),
+      {
+        ...(owner === undefined ? {} : { owner }),
+        ...(invocation === undefined ? {} : { invocation }),
+      },
     );
   }
 

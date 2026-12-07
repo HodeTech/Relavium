@@ -2173,7 +2173,8 @@ describe('durable budget authorization through the actual runner', () => {
   it('refuses a changed price basis even when aggregate A stays exactly equal', async () => {
     const run = await parkedRun();
     const entry = run.quote.provenance.entries[0];
-    if (entry === undefined) throw new Error('missing price witness');
+    if (entry === undefined || entry.estimate.kind === 'scoped_route')
+      throw new Error('missing model price witness');
     const input = entry.estimate.basis.inputTokensEstimate;
     run.price.inputPerMtokMicrocents = 0;
     run.price.outputPerMtokMicrocents = (input + 64) * 15625;

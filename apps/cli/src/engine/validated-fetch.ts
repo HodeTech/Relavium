@@ -52,6 +52,12 @@ export type FetchLike = (
  *  status is itself out-of-range for `new Response` — handled by the range check in {@link toResponse}). */
 const NULL_BODY_STATUS: ReadonlySet<number> = new Set([204, 205, 304]);
 
+export class ProviderRequestLimitError extends SafeEgressError {
+  constructor() {
+    super('too_large', 'The provider request exceeds the configured limit.');
+  }
+}
+
 /** Additional authority supplied by a host after reviewing one provider route. */
 export interface ProviderFetchPolicy {
   readonly admitTarget: (url: string, method: EgressMethod) => void;
@@ -204,8 +210,7 @@ async function normalizeRequest(
   if (policy !== undefined && rawBody != null) {
     if (rawMethod !== 'POST' || typeof rawBody !== 'string')
       throw new SafeEgressError('insecure_url', 'the provider request body is unsupported');
-    if (Buffer.byteLength(rawBody) > policy.maxRequestBytes)
-      throw new SafeEgressError('too_large', 'the provider request exceeds the configured limit');
+    if (Buffer.byteLength(rawBody) > policy.maxRequestBytes) throw new ProviderRequestLimitError();
   }
   const normalizedBody = await bodyToString(rawBody);
   if (normalizedBody.contentType !== undefined && headers?.['content-type'] === undefined) {

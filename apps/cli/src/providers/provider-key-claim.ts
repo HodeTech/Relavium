@@ -1,4 +1,4 @@
-import { closeSync, constants, lstatSync, openSync, statfsSync } from 'node:fs';
+import { closeSync, constants, lstatSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { acquireProviderKeyClaim } from '@relavium/db';
@@ -6,18 +6,6 @@ import { acquireProviderKeyClaim } from '@relavium/db';
 import { acquireCommandResource, type CommandLifetime } from '../process/command-lifetime.js';
 import { FILE_MODE } from '../permissions/file-state.js';
 import { isRegistryFile, sameFileIdentity } from './draft-registry.js';
-
-export function hasSupportedKeyStorage(directory: string): boolean {
-  if (process.platform === 'darwin') return true; // The registry ACL guard requires local APFS.
-  if (process.platform !== 'linux') return false;
-  try {
-    const { type } = statfsSync(directory, { bigint: true });
-    // Local Linux profiles also qualified by the native write adapter.
-    return type === 0xef53n || type === 0x58465342n || type === 0x794c7630n;
-  } catch {
-    return false;
-  }
-}
 
 /** A separate SQLite file keeps the exclusive claim outside history DB writes. */
 export function claimProviderKeys(

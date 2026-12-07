@@ -3,6 +3,11 @@ import type { SignedCatalogChannel } from '@relavium/shared/signed-catalog';
 import { and, asc, desc, eq, isNotNull } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
+import {
+  readCatalogPriceAdmission,
+  recordCatalogPriceCandidates,
+  type SignedPriceCandidate,
+} from './catalog-price-admission-store.js';
 import { withBusyRetry } from './retry.js';
 import { signedCatalogHeads, signedCatalogKeySets, signedCatalogReceipts } from './schema.js';
 import { withOwnedSqlite } from './storage-failure-facts.js';
@@ -84,6 +89,27 @@ export function createSignedCatalogStore(db: Db) {
 
     generation(channel: SignedCatalogChannel, sha256: string) {
       return withOwnedSqlite(() => receipt(db, channel, sha256));
+    },
+
+    head(channel: SignedCatalogChannel) {
+      return withOwnedSqlite(() => head(db, channel));
+    },
+
+    price(channel: SignedCatalogChannel, deployment: string, routeKey: string, now: number) {
+      return withOwnedSqlite(() =>
+        db.transaction((tx) => {
+          const active = head(tx, channel);
+          if (active?.activeSha256 == null || now < active.observedAt) return undefined;
+          return readCatalogPriceAdmission(
+            tx,
+            channel,
+            deployment,
+            active.activeSha256,
+            routeKey,
+            now,
+          );
+        }),
+      );
     },
 
     installed(channel: SignedCatalogChannel) {
@@ -177,7 +203,12 @@ export function createSignedCatalogStore(db: Db) {
     },
 
     /** Called after a complete validated object has been written and synchronized to disk. */
-    activate(channel: SignedCatalogChannel, expected: TrustAnchor, now: number) {
+    activate(
+      channel: SignedCatalogChannel,
+      expected: TrustAnchor,
+      now: number,
+      prices: readonly SignedPriceCandidate[] = [],
+    ) {
       return write((tx) => {
         const prior = head(tx, channel);
         assertAnchor(prior, expected);
@@ -198,6 +229,14 @@ export function createSignedCatalogStore(db: Db) {
             ),
           )
           .run();
+        recordCatalogPriceCandidates(
+          tx,
+          channel,
+          candidate.sha256,
+          prior.activeSha256,
+          prices,
+          now,
+        );
         tx.update(signedCatalogHeads)
           .set({ activeSha256: candidate.sha256, observedAt: now })
           .where(eq(signedCatalogHeads.channel, channel))

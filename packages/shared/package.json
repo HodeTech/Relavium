@@ -35,6 +35,11 @@
       "import": "./dist/route-price.js",
       "default": "./dist/route-price.js"
     },
+    "./route-price-admission": {
+      "types": "./dist/route-price-admission.d.ts",
+      "import": "./dist/route-price-admission.js",
+      "default": "./dist/route-price-admission.js"
+    },
     "./route-spend": {
       "types": "./dist/route-spend.d.ts",
       "import": "./dist/route-spend.js",

@@ -452,7 +452,10 @@ describe('paused construction quote witness', () => {
       );
       expect(error.toGateRequest().allowanceQuote).toBe(quoted);
       expect(JSON.stringify(quoted)).not.toContain('must-not-enter-quote');
-      expect(Object.isFrozen(quoted.quote.provenance.entries[0]?.estimate.basis)).toBe(true);
+      const estimate = quoted.quote.provenance.entries[0]?.estimate;
+      if (estimate === undefined || estimate.kind === 'scoped_route')
+        throw new Error('expected model estimate');
+      expect(Object.isFrozen(estimate.basis)).toBe(true);
     });
 });
 

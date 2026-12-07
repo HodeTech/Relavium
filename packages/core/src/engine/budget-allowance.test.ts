@@ -247,12 +247,23 @@ test('heterogeneous raw caps bind separately including official DeepSeek modern-
     }),
   );
   equal(
-    result.provenance.entries.map((entry) => entry.estimate.basis.outputTokensReservation),
+    result.provenance.entries.map((entry) =>
+      entry.estimate.kind === 'scoped_route'
+        ? undefined
+        : entry.estimate.basis.outputTokensReservation,
+    ),
     [200000, 17, 4096, 17],
   );
   equal(result.provenance.attempts, 10);
   equal(result.amount, { kind: 'representable', microcents: 2000030 });
 });
+function modelEstimate(
+  estimate: import('@relavium/shared').AllowancePricedEntry['estimate'] | undefined,
+) {
+  if (estimate === undefined || estimate.kind === 'scoped_route')
+    throw new Error('expected model estimate');
+  return estimate;
+}
 test('native cap remains above catalog ceiling through final quote', () => {
   const result = quote(
     textInput({
@@ -266,7 +277,10 @@ test('native cap remains above catalog ceiling through final quote', () => {
       inputTokensEstimate: 2,
     }),
   );
-  equal(result.provenance.entries[0]?.estimate.basis.outputTokensReservation, 500000);
+  equal(
+    modelEstimate(result.provenance.entries[0]?.estimate).basis.outputTokensReservation,
+    500000,
+  );
   equal(result.amount, { kind: 'representable', microcents: 500002 });
 });
 test('tool loop uses lowered tools and inline route remains single-shot', () => {
@@ -370,14 +384,14 @@ test('generative prices primary only with calls=attempts=1 and zero text', () =>
   equal(result.provenance.calls, 1);
   equal(result.provenance.attempts, 1);
   equal(result.provenance.entries.length, 1);
-  equal(result.provenance.entries[0]?.estimate.basis.inputTokensEstimate, 0);
-  equal(result.provenance.entries[0]?.estimate.basis.outputTokensReservation, 0);
+  equal(modelEstimate(result.provenance.entries[0]?.estimate).basis.inputTokensEstimate, 0);
+  equal(modelEstimate(result.provenance.entries[0]?.estimate).basis.outputTokensReservation, 0);
   equal(result.amount, { kind: 'representable', microcents: 38 });
 });
 test('strict media gaps exclude; nonstrict keeps priced component; zero volume still gaps', () => {
   const input = textInput({ mediaUnitsEstimate: [{ modality: 'image', units: 0 }] });
   const result = quote(input);
-  equal(result.provenance.entries[0]?.estimate.unpricedModalities, ['image']);
+  equal(modelEstimate(result.provenance.entries[0]?.estimate).unpricedModalities, ['image']);
   equal(result.amount, { kind: 'representable', microcents: 22 });
   const strict = quoteBudgetAllowance({ ...input, strictCostCap: true });
   truth(strict.kind === 'unpriced', 'unpriced');
@@ -738,7 +752,9 @@ it('early pricing preserves resolved output quantities and detects a zero-volume
   const frozen = quoteBudgetAllowance(input);
   expect(frozen.kind).toBe('quoted');
   if (frozen.kind !== 'quoted') throw new Error('missing quote');
-  expect(frozen.quote.provenance.entries[0]?.estimate.basis.outputTokensReservation).toBe(250000);
+  expect(
+    modelEstimate(frozen.quote.provenance.entries[0]?.estimate).basis.outputTokensReservation,
+  ).toBe(250000);
   expect(budgetAllowancePricesMatch(frozen, input.overlay)).toBe(true);
   expect(
     budgetAllowancePricesMatch(

@@ -91,6 +91,7 @@ import {
   createProviderResolver,
   missingKeyMessage,
   providerHasKey,
+  providerModelAvailable,
   retainUnavailableProviders,
   unavailableProviderConnection,
   unavailableProviderMessage,
@@ -121,6 +122,7 @@ import {
   type FsPathPolicy,
 } from '../engine/tool-host/fs-policy.js';
 import { CliError } from '../process/errors.js';
+import { addRecoveredExposure } from '../providers/route-spend-replay.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
 import type { Surface } from '../render/surface.js';
 import type { McpSecretResolver } from '../secrets/mcp-secret.js';
@@ -1822,7 +1824,7 @@ function assertProviderKey(
   hasKey: (id: ProviderId) => boolean,
   surface?: Surface,
 ): void {
-  if (hasKey(agent.provider)) return;
+  if (!isBuiltInLlmProviderId(agent.provider) || hasKey(agent.provider)) return;
   throw new CliError('invalid_invocation', missingKeyMessage(agent.provider, surface));
 }
 
@@ -2233,7 +2235,10 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     const whenReady = (): Promise<void> =>
       attached.handle?.whenConsumersReady() ?? Promise.resolve();
     const wired = narrowToWired(
-      withMcpGrant(opts.oneShot === true ? agent : withBuiltInChatGrants(agent), mcp),
+      withMcpGrant(
+        reviewedChatTools(opts.oneShot === true ? agent : withBuiltInChatGrants(agent), providers),
+        mcp,
+      ),
       host,
       deps.tools,
       {
@@ -2418,6 +2423,19 @@ function withBuiltInChatGrants(agent: AgentDefinition): AgentDefinition {
   };
 }
 
+function reviewedChatTools(agent: AgentDefinition, providers: ProviderResolver): AgentDefinition {
+  if (!isBuiltInChatAgent(agent) || isBuiltInLlmProviderId(agent.provider)) return agent;
+  const route = providers.resolveProvider(agent.provider, agent.model);
+  return route?.supports.tools === false
+    ? {
+        ...agent,
+        tools: [],
+        system_prompt:
+          'You are Relavium, an assistant for clear and practical conversation. This model can reply in text. Be explicit about uncertainty and about work that would require tools.',
+      }
+    : agent;
+}
+
 function visibleToolGrants(
   tools: readonly string[],
   skills: ChatSkills | undefined,
@@ -2546,6 +2564,7 @@ export interface BuildResumedChatSessionOptions extends Pick<
   | 'deadlineTimer'
 > {
   readonly requestContextState?: ChatRequestContext;
+  readonly recoveredRouteExposure?: number;
   readonly retainedUndo?: ChatUndo;
   readonly retainedProjectConfinement?: ProjectConfinementObservation;
   /** The resolved `[chat]` block (turn cap, cost cap) — applied to the resumed session's deps. */
@@ -2672,7 +2691,7 @@ export async function buildResumedChatSession(
     unavailable === undefined ? [] : [unavailable],
   );
   const missingKeyProvider =
-    unavailable !== undefined || providerHasKey(providers, agent.provider)
+    unavailable !== undefined || providerModelAvailable(providers, agent.provider, agent.model)
       ? undefined
       : agent.provider;
   if (missingKeyProvider !== undefined && opts.deferMissingKey !== true) {
@@ -2740,7 +2759,17 @@ export async function buildResumedChatSession(
     return result;
   };
   const workflow = workflowRuntime(opts, context.workingDir, record.id, providers, runInline);
-  const resumeState = reconstructSessionState(record, messages);
+  const storedState = reconstructSessionState(record, messages);
+  const resumeState =
+    opts.recoveredRouteExposure === undefined
+      ? storedState
+      : {
+          ...storedState,
+          conservativeCostMicrocents: addRecoveredExposure(
+            storedState.conservativeCostMicrocents,
+            opts.recoveredRouteExposure,
+          ),
+        };
 
   // Re-discover the frozen agent's `mcp_servers` fresh each resume (2.R) — the snapshot stored the author's
   // agent, NOT a baked tool grant, so a server whose tool set changed is picked up correctly. The spawn cwd is
@@ -2818,17 +2847,22 @@ export async function buildResumedChatSession(
     // would have shipped the bound on one of the two ways a chat starts.
     const attached: { handle?: SessionHandle } = {};
     const sessionAgent = withChatOutputDefault(
-      narrowToWired(withMcpGrant(withBuiltInChatGrants(agent), mcp), host, deps.tools, {
-        canAsk: opts.askUser !== undefined,
-        canTextPerspectives:
-          opts.askUser !== undefined &&
-          isBuiltInChatAgent(agent) &&
-          verifiedOfficialTextRoute(providers, agent.provider, agent.model) !== undefined,
-        notes,
-        skills,
-        delegation: opts.delegation,
-        workflows: workflow.wiring,
-      }),
+      narrowToWired(
+        withMcpGrant(reviewedChatTools(withBuiltInChatGrants(agent), providers), mcp),
+        host,
+        deps.tools,
+        {
+          canAsk: opts.askUser !== undefined,
+          canTextPerspectives:
+            opts.askUser !== undefined &&
+            isBuiltInChatAgent(agent) &&
+            verifiedOfficialTextRoute(providers, agent.provider, agent.model) !== undefined,
+          notes,
+          skills,
+          delegation: opts.delegation,
+          workflows: workflow.wiring,
+        },
+      ),
       chatOutputSettings(opts.chat),
       officialEndpointOf(deps),
     );

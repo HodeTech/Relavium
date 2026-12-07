@@ -153,4 +153,29 @@ describe('route spending receipts', () => {
       ).toMatchObject({ kind: 'reserved' });
     });
   });
+
+  it('enforces the workflow and native account caps against the same reserved credit exposure', () => {
+    withFile((left, right) => {
+      const basis = exampleBasis('fixture-ai:CR', 3);
+      const input = {
+        invocationId: id(1),
+        ownerScopeSha256,
+        basis,
+        now,
+        cap: { unit: 'fixture-ai:CR', scale: 3, maximum: 500 },
+        ownerCreditMaximum: 200,
+      };
+      expect(left.reserve(input)).toMatchObject({ kind: 'reserved', attempt: { reserved: 200 } });
+      left.markDispatch(id(1), now);
+      left.settle(id(1), now, { kind: 'uncertain' });
+      expectRefusal(() => right.reserve({ ...input, invocationId: id(2) }), 'cap_exhausted');
+      expect(
+        right.reserve({ ...input, invocationId: id(2), ownerScopeSha256: 'e'.repeat(64) }),
+      ).toMatchObject({ kind: 'reserved' });
+      expectRefusal(
+        () => right.reserve({ ...input, invocationId: id(3), ownerScopeSha256: 'f'.repeat(64) }),
+        'cap_exhausted',
+      );
+    });
+  });
 });

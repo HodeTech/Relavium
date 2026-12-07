@@ -352,7 +352,7 @@ function requestBody(
   continuation: (signature: string) => ContinuationItem | undefined,
 ): { readonly body: object; readonly req: LlmRequest } {
   const { request: req, plan } = prepareOwnedRequest(request, binding.id, 'custom');
-  const cap = plan.mappedValue;
+  const cap = plan.mappedValue ?? binding.outputLimit;
   const compat = binding.profile.compat;
   if (
     req.model !== binding.model ||

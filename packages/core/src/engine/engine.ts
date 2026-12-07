@@ -134,7 +134,7 @@ import type {
   NodePreparationContext,
 } from './node-executor.js';
 import { decisionsForGateType, gateAcceptsDecision } from './gate-decision-fit.js';
-import { sameBudgetAllowanceQuote } from './budget-allowance.js';
+import { sameBudgetAllowanceQuote, type AllowanceQuote } from './budget-allowance.js';
 import type { DispatchAllowanceToken } from './dispatch-allowance.js';
 import { NodeMediaPinError } from './media-pin-error.js';
 import { codeForLlmError, contextOverflowMessage } from './agent-turn.js';
@@ -827,6 +827,7 @@ class RunExecution {
     {
       readonly amountMicrocents: number;
       readonly preparation: BudgetDispatchPreparation;
+      readonly quote?: AllowanceQuote;
     }
   >();
   readonly #dispatchAllowances = new Map<number, DispatchAllowanceToken>();
@@ -2619,7 +2620,13 @@ class RunExecution {
         this.#disarmNodeDeadline(gate.vertexId);
       } else {
         if (amountMicrocents !== undefined && preparation !== undefined)
-          this.#budgetApprovals.set(gate.vertexId, { amountMicrocents, preparation });
+          this.#budgetApprovals.set(gate.vertexId, {
+            amountMicrocents,
+            preparation,
+            ...(gate.allowance?.kind === 'frozen' && gate.allowance.quote.kind === 'quoted'
+              ? { quote: gate.allowance.quote.quote }
+              : {}),
+          });
         const state = this.#states.get(gate.vertexId);
         if (state !== undefined) state.status = 'pending';
       }
@@ -3257,6 +3264,7 @@ class RunExecution {
             dispatchId,
             amountMicrocents: approval.amountMicrocents,
             isLive: () => this.#canAuthorizeBudget() && this.#isLive(vertex.id, dispatchId),
+            ...(approval.quote === undefined ? {} : { quote: approval.quote }),
           }),
         );
       }
@@ -3782,6 +3790,13 @@ class RunExecution {
         const receipts = this.#receiptContext(scope, vertex.id, dispatchId, effects);
         const ctx: NodeExecContext = {
           continueReceipt: receipts.continueReceipt,
+          scopedSpendOwner: {
+            kind: 'run',
+            id: this.runId,
+            ...(this.#plan.budget?.credit_caps === undefined
+              ? {}
+              : { creditCaps: this.#plan.budget.credit_caps }),
+          },
           vertex,
           runOutputs: this.#completedOutputs(),
           inputs: this.#inputs,

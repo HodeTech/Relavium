@@ -86,6 +86,7 @@ export {
   RouteSpendStateError,
   type RouteSpendAttempt,
 } from './route-spend-store.js';
+export { createRouteUnpricedStore } from './route-unpriced-store.js';
 export {
   createRoutePriceOverrideStore,
   RoutePriceOverrideError,

@@ -128,7 +128,7 @@ function reasoningSetting(
 function requestPayload(request: LlmRequest, binding: ProfiledRouteBinding, stream: boolean) {
   const { request: req, plan } = prepareOwnedRequest(request, binding.id, 'custom');
   const compat = binding.profile.compat;
-  const cap = plan.mappedValue;
+  const cap = plan.mappedValue ?? binding.outputLimit;
   if (
     req.model !== binding.model ||
     cap === undefined ||

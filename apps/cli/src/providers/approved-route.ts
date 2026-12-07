@@ -29,8 +29,11 @@ import {
 import { approvalRegistryState } from './approval-registry.js';
 import { inspectProviderBindingPolicy } from './binding-policy.js';
 import { containsProviderCredentialText } from './definition-text-safety.js';
-import { providerKeyRegistryScope, sameRegistry } from './draft-registry.js';
-import { hasSupportedKeyStorage } from './provider-key-claim.js';
+import {
+  hasSupportedKeyStorage,
+  providerKeyRegistryScope,
+  sameRegistry,
+} from './draft-registry.js';
 import { prepareProviderRouteReview } from './route-preview.js';
 
 type Operation = 'discover' | 'probe' | 'generate';
@@ -62,8 +65,11 @@ interface AdmissionDeps {
 }
 
 export class ProviderRouteAdmissionError extends SafeEgressError {
-  constructor(readonly reason: ApprovalFailure) {
+  readonly reason: ApprovalFailure;
+
+  constructor(reason: ApprovalFailure) {
     super('insecure_url', 'The provider route could not be authorized.');
+    this.reason = reason;
   }
 }
 
@@ -80,6 +86,7 @@ export interface AdmittedProviderRoute {
   readonly approvalRevision: number;
   readonly keyBindingRevision: number | undefined;
   readonly credentialSource: ProviderRouteApproval['authority']['credentialSource'];
+  readonly policyAuthority?: Extract<ProviderRouteApproval['authority'], { kind: 'policy' }>;
   readonly intranetAddresses?: readonly string[];
   readonly assertCurrent: (signal: AbortSignal) => void;
   readonly assertSnapshot: (transaction: TxDb, signal: AbortSignal) => void;
@@ -291,6 +298,7 @@ export function admitProviderRoute(
     approvalRevision: approval.revision,
     keyBindingRevision: binding?.revision,
     credentialSource: source,
+    ...(approval.authority.kind === 'policy' ? { policyAuthority: approval.authority } : {}),
     ...(intranetAddresses === undefined
       ? {}
       : { intranetAddresses: Object.freeze([...intranetAddresses]) }),

@@ -22,6 +22,7 @@ interface RouteOperation {
 interface RouteTransportLimits {
   readonly maxConcurrency?: number;
   readonly deadlineMs?: number;
+  readonly maxRequestBytes?: number;
   readonly idleMs?: number;
   readonly maxBytes?: number;
 }
@@ -37,7 +38,7 @@ interface ProviderRouteTransport {
   readonly readCredential?: (signal: AbortSignal) => Promise<string | undefined>;
 }
 
-const DEADLINE_MS = 120_000;
+export const PROVIDER_ROUTE_DEADLINE_MS = 120_000;
 const IDLE_MS = 15_000;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
@@ -205,10 +206,10 @@ export function createProviderRouteTransport(
     },
     ...(input.startConnection === undefined ? {} : { startConnection: input.startConnection }),
     ...(localEndpoint === undefined ? {} : { localEndpoint }),
-    deadlineMs: withinLimit(DEADLINE_MS, input.limits?.deadlineMs),
+    deadlineMs: withinLimit(PROVIDER_ROUTE_DEADLINE_MS, input.limits?.deadlineMs),
     idleMs: withinLimit(IDLE_MS, input.limits?.idleMs),
     maxBytes: withinLimit(MAX_RESPONSE_BYTES, input.limits?.maxBytes),
-    maxRequestBytes: MAX_REQUEST_BYTES,
+    maxRequestBytes: withinLimit(MAX_REQUEST_BYTES, input.limits?.maxRequestBytes),
     headersForConnection: async (request, signal, protectResponseCredential) => {
       await assertCurrent(signal);
       const headers = wireHeaders(request, route);

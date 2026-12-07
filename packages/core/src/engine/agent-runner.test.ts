@@ -1284,7 +1284,10 @@ describe('createAgentNodeExecutor — generative media (1.AG Section C, generate
     expect(result.quote.amount).toEqual({ kind: 'representable', microcents: 2000 });
     expect(result.quote.provenance).toMatchObject({ route: 'generative', calls: 1, attempts: 1 });
     expect(result.quote.provenance.entries).toHaveLength(1);
-    expect(result.quote.provenance.entries[0]?.estimate.basis).toMatchObject({
+    const estimate = result.quote.provenance.entries[0]?.estimate;
+    if (estimate === undefined || estimate.kind === 'scoped_route')
+      throw new Error('expected model estimate');
+    expect(estimate.basis).toMatchObject({
       inputTokensEstimate: 0,
       outputTokensReservation: 0,
       media: [{ modality: 'image', units: 2, rateMicrocents: 1000 }],

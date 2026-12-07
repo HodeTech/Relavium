@@ -126,6 +126,11 @@ export function inspectProviderBindingPolicy(
       policySha256: createHash('sha256').update(bytes).digest('hex'),
       expiresAt,
       operations: binding.allow_operations,
+      ...(binding.credit_cap === undefined ? {} : { creditCap: binding.credit_cap }),
+      ...(binding.non_metered_billing === undefined
+        ? {}
+        : { nonMeteredBilling: binding.non_metered_billing }),
+      ...(binding.unpriced_grant === undefined ? {} : { unpricedGrant: binding.unpriced_grant }),
       ...(binding.intranet_addresses === undefined
         ? {}
         : { intranetAddresses: binding.intranet_addresses }),

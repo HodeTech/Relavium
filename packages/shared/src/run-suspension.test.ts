@@ -483,7 +483,8 @@ it('an authoritative pause cannot remove a legacy companion deadline', () => {
 it('persisted JSON round trips normalize absent scalar optional keys before matching companions', () => {
   if (quoted.kind !== 'quoted') throw new Error('expected quote');
   const first = quoted.quote.provenance.entries[0];
-  if (first === undefined) throw new Error('expected entry');
+  if (first === undefined || first.estimate.kind === 'scoped_route')
+    throw new Error('expected model estimate');
   const withAbsentOptions = {
     kind: 'quoted',
     quote: {

@@ -23,6 +23,8 @@ import {
   type RunHistoryStore,
   type RunResumeSnapshot,
 } from '@relavium/db';
+import { prepareOutputCapPlan } from '@relavium/llm';
+import { quoteScopedSpend } from '@relavium/llm/scoped-spending';
 import {
   MaskedSecretSchema,
   WorkflowSnapshotSchema,
@@ -32,6 +34,11 @@ import {
 } from '@relavium/shared';
 
 import { onceEffortNotice, unpricedModelNote } from '../chat/effort-notice.js';
+import { addRecoveredExposure, restoreRunRouteExposure } from '../providers/route-spend-replay.js';
+import {
+  createReviewedModelResolver,
+  reviewedRouteOptions,
+} from '../providers/reviewed-model-resolver.js';
 import { assertWorkflowCatalogValid } from '../commands/drive.js';
 import type { ResolvedConfig } from '../config/resolve.js';
 import { terminalOutboxPath } from '../history/open.js';
@@ -358,7 +365,7 @@ export async function resumeRun(
   };
   const parked = await loadParkedRun(ctx);
   const { db, workflow, snapshot } = parked;
-  const disposition = decideResume(parked, request);
+  const disposition = decideResume(parked, request, ctx);
   if (disposition.kind === 'settled') return disposition;
 
   // From here on a request either decides one gate (`answer` is set) or continues the media park (it is not): everything below that is
@@ -528,7 +535,16 @@ async function loadParkedRun(ctx: ResumeContext): Promise<ParkedRun> {
           throw new CliError('invalid_invocation', 'The run advanced. Open it again.');
         admittedSequence = current.lastSequenceNumber;
       }
-      return current;
+      const scopedExposure = restoreRunRouteExposure(opened.db, id, current.lastSequenceNumber);
+      return scopedExposure === 0
+        ? current
+        : {
+            ...current,
+            conservativeCostMicrocents: addRecoveredExposure(
+              current.conservativeCostMicrocents,
+              scopedExposure,
+            ),
+          };
     },
   };
   const checkpoint = await checkpointer.load(runId);
@@ -563,7 +579,11 @@ function answerFor(
  * Select the gate (or the media park) the request names and refuse what cannot proceed: an invalid selection, a media park another process
  * is working now, a decision that does not fit its gate, a stale budget quote. Every refusal here needs no secret, key or tool server.
  */
-function decideResume(parked: ParkedRun, request: ResumeRunRequest): ResumeDisposition {
+function decideResume(
+  parked: ParkedRun,
+  request: ResumeRunRequest,
+  ctx: ResumeContext,
+): ResumeDisposition {
   // The reconstructed `checkpoint.runStatus` is the authoritative run state (folded fresh from the event log
   // right here), so it drives the terminal/idempotency decision — not the `runs.status` column, which a
   // racing process could have advanced between the snapshot read and now (and which the engine would then
@@ -584,12 +604,12 @@ function decideResume(parked: ParkedRun, request: ResumeRunRequest): ResumeDispo
   if (request.kind === 'media') assertNoLiveLease(parked.db, request.runId, Date.now());
 
   const answer = answerFor(request, selection);
-  if (answer !== undefined) assertAnswerAdmissible(parked, answer);
+  if (answer !== undefined) assertAnswerAdmissible(parked, answer, ctx);
   return { kind: 'proceed', answer };
 }
 
 /** A decision must fit its gate's type, and an approved budget must still match the current prices the frozen quote was made from. */
-function assertAnswerAdmissible(parked: ParkedRun, answer: GateAnswer): void {
+function assertAnswerAdmissible(parked: ParkedRun, answer: GateAnswer, ctx: ResumeContext): void {
   const { request: given, gateId } = answer;
   const pending = parked.checkpoint.pendingGates.find((entry) => entry.gateId === gateId);
   if (given.kind !== 'budget') {
@@ -599,10 +619,42 @@ function assertAnswerAdmissible(parked: ParkedRun, answer: GateAnswer): void {
   assertBudgetDecision(pending?.allowance, given.decision);
   // Recorded priced quantities let stale rates refuse before secrets/key-resolver construction/MCP.
   // A match grants nothing; the later full preparation reads a fresh price snapshot again.
+  const { env } = ctx.deps.io;
+  const cwd = resolveSaveToRoot(parked.snapshot.projectRoot, ctx.deps.global.cwd);
   if (
     given.decision.decision === 'approved' &&
     pending?.allowance?.kind === 'frozen' &&
-    !budgetAllowancePricesMatch(pending.allowance.quote, readBudgetPricingOverlay(parked.db))
+    !budgetAllowancePricesMatch(
+      pending.allowance.quote,
+      readBudgetPricingOverlay(parked.db),
+      (entry, frozen) => {
+        const resolve = createReviewedModelResolver({
+          ...reviewedRouteOptions(ctx.host.homeDir, cwd, env),
+          env,
+        });
+        const adapter = resolve(entry.provider, entry.model);
+        if (adapter === undefined) return false;
+        const plan = prepareOutputCapPlan({
+          provider: entry.provider,
+          model: entry.model,
+          endpoint: 'custom',
+          maxTokens: frozen.outputLimit,
+          providerOptions: undefined,
+        });
+        const scope = quoteScopedSpend(
+          adapter,
+          { model: entry.model, messages: [], maxTokens: frozen.outputLimit },
+          plan,
+        );
+        return (
+          scope?.routeKey === frozen.routeKey &&
+          scope.priceSha256 === frozen.priceSha256 &&
+          scope.reserved === frozen.microcents &&
+          scope.inputLimit === frozen.inputLimit &&
+          scope.outputLimit === frozen.outputLimit
+        );
+      },
+    )
   )
     throw new CliError(
       'invalid_invocation',

@@ -19,7 +19,11 @@ import type { Budget, MediaBilledModality } from '@relavium/shared';
 import type { RunEventDraft } from './event-bus.js';
 import type { GateRequest } from './node-executor.js';
 import type { PreEgressInfo } from './agent-turn.js';
-import { quoteBudgetAllowance, type AllowanceQuoteResult } from './budget-allowance.js';
+import {
+  quoteBudgetAllowance,
+  type AllowanceQuote,
+  type AllowanceQuoteResult,
+} from './budget-allowance.js';
 import {
   DispatchAllowanceBook,
   type DispatchAllowanceToken,
@@ -333,6 +337,8 @@ export type GovernorEventDraft = WithoutRunId<
  * caller supplies the identity that goes on the durable event; the model comes from the admission itself.
  */
 export interface CommitmentOrigin {
+  /** The exact reservation is already durable in the approved route's spend receipt. */
+  readonly routeLedgerOwnsCommitment?: true;
   /**
    * The agent node that owned the attempt — and on a SESSION turn the agent ref, which is what the turn core
    * carries as its `nodeId` there. That matches `cost:updated`, which does the same, so a consumer can attribute
@@ -351,10 +357,12 @@ export interface CommitmentOrigin {
  */
 export class BudgetGovernor {
   readonly #budget: Budget;
+  readonly #usdCap: number;
   readonly #defaultMaxTokensEstimate: number;
   readonly #emit: (event: GovernorEventDraft) => Promise<void>;
   readonly #overlay: PricingOverlay | undefined;
   readonly #allowances = new DispatchAllowanceBook();
+  readonly #allowanceQuotes = new WeakMap<DispatchAllowanceToken, AllowanceQuote>();
   /** The durable/realized total reported by the engine or session cost stream. */
   #cumulativeCostMicrocents = 0;
   /**
@@ -476,6 +484,7 @@ export class BudgetGovernor {
     readonly onLegacyMediaJobHold?: (nodeIds: readonly string[]) => void;
   }) {
     this.#budget = params.budget;
+    this.#usdCap = params.budget.max_cost_microcents ?? 0;
     this.#defaultMaxTokensEstimate = params.defaultMaxTokensEstimate ?? DEFAULT_MAX_TOKENS_ESTIMATE;
     this.#emit = params.emit;
     this.#overlay = params.resolvePrice;
@@ -539,13 +548,16 @@ export class BudgetGovernor {
     readonly dispatchId: number;
     readonly amountMicrocents: number;
     readonly isLive: () => boolean;
+    readonly quote?: AllowanceQuote;
   }): DispatchAllowanceToken {
-    return this.#allowances.activate(
+    const token = this.#allowances.activate(
       params.nodeId,
       params.dispatchId,
       params.amountMicrocents,
       params.isLive,
     );
+    if (params.quote !== undefined) this.#allowanceQuotes.set(token, params.quote);
+    return token;
   }
 
   closeDispatchAllowance(token: DispatchAllowanceToken): void {
@@ -568,7 +580,7 @@ export class BudgetGovernor {
           : 'allowance_owner_invalid';
     return new BudgetExceededError(
       this.#cumulativeCostMicrocents,
-      this.#budget.max_cost_microcents,
+      this.#usdCap,
       undefined,
       reason === 'exhausted'
         ? 'approved dispatch allowance is exhausted'
@@ -597,11 +609,80 @@ export class BudgetGovernor {
   /** Evaluate against the authoritative realized total plus every live admission, without mutating either. */
   #evaluate(info: PreEgressInfo, token?: DispatchAllowanceToken): BudgetEvaluation {
     const { model } = info;
+    if (token !== undefined && info.route === 'text' && info.scopedSpend !== undefined) {
+      const scope = info.scopedSpend;
+      const allowed = this.#allowanceQuotes
+        .get(token)
+        ?.provenance.entries.some(
+          (entry) =>
+            entry.provider === info.provider &&
+            entry.model === info.model &&
+            entry.estimate.kind === 'scoped_route' &&
+            entry.estimate.routeKey === scope.routeKey &&
+            entry.estimate.priceSha256 === scope.priceSha256 &&
+            entry.estimate.microcents >= scope.reserved &&
+            entry.estimate.inputLimit >= scope.inputLimit &&
+            entry.estimate.outputLimit >= scope.outputLimit,
+        );
+      if (allowed !== true) {
+        this.#allowances.exhaust(token);
+        return { result: { kind: 'fail', error: this.#allowanceError('exhausted') } };
+      }
+    }
+    const scoped = info.route === 'text' ? info.scopedSpend : undefined;
+    const nativeCaps = this.#budget.credit_caps;
+    if (scoped?.unit === 'UNPRICED') {
+      if (
+        this.#usdCap === 0 &&
+        nativeCaps === undefined &&
+        this.#budget.strict_cost_cap !== true &&
+        token === undefined
+      )
+        return { result: { kind: 'allow' } };
+      return {
+        result: {
+          kind: 'fail',
+          error: new BudgetExceededError(
+            this.#cumulativeCostMicrocents,
+            this.#usdCap,
+            undefined,
+            'A one-use, unpriced grant can only be used without a financial cap or strict pricing.',
+          ),
+        },
+      };
+    }
+    const nativeCost = scoped !== undefined && scoped.unit !== 'USD';
+    if (nativeCost || (nativeCaps !== undefined && this.#usdCap === 0 && scoped?.reserved !== 0)) {
+      const current =
+        nativeCost &&
+        token === undefined &&
+        nativeCaps?.some(
+          (cap) =>
+            cap.provider === info.provider &&
+            cap.unit === scoped.unit &&
+            cap.scale === scoped.scale &&
+            cap.max_minor_units >= scoped.reserved,
+        );
+      if (current === true) return { result: { kind: 'allow' } };
+      return {
+        result: {
+          kind: 'fail',
+          error: new BudgetExceededError(
+            this.#cumulativeCostMicrocents,
+            this.#usdCap,
+            undefined,
+            nativeCost
+              ? 'This route needs a matching native credit cap.'
+              : 'This request needs a USD cap or a reviewed non-metered route.',
+          ),
+        },
+      };
+    }
     // A cap of 0 means UNBOUNDED (`[chat].max_cost_microcents`: "0 = unbounded"): never block, and never
     // reach the `thresholdPct` division below (which would be `/0` → NaN). A workflow `BudgetSchema` forbids
     // 0 (`positiveInt`), but the governor is reused for the `[chat]`/session path where 0 is valid. This
     // short-circuit stays BEFORE any estimate (ADR-0044 §3 — no `/0`, no estimate work when unbounded).
-    if (this.#budget.max_cost_microcents <= 0 && token === undefined) {
+    if (this.#usdCap <= 0 && token === undefined) {
       return { result: { kind: 'allow' } };
     }
     const estimateResult = this.#estimate(info);
@@ -617,9 +698,9 @@ export class BudgetGovernor {
             kind: 'fail',
             error: new BudgetExceededError(
               this.#cumulativeCostMicrocents,
-              this.#budget.max_cost_microcents,
+              this.#usdCap,
               undefined,
-              `model '${model}' has no price, so the ${this.#budget.max_cost_microcents}-micro-cent cap cannot be enforced on it (strict_cost_cap is on). Price it with \`relavium models pricing ${shellArg(model)}\`, or turn strict_cost_cap off.`,
+              `model '${model}' has no price, so the ${this.#usdCap}-micro-cent cap cannot be enforced on it (strict_cost_cap is on). Price it with \`relavium models pricing ${shellArg(model)}\`, or turn strict_cost_cap off.`,
             ),
           },
         };
@@ -648,13 +729,13 @@ export class BudgetGovernor {
           kind: 'fail',
           error: new BudgetExceededError(
             this.#cumulativeCostMicrocents,
-            this.#budget.max_cost_microcents,
+            this.#usdCap,
             undefined,
             // The remedy must be a command that RUNS. `relavium models pricing <model>` alone exits 2 on a
             // missing `--provider`, and the flags that actually add a media rate are `--image`/`--audio`/
             // `--video` — naming the bare command trains a user to give up and disable the cap instead, which
             // is the failure ADR-0089 §4(c) exists to prevent.
-            `model '${model}' has no ${named} rate, so the ${this.#budget.max_cost_microcents}-micro-cent cap cannot be enforced on this generation (strict_cost_cap is on). Add one with \`relavium models pricing ${shellArg(model)} --provider PROVIDER_ID ${flags}\`, or turn strict_cost_cap off.`,
+            `model '${model}' has no ${named} rate, so the ${this.#usdCap}-micro-cent cap cannot be enforced on this generation (strict_cost_cap is on). Add one with \`relavium models pricing ${shellArg(model)} --provider PROVIDER_ID ${flags}\`, or turn strict_cost_cap off.`,
             // EXPLICIT: the constructor's default would derive `unpriced_model` from the absent projection,
             // which is false here — the model is priced, one modality is not.
             'unpriced_modality',
@@ -672,17 +753,13 @@ export class BudgetGovernor {
           token === undefined && this.#budget.on_exceed === 'pause_for_approval'
             ? {
                 kind: 'pause',
-                error: new BudgetPauseError(
-                  this.#cumulativeCostMicrocents,
-                  this.#budget.max_cost_microcents,
-                  100,
-                ),
+                error: new BudgetPauseError(this.#cumulativeCostMicrocents, this.#usdCap, 100),
               }
             : {
                 kind: 'fail',
                 error: new BudgetExceededError(
                   this.#cumulativeCostMicrocents,
-                  this.#budget.max_cost_microcents,
+                  this.#usdCap,
                   undefined,
                   'prospective provider cost cannot be represented safely',
                   'unrepresentable_estimate',
@@ -707,11 +784,11 @@ export class BudgetGovernor {
       this.#conservativeCostMicrocents +
       this.#reservedCostMicrocents +
       estimate;
-    if (this.#budget.max_cost_microcents <= 0 || projected <= this.#budget.max_cost_microcents) {
+    if (this.#usdCap <= 0 || projected <= this.#usdCap) {
       return { result: { kind: 'allow' }, estimateMicrocents: estimate, ...gap };
     }
 
-    const thresholdPct = clampPct(Math.round((projected / this.#budget.max_cost_microcents) * 100));
+    const thresholdPct = clampPct(Math.round((projected / this.#usdCap) * 100));
 
     // The three `on_exceed` arms are a pure projection of (verdict inputs → result), so they live in their
     // own method: `#evaluate`'s complexity is the ADMISSION reasoning above, and a reader tracing a cap
@@ -736,7 +813,7 @@ export class BudgetGovernor {
           result: {
             kind: 'warn',
             spentMicrocents: this.#cumulativeCostMicrocents,
-            limitMicrocents: this.#budget.max_cost_microcents,
+            limitMicrocents: this.#usdCap,
             thresholdPct,
           },
         };
@@ -744,22 +821,14 @@ export class BudgetGovernor {
         return {
           result: {
             kind: 'fail',
-            error: new BudgetExceededError(
-              this.#cumulativeCostMicrocents,
-              this.#budget.max_cost_microcents,
-              projected,
-            ),
+            error: new BudgetExceededError(this.#cumulativeCostMicrocents, this.#usdCap, projected),
           },
         };
       case 'pause_for_approval':
         return {
           result: {
             kind: 'pause',
-            error: new BudgetPauseError(
-              this.#cumulativeCostMicrocents,
-              this.#budget.max_cost_microcents,
-              thresholdPct,
-            ),
+            error: new BudgetPauseError(this.#cumulativeCostMicrocents, this.#usdCap, thresholdPct),
           },
         };
     }
@@ -874,7 +943,7 @@ export class BudgetGovernor {
           // The advisory surface is not allowed to turn an explicit allow-degrade policy into a hidden block. The
           // condition remains deduped even if a host renderer/logger fails, preventing an exception storm.
           try {
-            this.#onUnpriced?.(result.model, this.#budget.max_cost_microcents);
+            this.#onUnpriced?.(result.model, this.#usdCap);
           } catch {
             // Best-effort host notice; the governed decision remains allow for non-strict unpriced models.
           }
@@ -1169,7 +1238,7 @@ export class BudgetGovernor {
       if (this.#unpricedModalityNotified.has(key)) continue;
       this.#unpricedModalityNotified.add(key);
       try {
-        this.#onUnpriced?.(model, this.#budget.max_cost_microcents, [modality]);
+        this.#onUnpriced?.(model, this.#usdCap, [modality]);
       } catch {
         // Advisory only; it cannot block or fail the check.
       }
@@ -1283,14 +1352,17 @@ export class BudgetGovernor {
         if (reserved !== undefined && reserved > 0) {
           this.#conservativeCostMicrocents += reserved;
           this.#warningArmed = true;
-          this.#persistCommitment({
-            type: 'budget:estimate_committed',
-            ...(origin?.nodeId === undefined ? {} : { nodeId: origin.nodeId }),
-            ...(origin?.attemptNumber === undefined ? {} : { attemptNumber: origin.attemptNumber }),
-            model,
-            estimateMicrocents: reserved,
-            cumulativeConservativeMicrocents: this.#conservativeCostMicrocents,
-          });
+          if (origin?.routeLedgerOwnsCommitment !== true)
+            this.#persistCommitment({
+              type: 'budget:estimate_committed',
+              ...(origin?.nodeId === undefined ? {} : { nodeId: origin.nodeId }),
+              ...(origin?.attemptNumber === undefined
+                ? {}
+                : { attemptNumber: origin.attemptNumber }),
+              model,
+              estimateMicrocents: reserved,
+              cumulativeConservativeMicrocents: this.#conservativeCostMicrocents,
+            });
         }
         debit?.retain();
       },

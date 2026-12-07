@@ -102,7 +102,7 @@ export async function providerRouteProbeCommand(
               ...grant,
               finish: (outcome) => {
                 try {
-                  grant.finish(outcome);
+                  return grant.finish(outcome);
                 } finally {
                   resource.close();
                 }

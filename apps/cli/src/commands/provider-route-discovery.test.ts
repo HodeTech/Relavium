@@ -1,10 +1,11 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BudgetGovernor } from '@relavium/core';
 import {
   createProviderObservationStore,
+  createRunHistoryReader,
   openExistingRegistryWriter,
   openReadOnlyClient,
 } from '@relavium/db';
@@ -17,6 +18,7 @@ import { admitProviderRoute } from '../providers/approved-route.js';
 import { readProviderDefinition } from '../providers/definition-file.js';
 import { buildProviderRouteAdapter, runProviderTextProbe } from '../providers/route-adapter.js';
 import { previewProviderRoute } from '../providers/route-preview.js';
+import { restoreRunRouteExposure } from '../providers/route-spend-replay.js';
 import { captureIo } from '../test-support.js';
 import type { CommandInput } from './input.js';
 import { executeLazyCommand } from './lazy-dispatch.js';
@@ -40,6 +42,7 @@ describe.skipIf(process.platform === 'win32')('approved local provider journey',
     }[] = [];
     const requests: unknown[] = [];
     let invalidList = false;
+    let outputTokens = 3;
     const server = createServer((request, response) => {
       seen.push({ method: request.method, path: request.url, auth: request.headers.authorization });
       if (request.url === '/v1/models') {
@@ -69,8 +72,8 @@ describe.skipIf(process.platform === 'win32')('approved local provider journey',
           const usage = {
             prompt_tokens: 8,
             prompt_tokens_details: { cached_tokens: 0 },
-            completion_tokens: 3,
-            total_tokens: 11,
+            completion_tokens: outputTokens,
+            total_tokens: 8 + outputTokens,
           };
           if (
             typeof parsed === 'object' &&
@@ -203,6 +206,20 @@ allow_operations = ["bind", "discover"]
         { mode: 0o600 },
       );
       const options = { bindingPolicy: policyFile };
+      async function enter(id: string, input: CommandInput) {
+        const captured = captureIo({ RELAVIUM_PROVIDER_BINDING_POLICY: policyFile });
+        const code = await executeLazyCommand(id, input, {
+          io: captured.io,
+          global: {
+            cwd: workspace,
+            json: true,
+            color: false,
+            configPath: undefined,
+            verbosity: 'normal',
+          },
+        });
+        return { code, diagnostic: captured.err() + captured.out() };
+      }
       expect(await run('provider.import', file)).toMatchObject({ code: 0 });
       expect(await run('provider.refresh', provider, options)).toMatchObject({
         code: 2,
@@ -217,6 +234,9 @@ allow_operations = ["bind", "discover"]
       expect(seen).toHaveLength(0);
       const previous = openExistingRegistryWriter(join(directory, 'history.db'));
       try {
+        previous.sqlite.exec('DROP TABLE route_unpriced_grants');
+        previous.sqlite.exec('DROP TABLE catalog_price_history');
+        previous.sqlite.exec('DROP TABLE catalog_price_admissions');
         previous.sqlite.exec('DROP TABLE route_price_overrides');
         previous.sqlite.exec('DROP TABLE route_spend_attempts');
         previous.sqlite.exec('DROP TABLE signed_catalog_heads');
@@ -436,34 +456,35 @@ allow_operations = ["bind", "discover"]
         `schema_version: '1.0'
 workflow:
   id: approved-provider-workflow
-  budget: {max_cost_microcents: 420000, on_exceed: fail, strict_cost_cap: true}
+  budget: {max_cost_microcents: 500000, on_exceed: fail, strict_cost_cap: true}
   agents:
     - {id: worker, model: '${model}', provider: ${provider}, system_prompt: go}
   nodes:
-    - {id: task, type: agent, agent_ref: worker, prompt_template: hello, max_tokens: 16}
+    - {id: task, type: agent, agent_ref: worker, prompt_template: hello}
     - {id: out, type: output}
   edges:
     - {from: task, to: out}
 `,
       );
-      const workflow = captureIo({ RELAVIUM_PROVIDER_BINDING_POLICY: policyFile });
-      const workflowExit = await executeLazyCommand(
-        'run',
-        { positionals: [workflowFile], options: {} },
-        {
-          io: workflow.io,
-          global: {
-            cwd: workspace,
-            json: true,
-            color: false,
-            configPath: undefined,
-            verbosity: 'normal',
-          },
-        },
-      );
-      expect(workflowExit, workflow.err() + workflow.out()).toBe(0);
+      const workflow = await enter('run', { positionals: [workflowFile], options: {} });
+      expect(workflow.code, workflow.diagnostic).toBe(0);
       expect(requests).toHaveLength(5);
-      expect(requests.at(-1)).toMatchObject({ model, stream: true, max_tokens: 16 });
+      expect(requests.at(-1)).toMatchObject({ model, stream: true, max_tokens: 256 });
+
+      const chat = await enter('chat', {
+        positionals: [],
+        options: { model, provider, print: 'hello', instructions: false },
+      });
+      expect(chat.code, chat.diagnostic).toBe(0);
+      expect(requests).toHaveLength(6);
+      expect(requests.at(-1)).toMatchObject({ model, stream: true, max_tokens: 256 });
+
+      outputTokens = 500;
+      await expect(pricedChain(420_000).generate(req)).rejects.toMatchObject({
+        llmError: { code: 'route_spend_uncertain', retryable: false },
+      });
+      expect(requests).toHaveLength(7);
+      expect(tracker.cumulativeCostMicrocents).toBe(1400);
 
       invalidList = true;
       expect(await run('provider.refresh', provider, options)).toMatchObject({
@@ -475,7 +496,7 @@ workflow:
         expect(
           read.sqlite
             .prepare(
-              'SELECT provider, route, model, unit, status, reserved, realized FROM route_spend_attempts ORDER BY reserved',
+              'SELECT provider, route, model, unit, status, reserved, realized FROM route_spend_attempts ORDER BY reserved, status',
             )
             .all(),
         ).toEqual([
@@ -502,11 +523,36 @@ workflow:
             route: 'default',
             model,
             unit: 'USD',
-            status: 'settled',
+            status: 'uncertain',
             reserved: 412800,
+            realized: null,
+          },
+          {
+            provider,
+            route: 'default',
+            model,
+            unit: 'USD',
+            status: 'settled',
+            reserved: 460800,
+            realized: 1400,
+          },
+          {
+            provider,
+            route: 'default',
+            model,
+            unit: 'USD',
+            status: 'settled',
+            reserved: 460800,
             realized: 1400,
           },
         ]);
+        const row: unknown = read.sqlite
+          .prepare('SELECT id FROM runs ORDER BY started_at LIMIT 1')
+          .get();
+        if (row === null || typeof row !== 'object' || !('id' in row) || typeof row.id !== 'string')
+          throw new Error('The workflow did not persist an owner.');
+        expect(restoreRunRouteExposure(read.db, row.id, 0)).toBe(1400);
+        expect(restoreRunRouteExposure(read.db, row.id, Number.MAX_SAFE_INTEGER)).toBe(0);
         const stored = createProviderObservationStore(read.db).load({
           providerUuid: admitted.providerUuid,
           routeId: 'default',
@@ -542,8 +588,62 @@ workflow:
         { method: 'POST', path: '/v1/chat/completions', auth: undefined },
         { method: 'POST', path: '/v1/chat/completions', auth: undefined },
         { method: 'POST', path: '/v1/chat/completions', auth: undefined },
+        { method: 'POST', path: '/v1/chat/completions', auth: undefined },
+        { method: 'POST', path: '/v1/chat/completions', auth: undefined },
         { method: 'GET', path: '/v1/models', auth: undefined },
       ]);
+
+      outputTokens = 3;
+      writeFileSync(
+        workflowFile,
+        readFileSync(workflowFile, 'utf8').replace(
+          'max_cost_microcents: 500000, on_exceed: fail',
+          'max_cost_microcents: 1, on_exceed: pause_for_approval',
+        ),
+      );
+      const pause = await enter('run', { positionals: [workflowFile], options: {} });
+      expect(pause.code, pause.diagnostic).toBe(3);
+      expect(requests).toHaveLength(7);
+      const parked = openReadOnlyClient(join(directory, 'history.db'));
+      let runId: string;
+      try {
+        const history = createRunHistoryReader(parked.db);
+        const selected = history.listRuns({ status: 'paused' })[0];
+        if (selected === undefined) throw new Error('Expected a paused run.');
+        runId = selected.id;
+        const quote = history
+          .loadRunStateEvents(runId)
+          .find(
+            (event) =>
+              event.type === 'budget:authorization' && event.authorization.state === 'paused',
+          );
+        expect(quote).toMatchObject({
+          authorization: {
+            allowance: {
+              kind: 'frozen',
+              quote: {
+                kind: 'quoted',
+                quote: {
+                  amount: { kind: 'representable', microcents: 921600 },
+                  provenance: {
+                    entries: [
+                      { provider, model, estimate: { kind: 'scoped_route', microcents: 460800 } },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        });
+      } finally {
+        parked.sqlite.close();
+      }
+      const resumed = await enter('budget.resume', {
+        positionals: [runId],
+        options: { approveAmount: '921600' },
+      });
+      expect(resumed.code, resumed.diagnostic).toBe(0);
+      expect(requests).toHaveLength(8);
 
       invalidList = false;
       const secondRoute = { ...options, route: 'secondary' };
@@ -560,11 +660,89 @@ workflow:
         result: { reason: 'ambiguous_route', routes: ['default', 'secondary'] },
       });
 
+      const originalPolicy = readFileSync(policyFile, 'utf8');
       writeFileSync(policyFile, '# replaced policy\n', { mode: 0o600 });
       await expect(adapter.generate(req, ambient)).rejects.toMatchObject({
         llmError: { kind: 'bad_request', code: 'policy_changed', retryable: false },
       });
-      expect(seen).toHaveLength(9);
+      expect(seen).toHaveLength(12);
+
+      const creditUnit = provider + ':fixture-credit';
+      writeFileSync(
+        policyFile,
+        originalPolicy.replace(
+          'expires_at = "2090-01-01T00:00:00Z"',
+          `expires_at = "2090-01-01T00:00:00Z"
+credit_cap = { provider = "${provider}", unit = "${creditUnit}", scale = 3, max_minor_units = 9000 }`,
+        ),
+        { mode: 0o600 },
+      );
+      expect(await run('provider.rebind', provider, options)).toMatchObject({ code: 0 });
+      writeFileSync(
+        rateFile,
+        JSON.stringify({
+          provider,
+          route: 'default',
+          model,
+          effectiveFrom: '2026-01-01T00:00:00Z',
+          unit: creditUnit,
+          scale: 3,
+          rates: [
+            { meter: 'input_tokens', amount: '1000', per: 1_000_000, quantityUnit: 'tokens' },
+            { meter: 'output_tokens', amount: '1000', per: 1_000_000, quantityUnit: 'tokens' },
+          ],
+          evidenceRef: 'controlled-native-credit-rate',
+          contextTiers: [],
+        }),
+        { mode: 0o600 },
+      );
+      expect(await run('models.pricing', model, { ...options, provider, rateFile })).toMatchObject({
+        code: 0,
+        result: { status: 'ok', source: 'operator', unit: creditUnit },
+      });
+      const approvalWorkflow = readFileSync(workflowFile, 'utf8');
+      for (const maximum of [4000, 4500]) {
+        writeFileSync(
+          workflowFile,
+          approvalWorkflow.replace(
+            'max_cost_microcents: 1, on_exceed: pause_for_approval',
+            `credit_caps: [{provider: ${provider}, unit: '${creditUnit}', scale: 3, max_minor_units: ${maximum}}], on_exceed: fail`,
+          ),
+        );
+        const credit = await enter('run', { positionals: [workflowFile], options: {} });
+        expect(credit.code, credit.diagnostic).toBe(maximum === 4000 ? 1 : 0);
+        expect(requests).toHaveLength(maximum === 4000 ? 8 : 9);
+      }
+      const ledger = openReadOnlyClient(join(directory, 'history.db'));
+      try {
+        expect(
+          ledger.sqlite
+            .prepare(
+              'SELECT unit, status, reserved, realized FROM route_spend_attempts WHERE unit = ?',
+            )
+            .all(creditUnit),
+        ).toEqual([{ unit: creditUnit, status: 'settled', reserved: 4352, realized: 11 }]);
+      } finally {
+        ledger.sqlite.close();
+      }
+
+      writeFileSync(
+        policyFile,
+        originalPolicy.replace(
+          'expires_at = "2090-01-01T00:00:00Z"',
+          `expires_at = "2090-01-01T00:00:00Z"
+unpriced_grant = { model = "${model}", max_input_tokens = 1024, max_output_tokens = 256 }`,
+        ),
+        { mode: 0o600 },
+      );
+      expect(await run('provider.rebind', provider, options)).toMatchObject({ code: 0 });
+      writeFileSync(workflowFile, approvalWorkflow.replace(/^ {2}budget:.*\n/mu, ''));
+      const first = await enter('run', { positionals: [workflowFile], options: {} });
+      expect(first.code, first.diagnostic).toBe(0);
+      expect(requests).toHaveLength(10);
+      const reused = await enter('run', { positionals: [workflowFile], options: {} });
+      expect(reused.code, reused.diagnostic).toBe(1);
+      expect(requests).toHaveLength(10);
     } finally {
       await new Promise<void>((resolve) => {
         server.close(() => resolve());

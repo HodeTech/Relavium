@@ -1,5 +1,16 @@
+import { createHash } from 'node:crypto';
+
 import { type createSignedCatalogStore, type SignedCatalogReceipt } from '@relavium/db';
-import { CatalogBundleV1Schema, type CatalogRevocation } from '@relavium/shared/signed-catalog';
+import { canonicalJson, isBuiltInLlmProviderId } from '@relavium/shared';
+import {
+  providerRouteCoordinates,
+  providerRouteIdentity,
+} from '@relavium/shared/provider-definition';
+import {
+  CatalogBundleV1Schema,
+  type CatalogBundleV1,
+  type CatalogRevocation,
+} from '@relavium/shared/signed-catalog';
 
 import { MAX_OFFLINE_BYTES, type JsonRecord } from './catalog-bundle.js';
 import { readCatalogObject, stageCatalogObject } from './catalog-files.js';
@@ -24,9 +35,31 @@ type KeyChain = ReturnType<typeof readKeyChain>;
 export interface CatalogInstallContext {
   readonly directory: string;
   readonly policy: Pick<VerificationPolicy, 'channel' | 'clientVersion' | 'publicRoots'>;
+  readonly qualifiedSeedManifestSha256?: string;
   readonly store: Store;
   readonly now: () => number;
   readonly signal: AbortSignal;
+}
+
+function installPrices(bundle: CatalogBundleV1, now: number, bootstrapQualified: boolean) {
+  const definitions = new Map(bundle.providers.map((provider) => [provider.id, provider]));
+  return bundle.prices.flatMap((price) => {
+    if (price.effectiveUntil !== undefined && Date.parse(price.effectiveUntil) <= now) return [];
+    const definition = definitions.get(price.provider);
+    const coordinates =
+      definition === undefined ? undefined : providerRouteCoordinates(definition, price.route);
+    if (coordinates === undefined) return [];
+    return [
+      {
+        price,
+        routeKey: createHash('sha256')
+          .update(canonicalJson(providerRouteIdentity(coordinates)), 'utf8')
+          .digest('hex'),
+        meteredBuiltIn: isBuiltInLlmProviderId(price.provider),
+        bootstrapQualified,
+      },
+    ];
+  });
 }
 
 function storedWatermark(current: Snapshot): Watermark | undefined {
@@ -154,7 +187,8 @@ export async function installCatalogParts(
   const transfer = await parts.download(manifest);
   const payload = await verifyCatalogObject(transfer, manifest.bundle, manifest.identity, signal);
   // Discard raw Zod diagnostics at the host boundary.
-  wireCheck(CatalogBundleV1Schema.safeParse(payload).success, 'Catalog record validation failed');
+  const bundle = CatalogBundleV1Schema.safeParse(payload);
+  wireCheck(bundle.success, 'Catalog record validation failed');
   signal.throwIfAborted();
   await stageCatalogObject(ctx.directory, manifest.bundle.sha256, transfer, signal);
   signal.throwIfAborted();
@@ -163,7 +197,16 @@ export async function installCatalogParts(
     now < manifest.expiresAt && now < keys.latest.expiresAt,
     'Catalog authority expired during installation',
   );
-  store.activate(channel, admitted, now);
+  store.activate(
+    channel,
+    admitted,
+    now,
+    installPrices(
+      bundle.data,
+      now,
+      ctx.qualifiedSeedManifestSha256 === manifest.identity.manifestSha256,
+    ),
+  );
   return manifest.identity;
 }
 
@@ -195,6 +238,31 @@ function currentState(ctx: CatalogInstallContext, snapshot: Snapshot) {
   );
   wireCheck(keys.latest.version === head.keySetVersion, 'Stored catalog trust changed');
   return { head, envelopes, keys };
+}
+
+/** Signed withdrawals apply even while the newest bundle is unavailable. */
+export function readCatalogExecutionAuthority(ctx: CatalogInstallContext) {
+  const snapshot = ctx.store.snapshot(ctx.policy.channel);
+  if (snapshot.head === undefined) return undefined;
+  const state = currentState(ctx, snapshot);
+  const latest =
+    snapshot.latest === undefined
+      ? undefined
+      : readStoredManifest(ctx, state.envelopes, snapshot.latest);
+  const active =
+    snapshot.active === undefined
+      ? undefined
+      : readStoredManifest(ctx, state.envelopes, snapshot.active);
+  const now = ctx.now();
+  return {
+    revocations: latest?.revocations ?? [],
+    active:
+      active === undefined ||
+      now < state.head.observedAt ||
+      !manifestRetainsAuthority(active, state.keys)
+        ? undefined
+        : { manifest: active.identity, admittedAt: snapshot.active?.installedAt ?? 0 },
+  };
 }
 
 async function readCurrentObject(

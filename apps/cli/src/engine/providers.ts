@@ -138,6 +138,17 @@ export function providerHasKey(
   }
 }
 
+/** A reviewed deployment owns its own credential check, including qualified no-key routes. */
+export function providerModelAvailable(
+  resolver: ProviderResolver,
+  provider: ProviderId,
+  model: string,
+): boolean {
+  return isBuiltInLlmProviderId(provider)
+    ? providerHasKey(resolver, provider)
+    : resolver.resolveProvider(provider, model)?.id === provider;
+}
+
 const RELAVIUM_PROVIDER_KEY_ENV_VARS = {
   anthropic: 'RELAVIUM_ANTHROPIC_API_KEY',
   openai: 'RELAVIUM_OPENAI_API_KEY',

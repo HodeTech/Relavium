@@ -325,12 +325,60 @@ export const signedCatalogHeads = sqliteTable(
   ],
 );
 
+/** Installed effective-rate candidates are keyed independently of the browsed catalog pin. */
+export const catalogPriceAdmissions = sqliteTable(
+  'catalog_price_admissions',
+  {
+    channel: signedCatalogChannel(),
+    deployment: text('deployment').notNull(),
+    manifestSha256: text('manifest_sha256').notNull(),
+    routeKey: text('route_key').notNull(),
+    candidateSha256: text('candidate_sha256').notNull(),
+    firstSeenAt: epochMs('first_seen_at').notNull(),
+    effectiveFrom: epochMs('effective_from').notNull(),
+    effectiveUntil: epochMs('effective_until'),
+    priceJson: text('price_json').notNull(),
+    baselineJson: text('baseline_json'),
+    meteredBuiltIn: integer('metered_built_in', { mode: 'boolean' }).notNull(),
+    bootstrapQualified: integer('bootstrap_qualified', { mode: 'boolean' }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.channel, t.deployment, t.effectiveFrom] }),
+    foreignKey({
+      columns: [t.channel, t.manifestSha256],
+      foreignColumns: [signedCatalogReceipts.channel, signedCatalogReceipts.sha256],
+    }),
+  ],
+);
+
+export const catalogPriceHistory = sqliteTable(
+  'catalog_price_history',
+  {
+    channel: signedCatalogChannel(),
+    deployment: text('deployment').notNull(),
+    routeKey: text('route_key').notNull(),
+    priceSha256: text('price_sha256').notNull(),
+    lastEffectiveAt: epochMs('last_effective_at').notNull(),
+    priceJson: text('price_json').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.channel, t.deployment, t.routeKey, t.priceSha256] }),
+    index('idx_catalog_price_history_recent').on(
+      t.channel,
+      t.deployment,
+      t.routeKey,
+      t.lastEffectiveAt,
+    ),
+  ],
+);
+
 /** One immutable request basis with an idempotent reservation and terminal charge. */
 export const routeSpendAttempts = sqliteTable(
   'route_spend_attempts',
   {
     invocationId: uuidPk().notNull(),
     ownerScopeSha256: text('owner_scope_sha256').notNull(),
+    usageSha256: text('usage_sha256'),
     billingScopeSha256: text('billing_scope_sha256').notNull(),
     provider: text('provider').notNull(),
     route: text('route').notNull(),
@@ -353,6 +401,7 @@ export const routeSpendAttempts = sqliteTable(
   (t) => [
     index('idx_route_spend_cap').on(t.unit, t.billingScopeSha256, t.status),
     index('idx_route_spend_owner').on(t.ownerScopeSha256, t.createdAt, t.invocationId),
+    uniqueIndex('idx_route_spend_usage').on(t.ownerScopeSha256, t.usageSha256),
     check(
       'route_spend_hash_lengths',
       sql`length(${t.ownerScopeSha256}) = 64 AND length(${t.billingScopeSha256}) = 64 AND length(${t.basisSha256}) = 64`,
@@ -376,6 +425,35 @@ export const routeSpendAttempts = sqliteTable(
         OR (${t.status} = 'uncertain' AND ${t.dispatchAt} IS NOT NULL AND ${t.realized} IS NULL AND ${t.finishedAt} IS NOT NULL AND ${t.outcomeJson} IS NOT NULL)
         OR (${t.status} = 'settled' AND ${t.dispatchAt} IS NOT NULL AND ${t.realized} IS NOT NULL AND ${t.finishedAt} IS NOT NULL AND ${t.outcomeJson} IS NOT NULL)`,
     ),
+  ],
+);
+
+/** A single possible charge permitted under an explicit unpriced exception. */
+export const routeUnpricedGrants = sqliteTable(
+  'route_unpriced_grants',
+  {
+    grantSha256: text('grant_sha256').primaryKey(),
+    invocationId: text('invocation_id').notNull(),
+    routeKey: text('route_key').notNull(),
+    provider: text('provider').notNull(),
+    route: text('route').notNull(),
+    model: text('model').notNull(),
+    maxInputTokens: integer('max_input_tokens').notNull(),
+    maxOutputTokens: integer('max_output_tokens').notNull(),
+    expiresAt: epochMs('expires_at').notNull(),
+    claimedAt: epochMs('claimed_at').notNull(),
+    status: text('status', { enum: ['claimed', 'released', 'uncertain'] }).notNull(),
+  },
+  (t) => [
+    check(
+      'route_unpriced_grant_identity',
+      sql`length(${t.grantSha256}) = 64 AND length(${t.routeKey}) = 64`,
+    ),
+    check(
+      'route_unpriced_grant_limits',
+      sql`${t.maxInputTokens} BETWEEN 1 AND 32768 AND ${t.maxOutputTokens} BETWEEN 1 AND 4096 AND ${t.expiresAt} > ${t.claimedAt}`,
+    ),
+    check('route_unpriced_grant_status', sql`${t.status} IN ('claimed', 'released', 'uncertain')`),
   ],
 );
 

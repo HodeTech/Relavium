@@ -20,6 +20,7 @@ import {
 } from '@relavium/shared/provider-definition';
 import type { EgressDeps } from '@relavium/db';
 
+import { ProviderRequestLimitError } from '../engine/validated-fetch.js';
 import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './approved-route.js';
 import { createProviderRouteTransport, ProviderRouteCapacityError } from './route-transport.js';
 import { prepareProviderRouteReview } from './route-preview.js';
@@ -86,9 +87,10 @@ export function buildProviderRouteAdapter(
   connection: AdmittedProviderRoute,
   model: string,
   deps?: EgressDeps,
+  maxRequestBytes?: number,
 ): LlmProvider | undefined {
   return connection.operation === 'generate'
-    ? buildRouteAdapter(connection, model, deps)
+    ? buildRouteAdapter(connection, model, deps, maxRequestBytes)
     : undefined;
 }
 
@@ -96,6 +98,7 @@ function buildRouteAdapter(
   connection: AdmittedProviderRoute,
   model: string,
   deps?: EgressDeps,
+  maxRequestBytes?: number,
 ): LlmProvider | undefined {
   const { route, definition, limits } = connection;
   const profile = resolveProviderProfile(definition, route.route, model);
@@ -125,6 +128,7 @@ function buildRouteAdapter(
         ? {}
         : { readCredential: connection.readCredential }),
       limits: {
+        ...(maxRequestBytes === undefined ? {} : { maxRequestBytes }),
         ...(limits?.max_concurrency === undefined
           ? {}
           : { maxConcurrency: limits.max_concurrency }),
@@ -157,6 +161,16 @@ function buildRouteAdapter(
       try {
         return await transport(...args);
       } catch (error) {
+        if (error instanceof ProviderRequestLimitError)
+          throw new LlmProviderError(
+            makeLlmError({
+              provider: route.provider,
+              kind: 'bad_request',
+              code: 'route_request_limit',
+              message:
+                'This request exceeds the approved route input limit. Shorten the prompt or choose a model with a larger reviewed limit.',
+            }),
+          );
         if (
           error instanceof ProviderRouteAdmissionError ||
           error instanceof ProviderRouteCapacityError
@@ -202,7 +216,7 @@ export interface ProbeSpendLease {
     outcome:
       | { readonly kind: 'unsent' | 'uncertain' }
       | { readonly kind: 'measured'; readonly usage: UsageEvidence },
-  ) => void;
+  ) => 'settled' | 'uncertain' | 'unsent';
 }
 
 export interface ProbeSpendRefusal {
@@ -337,6 +351,10 @@ export async function runProviderTextProbe(
       .join('');
     if (result.stopReason !== 'stop' || answer.trim().toLowerCase() !== 'ready')
       return { status: 'fail', reason: 'unexpected_response' };
+    const completedLease = lease;
+    lease = undefined;
+    if (completedLease?.finish({ kind: 'measured', usage: result.usage }) === 'uncertain')
+      return { status: 'fail', reason: 'outcome_unknown' };
     return {
       status: 'pass',
       elapsedMs: Math.round(performance.now() - started),

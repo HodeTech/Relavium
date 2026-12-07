@@ -128,8 +128,10 @@ import {
   createProviderResolver,
   providerEndpointContext,
   providerHasKey,
+  providerModelAvailable,
   type ProviderResolver,
 } from '../engine/providers.js';
+import { restoreSessionRouteExposure } from '../providers/route-spend-replay.js';
 import { createStandardEnvKeyPolicy } from '../engine/standard-env-policy.js';
 import {
   createNativePromptChannel,
@@ -1124,7 +1126,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           built.workOwner?.assertAdmitting();
           ownership?.surface.work.assertAdmitting();
           if (built.connectionNotice !== undefined) return built.connectionNotice;
-          return providerHasKey(providers, built.agent.provider) ? undefined : NO_USABLE_KEY_NOTICE;
+          return providerModelAvailable(providers, built.agent.provider, built.agent.model)
+            ? undefined
+            : NO_USABLE_KEY_NOTICE;
         };
         const initialKeyRefusal = sendGuard();
         if (!opts.open && initialKeyRefusal !== undefined) store.notice(initialKeyRefusal);
@@ -1844,6 +1848,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                   ),
             record,
             deferMissingKey: initialRestore,
+            recoveredRouteExposure: restoreSessionRouteExposure(opened.db, record.id),
             ...(restoreSignal === undefined ? {} : { mcpConnectSignal: restoreSignal }),
             messages: loaded.messages,
             now,

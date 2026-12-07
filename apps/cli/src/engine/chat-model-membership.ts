@@ -12,7 +12,12 @@ import {
   inspectProviderDraftSnapshot,
   ProviderDraftStorageError,
 } from '@relavium/db/provider-drafts';
-import { catalogModel, catalogModelIds, type BuiltInProviderId } from '@relavium/llm';
+import {
+  catalogModel,
+  catalogModelIds,
+  type BuiltInProviderId,
+  type ProviderId,
+} from '@relavium/llm';
 import { isBuiltInLlmProviderId, UsageModelSchema } from '@relavium/shared';
 import type { QualifiedModelReference } from '@relavium/shared/provider-definition';
 
@@ -26,7 +31,7 @@ import { KNOWN_PROVIDER_IDS } from './providers.js';
 
 export interface EntryModelSelection {
   readonly modelId: string;
-  readonly provider: BuiltInProviderId;
+  readonly provider: ProviderId;
 }
 
 type MembershipRow = {

@@ -238,7 +238,11 @@ describe('owned core round identity and authority (ADR-0102)', () => {
     expect(quote.kind).toBe('quoted');
     if (quote.kind !== 'quoted') throw new Error('missing quote');
     expect(
-      quote.quote.provenance.entries.map((entry) => entry.estimate.basis.outputTokensReservation),
+      quote.quote.provenance.entries.map((entry) =>
+        entry.estimate.kind === 'scoped_route'
+          ? undefined
+          : entry.estimate.basis.outputTokensReservation,
+      ),
     ).toEqual([70, 90]);
     const governor = new BudgetGovernor({
       budget: { max_cost_microcents: 1, on_exceed: 'pause_for_approval' },

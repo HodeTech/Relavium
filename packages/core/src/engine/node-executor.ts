@@ -164,6 +164,9 @@ export interface NodeReceiptContext {
 
 /** The context handed to a node executor for one dispatch of one vertex. */
 export interface NodeExecContext {
+  readonly scopedSpendOwner?: NonNullable<
+    import('./agent-turn.js').AgentTurnParams['scopedSpendOwner']
+  >;
   /**
    * Register a child before invoking it. Raw execute settlement ends this context's future receipt entry;
    * transferred children keep their own authority. Supplied by WorkflowEngine; absent on context doubles.
