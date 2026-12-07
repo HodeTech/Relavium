@@ -61,6 +61,7 @@ function homeModels(
 ) {
   const writes: Parameters<HomeModelsPort['writeDefault']>[] = [];
   let written: string | undefined;
+  let writtenEffort: ReturnType<HomeModelsPort['currentEffort']>;
   const port: HomeModelsPort = {
     load: () => ({ entries: [entry('claude-opus-4-8', 'anthropic')], refreshedAt: undefined }),
     refreshIfStale: () => Promise.resolve(undefined),
@@ -69,11 +70,12 @@ function homeModels(
       if (options.readFault === true) throw new Error('the config does not parse now');
       return options.override ?? written;
     },
-    currentEffort: () => 'medium',
+    currentEffort: () => writtenEffort ?? 'medium',
     writeDefault: (modelId, provider, effort) => {
       writes.push([modelId, provider, effort]);
       const result = options.write?.(modelId, provider, effort);
       written = modelId;
+      writtenEffort = effort;
       return result;
     },
   };

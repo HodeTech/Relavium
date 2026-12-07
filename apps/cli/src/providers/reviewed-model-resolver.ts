@@ -27,6 +27,26 @@ import {
   type ReviewedModelPrice,
 } from './route-spending.js';
 
+export interface ReviewedRouteInspection extends ProviderObservationKey {
+  readonly routeKey: string;
+  readonly draftRevision: number;
+  readonly definitionSha256: string;
+}
+
+function projectRouteInspection(
+  connection: ReturnType<typeof openReviewedRoute>,
+): ReviewedRouteInspection {
+  return {
+    providerUuid: connection.providerUuid,
+    routeId: connection.route.route,
+    routeKey: connection.routeKey,
+    draftRevision: connection.draftRevision,
+    definitionSha256: connection.definitionSha256,
+    approvalRevision: connection.approvalRevision,
+    bindingRevision: connection.keyBindingRevision ?? 0,
+  };
+}
+
 export interface ReviewedModelResolverOptions {
   readonly home: string;
   readonly cwd: string;
@@ -155,8 +175,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
     provider: ProviderId,
     route: string,
   ):
-    | (ProviderObservationKey & {
-        readonly routeKey: string;
+    | (ReviewedRouteInspection & {
         readonly modelPrices: (db: Db, now: number) => (model: string) => ReviewedModelPrice;
       })
     | undefined => {
@@ -164,11 +183,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
       const connection = openReviewedRoute(options, directory, provider, route);
       if (connection.credentialSource === 'environment') return undefined;
       return {
-        providerUuid: connection.providerUuid,
-        routeId: route,
-        routeKey: connection.routeKey,
-        approvalRevision: connection.approvalRevision,
-        bindingRevision: connection.keyBindingRevision ?? 0,
+        ...projectRouteInspection(connection),
         modelPrices: (db, now) => reviewedModelRateReader(connection, db, directory, now),
       };
     } catch (error) {
@@ -184,16 +199,11 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
   const inspectDiscovery = (
     provider: ProviderId,
     route: string,
-  ): ProviderObservationKey | undefined => {
+  ): ReviewedRouteInspection | undefined => {
     try {
       const connection = openReviewedRoute(options, directory, provider, route, 'discover');
       if (connection.credentialSource === 'environment') return undefined;
-      return {
-        providerUuid: connection.providerUuid,
-        routeId: route,
-        approvalRevision: connection.approvalRevision,
-        bindingRevision: connection.keyBindingRevision ?? 0,
-      };
+      return projectRouteInspection(connection);
     } catch (error) {
       if (
         error instanceof ProviderRouteAdmissionError ||

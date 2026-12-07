@@ -331,6 +331,10 @@ describe('the keyless journey', () => {
         'no key yet · Enter add one',
         'no key yet · Enter add one',
         'no key yet · Enter add one',
+        'Verified local catalog',
+        'OpenAI-compatible API',
+        'Custom HTTPS endpoint',
+        'TOML or YAML',
       ]);
 
       // 3. Close the setup (Esc): the draft is still `hello`, still unsent; a setup the person opened says nothing when it is closed (O13).

@@ -24,6 +24,7 @@ import {
 } from '../engine/providers.js';
 import type { StandardEnvKeyPolicy } from '../engine/standard-env-policy.js';
 import {
+  FIRST_RUN_SENTENCE,
   runNativeSetup,
   scrubSetupText,
   type NativeSetupResult,
@@ -33,6 +34,7 @@ import {
 } from '../onboarding/wizard.js';
 import {
   CONFIG_REWRITTEN_LINE,
+  FIRST_RUN_NOTE_TITLE,
   SETUP_NEXT_STEP,
   SETUP_SKIP_NOT_SAVED,
   setupClosedNotice,
@@ -485,6 +487,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     const pickFromList = () => {
       const connections = deps.portable?.list() ?? [];
       const prompts = firstRun ? skipEntry : entry;
+      if (firstRun) flow.note(FIRST_RUN_SENTENCE, FIRST_RUN_NOTE_TITLE);
       return prompts.select({
         // The popup's list reads as the first run's first screen (ADR-0146 §6, "one first screen, not two"); a card keeps its title.
         message: popup ? 'Which provider?' : 'Providers',

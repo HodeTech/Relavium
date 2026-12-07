@@ -408,6 +408,53 @@ describe('verified catalog install', () => {
       expect(calls).toBe(1);
       expect(tracker.cumulativeCostMicrocents).toBe(60);
       expect(history.readUsdExposure(holder)).toMatchObject([{ status: 'settled', realized: 60 }]);
+      const retirement = Math.max(Date.now(), clock) + 86_400_000;
+      const retirementDefinition = {
+        ...definition,
+        models: (definition.models ?? []).map((row) => ({
+          ...row,
+          retires_at: new Date(retirement).toISOString(),
+        })),
+      };
+      let dispatchClockReads: number | undefined;
+      const retiring = createGovernedRouteAdapter(
+        {
+          ...common,
+          definition: retirementDefinition,
+          definitionSha256: sha256(Buffer.from(canonicalJson(retirementDefinition), 'utf8')),
+          startConnection: (signal, start) => {
+            signal.throwIfAborted();
+            dispatchClockReads = 0;
+            try {
+              return start();
+            } finally {
+              dispatchClockReads = undefined;
+            }
+          },
+        },
+        'Lab/Model',
+        {
+          directory,
+          ownerScopeSha256: holder,
+          clock: () => {
+            if (dispatchClockReads === undefined) return clock;
+            dispatchClockReads += 1;
+            return dispatchClockReads === 1 ? clock : retirement;
+          },
+          uptimeMs: () => elapsed,
+          catalogProfile: profile,
+          transport,
+        },
+      );
+      if (retiring === undefined) throw new Error('No adapter for the scheduled model.');
+      const retirementChain = new FallbackChain(
+        [{ provider: retiring, model: 'Lab/Model', maxAttempts: 1 }],
+        { keyFor: () => '', costTracker: tracker, sleep: () => Promise.resolve() },
+      );
+      await expect(retirementChain.generate(request)).rejects.toThrow();
+      expect(calls).toBe(1);
+      expect(tracker.cumulativeCostMicrocents).toBe(60);
+
       clock -= 1;
       await expect(chain.generate(request)).rejects.toThrow();
       expect(calls).toBe(1);

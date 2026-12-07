@@ -10,6 +10,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import { withGlyphForm } from '../render/tui/glyphs.js';
 import { legend as legendText } from '../render/tui/legend.js';
 import { displayWidth } from '../render/tui/viewport.js';
@@ -373,6 +374,30 @@ describe('the second step in a chat (popup-models-step2-80x24.png)', () => {
     expect(
       guardedOf({ entry: entry(BUDGET), scope: 'home', canSaveDefault: false }),
     ).toBeUndefined();
+  });
+
+  it('discloses the exact destination, transcript and Notes on a reviewed route change', () => {
+    const destination = 'https://api.example.test:443/compatible/v1';
+    const selection: ModelPickerEntry = {
+      ...entry(OPENAI),
+      provider: 'example-api',
+      destination,
+      deployment: {
+        provider: 'example-api',
+        model: OPENAI,
+        route: 'secondary',
+        routeKey: 'a'.repeat(64),
+      },
+    };
+    for (const currentProvider of ['anthropic', 'example-api']) {
+      const form = scopeForm(facts({ entry: selection, currentProvider, notesForThisChat: true }));
+      const warning = form.radio?.options[0]?.warning;
+      expect(form.guarded).toBe(true);
+      expect(warning).toContain(
+        `Your messages and short tool receipts are sent to ${destination}.`,
+      );
+      expect(warning).toContain('Eligible project and global Notes may also be sent.');
+    }
   });
 
   it('a model of the same provider says nothing leaves; the model in force says what `This chat` does with it', () => {

@@ -40,6 +40,7 @@ import {
 } from '../engine/signed-catalog/catalog-profile.js';
 import { CLI_VERSION } from '../version.js';
 import type { AdmittedProviderRoute } from './approved-route.js';
+import { isProviderModelRetired } from './model-lifecycle.js';
 import {
   buildProviderRouteAdapter,
   type ProbeSpend,
@@ -135,9 +136,11 @@ export function createGovernedRouteAdapter(
       }),
     );
   };
-  const limits = connection.definition.models?.find(
+  const declaredModel = connection.definition.models?.find(
     (entry) => entry.id === model && (entry.route ?? 'default') === route,
-  )?.limits;
+  );
+  if (declaredModel === undefined) return undefined;
+  const limits = declaredModel.limits;
   const contextLimit = limits?.context_tokens;
   if (contextLimit === undefined) return undefined;
   // Portable profiles have no trusted tokenizer. Keep the serialized input within
@@ -377,6 +380,16 @@ export function createGovernedRouteAdapter(
                 ? undefined
                 : selectPriceView(connection, live, readView(), preparingOwner, dispatchAt);
             if (admitted === undefined || fingerprint(admitted) !== admittedPriceSha256) refuse();
+            // Check after the synchronous last price read, before recording native dispatch.
+            if (isProviderModelRetired(declaredModel, clock()))
+              throw new LlmProviderError(
+                makeLlmError({
+                  provider,
+                  kind: 'bad_request',
+                  code: 'model_retired',
+                  message: 'Choose another model. This model has retired on the approved route.',
+                }),
+              );
           },
           finish: (outcome) => {
             const finishedAt = clock();

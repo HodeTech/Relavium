@@ -119,6 +119,15 @@ function defaultProviderOf(
   }
 }
 
+function defaultDeploymentOf(models: ModelsSettingsPort): InForce['deployment'] {
+  try {
+    return models.defaultDeployment?.();
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    return undefined;
+  }
+}
+
 function notesForNewChatsOf(models: ModelsSettingsPort): boolean | undefined {
   try {
     return models.notesForNewChats?.();
@@ -545,7 +554,7 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
           current: marked?.modelId,
           currentProvider,
           currentDeployment: inForce.deployment,
-          defaultDeployment: models.defaultDeployment?.(),
+          defaultDeployment: defaultDeploymentOf(models),
           defaultProvider:
             models.scope === 'home'
               ? currentProvider

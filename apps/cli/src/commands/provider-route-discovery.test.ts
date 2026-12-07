@@ -17,6 +17,7 @@ import { loadResolvedConfig } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
 import { projectModelKey, readProjectModelDefault } from '../config/project-model-default.js';
 import { createProviderResolver } from '../engine/providers.js';
+import { readReviewedModelChoices } from '../engine/reviewed-model-catalog-view.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from '../providers/approved-route.js';
 import { readProviderDefinition } from '../providers/definition-file.js';
 import { buildProviderRouteAdapter, runProviderTextProbe } from '../providers/route-adapter.js';
@@ -512,6 +513,33 @@ allow_operations = ["bind", "discover"]
       const resolver = createProviderResolver({}, undefined, {
         reviewedRoutes: { home, cwd: workspace, bindingPolicy: policyFile },
       });
+      const currentInspection = resolver.inspectReviewedRoute?.(provider, 'default');
+      if (currentInspection === undefined) throw new Error('Expected a reviewed route.');
+      const pickerDb = openReadOnlyClient(join(directory, 'history.db'));
+      try {
+        const localModel = (providers: Parameters<typeof readReviewedModelChoices>[1]) =>
+          readReviewedModelChoices(pickerDb.db, providers, Date.now()).find(
+            (row) => row.modelId === model && row.routeId === 'default',
+          );
+        expect(localModel(resolver)).toMatchObject({
+          available: true,
+          destination: `http://127.0.0.1:${address.port}/v1`,
+          deployment: { routeKey: route.routeKey },
+        });
+        const moved = localModel({
+          inspectReviewedRoute: () => ({
+            ...currentInspection,
+            routeKey: 'b'.repeat(64),
+            approvalRevision: currentInspection.approvalRevision + 1,
+          }),
+        });
+        expect(moved?.available).toBe(false);
+        expect(moved?.deployment).toBeUndefined();
+        expect(moved?.destination).toBeUndefined();
+      } finally {
+        pickerDb.sqlite.close();
+      }
+
       const governed = resolver.resolveProvider(provider, model);
       if (governed === undefined) throw new Error('The approved and priced model did not resolve.');
       await expect(governed.generate(req, ambient)).rejects.toMatchObject({

@@ -509,8 +509,9 @@ export function dataLeavesWarning(
   to: string,
   providerName: (id: string) => string,
   sharesNotes = false,
+  destination?: string,
 ): string | undefined {
-  if (from === to) return undefined;
+  if (from === to && destination === undefined) return undefined;
   const target = scrubPopupText(providerName(to));
   const origin = from === undefined ? undefined : scrubPopupText(providerName(from));
   const move =
@@ -523,7 +524,9 @@ export function dataLeavesWarning(
         : `New chats move from ${origin} to ${target}.`;
   const data =
     where === 'this-chat' ? 'Your messages and short tool receipts' : 'Your messages in them';
-  return `${move} ${data} are sent to ${target}.${sharesNotes ? ' Eligible project and global Notes may also be sent.' : ''}`;
+  const recipient = destination === undefined ? target : scrubPopupText(destination);
+  const heading = from === to ? '' : move + ' ';
+  return `${heading}${data} are sent to ${recipient}.${sharesNotes ? ' Eligible project and global Notes may also be sent.' : ''}`;
 }
 
 /** What `This chat` does with the model chosen: switch to it, set its tier, or, for the model in force with no tier, nothing. */
@@ -550,18 +553,26 @@ function sameScopeModel(facts: ScopeFacts): boolean {
 export function scopeForm(facts: ScopeFacts): PopupForm {
   const tabs = tiersField(facts);
   const summary = summaryOf(facts.entry, facts.providerName);
-  const routeWarning = (deployment: ModelChoice['deployment']): string | undefined =>
+  const changedDestination = (deployment: ModelChoice['deployment']): string | undefined =>
     facts.entry.deployment === undefined || deployment?.routeKey === facts.entry.deployment.routeKey
       ? undefined
-      : `Messages can be sent to ${scrubPopupText(facts.entry.destination ?? facts.entry.deployment.route)}.`;
+      : (facts.entry.destination ?? facts.entry.deployment.route);
+  const warnForFutureChats = dataLeavesWarning(
+    'new-chats',
+    facts.defaultProvider,
+    facts.entry.provider,
+    facts.providerName,
+    facts.notesForNewChats,
+    changedDestination(facts.defaultDeployment),
+  );
   // Another provider (or one not known to be the same), for this chat or, where the form can save the default, for the chats to come: the
   // form sends data elsewhere, so its `Enter` is guarded (`PopupForm.guarded`).
   const moves =
     facts.currentProvider !== facts.entry.provider ||
-    routeWarning(facts.currentDeployment) !== undefined ||
+    changedDestination(facts.currentDeployment) !== undefined ||
     ((facts.scope === 'home' || facts.canSaveDefault) &&
       (facts.defaultProvider !== facts.entry.provider ||
-        routeWarning(facts.defaultDeployment) !== undefined));
+        changedDestination(facts.defaultDeployment) !== undefined));
   const guarded = moves ? { guarded: true as const } : {};
   const additional: PopupFormOption[] = [
     ...(facts.canSaveProject === true
@@ -570,7 +581,7 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
             id: SCOPE_PROJECT,
             label: 'This project',
             detail: 'default for new chats in this project',
-            warning: routeWarning(facts.defaultDeployment),
+            warning: warnForFutureChats,
           },
         ]
       : []),
@@ -580,7 +591,7 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
             id: SCOPE_NEXT,
             label: 'Next chat only',
             detail: 'leave saved defaults as they are',
-            warning: routeWarning(facts.defaultDeployment),
+            warning: warnForFutureChats,
           },
         ]
       : []),
@@ -590,14 +601,7 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
       kind: 'form',
       summary,
       tabs,
-      warning:
-        dataLeavesWarning(
-          'new-chats',
-          facts.defaultProvider,
-          facts.entry.provider,
-          facts.providerName,
-          facts.notesForNewChats,
-        ) ?? routeWarning(facts.defaultDeployment),
+      warning: warnForFutureChats,
       ...(additional.length === 0
         ? {}
         : {
@@ -619,27 +623,21 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
     detail: thisChatDetail(facts, tabs !== undefined),
     warning: sameScopeModel(facts)
       ? undefined
-      : (dataLeavesWarning(
+      : dataLeavesWarning(
           'this-chat',
           facts.currentProvider,
           facts.entry.provider,
           facts.providerName,
           facts.notesForThisChat,
-        ) ?? routeWarning(facts.currentDeployment)),
+          changedDestination(facts.currentDeployment),
+        ),
   };
   const newChats: PopupFormOption = {
     id: SCOPE_NEW_CHATS,
     label: 'New chats',
     detail: 'saves it as your default; this chat stays',
     // The chats to come start on the other provider: said as the Home says it (it is the scope a provider change opens on).
-    warning:
-      dataLeavesWarning(
-        'new-chats',
-        facts.defaultProvider,
-        facts.entry.provider,
-        facts.providerName,
-        facts.notesForNewChats,
-      ) ?? routeWarning(facts.defaultDeployment),
+    warning: warnForFutureChats,
   };
   return {
     kind: 'form',

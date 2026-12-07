@@ -3098,6 +3098,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         );
       };
       const openAutomaticSetup = (): void => {
+        if (!keyless) return;
         automaticSetupStarted = true;
         const operation = () => openProviders('automatic');
         // Admission is synchronous: `enter` throws when the owner has stopped admitting before the Home's input was sealed, and this runs
@@ -3121,7 +3122,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         !automaticSetupStarted &&
         !waitingForRoom &&
         !homeInputSealed &&
-        keyless &&
         deps.firstRunSetup !== 'off' &&
         deps.openPermissions !== true &&
         globalConfig?.preferences?.first_run_setup_skipped !== true;

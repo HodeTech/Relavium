@@ -6,7 +6,7 @@ import {
   type WorkflowDefinition,
   type WorkflowIssue,
 } from '@relavium/core';
-import type { EgressWorkOptions, ProviderObservationKey, ProviderStore } from '@relavium/db';
+import type { EgressWorkOptions, ProviderStore } from '@relavium/db';
 import {
   createCustomOpenAiProvider,
   defaultProviders,
@@ -40,6 +40,7 @@ import { createValidatedFetch, type FetchLike } from './validated-fetch.js';
 import {
   createReviewedModelResolver,
   type ReviewedModelResolverOptions,
+  type ReviewedRouteInspection,
 } from '../providers/reviewed-model-resolver.js';
 
 /**
@@ -64,15 +65,14 @@ export interface ProviderResolver {
     id: ProviderId,
     route: string,
   ) =>
-    | (ProviderObservationKey & {
-        readonly routeKey: string;
+    | (ReviewedRouteInspection & {
         readonly modelPrices?: (db: Db, now: number) => (model: string) => ReviewedModelPrice;
       })
     | undefined;
   readonly inspectReviewedDiscoveryRoute?: (
     id: ProviderId,
     route: string,
-  ) => ProviderObservationKey | undefined;
+  ) => ReviewedRouteInspection | undefined;
   readonly inspectModelEffort?: (
     selected: ReviewedModelDeployment,
   ) => readonly import('@relavium/shared').ReasoningEffort[];

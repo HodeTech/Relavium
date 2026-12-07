@@ -7,6 +7,7 @@ import {
 
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { isProviderModelRetired } from '../providers/model-lifecycle.js';
+import type { ReviewedRouteInspection } from '../providers/reviewed-model-resolver.js';
 import { reviewedModelEffortTiers } from '../providers/route-adapter.js';
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
@@ -41,15 +42,25 @@ export function readReviewedModelChoices(
       const reviewed =
         approval?.draftRevision === draft.revision &&
         (approval.authority.kind === 'interactive' || approval.authority.expiresAt > now);
-      const key =
-        reviewed && lifecycle.state === 'enabled' ? inspection(definition.id, routeId) : undefined;
-      const destination =
-        key === undefined ? undefined : prepareProviderRouteReview(definition, routeId)?.origin;
-      const listingKey =
-        key ??
-        (reviewed && lifecycle.state === 'enabled'
-          ? providers.inspectReviewedDiscoveryRoute?.(definition.id, routeId)
-          : undefined);
+      const route =
+        reviewed && lifecycle.state === 'enabled'
+          ? prepareProviderRouteReview(definition, routeId)
+          : undefined;
+      const matchesSnapshot = (current: ReviewedRouteInspection | undefined): boolean =>
+        current !== undefined &&
+        current.routeId === routeId &&
+        current.routeKey === route?.routeKey &&
+        current.approvalRevision === approval?.revision &&
+        current.draftRevision === draft.revision &&
+        current.definitionSha256 === draft.definitionSha256;
+      const current = route === undefined ? undefined : inspection(definition.id, routeId);
+      const key = matchesSnapshot(current) ? current : undefined;
+      const destination = key === undefined ? undefined : route?.target;
+      const discovery =
+        route === undefined || key !== undefined
+          ? undefined
+          : providers.inspectReviewedDiscoveryRoute?.(definition.id, routeId);
+      const listingKey = key ?? (matchesSnapshot(discovery) ? discovery : undefined);
       const account = listingKey === undefined ? undefined : observations.load(listingKey);
       const prices = key?.modelPrices?.(db, now);
       const accountById = new Map(account?.models.map((model) => [model.id, model]));

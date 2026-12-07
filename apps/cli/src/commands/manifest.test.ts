@@ -160,12 +160,14 @@ describe('command manifest (ADR-0056)', () => {
     }
   });
 
-  it('the destructive annotation marks credential removal, legacy media maintenance and revoking remembered commands', () => {
+  it('the destructive annotation marks credential removal, provider lifecycle, media maintenance and permission revocation', () => {
     const destructive = COMMAND_MANIFEST.filter((entry) => entry.effect === 'destructive');
     expect(destructive.map((entry) => entry.id)).toEqual([
       'media.prune-temporaries',
       'provider.remove-key',
       'permissions.revoke',
+      'provider.disable',
+      'provider.remove',
     ]);
   });
 });

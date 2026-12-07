@@ -252,7 +252,7 @@ describe('retained catalog credential changes', () => {
     const keyless = await settledRows();
     expect(openai(keyless).length).toBeGreaterThan(0);
     expect(
-      openai(keyless).every((row) => row.enabled === false && row.reason === 'no key for OpenAI'),
+      openai(keyless).every((row) => row.enabled === true && row.reason === 'no key for OpenAI'),
     ).toBe(true);
     const firstView = host.getSnapshot();
     const reads = f.get.mock.calls.length;
@@ -262,7 +262,7 @@ describe('retained catalog credential changes', () => {
     f.policy.allowForInvocation('openai');
     open();
     const second = await settledRows();
-    expect(openai(second).some((row) => row.enabled !== false)).toBe(true);
+    expect(openai(second).some((row) => row.reason === undefined)).toBe(true);
     expect(f.authorizations).toEqual([`Bearer ${first}`]);
     const secondView = host.getSnapshot();
     const afterRefresh = f.get.mock.calls.length;
@@ -273,7 +273,7 @@ describe('retained catalog credential changes', () => {
     open();
     const third = await settledRows();
     expect(
-      openai(third).every((row) => row.enabled === false && row.reason === 'no key for OpenAI'),
+      openai(third).every((row) => row.enabled === true && row.reason === 'no key for OpenAI'),
     ).toBe(true);
     expect(f.authorizations).toHaveLength(1);
     host.dispose();
