@@ -27,7 +27,10 @@ import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import { isInteractiveTerminal } from '../process/output-mode.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
 import { inspectProviderBindingPolicy } from '../providers/binding-policy.js';
-import { containsProviderCredentialText } from '../providers/definition-text-safety.js';
+import {
+  containsCredentialText,
+  containsProviderCredentialText,
+} from '../providers/definition-text-safety.js';
 import {
   parseDraftVersion,
   providerKeyRegistryScope,
@@ -352,7 +355,13 @@ export async function providerRouteKeyCommand(
 ): Promise<ExitCode> {
   const provider = CustomProviderIdentitySchema.safeParse(input.positionals[0]);
   const route = ProviderRouteIdSchema.safeParse(input.options['route'] ?? 'default');
-  if (!provider.success || !route.success) return keyOutcome(ctx, action, 'invalid_definition');
+  if (
+    !provider.success ||
+    !route.success ||
+    containsCredentialText(provider.data) ||
+    containsCredentialText(route.data)
+  )
+    return keyOutcome(ctx, action, 'invalid_definition');
   const subject = { provider: provider.data, route: route.data };
   const policyPath = input.options['bindingPolicy'];
   const rawDraftVersion = input.options['ifDraft'];

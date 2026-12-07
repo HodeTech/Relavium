@@ -11,6 +11,7 @@ import { databaseLocation, rememberDatabaseLocation } from './database-file-iden
 import {
   hasOwnedClient,
   isOwnedStorageFailure,
+  openOwnedExistingSqlite,
   rememberOwnedClient,
   transferStorageFailure,
   withOwnedFilesystem,
@@ -113,9 +114,7 @@ export function openReadOnlyClient(path: string): DbClient {
   }
   let opened: Database.Database | undefined;
   try {
-    opened = withOwnedSqlite(
-      () => new Database(path, { readonly: true, fileMustExist: true, timeout: 250 }),
-    );
+    opened = openOwnedExistingSqlite(path, { readonly: true, timeout: 250 });
     syncHistoryCheckpoints(opened, path);
     const db = drizzle(opened, { schema });
     rememberOwnedClient(db, opened);
@@ -152,7 +151,7 @@ export function openExistingRegistryWriter(
       path,
     );
   }
-  const sqlite = withOwnedSqlite(() => new Database(path, { fileMustExist: true, timeout: 0 }));
+  const sqlite = openOwnedExistingSqlite(path, { timeout: 0 });
   const close = (): void => {
     if (sqlite.open) sqlite.close();
   };

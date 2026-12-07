@@ -258,6 +258,56 @@ describe('provider draft updates', () => {
   });
 });
 
+it.each([
+  { recorded: true, code: 1, status: 'failed', reason: 'invalid_saved_draft' },
+  { recorded: false, code: 2, status: 'refused', reason: 'draft_not_found' },
+])(
+  'classifies a missing draft table for replacement when recorded=$recorded',
+  async ({ recorded, code, status, reason }) => {
+    writeFileSync(join(cwd, 'fixture.toml'), toml);
+    expect((await invoke('import', 'fixture.toml')).code).toBe(0);
+    const original = readProviderDefinition('fixture.toml', cwd);
+    if (!original.valid) throw new Error('Expected a validated fixture.');
+    const client = createClient(join(cwd, '.relavium', 'history.db'));
+    try {
+      client.sqlite.exec('DROP TABLE provider_definition_drafts');
+      if (!recorded) client.sqlite.exec('DELETE FROM __drizzle_migrations');
+    } finally {
+      client.sqlite.close();
+    }
+    const result = await invoke('import', 'fixture.toml', true, {
+      replace: '1:' + original.definitionSha256,
+    });
+    expect(result).toMatchObject({ code, err: '' });
+    expect(JSON.parse(result.out)).toMatchObject({ status, reason });
+    const inspection = await invoke('explain', 'example-ai');
+    expect(inspection.code).toBe(code);
+    expect(JSON.parse(inspection.out)).toMatchObject({ status, reason });
+  },
+);
+
+it('classifies partial registry damage before checking legacy provider collisions', async () => {
+  writeFileSync(join(cwd, 'fixture.toml'), toml);
+  expect((await invoke('import', 'fixture.toml')).code).toBe(0);
+  const original = readProviderDefinition('fixture.toml', cwd);
+  if (!original.valid) throw new Error('Expected a validated fixture.');
+  const client = createClient(join(cwd, '.relavium', 'history.db'));
+  try {
+    client.sqlite.exec('PRAGMA foreign_keys = OFF');
+    client.sqlite.exec('DROP TABLE llm_providers');
+  } finally {
+    client.sqlite.close();
+  }
+  const result = await invoke('import', 'fixture.toml', true, {
+    replace: '1:' + original.definitionSha256,
+  });
+  expect(result).toMatchObject({ code: 1, err: '' });
+  expect(JSON.parse(result.out)).toMatchObject({
+    status: 'failed',
+    reason: 'invalid_saved_draft',
+  });
+});
+
 it('omits a credential-shaped identifier removed from an earlier schema-valid draft', async () => {
   writeFileSync(join(cwd, 'fixture.toml'), toml);
   const initial = await invoke('import', 'fixture.toml');
@@ -392,6 +442,22 @@ routes:
     const human = await explain('example-ai/' + model, {}, false);
     expect(human.out).not.toContain('\u2028');
     expect(human.out).toContain('Team/Model' + String.fromCharCode(92) + 'u2028Suffix');
+  });
+
+  it('classifies an incomplete migration journal as saved registry damage', async () => {
+    const file = join(cwd, '.relavium', 'history.db');
+    const client = createClient(file);
+    try {
+      client.sqlite.exec('CREATE TABLE __drizzle_migrations (id INTEGER)');
+    } finally {
+      client.sqlite.close();
+    }
+    const outcome = await explain('example-ai/Team/Model-1');
+    expect(outcome).toMatchObject({ code: 1, err: '' });
+    expect(JSON.parse(outcome.out)).toMatchObject({
+      status: 'failed',
+      reason: 'invalid_saved_draft',
+    });
   });
 
   it('does not borrow shipped metadata from another provider or create a local registry', async () => {

@@ -139,6 +139,22 @@ describe.skipIf(process.platform === 'win32')('custom provider key custody', () 
     expect(createOsKeychainStore).not.toHaveBeenCalled();
   });
 
+  it.each(['provider', 'route'])(
+    'omits a credential-shaped %s from machine refusals',
+    async (field) => {
+      const synthetic = 'sk-' + 'fixtureonlyabcdefghi';
+      const result = await invoke(
+        'provider.remove-key',
+        field === 'provider' ? synthetic : provider,
+        { route: field === 'route' ? synthetic : 'adopted', force: true, ifDraft: 'invalid' },
+      );
+      expect(result).toMatchObject({ code: 2, outcome: { reason: 'invalid_definition' } });
+      expect(JSON.stringify(result.outcome)).not.toContain(synthetic);
+      expect(result.outcome).not.toHaveProperty(field);
+      expect(createOsKeychainStore).not.toHaveBeenCalled();
+    },
+  );
+
   it('keeps the previous key until readback and never places key values in the registry', async () => {
     await invoke('provider.import', 'provider.toml');
     await approve();

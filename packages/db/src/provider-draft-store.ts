@@ -225,11 +225,18 @@ function tableExists(db: Db | TxDb, table: string): boolean {
   );
 }
 
+function requireTableColumns(db: Db | TxDb, table: string, required: readonly string[]): void {
+  const names = db.all<{ name: string }>(sql`SELECT name FROM pragma_table_info(${table})`);
+  const available = new Set(names.map(({ name }) => name));
+  if (required.some((name) => !available.has(name))) throw new ProviderDraftStorageError();
+}
+
 // These are the strictly increasing Drizzle journal timestamps for migrations 0031 and 0032.
 const DRAFT_MIGRATION = 1796589842809;
 const ROUTE_APPROVAL_MIGRATION = 1796592989549;
 
 function recordedMigration(db: Db | TxDb, introducedAt: number): boolean {
+  requireTableColumns(db, '__drizzle_migrations', ['created_at']);
   return (
     db.get(sql`SELECT 1 FROM __drizzle_migrations WHERE created_at >= ${introducedAt} LIMIT 1`) !==
     undefined
@@ -237,7 +244,14 @@ function recordedMigration(db: Db | TxDb, introducedAt: number): boolean {
 }
 
 function hasApprovalTable(db: Db | TxDb): boolean {
-  if (tableExists(db, 'provider_route_approvals')) return true;
+  if (tableExists(db, 'provider_route_approvals')) {
+    requireTableColumns(
+      db,
+      'provider_route_approvals',
+      Object.values(getTableColumns(providerRouteApprovals)).map(({ name }) => name),
+    );
+    return true;
+  }
   // A staged draft needs an initialized journal. Another import cannot
   // repair a table whose migration was already marked as applied.
   if (!tableExists(db, '__drizzle_migrations') || recordedMigration(db, ROUTE_APPROVAL_MIGRATION))
@@ -245,17 +259,26 @@ function hasApprovalTable(db: Db | TxDb): boolean {
   return false;
 }
 
-function currentDraft(db: Db | TxDb, provider: string): ProviderDraft | undefined {
+function currentDraftRow(db: Db | TxDb, provider: string): DraftRow | undefined {
   if (!tableExists(db, 'provider_definition_drafts')) {
     if (tableExists(db, '__drizzle_migrations') && recordedMigration(db, DRAFT_MIGRATION))
       throw new ProviderDraftStorageError();
     return undefined;
   }
-  const row = db
+  requireTableColumns(
+    db,
+    'provider_definition_drafts',
+    Object.values(getTableColumns(providerDefinitionDrafts)).map(({ name }) => name),
+  );
+  return db
     .select(draftColumns)
     .from(providerDefinitionDrafts)
     .where(eq(providerDefinitionDrafts.providerId, provider))
     .get();
+}
+
+function currentDraft(db: Db | TxDb, provider: string): ProviderDraft | undefined {
+  const row = currentDraftRow(db, provider);
   return row === undefined ? undefined : readDraft(row);
 }
 
@@ -357,17 +380,15 @@ function prepareDraftWrite(
     db.transaction(
       (tx): StageProviderDraftResult => {
         if (verifyRegistry?.() === false) return { kind: 'registry_changed' };
+        const existing = currentDraftRow(tx, providerId);
+        if (existing === undefined && expected !== undefined) return { kind: 'draft_not_found' };
+        requireTableColumns(tx, 'llm_providers', ['id', 'name']);
         const legacy = tx
           .select({ id: llmProviders.id })
           .from(llmProviders)
           .where(eq(llmProviders.name, providerId))
           .get();
         if (legacy !== undefined) return { kind: 'legacy_provider' };
-        const existing = tx
-          .select(draftColumns)
-          .from(providerDefinitionDrafts)
-          .where(eq(providerDefinitionDrafts.providerId, providerId))
-          .get();
         if (existing !== undefined) {
           const draft = readDraft(existing);
           if (
@@ -392,7 +413,6 @@ function prepareDraftWrite(
             .sort();
           return { kind: 'updated', draft: updated, removedRoutes };
         }
-        if (expected !== undefined) return { kind: 'draft_not_found' };
         const row = {
           providerId,
           schemaVersion: definition.data.schema_version,
