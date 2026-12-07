@@ -116,6 +116,13 @@ export function withMcpAuthorityDatabase<T>(
       const readIdentity = sqlite.prepare(
         'SELECT identity, version FROM mcp_identity WHERE singleton = 1',
       );
+      const approvedRegistrationAttachments = sqlite.prepare(
+        'SELECT subject, revision, state, payload, recorded_at AS recordedAt FROM mcp_decisions row ' +
+          "WHERE kind = 'attachment' AND state = 'approved' AND json_extract(payload, '$.registrationName') = ? " +
+          "AND json_extract(payload, '$.registrationSource') = 'operator' " +
+          'AND NOT EXISTS (SELECT 1 FROM mcp_decisions newer WHERE newer.kind = row.kind ' +
+          'AND newer.subject = row.subject AND newer.revision > row.revision) LIMIT 513',
+      );
       const latest = sqlite.prepare(
         'SELECT revision, state, payload, recorded_at AS recordedAt FROM mcp_decisions ' +
           'WHERE kind = ? AND subject = ? ORDER BY revision DESC LIMIT 1',
@@ -155,6 +162,28 @@ export function withMcpAuthorityDatabase<T>(
       verify();
       return operation({
         read,
+        operatorRegistrationAttachments<Value>(
+          name: string,
+          schema: McpDecisionSubject<Value>['schema'],
+        ) {
+          verify();
+          const rows = approvedRegistrationAttachments.all(name);
+          if (rows.length > 512) throw new McpAuthorityDatabaseError('unavailable');
+          return rows.map((row: unknown) => {
+            if (
+              typeof row !== 'object' ||
+              row === null ||
+              !('subject' in row) ||
+              typeof row.subject !== 'string' ||
+              !digest.test(row.subject)
+            )
+              throw new McpAuthorityDatabaseError('unavailable');
+            const parsed = decisionRow(row);
+            const payload = schema.safeParse(JSON.parse(parsed.payload));
+            if (!payload.success) throw new McpAuthorityDatabaseError('unavailable');
+            return { ...parsed, subject: row.subject, payload: payload.data };
+          });
+        },
         admit<Value>(operation: () => Value): Value {
           if (insert === undefined) throw new McpAuthorityDatabaseError('unavailable');
           return sqlite
@@ -199,6 +228,10 @@ export function withMcpAuthorityDatabase<T>(
 export interface McpAuthorityDatabase {
   admit<T>(operation: () => T): T;
   read<T>(subject: McpDecisionSubject<T>): McpAuthorityDecision<T> | undefined;
+  operatorRegistrationAttachments<T>(
+    name: string,
+    schema: McpDecisionSubject<T>['schema'],
+  ): readonly (McpAuthorityDecision<T> & { readonly subject: string })[];
   append<T>(
     subject: McpDecisionSubject<T>,
     expectedRevision: number,
