@@ -305,6 +305,38 @@ Step 2 continues with provider and model identity, history and defaults, and
 the settled authoring facts port. Protocol qualification and spend admission
 still govern runtime enablement.
 
+#### Draft revision and model inspection checkpoint — 2026-12-07
+
+`cf121e5e9` added conditional draft replacement and read-only qualified
+model inspection. Review corrections landed in `fac05a84b` and
+`bb22e0ab6`. The [CLI command contract](../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands-proposed)
+owns revision tokens, former-route cleanup, exact model spelling and
+structured outcomes. The [registry specification](../../reference/shared-core/provider-and-model-resolution.md)
+owns draft and route authority.
+
+Two independent rounds covered transaction and compatibility behavior,
+operator experience, and separate D64 security sittings. The final
+targeted D64 recheck cleared the schema, identifier and owned-open
+boundary corrections. The exact tree passed workspace lint, type checks
+and tests, the complete build and bundle closure with 149 outputs.
+CLI tests reported 32,575 passes and 83 skips. The physical storage and
+command checks used synthetic local state.
+
+Two packaged CLI writers contending on one version yielded one accepted
+revision and one refusal. Restoring identical definition bytes kept the
+earlier version stale. A pathname swap while waiting for the previous
+registry lock left both registry revisions unchanged. Cancelling under
+contention left the approval and definition intact. A controlled failure
+at the actual driver's missing-parent check was projected as a typed
+operational result by both entry points. Former-route cleanup tests used
+a fake keychain and enforced the reviewed draft revision after a route was
+restored. Power-loss durability continues to rely on the qualified writer
+and the separate platform evidence above.
+
+Step 2 continues with the authoring, history and session identity migration.
+The MCP architecture was accepted independently in `dda07d065`. MVP-7/D90
+still gates built-in network activation.
+
 ### Units and dependencies
 
 V1–V7 are the coverage areas of MVP-9. Each area has vertical acceptance
