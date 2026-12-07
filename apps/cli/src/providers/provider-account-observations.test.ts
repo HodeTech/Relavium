@@ -76,7 +76,7 @@ describe('provider-owned account observations', () => {
       observedAt,
       remainingCredits: '0.0000',
       dailyRemainingTokens: 24_999_995,
-      dailyResetAt: '2026-12-08T00:00:00Z',
+      dailyResetAt: '2026-12-08T00:00:00.000Z',
     });
     expect(
       evrenAccountObservation(
@@ -88,6 +88,15 @@ describe('provider-owned account observations', () => {
         observedAt,
       ),
     ).toEqual({ observedAt, dailyRemainingTokens: 0 });
+    expect(
+      evrenAccountObservation(
+        {
+          remaining_cr: '2.5',
+          daily_reset_at: '2026-12-08T00:00:00+24:00',
+        },
+        observedAt,
+      ),
+    ).toEqual({ observedAt, remainingCredits: '2.5' });
     expect(evrenAccountObservation({ daily_remaining_tokens: null }, observedAt)).toBeUndefined();
   });
 

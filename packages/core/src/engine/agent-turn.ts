@@ -2725,6 +2725,7 @@ async function driveAgentTurn(
               model: info.model,
               round: coverageRound,
               chainAttempt: ++coverageAttempt,
+              ...(info.scopedSpend?.providerManaged === true ? { providerManaged: true } : {}),
             });
           },
         }),

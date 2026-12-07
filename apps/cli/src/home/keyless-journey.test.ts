@@ -460,9 +460,11 @@ it.skipIf(process.platform === 'win32').each([
       const rows = visibleRows(currentStep(frame).state);
       for (const model of definition.models ?? [])
         expect(rows.some((row) => row.label === model.id)).toBe(true);
-      expect(
-        rows.some((row) => row.reason?.includes('credit tariff and usage verification required')),
-      ).toBe(true);
+      expect(rows.some((row) => row.reason?.includes('credit tariff'))).toBe(false);
+      const publishedRows = rows.filter((row) =>
+        definition.models?.some(({ id }) => id === row.label),
+      );
+      expect(publishedRows.some((row) => row.enabled !== false)).toBe(modelLess !== true);
       expect(rows.some((row) => /gpt-|claude-|gemini-|^auto$|^dots-ocr$/u.test(row.label))).toBe(
         false,
       );

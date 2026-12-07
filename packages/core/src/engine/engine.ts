@@ -1085,6 +1085,7 @@ class RunExecution {
           nodeId: draft.nodeId,
           model: draft.model,
           invocation,
+          ...(draft.providerManaged === true ? { providerManaged: true } : {}),
         });
         if (acknowledgement.kind !== 'persisted')
           throw new DurableAppendNotPersistedError(acknowledgement);
@@ -3813,6 +3814,10 @@ class RunExecution {
             ...(this.#inlineSessionId === undefined
               ? {}
               : { inlineSessionId: this.#inlineSessionId }),
+            ...(this.#plan.budget?.strict_cost_cap === true ||
+            (this.#plan.budget?.max_cost_microcents ?? 0) > 0
+              ? { requiresVerifiedPricing: true }
+              : {}),
             ...(this.#plan.budget?.credit_caps === undefined
               ? {}
               : { creditCaps: this.#plan.budget.credit_caps }),

@@ -243,7 +243,7 @@ export function errorRecoveryHint(
   switch (code) {
     case 'provider_rate_limit':
       if (message === 'The provider reported a credit or account usage limit.')
-        return 'Check Account usage in /providers. Add credit, wait for your provider’s reset, or switch model with /models.';
+        return 'Check Account usage from Home (/providers). Add credit, wait for your provider’s reset, or switch model with /models.';
       if (
         message ===
         'The provider reported a request limit. The request outcome could not be confirmed.'

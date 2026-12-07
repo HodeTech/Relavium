@@ -9,6 +9,7 @@ import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { isProviderModelRetired } from '../providers/model-lifecycle.js';
 import type { ReviewedRouteInspection } from '../providers/reviewed-model-resolver.js';
 import { reviewedModelEffortTiers } from '../providers/route-adapter.js';
+import { qualifiesForUsdChatCap } from '../providers/route-spending.js';
 import { prepareProviderRouteReview, previewProviderRoute } from '../providers/route-preview.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import type { ModelPickerEntry } from './model-catalog-view.js';
@@ -101,9 +102,10 @@ export function readReviewedModelChoices(
         const pricing = !qualified || retired ? undefined : prices?.(model.id);
         const priceBlocked =
           pricing?.selectable === false ||
-          (requiresVerifiedPricing && (pricing === undefined || pricing.kind === 'unpriced'));
+          (requiresVerifiedPricing && !qualifiesForUsdChatCap(pricing));
         const needsCreditReview =
           key !== undefined &&
+          declared !== undefined &&
           !retired &&
           qualified &&
           definition.billing?.class === 'credits' &&

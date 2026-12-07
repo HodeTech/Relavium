@@ -42,6 +42,7 @@ export interface ScopedSpendOwner {
   readonly runStartedAt?: number;
   readonly sessionTurn?: number;
   readonly sessionUsdMaximum?: number;
+  readonly requiresVerifiedPricing?: true;
   readonly creditCaps?: readonly ProviderCreditCap[];
 }
 

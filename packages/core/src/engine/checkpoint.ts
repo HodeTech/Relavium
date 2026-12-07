@@ -119,6 +119,8 @@ export interface CheckpointPendingMediaJob {
 export interface CheckpointState {
   readonly cumulativeUnpricedCalls?: number;
   readonly usageCoverage?: UsageCoverageSnapshot;
+  /** Unfinished vertices whose prior provider-managed calls cannot safely be repeated. */
+  readonly providerManagedDispatches?: readonly string[];
   readonly schemaVersion: number;
   readonly runStatus: RunStatus;
   /** The surrogate `workflows.id` UUID from `run:started` — resume refuses a different workflow (identity guard). */
@@ -487,6 +489,7 @@ export function createCheckpointReconstructor(): {
   readonly finish: () => CheckpointState | undefined;
 } {
   const coverage = new UsageCoverageFold();
+  const providerManagedByNode = new Map<string, Set<string>>();
   const acc: ReconAccumulator = {
     started: false,
     runId: '',
@@ -523,6 +526,25 @@ export function createCheckpointReconstructor(): {
     if (event.type === 'cost:attempt_settled' && event.priced === false) ledgerUnpricedCalls++;
     snapshotUnpricedCalls = Math.max(snapshotUnpricedCalls, event.cumulativeUnpricedCalls ?? 0);
     coverage.apply(event);
+    if (event.type === 'cost:usage_pending' && event.providerManaged === true) {
+      const key = JSON.stringify([event.invocation.producerId, event.invocation.ordinal]);
+      const attempts = providerManagedByNode.get(event.nodeId) ?? new Set<string>();
+      attempts.add(key);
+      providerManagedByNode.set(event.nodeId, attempts);
+    } else if (
+      event.type === 'cost:usage_disposition' &&
+      (event.disposition.kind === 'not_invoked' || event.disposition.kind === 'official_refusal')
+    ) {
+      const attempts = providerManagedByNode.get(event.nodeId);
+      attempts?.delete(JSON.stringify([event.invocation.producerId, event.invocation.ordinal]));
+      if (attempts?.size === 0) providerManagedByNode.delete(event.nodeId);
+    } else if (
+      event.type === 'node:completed' ||
+      event.type === 'node:failed' ||
+      event.type === 'node:skipped'
+    ) {
+      providerManagedByNode.delete(event.nodeId);
+    }
     acc.lastSequenceNumber = Math.max(acc.lastSequenceNumber, event.sequenceNumber);
     if (event.type === 'cost:updated') {
       acc.cumulativeCostMicrocents = event.cumulativeCostMicrocents; // already a running total
@@ -614,6 +636,9 @@ export function createCheckpointReconstructor(): {
       .map(([id]) => id);
     return {
       usageCoverage: coverage.snapshot(),
+      ...(providerManagedByNode.size === 0
+        ? {}
+        : { providerManagedDispatches: [...providerManagedByNode.keys()] }),
       // Legacy rows carry explicit price gaps without an envelope; native media may have only a snapshot.
       // A queued snapshot may already include later ledger rows, so never add these two counts.
       cumulativeUnpricedCalls: Math.max(ledgerUnpricedCalls, snapshotUnpricedCalls),

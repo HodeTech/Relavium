@@ -49,9 +49,13 @@ export function readConnectionInventory(db: Db, now: number, registryScope?: str
     routes.set(route, approvalRevision);
     saved.set(provider, routes);
   }
-  const pending = new Set(keys?.pendingProviders ?? []);
+  for (const { provider, route } of keys?.pendingRoutes ?? []) {
+    const routes = retained.get(provider) ?? new Set<string>();
+    routes.add(route);
+    retained.set(provider, routes);
+  }
   const cleanup = new Set([
-    ...pending,
+    ...(keys?.pendingRoutes.map(({ provider }) => provider) ?? []),
     ...(keys?.bindings
       .filter(({ retiredAt }) => retiredAt !== null)
       .map(({ provider }) => provider) ?? []),
@@ -102,8 +106,7 @@ export function readConnectionInventory(db: Db, now: number, registryScope?: str
               state === 'reviewed' &&
               approval?.authority.kind === 'policy' &&
               approval.authority.operations.includes('discover'),
-            hasRetainedKey:
-              retained.get(definition.id)?.has(id) === true || pending.has(definition.id),
+            hasRetainedKey: retained.get(definition.id)?.has(id) === true,
             modelCount: counts.get(id) ?? 0,
             access,
           };

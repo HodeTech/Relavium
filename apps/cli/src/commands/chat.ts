@@ -1501,6 +1501,7 @@ async function chatCommandBody(
                 delegation: {
                   port: delegationPort,
                   buildSession: createDelegationSessionFactory({
+                    parentUsage: built.delegatedUsage,
                     buildSession: deps.buildSession ?? buildChatSession,
                     cwd: built.context.workingDir,
                     projectConfigDir,
@@ -2092,6 +2093,7 @@ async function chatResumeCommandBody(
               delegation: {
                 port: delegationPort,
                 buildSession: createDelegationSessionFactory({
+                  parentUsage: built.delegatedUsage,
                   buildSession: deps.buildSession ?? buildChatSession,
                   cwd: built.context.workingDir,
                   projectConfigDir,
@@ -4833,6 +4835,7 @@ async function buildFreshChatWiring(
           delegation: {
             port: delegationPort,
             buildSession: createDelegationSessionFactory({
+              parentUsage: built.delegatedUsage,
               buildSession: deps.buildSession,
               cwd: built.context.workingDir,
               projectConfigDir: deps.projectConfigDir,
@@ -5254,6 +5257,7 @@ async function buildReseatWiring(
             delegation: {
               port: delegationPort,
               buildSession: createDelegationSessionFactory({
+                parentUsage: resumed.delegatedUsage,
                 buildSession: deps.buildSession,
                 cwd: resumed.context.workingDir,
                 projectConfigDir: delegatedProjectConfigDir,

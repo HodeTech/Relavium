@@ -489,6 +489,7 @@ export interface SessionDeps {
   /** Pre-egress budget hook (default no-op; 1.AC fills it — ADR-0028). */
   /** A hard operator limit applied to durable USD reservations by the host. */
   readonly scopedUsdMaximum?: number;
+  readonly scopedStrictPricing?: true;
   readonly preEgress?: PreEgressHook;
   readonly maxTokensEstimate?: number;
   /**
@@ -2161,6 +2162,7 @@ export class AgentSession {
         ...(this.#deps.scopedUsdMaximum === undefined
           ? {}
           : { sessionUsdMaximum: this.#deps.scopedUsdMaximum }),
+        ...(this.#deps.scopedStrictPricing === true ? { requiresVerifiedPricing: true } : {}),
       },
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
@@ -2642,6 +2644,7 @@ export class AgentSession {
         ...(this.#deps.scopedUsdMaximum === undefined
           ? {}
           : { sessionUsdMaximum: this.#deps.scopedUsdMaximum }),
+        ...(this.#deps.scopedStrictPricing === true ? { requiresVerifiedPricing: true } : {}),
       },
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),

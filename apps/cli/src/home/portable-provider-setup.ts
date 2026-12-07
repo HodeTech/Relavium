@@ -106,6 +106,7 @@ import {
   createProviderAccountObservations,
   supportsProviderAccountObservation,
 } from '../providers/provider-account-observations.js';
+import { qualifiesForUsdChatCap } from '../providers/route-spending.js';
 import { prepareProviderRouteReview, routeReviewPages } from '../providers/route-preview.js';
 import {
   NATIVE_PROMPT_BACK,
@@ -1136,8 +1137,12 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           : [
               `Credit balance · ${observation.remainingCredits === undefined ? 'Unavailable' : observation.remainingCredits + ' CR'}`,
               `Daily tokens remaining · ${observation.dailyRemainingTokens?.toLocaleString() ?? 'Unavailable'}`,
-              `Daily reset · ${observation.dailyResetAt === undefined ? 'Unavailable' : new Date(observation.dailyResetAt).toISOString()}`,
-              `Checked ${new Date(observation.observedAt).toISOString()}${ports.now() - observation.observedAt >= ACCOUNT_OBSERVATION_TTL_MS ? ' · Stale' : ''}`,
+              `Daily reset · ${observation.dailyResetAt === undefined ? 'Unavailable' : observation.dailyResetAt}`,
+              `Checked ${new Date(observation.observedAt).toISOString()}${
+                ports.now() - observation.observedAt >= ACCOUNT_OBSERVATION_TTL_MS
+                  ? ' · Stale'
+                  : ' · Valid for 1 minute'
+              }`,
               'Your provider enforces account limits when you send a request.',
             ];
       const choice = await ui.prompt.select({
@@ -1153,9 +1158,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       ui.assertAdmitting();
       ui.flow.busy('Checking account usage');
       try {
-        const current = admitAccountRoute(provider, route);
         refreshFailed =
-          (await accountObservations.refresh(current, ui.signal, ports.egressWork)) === undefined;
+          (await accountObservations.refresh(connection, ui.signal, ports.egressWork)) ===
+          undefined;
       } catch {
         if (ui.signal.aborted) return;
         refreshFailed = true;
@@ -1270,10 +1275,20 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         return (
           (profile?.protocol === 'openai-chat' || profile?.protocol === 'openai-responses') &&
           price.selectable &&
-          (!requiresVerifiedPricing || price.kind !== 'unpriced')
+          (!requiresVerifiedPricing || qualifiesForUsdChatCap(price))
         );
       }) ?? []
     );
+  };
+
+  const unverifiedBillingNote = (draft: ProviderDraft, route: string) => {
+    const prices = ports.providers
+      .inspectReviewedRoute?.(draft.definition.id, route)
+      ?.modelPrices?.(ports.db, ports.now());
+    if (prices === undefined) return [];
+    return runnableChatModels(draft, route).some(({ id }) => prices(id).kind === 'unpriced')
+      ? ['Some charges cannot be verified by Relavium. Your provider’s billing terms apply.']
+      : [];
   };
 
   const chooseDefault = async (
@@ -1480,7 +1495,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       message: 'Updated provider definition file',
       escape: 'back',
     });
-    if (typeof file !== 'string') return file === NATIVE_PROMPT_BACK ? file : undefined;
+    if (typeof file !== 'string')
+      return file === NATIVE_PROMPT_BACK ? NATIVE_PROMPT_BACK : undefined;
     const candidate = readProviderDefinition(file, ports.cwd);
     if (!candidate.valid || candidate.definition.id !== provider) {
       ui.flow.note('Choose a valid definition with the existing provider ID.');
@@ -1503,7 +1519,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           : undefined,
       escape: 'back',
     });
-    if (typeof file !== 'string') return file === NATIVE_PROMPT_BACK ? file : undefined;
+    if (typeof file !== 'string')
+      return file === NATIVE_PROMPT_BACK ? NATIVE_PROMPT_BACK : undefined;
     if (containsCredentialText(file)) return;
     const format = definitionFormatFromPath(file);
     if (format === undefined) return;
@@ -1648,8 +1665,14 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         ...(entry.hasRetainedKey ? [{ value: 'remove_key', label: 'Remove API key' }] : []),
       ];
       if (options.length === 0) return NATIVE_PROMPT_BACK;
+      const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
+      const billingNote =
+        entry.state === 'reviewed' && draft !== undefined
+          ? unverifiedBillingNote(draft, route)
+          : [];
       const choice = await ui.prompt.select({
         message: `${displayName} · ${route === 'default' ? 'Account and models' : route}`,
+        details: billingNote,
         options,
         ...(previous === undefined ? {} : { initialValue: previous }),
         escape: 'back',
@@ -1657,22 +1680,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       if (choice === NATIVE_PROMPT_BACK) return NATIVE_PROMPT_BACK;
       previous = typeof choice === 'string' ? choice : undefined;
       if (choice === 'review') await reviewRoute(provider, route, ui);
-      else if (choice === 'key') {
-        const saved = await changePortableProviderKey(directory, provider, route, choice, ui);
-        if (saved?.kind === 'saved') {
-          const prices = ports.providers
-            .inspectReviewedRoute?.(provider, route)
-            ?.modelPrices?.(ports.db, ports.now());
-          const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
-          if (
-            draft !== undefined &&
-            runnableChatModels(draft, route).some(({ id }) => prices?.(id).kind === 'unpriced')
-          )
-            ui.flow.note(
-              'Some charges cannot be verified by Relavium. Your provider’s billing terms apply.',
-            );
-        }
-      } else if (choice === 'remove_key') await removeKey(provider, route, ui);
+      else if (choice === 'key')
+        await changePortableProviderKey(directory, provider, route, choice, ui);
+      else if (choice === 'remove_key') await removeKey(provider, route, ui);
       else if (choice === 'refresh') await refreshRoute(provider, route, ui);
       else if (choice === 'account_usage') await viewAccountUsage(provider, route, displayName, ui);
       else if (choice === 'add_model') await addModel(provider, route, ui);
@@ -1867,10 +1877,6 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         ? []
         : runnableChatModels(draft, route).filter(({ id }) => confirmedIds.has(id));
     const canChoose = runnable.length > 0;
-    const prices = ports.providers
-      .inspectReviewedRoute?.(provider, route)
-      ?.modelPrices?.(ports.db, ports.now());
-    const hasUnverifiedCharge = runnable.some(({ id }) => prices?.(id).kind === 'unpriced');
     const next = await finishPrompt.select({
       message:
         checked.kind === 'complete'
@@ -1881,9 +1887,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           ? 'This endpoint has no configured account listing. The saved key has not been checked.'
           : `The provider listed ${checked.modelIds.size} ${checked.modelIds.size === 1 ? 'declared model' : 'declared models'} for this ${needsKey ? 'key' : 'connection'}.`,
         ...(!canChoose ? ['Open /models to check model availability for this connection.'] : []),
-        ...(hasUnverifiedCharge
-          ? ['Some charges cannot be verified by Relavium. Your provider’s billing terms apply.']
-          : []),
+        ...unverifiedBillingNote(draft, route),
       ],
       options: [
         { value: 'done', label: 'Done' },

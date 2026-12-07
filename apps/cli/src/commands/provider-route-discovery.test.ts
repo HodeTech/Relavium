@@ -40,6 +40,7 @@ describe.skipIf(process.platform === 'win32')('approved local provider journey',
     vi.stubEnv('HOME', home);
     vi.stubEnv('USERPROFILE', home);
     const provider = 'local-fixture';
+    const managedProvider = 'managed-fixture';
     const model = 'Lab/Chat-V1';
     const observedModel = 'Lab/Observed-Only';
     const ambient = 'synthetic-never-forwarded';
@@ -132,7 +133,10 @@ describe.skipIf(process.platform === 'win32')('approved local provider journey',
     });
 
     const run = async (id: string, value: string, options: CommandInput['options'] = {}) => {
-      const captured = captureIo({ RELAVIUM_PROVIDER_LOCAL_FIXTURE_API_KEY: ambient });
+      const captured = captureIo({
+        RELAVIUM_PROVIDER_LOCAL_FIXTURE_API_KEY: ambient,
+        RELAVIUM_PROVIDER_MANAGED_FIXTURE_API_KEY: ambient,
+      });
       const code = await executeLazyCommand(
         id,
         { positionals: [value], options },
@@ -233,7 +237,10 @@ allow_operations = ["bind", "discover"]
       );
       const options = { bindingPolicy: policyFile };
       async function enter(id: string, input: CommandInput) {
-        const captured = captureIo({ RELAVIUM_PROVIDER_BINDING_POLICY: policyFile });
+        const captured = captureIo({
+          RELAVIUM_PROVIDER_BINDING_POLICY: policyFile,
+          RELAVIUM_PROVIDER_MANAGED_FIXTURE_API_KEY: ambient,
+        });
         const code = await executeLazyCommand(id, input, {
           io: captured.io,
           global: {
@@ -369,12 +376,6 @@ allow_operations = ["bind", "discover"]
         policyFile,
         env: { RELAVIUM_PROVIDER_LOCAL_FIXTURE_API_KEY: ambient },
       });
-      expect(
-        createGovernedRouteAdapter(admitted, model, {
-          directory,
-          ownerScopeSha256: '1'.repeat(64),
-        }),
-      ).toBeDefined();
       const competitor = openExistingRegistryWriter(join(directory, 'history.db'));
       try {
         const entered = await probeDispatchFence();
@@ -975,9 +976,42 @@ unpriced_grant = { model = "${model}", max_input_tokens = 1024, max_output_token
       const reused = await enter('run', { positionals: [workflowFile], options: {} });
       expect(reused.code, reused.diagnostic).toBe(1);
       expect(requests).toHaveLength(10);
-      // Rebind without either the old one-use grant or an approved price.
-      writeFileSync(policyFile, originalPolicy, { mode: 0o600 });
-      expect(await run('provider.rebind', provider, options)).toMatchObject({ code: 0 });
+      // A reviewed BYOK route can run with neither a one-use grant nor an approved price.
+      const managedFile = join(workspace, 'managed.toml');
+      writeFileSync(
+        managedFile,
+        readFileSync(file, 'utf8')
+          .replace(`id = "${provider}"`, `id = "${managedProvider}"`)
+          .replace('mode = "none"', 'mode = "bearer"'),
+        { mode: 0o600 },
+      );
+      const managedRecipe = readProviderDefinition(managedFile, workspace);
+      if (!managedRecipe.valid) throw new Error('Invalid managed fixture.');
+      const managedRoute = previewProviderRoute(managedRecipe.definition);
+      if (managedRoute === undefined) throw new Error('Missing managed route.');
+      const legacyPolicy = readFileSync(policyFile, 'utf8');
+      writeFileSync(
+        policyFile,
+        legacyPolicy +
+          `
+[[bindings]]
+provider = "${managedProvider}"
+route = "default"
+route_key = "${managedRoute.routeKey}"
+definition_sha256 = "${managedRecipe.definitionSha256}"
+credential_source = "environment"
+expires_at = "2090-01-01T00:00:00Z"
+allow_operations = ["bind", "generate"]
+`,
+        { mode: 0o600 },
+      );
+      expect(await run('provider.import', managedFile)).toMatchObject({ code: 0 });
+      expect(await run('provider.rebind', managedProvider, options)).toMatchObject({ code: 0 });
+      const managedWorkflow = approvalWorkflow.replace(
+        `provider: ${provider}`,
+        `provider: ${managedProvider}`,
+      );
+      writeFileSync(workflowFile, managedWorkflow.replace(/^ {2}budget:.*\n/mu, ''));
       const sends = requests.length;
       const uncapped = await enter('run', { positionals: [workflowFile], options: {} });
       expect(uncapped.code, uncapped.diagnostic).toBe(0);
@@ -989,7 +1023,7 @@ unpriced_grant = { model = "${model}", max_input_tokens = 1024, max_output_token
         if (runId === undefined) throw new Error('Missing workflow usage history.');
         expect(history.loadRunStateEvents(runId)).toEqual(
           expect.arrayContaining([
-            expect.objectContaining({ type: 'cost:usage_pending' }),
+            expect.objectContaining({ type: 'cost:usage_pending', providerManaged: true }),
             expect.objectContaining({
               type: 'cost:attempt_settled',
               model,
@@ -1002,14 +1036,27 @@ unpriced_grant = { model = "${model}", max_input_tokens = 1024, max_output_token
       } finally {
         unpricedHistory.sqlite.close();
       }
-      writeFileSync(workflowFile, approvalWorkflow);
+      writeFileSync(workflowFile, managedWorkflow);
       const capped = await enter('run', { positionals: [workflowFile], options: {} });
       expect(capped.code, capped.diagnostic).not.toBe(0);
       expect(requests).toHaveLength(sends + 1);
 
-      const uncappedAdapter = resolver.resolveProvider(provider, model);
+      const uncappedRoute = admitProviderRoute({
+        provider: managedProvider,
+        route: 'default',
+        home,
+        directory,
+        cwd: workspace,
+        operation: 'generate',
+        policyFile,
+        env: { RELAVIUM_PROVIDER_MANAGED_FIXTURE_API_KEY: ambient },
+      });
+      const uncappedAdapter = createGovernedRouteAdapter(uncappedRoute, model, {
+        directory,
+        ownerScopeSha256: '1'.repeat(64),
+      });
       if (uncappedAdapter === undefined) throw new Error('Uncapped route was not loaded.');
-      const nextRoute = vi.fn(adapter.generate);
+      const nextRoute = vi.fn(adapter.generate.bind(adapter));
       const unpricedChain = new FallbackChain(
         [
           { provider: uncappedAdapter, model, maxAttempts: 2 },
@@ -1028,6 +1075,7 @@ unpriced_grant = { model = "${model}", max_input_tokens = 1024, max_output_token
       refusal = undefined;
       expect(nextRoute).not.toHaveBeenCalled();
       expect(requests).toHaveLength(sends + 3);
+      writeFileSync(policyFile, legacyPolicy, { mode: 0o600 });
       const beforeLifecycleChange = admitProviderRoute({
         provider,
         route: 'default',

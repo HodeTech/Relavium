@@ -138,6 +138,7 @@ import {
   providerHasKey,
   providerModelAvailable,
   bindSessionModelDeployment,
+  reviewedModelSatisfiesChatCap,
   type ProviderResolver,
 } from '../engine/providers.js';
 import {
@@ -790,10 +791,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       const hasNativeConnection = keySample.some((entry) => entry.usable);
       let defaultAvailable = hasNativeConnection;
       try {
-        const { defaultProvider, defaultModel, defaultDeployment } = nextChatSettings(
-          selectedChat(),
-          config.chat,
-        );
+        const chat = selectedChat();
+        const next = nextChatSettings(chat, config.chat);
+        const { defaultProvider, defaultModel, defaultDeployment } = next;
         if (defaultModel !== undefined) {
           const legacy =
             defaultProvider === undefined ? legacyDefaultModel(defaultModel, homeDir) : undefined;
@@ -801,6 +801,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           const provider = defaultProvider ?? legacy?.provider ?? inferProviderFromModel(model);
           defaultAvailable =
             provider !== undefined &&
+            (!requiresVerifiedChatPricing(chat) ||
+              reviewedModelSatisfiesChatCap(providers, defaultDeployment)) &&
             providerModelAvailable(
               bindSessionModelDeployment(providers, defaultDeployment),
               provider,
@@ -1346,6 +1348,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             delegation: {
               port: delegationPort,
               buildSession: createDelegationSessionFactory({
+                parentUsage: built.delegatedUsage,
                 buildSession: deps.buildSession ?? buildChatSession,
                 cwd: built.context.workingDir,
                 projectConfigDir: currentProjectConfigDir(),

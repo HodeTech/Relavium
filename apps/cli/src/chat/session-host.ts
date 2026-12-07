@@ -77,7 +77,7 @@ import {
   type InlineWorkflowDefinition,
 } from './inline-activity.js';
 import { runInlineWorkflow, type InlineWorkflowCost } from './inline-workflow.js';
-import type { ResolvedChatConfig } from '../config/resolve.js';
+import { requiresVerifiedChatPricing, type ResolvedChatConfig } from '../config/resolve.js';
 import { sessionAgentPricing } from '../engine/pricing-overlay.js';
 import { governedToolIds } from './chat-mode.js';
 import { assertStartingModeDispatch, type ChatModeSelection } from './starting-mode.js';
@@ -95,6 +95,7 @@ import {
   providerHasKey,
   providerModelAvailable,
   bindSessionModelDeployment,
+  reviewedModelSatisfiesChatCap,
   retainUnavailableProviders,
   unavailableProviderConnection,
   unavailableProviderMessage,
@@ -402,6 +403,12 @@ export interface SessionUsageWriter {
   ) => void | Promise<void>;
 }
 
+export interface DelegatedUsageWriter {
+  readonly begin: SessionUsageWriter['begin'];
+  readonly disposition: SessionUsageWriter['disposition'];
+  readonly record: (draft: SettledAttemptDraft) => void | Promise<void>;
+}
+
 export interface BuiltChatSession {
   readonly confinement?: SessionConfinement;
   readonly projectConfinementObservation?: ProjectConfinementObservation;
@@ -432,6 +439,7 @@ export interface BuiltChatSession {
   readonly hostOwner?: SessionHostOwner;
   readonly workOwner?: SessionWorkOwner;
   readonly attachUsageWriter: (writer: SessionUsageWriter) => void;
+  readonly delegatedUsage?: DelegatedUsageWriter;
   readonly whenHostSafeToClose: () => Promise<void>;
   readonly closeOutputStore?: () => Promise<void>;
   /** Host-authoritative base-model window; present undefined for custom/unknown metadata. */
@@ -607,6 +615,7 @@ function buildSessionRuntime(
   outputStore?: SessionOutputStore,
 ): {
   attachUsageWriter: (writer: SessionUsageWriter) => void;
+  delegatedUsage: DelegatedUsageWriter;
   whenHostSafeToClose: () => Promise<void>;
   confinement: SessionConfinement | undefined;
   projectConfinementObservation: ProjectConfinementObservation | undefined;
@@ -1325,6 +1334,50 @@ function buildSessionRuntime(
         }),
   });
   const moneyPort = money.turnPort(() => cumulativeCost);
+  const delegatedUsage: DelegatedUsageWriter = {
+    begin: async (draft) => {
+      if (draft.providerManaged !== true || requiredUsageWriter().readSnapshot === undefined)
+        throw new Error('Durable usage for the delegated request is unavailable.');
+      const begin = moneyPort.beginUsageInvocation;
+      if (begin === undefined)
+        throw new Error('Durable usage for the delegated request is unavailable.');
+      return observeAccounting(() => begin(draft));
+    },
+    disposition: async (draft) => {
+      if (
+        moneyPort.claimUsage?.(
+          draft.invocation,
+          draft.disposition.kind === 'incomplete'
+            ? draft.receiptPending === true
+              ? 'incomplete'
+              : 'retired'
+            : 'released',
+        ) !== true
+      )
+        return;
+      moneyPort.usageDisposition?.(draft);
+      await observeAccounting(() => money.join());
+    },
+    record: async (draft) => {
+      if (draft.invocation === undefined || draft.priced || draft.costMicrocents !== 0)
+        throw new Error('Invalid provider-managed usage receipt.');
+      if (moneyPort.claimUsage?.(draft.invocation, 'complete') !== true) return;
+      await observeAccounting(() =>
+        Promise.resolve(
+          requiredUsageWriter().record({ ...draft, unattributedModel: true }, cumulativeCost),
+        ),
+      );
+      publishAcknowledged(() => {
+        if (draft.invocation !== undefined) usageCoverage?.complete(draft.model, draft.invocation);
+        emit({
+          ...draft,
+          type: 'cost:updated',
+          cumulativeCostMicrocents: cumulativeCost,
+          ...accountingFields(),
+        });
+      });
+    },
+  };
   /**
    * A nested inline run spends through its own engine, so its egress never reaches this session's money port.
    * Fold each billed egress into BOTH places the parent relies on: the governor (so the next parent egress is
@@ -1681,6 +1734,7 @@ function buildSessionRuntime(
     opts.chat.onExceed === 'warn'
       ? {}
       : { scopedUsdMaximum: opts.chat.maxCostMicrocents }),
+    ...(opts.chat.strictCostCap ? { scopedStrictPricing: true } : {}),
     // ALWAYS present, cap or no cap (#W15-4). `RunEventBus` isolates listener errors, so a persister that
     // cannot write still let the turn report success — the durable transcript and the cost columns silently
     // fell behind a conversation that carried on above them. This is the gate that stops it: once the
@@ -1722,6 +1776,7 @@ function buildSessionRuntime(
     attachUsageWriter: (writer) => {
       usageWriter = writer;
     },
+    delegatedUsage,
     whenHostSafeToClose: async () => {
       await hostWork.join();
       await confinement?.close().catch(() => {
@@ -2158,6 +2213,15 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       ),
     );
   assertProviderKey(agent, hasKey, providers.credentialSurface);
+  if (
+    requiresVerifiedChatPricing(opts.chat) &&
+    !reviewedModelSatisfiesChatCap(providers, deployment)
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'This chat’s spending policy requires a verified USD tariff. Choose a compatible model.',
+    );
+
   const mcpArtifact = opts.mcpArtifact ?? artifact;
   const builtInChat =
     opts.oneShot !== true &&
@@ -2268,6 +2332,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     recordInlineUsageDisposition = runtime.recordInlineUsageDisposition;
     const {
       attachUsageWriter,
+      delegatedUsage,
       whenHostSafeToClose,
       bus,
       deps,
@@ -2379,6 +2444,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
             mcpChildPids: mcp.childPids,
           }),
       attachUsageWriter,
+      delegatedUsage,
       whenHostSafeToClose,
       ...(outputStore === undefined
         ? {}
@@ -2780,7 +2846,10 @@ export async function buildResumedChatSession(
       : unavailableProviderConnection(agent, resolver);
   const connectionNotice =
     unavailable === undefined
-      ? undefined
+      ? requiresVerifiedChatPricing(opts.chat) &&
+        !reviewedModelSatisfiesChatCap(resolver, deployment)
+        ? 'This chat’s spending policy requires a verified USD tariff. Choose a compatible model with /models.'
+        : undefined
       : unavailableProviderMessage(
           unavailable,
           opts.deferMissingKey === true ? 'resumed-chat' : 'shell',
@@ -2917,6 +2986,7 @@ export async function buildResumedChatSession(
     const {
       boundEffortTiers,
       attachUsageWriter,
+      delegatedUsage,
       whenHostSafeToClose,
       confinement,
       bus,
@@ -3060,6 +3130,7 @@ export async function buildResumedChatSession(
             mcpChildPids: mcp.childPids,
           }),
       attachUsageWriter,
+      delegatedUsage,
       whenHostSafeToClose,
       ...(outputStore === undefined
         ? {}

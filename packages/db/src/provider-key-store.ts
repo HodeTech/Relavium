@@ -258,7 +258,7 @@ export function createProviderKeyStore(
               approvalRevision,
               retiredAt,
             })),
-            pendingProviders: intents.map(({ provider }) => provider),
+            pendingRoutes: intents.map(({ provider, route }) => ({ provider, route })),
           };
         }),
       );

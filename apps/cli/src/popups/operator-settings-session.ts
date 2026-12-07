@@ -1490,6 +1490,8 @@ export function openOperatorSettings(
       control: (context, key, selected) => {
         const steps = [...sectionSteps.values()].find(({ list }) => list === context.stepIndex());
         if (key === SEARCH.key) {
+          if (steps?.section === 'safeguards' && selected !== undefined)
+            safeguardPositions.set(safeguardTab, selected.id);
           searchedFrom = context.stepIndex() ?? 0;
           context.goToStep(1);
         } else if (key === PATH.key) context.goToStep(steps?.path ?? 2);

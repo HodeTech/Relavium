@@ -68,15 +68,42 @@ function boundary(
   });
 }
 
-function pending(sequenceNumber: number, ordinal: number): RunEvent {
+function pending(sequenceNumber: number, ordinal: number, providerManaged?: true): RunEvent {
   return valid({
     ...base(sequenceNumber),
     type: 'cost:usage_pending',
     nodeId: 'agent',
     model: 'model-without-rate',
     invocation: invocation(ordinal),
+    ...(providerManaged === true ? { providerManaged } : {}),
   });
 }
+
+it('does not replay an unfinished provider-managed vertex that may have dispatched', () => {
+  const coverage = valid({ ...base(1), type: 'cost:coverage_started', basis: 'complete' });
+  const attempt = pending(2, 1, true);
+  expect(
+    reconstructCheckpointState([started, coverage, attempt])?.providerManagedDispatches,
+  ).toEqual(['agent']);
+  const common = {
+    ...base(3),
+    type: 'cost:usage_disposition' as const,
+    nodeId: 'agent',
+    model: 'model-without-rate',
+    invocation: invocation(1),
+  };
+  const unclear = valid({
+    ...common,
+    disposition: { kind: 'incomplete', evidence: { kind: 'missing', reason: 'not_reported' } },
+  });
+  expect(
+    reconstructCheckpointState([started, coverage, attempt, unclear])?.providerManagedDispatches,
+  ).toEqual(['agent']);
+  const unsent = valid({ ...common, disposition: { kind: 'not_invoked', reason: 'credentials' } });
+  expect(
+    reconstructCheckpointState([started, coverage, attempt, unsent])?.providerManagedDispatches,
+  ).toBeUndefined();
+});
 
 describe('checkpoint price-gap compatibility (ADR-0104 / R10-MONEY-1)', () => {
   for (const tokens of [

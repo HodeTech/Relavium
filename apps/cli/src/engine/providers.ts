@@ -1,5 +1,5 @@
 import type { Db } from '@relavium/db';
-import type { ReviewedModelPrice } from '../providers/route-spending.js';
+import { qualifiesForUsdChatCap, type ReviewedModelPrice } from '../providers/route-spending.js';
 import {
   buildRunPlan,
   type RunPlan,
@@ -54,6 +54,15 @@ import {
  * an **optional** source so tests / the harness stay keychain-free (env-only) while production injects the
  * real `@napi-rs/keyring` store.
  */
+export function reviewedModelSatisfiesChatCap(
+  providers: ProviderResolver,
+  deployment: ReviewedModelDeployment | undefined,
+): boolean {
+  return (
+    deployment === undefined || qualifiesForUsdChatCap(providers.inspectModelPrice?.(deployment))
+  );
+}
+
 export interface ProviderResolver {
   readonly resolveProvider: (
     id: ProviderId,

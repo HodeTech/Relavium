@@ -5,12 +5,18 @@ import type { NativeProcessController } from '../process/native-process-owner.js
 import type { ProviderResolver } from '../engine/providers.js';
 import type { SessionWorkOwner } from '../chat/session-work-owner.js';
 import { noInstructions } from '../instructions/options.js';
-import { buildChatSession, type BuiltChatSession } from '../chat/session-host.js';
+import {
+  buildChatSession,
+  type BuiltChatSession,
+  type DelegatedUsageWriter,
+} from '../chat/session-host.js';
 import type { AgentDefinition, AskUserDelegate } from '@relavium/core';
+import type { UsageInvocation } from '@relavium/shared';
 import type { DelegationDelegates } from './port.js';
 
 export interface DelegationSessionFactoryOptions {
   readonly buildSession: typeof buildChatSession;
+  readonly parentUsage?: DelegatedUsageWriter | undefined;
   readonly cwd: string;
   readonly projectConfigDir: string | undefined;
   readonly homeDir: string;
@@ -78,23 +84,37 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
       return effectTurn;
     });
     built.attachEffectJournal(() => unwiredEffectJournal());
-    // A child has no `history.db` row of its own, so its usage ledger is in-memory: the cost still rides
-    // `cost:updated` to the delegation host, which owns the parent's spend view. Nothing durable is claimed.
+    // Provider-managed attempts borrow the parent's durable usage ledger without creating a child session.
+    const parentUsage = options.parentUsage;
+    const parentReceipts = new WeakSet<UsageInvocation>();
     let usageOrdinal = 0;
     built.attachUsageWriter({
       initialCoverage: () => undefined,
-      begin: (draft) => {
-        usageOrdinal += 1;
-        return Promise.resolve({
+      begin: async (draft) => {
+        if (draft.providerManaged === true) {
+          if (parentUsage === undefined)
+            throw new Error('Durable usage for the delegated request is unavailable.');
+          const invocation = await parentUsage.begin(draft);
+          parentReceipts.add(invocation);
+          return invocation;
+        }
+        return {
           producerId: `delegated:${built.sessionId}`,
-          ordinal: usageOrdinal,
+          ordinal: ++usageOrdinal,
           dispatchId: built.sessionId,
           round: draft.round,
           chainAttempt: draft.chainAttempt,
-        });
+        };
       },
-      disposition: () => undefined,
-      record: () => undefined,
+      disposition: (draft) => {
+        if (parentReceipts.has(draft.invocation)) return parentUsage?.disposition(draft);
+        return undefined;
+      },
+      record: (draft) => {
+        if (draft.invocation !== undefined && parentReceipts.has(draft.invocation))
+          return parentUsage?.record(draft);
+        return undefined;
+      },
     });
     return built;
   };

@@ -41,12 +41,13 @@ export function evrenAccountObservation(
   const remaining = credit.safeParse(parsed.data.remaining_cr);
   const dailyRemaining = tokens.safeParse(parsed.data.daily_remaining_tokens);
   const reset = timestamp.safeParse(parsed.data.daily_reset_at);
-  if (!remaining.success && !dailyRemaining.success && !reset.success) return undefined;
+  const resetMs = reset.success ? Date.parse(reset.data) : Number.NaN;
+  if (!remaining.success && !dailyRemaining.success && !Number.isFinite(resetMs)) return undefined;
   return {
     observedAt,
     ...(remaining.success ? { remainingCredits: remaining.data } : {}),
     ...(dailyRemaining.success ? { dailyRemainingTokens: dailyRemaining.data } : {}),
-    ...(reset.success ? { dailyResetAt: reset.data } : {}),
+    ...(Number.isFinite(resetMs) ? { dailyResetAt: new Date(resetMs).toISOString() } : {}),
   };
 }
 
@@ -138,7 +139,13 @@ export function createProviderAccountObservations(now: () => number, deps?: Egre
         await response.body?.cancel();
         return undefined;
       }
-      const data: unknown = await response.json();
+      let data: unknown;
+      try {
+        data = await response.json();
+      } catch (error) {
+        if (error instanceof SyntaxError) return undefined;
+        throw error;
+      }
       signal.throwIfAborted();
       connection.assertCurrent(signal);
       const value = evrenAccountObservation(data, now());

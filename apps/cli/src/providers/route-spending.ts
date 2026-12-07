@@ -123,7 +123,10 @@ export function createGovernedRouteAdapter(
       ),
     );
   };
-  const unpriced = readPrice(clock()) === undefined;
+  const unpriced =
+    (grant !== undefined || connection.credentialSource === 'none') &&
+    readPrice(clock()) === undefined;
+  if (unpriced && grant === undefined) return undefined;
   const refuse = (): never => {
     throw new LlmProviderError(
       makeLlmError({
@@ -219,8 +222,10 @@ export function createGovernedRouteAdapter(
           ),
       );
     }
-    if (current === undefined) {
+    const providerManagedQuote = (): ScopedSpendQuote => {
       if (
+        connection.credentialSource === 'none' ||
+        preparingOwner?.requiresVerifiedPricing === true ||
         policy?.creditCap !== undefined ||
         (preparingOwner?.sessionUsdMaximum ?? 0) > 0 ||
         preparingOwner?.creditCaps !== undefined ||
@@ -244,7 +249,11 @@ export function createGovernedRouteAdapter(
           outputLimit,
         },
         open({ owner }) {
-          if ((owner?.sessionUsdMaximum ?? 0) > 0 || owner?.creditCaps !== undefined)
+          if (
+            owner?.requiresVerifiedPricing === true ||
+            (owner?.sessionUsdMaximum ?? 0) > 0 ||
+            owner?.creditCaps !== undefined
+          )
             return refuse();
           return {
             beforeDispatch() {
@@ -256,7 +265,8 @@ export function createGovernedRouteAdapter(
           };
         },
       };
-    }
+    };
+    if (current === undefined) return providerManagedQuote();
     if (request.cache?.enabled === true) return refuse();
     const viewScope = preparingOwner === undefined ? undefined : spendOwnerSha256(preparingOwner);
     const readView = () =>
@@ -309,7 +319,7 @@ export function createGovernedRouteAdapter(
       window: { from: now, to: now + ROUTE_QUOTE_ADMISSION_WINDOW_MS + deadline },
     };
     const reserved = reserveRouteSpend(basis.price, basis.metering, basis.limits, basis.window);
-    if (reserved === undefined) return refuse();
+    if (reserved === undefined) return providerManagedQuote();
     return {
       estimate: {
         unit: basis.price.unit,
@@ -440,6 +450,22 @@ export function createGovernedRouteAdapter(
                   : { kind: outcome.kind },
               ),
             );
+            if (
+              row.status === 'uncertain' &&
+              outcome.kind === 'measured' &&
+              outcome.usage.kind !== 'complete' &&
+              !(
+                outcome.usage.kind === 'partial' &&
+                (outcome.usage.reason === 'invalid_fields' ||
+                  outcome.usage.reason === 'contradictory_fields')
+              ) &&
+              connection.credentialSource !== 'none' &&
+              owner?.requiresVerifiedPricing !== true &&
+              (owner?.sessionUsdMaximum ?? 0) === 0 &&
+              owner?.creditCaps === undefined &&
+              accountLimit === undefined
+            )
+              return { kind: 'unpriced' };
             return row.status === 'settled' && row.realized !== null
               ? { kind: 'settled', amount: row.realized }
               : { kind: row.status === 'released' ? 'unsent' : 'uncertain' };
@@ -682,6 +708,12 @@ export interface ReviewedModelPrice {
   readonly kind: 'no-charge' | 'metered' | 'unpriced';
   readonly effectiveFrom?: string;
   readonly source?: 'operator' | 'catalog' | 'organization';
+  readonly unit?: string;
+}
+
+/** Current chat financial limits are denominated in USD. */
+export function qualifiesForUsdChatCap(price: ReviewedModelPrice | undefined): boolean {
+  return price?.selectable === true && price.kind !== 'unpriced' && price.unit === 'USD';
 }
 
 /** One local trust snapshot for a route's model list. Dispatch also checks the newest state. */
@@ -723,6 +755,7 @@ export function reviewedModelRateReader(
           kind: 'no-charge',
           label: 'No usage charge',
           source: 'operator',
+          unit: 'USD',
         };
       const input = price.rates.find(({ meter }) => meter === 'input_tokens');
       const output = price.rates.find(({ meter }) => meter === 'output_tokens');
@@ -743,11 +776,13 @@ export function reviewedModelRateReader(
         label,
         effectiveFrom: price.effectiveFrom,
         source,
+        unit: price.unit,
       };
     }
     const legacy = connection.policyAuthority?.unpricedGrant?.model === model;
     const allowed =
       declaredModels.has(model) &&
+      (legacy || connection.credentialSource !== 'none') &&
       connection.policyAuthority?.creditCap === undefined &&
       !withdrawn(connection, model, trust);
     return {
@@ -904,7 +939,9 @@ function supportedTextRate(
 ): boolean {
   if (
     !routeRateUnitMatches(connection, price) ||
-    price.rates.some(({ meter }) => meter === 'cache_write_tokens')
+    price.rates.some(({ meter }) => meter === 'cache_write_tokens') ||
+    !price.rates.some(({ meter }) => meter === 'input_tokens') ||
+    !price.rates.some(({ meter }) => meter === 'output_tokens')
   )
     return false;
   if (price.unit !== 'USD') return accountCreditLimit(connection, price) !== undefined;

@@ -27,6 +27,7 @@ import { RelaviumError } from '@relavium/shared';
 import type { UsageDisposition, UsageInvocation } from '@relavium/shared';
 
 export interface PendingUsageDraft {
+  readonly providerManaged?: true;
   readonly nodeId: string;
   readonly model: string;
   readonly round: number;

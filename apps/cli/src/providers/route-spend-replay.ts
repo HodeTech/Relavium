@@ -62,10 +62,13 @@ export function restoreRunRouteExposure(db: Db, runId: string, sequence: number)
 export function assertNoRunRouteRedispatch(
   db: Db,
   runId: string,
-  checkpoint: Pick<CheckpointState, 'nodeStates'>,
+  checkpoint: Pick<CheckpointState, 'nodeStates' | 'providerManagedDispatches'>,
 ): void {
   const store = createRouteSpendStore(db);
-  const nodes = store.readPossiblyDispatchedRunNodes(spendOwnerSha256({ kind: 'run', id: runId }));
+  const nodes = [
+    ...store.readPossiblyDispatchedRunNodes(spendOwnerSha256({ kind: 'run', id: runId })),
+    ...(checkpoint.providerManagedDispatches ?? []),
+  ];
   if (
     nodes.some((id) => {
       const status = id === null ? undefined : checkpoint.nodeStates.get(id)?.status;
