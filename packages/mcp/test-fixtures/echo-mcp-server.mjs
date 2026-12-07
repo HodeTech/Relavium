@@ -21,6 +21,9 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 
 const server = new McpServer({ name: 'echo-fixture', version: '1.0.0' });
+const trigger = process.argv[2];
+const updatedArgs = { a: z.number(), b: z.number(), c: z.number() };
+const startsChanged = trigger !== undefined && existsSync(trigger);
 
 server.registerTool(
   'echo',
@@ -32,7 +35,7 @@ const addition = server.registerTool(
   'add',
   {
     description: 'Add two integers and return the sum as text.',
-    inputSchema: { a: z.number(), b: z.number() },
+    inputSchema: startsChanged ? updatedArgs : { a: z.number(), b: z.number() },
   },
   ({ a, b }) => ({ content: [{ type: 'text', text: String(a + b) }] }),
 );
@@ -47,12 +50,11 @@ server.registerTool(
 
 await server.connect(new StdioServerTransport());
 
-const trigger = process.argv[2];
-if (trigger !== undefined) {
+if (trigger !== undefined && !startsChanged) {
   const timer = setInterval(() => {
     if (!existsSync(trigger)) return;
     clearInterval(timer);
-    addition.update({ paramsSchema: { a: z.number(), b: z.number(), c: z.number() } });
+    addition.update({ paramsSchema: updatedArgs });
   }, 10);
   timer.unref();
 }

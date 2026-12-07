@@ -505,6 +505,10 @@ class SdkConnection implements McpConnection {
     return this.#owner.nativeCloseAcknowledged ? undefined : this.#childPid;
   }
 
+  hasToolsCapability(): boolean {
+    return this.#client.getServerCapabilities()?.tools !== undefined;
+  }
+
   discoveryIdentity(): McpDiscoveryIdentity | undefined {
     const protocolVersion = this.#owner.protocolVersion;
     const peerVersion = this.#client.getServerVersion()?.version;

@@ -73,6 +73,8 @@ export interface McpClient {
   readonly toolIdsByServer: ReadonlyMap<string, readonly string[]>;
   /** Tools dropped at discovery, per server. */
   readonly skipped: readonly ManagerSkippedTool[];
+  /** Whether this connected server negotiated the tools capability. */
+  hasToolsCapability?(serverId: string): boolean | undefined;
   /** Available only after complete, unchanged live discovery on a capture-enabled connection. */
   readDiscovery?(serverId: string): McpDiscovery | undefined;
   /** Revalidate changed live listings only, on a host-selected safe boundary. */
@@ -115,6 +117,8 @@ async function readToolListing(
   connection: McpConnection,
   signal?: AbortSignalLike,
 ) {
+  if (connection.hasToolsCapability?.() === false)
+    return { server, tools: [], identity: undefined };
   const before = server.captureDiscovery === true ? connection.discoveryIdentity?.() : undefined;
   const listing =
     connection.discoverTools === undefined
@@ -312,7 +316,7 @@ export async function startMcpClient(
     call: (input, signal, options) => {
       if (closing !== undefined) return Promise.reject(new McpNoConnectionError(input.server));
       const connection = connections.get(input.server);
-      if (connection === undefined) {
+      if (connection === undefined || connection.hasToolsCapability?.() === false) {
         return Promise.reject(new McpNoConnectionError(input.server));
       }
       return options === undefined
@@ -333,7 +337,10 @@ export async function startMcpClient(
   };
   const serverById = new Map(servers.map((server) => [server.id, server]));
   const refreshes = new Map<string, Promise<McpDiscovery | undefined>>();
-  const attemptedRevision = new Map<string, number>();
+  const attemptedRefresh = new Map<
+    string,
+    { readonly revision: number; readonly signal: AbortSignalLike | undefined }
+  >();
 
   return {
     capability,
@@ -341,6 +348,9 @@ export async function startMcpClient(
     toolIdsByServer,
     skipped,
     readDiscovery,
+    hasToolsCapability(serverId) {
+      return connections.get(serverId)?.hasToolsCapability?.();
+    },
     refreshDiscovery(serverId, refreshSignal) {
       const current = readDiscovery(serverId);
       if (current !== undefined) return Promise.resolve(current);
@@ -349,19 +359,21 @@ export async function startMcpClient(
       const server = serverById.get(serverId);
       const connection = connections.get(serverId);
       const revision = connection?.discoveryIdentity?.()?.toolListRevision;
+      const attempted = attemptedRefresh.get(serverId);
       if (
         server?.captureDiscovery !== true ||
         connection === undefined ||
         revision === undefined ||
         closing !== undefined ||
-        attemptedRevision.get(serverId) === revision ||
+        connection.hasToolsCapability?.() === false ||
+        (attempted?.revision === revision && attempted.signal === refreshSignal) ||
         refreshSignal?.aborted === true
       )
         return Promise.resolve(undefined);
-      attemptedRevision.set(serverId, revision);
+      attemptedRefresh.set(serverId, { revision, signal: refreshSignal });
       const refresh = readToolListing(server, connection, refreshSignal)
         .then(({ tools, identity }) => {
-          if (closing !== undefined) return undefined;
+          if (closing !== undefined || refreshSignal?.aborted === true) return undefined;
           const discovery = completeDiscovery(
             tools,
             identity,

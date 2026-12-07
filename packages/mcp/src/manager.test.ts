@@ -1,8 +1,11 @@
+import { fileURLToPath } from 'node:url';
+
 import type { AbortSignalLike } from '@relavium/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { DiscoveredTool, McpConnection, McpToolResult } from './connection.js';
 import { startMcpClient } from './manager.js';
+import { openStdioConnection } from './sdk-stdio.js';
 
 interface FakeOpts {
   readonly onCall?: (
@@ -35,6 +38,88 @@ const t = (name: string): DiscoveredTool => ({
 });
 
 describe('startMcpClient', () => {
+  it('retries a cancelled changed listing on a later safe turn', async () => {
+    let revision = 0;
+    let entered: (() => void) | undefined;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const initial = [t('initial')];
+    const updated = [t('updated')];
+    const first = new AbortController();
+    const listTools = vi.fn((signal?: AbortSignalLike): Promise<readonly DiscoveredTool[]> => {
+      if (signal === first.signal)
+        return new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('listing cancelled')));
+          entered?.();
+        });
+      return Promise.resolve(revision === 0 ? initial : updated);
+    });
+    const connection: McpConnection = {
+      ...fakeConnection(initial),
+      listTools,
+      discoveryIdentity: () => ({
+        protocolVersion: '2025-11-25',
+        peerVersion: 'fixture',
+        toolListRevision: revision,
+      }),
+    };
+    const client = await startMcpClient([
+      {
+        id: 'fixture',
+        captureDiscovery: true,
+        open: () => Promise.resolve(connection),
+      },
+    ]);
+    try {
+      expect(client.readDiscovery?.('fixture')?.tools).toEqual(initial);
+      revision += 1;
+      const pending = client.refreshDiscovery?.('fixture', first.signal);
+      const refused = expect(pending).rejects.toThrow('listing cancelled');
+      await started;
+      first.abort();
+      await refused;
+      expect(client.readDiscovery?.('fixture')).toBeUndefined();
+      await expect(client.refreshDiscovery?.('fixture', first.signal)).resolves.toBeUndefined();
+      expect(listTools).toHaveBeenCalledTimes(2);
+      await expect(
+        client.refreshDiscovery?.('fixture', new AbortController().signal),
+      ).resolves.toMatchObject({ tools: updated });
+      expect(listTools).toHaveBeenCalledTimes(3);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('connects a live SDK resource-only server without requesting a tool listing', async () => {
+    const script = fileURLToPath(
+      new URL('../test-fixtures/resource-only-mcp-server.mjs', import.meta.url),
+    );
+    const client = await startMcpClient([
+      {
+        id: 'resources',
+        captureDiscovery: true,
+        open: (signal) =>
+          openStdioConnection(
+            'resources',
+            {
+              command: process.execPath,
+              args: [script],
+              env: {},
+            },
+            signal,
+          ),
+      },
+    ]);
+    try {
+      expect(client.hasToolsCapability?.('resources')).toBe(false);
+      expect(client.readDiscovery?.('resources')).toBeUndefined();
+      expect(client.toolIdsByServer.get('resources')).toEqual([]);
+    } finally {
+      await client.close();
+    }
+  });
+
   it('connects all servers and aggregates their namespaced toolDefs', async () => {
     const client = await startMcpClient([
       { id: 'github', open: () => Promise.resolve(fakeConnection([t('create_issue')])) },

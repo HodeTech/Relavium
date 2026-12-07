@@ -62,6 +62,8 @@ export interface McpToolResult {
 export interface McpConnection {
   /** List the server's tools (the `tools/list` round-trip), bounded and cancellable. */
   listTools(signal?: AbortSignalLike): Promise<readonly DiscoveredTool[]>;
+  /** Whether initialization advertised the protocol’s tools capability. */
+  hasToolsCapability?(): boolean;
   /** SDK pagination evidence, even if the admitted count lands exactly on the limit. */
   discoverTools?(signal?: AbortSignalLike): Promise<McpToolListing>;
   /** Live initialization and change-notification state. Absent on synthetic connections. */
