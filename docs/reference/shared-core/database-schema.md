@@ -1090,7 +1090,7 @@ The durable **per-`(session, model)` money attribution** ([ADR-0070](../../decis
 | `id` | TEXT | PRIMARY KEY |
 | `session_id` | TEXT | NOT NULL REFERENCES `agent_sessions(id)` ON DELETE CASCADE |
 | `model` | TEXT | NOT NULL, CHECK (`model` <> '') — the **RAW provider model string**, and the attribution **key** |
-| `model_catalog_id` | TEXT | NULL REFERENCES `model_catalog(id)` — a **written** join column for enrichment; **never** the key |
+| `model_catalog_id` | TEXT | NULL REFERENCES `model_catalog(id)` — optional enrichment when all recorded calls and outstanding commitments resolve to the same catalog row. Mixed or unproved attribution leaves this field empty. The raw model string remains the key. |
 | `input_tokens` | INTEGER | NOT NULL DEFAULT 0 |
 | `output_tokens` | INTEGER | NOT NULL DEFAULT 0 |
 | `cache_read_tokens` | INTEGER | NOT NULL DEFAULT 0 — sum of the provider-reported cache reads |

@@ -381,7 +381,10 @@ export interface SessionUsageWriter {
   readonly initialCoverage: () => UsageCoverageSnapshot | undefined;
   readonly begin: (draft: PendingUsageDraft) => Promise<UsageInvocation>;
   readonly disposition: (draft: UsageDispositionDraft) => void | Promise<void>;
-  readonly record: (draft: SettledAttemptDraft, cumulative: number) => void | Promise<void>;
+  readonly record: (
+    draft: SettledAttemptDraft & { readonly unattributedModel?: true },
+    cumulative: number,
+  ) => void | Promise<void>;
 }
 
 export interface BuiltChatSession {
@@ -1379,6 +1382,9 @@ function buildSessionRuntime(
           invocation,
           nodeId: `inline:${cost.nodeId}`,
           model: cost.model,
+          // The child bill has no provider identity. Its model spelling is
+          // insufficient evidence for attribution to the parent agent.
+          unattributedModel: true,
           attemptNumber: 1,
           inputTokens: cost.inputTokens,
           outputTokens: cost.outputTokens,

@@ -897,7 +897,8 @@ export function createSessionPersister(
       if (receipt === undefined)
         throw new Error('session actual cost requires a live usage receipt');
       persistDurably(() => {
-        const catalogId = deps.resolveModelCatalogId?.(draft.model);
+        const catalogId =
+          draft.unattributedModel === true ? undefined : deps.resolveModelCatalogId?.(draft.model);
         const accepted = deps.store.recordSessionCost({
           id: deps.uuid(),
           sessionId: deps.sessionId,

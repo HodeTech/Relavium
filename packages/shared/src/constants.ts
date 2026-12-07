@@ -431,14 +431,9 @@ export const EFFORT_TIER_HINT: Record<ReasoningEffort, string> = {
 };
 
 /**
- * The three provider **protocol kinds** (the `kind` abstraction, [ADR-0064] §2) — a closed vocabulary
- * that derives, **once per protocol rather than per provider**, the adapter factory, the list-models
- * endpoint, the auth style, and the response mapper. `anthropic` and `gemini` map 1:1 to their id;
- * `openai` and `deepseek` share `openai-compatible` (DeepSeek is the OpenAI-compatible adapter at a
- * custom base URL). This is a SEPARATE axis from the provider **id** ({@link LLM_PROVIDERS}), which
- * stays the closed persisted-contract enum; `kind` is the protocol axis `@relavium/llm` derives from
- * it (`providerKind`). The enum itself stays closed — an open custom-provider registry is future work
- * (ADR-0065), not this one.
+ * The built-in protocol kinds (ADR-0064 §2) group adapter and model-listing
+ * implementations. Provider identities have an independent authored and
+ * durable grammar. Portable definitions select their own qualified protocol.
  */
 export const PROVIDER_KINDS = ['anthropic', 'openai-compatible', 'gemini'] as const;
 export type ProviderKind = (typeof PROVIDER_KINDS)[number];

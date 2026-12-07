@@ -1718,17 +1718,18 @@ Model selection uses the merged local catalog sources shared with `/models`. Wit
 argument is an opaque upstream ID, including internal slashes. The exact case-sensitive spelling takes precedence.
 
 In `--model` alone, `provider/model` can qualify a selection. Relavium checks whether the full spelling is an existing
-upstream ID. If both interpretations exist in the catalog or retained registry, pass the intended `--provider`
-and exact upstream ID separately. A hidden or inactive model can still establish that ambiguity. Exact matches take
-precedence over legacy case-insensitive lookup, which can supply a single stored spelling when neither exact interpretation
-matches. The same compatibility rule applies within the explicit provider. The portable grammar governs the qualified short
+upstream ID. If both interpretations exist in the catalog, retained registry or an imported draft, pass the intended `--provider`
+and exact upstream ID separately. Inactive entries can still establish ambiguity. A stored exact spelling that is unavailable
+asks for a new selection. Legacy case-insensitive lookup can supply a single stored spelling only when neither exact
+interpretation exists. The same compatibility rule applies within the explicit provider. The portable grammar governs the qualified short
 form. A stored full upstream ID can use the legacy spelling accepted by the built-in model inventory.
 
 Locally cached provider discovery can supply models absent from the static catalog. Selection performs no refresh or live
 availability probe. Admitted refreshed metadata in the local database takes precedence over the file cache. When a model
 has catalog metadata, its provider owns the model's wire capabilities and catalog price. Live-only IDs can identify multiple
 providers. An authored price and history attribution apply to the selected provider's entry. A custom endpoint can back a
-known provider.
+known provider. A saved default without `default_provider` checks retained provider
+identities for ambiguity before falling back to the legacy name inference.
 
 Each refusal exits `2` and sends a message to stderr. In `--json` that message is in the error envelope. The fixed semantic
 diagnostics omit supplied values. The parser can reject invalid grammar before semantic validation, using its normal

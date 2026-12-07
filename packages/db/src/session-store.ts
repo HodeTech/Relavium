@@ -638,6 +638,17 @@ type Executor = Db | DbTx;
 
 const CACHE_COUNT_OVERFLOW = Number.MAX_SAFE_INTEGER + 1;
 
+// The raw-model aggregate may contain calls from different connections.
+// Retain its catalog FK only while every outstanding contribution agrees.
+// A retired commitment with no settled calls leaves an empty bucket.
+const mergedModelCatalogId = sql`case
+  when ${sessionCosts.callCount} = 0 and ${sessionCosts.conservativeMicrocents} = 0
+    then excluded.model_catalog_id
+  when ${sessionCosts.modelCatalogId} = excluded.model_catalog_id
+    then ${sessionCosts.modelCatalogId}
+  else null
+end`;
+
 export function createSessionStore(db: Db): SessionStore {
   const loadSession = (sessionId: string, on: Executor = db): AgentSessionRecord | undefined => {
     // Exclude soft-deleted rows (matching `listSessions`): a tombstoned session must not reload or resume —
@@ -901,6 +912,7 @@ export function createSessionStore(db: Db): SessionStore {
               )`,
               costMicrocents: sql`${sessionCosts.costMicrocents} + ${entry.costMicrocents}`,
               callCount: sql`${sessionCosts.callCount} + 1`,
+              modelCatalogId: mergedModelCatalogId,
               unpricedCalls: sql`${sessionCosts.unpricedCalls} + ${entry.priced ? 0 : 1}`,
               updatedAt: entry.ts,
             },
@@ -955,14 +967,7 @@ export function createSessionStore(db: Db): SessionStore {
             target: [sessionCosts.sessionId, sessionCosts.model, sessionCosts.isLegacy],
             set: {
               conservativeMicrocents: sql`${sessionCosts.conservativeMicrocents} + ${entry.estimateMicrocents}`,
-              // Fill the catalog id in when THIS write resolved one and the row has none — a model can be
-              // catalogued mid-session (2.6.Q). Never overwrite an existing value with NULL: an unresolved
-              // lookup is "we don't know", not "there is none".
-              ...(entry.modelCatalogId === undefined
-                ? {}
-                : {
-                    modelCatalogId: sql`coalesce(${sessionCosts.modelCatalogId}, ${entry.modelCatalogId})`,
-                  }),
+              modelCatalogId: mergedModelCatalogId,
               updatedAt: entry.ts,
             },
           })

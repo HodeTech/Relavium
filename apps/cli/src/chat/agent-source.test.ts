@@ -1,8 +1,15 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { AgentParseError, MAX_SOURCE_CHARS } from '@relavium/core';
+import {
+  createClient,
+  createModelCatalogStore,
+  createProviderStore,
+  runMigrations,
+} from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { KNOWN_PROVIDERS } from '../engine/providers.js';
@@ -70,6 +77,35 @@ describe('resolveChatAgent', () => {
       caught = err;
     }
     expect(isCliError(caught)).toBe(true);
+  });
+
+  it('asks for an explicit provider when the saved default overlaps a retained provider', () => {
+    const config = join(home, '.relavium');
+    mkdirSync(config);
+    const client = createClient(join(config, 'history.db'));
+    const model = 'gpt-4o';
+    try {
+      runMigrations(client.db);
+      const deps = { uuid: randomUUID, now: Date.now };
+      const alternate = createProviderStore(client.db, deps).upsert({
+        name: 'anthropic',
+        displayName: 'Anthropic',
+        baseUrl: 'https://api.anthropic.com',
+      });
+      const catalog = createModelCatalogStore(client.db, deps);
+      catalog.replaceProviderModels(alternate.id, [{ modelId: model, displayName: 'Same ID' }], 0);
+      catalog.replaceProviderModels(alternate.id, [], 1);
+      const options = { cwd: dir, homeDir: home, projectConfigDir: undefined, defaultModel: model };
+      expect(() => resolveChatAgent(undefined, options)).toThrow(
+        /saved default identifies more than one provider/u,
+      );
+      expect(resolveChatAgent(undefined, { ...options, defaultProvider: 'openai' })).toMatchObject({
+        provider: 'openai',
+        model,
+      });
+    } finally {
+      client.sqlite.close();
+    }
   });
 
   it('preserves a paired default for a provider outside the built-ins', () => {

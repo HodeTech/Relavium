@@ -320,6 +320,7 @@ workflow:
         costMicrocents: number;
         model: string;
         cumulative: number;
+        unattributedModel?: true;
         invocation?: import('@relavium/shared').UsageInvocation;
       }[] = [];
       const begins: {
@@ -352,6 +353,7 @@ workflow:
             costMicrocents: draft.costMicrocents,
             model: draft.model,
             cumulative,
+            ...(draft.unattributedModel === true ? { unattributedModel: true } : {}),
             ...(draft.invocation === undefined ? {} : { invocation: draft.invocation }),
           });
         },
@@ -361,6 +363,7 @@ workflow:
       const inline = recorded.filter((row) => row.nodeId.startsWith('inline:'));
       expect(inline).not.toHaveLength(0);
       expect(inline.every((row) => row.model === 'claude-sonnet-4-6')).toBe(true);
+      expect(inline.every((row) => row.unattributedModel === true)).toBe(true);
       const inlineCost = inline.reduce((sum, row) => sum + row.costMicrocents, 0);
       expect(inlineCost).toBeGreaterThan(0);
       // Successive inline rows carry a running total, not just their own charge.

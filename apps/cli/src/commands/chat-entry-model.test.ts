@@ -9,6 +9,8 @@ import {
   modelCatalog,
   runMigrations,
 } from '@relavium/db';
+import { createProviderDraftStore } from '@relavium/db/provider-drafts';
+import { ProviderDefinitionV1Schema } from '@relavium/shared/provider-definition';
 import { clearCatalogRefresh, type ModelPricing } from '@relavium/llm';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
@@ -17,12 +19,8 @@ import { globalConfigDir } from '../config/paths.js';
 import { catalogModelToRow } from '../engine/catalog-metadata.js';
 import { sessionAgentPricing } from '../engine/pricing-overlay.js';
 import { KNOWN_PROVIDERS } from '../engine/providers.js';
-import {
-  entryModelCandidates,
-  entryProvider,
-  modelMembership,
-  resolveEntryModel,
-} from './chat-entry-model.js';
+import { modelMembership } from '../engine/chat-model-membership.js';
+import { entryModelCandidates, entryProvider, resolveEntryModel } from './chat-entry-model.js';
 
 const live = (provider: string) => ({
   modelId: 'locally-listed',
@@ -339,6 +337,29 @@ describe('chat entry model selection', () => {
       expect(
         entryModelCandidates({ model: draftPair, provider: 'openai' }, home, undefined),
       ).toEqual([{ modelId: draftPair, provider: 'openai' }]);
+
+      const draft = ProviderDefinitionV1Schema.parse({
+        schema_version: 1,
+        id: 'portable-relay',
+        name: 'Portable relay',
+        protocol: 'openai-chat',
+        base_url: 'https://example.com/v1',
+        auth: { mode: 'bearer' },
+        models: [{ id: modelId }],
+      });
+      expect(createProviderDraftStore(client.db).stage(draft).kind).toBe('created');
+      const draftCollision = 'portable-relay/' + modelId;
+      catalog.replaceProviderModels(
+        openai.id,
+        [{ modelId: draftCollision, displayName: 'Another literal vendor ID' }],
+        0,
+      );
+      expect(() => entryModelCandidates({ model: draftCollision }, home, undefined)).toThrow(
+        /also identifies an unavailable model selection/u,
+      );
+      expect(
+        entryModelCandidates({ model: draftCollision, provider: 'openai' }, home, undefined),
+      ).toEqual([{ modelId: draftCollision, provider: 'openai' }]);
     } finally {
       client.sqlite.close();
       clearCatalogRefresh();
@@ -354,7 +375,32 @@ describe('chat entry model selection', () => {
     expect(modelMembership('team/model', rows)).toEqual([
       { modelId: 'team/model', provider: 'openai' },
     ]);
-    expect(() => modelMembership('TEAM/MODEL', rows)).toThrow(/several model IDs/u);
+    expect(() => modelMembership('TEAM/MODEL', rows)).toThrow(/several model IDs/iu);
+  });
+
+  it('does not repair an inactive exact spelling or an ambiguous retained fold silently', () => {
+    const rows = [
+      { ...live('anthropic'), modelId: 'Relay/Model', active: false },
+      { ...live('openai'), modelId: 'relay/model' },
+    ];
+    expect(() => modelMembership('Relay/Model', rows)).toThrow(
+      /exact model selection is unavailable/u,
+    );
+    expect(() => modelMembership('RELAY/MODEL', rows)).toThrow(/several model IDs/iu);
+    expect(modelMembership('relay/model', rows)).toEqual([
+      { modelId: 'relay/model', provider: 'openai' },
+    ]);
+    const scoped = rows.map((row) => ({ ...row, provider: 'openai' }));
+    expect(() => modelMembership('Relay/Model', scoped, 'openai')).toThrow(
+      /exact model selection is unavailable/u,
+    );
+  });
+
+  it('rejects control characters in a retained model identifier', () => {
+    const id = 'first\nsecond';
+    expect(() => modelMembership(id, [{ ...live('openai'), modelId: id }])).toThrow(
+      /exact model selection is unavailable/u,
+    );
   });
 
   it('uses the known starter for a provider-only choice', () => {

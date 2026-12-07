@@ -1,15 +1,16 @@
-import Database from 'better-sqlite3';
-import { and, eq, inArray, sql } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { join } from 'node:path';
-import { existsSync } from 'node:fs';
-import { createModelMetadataStore, llmProviders, modelCatalog } from '@relavium/db';
-import { catalogModel, catalogModelIds, type BuiltInProviderId } from '@relavium/llm';
-import { UsageModelSchema } from '@relavium/shared';
+import type { BuiltInProviderId } from '@relavium/llm';
 import { parseQualifiedModelReference } from '@relavium/shared/provider-definition';
 
-import { globalConfigDir } from '../config/paths.js';
-import { installCatalogFromDb } from '../engine/catalog-metadata.js';
+import {
+  exactModelMembership,
+  legacyModelMembership,
+  modelMembership,
+  readMembershipRows,
+  retainedProviders,
+  UNAVAILABLE_MODEL,
+  usableLegacyModelId,
+  type EntryModelSelection,
+} from '../engine/chat-model-membership.js';
 import {
   KNOWN_PROVIDER_IDS,
   KNOWN_PROVIDERS,
@@ -19,13 +20,6 @@ import {
 } from '../engine/providers.js';
 import { CliError } from '../process/cli-error.js';
 import type { CliInvocation } from '../process/invocation.js';
-import { withSynchronousResource } from '../process/synchronous-resource.js';
-import { modelIdFault } from './pricing-fields.js';
-
-export interface EntryModelSelection {
-  readonly modelId: string;
-  readonly provider: BuiltInProviderId;
-}
 
 export function entryProvider(value: string): BuiltInProviderId {
   const trimmed = value.trim();
@@ -40,167 +34,6 @@ export function entryProvider(value: string): BuiltInProviderId {
   return provider;
 }
 
-type MembershipRow = {
-  readonly modelId: string;
-  readonly provider: string;
-  readonly source: string;
-  readonly visible: boolean;
-  readonly active?: boolean;
-  readonly tokenRatesStated: boolean;
-};
-
-function hasColumn(columns: unknown, name: string): boolean {
-  return (
-    Array.isArray(columns) &&
-    columns.some(
-      (column: unknown) =>
-        column !== null && typeof column === 'object' && 'name' in column && column.name === name,
-    )
-  );
-}
-
-function missingCatalogSchema(cause: unknown): boolean {
-  return (
-    cause instanceof Database.SqliteError &&
-    cause.code === 'SQLITE_ERROR' &&
-    /^(?:no such table|no such column):/u.test(cause.message)
-  );
-}
-
-/** Read only matching operator catalogue rows, without initializing or migrating a session database. */
-function readMembershipRows(
-  homeDir: string,
-  modelIds: readonly string[],
-  invocation: CliInvocation | undefined,
-  explicitProvider?: BuiltInProviderId,
-): readonly MembershipRow[] {
-  const path = join(globalConfigDir(homeDir), 'history.db');
-  if (!existsSync(path)) return [];
-  return withSynchronousResource(
-    invocation,
-    (captureClose) => {
-      try {
-        const sqlite = new Database(path, {
-          readonly: true,
-          fileMustExist: true,
-        });
-        const close = () => sqlite.close();
-        captureClose(close);
-        return { sqlite, close };
-      } catch (cause) {
-        if (!existsSync(path)) return { sqlite: undefined, close: () => undefined };
-        if (!(cause instanceof Database.SqliteError) || cause.code !== 'SQLITE_CANTOPEN')
-          throw cause;
-        return { sqlite: undefined, close: () => undefined };
-      }
-    },
-    ({ sqlite }) => {
-      if (sqlite === undefined) return [];
-      const db = drizzle(sqlite);
-      try {
-        // Use the same authoritative refreshed metadata and admission checks as session pricing.
-        installCatalogFromDb(createModelMetadataStore(db, { now: Date.now }));
-      } catch (cause) {
-        // Legacy stores may have no model_metadata table. The packaged and file-cache catalogue still answer.
-        if (!missingCatalogSchema(cause)) throw cause;
-      }
-      try {
-        const columns: unknown = sqlite.pragma('table_info(model_catalog)');
-        // Use the same Unicode fold as in-memory metadata. Resolution still
-        // prefers the exact spelling and treats explicit model input as opaque.
-        sqlite.function('relavium_model_fold', { deterministic: true }, (value) =>
-          typeof value === 'string' ? value.toLowerCase() : null,
-        );
-        const membership = and(
-          explicitProvider === undefined ? undefined : eq(llmProviders.name, explicitProvider),
-          inArray(sql<string>`relavium_model_fold(${modelCatalog.modelId})`, [
-            ...new Set(modelIds.map((id) => id.toLowerCase())),
-          ]),
-        );
-        return db
-          .select({
-            modelId: modelCatalog.modelId,
-            provider: llmProviders.name,
-            source: modelCatalog.source,
-            visible: hasColumn(columns, 'visible') ? modelCatalog.visible : sql<boolean>`1`,
-            active: sql<boolean>`${modelCatalog.isActive} AND ${modelCatalog.deletedAt} IS NULL
-              AND ${llmProviders.isActive} AND ${llmProviders.deletedAt} IS NULL`.mapWith(Boolean),
-            tokenRatesStated: hasColumn(columns, 'token_rates_stated')
-              ? modelCatalog.tokenRatesStated
-              : sql<number>`1`.mapWith(Boolean),
-          })
-          .from(modelCatalog)
-          .innerJoin(llmProviders, eq(llmProviders.id, modelCatalog.providerId))
-          .where(membership)
-          .all();
-      } catch (cause) {
-        // Old or empty stores do not have all of the catalogue fields yet.
-        if (!missingCatalogSchema(cause)) throw cause;
-        return [];
-      }
-    },
-  );
-}
-
-/** Matches use the provider's exact spelling and keep shipped pricing ownership intact. */
-function exactModelMembership(
-  modelId: string,
-  rows: readonly MembershipRow[],
-  selectedProvider?: BuiltInProviderId,
-): readonly EntryModelSelection[] {
-  if (modelIdFault(modelId) !== undefined || !UsageModelSchema.safeParse(modelId).success)
-    return [];
-  const lookup = catalogModel(modelId);
-  const catalogued = lookup?.modelId === modelId ? lookup : undefined;
-  const candidates: EntryModelSelection[] = [];
-  const providers = selectedProvider === undefined ? KNOWN_PROVIDER_IDS : [selectedProvider];
-  for (const provider of providers) {
-    // The legacy money and wire paths still treat a shipped ID as owned by its provider.
-    if (catalogued !== undefined && catalogued.provider !== provider) continue;
-    const offered = rows.filter(
-      (row) => row.active !== false && row.provider === provider && row.modelId === modelId,
-    );
-    if (offered.some((row) => !row.visible)) continue;
-    if (
-      catalogued !== undefined ||
-      offered.some(
-        (row) => row.source === 'live' || (row.source === 'user' && row.tokenRatesStated),
-      )
-    )
-      candidates.push({ provider, modelId });
-  }
-  return candidates;
-}
-
-/** The case-insensitive form is a legacy fallback and must identify one exact spelling. */
-export function modelMembership(
-  requested: string,
-  rows: readonly MembershipRow[],
-  provider?: BuiltInProviderId,
-): readonly EntryModelSelection[] {
-  const exact = exactModelMembership(requested, rows, provider);
-  return exact.length > 0 ? exact : legacyModelMembership(requested, rows, provider);
-}
-
-function legacyModelMembership(
-  requested: string,
-  rows: readonly MembershipRow[],
-  provider?: BuiltInProviderId,
-): readonly EntryModelSelection[] {
-  const folded = requested.toLowerCase();
-  const known = catalogModelIds().filter((id) => id.toLowerCase() === folded);
-  const offered = rows.map((row) => row.modelId).filter((id) => id.toLowerCase() === folded);
-  const candidates = [...new Set([...known, ...offered])].flatMap((id) =>
-    exactModelMembership(id, rows, provider),
-  );
-  if (new Set(candidates.map(({ modelId }) => modelId)).size > 1)
-    throw new CliError(
-      'invalid_invocation',
-      'chat: several model IDs match this spelling. Use the exact ID and --provider.',
-    );
-  return candidates;
-}
-
 export function entryModelCandidates(
   selection: { readonly model?: string; readonly provider?: BuiltInProviderId },
   homeDir: string,
@@ -212,7 +45,7 @@ export function entryModelCandidates(
       ? undefined
       : [{ provider, modelId: KNOWN_PROVIDERS[provider].starterModel }];
   }
-  if (modelIdFault(model) !== undefined || !UsageModelSchema.safeParse(model).success)
+  if (!usableLegacyModelId(model))
     throw new CliError(
       'invalid_invocation',
       'chat: use a visible, exact model ID from relavium models.',
@@ -231,7 +64,7 @@ export function entryModelCandidates(
   const qualifiedProvider = KNOWN_PROVIDER_IDS.find((id) => id === qualified?.provider);
   const lookupIds = [model];
   if (qualified !== undefined) lookupIds.push(qualified.model);
-  const rows = readMembershipRows(homeDir, lookupIds, invocation);
+  const rows = readMembershipRows(homeDir, lookupIds, invocation, undefined, qualified);
   const bare = exactModelMembership(model, rows);
   const named =
     qualified === undefined || qualifiedProvider === undefined
@@ -242,23 +75,22 @@ export function entryModelCandidates(
       'invalid_invocation',
       'chat: this ID matches both a complete model ID and a provider/model pair. Pass the intended provider with --provider and its exact upstream model ID.',
     );
-  // A retired or hidden spelling can establish ambiguity even though it
-  // cannot be used. A stale command must not move to the other connection.
-  const retainedFull = rows.some((row) => row.modelId === model);
+  // History and drafts are ambiguity evidence only. An unavailable exact
+  // spelling cannot be redirected through either qualification or case folding.
+  const retainedFull = retainedProviders(model, rows).size > 0;
   const retainedPair =
     qualified !== undefined &&
-    (catalogModel(qualified.model, qualified.provider) !== undefined ||
-      rows.some((row) => row.provider === qualified.provider && row.modelId === qualified.model));
-  const chosen =
-    bare.length > 0 ? bare : named.length > 0 ? named : legacyModelMembership(model, rows);
-  if (chosen.length > 0) {
-    if (named.length > 0 ? retainedFull : retainedPair)
-      throw new CliError(
-        'invalid_invocation',
-        'chat: this spelling also identifies an unavailable model selection. Pass the intended provider with --provider and its exact upstream model ID.',
-      );
-    return chosen;
-  }
+    retainedProviders(qualified.model, rows, qualified.provider).size > 0;
+  if ((named.length > 0 && retainedFull) || (bare.length > 0 && retainedPair))
+    throw new CliError(
+      'invalid_invocation',
+      'chat: this spelling also identifies an unavailable model selection. Pass the intended provider with --provider and its exact upstream model ID.',
+    );
+  if (bare.length > 0) return bare;
+  if (named.length > 0) return named;
+  if (retainedFull || retainedPair) throw new CliError('invalid_invocation', UNAVAILABLE_MODEL);
+  const legacy = legacyModelMembership(model, rows);
+  if (legacy.length > 0) return legacy;
   if (qualified !== undefined && qualifiedProvider === undefined)
     throw new CliError(
       'invalid_invocation',

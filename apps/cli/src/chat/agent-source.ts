@@ -1,6 +1,7 @@
 import { parseAgent, type AgentDefinition } from '@relavium/core';
 import { isBuiltInLlmProviderId, type LlmProviderId, type ReasoningEffort } from '@relavium/shared';
 
+import { legacyDefaultModel } from '../engine/chat-model-membership.js';
 import { KNOWN_PROVIDER_IDS, KNOWN_PROVIDERS } from '../engine/providers.js';
 import { CliError } from '../process/errors.js';
 import { sourceLabel } from '../process/source-label.js';
@@ -107,8 +108,16 @@ export function resolveChatAgentSource(
 ): ResolvedChatAgent {
   if (agentRef === undefined) {
     const { model, provider } = defaultChatModel(opts);
+    const legacy =
+      provider === undefined && opts.homeDir !== undefined
+        ? legacyDefaultModel(model, opts.homeDir)
+        : undefined;
     return {
-      agent: buildDefaultChatAgent(model, opts.reasoningEffort, provider),
+      agent: buildDefaultChatAgent(
+        legacy?.modelId ?? model,
+        opts.reasoningEffort,
+        legacy?.provider ?? provider,
+      ),
       artifact: undefined,
     };
   }
