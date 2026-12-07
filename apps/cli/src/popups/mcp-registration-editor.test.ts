@@ -16,7 +16,7 @@ import { currentStep } from './popup-reducer.js';
 import { DOWN, ENTER, ESC, settingsRig } from './settings.test-support.js';
 
 async function withEditor(
-  run: (home: string, editor: ReturnType<typeof openEditor>) => Promise<void>,
+  run: (home: string, editor: ReturnType<typeof openEditor>) => Promise<void> | void,
 ) {
   await preparePermissionState();
   const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-editor-'));
@@ -216,7 +216,7 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
   });
 
   it('keeps credential fields out of the local access preview', async () => {
-    await withEditor(async (home, editor) => {
+    await withEditor((home, editor) => {
       editor.enter();
       editor.paste('local-fixture');
       editor.enter();
@@ -235,7 +235,7 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
   });
 
   it('refuses to paste a clipped URL or append a suffix beyond the field limit', async () => {
-    await withEditor(async (home, editor) => {
+    await withEditor((home, editor) => {
       editor.enter();
       editor.paste('long-url-fixture');
       editor.enter();
