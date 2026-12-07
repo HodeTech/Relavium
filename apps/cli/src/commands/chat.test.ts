@@ -646,7 +646,7 @@ describe('chatCommand', () => {
     },
   );
 
-  it.each(['authored fallback', 'configured provider'] as const)(
+  it.each(['authored fallback', 'configured provider', 'retained default'] as const)(
     'refuses a disconnected %s before automatic interactive setup',
     async (source) => {
       const agent =
@@ -654,10 +654,31 @@ describe('chatCommand', () => {
       if (agent === undefined) {
         const configDir = join(home, '.relavium');
         mkdirSync(configDir, { recursive: true });
+        const provider =
+          source === 'configured provider' ? 'default_provider = "example-relay"\n' : '';
         writeFileSync(
           join(configDir, 'config.toml'),
-          '[preferences]\ndefault_provider = "example-relay"\ndefault_model = "example/Exact-Model"\n',
+          `[preferences]\n${provider}default_model = "example/Exact-Model"\n`,
         );
+        if (source === 'retained default') {
+          const history = createClient(join(configDir, 'history.db'));
+          try {
+            runMigrations(history.db);
+            const storeDeps = { uuid: randomUUID, now: Date.now };
+            const registered = createProviderStore(history.db, storeDeps).upsert({
+              name: 'example-relay',
+              displayName: 'Fixture relay',
+              baseUrl: 'https://example.com/v1',
+            });
+            createModelCatalogStore(history.db, storeDeps).replaceProviderModels(
+              registered.id,
+              [{ modelId: 'example/Exact-Model', displayName: 'Fixture model' }],
+              1,
+            );
+          } finally {
+            history.sqlite.close();
+          }
+        }
       } else {
         writeFileSync(
           agent,
@@ -678,7 +699,11 @@ describe('chatCommand', () => {
           { agent },
           { ...d, ...INERT_HOIST, io: { ...d.io, stdinIsTty: true, stdoutIsTty: true } },
         ),
-      ).rejects.toThrow(/'example-relay' has no active connection/u);
+      ).rejects.toThrow(
+        source === 'retained default'
+          ? /The exact model selection is unavailable/u
+          : /'example-relay' has no active connection/u,
+      );
       expect(prepareInteractiveSetup).not.toHaveBeenCalled();
       expect(hasKey).not.toHaveBeenCalled();
       expect(store.loadFull(sessionId)).toBeUndefined();

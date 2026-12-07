@@ -1080,29 +1080,29 @@ async function chatCommandBody(
   const selected = resolveEntryModel(candidates, providers);
   const setupNeeded =
     interactive && selected === undefined && keys?.prepareInteractiveSetup !== undefined;
-  const authored =
-    setupNeeded && args.agent !== undefined
+  // An explicit agent or saved model must resolve before the automatic
+  // setup samples credentials. Zero-config chat can still offer setup.
+  const startupAgent =
+    setupNeeded && (args.agent !== undefined || config.chat.defaultModel !== undefined)
       ? resolveChatAgentSource(args.agent, {
           cwd: deps.global.cwd,
           projectConfigDir,
           homeDir,
           defaultModel: config.chat.defaultModel,
+          ...(config.chat.defaultProvider === undefined
+            ? {}
+            : { defaultProvider: config.chat.defaultProvider }),
         })
       : undefined;
-  const configuredProvider = config.chat.defaultProvider;
-  const startupBinding =
-    authored?.agent ??
-    (setupNeeded && config.chat.defaultModel !== undefined && configuredProvider !== undefined
-      ? { provider: configuredProvider }
-      : undefined);
-  if (startupBinding !== undefined) {
-    const unavailable = unavailableProviderConnection(startupBinding, providers);
+  if (startupAgent !== undefined) {
+    const unavailable = unavailableProviderConnection(startupAgent.agent, providers);
     if (unavailable !== undefined)
       throw new CliError(
         'invalid_invocation',
         unavailableProviderMessage(unavailable, 'standalone-chat'),
       );
   }
+  const authored = args.agent === undefined ? undefined : startupAgent;
   // Setup receives a fresh live store; the resolver's earlier bounded adapter snapshot owns no setup writes.
   const earlyOpened = setupNeeded
     ? ownership === undefined
