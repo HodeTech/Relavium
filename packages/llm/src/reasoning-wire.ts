@@ -1,7 +1,39 @@
 import { isBuiltInLlmProviderId, REASONING_EFFORTS, type ReasoningEffort } from '@relavium/shared';
 
 import type { ReasoningControls } from './catalog/catalog-model.js';
-import type { ProviderId } from './types.js';
+import type { LlmProvider, ProviderId } from './types.js';
+
+const reviewedEfforts = new WeakMap<
+  LlmProvider,
+  { readonly model: string; readonly tiers: ReadonlySet<ReasoningEffort> }
+>();
+
+export function bindReviewedEfforts(
+  provider: LlmProvider,
+  model: string,
+  values: Readonly<Partial<Record<ReasoningEffort, string>>> | undefined,
+): LlmProvider {
+  const tiers = new Set(REASONING_EFFORTS.filter((tier) => values?.[tier] !== undefined));
+  reviewedEfforts.set(provider, { model, tiers });
+  return provider;
+}
+
+export function transferReviewedEfforts(source: LlmProvider, wrapper: LlmProvider): void {
+  const reviewed = reviewedEfforts.get(source);
+  if (reviewed !== undefined) reviewedEfforts.set(wrapper, reviewed);
+}
+
+/** A reviewed adapter is authoritative even for an empty ladder or a mismatched model id. */
+export function acceptsReviewedEffort(
+  provider: LlmProvider,
+  model: string,
+  effort: ReasoningEffort,
+): boolean | undefined {
+  const reviewed = reviewedEfforts.get(provider);
+  return reviewed === undefined
+    ? undefined
+    : reviewed.model === model && reviewed.tiers.has(effort);
+}
 
 /**
  * How Relavium's normalized reasoning tier becomes a PROVIDER-WIRE value — the one canonical home of that

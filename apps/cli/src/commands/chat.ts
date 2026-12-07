@@ -1,3 +1,4 @@
+import { createModelPickerPreferenceStore } from '@relavium/db';
 import { textPerspectiveTurnOptions } from '../chat/text-perspective-turn.js';
 import {
   createAuthoringPort,
@@ -200,7 +201,12 @@ import {
   type ChatBudgetWarning,
 } from '../chat/session-host.js';
 import { findProjectConfigDir } from '../config/paths.js';
-import { operatorModelDefault, readProjectModelDefault } from '../config/project-model-default.js';
+import {
+  applyProjectModelDefault,
+  operatorModelDefault,
+  projectModelKey,
+  readProjectModelDefault,
+} from '../config/project-model-default.js';
 import {
   createDelegationPort,
   type DelegationHostHandle,
@@ -452,6 +458,7 @@ function chatModelsSettings(
   readDefaultProvider: () => string | undefined,
   readDefaultEffort: () => ReasoningEffort | undefined,
   notesForNewChats: () => boolean,
+  saveProjectDefault?: ModelsSettingsPort['saveProjectDefault'],
 ): ModelsSettingsPort | undefined {
   if (picker === undefined) return undefined;
   const write = picker.writeDefault;
@@ -479,6 +486,7 @@ function chatModelsSettings(
     providerName: providerDisplayName,
     notesForThisChat: () => built.notes?.modelContextEnabled === true,
     notesForNewChats,
+    ...(saveProjectDefault === undefined ? {} : { saveProjectDefault }),
     setEffort,
     ...(write === undefined
       ? {}
@@ -2376,6 +2384,7 @@ export function createChatModeControl(
     | 'modelOrigin'
     | 'providerHasKey'
     | 'operatorHomeDir'
+    | 'boundEffortTiers'
   >,
   store: ChatStoreController,
   opts: {
@@ -2490,7 +2499,7 @@ export function createChatModeControl(
   // the chosen one, while this line decided the model was not capable and suppressed the footer — so the user was
   // billed for extended thinking with no indicator that it was on, and `/effort` could never show a ✓ on the tier
   // it had itself just bound.
-  const tiers = effortTiersFor(built.agent.model, built.agent.provider);
+  const tiers = built.boundEffortTiers ?? effortTiersFor(built.agent.model, built.agent.provider);
   const seeded = built.session.reasoningEffort;
   const seedAccepted = seeded !== undefined && tiers.includes(seeded);
   store.setReasoningEffort(seedAccepted ? seeded : undefined);
@@ -2820,6 +2829,13 @@ export function createChatLineHandler(
       cwd: deps.global.cwd,
       configPath: deps.global.configPath,
     });
+  const modelSettingsCwd = built.context.workingDir;
+  const readModelSettingsConfig = () =>
+    applyProjectModelDefault(
+      wiring.startingModes?.read(modelSettingsCwd) ??
+        loadResolvedConfig({ cwd: modelSettingsCwd, configPath: deps.global.configPath }),
+      opened.db,
+    );
   /**
    * A fault as this handler's output may draw it (RUNCORE-3): a broken config file is named from the project or `~`, never by its
    * absolute path, which would ride the transcript (a screen share, a screenshot, a pasted log). The fault itself, which the work owner
@@ -3532,7 +3548,8 @@ export function createChatLineHandler(
       // against the fixed five, and on twenty-four shipped models it would happily accept a tier the engine then
       // silently dropped. `/effort low` on `gpt-5.4-pro` (ladder: medium, high, xhigh) said "applies to your next
       // message", showed `low` in the footer, and sent nothing — the user paid for the provider's default.
-      const offered = effortTiersFor(built.agent.model, built.agent.provider);
+      const offered =
+        built.boundEffortTiers ?? effortTiersFor(built.agent.model, built.agent.provider);
       if (requested.length === 0) {
         // Bare `/effort`: show the current tier + EXPLAIN each one it can actually take (a discovery affordance —
         // the palette submits this bare form), marking the active one.
@@ -4473,7 +4490,8 @@ export function createChatLineHandler(
               }),
           effort: {
             model: () => built.agent.model,
-            tiers: () => effortTiersFor(built.agent.model, built.agent.provider),
+            tiers: () =>
+              built.boundEffortTiers ?? effortTiersFor(built.agent.model, built.agent.provider),
             current: () => store.getSnapshot().reasoningEffort,
             apply: modeControl.onSetEffort,
           },
@@ -4486,15 +4504,32 @@ export function createChatLineHandler(
             store,
             modeControl.onSetEffort,
             {
-              readEffective: () => readLiveConfig().config.chat.defaultModel,
-              readEffectiveDeployment: () => readLiveConfig().config.chat.defaultDeployment,
-              readOperatorDefault: () => operatorModelDefault(readLiveConfig()),
+              readEffective: () => readModelSettingsConfig().config.chat.defaultModel,
+              readEffectiveDeployment: () =>
+                readModelSettingsConfig().config.chat.defaultDeployment,
+              readEffectiveProvider: () => readModelSettingsConfig().config.chat.defaultProvider,
+              readEffectiveEffort: () => readModelSettingsConfig().config.chat.reasoningEffort,
+              readOperatorDefault: () => operatorModelDefault(readModelSettingsConfig()),
               closing: noticesStopped,
               failure: (cause) => workOwner?.failure(cause),
             },
-            () => readLiveConfig().config.chat.defaultProvider,
-            () => readLiveConfig().config.chat.reasoningEffort,
+            () => readModelSettingsConfig().config.chat.defaultProvider,
+            () => readModelSettingsConfig().config.chat.reasoningEffort,
             () => readLiveConfig().config.notes.indexTokens > 0,
+            (choice) => {
+              workOwner?.assertAdmitting();
+              const config = readModelSettingsConfig();
+              const project = projectModelKey(modelSettingsCwd, config.homeDir);
+              if (project === undefined) return false;
+              return createModelPickerPreferenceStore(opened.db).setProject(project, {
+                provider: choice.provider,
+                model: choice.modelId,
+                ...(choice.reasoningEffort === undefined
+                  ? {}
+                  : { reasoningEffort: choice.reasoningEffort }),
+                ...(choice.deployment === undefined ? {} : { deployment: choice.deployment }),
+              });
+            },
           ),
           // `/mode` (one list, two actions: MVP-11 unit 8, OD-25): `Enter` applies this chat through the session's one mode setter, which records
           // the change, refuses an unrecorded widening and announces itself; `[s]` saves the startup default through the writer's flow on this chat's

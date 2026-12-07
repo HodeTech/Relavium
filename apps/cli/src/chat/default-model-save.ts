@@ -47,6 +47,8 @@ export interface DefaultModelSaveOptions {
   /** The effective default model, read again after the write (project → workspace → global); it may throw. */
   readonly readEffective: () => string | undefined;
   readonly readOperatorDefault?: () => ModelChoice | undefined;
+  readonly readEffectiveProvider?: () => string | undefined;
+  readonly readEffectiveEffort?: () => ReasoningEffort | undefined;
   readonly readEffectiveDeployment?: () => ReviewedModelDeployment | undefined;
   /** Whether the host is closing: then nothing is said, whatever the writer did. */
   readonly closing: () => boolean;
@@ -90,9 +92,13 @@ export async function saveDefaultModel(
   const durability = written === undefined ? 'confirmed' : written.durability;
   let effective: string | undefined;
   let deployment: ReviewedModelDeployment | undefined;
+  let provider: string | undefined;
+  let effort: ReasoningEffort | undefined;
   try {
     effective = options.readEffective();
     deployment = options.readEffectiveDeployment?.();
+    provider = options.readEffectiveProvider?.();
+    effort = options.readEffectiveEffort?.();
   } catch {
     // The write was published: a read that fails afterwards does not make it unsaved, only unconfirmed here.
     return { kind: 'saved', durability, effect: 'unknown' };
@@ -102,7 +108,12 @@ export async function saveDefaultModel(
     kind: 'saved',
     durability,
     effect:
-      effective === choice.modelId && deployment?.routeKey === choice.deployment?.routeKey
+      effective === choice.modelId &&
+      deployment?.routeKey === choice.deployment?.routeKey &&
+      (provider === undefined || provider === choice.provider) &&
+      (options.readEffectiveEffort === undefined ||
+        choice.reasoningEffort === undefined ||
+        effort === choice.reasoningEffort)
         ? 'applies'
         : 'overridden',
   };

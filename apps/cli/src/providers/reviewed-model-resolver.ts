@@ -13,10 +13,13 @@ import type { LlmProvider, ProviderId } from '@relavium/llm';
 import {
   CustomProviderIdentitySchema,
   UpstreamModelIdSchema,
+  resolveProviderProfile,
   type ReviewedModelDeployment,
 } from '@relavium/shared/provider-definition';
 
 import { globalConfigDir } from '../config/paths.js';
+import { reviewedModelEffortTiers } from './route-adapter.js';
+import { isProviderModelRetired } from './model-lifecycle.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from './approved-route.js';
 import {
   createGovernedRouteAdapter,
@@ -46,13 +49,14 @@ function openReviewedRoute(
   directory: string,
   provider: ProviderId,
   route: string,
+  operation: 'generate' | 'discover' = 'generate',
 ) {
   return admitProviderRoute({
     ...options,
     directory,
     provider,
     route,
-    operation: 'generate',
+    operation,
     ...(options.bindingPolicy === undefined ? {} : { policyFile: options.bindingPolicy }),
   });
 }
@@ -122,8 +126,19 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         directory,
         ownerScopeSha256,
       });
-      if (adapter !== undefined)
-        cache.set(key, { adapter, assertCurrent: connection.assertCurrent });
+      if (adapter !== undefined) {
+        const declaration = connection.definition.models?.find(
+          (item) => item.id === model && (item.route ?? 'default') === route,
+        );
+        cache.set(key, {
+          adapter,
+          assertCurrent: (signal) => {
+            connection.assertCurrent(signal);
+            if (declaration !== undefined && isProviderModelRetired(declaration, Date.now()))
+              throw new ProviderRouteAdmissionError('model_retired');
+          },
+        });
+      }
       return adapter;
     } catch (error) {
       if (
@@ -163,6 +178,56 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         isOwnedStorageFailure(error)
       )
         return undefined;
+      throw error;
+    }
+  };
+  const inspectDiscovery = (
+    provider: ProviderId,
+    route: string,
+  ): ProviderObservationKey | undefined => {
+    try {
+      const connection = openReviewedRoute(options, directory, provider, route, 'discover');
+      if (connection.credentialSource === 'environment') return undefined;
+      return {
+        providerUuid: connection.providerUuid,
+        routeId: route,
+        approvalRevision: connection.approvalRevision,
+        bindingRevision: connection.keyBindingRevision ?? 0,
+      };
+    } catch (error) {
+      if (
+        error instanceof ProviderRouteAdmissionError ||
+        error instanceof ProviderDraftStorageError ||
+        isOwnedStorageFailure(error)
+      )
+        return undefined;
+      throw error;
+    }
+  };
+  const inspectEffort = (selected: ReviewedModelDeployment) => {
+    try {
+      const connection = openReviewedRoute(options, directory, selected.provider, selected.route);
+      if (
+        connection.routeKey !== selected.routeKey ||
+        connection.credentialSource === 'environment'
+      )
+        return [];
+      const entry = connection.definition.models?.find(
+        (model) => model.id === selected.model && (model.route ?? 'default') === selected.route,
+      );
+      const profile = resolveProviderProfile(connection.definition, selected.route, selected.model);
+      return entry === undefined ||
+        profile === undefined ||
+        isProviderModelRetired(entry, Date.now())
+        ? []
+        : reviewedModelEffortTiers(entry, profile);
+    } catch (error) {
+      if (
+        error instanceof ProviderRouteAdmissionError ||
+        error instanceof ProviderDraftStorageError ||
+        isOwnedStorageFailure(error)
+      )
+        return [];
       throw error;
     }
   };
@@ -212,5 +277,11 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
       throw error;
     }
   };
-  return Object.assign(resolve, { inspectRoute, inspectModel, inspectPrice });
+  return Object.assign(resolve, {
+    inspectRoute,
+    inspectDiscovery,
+    inspectEffort,
+    inspectModel,
+    inspectPrice,
+  });
 }

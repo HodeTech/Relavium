@@ -6,6 +6,8 @@ import {
 } from '@relavium/shared/provider-definition';
 
 import { containsCredentialText } from '../providers/definition-text-safety.js';
+import { isProviderModelRetired } from '../providers/model-lifecycle.js';
+import { reviewedModelEffortTiers } from '../providers/route-adapter.js';
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import type { ModelPickerEntry } from './model-catalog-view.js';
@@ -16,7 +18,7 @@ type DeclaredModel = NonNullable<ProviderDefinitionV1['models']>[number];
 /** Project current local declarations and account observations. Request admission still verifies the exact route. */
 export function readReviewedModelChoices(
   db: Db,
-  providers: Pick<ProviderResolver, 'inspectReviewedRoute'>,
+  providers: Pick<ProviderResolver, 'inspectReviewedRoute' | 'inspectReviewedDiscoveryRoute'>,
   now: number,
 ): readonly ModelPickerEntry[] {
   const inspection = providers.inspectReviewedRoute;
@@ -43,7 +45,12 @@ export function readReviewedModelChoices(
         reviewed && lifecycle.state === 'enabled' ? inspection(definition.id, routeId) : undefined;
       const destination =
         key === undefined ? undefined : prepareProviderRouteReview(definition, routeId)?.origin;
-      const account = key === undefined ? undefined : observations.load(key);
+      const listingKey =
+        key ??
+        (reviewed && lifecycle.state === 'enabled'
+          ? providers.inspectReviewedDiscoveryRoute?.(definition.id, routeId)
+          : undefined);
+      const account = listingKey === undefined ? undefined : observations.load(listingKey);
       const prices = key?.modelPrices?.(db, now);
       const accountById = new Map(account?.models.map((model) => [model.id, model]));
       for (const model of byRoute.get(routeId) ?? []) {
@@ -54,9 +61,7 @@ export function readReviewedModelChoices(
           model.kind === 'chat';
         const observed = accountById.get(model.id);
         accountById.delete(model.id);
-        const retired =
-          model.status === 'retired' ||
-          (model.retires_at !== undefined && Date.parse(model.retires_at) <= now);
+        const retired = isProviderModelRetired(model, now);
         const pricing = !qualified || retired ? undefined : prices?.(model.id);
         const connectionStatus =
           lifecycle.state === 'disabled'
@@ -68,7 +73,9 @@ export function readReviewedModelChoices(
                 : !reviewed
                   ? 'review'
                   : key === undefined
-                    ? 'connect'
+                    ? listingKey === undefined
+                      ? 'connect'
+                      : 'listing_only'
                     : model.limits?.context_tokens === undefined ||
                         model.limits.max_output_tokens === undefined
                       ? 'limits_required'
@@ -110,6 +117,7 @@ export function readReviewedModelChoices(
             : { rateEffectiveFrom: pricing.effectiveFrom }),
           ...(pricing?.source === undefined ? {} : { routePriceSource: pricing.source }),
           features,
+          effortTiers: profile === undefined ? [] : reviewedModelEffortTiers(model, profile),
           lifecycle: retired ? 'retired' : model.status === 'deprecated' ? 'deprecated' : 'active',
           ...(observed === undefined || account?.refresh.lastCompleteAt == null
             ? {}

@@ -13,8 +13,9 @@ import {
 import { CostTracker, FallbackChain } from '@relavium/llm';
 import { describe, expect, it, vi } from 'vitest';
 
+import { loadResolvedConfig } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
-import { projectModelKey } from '../config/project-model-default.js';
+import { projectModelKey, readProjectModelDefault } from '../config/project-model-default.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from '../providers/approved-route.js';
 import { readProviderDefinition } from '../providers/definition-file.js';
@@ -78,6 +79,7 @@ describe.skipIf(process.platform === 'win32')('approved local provider journey',
             prompt_tokens: 8,
             prompt_tokens_details: { cached_tokens: 0 },
             completion_tokens: outputTokens,
+            completion_tokens_details: { reasoning_tokens: 0 },
             total_tokens: 8 + outputTokens,
           };
           if (
@@ -155,6 +157,8 @@ id = "${provider}"
 name = "Local fixture"
 protocol = "openai-chat"
 base_url = "http://127.0.0.1:${address.port}/v1"
+[compat]
+reasoning_control = "openai-effort"
 [auth]
 mode = "none"
 [discovery]
@@ -170,6 +174,16 @@ context_tokens = 4096
 max_output_tokens = 256
 [models.capabilities]
 streaming = true
+reasoning = true
+[models.reasoning]
+effortValues = ["high"]
+[[models]]
+id = "Lab/Retired"
+kind = "chat"
+status = "retired"
+[models.limits]
+context_tokens = 4096
+max_output_tokens = 256
 [[routes]]
 id = "secondary"
 protocol = "openai-chat"
@@ -285,6 +299,13 @@ allow_operations = ["bind", "discover"]
       });
       expect(seen).toHaveLength(0);
       expect(await run('provider.import', file)).toMatchObject({ code: 0 });
+      await expect(
+        enter('chat', {
+          positionals: [],
+          options: { provider, model: 'Lab/Retired', route: 'default', print: 'offline fixture' },
+        }),
+      ).rejects.toThrow('no usable connection');
+      expect(seen).toHaveLength(0);
       expect(await run('provider.test', provider, options)).toMatchObject({
         code: 0,
         result: { status: 'ok', modelCount: 2 },
@@ -355,6 +376,7 @@ allow_operations = ["bind", "discover"]
           return Promise.resolve('entered');
         });
       }
+      expect(buildProviderRouteAdapter(admitted, 'Lab/Retired')).toBeUndefined();
       const adapter = buildProviderRouteAdapter(admitted, model);
       if (adapter === undefined) throw new Error('Fixture adapter is unavailable.');
       expect(adapter.contextLimit?.(model)).toBe(4096);
@@ -545,13 +567,45 @@ workflow:
       expect(requests).toHaveLength(5);
       expect(requests.at(-1)).toMatchObject({ model, stream: true, max_tokens: 256 });
 
+      const project = projectModelKey(workspace, home);
+      if (project === undefined) throw new Error('Expected a project identity.');
+      const settings = openExistingRegistryWriter(join(directory, 'history.db'));
+      try {
+        expect(
+          createModelPickerPreferenceStore(settings.db).setProject(project, {
+            provider,
+            model,
+            reasoningEffort: 'high',
+            deployment: { provider, model, route: 'default', routeKey: route.routeKey },
+          }),
+        ).toBe(true);
+      } finally {
+        settings.sqlite.close();
+      }
+      expect(
+        readProjectModelDefault(loadResolvedConfig({ cwd: workspace, home })).config.chat
+          .reasoningEffort,
+      ).toBe('high');
+      expect(
+        resolver.inspectModelEffort?.({
+          provider,
+          model,
+          route: 'default',
+          routeKey: route.routeKey,
+        }),
+      ).toContain('high');
       const chat = await enter('chat', {
         positionals: [],
         options: { model, provider, route: 'default', print: 'hello', instructions: false },
       });
       expect(chat.code, chat.diagnostic).toBe(0);
       expect(requests).toHaveLength(6);
-      expect(requests.at(-1)).toMatchObject({ model, stream: true, max_tokens: 256 });
+      expect(requests.at(-1)).toMatchObject({
+        model,
+        stream: true,
+        max_tokens: 256,
+        reasoning_effort: 'high',
+      });
 
       outputTokens = 500;
       await expect(pricedChain(420_000).generate(req)).rejects.toMatchObject({
@@ -732,6 +786,12 @@ workflow:
       const secondRoute = { ...options, route: 'secondary' };
       expect(await run('provider.rebind', provider, secondRoute)).toMatchObject({ code: 0 });
       expect(await run('provider.refresh', provider, secondRoute)).toMatchObject({ code: 0 });
+      const inventory = await enter('models', { positionals: [], options: {} });
+      expect(inventory.code).toBe(0);
+      expect(inventory.diagnostic).toContain('"source":"account-observation"');
+      expect(inventory.diagnostic).toContain('"route":"secondary"');
+      expect(inventory.diagnostic).toContain('"modelId":"Lab/Retired"');
+
       expect(
         await run('models.explain', `${provider}/${model}`, { route: 'secondary' }),
       ).toMatchObject({

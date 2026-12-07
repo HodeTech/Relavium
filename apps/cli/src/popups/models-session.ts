@@ -385,10 +385,97 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
   );
   const initialRow =
     marked?.available === true && marked.hidden !== true ? modelRowId(marked) : MODELS_REFRESH_ROW;
+  const repairHint = (): string =>
+    port.surface === 'standalone-chat'
+      ? 'Open Relavium without arguments, then choose /providers.'
+      : 'Return to the Home and open /providers.';
+  const canRepair = (entry: ModelPickerEntry): boolean =>
+    !entry.available &&
+    entry.connectionStatus !== 'retired' &&
+    entry.connectionStatus !== 'unsupported';
+  const modelAction = (context: PopupContext, key: string, entry: ModelPickerEntry): void => {
+    if (key === 'm') {
+      context.setContent(MODELS_STEP.actions, {
+        kind: 'list',
+        rows: [
+          { id: 'i', label: 'View model details' },
+          { id: 'f', label: entry.favorite === true ? 'Remove favorite' : 'Add to favorites' },
+          { id: 'h', label: entry.hidden === true ? 'Restore visibility' : 'Hide model' },
+          { id: 'a', label: 'Edit local alias' },
+          ...(canRepair(entry) && models.repairConnection !== undefined
+            ? [{ id: 'p', label: 'Repair connection' }]
+            : []),
+        ],
+      });
+      context.goToStep(MODELS_STEP.actions);
+      return;
+    }
+    if (key === 'i') {
+      const capabilities = modelViewFeatures(entry);
+      const labels = [
+        `${entry.provider}/${entry.modelId}`,
+        `Route ${entry.routeId ?? 'default'}`,
+        `Context ${entry.contextWindowTokens ?? 'unknown'} · Output ${entry.maxOutputTokens ?? 'unknown'}`,
+        `Features ${capabilities.length === 0 ? 'unverified' : capabilities.join(', ')}`,
+        `Lifecycle ${entry.lifecycle ?? (entry.deprecated ? 'deprecated' : 'active')}`,
+        entry.available
+          ? 'Available to select'
+          : unavailableModelReason(entry, models.providerName),
+        ...(entry.effectiveRateLabel === undefined ? [] : [entry.effectiveRateLabel]),
+        ...(entry.rateEffectiveFrom === undefined ? [] : [`Effective ${entry.rateEffectiveFrom}`]),
+        ...(entry.observedAt === undefined
+          ? []
+          : [`Account listing ${new Date(entry.observedAt).toISOString()}`]),
+      ];
+      context.setContent(MODELS_STEP.details, {
+        kind: 'report',
+        page: true,
+        lines: labels.flatMap((label) => wrapRows(scrubPopupText(label), 56)),
+      });
+      context.goToStep(MODELS_STEP.details);
+      return;
+    }
+    if (key === 'p' && !entry.available && models.repairConnection !== undefined) {
+      context.close();
+      models.repairConnection();
+      return;
+    }
+    if (key === 'f') savePreference(context, entry, { favorite: entry.favorite !== true });
+    else if (key === 'h') savePreference(context, entry, { hidden: entry.hidden !== true });
+    else if (key === 'a') {
+      if (
+        context.setContent(
+          MODELS_STEP.alias,
+          {
+            kind: 'report',
+            lines: [
+              scrubPopupText(entry.modelId),
+              'Enter a local label. Leave it empty to clear the alias.',
+            ],
+          },
+          undefined,
+          'save',
+          { value: entry.alias ?? '' },
+        )
+      )
+        context.goToStep(MODELS_STEP.alias);
+    }
+  };
+
   const opened = host.openForUser(
     modelsSpec(origin, models.scope, content, initialRow, models.changePreference !== undefined),
     {
       enter: (context, row, typed) => {
+        if (
+          context.stepIndex() === MODELS_STEP.actions &&
+          chosen !== undefined &&
+          row !== undefined
+        ) {
+          context.goToStep(MODELS_STEP.scope);
+          modelAction(context, row.id, chosen.entry);
+          return;
+        }
+
         if (context.stepIndex() === MODELS_STEP.filters && row !== undefined) {
           filters.choose(row.id, filters.options(view.entries, models.providerName).byId);
           context.setContent(MODELS_STEP.model, listed({ kind: 'idle' }));
@@ -480,11 +567,12 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
           models.changePreference === undefined
             ? undefined
             : [
+                { key: 'm', verb: 'actions' },
                 { key: 'f', verb: entry.favorite === true ? 'unfavorite' : 'favorite' },
                 { key: 'h', verb: entry.hidden === true ? 'show' : 'hide' },
                 { key: 'a', verb: 'alias' },
                 { key: 'i', verb: 'details' },
-                ...(!entry.available && models.repairConnection !== undefined
+                ...(canRepair(entry) && models.repairConnection !== undefined
                   ? [{ key: 'p', verb: 'providers' }]
                   : []),
               ];
@@ -501,6 +589,9 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
                 ...(entry.effectiveRateLabel === undefined
                   ? []
                   : [scrubPopupText(entry.effectiveRateLabel)]),
+                ...(canRepair(entry) && models.repairConnection === undefined
+                  ? wrapRows(repairHint(), 54)
+                  : []),
               ],
             };
         if (
@@ -515,60 +606,8 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
       },
       control: (context, key) => {
         const entry = chosen?.entry;
-        if (entry === undefined || context.stepIndex() !== MODELS_STEP.scope || savingPreference)
-          return;
-        if (key === 'i') {
-          const capabilities = modelViewFeatures(entry);
-          const labels = [
-            `${entry.provider}/${entry.modelId}`,
-            `Route ${entry.routeId ?? 'default'}`,
-            `Context ${entry.contextWindowTokens ?? 'unknown'} · Output ${entry.maxOutputTokens ?? 'unknown'}`,
-            `Features ${capabilities.length === 0 ? 'unverified' : capabilities.join(', ')}`,
-            `Lifecycle ${entry.lifecycle ?? (entry.deprecated ? 'deprecated' : 'active')}`,
-            entry.available
-              ? 'Available to select'
-              : unavailableModelReason(entry, models.providerName),
-            ...(entry.effectiveRateLabel === undefined ? [] : [entry.effectiveRateLabel]),
-            ...(entry.rateEffectiveFrom === undefined
-              ? []
-              : [`Effective ${entry.rateEffectiveFrom}`]),
-            ...(entry.observedAt === undefined
-              ? []
-              : [`Account listing ${new Date(entry.observedAt).toISOString()}`]),
-          ];
-          context.setContent(MODELS_STEP.details, {
-            kind: 'report',
-            page: true,
-            lines: labels.flatMap((label) => wrapRows(scrubPopupText(label), 56)),
-          });
-          context.goToStep(MODELS_STEP.details);
-          return;
-        }
-        if (key === 'p' && !entry.available && models.repairConnection !== undefined) {
-          context.close();
-          models.repairConnection();
-          return;
-        }
-        if (key === 'f') savePreference(context, entry, { favorite: entry.favorite !== true });
-        else if (key === 'h') savePreference(context, entry, { hidden: entry.hidden !== true });
-        else if (key === 'a') {
-          if (
-            context.setContent(
-              MODELS_STEP.alias,
-              {
-                kind: 'report',
-                lines: [
-                  scrubPopupText(entry.modelId),
-                  'Enter a local label. Leave it empty to clear the alias.',
-                ],
-              },
-              undefined,
-              'save',
-              { value: entry.alias ?? '' },
-            )
-          )
-            context.goToStep(MODELS_STEP.alias);
-        }
+        if (entry !== undefined && context.stepIndex() === MODELS_STEP.scope && !savingPreference)
+          modelAction(context, key, entry);
       },
       apply: (context, values) => {
         const picked = chosen;

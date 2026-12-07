@@ -42,6 +42,7 @@ import {
 } from '../providers/definition-output.js';
 import { readProviderDefinition } from '../providers/definition-file.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
+import { isProviderModelRetired } from '../providers/model-lifecycle.js';
 import { sameRegistry } from '../providers/draft-registry.js';
 import {
   appendManualChatModel,
@@ -456,7 +457,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         (model) =>
           (model.route ?? 'default') === route &&
           model.kind === 'chat' &&
-          model.status !== 'retired',
+          !isProviderModelRetired(model, ports.now()),
       ) ?? [];
     if (choices.length === 0) {
       ui.flow.note('This connection has no declared chat models.');

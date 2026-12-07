@@ -8,6 +8,7 @@ import {
 } from './adapters/invocation-work.js';
 import { LlmProviderError, makeLlmError } from './llm-error.js';
 import type { PreparedOutputCapPlan } from './output-cap.js';
+import { transferReviewedEfforts } from './reasoning-wire.js';
 import type {
   LlmInvocationOptions,
   LlmProvider,
@@ -233,5 +234,6 @@ export function protectScopedProvider(provider: LlmProvider, prepare: Preparatio
     true,
   );
   scopedProviders.set(adapter, prepare);
+  transferReviewedEfforts(provider, adapter);
   return adapter;
 }

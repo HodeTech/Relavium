@@ -221,8 +221,8 @@ account, offer `Refresh account models` or `Add model by id`. For a cold
 offline home, show the bundled curated choices and the explicit import action.
 
 Use **Models**, **Favorites**, or **Hidden** to change the picker view. In the
-model details, `f` toggles the favorite, `h` changes visibility, and `a` opens
-the alias editor. An empty alias clears the local label. The upstream model ID
+scope panel, `m` opens the model actions, including details, favorite, visibility
+and alias. The shortcut keys `f`, `h` and `a` reach those preferences directly. An empty alias clears the local label. The upstream model ID
 stays available in details and automation. Preferences belong to the exact
 provider, route and model, so changing one deployment leaves its alternatives
 alone. A hidden favorite remains in the Hidden view.

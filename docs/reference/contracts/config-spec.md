@@ -314,6 +314,16 @@ A config file is committed to a repository; a grant is not.
 > **drops comments and key ordering** in `config.toml` (the global file is a preference store, not a
 > hand-curated artifact — project/workspace files are never written by the tool); [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md) checks the exact source revision before staging and again immediately before rename. Observed conflicts refuse the write. An independent writer can still change the file between the comparison and rename.
 
+### Reviewed model defaults — MVP-9
+
+`[preferences].default_model_deployment` is written by the model picker for an
+approved custom deployment. The table contains `provider`, `model`, `route`
+and the full `routeKey` fingerprint checked at dispatch. The provider and
+model pair must match `default_provider` and `default_model` in the same
+operator configuration. The selected deployment cannot move to another
+recipient after a definition change. Project model defaults are operator-local
+and are read from the [database](../shared-core/database-schema.md#provider-lifecycle-and-local-model-preferences).
+
 ### MCP registration writes — MVP-9
 
 [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md)

@@ -12,7 +12,7 @@ import {
   type UsageEvidence,
   type ReasoningControls,
 } from '@relavium/llm';
-import { openDeadline, type ReasoningEffort } from '@relavium/shared';
+import { openDeadline, REASONING_EFFORTS, type ReasoningEffort } from '@relavium/shared';
 import {
   resolveProviderProfile,
   type EffectiveProviderProfile,
@@ -22,6 +22,7 @@ import type { EgressDeps } from '@relavium/db';
 
 import { ProviderRequestLimitError } from '../engine/validated-fetch.js';
 import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './approved-route.js';
+import { isProviderModelRetired } from './model-lifecycle.js';
 import { createProviderRouteTransport, ProviderRouteCapacityError } from './route-transport.js';
 import { prepareProviderRouteReview } from './route-preview.js';
 
@@ -52,6 +53,14 @@ function qualifiedEfforts(
     }
   }
   return Object.freeze(result);
+}
+
+export function reviewedModelEffortTiers(
+  model: DeclaredModel,
+  profile: EffectiveProviderProfile,
+): readonly ReasoningEffort[] {
+  const options = qualifiedEfforts(model, profile.compat);
+  return REASONING_EFFORTS.filter((tier) => options[tier] !== undefined);
 }
 
 function qualifiedCapabilities(
@@ -106,7 +115,12 @@ function buildRouteAdapter(
     (item) => item.id === model && (item.route ?? 'default') === route.route,
   );
   const review = prepareProviderRouteReview(definition, route.route);
-  if (profile === undefined || entry?.kind !== 'chat' || review?.routeKey !== connection.routeKey)
+  if (
+    profile === undefined ||
+    entry?.kind !== 'chat' ||
+    isProviderModelRetired(entry, Date.now()) ||
+    review?.routeKey !== connection.routeKey
+  )
     return undefined;
   const path =
     profile.protocol === 'openai-responses'
@@ -115,12 +129,23 @@ function buildRouteAdapter(
         ? '/chat/completions'
         : undefined;
   if (path === undefined) return undefined;
+  const assertEligible = () => {
+    if (isProviderModelRetired(entry, Date.now()))
+      throw new ProviderRouteAdmissionError('model_retired');
+  };
   const transport = createProviderRouteTransport(
     {
       route,
       operations: [{ method: 'POST', path }],
-      assertCurrent: connection.assertCurrent,
-      startConnection: connection.startConnection,
+      assertCurrent: (signal) => {
+        assertEligible();
+        connection.assertCurrent(signal);
+      },
+      startConnection: (signal, start) =>
+        connection.startConnection(signal, () => {
+          assertEligible();
+          return start();
+        }),
       ...(connection.intranetAddresses === undefined
         ? {}
         : { intranetAddresses: connection.intranetAddresses }),

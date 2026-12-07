@@ -11,11 +11,12 @@ import {
   type PricingOverlay,
   type ProviderId,
 } from '@relavium/llm';
-import { LLM_PROVIDERS, type MediaBilledModality } from '@relavium/shared';
+import { LLM_PROVIDERS, type ReasoningEffort, type MediaBilledModality } from '@relavium/shared';
 import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 
 export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly routeId?: string;
+  readonly effortTiers?: readonly ReasoningEffort[];
   readonly effectiveRateLabel?: string;
   readonly priceKind?: 'no-charge' | 'metered' | 'unpriced';
   readonly rateEffectiveFrom?: string;
@@ -37,7 +38,8 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
     | 'unsupported'
     | 'declare_model'
     | 'limits_required'
-    | 'price_required';
+    | 'price_required'
+    | 'listing_only';
 }
 
 /**

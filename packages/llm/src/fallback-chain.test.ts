@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { AbortControllerLike } from './attempt-deadline.js';
 import { CostTracker } from './cost-tracker.js';
 import type { ModelPricing } from './pricing.js';
+import { bindReviewedEfforts } from './reasoning-wire.js';
 import {
   FallbackChain,
   stripReasoningParts,
@@ -856,6 +857,22 @@ describe('withEntryModel (ADR-0066 §4 — per-fallback-entry reasoning gate)', 
       reasoningEffort: 'high',
     };
     expect('reasoningEffort' in withEntryModel(req, 'some-custom-endpoint-model')).toBe(false);
+  });
+
+  it('qualifies a colliding model id independently for each reviewed adapter', () => {
+    const model = 'gpt-5.5';
+    const request: LlmRequest = {
+      model,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+      reasoningEffort: 'high',
+    };
+    const primary = bindReviewedEfforts(makeProvider({ id: 'openai' }).provider, model, {
+      high: 'high',
+    });
+    const otherRoute = bindReviewedEfforts(makeProvider({ id: 'openai' }).provider, model, {});
+    expect(withEntryModel(request, model, primary).reasoningEffort).toBe('high');
+    expect(withEntryModel(request, model, otherRoute).reasoningEffort).toBeUndefined();
+    expect(withEntryModel(request, 'gpt-5.4-pro', primary).reasoningEffort).toBeUndefined();
   });
 
   it('KEEPS a tier the fallback model DOES accept', () => {

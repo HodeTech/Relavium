@@ -57,6 +57,23 @@ const formOf = (rig: ReturnType<typeof modelsRig>): PopupForm => {
 };
 
 describe('operator and project model scopes', () => {
+  it('opens the actions menu and model details by keyboard', () => {
+    const fake = fakeModels({ scope: 'home', current: OPENAI });
+    const rig = modelsRig({ ...fake.member, changePreference: () => 'saved' });
+    expect(rig.open().opened).toBe(true);
+    rig.settle();
+    highlight(rig, OPENAI);
+    rig.press('', ENTER);
+    rig.settle();
+    rig.press('m', {});
+    expect(rig.step()?.rows).toEqual(['i', 'f', 'h', 'a']);
+    rig.settle();
+    rig.press('', ENTER);
+    expect(rig.step()?.content).toMatchObject({ kind: 'report' });
+    rig.press('', ESC);
+    expect(rig.step()?.index).toBe(1);
+  });
+
   it('saves an effective project model as the operator default when explicitly selected', async () => {
     const fake = fakeModels({ scope: 'home', current: OPENAI });
     const member = {

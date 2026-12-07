@@ -432,6 +432,8 @@ export interface BuiltChatSession {
   readonly closeOutputStore?: () => Promise<void>;
   /** Host-authoritative base-model window; present undefined for custom/unknown metadata. */
   readonly contextWindowTokens?: number | undefined;
+  readonly boundEffortTiers?: readonly ReasoningEffort[];
+
   readonly session: AgentSession;
   readonly handle: SessionHandle;
   readonly sessionId: string;
@@ -606,6 +608,7 @@ function buildSessionRuntime(
   projectConfinementObservation: ProjectConfinementObservation | undefined;
   bus: RunEventBus;
   deps: SessionDeps;
+  boundEffortTiers: readonly ReasoningEffort[] | undefined;
   emit: SessionEventSink;
   host: ToolHost;
   governor: GovernorWiring | undefined;
@@ -709,6 +712,11 @@ function buildSessionRuntime(
     },
   });
   const providers = opts.providers ?? createProviderResolver();
+  const boundEffortTiers =
+    context.modelDeployment === undefined
+      ? undefined
+      : (providers.inspectModelEffort?.(context.modelDeployment) ?? []);
+  const reviewedTiers = boundEffortTiers === undefined ? undefined : new Set(boundEffortTiers);
   const tools = mcp === undefined ? BUILTIN_TOOLS : [...BUILTIN_TOOLS, ...mcp.toolDefs];
   // 2.5.E (ADR-0057): the shared factory wires the FULL-CAPABILITY chat host (fs read+WRITE, process, egress,
   // os) jailed to the session's fs-scope tier. Safety rests on the mode's per-tool APPROVAL floor, not on
@@ -1566,11 +1574,16 @@ function buildSessionRuntime(
     // reasons and rejects `low`; the boolean this replaced said `true` and let that straight through to a 400.
     // The seam's `effortTiersFor` IS the projection — passed by reference, not re-derived, so this host cannot
     // drift from the picker that renders the same answer.
-    resolveEffortTiers: effortTiersFor,
+    resolveEffortTiers: (model) =>
+      model === opts.binding.model && reviewedTiers !== undefined
+        ? reviewedTiers
+        : effortTiersFor(model),
     // A budget-shaped model can accept a tier yet still have the adapter drop thinking when this turn's `max_tokens`
     // leaves no room for its budget floor (review M6). Inject the catalog-backed check so the gate SURFACES that as
     // a `capped` verdict instead of the adapter dropping it in silence.
-    withheldByCap: reasoningWithheldByCapFor,
+    withheldByCap: (model, effort, maxTokens) =>
+      (reviewedTiers === undefined || model !== opts.binding.model) &&
+      reasoningWithheldByCapFor(model, effort, maxTokens),
     // …and when the gate withholds, SAY SO. The engine cannot print; it hands back the verdict (which carries the
     // tiers the model would take) and the surface turns it into the one sentence every path uses.
     ...(onEffortWithheld === undefined
@@ -1701,6 +1714,7 @@ function buildSessionRuntime(
   // `governor` rides out so the CALLER can attach the durable conservative-commitment writer once the persister
   // exists (ADR-0074 §4) and expose §1's release. Undefined when the chat declares no cap.
   return {
+    boundEffortTiers,
     attachUsageWriter: (writer) => {
       usageWriter = writer;
     },
@@ -2319,6 +2333,9 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         : { inlineWorkflows: workflow.inlineActivity }),
       agent,
       ...freshSessionFeatures(runtime),
+      ...(runtime.boundEffortTiers === undefined
+        ? {}
+        : { boundEffortTiers: runtime.boundEffortTiers }),
       ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
       announceContextLoaded,
       publishContextLoaded,
@@ -2709,7 +2726,10 @@ export async function buildResumedChatSession(
     throw new CliError('invalid_invocation', 'The saved model and reviewed route disagree.');
   const workflowProviders = opts.providers ?? createProviderResolver();
   const resolver = bindSessionModelDeployment(workflowProviders, deployment);
-  const unavailable = unavailableProviderConnection(agent, resolver);
+  const unavailable =
+    deployment === undefined && !isBuiltInLlmProviderId(agent.provider)
+      ? { provider: agent.provider, model: agent.model }
+      : unavailableProviderConnection(agent, resolver);
   const connectionNotice =
     unavailable === undefined
       ? undefined
@@ -2845,6 +2865,7 @@ export async function buildResumedChatSession(
     reportOutputStartupSweep(outputStore, opts.onListenerError);
     opts.workOwner?.assertAdmitting();
     const {
+      boundEffortTiers,
       attachUsageWriter,
       whenHostSafeToClose,
       confinement,
@@ -2965,6 +2986,7 @@ export async function buildResumedChatSession(
         return visibleToolGrants(sessionAgent.tools ?? [], skills);
       },
       context,
+      ...(boundEffortTiers === undefined ? {} : { boundEffortTiers }),
       ...sessionBuildMetadata(
         opts,
         agent,

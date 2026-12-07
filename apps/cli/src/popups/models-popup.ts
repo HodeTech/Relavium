@@ -39,7 +39,14 @@ import { fitNotice, scrubPopupText } from './popup-text.js';
 import type { DefaultModelSaveResult, ModelChoice } from './settings-port.js';
 
 /** The two steps, by index. */
-export const MODELS_STEP = { model: 0, scope: 1, alias: 2, filters: 3, details: 4 } as const;
+export const MODELS_STEP = {
+  model: 0,
+  scope: 1,
+  alias: 2,
+  filters: 3,
+  details: 4,
+  actions: 5,
+} as const;
 export const MODELS_FILTER_ROW = '\u0000model-filters';
 
 /**
@@ -229,6 +236,8 @@ export function unavailableModelReason(
       return `${provider} · retired`;
     case 'unsupported':
       return `${provider} · unsupported for chat`;
+    case 'listing_only':
+      return `${provider} · listing only`;
     case 'price_required':
       return `${provider} · review the price or route authorization`;
     case 'limits_required':
@@ -387,8 +396,10 @@ export function modelsListContent(
     currentDeployment,
     preferenceView !== undefined,
   );
-  if (preferenceView !== undefined)
-    rows.unshift(
+  if (preferenceView !== undefined) {
+    const refresh = rows.findIndex(({ id }) => id === MODELS_REFRESH_ROW);
+    if (refresh >= 0) rows.push(...rows.splice(refresh, 1));
+    rows.push(
       {
         id: MODELS_VIEW_ROW,
         label: 'Change view',
@@ -402,6 +413,7 @@ export function modelsListContent(
         pinned: true,
       },
     );
+  }
   return {
     kind: 'list',
     heading:
@@ -466,13 +478,22 @@ function summaryOf(entry: ModelPickerEntry, providerName: (id: string) => string
  */
 function tiersField(facts: ScopeFacts): PopupForm['tabs'] {
   const model = facts.entry.modelId;
-  const tiers = effortTiersFor(model);
+  const tiers = facts.entry.effortTiers ?? effortTiersFor(model, facts.entry.provider);
   if (tiers.length === 0) return undefined;
   return {
     label: 'Reasoning effort',
     verb: 'effort',
-    options: tiers.map((tier) => ({ id: tier, label: effortRowLabel(model, tier).label })),
-    initial: projectEffortToRow(model, tiers, facts.currentEffort ?? 'medium'),
+    options: tiers.map((tier) => ({
+      id: tier,
+      label: facts.entry.routeId === undefined ? effortRowLabel(model, tier).label : tier,
+    })),
+    initial:
+      facts.entry.routeId === undefined
+        ? projectEffortToRow(model, tiers, facts.currentEffort ?? 'medium')
+        : (tiers.find((tier) => tier === facts.currentEffort) ??
+          tiers.find((tier) => tier === 'medium') ??
+          tiers[0] ??
+          'off'),
   };
 }
 
@@ -682,7 +703,7 @@ export function modelsSpec(
         name: 'Effort & scope',
         content: SCOPE_PLACEHOLDER,
         enter: scope === 'home' ? 'set default' : 'apply',
-        legendKeep: ['Enter'],
+        legendKeep: preferences ? ['Enter', 'm'] : ['Enter'],
       },
       ...(preferences
         ? [
@@ -706,6 +727,12 @@ export function modelsSpec(
               back: MODELS_STEP.scope,
               content: { kind: 'report' as const, lines: [] },
             },
+            {
+              name: 'Model actions',
+              back: MODELS_STEP.scope,
+              content: { kind: 'list' as const, rows: [] },
+              enter: 'open',
+            },
           ]
         : []),
     ],
@@ -714,7 +741,7 @@ export function modelsSpec(
 
 /** What the form was answered with: the model chosen, and the tier when its tabs offered one. */
 export function choiceOf(entry: ModelPickerEntry, values: PopupFormValues): ModelChoice {
-  const tiers = effortTiersFor(entry.modelId);
+  const tiers = entry.effortTiers ?? effortTiersFor(entry.modelId, entry.provider);
   const tier = tiers.find((candidate) => candidate === values.tab);
   return {
     modelId: entry.modelId,

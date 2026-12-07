@@ -41,6 +41,7 @@ type ApprovalFailure =
   | 'registry_unavailable'
   | 'route_changed'
   | 'provider_inactive'
+  | 'model_retired'
   | 'route_not_approved'
   | 'policy_required'
   | 'policy_changed'

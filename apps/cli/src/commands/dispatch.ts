@@ -881,7 +881,10 @@ async function withModelsDepsOwned(
         });
         return readReviewedModelChoices(
           db,
-          { inspectReviewedRoute: reviewed.inspectRoute },
+          {
+            inspectReviewedRoute: reviewed.inspectRoute,
+            inspectReviewedDiscoveryRoute: reviewed.inspectDiscovery,
+          },
           Date.now(),
         );
       },

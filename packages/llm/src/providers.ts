@@ -9,6 +9,7 @@ import type { ProfiledRouteBinding } from './adapters/profiled-route-call.js';
 import type { ProviderFetch } from './adapters/invocation-work.js';
 import type { LlmProvider, BuiltInProviderId } from './types.js';
 import type { EndpointKind } from './output-cap.js';
+import { bindReviewedEfforts } from './reasoning-wire.js';
 
 /**
  * Build the default **keyless** provider adapter for every authored provider id (ADR-0011 /
@@ -86,9 +87,17 @@ export function createProfiledProvider(binding: ProfiledRouteBinding): LlmProvid
     return undefined;
   switch (binding.profile.protocol) {
     case 'openai-chat':
-      return createProfiledChatAdapter(binding);
+      return bindReviewedEfforts(
+        createProfiledChatAdapter(binding),
+        binding.model,
+        binding.effortValues,
+      );
     case 'openai-responses':
-      return createOpenAiResponsesAdapter(binding);
+      return bindReviewedEfforts(
+        createOpenAiResponsesAdapter(binding),
+        binding.model,
+        binding.effortValues,
+      );
     case 'anthropic-messages':
     case 'gemini':
       return undefined;

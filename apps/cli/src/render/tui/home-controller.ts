@@ -4028,6 +4028,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             : port.writeDefault(model, provider, effort, chatDirectory);
         },
         readEffective: port.currentDefault,
+        ...(port.currentDefaultProvider === undefined
+          ? {}
+          : { readEffectiveProvider: port.currentDefaultProvider }),
+        readEffectiveEffort: port.currentEffort,
         ...(port.currentDefaultDeployment === undefined
           ? {}
           : { readEffectiveDeployment: port.currentDefaultDeployment }),
@@ -4037,7 +4041,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       choice,
     );
     // What the next chat uses may have just changed (the model and its provider, the effort tier): the status line is read again, on the bare Home only.
-    if (!exiting) present({ submitBusy: false, ...(state.mode === 'home' ? statusPatch() : {}) });
+    if (!exiting)
+      present({ submitBusy: false, ...(state.mode === 'home' ? nextModelStatusPatch() : {}) });
     return result;
   };
 
@@ -4070,6 +4075,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
   };
 
+  const nextModelStatusPatch = (): Partial<HomeControllerState> => ({
+    ...statusPatch(),
+    keyless: deps.providerSetup?.readKeyless?.() ?? state.keyless,
+  });
+
   /** The catalog half of a `/models` member: the Home's one catalog port (the chats the Home hosts read the same catalog). */
   const catalogOf = (
     port: HomeModelsPort,
@@ -4098,7 +4108,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       : {
           useNext: (choice: ModelChoice) => {
             if (exiting || port.useNext?.(choice) !== true) return false;
-            if (state.mode === 'home') set(statusPatch());
+            if (state.mode === 'home') set(nextModelStatusPatch());
             return true;
           },
         }),
@@ -4152,7 +4162,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
                 : {
                     saveProjectDefault: (choice: ModelChoice) => {
                       if (exiting || port.saveProjectDefault?.(choice) !== true) return false;
-                      set(statusPatch());
+                      set(nextModelStatusPatch());
                       return true;
                     },
                   }),

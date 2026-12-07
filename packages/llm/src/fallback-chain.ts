@@ -39,7 +39,7 @@ import type {
   LlmInvocationOptions,
 } from './types.js';
 import { catalogModel } from './catalog/lookup.js';
-import { acceptedTiers } from './reasoning-wire.js';
+import { acceptedTiers, acceptsReviewedEffort } from './reasoning-wire.js';
 import { canUseExplicitPromptCache, type PricingOverlay } from './cost-tracker.js';
 import {
   deriveOwnedRequestMessages,
@@ -460,7 +460,7 @@ export function stripReasoningParts(req: LlmRequest): LlmRequest {
  * to the engine gate, so the primary is gated at the engine and each fallback entry is re-gated here. Exported for
  * a focused unit test (like {@link stripReasoningParts}).
  */
-export function withEntryModel(req: LlmRequest, model: string): LlmRequest {
+export function withEntryModel(req: LlmRequest, model: string, provider?: LlmProvider): LlmRequest {
   const next: LlmRequest = { ...req, model };
   if (next.reasoningEffort === undefined) return next;
 
@@ -471,15 +471,25 @@ export function withEntryModel(req: LlmRequest, model: string): LlmRequest {
   // ['low','medium','high']). Both "support reasoning", so the boolean kept the tier — and the fallback, whose
   // whole job is to RESCUE a failing turn, sent a value the rescue model rejects. A 400 on an unsupported param is
   // fatal and non-retryable, so the chain aborts instead: the failover kills the turn it exists to save.
-  const entry = catalogModel(model);
-  const accepted = acceptedTiers(entry?.provider ?? 'openai', entry?.reasoning);
-  if (accepted.has(next.reasoningEffort)) return next;
+  const reviewed =
+    provider === undefined
+      ? undefined
+      : acceptsReviewedEffort(provider, model, next.reasoningEffort);
+  if (reviewed ?? catalogAcceptsEffort(model, next.reasoningEffort)) return next;
 
   // The entry model rejects this tier — return it stripped. A fresh object (not a mutate-then-return of `next`)
   // so the two exit paths are demonstrably distinct values.
   const stripped: LlmRequest = { ...next };
   delete stripped.reasoningEffort;
   return stripped;
+}
+
+function catalogAcceptsEffort(
+  model: string,
+  effort: NonNullable<LlmRequest['reasoningEffort']>,
+): boolean {
+  const entry = catalogModel(model);
+  return acceptedTiers(entry?.provider ?? 'openai', entry?.reasoning).has(effort);
 }
 
 /** The backoff delay before the `retryIndex`-th retry of an entry (0 = before the 2nd attempt). */
@@ -2458,7 +2468,8 @@ class ChainRun {
     this.#req = selected;
     this.#lastProvider = providerId;
     this.#lastIssuer = issuer;
-    return withEntryModel(selected, entry.model).reasoningEffort === selected.reasoningEffort
+    return withEntryModel(selected, entry.model, entry.provider).reasoningEffort ===
+      selected.reasoningEffort
       ? selected
       : withoutOwnedRequestEffort(selected);
   }

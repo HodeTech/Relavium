@@ -858,8 +858,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ),
             assertAdmitting,
           );
-          invocationDefault = undefined;
-          useNextModel = false;
+          if (!useNextModel) invocationDefault = undefined;
           return { kind: 'saved', durability: saved.durability };
         } catch (cause) {
           assertAdmitting();
@@ -882,12 +881,13 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           if (choice === 'retry') continue;
           if (choice === 'once') {
             assertAdmitting();
-            invocationDefault = {
-              model,
-              provider,
-              ...(deployment === undefined ? {} : { deployment }),
-            };
-            useNextModel = false;
+            if (!useNextModel) {
+              invocationDefault = {
+                model,
+                provider,
+                ...(deployment === undefined ? {} : { deployment }),
+              };
+            }
             return { kind: 'ephemeral' };
           }
           promptFlow.cancel();

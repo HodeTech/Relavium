@@ -2109,6 +2109,18 @@ opens, change of key while discovery is in flight, binding publish failure,
 late revocation during install, repeated settlement and false cross-provider
 matches. Exercise the actual store/engine before claiming totals reconcile.
 
+### Provider lifecycle and local model preferences
+
+Migrations `0047`–`0049` add the following operator-local state to `history.db`.
+The CLI checks the current registry, route and authority independently of the
+model picker's cached display.
+
+| Table | Identity and responsibilities |
+|---|---|
+| `model_picker_preferences` | Exact provider, route and case-sensitive upstream ID. Stores local alias, normalized alias key, favorite, visibility and last selection. An alias is unique within its provider. |
+| `project_chat_model_defaults` | An operator-local identity derived from the canonical directory path, device and inode. Stores the provider, model, optional reviewed route fingerprint and effort. A copied project obtains its own identity. |
+| `operator_provider_lifecycle` | Imported provider ID, monotonic revision, `enabled`, `disabled` or `removed` and publication time. The dispatch fence compares the current lifecycle revision with the route approval and key binding before new calls. A removed ID remains available for history and credential cleanup. |
+
 ## MCP authority store — MVP-9
 
 The store at `~/.relavium/mcp-authority.db` belongs to the local operator
