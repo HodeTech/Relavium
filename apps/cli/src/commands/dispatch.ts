@@ -43,7 +43,6 @@ import { readSecretFromStdin } from '../secrets/read-secret.js';
 import { Readable } from 'node:stream';
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
 import { InvocationWorkOwner } from '../process/invocation-work-owner.js';
-import { reviewedRouteOptions } from '../providers/reviewed-model-resolver.js';
 import {
   createReviewedModelResolver,
   reviewedRouteOptions,
