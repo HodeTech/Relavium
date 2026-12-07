@@ -261,7 +261,11 @@ import {
   saveDefaultModel,
   type DefaultModelSaveOptions,
 } from '../chat/default-model-save.js';
-import { openSessionStore, type OpenedSessionStore } from '../history/session-open.js';
+import {
+  openSessionStore,
+  sessionWriterFor,
+  type OpenedSessionStore,
+} from '../history/session-open.js';
 import { CliError, toUserFacing } from '../process/errors.js';
 import { acknowledgeWrite, type CliIo } from '../process/io.js';
 import { closeQuietly, warnTeardown } from '../process/close-quietly.js';
@@ -1300,6 +1304,7 @@ async function chatCommandBody(
           {
             usageStore: createSessionUsageStore(opened.db),
             mode: 'fresh',
+            ...sessionWriterFor(opened, built.sessionId),
             attachUsageWriter: built.attachUsageWriter,
             governor: built.governor,
             attachDurabilityProbe: built.attachDurabilityProbe,
@@ -4640,6 +4645,7 @@ async function buildFreshChatWiring(
       {
         usageStore: createSessionUsageStore(deps.opened.db),
         mode: 'fresh',
+        ...sessionWriterFor(deps.opened, built.sessionId),
         attachUsageWriter: built.attachUsageWriter,
         governor: built.governor,
         attachDurabilityProbe: built.attachDurabilityProbe,
@@ -4871,6 +4877,10 @@ function seedResumedWiring(
     {
       usageStore: createSessionUsageStore(opened.db),
       mode: 'adopt',
+      ...sessionWriterFor(opened, resumed.sessionId, {
+        spend: resumed.resumeState,
+        nextSequence: resumed.nextSequenceNumber,
+      }),
       attachUsageWriter: resumed.attachUsageWriter,
       governor: resumed.governor,
       attachDurabilityProbe: resumed.attachDurabilityProbe,

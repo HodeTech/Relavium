@@ -610,6 +610,56 @@ describe('verified catalog install', () => {
     });
   });
 
+  it('keeps pending reductions held after an inconsistent clock and a failed refresh', async () => {
+    await withCatalog(async (context, publisher) => {
+      let clock = now;
+      const ctx = { ...context, now: () => clock, uptimeMs: () => 10_000 };
+      const first = publisher.generation(1);
+      await installOfflineCatalog(
+        {
+          ...ctx,
+          qualifiedSeedManifestSha256: sha256(Buffer.from(first.manifest.payload, 'base64url')),
+        },
+        first.offline,
+      );
+      const provider = (await readInstalledCatalog(ctx))?.bundle.providers[0];
+      const preview =
+        provider === undefined ? undefined : prepareProviderRouteReview(provider, 'default');
+      if (preview === undefined) throw new Error('Missing fixture route.');
+      const decrease = publisher.generation(2, [], '0.8');
+      await installOfflineCatalog(ctx, decrease.offline);
+      const price = () =>
+        ctx.store.price('staging', 'catalog-fixture/default/Lab/Model', preview.routeKey, clock);
+      expect(price()).toMatchObject({
+        kind: 'pending',
+        price: { rates: [{ amount: '1' }, { amount: '1' }] },
+      });
+      clock += 25 * 3_600_000;
+      expect(readCatalogExecutionAuthority(ctx)?.active).toBeUndefined();
+      const exchange = openCatalogExchange(decrease.offline);
+      await expect(
+        installCatalogParts(ctx, {
+          keySets: exchange.keySets,
+          manifest: () => Promise.resolve({ envelope: exchange.manifest }),
+          download: () => Promise.reject(new Error('Fixture download failed')),
+        }),
+      ).rejects.toThrow('Fixture download failed');
+      expect(ctx.store.head('staging')?.observedAt).toBe(now);
+      // Correcting the clock recovers immediately because incomplete trust
+      // announcements do not write the pricing observation watermark.
+      clock = now;
+      await installOfflineCatalog(ctx, decrease.offline);
+      expect(readCatalogExecutionAuthority(ctx)?.active).toBeDefined();
+      clock += 25 * 3_600_000;
+      await installOfflineCatalog(ctx, decrease.offline);
+      expect(price()).toMatchObject({
+        kind: 'pending',
+        retryAt: clock + 86_400_000,
+        price: { rates: [{ amount: '1' }, { amount: '1' }] },
+      });
+    });
+  });
+
   it('rejects duplicate signed withdrawals before advancing manifest authority', async () => {
     await withCatalog(async (ctx, publisher) => {
       const withdrawal = { kind: 'route', id: 'catalog-fixture/default', reason: 'security' };

@@ -149,7 +149,12 @@ import { createPopupHost, type PopupHost } from '../popups/popup-host.js';
 import { nativePromptFits } from '../render/tui/native-prompt-acknowledgement.js';
 import { createProviderSetupCoordinator, sampleProviderSetup } from './provider-setup.js';
 import type { OnboardingDefaultResult } from '../onboarding/wizard.js';
-import { openSessionStore, type OpenedSessionStore } from '../history/session-open.js';
+import {
+  openSessionStore,
+  sessionWriterFor,
+  type OpenedSessionStore,
+  type SessionWriterResume,
+} from '../history/session-open.js';
 import { CliError, toCliError } from '../process/errors.js';
 import { acknowledgeWrite, type CliIo } from '../process/io.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -1075,6 +1080,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       opts: {
         readonly open: boolean;
         readonly initialSequenceNumber?: number;
+        readonly writerResume?: SessionWriterResume;
         /** The port whose delegates the build already captured (a restore); absent ⇒ this call creates and binds one. */
         readonly delegationPort?: DelegationPort;
       },
@@ -1138,6 +1144,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           {
             usageStore: createSessionUsageStore(opened.db),
             mode: opts.open ? 'fresh' : 'adopt',
+            ...sessionWriterFor(opened, built.sessionId, opts.writerResume),
             attachUsageWriter: built.attachUsageWriter,
             governor: built.governor,
             attachDurabilityProbe: built.attachDurabilityProbe,
@@ -1922,6 +1929,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           return await wireHomeChatSession(built, store, {
             open: false,
             initialSequenceNumber: built.nextSequenceNumber,
+            writerResume: { spend: built.resumeState, nextSequence: built.nextSequenceNumber },
             delegationPort,
           });
         } catch (cause) {

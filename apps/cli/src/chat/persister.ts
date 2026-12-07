@@ -107,6 +107,9 @@ export function makeCatalogIdResolver(
 export interface SessionPersisterDeps {
   readonly usageStore: SessionUsageStore;
   readonly mode: 'fresh' | 'adopt';
+  /** Acquire before adopting the stored money state, release after closing receipts. */
+  readonly claimSessionWriter?: () => () => void;
+  readonly verifyAdoption?: () => void;
   readonly attachUsageWriter: (writer: SessionUsageWriter) => void;
   readonly store: SessionStore;
   /**
@@ -665,74 +668,83 @@ export function createSessionPersister(
     }
   };
 
+  let releaseSessionWriter: (() => void) | undefined;
   const persister: SessionPersister = {
     start(): void {
       if (closed) throw new Error('session persistence is closed');
       if (started) return;
-      // A resumed session's row already exists (the prior process inserted it); re-INSERTing would hit the
-      // UNIQUE primary key and crash on start. Fresh owners use the atomic creation API; resume must
-      // adopt an existing row and hydrate its running totals BEFORE any turn flushes — otherwise the first resumed
-      // `turn_completed` would write `record('active')` with only the new turn's delta, silently discarding the
-      // persisted totals (cost too: a zero-egress resumed turn emits no `cost:updated`, so without the seed the
-      // flush would reset the row's cost to 0).
-      const existing = deps.store.loadSession(deps.sessionId);
-      if (deps.mode === 'fresh') {
-        const fresh = record('active');
-        deps.usageStore.createFreshSession({
-          id: fresh.id,
-          agentSlug: fresh.agentSlug,
-          agentSnapshot: fresh.agentSnapshot,
-          context: fresh.context,
-          createdAt: fresh.createdAt,
-          ...(fresh.agentId === undefined ? {} : { agentId: fresh.agentId }),
-          ...(fresh.title === undefined ? {} : { title: fresh.title }),
-          ...(fresh.modelId === undefined ? {} : { modelId: fresh.modelId }),
-        });
-      } else {
-        if (existing === undefined) throw new Error('session to adopt does not exist');
-        // Historical flat variables are stored evidence, not fresh invocation data.
-        // The engine receives the cleaned host context; preserve the existing row only here.
-        if (existing.context.variables !== undefined)
-          persistenceContext = { ...deps.context, variables: existing.context.variables };
-        totalInputTokens = existing.totalInputTokens;
-        totalOutputTokens = existing.totalOutputTokens;
-        totalCostMicrocents = existing.totalCostMicrocents;
-        title = existing.title; // a resumed session keeps its original title — never re-derived from a new message
-        // ADR-0062: seed the real-message sequences from the SAME projection the engine resumes from
-        // (`resumableMessageSequences` — past the compaction boundary, completed-turn projected, trailing-unanswered-
-        // `user` rolled back), NOT a bare role filter. A role-only seed would include a rolled-back trailing
-        // `user` the engine dropped, making the next compaction's boundary off-by-one → a silent kept-message
-        // loss (the step-3 review data-loss trap). One shared projection ⇒ the host + engine can never drift.
-        const messages = deps.store.loadMessages(deps.sessionId);
-        hasSavedTurns = completedSessionTurns(messages, false).length > 0;
-        realMessageSeqs.push(...resumableMessageSequences(messages));
-        turnBoundarySeqs.push(...resumableTurnBoundarySequences(messages));
-        // A `/models` reseat builds a NEW session over this SAME row, and what a later resume reads is the row's agent
-        // snapshot. Without this write the row names the OLD model until the first completed turn, so a process that
-        // dies before then resumes on a model the person had already left. Written only when the model or provider
-        // differs, so a plain resume leaves the row (and its `updatedAt`) untouched. Best effort: a lock timeout here must
-        // not stop a resume, and the first completed turn writes the same row.
-        if (
-          existing.agentSnapshot?.model !== deps.agent.model ||
-          existing.agentSnapshot?.provider !== deps.agent.provider
-        ) {
-          try {
-            deps.store.updateSession(record('active'));
-          } catch {
-            /* the next completed turn rewrites the row */
+      releaseSessionWriter = deps.claimSessionWriter?.();
+      try {
+        deps.verifyAdoption?.();
+        // A resumed session's row already exists (the prior process inserted it); re-INSERTing would hit the
+        // UNIQUE primary key and crash on start. Fresh owners use the atomic creation API; resume must
+        // adopt an existing row and hydrate its running totals BEFORE any turn flushes — otherwise the first resumed
+        // `turn_completed` would write `record('active')` with only the new turn's delta, silently discarding the
+        // persisted totals (cost too: a zero-egress resumed turn emits no `cost:updated`, so without the seed the
+        // flush would reset the row's cost to 0).
+        const existing = deps.store.loadSession(deps.sessionId);
+        if (deps.mode === 'fresh') {
+          const fresh = record('active');
+          deps.usageStore.createFreshSession({
+            id: fresh.id,
+            agentSlug: fresh.agentSlug,
+            agentSnapshot: fresh.agentSnapshot,
+            context: fresh.context,
+            createdAt: fresh.createdAt,
+            ...(fresh.agentId === undefined ? {} : { agentId: fresh.agentId }),
+            ...(fresh.title === undefined ? {} : { title: fresh.title }),
+            ...(fresh.modelId === undefined ? {} : { modelId: fresh.modelId }),
+          });
+        } else {
+          if (existing === undefined) throw new Error('session to adopt does not exist');
+          // Historical flat variables are stored evidence, not fresh invocation data.
+          // The engine receives the cleaned host context; preserve the existing row only here.
+          if (existing.context.variables !== undefined)
+            persistenceContext = { ...deps.context, variables: existing.context.variables };
+          totalInputTokens = existing.totalInputTokens;
+          totalOutputTokens = existing.totalOutputTokens;
+          totalCostMicrocents = existing.totalCostMicrocents;
+          title = existing.title; // a resumed session keeps its original title — never re-derived from a new message
+          // ADR-0062: seed the real-message sequences from the SAME projection the engine resumes from
+          // (`resumableMessageSequences` — past the compaction boundary, completed-turn projected, trailing-unanswered-
+          // `user` rolled back), NOT a bare role filter. A role-only seed would include a rolled-back trailing
+          // `user` the engine dropped, making the next compaction's boundary off-by-one → a silent kept-message
+          // loss (the step-3 review data-loss trap). One shared projection ⇒ the host + engine can never drift.
+          const messages = deps.store.loadMessages(deps.sessionId);
+          hasSavedTurns = completedSessionTurns(messages, false).length > 0;
+          realMessageSeqs.push(...resumableMessageSequences(messages));
+          turnBoundarySeqs.push(...resumableTurnBoundarySequences(messages));
+          // A `/models` reseat builds a NEW session over this SAME row, and what a later resume reads is the row's agent
+          // snapshot. Without this write the row names the OLD model until the first completed turn, so a process that
+          // dies before then resumes on a model the person had already left. Written only when the model or provider
+          // differs, so a plain resume leaves the row (and its `updatedAt`) untouched. Best effort: a lock timeout here must
+          // not stop a resume, and the first completed turn writes the same row.
+          if (
+            existing.agentSnapshot?.model !== deps.agent.model ||
+            existing.agentSnapshot?.provider !== deps.agent.provider
+          ) {
+            try {
+              deps.store.updateSession(record('active'));
+            } catch {
+              /* the next completed turn rewrites the row */
+            }
           }
         }
+        const loadedCoverage = deps.usageStore.loadCoverage(deps.sessionId);
+        if (loadedCoverage === undefined) throw new Error('session coverage is unavailable');
+        initialUsageCoverage = {
+          coverage: loadedCoverage.coverage,
+          models: loadedCoverage.models,
+          started: true,
+          highWater: 0,
+        };
+        unsubscribe = deps.handle.subscribe(onEvent);
+        started = true;
+      } catch (error) {
+        releaseSessionWriter?.();
+        releaseSessionWriter = undefined;
+        throw error;
       }
-      const loadedCoverage = deps.usageStore.loadCoverage(deps.sessionId);
-      if (loadedCoverage === undefined) throw new Error('session coverage is unavailable');
-      initialUsageCoverage = {
-        coverage: loadedCoverage.coverage,
-        models: loadedCoverage.models,
-        started: true,
-        highWater: 0,
-      };
-      unsubscribe = deps.handle.subscribe(onEvent);
-      started = true;
     },
     get durabilityFailure(): Error | undefined {
       return durabilityFailure;
@@ -834,14 +846,19 @@ export function createSessionPersister(
       if (!closed) skills = value;
     },
     close(): void {
-      closed = true;
-      skills?.discardTurn();
-      flushApprovalDecisions?.();
-      flushApprovalDecisions = undefined;
-      for (const receipt of usageReceipts.values()) deps.usageStore.retire(receipt);
-      usageReceipts.clear();
-      unsubscribe?.();
-      unsubscribe = undefined;
+      try {
+        closed = true;
+        skills?.discardTurn();
+        flushApprovalDecisions?.();
+        flushApprovalDecisions = undefined;
+        for (const receipt of usageReceipts.values()) deps.usageStore.retire(receipt);
+        usageReceipts.clear();
+        unsubscribe?.();
+        unsubscribe = undefined;
+      } finally {
+        releaseSessionWriter?.();
+        releaseSessionWriter = undefined;
+      }
     },
   };
   // ADR-0074 §4: the persister attaches ITSELF as the durable sink, rather than every construction site

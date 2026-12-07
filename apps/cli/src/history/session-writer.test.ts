@@ -1,0 +1,71 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { claimSessionWriter } from './session-writer.js';
+
+describe('conversation writer ownership', () => {
+  it('refuses a second writer for the same session while unrelated conversations remain available', () => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-session-writer-'));
+    try {
+      const releaseA = claimSessionWriter(root, 'session-a');
+      try {
+        expect(() => claimSessionWriter(root, 'session-a')).toThrow(
+          'open in another Relavium host',
+        );
+        const releaseB = claimSessionWriter(root, 'session-b');
+        releaseB();
+      } finally {
+        releaseA();
+      }
+      const after = claimSessionWriter(root, 'session-a');
+      after();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  it('enforces exclusivity across operating-system processes and releases it on exit', () => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-session-owners-'));
+    const entry = new URL('./session-writer.ts', import.meta.url).href;
+    const probe = (name: string) =>
+      execFileSync(
+        process.execPath,
+        [
+          '--experimental-strip-types',
+          '--import',
+          new URL('../engine/fixtures/usage-coverage-crash-register.mjs', import.meta.url).href,
+          '--input-type=module',
+          '-e',
+          `const { claimSessionWriter } = await import(process.argv[1]);
+          try {
+            claimSessionWriter(process.argv[2], process.argv[3]);
+            process.stdout.write('acquired');
+          } catch (error) {
+            if (!(error instanceof Error) || !error.message.includes('another Relavium host')) throw error;
+            process.stdout.write('busy');
+          }`,
+          entry,
+          root,
+          name,
+        ],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000 },
+      );
+    try {
+      const held = claimSessionWriter(root, 'session-a');
+      try {
+        expect(probe('session-a')).toBe('busy');
+        expect(probe('session-b')).toBe('acquired');
+      } finally {
+        held();
+      }
+      expect(probe('session-a')).toBe('acquired');
+      const retained = claimSessionWriter(root, 'session-a');
+      retained();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

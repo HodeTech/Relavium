@@ -2054,6 +2054,13 @@ numbers at landing under the [migration workflow](#migration-numbers-and-the-gen
 | `llm_spend_receipts` | The existing durable invocation/effect identity plus a unique receipt role key. Owner run or session, provider/model, approved route key, basis digest, unit, reserved/realized/uncertain amount and coverage. Committed roles reconcile to the existing usage/approval ledger atomically. Conflicting duplicates fail visibly. |
 | `session_cost_attribution` | `(session_id, attribution_key, unit)`. A known key is computed from provider/model/route. A legacy/unknown key is derived from the legacy source row's identity with a distinct tag. Keep token and call counts and disjoint realized/conservative amounts. Read legacy totals for migration and compatibility. The qualified writer owns the live aggregates after cutover. |
 
+The CLI holds a native SQLite writer claim for each open persisted conversation.
+The operator's private `session-writers/` directory contains one content-free
+lock file named by the session ID digest. A second host cannot begin a turn in
+that conversation while the owning host can still send or record provider
+work. Resume checks the stored money and transcript sequence again under the
+claim. The OS releases the claim when the owner closes or exits.
+
 Amounts use checked integers in the units described by the model contract.
 Keep stored uint/safe-int bounds and non-negative count checks. Query hot
 indexes by provider/route/active status, last complete discovery revision,

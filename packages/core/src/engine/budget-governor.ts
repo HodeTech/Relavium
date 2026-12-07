@@ -686,7 +686,11 @@ export class BudgetGovernor {
     // reach the `thresholdPct` division below (which would be `/0` → NaN). A workflow `BudgetSchema` forbids
     // 0 (`positiveInt`), but the governor is reused for the `[chat]`/session path where 0 is valid. This
     // short-circuit stays BEFORE any estimate (ADR-0044 §3 — no `/0`, no estimate work when unbounded).
-    if (this.#usdCap <= 0 && token === undefined && this.#budget.strict_cost_cap !== true) {
+    if (
+      this.#usdCap <= 0 &&
+      token === undefined &&
+      (this.#budget.strict_cost_cap !== true || this.#budget.max_cost_microcents === 0)
+    ) {
       return { result: { kind: 'allow' } };
     }
     const estimateResult = this.#estimate(info);

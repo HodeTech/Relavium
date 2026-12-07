@@ -68,6 +68,14 @@ function inconsistentClock(
   return Math.abs(now - head.clockWallAt - (uptimeMs - head.clockUptimeMs)) > 30_000;
 }
 
+/** Trust/rollback watermarks can advance on an incomplete download. Price dwell cannot. */
+function priorPriceObservation(head: SignedCatalogHead, now: number, uptimeMs: number): number {
+  if (head.clockWallAt === null || head.clockUptimeMs === null) return head.observedAt;
+  const elapsed = Math.max(0, uptimeMs - head.clockUptimeMs);
+  const calibratedWallAt = head.clockWallAt + elapsed;
+  return Math.min(head.observedAt, calibratedWallAt, now);
+}
+
 function knownWithdrawals(
   retained: readonly CatalogRevocation[],
   ...manifests: readonly (VerifiedCatalogManifest | undefined)[]
@@ -255,7 +263,7 @@ export async function installCatalogParts(
           uptimeMs,
           ...(clockFault && previous.head !== undefined
             ? {
-                previousObservedAt: previous.head.observedAt,
+                previousObservedAt: priorPriceObservation(previous.head, now, uptimeMs),
                 restartPriceDwell: true as const,
               }
             : {}),

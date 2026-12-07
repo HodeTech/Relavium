@@ -208,6 +208,8 @@ describe('provider draft registry', () => {
       first.sqlite.exec('DROP TABLE catalog_price_admissions');
       first.sqlite.exec('DROP TABLE route_price_overrides');
       first.sqlite.exec('DROP TABLE route_spend_attempts');
+      first.sqlite.exec('DROP TABLE signed_catalog_withdrawals');
+      first.sqlite.exec('DROP TABLE catalog_retry_windows');
       first.sqlite.exec('DROP TABLE signed_catalog_heads');
       first.sqlite.exec('DROP TABLE signed_catalog_receipts');
       first.sqlite.exec('DROP TABLE signed_catalog_key_sets');

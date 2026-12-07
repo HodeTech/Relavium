@@ -109,3 +109,39 @@ export function loadSessionSpendSnapshot(
 export function readNativeCreditSpending(db: Db, kind: 'run' | 'session', id: string) {
   return createRouteSpendStore(db).nativeCreditSpending(spendOwnerSha256({ kind, id }));
 }
+
+export function verifyAdoptedSessionSpend(
+  db: Db,
+  store: Pick<ReturnType<typeof createSessionStore>, 'loadSession'>,
+  id: string,
+  expected: {
+    readonly cumulativeCostMicrocents: number;
+    readonly conservativeCostMicrocents: number;
+  },
+  nextSequence: number,
+): void {
+  db.transaction(() => {
+    const session = store.loadSession(id);
+    const sequence: unknown = db.$client
+      .prepare(
+        'SELECT COALESCE(MAX(sequence_number), -1) + 1 AS next FROM session_messages WHERE session_id = ?',
+      )
+      .get(id);
+    if (
+      session === undefined ||
+      session.totalCostMicrocents !== expected.cumulativeCostMicrocents ||
+      addRecoveredExposure(
+        session.totalConservativeMicrocents,
+        restoreSessionRouteExposure(db, id),
+      ) !== expected.conservativeCostMicrocents ||
+      typeof sequence !== 'object' ||
+      sequence === null ||
+      !('next' in sequence) ||
+      sequence.next !== nextSequence
+    )
+      throw new CliError(
+        'invalid_invocation',
+        'The conversation changed while it was opening. Resume it again.',
+      );
+  });
+}

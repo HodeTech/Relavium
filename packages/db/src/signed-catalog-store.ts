@@ -211,10 +211,9 @@ export function createSignedCatalogStore(db: Db) {
         const anchor = {
           keySetVersion: latest.version,
           keySetSha256: latest.sha256,
-          observedAt: now,
         };
         tx.insert(signedCatalogHeads)
-          .values({ channel, ...anchor })
+          .values({ channel, ...anchor, observedAt: prior?.observedAt ?? 0 })
           .onConflictDoUpdate({ target: signedCatalogHeads.channel, set: anchor })
           .run();
         return { ...anchor, latestSha256: prior?.latestSha256 ?? null };
@@ -255,7 +254,6 @@ export function createSignedCatalogStore(db: Db) {
           .set({
             latestSha256: sha256,
             latestVerifiedAgainstVersion: expected.keySetVersion,
-            observedAt: candidate.admittedAt,
             ...(validator === undefined
               ? { etag: null, lastFullCheckAt: null }
               : { etag: validator.etag, lastFullCheckAt: validator.checkedAt }),
