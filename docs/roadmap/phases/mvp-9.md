@@ -792,14 +792,14 @@ tracks provider-governed admission and account information for uncapped BYOK.
   Keep discovery evidence and execution eligibility separate from the model's
   published identity and capabilities.
 
-The EVREN catalog qualification authorizes text streaming and terminal token
-usage for the exact `default` / `deepseek-v4.1-flash` deployment. The
+The initial EVREN catalog qualification authorized text streaming and terminal
+token usage for the exact `default` / `deepseek-v4.1-flash` deployment. The
 qualified stream retained visible text, a terminal finish and token usage.
 A separate bounded synthetic tool round trip also retained the explicit
-function call, matching result replay and final visible response. Gemma's
-historical stream and usage check lacks a retained visible-text observation;
-it and the other three EVREN deployments retain their metadata and await
-exact text-stream qualification. Current account access, the complete
+function call, matching result replay and final visible response. The
+[December 8 follow-up](#evren-text-streaming-follow-up--2026-12-08)
+records exact text-stream qualification for the four remaining EVREN
+deployments. Current account access, the complete
 credit tariff and settlement are separate gates. The bundled setup uses the
 reviewed Pages deployment selection with the new catalog source metadata.
 Public publication and production signed rate authority have their own

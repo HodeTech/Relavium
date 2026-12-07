@@ -95,7 +95,8 @@ surfaces saved connections and credential sources that need review or repair.
 **Manage saved connections** also gives access to disabled connections and
 removals awaiting keychain cleanup. **Add from catalog** offers hosted providers that are available to
 connect. To update a connected catalog provider, open it from **Connected**
-and choose **Review catalog setup**. The menu displays these groups using
+and choose **Review catalog update** when a new definition is available.
+The menu displays these groups using
 the local registry without a provider request. Titled dividers mark the
 groups and stay out of keyboard selection.
 
@@ -110,8 +111,8 @@ produced from reviewed publisher curation for the published directory. These
 proposals stage operator drafts. The public directory supplies display names
 and counts. The four built-in providers use their native setup and adapters
 after selection from the catalog. A provisioned signed profile supplies
-current offers and withdrawals. **Review catalog setup** reviews updates to
-a catalog connection. The selected signed publication or the packaged
+current offers and withdrawals. **Review catalog setup** opens the saved
+provider's setup flow. The selected signed publication or the packaged
 publisher roster supplies exact model IDs for catalog provider connections.
 Account discovery checks access to those IDs. Catalog descriptions,
 wire settings, capabilities, prices, reasoning and cache policies have
@@ -156,7 +157,9 @@ read-only availability report. This report distinguishes missing support,
 an account that did not list the model, and a newer catalog definition that
 needs review. The account listing result and streaming qualification appear
 as separate facts. On the Home, Enter on an availability report that needs
-a catalog update opens the existing review directly. The picker rechecks
+a catalog update opens the existing review directly. Save the revised
+definition, confirm the destination, and enter the API key again if prompted
+to bind it to this approval. The picker rechecks
 the exact model before opening review. If the model is ready, it opens
 **Effort & scope**. After a successful review it returns to the same model
 and opens that form. The operator confirms the selection there.
