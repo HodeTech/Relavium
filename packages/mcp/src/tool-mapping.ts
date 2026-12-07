@@ -56,6 +56,7 @@ export interface SkippedTool {
 }
 export interface ServerToolDefs {
   readonly defs: readonly ToolDef[];
+  readonly admitted: ReadonlyMap<ToolDef, DiscoveredTool>;
   readonly skipped: readonly SkippedTool[];
 }
 
@@ -77,6 +78,7 @@ export function buildServerToolDefs(
   seenToolIds: Set<string> = new Set<string>(),
 ): ServerToolDefs {
   const defs: ToolDef[] = [];
+  const admitted = new Map<ToolDef, DiscoveredTool>();
   const skipped: SkippedTool[] = [];
   /**
    * The ONE place a refused tool is recorded — sanitized here rather than at whichever surface renders it
@@ -140,6 +142,7 @@ export function buildServerToolDefs(
     }
     seenToolIds.add(outcome.def.id);
     defs.push(outcome.def);
+    admitted.set(outcome.def, tool);
   }
 
   // One line for everything the cap swallowed, so a host still learns the catalogue was beyond the bounds
@@ -150,7 +153,7 @@ export function buildServerToolDefs(
       reason: `and ${suppressedDiagnostics} further tool(s) refused — the server's catalogue is beyond the ingress bounds`,
     });
   }
-  return { defs, skipped };
+  return { defs, admitted, skipped };
 }
 
 /**
@@ -436,11 +439,10 @@ function admitTool(
       if (mcp === undefined) {
         throw new McpHostUnavailableError(id);
       }
-      return mcp.call(
-        { server: serverId, tool: originalName, args },
-        ctx.signal,
-        ctx.hostCallOptions,
-      );
+      const input = { server: serverId, tool: originalName, args };
+      return mcp.callDiscovered === undefined
+        ? mcp.call(input, ctx.signal, ctx.hostCallOptions)
+        : mcp.callDiscovered(def, input, ctx.signal, ctx.hostCallOptions);
     },
   };
   return { kind: 'admit', def };

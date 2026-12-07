@@ -22,7 +22,10 @@ import { z } from 'zod';
 
 const server = new McpServer({ name: 'echo-fixture', version: '1.0.0' });
 const trigger = process.argv[2];
-const updatedArgs = { a: z.number(), b: z.number(), c: z.number() };
+const updatedArgs =
+  process.argv[3] === 'unsupported'
+    ? { a: z.union([z.number(), z.string()]), b: z.number() }
+    : { a: z.number(), b: z.number(), c: z.number() };
 const startsChanged = trigger !== undefined && existsSync(trigger);
 
 server.registerTool(

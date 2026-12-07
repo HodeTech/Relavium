@@ -70,6 +70,8 @@ export interface McpConnection {
   discoveryIdentity?(): McpDiscoveryIdentity | undefined;
   onToolListChanged?(invalidate: () => void): void;
   installStdioToolAdmission?(admission: McpStdioToolAdmission): boolean;
+  /** Recheck this exact discovered tool at authenticated network send entry. */
+  installNetworkToolAdmission?(assertCurrent: (name: string) => void): boolean;
   /** Invoke one tool by its ORIGINAL (server) name with already-validated arguments. */
   callTool(
     name: string,

@@ -1,4 +1,4 @@
-import type { McpCapability, ToolDef, ToolHostCallOptions } from '@relavium/core';
+import type { McpCallInput, McpCapability, ToolDef, ToolHostCallOptions } from '@relavium/core';
 import type { AbortSignalLike } from '@relavium/shared';
 
 import { McpWorkScope } from './work-scope.js';
@@ -35,6 +35,8 @@ export interface McpServerConfig {
   readonly toolsAllowlist?: readonly string[];
   /** Retain complete SDK discovery for an explicit management check. */
   readonly captureDiscovery?: boolean;
+  /** Require a live, exact discovered definition for tool dispatch. */
+  readonly authenticated?: true;
   /**
    * Open the live connection (production: a stdio/network adapter; tests: a fake).
    *
@@ -57,6 +59,8 @@ export interface ManagerSkippedTool {
 export interface McpDiscovery {
   readonly identity: McpDiscoveryIdentity;
   readonly tools: readonly DiscoveredTool[];
+  /** Enumeration completed, but one or more descriptors could not be admitted. */
+  readonly hasUnadmittedTools?: true;
 }
 
 export interface McpClient {
@@ -119,7 +123,10 @@ async function readToolListing(
 ) {
   if (connection.hasToolsCapability?.() === false)
     return { server, tools: [], identity: undefined };
-  const before = server.captureDiscovery === true ? connection.discoveryIdentity?.() : undefined;
+  const before =
+    server.captureDiscovery === true || server.authenticated === true
+      ? connection.discoveryIdentity?.()
+      : undefined;
   const listing =
     connection.discoverTools === undefined
       ? { tools: await connection.listTools(signal), complete: true }
@@ -135,9 +142,13 @@ function completeDiscovery(
   identity: McpDiscoveryIdentity | undefined,
   shaped: ReturnType<typeof buildServerToolDefs>,
 ): McpDiscovery | undefined {
-  if (identity === undefined || shaped.skipped.length > 0 || shaped.defs.length !== tools.length)
-    return undefined;
-  return { identity, tools };
+  if (identity === undefined) return undefined;
+  const completeAdmission = shaped.admitted.size === tools.length;
+  return {
+    identity,
+    tools: completeAdmission ? tools : [...shaped.admitted.values()],
+    ...(completeAdmission ? {} : { hasUnadmittedTools: true }),
+  };
 }
 
 export async function startMcpClient(
@@ -160,6 +171,10 @@ export async function startMcpClient(
   const toolIdsByServer = new Map<string, readonly string[]>();
   const skipped: ManagerSkippedTool[] = [];
   const discoveries = new Map<string, McpDiscovery>();
+  const authenticated = new Set(
+    servers.filter((server) => server.authenticated).map(({ id }) => id),
+  );
+  const verified = new Map<string, ReadonlyMap<ToolDef, DiscoveredTool>>();
   // Shared ACROSS servers so a namespaced id colliding across two servers (e.g. server `a`+tool `b_x` and
   // server `a_b`+tool `x` both → `mcp_a_b_x`) fails closed — never a duplicate id reaching `createToolRegistry`.
   const seenToolIds = new Set<string>();
@@ -290,17 +305,49 @@ export async function startMcpClient(
     if (result.status !== 'fulfilled') continue; // unreachable — a rejection already threw above
     const { server, tools, identity } = result.value;
     const shaped = buildServerToolDefs(server.id, tools, server.toolsAllowlist, seenToolIds);
-    toolDefs.push(...shaped.defs);
+    const discovery = completeDiscovery(tools, identity, shaped);
+    if (server.captureDiscovery === true && discovery !== undefined)
+      discoveries.set(server.id, discovery);
+    const connection = connections.get(server.id);
+    let admitted = shaped.defs;
+    if (server.authenticated === true) {
+      const approvedNames = new Set([...shaped.admitted.values()].map(({ name }) => name));
+      const accepts =
+        identity !== undefined &&
+        connection?.installNetworkToolAdmission?.((name) => {
+          const current = connection.discoveryIdentity?.();
+          if (
+            !approvedNames.has(name) ||
+            closing !== undefined ||
+            current?.toolListRevision !== identity.toolListRevision ||
+            current.protocolVersion !== identity.protocolVersion ||
+            current.peerVersion !== identity.peerVersion
+          )
+            throw new McpNoConnectionError(server.id);
+        }) === true;
+      if (accepts) verified.set(server.id, shaped.admitted);
+      else admitted = [];
+    }
+    toolDefs.push(...admitted);
     toolIdsByServer.set(
       server.id,
-      shaped.defs.map((def) => def.id),
+      admitted.map((def) => def.id),
     );
     for (const s of shaped.skipped) {
       skipped.push({ server: server.id, name: s.name, reason: s.reason });
     }
-    const discovery = completeDiscovery(tools, identity, shaped);
-    if (discovery !== undefined) discoveries.set(server.id, discovery);
   }
+
+  const call = (input: McpCallInput, signal?: AbortSignalLike, options?: ToolHostCallOptions) => {
+    if (closing !== undefined) return Promise.reject(new McpNoConnectionError(input.server));
+    const connection = connections.get(input.server);
+    if (connection === undefined || connection.hasToolsCapability?.() === false) {
+      return Promise.reject(new McpNoConnectionError(input.server));
+    }
+    return options === undefined
+      ? connection.callTool(input.tool, input.args, signal)
+      : connection.callTool(input.tool, input.args, signal, options);
+  };
 
   const capability: McpCapability = {
     /**
@@ -313,15 +360,20 @@ export async function startMcpClient(
      * invalidates every other call to that server for the rest of the session. The adapter bridges the
      * platform-free signal to the SDK's `AbortSignal` at the fence.
      */
-    call: (input, signal, options) => {
-      if (closing !== undefined) return Promise.reject(new McpNoConnectionError(input.server));
-      const connection = connections.get(input.server);
-      if (connection === undefined || connection.hasToolsCapability?.() === false) {
+    call(input, signal, options) {
+      return authenticated.has(input.server)
+        ? Promise.reject(new McpNoConnectionError(input.server))
+        : call(input, signal, options);
+    },
+    callDiscovered(definition, input, signal, options) {
+      if (!authenticated.has(input.server)) return call(input, signal, options);
+      if (verified.get(input.server)?.get(definition)?.name !== input.tool)
+        return Promise.reject(new McpNoConnectionError(input.server));
+      try {
+        return call({ ...input, args: definition.parseArgs(input.args) }, signal, options);
+      } catch {
         return Promise.reject(new McpNoConnectionError(input.server));
       }
-      return options === undefined
-        ? connection.callTool(input.tool, input.args, signal)
-        : connection.callTool(input.tool, input.args, signal, options);
     },
   };
 

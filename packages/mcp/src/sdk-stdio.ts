@@ -525,6 +525,10 @@ class SdkConnection implements McpConnection {
     return this.#stdio && this.#owner.installStdioToolAdmission(admission);
   }
 
+  installNetworkToolAdmission(assertCurrent: (name: string) => void): boolean {
+    return !this.#stdio && this.#owner.installNetworkToolAdmission(assertCurrent);
+  }
+
   /**
    * The whole paged walk is bounded by ONE window, not each page
    * ([ADR-0088](../../../docs/decisions/0088-the-mcp-boundary-is-hostile.md) §1): a server that answers every
