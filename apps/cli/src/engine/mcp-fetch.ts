@@ -285,6 +285,8 @@ function toResponse(
       return new Response(null, { status: hop.status, headers });
     }
     const eventStream = usesEventFraming(headers, hop.status, method, transport);
+    // Protected event framing can complete a CR-only delimiter with one synthetic LF.
+    if (check !== undefined && eventStream) headers.delete('content-length');
     prepared = hopBodyToStream(hop, maxMessageBytes, eventStream, work, signal, check);
     return new Response(prepared.stream, { status: hop.status, headers });
   } catch (error) {
@@ -449,29 +451,34 @@ class McpMessageTooLargeError extends SafeEgressError {
   }
 }
 
+const CR = 0x0d;
+const LF = 0x0a;
+
 /** Both streaming and protected ingress use the same byte and SSE boundary accounting. */
 class McpFrameMeter {
   #messageBytes = 0;
   #afterTerminator = false;
   #pendingCr = false;
+  readonly #max: number;
+  readonly #eventStream: boolean;
 
-  constructor(
-    private readonly max: number,
-    private readonly eventStream: boolean,
-  ) {}
+  constructor(max: number, eventStream: boolean) {
+    this.#max = max;
+    this.#eventStream = eventStream;
+  }
 
   advance(chunk: Uint8Array, start: number): { end: number; boundary: boolean } {
-    if (!this.eventStream) {
+    if (!this.#eventStream) {
       this.#messageBytes += chunk.length - start;
-      if (this.#messageBytes > this.max) throw new McpMessageTooLargeError(this.max);
+      if (this.#messageBytes > this.#max) throw new McpMessageTooLargeError(this.#max);
       return { end: chunk.length, boundary: false };
     }
     for (let offset = start; offset < chunk.length; offset++) {
       const byte = chunk[offset];
-      const isCr = byte === 0x0d;
-      const isLf = byte === 0x0a;
+      const isCr = byte === CR;
+      const isLf = byte === LF;
       this.#messageBytes += 1;
-      if (this.#messageBytes > this.max) throw new McpMessageTooLargeError(this.max);
+      if (this.#messageBytes > this.#max) throw new McpMessageTooLargeError(this.#max);
       if (isLf && this.#pendingCr) {
         this.#pendingCr = false;
         continue;
@@ -503,6 +510,7 @@ async function* protectedFrames(
   const meter = new McpFrameMeter(maxMessageBytes, eventStream);
   let frame = new Uint8Array(0);
   let used = 0;
+  let completedCrDelimiter = false;
   const admitFrame = (): Uint8Array => {
     const bytes = frame.subarray(0, used);
     inspectMcpResponseFrame(check, bytes, eventStream);
@@ -512,6 +520,15 @@ async function* protectedFrames(
   };
   for await (const chunk of body) {
     for (let offset = 0; offset < chunk.length; ) {
+      if (completedCrDelimiter) {
+        completedCrDelimiter = false;
+        if (chunk[offset] === LF) {
+          // The equivalent delimiter already reached the SDK. Still charge the wire byte.
+          meter.advance(chunk.subarray(offset, offset + 1), 0);
+          offset += 1;
+          continue;
+        }
+      }
       const { end, boundary } = meter.advance(chunk, offset);
       const bytes = chunk.subarray(offset, end);
       const required = used + bytes.length;
@@ -525,7 +542,15 @@ async function* protectedFrames(
       frame.set(bytes, used);
       used = required;
       offset = end;
-      if (boundary) yield admitFrame();
+      if (boundary) {
+        yield admitFrame();
+        if (chunk[end - 1] === CR) {
+          // The SDK parser defers a trailing CR until another byte arrives. Complete
+          // the already-checked delimiter so a held-open stream can deliver the event.
+          completedCrDelimiter = true;
+          yield Uint8Array.of(LF);
+        }
+      }
     }
   }
   if (used > 0) yield admitFrame();

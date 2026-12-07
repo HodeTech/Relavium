@@ -86,16 +86,17 @@ export interface McpNetworkCredentialState {
 type KeychainFactory = (service: string) => KeychainStore;
 
 export class McpNetworkCustodyError extends Error {
-  constructor(
-    readonly reason:
-      | 'binding_required'
-      | 'binding_changed'
-      | 'binding_ambiguous'
-      | 'credential_unavailable'
-      | 'credential_invalid',
-  ) {
+  readonly reason:
+    | 'binding_required'
+    | 'binding_changed'
+    | 'binding_ambiguous'
+    | 'credential_unavailable'
+    | 'credential_invalid';
+
+  constructor(reason: McpNetworkCustodyError['reason']) {
     super('MCP network credential requires review.');
     this.name = 'McpNetworkCustodyError';
+    this.reason = reason;
   }
 }
 

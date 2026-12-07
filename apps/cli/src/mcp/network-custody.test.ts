@@ -206,6 +206,8 @@ describe.skipIf(process.platform === 'win32')(
         if (stream === undefined) throw new Error('Missing SSE fixture stream.');
         const prefix = await stream.read();
         expect(Buffer.from(prefix.value ?? []).toString('utf8')).toBe(clean.slice(0, -1));
+        const terminator = await stream.read();
+        expect(Buffer.from(terminator.value ?? []).toString('utf8')).toBe('\n');
         await expect(stream.read()).rejects.toThrow('MCP response contained protected data.');
         expect(dirty.dispose).toHaveBeenCalled();
       });
@@ -238,6 +240,70 @@ describe.skipIf(process.platform === 'win32')(
         await expect(reader.read()).resolves.toMatchObject({ done: true });
       });
     });
+
+    it.each([
+      ['CRLF', ['\r\n\r\n']],
+      ['split CRLF', ['\r\n\r', '\n']],
+      ['CR only', ['\r\r']],
+    ] as const)(
+      'delivers one %s event before the installed SDK stream closes',
+      async (_name, endings) => {
+        await withFixture(async (f) => {
+          f.approve();
+          const { bindingVersion } = f.provision(first);
+          let release = () => {};
+          const held = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          const dispose = vi.fn(release);
+          const notice = 'data: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}';
+          f.openConnection.mockImplementation((request) => {
+            if (request.method === 'GET')
+              return Promise.resolve({
+                ...nativeResponse(200, 'text/event-stream', [notice]),
+                body: {
+                  async *[Symbol.asyncIterator]() {
+                    yield Buffer.from(notice + endings[0]);
+                    for (const ending of endings.slice(1)) yield Buffer.from(ending);
+                    await held;
+                  },
+                },
+                dispose,
+              });
+            const message = sdkMessage.parse(JSON.parse(request.body ?? 'null'));
+            if (message.id === undefined)
+              return Promise.resolve(nativeResponse(202, 'text/plain', []));
+            return Promise.resolve(
+              nativeResponse(200, 'application/json', [
+                JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: message.id,
+                  result: {
+                    protocolVersion: '2025-11-25',
+                    capabilities: { tools: { listChanged: true } },
+                    serverInfo: { name: 'offline', version: '1' },
+                  },
+                }),
+              ]),
+            );
+          });
+
+          const connection = await openHttpConnection(name, {
+            url: endpoint,
+            fetch: f.dial(bindingVersion, { transport: 'http' }),
+          });
+          try {
+            await expect
+              .poll(() => connection.discoveryIdentity()?.toolListRevision, { timeout: 2_000 })
+              .toBe(1);
+            expect(dispose).not.toHaveBeenCalled();
+          } finally {
+            release();
+            await connection.close();
+          }
+        });
+      },
+    );
 
     it('rechecks a prepared dispatch after the validated dial resolves', async () => {
       await withFixture(async (f) => {
