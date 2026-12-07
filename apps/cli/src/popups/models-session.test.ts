@@ -80,11 +80,11 @@ describe('operator and project model scopes', () => {
   });
 
   it('shows the reason an unavailable catalog model cannot be selected and returns to its row', () => {
-    const entry = model('offline-chat', 'evren', {
-      available: false,
-      metadataSource: 'published-catalog',
-      connectionStatus: 'streaming_required',
-    });
+    const entry = {
+      ...model('offline-chat', 'evren', { available: false }),
+      metadataSource: 'published-catalog' as const,
+      connectionStatus: 'streaming_required' as const,
+    };
     const fake = fakeModels({ scope: 'home', entries: [entry] });
     const rig = modelsRig({ ...fake.member, changePreference: () => 'saved' });
     expect(rig.open().opened).toBe(true);
