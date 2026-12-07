@@ -455,6 +455,7 @@ export interface SessionDeps {
   readonly toolPolicy?: ToolPolicy;
   /** Capture host-managed tool visibility before constructing a provider request. */
   readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
+  readonly refreshToolAdvertisement?: (signal: AbortSignalLike) => Promise<void>;
   /**
    * The host's question card for `ask_user` ([ADR-0132](../../../../docs/decisions/0132-the-model-can-ask-the-user-a-structured-question.md)).
    * Optional capability: a surface with a person at it wires it; absent ⇒ the tool is never offered (`CR-73`). Each
@@ -2629,6 +2630,9 @@ export class AgentSession {
         : {
             captureToolAdvertisement: this.#deps.captureToolAdvertisement,
           }),
+      ...(this.#deps.refreshToolAdvertisement === undefined
+        ? {}
+        : { refreshToolAdvertisement: this.#deps.refreshToolAdvertisement }),
       planEntries: plan.entries,
       chainCapabilities: this.#chainCapabilities(),
       scopedSpendOwner: {
@@ -2670,6 +2674,8 @@ export class AgentSession {
     signal: AbortSignalLike,
     turnPolicy: SessionTurnPolicy | undefined,
   ): Promise<AgentTurnResult> {
+    if (this.#deps.refreshToolAdvertisement !== undefined)
+      await this.#deps.refreshToolAdvertisement(signal);
     const initial = this.#turnParams(signal, turnPolicy, { capture: true });
     const requiresContext = this.#deps.requiresRequestContext?.() === true;
     let prepared = this.#limitCacheMarks(prepareAgentTurnRequest(initial), initial);

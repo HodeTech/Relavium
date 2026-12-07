@@ -283,6 +283,7 @@ export interface AgentTurnParams {
   readonly tools?: readonly LlmToolDef[];
   /** Recheck host-owned visibility for provider requests made after the first tool round. */
   readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
+  readonly refreshToolAdvertisement?: (signal: AbortSignalLike) => Promise<void>;
   /** The ordered fallback plan (primary + fallbacks), providers already resolved to instances. */
   readonly planEntries: readonly FallbackPlanEntry[];
   /** The host-supplied chain capabilities; the core adds its own `costTracker` + `onAttempt`. */
@@ -2670,6 +2671,15 @@ async function driveAgentTurn(
 
   const chain = new FallbackChain([...params.planEntries], {
     ...params.chainCapabilities,
+    ...(params.captureToolAdvertisement === undefined
+      ? {}
+      : {
+          admitRequest: (request: LlmRequest) => {
+            if (request.tools === undefined) return true;
+            const advertise = params.captureToolAdvertisement?.();
+            return advertise === undefined || request.tools.every(({ name }) => advertise(name));
+          },
+        }),
     ...(params.scopedSpendOwner === undefined ? {} : { scopedSpendOwner: params.scopedSpendOwner }),
     ...(params.onRequestInvoked === undefined
       ? {}
@@ -2894,6 +2904,8 @@ async function driveAgentTurn(
         throwIfAborted(params.signal);
       }
       if (toolTurn > 0) {
+        if (params.refreshToolAdvertisement !== undefined && params.signal !== undefined)
+          await params.refreshToolAdvertisement(params.signal);
         // Only real tool results create a new round. The static fields and earlier messages
         // belong to the first owned construction, never to mutable caller containers.
         const nextRequest = { ...firstRequest, messages };
