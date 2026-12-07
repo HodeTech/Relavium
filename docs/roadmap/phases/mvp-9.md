@@ -1,6 +1,6 @@
 # MVP-9 — Provider, model and MCP management
 
-- **Status**: Steps 1–5 passed local acceptance on `development`. Step 6 covers MCP and milestone integration. Production qualifications remain in V7.
+- **Status**: Steps 1–5 passed local acceptance on `development`. Step 6 is in integrated acceptance and separate security review. Production qualifications remain in V7.
 - **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
 - **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
 
@@ -529,6 +529,58 @@ approximately 37 MiB of the increase before opening the picker. This is
 an open V7 performance finding. Recheck the contribution of startup
 imports and the model-list projection on the integrated fixture, including
 network delay, account state and the remaining platform and usability runs.
+
+#### Step 6 provider and catalog evidence — 2026-12-07
+
+Two independent provider reviews covered the catalog connection path,
+local model discovery, review focus, billing classification and exact
+effort translation. Corrections through `88d71e705` keep the operator's
+stored connection labels, preserve signed withdrawals when combining
+the directories, bound native picker pages, and require an explicit
+on-device and no-charge confirmation for the chosen local model.
+Generation-only entries remain available to compatible scripted work.
+Interactive chat selection requires declared streaming support.
+
+Packaged 80×24 alternate-screen and inline terminal runs opened
+`/providers`, searched for EVREN, returned to the same row and refreshed
+the live directory. On a loopback fixture, discovered and manually
+entered models each streamed a real turn through the reviewed adapter
+and spending chain. A hosted-model declaration declined at the local
+review made only the approved model-list read and created no new route.
+The [provider guide](../../reference/cli/provider-and-model-management.md#local-server-wizard)
+documents the resulting flow.
+
+The catalog source has 145 proposals across 20 providers. Every record
+has capability, reasoning and cache status. Evidence labels retain
+unverified or advertised facts where the serving API has not qualified
+an exact control. The staged wire candidate validates against the pinned
+Relavium contract. The [reviewed display directory](https://hodetech.github.io/relavium-catalog/catalog/providers.json)
+serves 19 providers and 107 models, including EVREN. Its 1,507 bytes
+matched the browser build after [Pages deployment](https://github.com/HodeTech/relavium-catalog/actions/runs/47801628663).
+That delivery completes the public directory path. V7 still owns stable
+signature authority and migration of the built-in connections to verified
+catalog metadata.
+
+#### Step 6 MCP implementation and review — 2026-12-07
+
+Two independent MCP reviews and the follow-up commits through
+`43b836a70` covered scoped attachment, complete discovery, restart
+retirement, the reviewed write path, masked credential handling and
+recovery at page and cancellation boundaries. At that correction the
+focused suites passed 254 SDK, 401 CLI and 65 popup and authority tests.
+Packaged terminal runs covered exact stdio attachment, recovery after a
+schema change during review, and masking and resize in Home and standalone
+chat. The 300-registration fixture measured 118 ms p95 for first open
+and 79 ms for reopen. It used unprovisioned HTTP registrations with
+separate readiness evidence for stdio.
+
+The separate D64 sitting returned NO-GO on the reviewed runtime
+snapshot. Its findings cover credential echoes, canonical workflow
+provenance, exact executable display, project authority after rollback,
+and authenticated dispatch. The Step 6 acceptance record remains open
+until the correction and independent follow-up. The
+[ADR-0193 D90 gate](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate)
+continues to govern activation.
 
 ### Units and dependencies
 
