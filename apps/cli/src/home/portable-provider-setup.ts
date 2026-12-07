@@ -12,6 +12,7 @@ import {
   ProviderDraftStorageError,
   type ProviderDraft,
 } from '@relavium/db/provider-drafts';
+import { canonicalJson } from '@relavium/shared';
 import {
   CustomProviderIdentitySchema,
   ProviderDefinitionV1Schema,
@@ -78,7 +79,15 @@ import {
 import { prepareProviderRouteReview, routeReviewPages } from '../providers/route-preview.js';
 import { NATIVE_PROMPT_BACK, type NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { NATIVE_PICKER_PAGE_SIZE } from '../render/tui/native-picker.js';
-import { changePortableProviderKey } from './portable-provider-key.js';
+import { changePortableProviderKey, type ReviewedSetupRoute } from './portable-provider-key.js';
+
+type SetupConnection = ReviewedSetupRoute & { readonly keyBindingRevision: number | undefined };
+type HostedSetupResult = {
+  readonly kind: 'account-setup';
+  readonly status: 'ready' | 'incomplete';
+  readonly defaultChoice?: OnboardingDefaultResult;
+};
+type PortableSetupResult = OnboardingDefaultResult | HostedSetupResult;
 
 interface ProviderSetupPorts {
   readonly db: Db;
@@ -155,9 +164,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   };
 
   const safe = async (
-    work: () => Promise<OnboardingDefaultResult | undefined>,
+    work: () => Promise<PortableSetupResult | undefined>,
     flow: NativePromptFlow,
-  ): Promise<OnboardingDefaultResult | undefined> => {
+  ): Promise<PortableSetupResult | undefined> => {
     try {
       return await work();
     } catch (error) {
@@ -491,22 +500,30 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       }))
     )
       return undefined;
-    const saved = stage(
-      {
-        ...definition.data,
-        models: [
-          {
-            id: model.model,
-            ...(observed?.name === undefined ? {} : { name: observed.name }),
-            kind: 'chat',
-            local_execution: true,
-            capabilities: { streaming: true },
-            limits: { context_tokens: model.context, max_output_tokens: model.output },
-          },
-        ],
-      },
-      ui,
-    );
+    const proposal = {
+      ...definition.data,
+      models: [
+        {
+          id: model.model,
+          ...(observed?.name === undefined ? {} : { name: observed.name }),
+          kind: 'chat',
+          local_execution: true,
+          capabilities: { streaming: true },
+          limits: { context_tokens: model.context, max_output_tokens: model.output },
+        },
+      ],
+    };
+    const drafts = createProviderDraftStore(ports.db, ports.now);
+    const existing = drafts
+      .list()
+      .find(
+        ({ draft, lifecycle }) =>
+          lifecycle.state === 'enabled' &&
+          draft.definition.name === proposal.name &&
+          canonicalJson(draft.definition) ===
+            canonicalJson({ ...proposal, id: draft.definition.id }),
+      );
+    const saved = existing?.draft.definition.id ?? stage(proposal, ui);
     if (saved !== undefined)
       ui.flow.note('Local model saved. Review the destination before using it in a chat.');
     return saved;
@@ -595,7 +612,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           ? row.modelCount + ' records awaiting public review.'
           : row.publishedModels + ' models in the public directory.',
         'Setup details are awaiting an approved catalog release.',
-        'Use a reviewed provider definition under Other options if you already have one.',
+        'If you have a reviewed definition, import it from Other connection options.',
       ],
       options: [{ value: 'back', label: 'Back to providers' }],
       initialValue: 'back',
@@ -647,7 +664,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     route: string,
     ui: PortableProviderPrompt,
     setup = false,
-  ): Promise<boolean> => {
+  ): Promise<ReviewedSetupRoute | undefined> => {
     await preparePermissionState();
     ui.assertAdmitting();
     const registry = approvalRegistryState(directory);
@@ -655,7 +672,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     const snapshot = createProviderDraftStore(ports.db, ports.now).inspect(provider, route);
     if (snapshot === undefined || containsCredentialText(snapshot.draft.definition)) {
       ui.flow.note('The saved definition could not be reviewed.');
-      return false;
+      return undefined;
     }
     const { draft, approval } = snapshot;
     const review = prepareProviderRouteReview(draft.definition, route, true);
@@ -663,14 +680,14 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       ui.flow.note(
         'Choose a public HTTPS or loopback route. Private routes require an operator policy.',
       );
-      return false;
+      return undefined;
     }
     const source = review.authMode === 'none' ? 'none' : 'keychain';
     const { cols, rows } = ports.size();
     const pages = routeReviewPages(provider, review, Math.min(cols - 8, 76), rows - 3);
     if (pages === undefined) {
       ui.flow.note('Make the terminal larger to review the complete destination.');
-      return false;
+      return undefined;
     }
     for (const [index, page] of pages.entries()) {
       const final = index === pages.length - 1;
@@ -686,7 +703,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             ? [source === 'none' ? 'Credential source: none' : 'Credential source: OS keychain']
             : []),
         ],
-        initialValue: 'back',
+        ...(setup ? {} : { initialValue: 'back' }),
         options: [
           final
             ? {
@@ -696,18 +713,18 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
                 guarded: true,
               }
             : { value: 'continue', label: 'Next page' },
-          { value: 'back', label: 'Back' },
+          ...(setup ? [] : [{ value: 'back', label: 'Back' }]),
         ],
         escape: 'back',
       });
-      if (choice !== 'continue') return false;
+      if (choice !== 'continue') return undefined;
     }
     await setImmediate();
     ui.assertAdmitting();
     const verifyRegistry = () => sameRegistry(registry, approvalRegistryState(directory));
     if (!verifyRegistry()) {
       ui.flow.note('The provider registry changed. Reopen this connection to review it.');
-      return false;
+      return undefined;
     }
     const opened = openExistingRegistryWriter(join(directory, 'history.db'));
     try {
@@ -735,7 +752,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             : 'Route approved. Add its key to connect.'
           : 'The route could not be approved. Review the current definition and try again.',
       );
-      return approved;
+      return approved ? { registry, approval: decided.approval } : undefined;
     } finally {
       opened.sqlite.close();
     }
@@ -745,7 +762,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     provider: string,
     route: string,
     ui: PortableProviderPrompt,
-  ): Promise<number | undefined> => {
+    expected?: SetupConnection,
+  ): Promise<number | 'unsupported' | 'reopen' | undefined> => {
     await preparePermissionState();
     ui.assertAdmitting();
     const policyFile = ports.env['RELAVIUM_PROVIDER_BINDING_POLICY'];
@@ -760,6 +778,16 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         operation: 'discover',
         ...(policyFile === undefined || policyFile === '' ? {} : { policyFile }),
       });
+      if (
+        expected !== undefined &&
+        (!sameRegistry(expected.registry, approvalRegistryState(directory)) ||
+          connection.routeKey !== expected.approval.routeKey ||
+          connection.approvalRevision !== expected.approval.revision ||
+          connection.draftRevision !== expected.approval.draftRevision ||
+          connection.definitionSha256 !== expected.approval.definitionSha256 ||
+          connection.keyBindingRevision !== expected.keyBindingRevision)
+      )
+        throw new ProviderRouteAdmissionError('route_changed');
       if (connection.credentialSource !== 'environment')
         createProviderObservationStore(ports.db).assertAvailable();
       const checkedAt = ports.now();
@@ -778,6 +806,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         return result.models.length;
       } else if (result.kind === 'unsupported') {
         ui.flow.note('This route has no supported list endpoint. Use the exact model ID.');
+        return 'unsupported';
       } else {
         ui.flow.note(
           result.reason === 'credential_refused'
@@ -794,8 +823,11 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           ? 'Connect an API key for this route, then try again.'
           : error.reason === 'route_withdrawn'
             ? 'The signed catalog withdrew this route. Choose another connection.'
-            : 'The route could not be checked. Review the destination and its permissions.',
+            : error.reason === 'route_changed'
+              ? 'The connection changed. Reopen it to review the destination and key.'
+              : 'The route could not be checked. Review the destination and its permissions.',
       );
+      if (error.reason === 'route_changed' || error.reason === 'route_withdrawn') return 'reopen';
     }
     return undefined;
   };
@@ -1053,28 +1085,66 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const connectReviewedAccount = async (
     provider: string,
     ui: PortableProviderPrompt,
-  ): Promise<OnboardingDefaultResult | undefined> => {
+  ): Promise<HostedSetupResult | undefined> => {
     const route = 'default';
     const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
-    if (draft === undefined || !(await reviewRoute(provider, route, ui, true))) return undefined;
-    const keyUi = { ...ui, prompt: ui.atStep?.(1) ?? ui.prompt };
-    if (
-      draft.definition.auth.mode !== 'none' &&
-      !(await changePortableProviderKey(directory, provider, route, 'key', keyUi, true))
-    )
+    if (draft === undefined) return undefined;
+    const reviewed = await reviewRoute(provider, route, ui, true);
+    if (reviewed === undefined || reviewed.approval.definitionSha256 !== draft.definitionSha256)
       return undefined;
-    ui.flow.busy('Checking account models');
-    const count = await refreshRoute(provider, route, ui);
-    if (count === undefined) return undefined;
+    const keyUi = { ...ui, prompt: ui.atStep?.(1) ?? ui.prompt };
+    const needsKey = draft.definition.auth.mode !== 'none';
+    const enterKey = () =>
+      changePortableProviderKey(directory, provider, route, 'key', keyUi, reviewed);
+    let keyRevision: number | undefined;
+    if (needsKey) {
+      const saved = await enterKey();
+      if (saved?.kind !== 'saved') return undefined;
+      keyRevision = saved.revision;
+    }
+    const finishPrompt = ui.atStep?.(2) ?? ui.prompt;
+    let count: number | 'unsupported' | undefined;
+    for (;;) {
+      ui.flow.busy('Checking account models');
+      const checked = await refreshRoute(provider, route, ui, {
+        ...reviewed,
+        keyBindingRevision: keyRevision,
+      });
+      if (checked === 'reopen') return { kind: 'account-setup', status: 'incomplete' };
+      count = checked;
+      if (count !== undefined) break;
+      const action = await finishPrompt.select({
+        message: `${draft.definition.name} setup needs attention`,
+        options: [
+          { value: 'retry', label: 'Check account again' },
+          ...(needsKey ? [{ value: 'key', label: 'Replace API key' }] : []),
+          { value: 'later', label: 'Finish later' },
+        ],
+        escape: 'back',
+      });
+      if (action === 'retry') continue;
+      if (action !== 'key') return { kind: 'account-setup', status: 'incomplete' };
+      const saved = await enterKey();
+      if (saved?.kind !== 'saved') return { kind: 'account-setup', status: 'incomplete' };
+      keyRevision = saved.revision;
+    }
     const canChoose =
       draft.definition.models?.some(
-        ({ kind, capabilities }) => kind === 'chat' && capabilities?.streaming === true,
+        (model) =>
+          (model.route ?? 'default') === route &&
+          model.kind === 'chat' &&
+          model.capabilities?.streaming === true &&
+          !isProviderModelRetired(model, ports.now()),
       ) === true;
-    const finishPrompt = ui.atStep?.(2) ?? ui.prompt;
     const next = await finishPrompt.select({
-      message: `${draft.definition.name} account connected`,
+      message:
+        count === 'unsupported'
+          ? `${draft.definition.name} settings saved`
+          : `${draft.definition.name} account connected`,
       details: [
-        `${count} ${count === 1 ? 'model' : 'models'} available to this account.`,
+        count === 'unsupported'
+          ? 'This connection has no model listing. You can use a reviewed model from its definition.'
+          : `${count} ${count === 1 ? 'model' : 'models'} available to this account.`,
         ...(draft.definition.billing?.class === 'credits' && !canChoose
           ? ['Chat setup requires approved credit pricing for this connection.']
           : []),
@@ -1085,9 +1155,15 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       ],
       escape: 'back',
     });
-    return next === 'model'
-      ? chooseDefault(provider, route, { ...ui, prompt: finishPrompt })
-      : undefined;
+    const defaultChoice =
+      next === 'model'
+        ? await chooseDefault(provider, route, { ...ui, prompt: finishPrompt })
+        : undefined;
+    return {
+      kind: 'account-setup',
+      status: count === 'unsupported' ? 'incomplete' : 'ready',
+      ...(defaultChoice === undefined ? {} : { defaultChoice }),
+    };
   };
 
   const open = (initialChoice: string, ui: PortableProviderPrompt) =>
@@ -1132,8 +1208,12 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       }
       if (choice === ADD_LOCAL_PROVIDER) {
         const provider = await addLocal(ui);
-        if (provider === undefined || !(await reviewRoute(provider, 'default', ui)))
+        if (provider === undefined) return undefined;
+        if ((await reviewRoute(provider, 'default', ui)) === undefined) {
+          if (!ui.signal.aborted)
+            ui.flow.note('Local setup saved as a draft. Continue from Manage saved connections.');
           return undefined;
+        }
         return chooseDefault(provider, 'default', ui);
       }
       if (choice === REFRESH_CATALOG_DIRECTORY) {

@@ -626,16 +626,18 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
             signal,
             assertAdmitting,
           });
-          if (result !== undefined && result.kind !== 'cancelled') {
+          const defaultChoice = result?.kind === 'account-setup' ? result.defaultChoice : result;
+          if (defaultChoice !== undefined && defaultChoice.kind !== 'cancelled') {
             await showDone({
               message:
-                result.kind === 'ephemeral'
+                defaultChoice.kind === 'ephemeral'
                   ? 'Model selected for this invocation.'
                   : 'Default model saved.',
-              skipped: [KEY_STEP],
+              ...(result?.kind === 'account-setup' ? {} : { skipped: [KEY_STEP] }),
             });
             return { status: 'ready', changed: true };
           }
+          if (result?.kind === 'account-setup') return { status: result.status, changed: true };
           if (signal.aborted) return CANCELLED;
           continue;
         }

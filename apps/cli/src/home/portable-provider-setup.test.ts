@@ -13,9 +13,12 @@ import { prepareGlobalPreferences } from '../config/write.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { openSessionStore } from '../history/session-open.js';
 import { admitProviderRoute } from '../providers/approved-route.js';
+import { approvalRegistryState } from '../providers/approval-registry.js';
+import { prepareProviderRouteReview } from '../providers/route-preview.js';
 import { reviewedModelRateReader } from '../providers/route-spending.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { NATIVE_PROMPT_BACK } from '../render/tui/native-prompt-channel.js';
+import { changePortableProviderKey } from './portable-provider-key.js';
 import {
   ADD_LOCAL_PROVIDER,
   BROWSE_CATALOG_PROVIDERS,
@@ -94,13 +97,19 @@ it
     const providers = createProviderResolver({}, undefined, {
       reviewedRoutes: { home, cwd: home },
     });
-    const choices = [
+    const fixtureChoices = [
       'manual',
       source === 'manual' ? 'manual' : 'read',
       ...(source === 'hosted' ? ['back'] : ['approve', 'continue', model, 'use']),
     ];
+    const fixtureAnswers = [
+      'local-lab',
+      base,
+      ...(source === 'manual' ? [model, '32768', '2048'] : []),
+    ];
     const notes: string[] = [];
-    const answers = ['local-lab', base, ...(source === 'manual' ? [model, '32768', '2048'] : [])];
+    const choices = [...fixtureChoices];
+    const answers = [...fixtureAnswers];
     const signal = new AbortController().signal;
     const flow: NativePromptFlow = {
       begin: () => signal,
@@ -141,7 +150,7 @@ it
           expect(options.find(({ value }) => value === 'approve')?.guarded).toBe(true);
         }
         if (message === 'Approve this destination?') {
-          expect(options.find(({ value }) => value === selected)?.guarded).toBe(true);
+          expect(options.find(({ value }) => value === 'continue')?.guarded).toBe(true);
           expect(details?.join(' ')).toContain(base);
           expect(details?.join(' ')).toContain(
             'On-device model without upstream charges "Local/Model"',
@@ -174,12 +183,23 @@ it
         return Promise.resolve({ kind: 'saved', durability: saved.durability });
       },
     });
-    const openedProvider = await setup.open(ADD_LOCAL_PROVIDER, {
-      flow,
-      prompt: flow,
-      signal,
-      assertAdmitting: () => signal.throwIfAborted(),
-    });
+    const open = () =>
+      setup.open(ADD_LOCAL_PROVIDER, {
+        flow,
+        prompt: flow,
+        signal,
+        assertAdmitting: () => signal.throwIfAborted(),
+      });
+    if (source === 'manual') {
+      choices.splice(3, choices.length, 'back');
+      expect(await open()).toBeUndefined();
+      expect(notes.at(-1)).toContain('Manage saved connections');
+      expect(answers).toEqual([]);
+      expect(choices).toEqual([]);
+      choices.push(...fixtureChoices);
+      answers.push(...fixtureAnswers);
+    }
+    const openedProvider = await open();
     if (source === 'hosted') {
       expect(openedProvider).toBeUndefined();
       expect(createProviderDraftStore(opened.db).get('local-lab')).toBeUndefined();
@@ -188,7 +208,9 @@ it
       return;
     }
     expect(openedProvider).toMatchObject({ kind: 'saved' });
-    expect(createProviderDraftStore(opened.db).get('local-lab')?.definition.models).toMatchObject([
+    const drafts = createProviderDraftStore(opened.db);
+    expect(drafts.list().map(({ draft }) => draft.definition.id)).toEqual(['local-lab']);
+    expect(drafts.get('local-lab')?.definition.models).toMatchObject([
       { id: model, local_execution: true },
     ]);
     expect(choices).toEqual([]);
@@ -290,11 +312,9 @@ it.skipIf(process.platform === 'win32')(
         select: ({ message, details, options }) => {
           prompts.push(message);
           expect(details?.join('\n')).toContain('https://evren-llmapi.ssyz.org.tr:443/v1');
-          expect(options[0]).toMatchObject({
-            value: 'continue',
-            label: 'Continue to API key',
-            guarded: true,
-          });
+          expect(options).toEqual([
+            { value: 'continue', label: 'Continue to API key', guarded: true },
+          ]);
           return Promise.resolve('continue');
         },
         password: ({ message }) => {
@@ -329,6 +349,49 @@ it.skipIf(process.platform === 'win32')(
         assertAdmitting: () => signal.throwIfAborted(),
       });
       expect(prompts).toEqual(['Connect to EVREN?', 'EVREN API key']);
+
+      const drafts = createProviderDraftStore(opened.db);
+      const previous = drafts.inspect('evren', 'default');
+      const registry = approvalRegistryState(globalConfigDir(home));
+      if (previous?.approval === undefined || registry.kind !== 'regular')
+        throw new Error('Expected the reviewed fixture connection');
+      const changed = await drafts.replace(
+        { ...previous.draft.definition, base_url: 'https://evren-llmapi.ssyz.org.tr/other' },
+        previous.draft,
+        { verifyRegistry: () => true },
+      );
+      if (changed.kind !== 'updated') throw new Error('Expected the independent draft revision');
+      const route = prepareProviderRouteReview(changed.draft.definition, 'default');
+      if (route === undefined) throw new Error('Expected a reviewed replacement route');
+      expect(
+        await drafts.approveRoute({
+          provider: 'evren',
+          route: 'default',
+          routeKey: route.routeKey,
+          draftRevision: changed.draft.revision,
+          definitionSha256: changed.draft.definitionSha256,
+          expectedApprovalRevision: previous.approval.revision,
+          authority: { kind: 'interactive', credentialSource: 'keychain' },
+        }),
+      ).toMatchObject({ kind: 'approved' });
+      const stale = await changePortableProviderKey(
+        globalConfigDir(home),
+        'evren',
+        'default',
+        'key',
+        {
+          flow,
+          prompt: {
+            ...flow,
+            password: () =>
+              Promise.reject(new Error('A changed destination cannot prompt for a key')),
+          },
+          signal,
+          assertAdmitting: () => signal.throwIfAborted(),
+        },
+        { registry, approval: previous.approval },
+      );
+      expect(stale).toBeUndefined();
     } finally {
       opened.close();
       rmSync(home, { recursive: true, force: true });

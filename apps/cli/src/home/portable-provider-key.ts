@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { setImmediate, setTimeout } from 'node:timers/promises';
 import { openExistingRegistryWriter } from '@relavium/db';
+import type { ProviderRouteApproval } from '@relavium/db/provider-drafts';
 import {
   createProviderKeyStore,
   ProviderKeyStorageUpgradeRequired,
@@ -12,11 +13,21 @@ import {
   hasSupportedKeyStorage,
   providerKeyRegistryScope,
   sameRegistry,
+  type DraftRegistryState,
 } from '../providers/draft-registry.js';
 import { claimProviderKeys } from '../providers/provider-key-claim.js';
 import { cleanKeys, persistKey, validKey } from '../providers/provider-key-operations.js';
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
 import type { PortableProviderPrompt } from './portable-provider-setup.js';
+
+export interface ReviewedSetupRoute {
+  readonly registry: Extract<DraftRegistryState, { kind: 'regular' }>;
+  readonly approval: ProviderRouteApproval;
+}
+
+type PortableKeyChange =
+  | { readonly kind: 'saved'; readonly revision: number }
+  | { readonly kind: 'removed' };
 
 export async function changePortableProviderKey(
   directory: string,
@@ -24,32 +35,43 @@ export async function changePortableProviderKey(
   route: string,
   action: 'key' | 'remove_key',
   ui: PortableProviderPrompt,
-  verifyAccount = false,
-): Promise<boolean> {
+  reviewed?: ReviewedSetupRoute,
+): Promise<PortableKeyChange | undefined> {
   ui.assertAdmitting();
   const registry = approvalRegistryState(directory);
   if (registry.kind !== 'regular') {
     ui.flow.note('The provider registry is unavailable.');
-    return false;
+    return undefined;
   }
   const scope = providerKeyRegistryScope(registry);
   if (scope === undefined || !hasSupportedKeyStorage(directory)) {
     ui.flow.note('Keychain custody is unavailable for this registry.');
-    return false;
+    return undefined;
   }
   const verifyRegistry = () => sameRegistry(registry, approvalRegistryState(directory));
   const opened = openExistingRegistryWriter(join(directory, 'history.db'));
   const store = createProviderKeyStore(opened.db, scope);
   const subject = { provider, route };
   try {
-    if (!verifyRegistry()) return false;
+    if (!verifyRegistry()) return undefined;
     const { snapshot, binding, latestRevision } = store.inspect(subject);
     const { draft, approval } = snapshot ?? {};
     const preview =
       draft === undefined ? undefined : prepareProviderRouteReview(draft.definition, route);
     if (draft === undefined || preview === undefined || containsCredentialText(draft.definition)) {
       ui.flow.note('The saved destination could not be read. Reopen this connection.');
-      return false;
+      return undefined;
+    }
+    if (
+      reviewed !== undefined &&
+      (!sameRegistry(reviewed.registry, registry) ||
+        approval?.revision !== reviewed.approval.revision ||
+        approval.draftRevision !== reviewed.approval.draftRevision ||
+        approval.definitionSha256 !== reviewed.approval.definitionSha256 ||
+        approval.routeKey !== reviewed.approval.routeKey)
+    ) {
+      ui.flow.note('The connection changed after review. Reopen it before entering a key.');
+      return undefined;
     }
     if (
       action === 'key' &&
@@ -59,13 +81,13 @@ export async function changePortableProviderKey(
         approval.authority.credentialSource !== 'keychain')
     ) {
       ui.flow.note('Approve this route for OS keychain custody before setting its key.');
-      return false;
+      return undefined;
     }
     let key: string | undefined;
     if (action === 'key') {
       ui.flow.note(
-        verifyAccount
-          ? `Saved in your OS keychain and used to list models at ${preview.origin}.`
+        reviewed !== undefined
+          ? 'Relavium stores this key in your OS keychain and uses it to list account models.'
           : `Saved in your OS keychain for ${preview.origin}.`,
       );
       const answer = await ui.prompt.password({
@@ -73,7 +95,7 @@ export async function changePortableProviderKey(
         validate: (value) => (validKey(value) ? undefined : 'Enter a valid API key.'),
         escape: 'back',
       });
-      if (typeof answer !== 'string' || !validKey(answer)) return false;
+      if (typeof answer !== 'string' || !validKey(answer)) return undefined;
       key = answer.trim();
     } else {
       const answer = await ui.prompt.select({
@@ -85,14 +107,14 @@ export async function changePortableProviderKey(
         ],
         escape: 'back',
       });
-      if (answer !== 'remove') return false;
+      if (answer !== 'remove') return undefined;
     }
     await setImmediate();
     ui.assertAdmitting();
     const claim = claimProviderKeys(directory, undefined, verifyRegistry);
     if (claim.kind !== 'held') {
       ui.flow.note('Could not acquire key custody. Wait for the current change and retry.');
-      return false;
+      return undefined;
     }
     try {
       const { createOsKeychainStore } = await import('../secrets/os-keychain.js');
@@ -108,6 +130,7 @@ export async function changePortableProviderKey(
         expectedBindingRevision: binding?.revision ?? null,
         expectedLatestRevision: latestRevision,
       };
+      let change: PortableKeyChange;
       if (key !== undefined && approval !== undefined) {
         const outcome = await persistKey(
           store,
@@ -125,15 +148,17 @@ export async function changePortableProviderKey(
         );
         if (outcome.kind !== 'published') {
           ui.flow.note('The key could not be saved. Check the keychain and review the route.');
-          return false;
+          return undefined;
         }
+        change = { kind: 'saved', revision: outcome.revision };
         ui.flow.committedNote?.('API key saved in the OS keychain.');
       } else {
         const outcome = await store.revoke(version, guards, draft);
         if (outcome.kind !== 'revoked' && outcome.kind !== 'unchanged') {
           ui.flow.note('The key binding changed. Reopen this connection and try again.');
-          return false;
+          return undefined;
         }
+        change = { kind: 'removed' };
         ui.flow.committedNote?.(
           outcome.kind === 'revoked'
             ? 'API key binding removed.'
@@ -142,14 +167,14 @@ export async function changePortableProviderKey(
       }
       if (!ui.signal.aborted && !(await cleanKeys(store, subject, keychain, guards)))
         ui.flow.note('Keychain cleanup is pending. Check keychain access and retry.');
-      return true;
+      return change;
     } finally {
       claim.close();
     }
   } catch (error) {
     if (!(error instanceof ProviderKeyStorageUpgradeRequired)) throw error;
     ui.flow.note('The registry needs a schema upgrade before it can store a key.');
-    return false;
+    return undefined;
   } finally {
     opened.sqlite.close();
   }

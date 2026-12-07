@@ -81,7 +81,9 @@ configured catalog host.
 
 Choose a connection-ready provider, review the supplied destination and enter
 the API key in the masked field. Relavium checks account models and reports the
-result. The approved provider definition supplies the address and protocol.
+result. If the check fails, retry it or replace the key. Choose **Finish later**
+to keep the saved connection and resume it from **Manage saved connections**.
+The approved provider definition supplies the address and protocol.
 EVREN has a shipped setup template taken from the reviewed publisher definition
 for account setup before the signed profile is provisioned. Connection review,
 keychain custody and qualified pricing still apply. An installed signed
@@ -115,7 +117,9 @@ chat completions. The destination review identifies each model declared to run
 on the device without upstream charges. Adding another model calls for its own
 decision. You can keep its billing unverified while preparing the definition.
 After the destination review, choose a model for new chats. Route approval and
-saving the default have their own confirmations.
+saving the default have their own confirmations. If you leave the destination
+review, return through **Manage saved connections**. Repeating the same local
+setup reuses its saved draft.
 
 ### Connection state and focus
 
