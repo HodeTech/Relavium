@@ -58,7 +58,13 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
   const ownerScopeSha256 = createHash('sha256')
     .update(JSON.stringify(['reviewed-model-owner-v1', options.ownerScope ?? randomUUID()]), 'utf8')
     .digest('hex');
-  const cache = new Map<string, LlmProvider>();
+  const cache = new Map<
+    string,
+    {
+      readonly adapter: LlmProvider;
+      readonly assertCurrent: (signal: AbortSignal) => void;
+    }
+  >();
   const declaredRoutes = (provider: ProviderId, model: string): readonly string[] => {
     const opened = openReadOnlyClient(join(directory, 'history.db'));
     try {
@@ -85,7 +91,15 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
       return undefined;
     const key = JSON.stringify([provider, model, selected]);
     const saved = cache.get(key);
-    if (saved !== undefined) return saved;
+    if (saved !== undefined) {
+      try {
+        saved.assertCurrent(new AbortController().signal);
+        return saved.adapter;
+      } catch (error) {
+        if (!(error instanceof ProviderRouteAdmissionError)) throw error;
+        cache.delete(key);
+      }
+    }
     try {
       const declared = declaredRoutes(provider, model);
       const route =
@@ -103,7 +117,8 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         directory,
         ownerScopeSha256,
       });
-      if (adapter !== undefined) cache.set(key, adapter);
+      if (adapter !== undefined)
+        cache.set(key, { adapter, assertCurrent: connection.assertCurrent });
       return adapter;
     } catch (error) {
       if (

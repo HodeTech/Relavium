@@ -1,4 +1,9 @@
-import { CATALOG_COMMANDS, COMMAND_DESCRIPTORS, MODEL_PREFERENCE_COMMANDS } from './descriptors.js';
+import {
+  CATALOG_COMMANDS,
+  COMMAND_DESCRIPTORS,
+  MODEL_PREFERENCE_COMMANDS,
+  PROVIDER_LIFECYCLE_COMMANDS,
+} from './descriptors.js';
 import { buildMediaPruneArgs } from './media-input.js';
 import { buildPermissionsRevokeArgs } from './permissions-input.js';
 import type { DispatchCommand } from './input.js';
@@ -77,6 +82,13 @@ for (const { action } of CATALOG_COMMANDS) {
     const { signedCatalogCommand } = await import('./signed-catalog.js');
     if (ctx.invocation?.registry.termination !== undefined) return 0;
     return signedCatalogCommand(action, input, ctx);
+  });
+}
+for (const operation of PROVIDER_LIFECYCLE_COMMANDS) {
+  routes.set('provider.' + operation.action, async (_id, input, ctx) => {
+    const { providerLifecycleCommand } = await import('./provider-lifecycle.js');
+    if (ctx.invocation?.registry.termination !== undefined) return 0;
+    return providerLifecycleCommand(operation, input, ctx);
   });
 }
 routes.set('provider.validate', async (_id, input, ctx) => {

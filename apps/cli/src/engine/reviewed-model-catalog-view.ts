@@ -23,7 +23,8 @@ export function readReviewedModelChoices(
   if (inspection === undefined) return [];
   const observations = createProviderObservationStore(db);
   const entries: ModelPickerEntry[] = [];
-  for (const { draft, approvals } of createProviderDraftStore(db).list()) {
+  for (const { draft, approvals, lifecycle } of createProviderDraftStore(db).list()) {
+    if (lifecycle.state === 'removed') continue;
     const { definition } = draft;
     if (containsCredentialText(definition)) continue;
     const byRoute = new Map<string, DeclaredModel[]>();
@@ -38,7 +39,8 @@ export function readReviewedModelChoices(
       const reviewed =
         approval?.draftRevision === draft.revision &&
         (approval.authority.kind === 'interactive' || approval.authority.expiresAt > now);
-      const key = reviewed ? inspection(definition.id, routeId) : undefined;
+      const key =
+        reviewed && lifecycle.state === 'enabled' ? inspection(definition.id, routeId) : undefined;
       const destination =
         key === undefined ? undefined : prepareProviderRouteReview(definition, routeId)?.origin;
       const account = key === undefined ? undefined : observations.load(key);
@@ -54,18 +56,21 @@ export function readReviewedModelChoices(
         const retired =
           model.status === 'retired' ||
           (model.retires_at !== undefined && Date.parse(model.retires_at) <= now);
-        const connectionStatus = retired
-          ? 'retired'
-          : !qualified
-            ? 'unsupported'
-            : !reviewed
-              ? 'review'
-              : key === undefined
-                ? 'connect'
-                : model.limits?.context_tokens === undefined ||
-                    model.limits.max_output_tokens === undefined
-                  ? 'limits_required'
-                  : undefined;
+        const connectionStatus =
+          lifecycle.state === 'disabled'
+            ? 'disabled'
+            : retired
+              ? 'retired'
+              : !qualified
+                ? 'unsupported'
+                : !reviewed
+                  ? 'review'
+                  : key === undefined
+                    ? 'connect'
+                    : model.limits?.context_tokens === undefined ||
+                        model.limits.max_output_tokens === undefined
+                      ? 'limits_required'
+                      : undefined;
         const context = restrictiveLimit(model.limits?.context_tokens, observed?.contextTokens);
         const output = restrictiveLimit(model.limits?.max_output_tokens, observed?.maxOutputTokens);
         entries.push({

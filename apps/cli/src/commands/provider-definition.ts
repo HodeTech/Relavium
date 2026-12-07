@@ -449,13 +449,15 @@ async function readProviderDraftCommand(
         status: 'ok',
         ...summary,
         ...preview,
+        lifecycle: inspected.lifecycle,
         ...(inspected.providerUuid === undefined ? {} : { providerUuid: inspected.providerUuid }),
         ...(matchingApproval === undefined ? {} : { routeApproval: matchingApproval }),
         ...(keyCustody === undefined ? {} : { keyCustody }),
       },
     ]);
   else {
-    ctx.io.writeOut(`${summary.provider} · Draft · Revision ${summary.revision}\n`);
+    const state = inspected.lifecycle.state === 'enabled' ? 'Draft' : inspected.lifecycle.state;
+    ctx.io.writeOut(`${summary.provider} · ${state} · Revision ${summary.revision}\n`);
     ctx.io.writeOut(
       `Route ${preview.route} · ${preview.protocol} · ${summary.routeCount} routes · ${summary.modelCount} model entries\n`,
     );

@@ -255,6 +255,13 @@ export const MODEL_PREFERENCE_COMMANDS = [
   { action: 'default', description: 'Choose the default model for the operator or this project.' },
 ] as const;
 
+export const PROVIDER_LIFECYCLE_COMMANDS = [
+  { action: 'enable', state: 'enabled', label: 'Enable a reviewed provider' },
+  { action: 'disable', state: 'disabled', label: 'Disable a provider' },
+  { action: 'remove', state: 'removed', label: 'Remove a provider' },
+] as const;
+export type ProviderLifecycleOperation = (typeof PROVIDER_LIFECYCLE_COMMANDS)[number];
+
 function modelPreferenceDescriptors(): readonly CommandDescriptor[] {
   return MODEL_PREFERENCE_COMMANDS.map(
     ({ action, description }, index): CommandDescriptor => ({
@@ -1304,6 +1311,45 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     positionals: [],
     options: [],
   },
+  ...PROVIDER_LIFECYCLE_COMMANDS.map(
+    (operation, index): CommandDescriptor => ({
+      path: ['provider', operation.action],
+      label: operation.label,
+      description: operation.label + '.',
+      effect: operation.action === 'enable' ? 'write' : 'destructive',
+      availability: 'implemented',
+      aliases: [],
+      positionals: [
+        {
+          name: 'provider',
+          binding: 'provider',
+          type: 'string',
+          required: true,
+          variadic: false,
+          description: 'exact imported provider ID',
+        },
+      ],
+      options:
+        operation.action === 'enable'
+          ? []
+          : [
+              {
+                binding: 'force',
+                spellings: ['--force'],
+                deprecatedSpellings: [],
+                arity: 'none',
+                type: 'boolean',
+                negated: false,
+                required: false,
+                repetition: 'single',
+                description: 'confirm the connection change in an unattended command',
+                conflicts: [],
+              },
+            ],
+      executorId: 'provider.' + operation.action,
+      legacyModelOrder: 36 + CATALOG_COMMANDS.length + MODEL_PREFERENCE_COMMANDS.length + index,
+    }),
+  ),
   {
     path: ['provider', 'list'],
     label: 'List providers',

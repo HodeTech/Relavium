@@ -22,6 +22,7 @@ import { withBusyRetry, withBusyRetryAsync, type AsyncBusyRetryOptions } from '.
 import {
   llmProviders,
   operatorProviderIdentities,
+  operatorProviderLifecycle,
   providerDefinitionDrafts,
   providerRouteApprovals,
   providerRouteBindings,
@@ -236,6 +237,46 @@ function requireTableColumns(db: Db | TxDb, table: string, required: readonly st
 const DRAFT_MIGRATION = 1796589842809;
 const ROUTE_APPROVAL_MIGRATION = 1796592989549;
 const OPERATOR_IDENTITY_MIGRATION = 1796606916883;
+const PROVIDER_LIFECYCLE_MIGRATION = 1796629773769;
+
+export type ProviderLifecycleState = 'enabled' | 'disabled' | 'removed';
+export interface ProviderLifecycle {
+  readonly state: ProviderLifecycleState;
+  readonly revision: number;
+}
+
+const INITIAL_LIFECYCLE: ProviderLifecycle = Object.freeze({ state: 'enabled', revision: 0 });
+
+function hasProviderLifecycleTable(db: Db | TxDb): boolean {
+  if (!recordedMigration(db, PROVIDER_LIFECYCLE_MIGRATION)) return false;
+  requireTableColumns(db, 'operator_provider_lifecycle', [
+    'provider_id',
+    'state',
+    'revision',
+    'changed_at',
+  ]);
+  return true;
+}
+
+function readLifecycle(row: typeof operatorProviderLifecycle.$inferSelect): ProviderLifecycle {
+  if (
+    (row.state !== 'enabled' && row.state !== 'disabled' && row.state !== 'removed') ||
+    !Number.isSafeInteger(row.revision) ||
+    row.revision < 1
+  )
+    throw new ProviderDraftStorageError();
+  return { state: row.state, revision: row.revision };
+}
+
+function providerLifecycle(db: Db | TxDb, provider: string): ProviderLifecycle {
+  if (!hasProviderLifecycleTable(db)) return INITIAL_LIFECYCLE;
+  const row = db
+    .select()
+    .from(operatorProviderLifecycle)
+    .where(eq(operatorProviderLifecycle.providerId, provider))
+    .get();
+  return row === undefined ? INITIAL_LIFECYCLE : readLifecycle(row);
+}
 
 function hasOperatorIdentityTable(db: Db | TxDb): boolean {
   if (!recordedMigration(db, OPERATOR_IDENTITY_MIGRATION)) return false;
@@ -330,6 +371,7 @@ function currentDraft(db: Db | TxDb, provider: string): ProviderDraft | undefine
 export interface ProviderDraftInspection {
   readonly draft: ProviderDraft;
   readonly providerUuid?: string;
+  readonly lifecycle: ProviderLifecycle;
   readonly approval: ProviderRouteApproval | undefined;
 }
 
@@ -348,6 +390,7 @@ export function inspectProviderDraftSnapshot(
     : undefined;
   return {
     draft,
+    lifecycle: providerLifecycle(db, provider),
     ...(providerUuid === undefined ? {} : { providerUuid }),
     approval: row === undefined ? undefined : readApproval(row, draft),
   };
@@ -366,6 +409,7 @@ function saveRouteApproval(
   const draft = currentDraft(tx, input.provider);
   if (
     draft === undefined ||
+    providerLifecycle(tx, input.provider).state === 'removed' ||
     draft.definitionSha256 !== input.definitionSha256 ||
     draft.revision !== input.draftRevision
   )
@@ -446,6 +490,7 @@ function prepareDraftWrite(
         if (legacy !== undefined) return { kind: 'legacy_provider' };
         if (existing !== undefined) {
           const draft = readDraft(existing);
+          if (providerLifecycle(tx, providerId).state === 'removed') return { kind: 'conflict' };
           if (
             expected !== undefined &&
             (expected.revision !== draft.revision ||
@@ -496,9 +541,9 @@ export function inspectProviderConnectionSnapshot(
     })
   | undefined {
   const snapshot = inspectProviderDraftSnapshot(tx, provider, route);
-  const approval = snapshot?.approval;
+  if (snapshot === undefined) return undefined;
+  const approval = snapshot.approval;
   if (
-    snapshot === undefined ||
     route === undefined ||
     approval?.authority.credentialSource !== 'keychain' ||
     registryScope === undefined ||
@@ -581,8 +626,19 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
               approvals.set(row.providerId, routes);
             }
           }
+          const states =
+            drafts.length > 0 && hasProviderLifecycleTable(tx)
+              ? new Map(
+                  tx
+                    .select()
+                    .from(operatorProviderLifecycle)
+                    .all()
+                    .map((row) => [row.providerId, readLifecycle(row)]),
+                )
+              : new Map<string, ProviderLifecycle>();
           return drafts.map((draft) => ({
             draft,
+            lifecycle: states.get(draft.definition.id) ?? INITIAL_LIFECYCLE,
             approvals:
               approvals.get(draft.definition.id) ?? new Map<string, ProviderRouteApproval>(),
           }));
@@ -639,6 +695,56 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
     },
     get(providerId: string): ProviderDraft | undefined {
       return owned(() => currentDraft(db, providerId));
+    },
+    changeLifecycle(
+      input: {
+        readonly provider: string;
+        readonly expectedVersion: ProviderDraftVersion;
+        readonly expectedLifecycle: ProviderLifecycle;
+        readonly state: ProviderLifecycleState;
+      },
+      verifyRegistry: () => boolean,
+    ) {
+      return withProviderDispatchAdmission(db, (tx) => {
+        if (!verifyRegistry()) return { kind: 'changed' } as const;
+        if (!hasProviderLifecycleTable(tx)) return { kind: 'upgrade_required' } as const;
+        const draft = currentDraft(tx, input.provider);
+        if (draft === undefined) return { kind: 'missing' } as const;
+        const current = providerLifecycle(tx, input.provider);
+        if (
+          draft.revision !== input.expectedVersion.revision ||
+          draft.definitionSha256 !== input.expectedVersion.definitionSha256 ||
+          current.revision !== input.expectedLifecycle.revision ||
+          current.state !== input.expectedLifecycle.state
+        )
+          return { kind: 'changed' } as const;
+        if (current.state === input.state) return { kind: 'saved', lifecycle: current } as const;
+        if (current.state === 'removed') return { kind: 'removed' } as const;
+        const changedAt = now();
+        if (input.state === 'enabled') {
+          const reviewed = ['default', ...(draft.definition.routes ?? []).map(({ id }) => id)].some(
+            (route) => {
+              const row = currentApproval(tx, input.provider, route);
+              if (row === undefined) return false;
+              const approval = readApproval(row, draft);
+              return (
+                approval.draftRevision === draft.revision &&
+                approval.definitionSha256 === draft.definitionSha256 &&
+                (approval.authority.kind !== 'policy' || approval.authority.expiresAt > changedAt)
+              );
+            },
+          );
+          if (!reviewed) return { kind: 'needs_review' } as const;
+        }
+        const lifecycle = { state: input.state, revision: current.revision + 1 };
+        if (!Number.isSafeInteger(lifecycle.revision)) throw new ProviderDraftStorageError();
+        const changes = { ...lifecycle, changedAt };
+        tx.insert(operatorProviderLifecycle)
+          .values({ providerId: input.provider, ...changes })
+          .onConflictDoUpdate({ target: operatorProviderLifecycle.providerId, set: changes })
+          .run();
+        return { kind: 'saved', lifecycle } as const;
+      });
     },
     stage(input: unknown): StageProviderDraftResult {
       const attempt = prepareDraftWrite(db, input, now());

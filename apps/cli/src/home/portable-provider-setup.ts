@@ -35,6 +35,11 @@ import {
   discoverApprovedProviderModels,
   recordReviewedProviderModels,
 } from '../providers/route-discovery.js';
+import {
+  changeProviderLifecycle,
+  lifecycleEffect,
+  lifecycleRepair,
+} from '../providers/provider-lifecycle.js';
 import { prepareProviderRouteReview, routeReviewPages } from '../providers/route-preview.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { changePortableProviderKey } from './portable-provider-key.js';
@@ -401,16 +406,21 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     provider: string,
     route: string,
     ui: PortableProviderPrompt,
+    removed: boolean,
   ): Promise<OnboardingDefaultResult | undefined> => {
     for (;;) {
       if (ui.signal.aborted) return;
       const choice = await ui.prompt.select({
         message: `${provider} / ${route}`,
         options: [
-          { value: 'review', label: 'Review destination' },
-          { value: 'key', label: 'Save or replace API key' },
-          { value: 'refresh', label: 'Refresh account models' },
-          { value: 'default', label: 'Choose a default model' },
+          ...(removed
+            ? []
+            : [
+                { value: 'review', label: 'Review destination' },
+                { value: 'key', label: 'Save or replace API key' },
+                { value: 'refresh', label: 'Refresh account models' },
+                { value: 'default', label: 'Choose a default model' },
+              ]),
           { value: 'remove_key', label: 'Remove API key' },
         ],
         escape: 'back',
@@ -442,14 +452,61 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       }
       const route = await ui.prompt.select({
         message: connection.displayName,
-        options: connection.routes.map((entry) => ({
-          value: entry.id,
-          label: entry.id,
-          hint: `${connectionRouteLabel(entry.state)} · ${entry.protocol}`,
-        })),
+        options: [
+          ...connection.routes.map((entry) => ({
+            value: entry.id,
+            label: entry.id,
+            hint: `${connectionRouteLabel(entry.state)} · ${entry.protocol}`,
+          })),
+          ...(connection.state === 'removed'
+            ? []
+            : [
+                connection.state === 'disabled'
+                  ? { value: '\u0000enable', label: 'Enable provider' }
+                  : { value: '\u0000disable', label: 'Disable provider' },
+                { value: '\u0000remove', label: 'Remove provider' },
+              ]),
+        ],
         escape: 'back',
       });
-      if (typeof route === 'string') return manageRoute(provider, route, ui);
+      const target =
+        route === '\u0000enable'
+          ? 'enabled'
+          : route === '\u0000disable'
+            ? 'disabled'
+            : route === '\u0000remove'
+              ? 'removed'
+              : undefined;
+      if (target !== undefined) {
+        const result = await changeProviderLifecycle(
+          directory,
+          provider,
+          target,
+          async () => {
+            const confirmation = await ui.prompt.select({
+              message: connection.displayName,
+              details: [lifecycleEffect[target]],
+              options: [
+                { value: 'cancel', label: 'Cancel' },
+                { value: 'confirm', label: 'Confirm change', guarded: true },
+              ],
+              initialValue: 'cancel',
+              escape: 'back',
+            });
+            return confirmation === 'confirm';
+          },
+          ui.assertAdmitting,
+        );
+        if (result.kind !== 'cancelled')
+          ui.flow.note(
+            result.kind === 'saved'
+              ? `Provider ${result.lifecycle.state}.`
+              : lifecycleRepair[result.kind],
+          );
+        return undefined;
+      }
+      if (typeof route === 'string')
+        return manageRoute(provider, route, ui, connection.state === 'removed');
       return undefined;
     }, ui.flow);
 

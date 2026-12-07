@@ -219,6 +219,8 @@ export function unavailableModelReason(
       return `${provider} · review the route`;
     case 'connect':
       return `${provider} · connect this route`;
+    case 'disabled':
+      return `${provider} · provider disabled`;
     case 'retired':
       return `${provider} · retired`;
     case 'unsupported':
@@ -565,7 +567,7 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
         : {
             radio: {
               label: 'Apply to',
-                verb: 'scope',
+              verb: 'scope',
               initial: SCOPE_NEW_CHATS,
               options: [
                 { id: SCOPE_NEW_CHATS, label: 'New chats', detail: 'operator default' },

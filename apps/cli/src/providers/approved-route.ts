@@ -40,6 +40,7 @@ type Operation = 'discover' | 'probe' | 'generate';
 type ApprovalFailure =
   | 'registry_unavailable'
   | 'route_changed'
+  | 'provider_inactive'
   | 'route_not_approved'
   | 'policy_required'
   | 'policy_changed'
@@ -171,6 +172,7 @@ export function admitProviderRoute(
   };
 
   const snapshot = readSnapshot();
+  if (snapshot !== undefined && snapshot.lifecycle.state !== 'enabled') fail('provider_inactive');
   const draft = snapshot?.draft;
   const approval = snapshot?.approval;
   const providerUuid = snapshot?.providerUuid;
@@ -211,6 +213,8 @@ export function admitProviderRoute(
     signal.throwIfAborted();
     if (
       current === undefined ||
+      current.lifecycle.state !== 'enabled' ||
+      current.lifecycle.revision !== snapshot.lifecycle.revision ||
       current.providerUuid !== providerUuid ||
       current.draft.revision !== draft.revision ||
       current.draft.definitionSha256 !== draft.definitionSha256 ||

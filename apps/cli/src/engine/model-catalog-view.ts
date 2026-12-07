@@ -26,6 +26,7 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
     | 'review'
     | 'connect'
     | 'retired'
+    | 'disabled'
     | 'unsupported'
     | 'declare_model'
     | 'limits_required';

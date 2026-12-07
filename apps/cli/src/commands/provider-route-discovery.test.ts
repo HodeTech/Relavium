@@ -239,6 +239,7 @@ allow_operations = ["bind", "discover"]
       expect(seen).toHaveLength(0);
       const previous = openExistingRegistryWriter(join(directory, 'history.db'));
       try {
+        previous.sqlite.exec('DROP TABLE operator_provider_lifecycle');
         previous.sqlite.exec('DROP TABLE project_chat_model_defaults');
         previous.sqlite.exec('DROP TABLE model_picker_preferences');
         previous.sqlite.exec('DROP TABLE signed_catalog_withdrawals');
@@ -804,6 +805,46 @@ unpriced_grant = { model = "${model}", max_input_tokens = 1024, max_output_token
       const reused = await enter('run', { positionals: [workflowFile], options: {} });
       expect(reused.code, reused.diagnostic).toBe(1);
       expect(requests).toHaveLength(10);
+      const beforeLifecycleChange = admitProviderRoute({
+        provider,
+        route: 'default',
+        home,
+        directory,
+        cwd: workspace,
+        operation: 'generate',
+        policyFile,
+        env: {},
+      });
+      const priorRequestCount = seen.length;
+      expect(await run('provider.disable', provider)).toMatchObject({
+        code: 2,
+        result: { reason: 'confirmation_required' },
+      });
+      expect(await run('provider.disable', provider, { force: true })).toMatchObject({
+        code: 0,
+        result: { state: 'disabled', revision: 1 },
+      });
+      expect(await run('provider.refresh', provider, options)).toMatchObject({
+        code: 2,
+        result: { reason: 'provider_inactive' },
+      });
+      expect(await run('provider.enable', provider)).toMatchObject({
+        code: 0,
+        result: { state: 'enabled', revision: 2 },
+      });
+      expect(() => beforeLifecycleChange.assertCurrent(new AbortController().signal)).toThrow(
+        expect.objectContaining({ reason: 'route_changed' }),
+      );
+      expect(await run('provider.remove', provider, { force: true })).toMatchObject({
+        code: 0,
+        result: { state: 'removed', revision: 3 },
+      });
+      expect(await run('provider.enable', provider)).toMatchObject({
+        code: 2,
+        result: { reason: 'removed' },
+      });
+      expect(await run('provider.explain', provider)).toMatchObject({ code: 0 });
+      expect(seen).toHaveLength(priorRequestCount);
     } finally {
       await new Promise<void>((resolve) => {
         server.close(() => resolve());

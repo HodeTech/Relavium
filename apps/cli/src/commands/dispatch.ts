@@ -62,7 +62,11 @@ import {
 import { MacosAttachmentReceiptUnconfirmed } from '../engine/tool-host/confinement/macos-managed-project-record.js';
 import { HostDeniedError } from '../engine/tool-host/errors.js';
 import { agentRunCommand, type AgentRunCommandArgs } from './agent-run.js';
-import { CATALOG_COMMANDS, MODEL_PREFERENCE_COMMANDS } from './descriptors.js';
+import {
+  CATALOG_COMMANDS,
+  MODEL_PREFERENCE_COMMANDS,
+  PROVIDER_LIFECYCLE_COMMANDS,
+} from './descriptors.js';
 import {
   chatCommand,
   chatResumeCommand,
@@ -1083,6 +1087,13 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
     async (input, ctx) => {
       const { signedCatalogCommand } = await import('./signed-catalog.js');
       return signedCatalogCommand(action, input, ctx);
+    },
+  ]),
+  ...PROVIDER_LIFECYCLE_COMMANDS.map((operation): [string, CommandExecutor] => [
+    'provider.' + operation.action,
+    async (input, ctx) => {
+      const { providerLifecycleCommand } = await import('./provider-lifecycle.js');
+      return providerLifecycleCommand(operation, input, ctx);
     },
   ]),
   ['provider.list', providerExecutor(buildProviderListArgs)],

@@ -30,6 +30,7 @@ import type { CommandInput, DispatchContext } from './input.js';
 const REMEDY = {
   invalid_route: 'Choose an imported provider ID and a declared route.',
   registry_unavailable: 'Check the local provider registry and its permissions.',
+  provider_inactive: 'Enable the provider or choose another connection.',
   route_not_approved: 'Review the route with relavium provider rebind.',
   route_changed: 'The provider approval or credential changed. Inspect the route and retry.',
   policy_required: 'Pass the approved operator policy with --binding-policy.',

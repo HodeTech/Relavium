@@ -492,10 +492,15 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
             label: KNOWN_PROVIDERS[id].displayName,
             hint: providerRowHint(availability),
           })),
-          ...connections.map(({ name, displayName, routes }) => ({
+          ...connections.map(({ name, displayName, routes, state }) => ({
             value: name,
             label: displayName,
-            hint: `${routes.length} ${routes.length === 1 ? 'route' : 'routes'}`,
+            hint:
+              state === 'removed'
+                ? 'Removed'
+                : state === 'disabled'
+                  ? 'Disabled'
+                  : `${routes.length} ${routes.length === 1 ? 'route' : 'routes'}`,
           })),
           ...(deps.portable === undefined
             ? []

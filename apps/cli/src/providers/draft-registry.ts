@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type {
   ProviderDraft,
   ProviderDraftVersion,
+  ProviderLifecycle,
   ProviderRouteApproval,
 } from '@relavium/db/provider-drafts';
 import { ProviderDigestSchema } from '@relavium/shared/provider-definition';
@@ -113,6 +114,7 @@ type DraftRegistryInspection =
   | {
       readonly kind: 'found';
       readonly draft: ProviderDraft;
+      readonly lifecycle: ProviderLifecycle;
       readonly providerUuid?: string;
       readonly approval: ProviderRouteApproval | undefined;
       readonly keyBindingRevision?: number;
@@ -148,6 +150,7 @@ export async function inspectProviderDraft(
   let found:
     | {
         readonly draft: ProviderDraft;
+        readonly lifecycle: ProviderLifecycle;
         readonly providerUuid?: string;
         readonly approval: ProviderRouteApproval | undefined;
         readonly keyBindingRevision?: number;

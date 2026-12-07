@@ -117,6 +117,7 @@ function targetRefusal(
   const approval = snapshot?.approval;
   if (
     snapshot === undefined ||
+    snapshot.lifecycle.state === 'removed' ||
     approval === undefined ||
     snapshot.draft.revision !== target.draftRevision ||
     snapshot.draft.definitionSha256 !== target.definitionSha256 ||

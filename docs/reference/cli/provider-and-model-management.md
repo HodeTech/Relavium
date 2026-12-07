@@ -93,6 +93,13 @@ update the correctly scoped durable store when the host has already committed.
 The next local read reflects that commit. They never move focus or replace input
 in a newer frame.
 
+In `/providers`, **Disable provider** stops new requests on all of its routes.
+**Enable provider** requires at least one current review. Every request checks
+its route approval and credential binding before dispatch. **Remove provider**
+removes its models from selection and reserves the connection ID in history.
+A later connection uses a new ID and its own approval. Use **Remove API key**
+on a route to remove its stored credential independently of these actions.
+
 ### Terminal sketches
 
 The examples show content hierarchy at 80×24 using the existing frames and status

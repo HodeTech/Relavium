@@ -8,7 +8,13 @@ import type { Db } from '@relavium/db';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import { containsCredentialText } from './definition-text-safety.js';
 
-type RouteState = 'draft' | 'review_required' | 'reviewed' | 'approval_expired';
+type RouteState =
+  | 'draft'
+  | 'review_required'
+  | 'reviewed'
+  | 'approval_expired'
+  | 'disabled'
+  | 'removed';
 
 function routeState(
   draft: ProviderDraft,
@@ -26,7 +32,7 @@ function routeState(
 export function readConnectionInventory(db: Db, now: number) {
   return createProviderDraftStore(db)
     .list()
-    .flatMap(({ draft, approvals }) => {
+    .flatMap(({ draft, approvals, lifecycle }) => {
       const { definition } = draft;
       if (containsCredentialText(definition.id)) return [];
       const counts = new Map<string, number>();
@@ -42,7 +48,10 @@ export function readConnectionInventory(db: Db, now: number) {
         .map(({ id, protocol }) => ({
           id,
           protocol,
-          state: routeState(draft, approvals.get(id), now),
+          state:
+            lifecycle.state === 'enabled'
+              ? routeState(draft, approvals.get(id), now)
+              : lifecycle.state,
           modelCount: counts.get(id) ?? 0,
         }));
       return [
@@ -50,6 +59,7 @@ export function readConnectionInventory(db: Db, now: number) {
           name: definition.id,
           displayName: sanitizeUntrustedInline(definition.name),
           revision: draft.revision,
+          state: lifecycle.state,
           routes,
         },
       ];
@@ -60,6 +70,10 @@ export type ProviderConnectionInventory = ReturnType<typeof readConnectionInvent
 
 export function connectionRouteLabel(state: RouteState): string {
   switch (state) {
+    case 'disabled':
+      return 'Disabled';
+    case 'removed':
+      return 'Removed';
     case 'draft':
       return 'Needs review';
     case 'review_required':

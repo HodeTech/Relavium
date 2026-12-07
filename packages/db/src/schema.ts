@@ -137,6 +137,27 @@ export const providerDefinitionDrafts = sqliteTable(
   ],
 );
 
+/** Restrictive lifecycle transitions fence reviewed routes while retaining their evidence. */
+export const operatorProviderLifecycle = sqliteTable(
+  'operator_provider_lifecycle',
+  {
+    providerId: text('provider_id')
+      .primaryKey()
+      .notNull()
+      .references(() => providerDefinitionDrafts.providerId),
+    state: text('state').$type<'enabled' | 'disabled' | 'removed'>().notNull(),
+    revision: integer('revision').notNull(),
+    changedAt: epochMs('changed_at').notNull(),
+  },
+  (t) => [
+    check(
+      'operator_provider_lifecycle_state',
+      sql`${t.state} IN ('enabled', 'disabled', 'removed')`,
+    ),
+    check('operator_provider_lifecycle_revision', sql`${t.revision} > 0`),
+  ],
+);
+
 /** The stable local identity of a reviewed portable provider. */
 export const operatorProviderIdentities = sqliteTable(
   'operator_provider_identities',
