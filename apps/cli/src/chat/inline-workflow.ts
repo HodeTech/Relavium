@@ -97,8 +97,11 @@ export interface InlineWorkflowCost {
 }
 
 class InlineUsageRunStore extends InMemoryRunStore {
-  constructor(private readonly onUsagePending: InlineWorkflowInput['onUsagePending']) {
+  readonly #onUsagePending: InlineWorkflowInput['onUsagePending'];
+
+  constructor(onUsagePending: InlineWorkflowInput['onUsagePending']) {
     super();
+    this.#onUsagePending = onUsagePending;
   }
 
   override async persistEvent(
@@ -107,9 +110,9 @@ class InlineUsageRunStore extends InMemoryRunStore {
   ): Promise<void> {
     await super.persistEvent(event, context);
     if (event.type !== 'cost:usage_pending') return;
-    if (event.providerManaged === true && this.onUsagePending === undefined)
+    if (event.providerManaged === true && this.#onUsagePending === undefined)
       throw new Error('Durable usage for the inline request is unavailable.');
-    await this.onUsagePending?.({
+    await this.#onUsagePending?.({
       invocation: event.invocation,
       nodeId: event.nodeId,
       model: event.model,
