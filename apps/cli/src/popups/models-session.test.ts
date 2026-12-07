@@ -181,6 +181,26 @@ describe('the refresh (popup work; the list keeps its rows meanwhile)', () => {
     expect(after.rows.map((row) => row.id)).toContain('o3');
   });
 
+  it('settles a skipped background refresh without re-reading the catalog or losing the filter', async () => {
+    const fake = fakeModels();
+    const rig = opened(fake);
+    await settleWork();
+    rig.press('c', {});
+    const before = rig.step();
+    expect(before?.state.filter).toBe('c');
+    fake.stale[0]?.resolve(undefined);
+    await settleWork();
+    expect(fake.calls).toEqual(['load', 'refreshIfStale']);
+    expect(rig.step()).toMatchObject({
+      state: { filter: 'c' },
+      rows: before?.rows,
+      highlighted: before?.highlighted,
+    });
+    const content = rig.step()?.content;
+    if (content?.kind !== 'list') throw new Error('a list');
+    expect(content.heading?.text).not.toContain('refreshing');
+  });
+
   it('keeps rows and offers a local recovery when the registered connection changed', async () => {
     const fake = fakeModels();
     const rig = opened(fake);

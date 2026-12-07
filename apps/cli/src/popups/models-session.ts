@@ -147,8 +147,8 @@ function readCatalog(models: ModelsSettingsPort): CatalogView | undefined {
 }
 
 /** What the line above the rows says after a refresh: the providers it could not reach, or the list as it is. */
-function statusAfter(report: RefreshReport | undefined): CatalogStatus {
-  const failed = report?.providers.filter((entry) => entry.status === 'failed') ?? [];
+function statusAfter(report: RefreshReport): CatalogStatus {
+  const failed = report.providers.filter((entry) => entry.status === 'failed');
   if (failed.length === 0) return { kind: 'idle' };
   return {
     kind: 'failed',
@@ -366,7 +366,9 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
         await macrotask();
         const report = await refresh();
         refreshing = false;
-        reload(context, statusAfter(report));
+        if (report !== undefined) reload(context, statusAfter(report));
+        else if (!context.signal.aborted)
+          context.setContent(MODELS_STEP.model, listed({ kind: 'idle' }));
       },
       () => {
         // A refresh the owner refused (the chat or the Home is closing) or that faulted (the owner has it): the list is drawn as it was,
