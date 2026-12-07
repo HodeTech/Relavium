@@ -1,10 +1,5 @@
 import { z } from 'zod';
-import {
-  canonicalJson,
-  type ContentPart,
-  type ReasoningEffort,
-  type StopReason,
-} from '@relavium/shared';
+import type { ContentPart, ReasoningEffort, StopReason } from '@relavium/shared';
 import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
 
 import { assertStreamable, assertSupported, mediaSupportReason } from '../capabilities.js';
@@ -23,6 +18,7 @@ import {
   missingUsage,
   openAiUsage,
   retainUsageObservation,
+  terminalUsageConflicts,
   usageApplicability,
 } from './native-usage.js';
 import { mapStopReason, profiledChatMessages } from './openai.js';
@@ -487,10 +483,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
             const fold = new ChatFold(binding, req);
             const recordTerminalUsage = (raw: unknown) => {
               const candidate = chatUsage(raw, binding, req, true, output);
-              if (
-                finalUsage !== undefined &&
-                canonicalJson(finalUsage) !== canonicalJson(candidate)
-              ) {
+              if (finalUsage !== undefined && terminalUsageConflicts(finalUsage, candidate)) {
                 usage = contradictoryTerminalUsage(finalUsage);
                 throw routeCallError(
                   binding.id,
@@ -498,6 +491,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                   'The provider changed final token usage.',
                 );
               }
+              if (finalUsage?.kind === 'complete' || candidate.kind === 'missing') return;
               finalUsage = candidate;
               usage = retainUsageObservation(usage, candidate);
             };

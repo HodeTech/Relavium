@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { canonicalJson, type ContentPart } from '@relavium/shared';
+import type { ContentPart } from '@relavium/shared';
 import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
 
 import { assertStreamable, assertSupported, mediaSupportReason } from '../capabilities.js';
@@ -20,7 +20,12 @@ import {
   retiringStream,
   trackNativeInvocation,
 } from './invocation-work.js';
-import { contradictoryTerminalUsage, responsesUsage, usageApplicability } from './native-usage.js';
+import {
+  contradictoryTerminalUsage,
+  responsesUsage,
+  terminalUsageConflicts,
+  usageApplicability,
+} from './native-usage.js';
 import { providerServerEvents } from './provider-event-stream.js';
 import { assertStrictOpenAiSchema } from './profiled-openai-schema.js';
 import { responsesContinuationHandle } from './responses-continuation.js';
@@ -676,7 +681,7 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
                         output,
                         status !== 'failed',
                       );
-                      if (canonicalJson(terminal.usage) !== canonicalJson(candidate))
+                      if (terminalUsageConflicts(terminal.usage, candidate))
                         usage = contradictoryTerminalUsage(terminal.usage);
                     }
                   }

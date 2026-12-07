@@ -68,14 +68,16 @@ describe('reviewed provider HTTP transport', () => {
     'refuses authenticated native traffic with %s debugging',
     async (category) => {
       const readCredential = vi.fn(() => Promise.resolve('synthetic-fixture-key'));
-      const startConnection =
-        vi.fn<NonNullable<Parameters<typeof createProviderRouteTransport>[0]['startConnection']>>();
+      const enteredConnection = vi.fn();
       const transport = createProviderRouteTransport({
         route: coordinates('http://127.0.0.1:4000/v1'),
         operations: [{ method: 'GET', path: '/models' }],
         assertCurrent: () => undefined,
         readCredential,
-        startConnection,
+        startConnection: (_signal, start) => {
+          enteredConnection();
+          return start();
+        },
       });
       diagnostics.add(category);
       try {
@@ -83,7 +85,7 @@ describe('reviewed provider HTTP transport', () => {
           ProviderRouteDiagnosticsError,
         );
         expect(readCredential).not.toHaveBeenCalled();
-        expect(startConnection).not.toHaveBeenCalled();
+        expect(enteredConnection).not.toHaveBeenCalled();
       } finally {
         diagnostics.delete(category);
       }

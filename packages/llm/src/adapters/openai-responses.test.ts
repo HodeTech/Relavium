@@ -414,7 +414,7 @@ describe('route-bound stateless Responses', () => {
       ...completed,
       usage: { ...nativeUsage, output_tokens: 7, total_tokens: 23 },
     };
-    const stream = (second: typeof completed) =>
+    const stream = (second: Omit<typeof completed, 'usage'> & { readonly usage?: unknown }) =>
       collect(
         adapter(() =>
           Promise.resolve(
@@ -438,6 +438,22 @@ describe('route-bound stateless Responses', () => {
     expect((await stream({ ...alternate, id: 'resp_other' })).at(-1)).toMatchObject({
       type: 'error',
       error: { usage: { kind: 'complete', usage: { inputTokens: 13, outputTokens: 4 } } },
+    });
+    for (const trailingUsage of [
+      undefined,
+      {},
+      'unusable',
+      { output_tokens: 7, input_tokens: 'invalid' },
+      { output_tokens: 4 },
+    ]) {
+      expect((await stream({ ...completed, usage: trailingUsage })).at(-1)).toMatchObject({
+        type: 'error',
+        error: { usage: { kind: 'complete', usage: { inputTokens: 13, outputTokens: 4 } } },
+      });
+    }
+    expect((await stream({ ...completed, usage: { output_tokens: 8 } })).at(-1)).toMatchObject({
+      type: 'error',
+      error: { usage: { kind: 'partial', reason: 'contradictory_fields' } },
     });
   });
 

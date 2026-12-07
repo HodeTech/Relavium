@@ -75,6 +75,39 @@ export function contradictoryTerminalUsage(evidence: UsageEvidence): UsageEviden
   return ownUsageEvidence({ kind: 'partial', known, reason: 'contradictory_fields' });
 }
 
+/** A competing receipt needs at least one independently valid, disagreeing quantity. */
+export function terminalUsageConflicts(previous: UsageEvidence, next: UsageEvidence): boolean {
+  if (
+    previous.kind === 'missing' ||
+    next.kind === 'missing' ||
+    (next.kind === 'partial' &&
+      (next.reason === 'invalid_fields' || next.reason === 'contradictory_fields'))
+  )
+    return false;
+  const before = previous.kind === 'complete' ? previous.usage : previous.known;
+  const after = next.kind === 'complete' ? next.usage : next.known;
+  for (const meter of [
+    'inputTokens',
+    'outputTokens',
+    'cacheReadTokens',
+    'cacheWriteTokens',
+    'reasoningTokens',
+  ] as const) {
+    if (before[meter] !== undefined && after[meter] !== undefined && before[meter] !== after[meter])
+      return true;
+  }
+  return (
+    before.mediaUnits?.some((prior) =>
+      after.mediaUnits?.some(
+        (current) =>
+          current.modality === prior.modality &&
+          current.direction === prior.direction &&
+          (current.unit !== prior.unit || current.units !== prior.units),
+      ),
+    ) ?? false
+  );
+}
+
 /** Cumulative frames replace reported quantities, but incomplete frames cannot erase earlier observations. */
 export function retainUsageObservation(
   previous: UsageEvidence,

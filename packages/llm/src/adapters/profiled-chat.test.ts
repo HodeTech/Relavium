@@ -193,6 +193,19 @@ describe('portable Chat Completions wire', () => {
       type: 'error',
       error: { usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 10 } } },
     });
+    for (const trailingUsage of [
+      {},
+      'unusable',
+      { completion_tokens: 2, prompt_tokens: 'invalid' },
+      { completion_tokens: 10 },
+    ]) {
+      const replay = { ...terminal, usage: trailingUsage };
+      const provider = adapter(() => Promise.resolve(events([terminal, replay])));
+      expect((await collect(provider.stream(request, ''))).at(-1)).toMatchObject({
+        type: 'error',
+        error: { usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 10 } } },
+      });
+    }
     const alternateUsage = { ...usage, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
     for (const choices of [[], terminal.choices]) {
       const conflicting = await collect(
@@ -211,6 +224,16 @@ describe('portable Chat Completions wire', () => {
         },
       });
     }
+    const footer = {
+      ...terminal,
+      choices: [],
+      usage: { completion_tokens: 11 },
+    };
+    const conflictingPartial = adapter(() => Promise.resolve(events([terminal, footer])));
+    expect((await collect(conflictingPartial.stream(request, ''))).at(-1)).toMatchObject({
+      type: 'error',
+      error: { usage: { kind: 'partial', reason: 'contradictory_fields' } },
+    });
   });
 
   it('keeps typed credential echoes out of observations and rejects display control sequences', async () => {
