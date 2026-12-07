@@ -18,6 +18,7 @@ import {
 import { claimProviderKeys } from '../providers/provider-key-claim.js';
 import { cleanKeys, persistKey, validKey } from '../providers/provider-key-operations.js';
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
+import { NATIVE_PROMPT_BACK } from '../render/tui/native-prompt-channel.js';
 import type { PortableProviderPrompt } from './portable-provider-setup.js';
 
 export interface ReviewedSetupRoute {
@@ -27,7 +28,7 @@ export interface ReviewedSetupRoute {
 
 type PortableKeyChange =
   | { readonly kind: 'saved'; readonly revision: number }
-  | { readonly kind: 'removed' };
+  | { readonly kind: 'removed' | 'back' | 'reopen' };
 
 export async function changePortableProviderKey(
   directory: string,
@@ -35,7 +36,7 @@ export async function changePortableProviderKey(
   route: string,
   action: 'key' | 'remove_key',
   ui: PortableProviderPrompt,
-  reviewed?: ReviewedSetupRoute,
+  reviewed?: ReviewedSetupRoute & { readonly keyBindingRevision?: number },
 ): Promise<PortableKeyChange | undefined> {
   ui.assertAdmitting();
   const registry = approvalRegistryState(directory);
@@ -68,10 +69,12 @@ export async function changePortableProviderKey(
         approval?.revision !== reviewed.approval.revision ||
         approval.draftRevision !== reviewed.approval.draftRevision ||
         approval.definitionSha256 !== reviewed.approval.definitionSha256 ||
-        approval.routeKey !== reviewed.approval.routeKey)
+        approval.routeKey !== reviewed.approval.routeKey ||
+        (reviewed.keyBindingRevision !== undefined &&
+          binding?.revision !== reviewed.keyBindingRevision))
     ) {
       ui.flow.note('The connection changed after review. Reopen it before entering a key.');
-      return undefined;
+      return { kind: 'reopen' };
     }
     if (
       action === 'key' &&
@@ -95,6 +98,7 @@ export async function changePortableProviderKey(
         validate: (value) => (validKey(value) ? undefined : 'Enter a valid API key.'),
         escape: 'back',
       });
+      if (answer === NATIVE_PROMPT_BACK) return { kind: 'back' };
       if (typeof answer !== 'string' || !validKey(answer)) return undefined;
       key = answer.trim();
     } else {
@@ -148,7 +152,9 @@ export async function changePortableProviderKey(
         );
         if (outcome.kind !== 'published') {
           ui.flow.note('The key could not be saved. Check the keychain and review the route.');
-          return undefined;
+          return reviewed !== undefined && outcome.kind === 'conflict'
+            ? { kind: 'reopen' }
+            : undefined;
         }
         change = { kind: 'saved', revision: outcome.revision };
         ui.flow.committedNote?.('API key saved in the OS keychain.');

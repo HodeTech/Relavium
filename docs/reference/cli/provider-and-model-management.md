@@ -81,8 +81,10 @@ configured catalog host.
 
 Choose a connection-ready provider, review the supplied destination and enter
 the API key in the masked field. Relavium checks account models and reports the
-result. If the check fails, retry it or replace the key. Choose **Finish later**
-to keep the saved connection and resume it from **Manage saved connections**.
+result. Escape from the key field returns to destination review. A rejected key
+opens **Replace API key**. A temporary check failure offers a guarded retry.
+Choose **Finish later** to keep the saved connection and resume it from **Manage
+saved connections**.
 The approved provider definition supplies the address and protocol.
 EVREN has a shipped setup template taken from the reviewed publisher definition
 for account setup before the signed profile is provisioned. Connection review,
@@ -208,7 +210,7 @@ listing. **Choose a default model** records the specific reviewed deployment
 for new chats. **Import a provider definition** accepts additional profiles
 and named routes within the available runtime support.
 
-**Connect a public API** accepts
+**Use a custom HTTPS address** accepts
 Chat Completions or Responses over HTTPS. To add an unlisted model, open its
 provider and route, choose **Add model by ID**, and enter the exact ID plus
 the model's context and output limits. Confirm streaming support for chat.

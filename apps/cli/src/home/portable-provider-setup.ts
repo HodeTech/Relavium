@@ -88,6 +88,13 @@ type HostedSetupResult = {
   readonly defaultChoice?: OnboardingDefaultResult;
 };
 type PortableSetupResult = OnboardingDefaultResult | HostedSetupResult;
+type AccountCheck =
+  | { readonly kind: 'complete'; readonly count: number }
+  | { readonly kind: 'unsupported' }
+  | { readonly kind: 'retry'; readonly message: string; readonly rejectedKey?: true }
+  | { readonly kind: 'reopen'; readonly message: string };
+
+const CONNECTION_CHANGED = 'The connection changed. Reopen it to review the destination and key.';
 
 interface ProviderSetupPorts {
   readonly db: Db;
@@ -763,7 +770,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     route: string,
     ui: PortableProviderPrompt,
     expected?: SetupConnection,
-  ): Promise<number | 'unsupported' | 'reopen' | undefined> => {
+  ): Promise<AccountCheck> => {
     await preparePermissionState();
     ui.assertAdmitting();
     const policyFile = ports.env['RELAVIUM_PROVIDER_BINDING_POLICY'];
@@ -803,33 +810,44 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             ? `Saved ${result.models.length} account models.`
             : `Found ${result.models.length} account models without replacing the saved listing.`,
         );
-        return result.models.length;
+        return { kind: 'complete', count: result.models.length };
       } else if (result.kind === 'unsupported') {
         ui.flow.note('This route has no supported list endpoint. Use the exact model ID.');
-        return 'unsupported';
-      } else {
-        ui.flow.note(
-          result.reason === 'credential_refused'
-            ? 'The provider rejected this API key. Check the key and try again.'
-            : result.reason === 'permission_denied'
-              ? 'Check model access and any required terms in the provider account.'
-              : 'The provider could not list models. Try again from the saved connection.',
-        );
+        return { kind: 'unsupported' };
       }
+      const message =
+        result.reason === 'credential_refused'
+          ? 'The provider rejected this API key. Replace it to check again.'
+          : result.reason === 'permission_denied'
+            ? 'Check model access and any required terms in the provider account.'
+            : result.reason === 'rate_limited'
+              ? 'The provider is limiting checks. Wait a moment and try again.'
+              : 'The provider could not list account models. You can try again.';
+      if (expected === undefined) ui.flow.note(message);
+      return {
+        kind: 'retry',
+        message,
+        ...(result.reason === 'credential_refused' ? { rejectedKey: true } : {}),
+      };
     } catch (error) {
       if (!(error instanceof ProviderRouteAdmissionError)) throw error;
-      ui.flow.note(
+      const message =
         error.reason === 'credential_missing'
           ? 'Connect an API key for this route, then try again.'
           : error.reason === 'route_withdrawn'
             ? 'The signed catalog withdrew this route. Choose another connection.'
             : error.reason === 'route_changed'
-              ? 'The connection changed. Reopen it to review the destination and key.'
-              : 'The route could not be checked. Review the destination and its permissions.',
-      );
-      if (error.reason === 'route_changed' || error.reason === 'route_withdrawn') return 'reopen';
+              ? CONNECTION_CHANGED
+              : 'The route could not be checked. Review the destination and its permissions.';
+      if (expected === undefined) ui.flow.note(message);
+      return {
+        kind:
+          error.reason === 'route_changed' || error.reason === 'route_withdrawn'
+            ? 'reopen'
+            : 'retry',
+        message,
+      };
     }
-    return undefined;
   };
 
   const chooseDefault = async (
@@ -1089,44 +1107,75 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     const route = 'default';
     const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
     if (draft === undefined) return undefined;
-    const reviewed = await reviewRoute(provider, route, ui, true);
-    if (reviewed === undefined || reviewed.approval.definitionSha256 !== draft.definitionSha256)
-      return undefined;
     const keyUi = { ...ui, prompt: ui.atStep?.(1) ?? ui.prompt };
     const needsKey = draft.definition.auth.mode !== 'none';
-    const enterKey = () =>
-      changePortableProviderKey(directory, provider, route, 'key', keyUi, reviewed);
+    let reviewed: ReviewedSetupRoute;
     let keyRevision: number | undefined;
-    if (needsKey) {
-      const saved = await enterKey();
+    for (;;) {
+      const response = await reviewRoute(provider, route, ui, true);
+      if (response === undefined || response.approval.definitionSha256 !== draft.definitionSha256) {
+        if (!ui.signal.aborted)
+          ui.flow.note('Setup paused. Resume it from Manage saved connections.');
+        return undefined;
+      }
+      reviewed = response;
+      if (!needsKey) break;
+      const saved = await changePortableProviderKey(
+        directory,
+        provider,
+        route,
+        'key',
+        keyUi,
+        reviewed,
+      );
+      if (saved?.kind === 'back') continue;
       if (saved?.kind !== 'saved') return undefined;
       keyRevision = saved.revision;
+      break;
     }
     const finishPrompt = ui.atStep?.(2) ?? ui.prompt;
-    let count: number | 'unsupported' | undefined;
+    let checked: AccountCheck;
     for (;;) {
       ui.flow.busy('Checking account models');
-      const checked = await refreshRoute(provider, route, ui, {
+      checked = await refreshRoute(provider, route, ui, {
         ...reviewed,
         keyBindingRevision: keyRevision,
       });
-      if (checked === 'reopen') return { kind: 'account-setup', status: 'incomplete' };
-      count = checked;
-      if (count !== undefined) break;
-      const action = await finishPrompt.select({
-        message: `${draft.definition.name} setup needs attention`,
-        options: [
-          { value: 'retry', label: 'Check account again' },
-          ...(needsKey ? [{ value: 'key', label: 'Replace API key' }] : []),
-          { value: 'later', label: 'Finish later' },
-        ],
-        escape: 'back',
-      });
-      if (action === 'retry') continue;
-      if (action !== 'key') return { kind: 'account-setup', status: 'incomplete' };
-      const saved = await enterKey();
-      if (saved?.kind !== 'saved') return { kind: 'account-setup', status: 'incomplete' };
-      keyRevision = saved.revision;
+      if (checked.kind === 'complete' || checked.kind === 'unsupported') break;
+      for (;;) {
+        const action = await finishPrompt.select({
+          message: `${draft.definition.name} setup needs attention`,
+          details: [checked.message],
+          ...(checked.kind === 'retry' && checked.rejectedKey === true && needsKey
+            ? { initialValue: 'key' }
+            : {}),
+          options:
+            checked.kind === 'reopen'
+              ? [{ value: 'later', label: 'Done' }]
+              : [
+                  ...(checked.rejectedKey === true && needsKey
+                    ? []
+                    : [{ value: 'retry', label: 'Check account again', guarded: true as const }]),
+                  ...(needsKey ? [{ value: 'key', label: 'Replace API key' }] : []),
+                  { value: 'later', label: 'Finish later' },
+                ],
+          escape: 'back',
+        });
+        if (action === 'retry') break;
+        if (action !== 'key') return { kind: 'account-setup', status: 'incomplete' };
+        const saved = await changePortableProviderKey(directory, provider, route, 'key', keyUi, {
+          ...reviewed,
+          ...(keyRevision === undefined ? {} : { keyBindingRevision: keyRevision }),
+        });
+        if (saved?.kind === 'reopen') {
+          checked = { kind: 'reopen', message: CONNECTION_CHANGED };
+          continue;
+        }
+        if (saved?.kind === 'back') continue;
+        if (saved?.kind !== 'saved') return { kind: 'account-setup', status: 'incomplete' };
+        keyRevision = saved.revision;
+        break;
+      }
     }
     const canChoose =
       draft.definition.models?.some(
@@ -1138,13 +1187,13 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       ) === true;
     const next = await finishPrompt.select({
       message:
-        count === 'unsupported'
+        checked.kind === 'unsupported'
           ? `${draft.definition.name} settings saved`
           : `${draft.definition.name} account connected`,
       details: [
-        count === 'unsupported'
+        checked.kind === 'unsupported'
           ? 'This connection has no model listing. You can use a reviewed model from its definition.'
-          : `${count} ${count === 1 ? 'model' : 'models'} available to this account.`,
+          : `The provider listed ${checked.count} ${checked.count === 1 ? 'model' : 'models'} for this ${needsKey ? 'key' : 'connection'}.`,
         ...(draft.definition.billing?.class === 'credits' && !canChoose
           ? ['Chat setup requires approved credit pricing for this connection.']
           : []),
@@ -1161,7 +1210,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         : undefined;
     return {
       kind: 'account-setup',
-      status: count === 'unsupported' ? 'incomplete' : 'ready',
+      status: checked.kind === 'unsupported' ? 'incomplete' : 'ready',
       ...(defaultChoice === undefined ? {} : { defaultChoice }),
     };
   };

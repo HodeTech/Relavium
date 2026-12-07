@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import { CostTracker, FallbackChain } from '@relavium/llm';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { loadResolvedConfig } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
@@ -14,10 +14,12 @@ import { createProviderResolver } from '../engine/providers.js';
 import { openSessionStore } from '../history/session-open.js';
 import { admitProviderRoute } from '../providers/approved-route.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
+import * as routeDiscovery from '../providers/route-discovery.js';
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
 import { reviewedModelRateReader } from '../providers/route-spending.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { NATIVE_PROMPT_BACK } from '../render/tui/native-prompt-channel.js';
+import * as osKeychain from '../secrets/os-keychain.js';
 import { changePortableProviderKey } from './portable-provider-key.js';
 import {
   ADD_LOCAL_PROVIDER,
@@ -315,7 +317,7 @@ it.skipIf(process.platform === 'win32')(
           expect(options).toEqual([
             { value: 'continue', label: 'Continue to API key', guarded: true },
           ]);
-          return Promise.resolve('continue');
+          return Promise.resolve(prompts.length === 1 ? 'continue' : NATIVE_PROMPT_BACK);
         },
         password: ({ message }) => {
           prompts.push(message);
@@ -348,7 +350,7 @@ it.skipIf(process.platform === 'win32')(
         signal,
         assertAdmitting: () => signal.throwIfAborted(),
       });
-      expect(prompts).toEqual(['Connect to EVREN?', 'EVREN API key']);
+      expect(prompts).toEqual(['Connect to EVREN?', 'EVREN API key', 'Connect to EVREN?']);
 
       const drafts = createProviderDraftStore(opened.db);
       const previous = drafts.inspect('evren', 'default');
@@ -391,8 +393,153 @@ it.skipIf(process.platform === 'win32')(
         },
         { registry, approval: previous.approval },
       );
-      expect(stale).toBeUndefined();
+      expect(stale).toEqual({ kind: 'reopen' });
     } finally {
+      opened.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
+it
+  .skipIf(process.platform === 'win32')
+  .each(['replace', 'finish-later', 'binding-changed', 'retry'] as const)(
+  'handles a hosted account check when the operator chooses %s',
+  async (recovery) => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-catalog-account-check-'));
+    const opened = openSessionStore(home);
+    const signal = new AbortController().signal;
+    const keys = new Map<string, string>();
+    const keychain = vi.spyOn(osKeychain, 'createOsKeychainStore').mockReturnValue({
+      get: (account) => keys.get(account) ?? null,
+      set: (account, key) => {
+        keys.set(account, key);
+      },
+      delete: (account) => keys.delete(account),
+    });
+    const bindingRevisions: number[] = [];
+    const check = vi
+      .spyOn(routeDiscovery, 'discoverApprovedProviderModels')
+      .mockImplementation(async (connection, signal) => {
+        connection.assertCurrent(signal);
+        expect(connection.route).toMatchObject({
+          host: 'evren-llmapi.ssyz.org.tr',
+          basePath: '/v1',
+        });
+        const revision = connection.keyBindingRevision;
+        if (revision === undefined) throw new Error('Expected a published key binding');
+        bindingRevisions.push(revision);
+        const key = await connection.readCredential?.(signal);
+        if (key === 'fixture-key-rejected') {
+          if (recovery !== 'retry')
+            return { kind: 'failed', reason: 'credential_refused', models: [] };
+          if (bindingRevisions.length === 1)
+            return { kind: 'failed', reason: 'rate_limited', models: [] };
+        } else expect(key).toBe('fixture-key-accepted');
+        return { kind: 'complete', models: [{ id: 'fixture/evren-chat', capabilities: {} }] };
+      });
+    try {
+      const answers = ['fixture-key-rejected', NATIVE_PROMPT_BACK, 'fixture-key-accepted'];
+      const seen: string[] = [];
+      let repairVisits = 0;
+      const flow: NativePromptFlow = {
+        begin: () => signal,
+        end: () => Promise.resolve(),
+        cancel: () => undefined,
+        note: (message) => {
+          expect(message).not.toMatch(/fixture-key-/u);
+        },
+        busy: () => undefined,
+        confirm: () => Promise.reject(new Error('Unexpected confirmation')),
+        text: () => Promise.reject(new Error('Unexpected manual entry')),
+        pick: () => Promise.resolve('evren'),
+        password: () => {
+          const answer = answers.shift();
+          if (answer === undefined) throw new Error('Unexpected API key prompt');
+          return Promise.resolve(answer);
+        },
+        select: async ({ message, details, options, initialValue }) => {
+          seen.push(message);
+          if (message === 'Connect to EVREN?') return 'continue';
+          if (message === 'EVREN setup needs attention') {
+            if (recovery === 'retry') {
+              expect(details).toEqual([
+                'The provider is limiting checks. Wait a moment and try again.',
+              ]);
+              expect(options[0]).toMatchObject({ value: 'retry', guarded: true });
+              return 'retry';
+            }
+            if (recovery === 'binding-changed' && repairVisits === 1) {
+              expect(details).toEqual([
+                'The connection changed. Reopen it to review the destination and key.',
+              ]);
+              expect(options).toEqual([{ value: 'later', label: 'Done' }]);
+              expect(answers).toHaveLength(2);
+              expect([...keys.values()]).toEqual(['fixture-key-newer']);
+              return 'later';
+            }
+            expect(details).toEqual([
+              'The provider rejected this API key. Replace it to check again.',
+            ]);
+            expect(options.map(({ value }) => value)).toEqual(['key', 'later']);
+            expect(initialValue).toBe('key');
+            expect(check).toHaveBeenCalledTimes(1);
+            repairVisits++;
+            if (recovery === 'binding-changed') {
+              expect(
+                await changePortableProviderKey(globalConfigDir(home), 'evren', 'default', 'key', {
+                  flow,
+                  prompt: { ...flow, password: () => Promise.resolve('fixture-key-newer') },
+                  signal,
+                  assertAdmitting: () => signal.throwIfAborted(),
+                }),
+              ).toEqual({ kind: 'saved', revision: 2 });
+            }
+            return recovery === 'finish-later' ? 'later' : 'key';
+          }
+          expect(message).toBe('EVREN account connected');
+          expect(details).toContain('The provider listed 1 model for this key.');
+          expect(options.map(({ value }) => value)).toEqual(['done']);
+          return 'done';
+        },
+      };
+      const setup = createPortableProviderSetup({
+        db: opened.db,
+        home,
+        cwd: home,
+        now: Date.now,
+        env: {},
+        providers: createProviderResolver({}, undefined, { reviewedRoutes: { home, cwd: home } }),
+        size: () => ({ cols: 80, rows: 24 }),
+        writeDefault: () =>
+          Promise.reject(new Error('Checking an account cannot change the default')),
+      });
+      expect(
+        await setup.open(BROWSE_CATALOG_PROVIDERS, {
+          flow,
+          prompt: flow,
+          signal,
+          assertAdmitting: () => signal.throwIfAborted(),
+        }),
+      ).toEqual({
+        kind: 'account-setup',
+        status: recovery === 'replace' || recovery === 'retry' ? 'ready' : 'incomplete',
+      });
+      expect(seen[0]).toBe('Connect to EVREN?');
+      if (recovery === 'replace') {
+        expect(seen.at(-1)).toBe('EVREN account connected');
+        expect(repairVisits).toBe(2);
+        expect(bindingRevisions).toEqual([1, 2]);
+      } else if (recovery === 'retry') {
+        expect(seen.at(-1)).toBe('EVREN account connected');
+        expect(bindingRevisions).toEqual([1, 1]);
+      } else {
+        expect(seen.at(-1)).toBe('EVREN setup needs attention');
+        expect(bindingRevisions).toEqual([1]);
+      }
+    } finally {
+      keychain.mockRestore();
+      check.mockRestore();
       opened.close();
       rmSync(home, { recursive: true, force: true });
     }
