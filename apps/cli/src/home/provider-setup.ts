@@ -293,6 +293,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     mode: 'automatic' | 'explicit',
     intro?: string,
     preferredProvider?: string,
+    catalogUpdateRoute?: string,
   ) => Promise<ProviderSetupOutcome>;
 } {
   const reminder = {
@@ -375,6 +376,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     mode: 'automatic' | 'explicit',
     intro?: string,
     preferredProvider?: string,
+    catalogUpdateRoute?: string,
   ): Promise<ProviderSetupOutcome> {
     deps.assertAdmitting();
     let observations = sampleProviderSetup(deps.resolver);
@@ -863,6 +865,17 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       );
     };
 
+    const portablePrompt = () => ({
+      flow,
+      prompt: framed?.at(0) ?? deps.flow,
+      ...(framed === undefined ? {} : { atStep: (step: 1 | 2) => framed.at(step) }),
+      connectedNative: observations
+        .filter(({ availability }) => availability.status === 'usable')
+        .map(({ id }) => id),
+      signal,
+      assertAdmitting,
+    });
+
     /** The explicit list: a row's step, and back to the list when that step steps back. */
     const fromTheList = async (): Promise<ProviderSetupOutcome> => {
       let previous: string | undefined;
@@ -876,16 +889,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         const chosen = observations.find(({ id }) => id === selected);
         if (chosen === undefined) {
           if (deps.portable === undefined) return CANCELLED;
-          const result = await deps.portable.open(selected, {
-            flow,
-            prompt: framed?.at(0) ?? deps.flow,
-            ...(framed === undefined ? {} : { atStep: (step: 1 | 2) => framed.at(step) }),
-            connectedNative: observations
-              .filter(({ availability }) => availability.status === 'usable')
-              .map(({ id }) => id),
-            signal,
-            assertAdmitting,
-          });
+          const result = await deps.portable.open(selected, portablePrompt());
           if (result?.kind === 'built-in') {
             const provider = observations.find(({ id }) => id === result.provider);
             if (provider === undefined) return CANCELLED;
@@ -933,7 +937,29 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         standardSources(true).length > 0
       )
         return { status: 'deferred', changed: false };
-      if (mode === 'explicit') return await fromTheList();
+      if (mode === 'explicit') {
+        if (
+          catalogUpdateRoute !== undefined &&
+          preferredProvider !== undefined &&
+          deps.portable !== undefined
+        ) {
+          const result = await deps.portable.openCatalogUpdate(
+            preferredProvider,
+            catalogUpdateRoute,
+            portablePrompt(),
+          );
+          if (result?.kind === 'account-setup')
+            return {
+              status: result.status,
+              changed: true,
+              ...(result.status === 'incomplete'
+                ? { notice: 'Catalog revision saved. Finish connection review to use the model.' }
+                : {}),
+            };
+          return CANCELLED;
+        }
+        return await fromTheList();
+      }
       const chosen = firstNeedingAttention();
       if (chosen === undefined) return CANCELLED;
       if (deps.portable !== undefined && chosen.availability.status === 'missing')

@@ -995,11 +995,17 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       mode: 'automatic' | 'explicit',
       intro?: string,
       preferredProvider?: string,
+      catalogUpdateRoute?: string,
     ): Promise<void> => {
       if (providerRun !== undefined) return providerRun;
       const operation = async (): Promise<void> => {
         try {
-          const result = await providerSetup.run(mode, intro, preferredProvider);
+          const result = await providerSetup.run(
+            mode,
+            intro,
+            preferredProvider,
+            catalogUpdateRoute,
+          );
           if (homeInputSealed) return;
           const next = refreshProviderState();
           controller?.setProviderState(next.keyless, undefined, next.modelSetupRequired);
@@ -3050,7 +3056,13 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         providerSetup: {
           initialKeyless: providerState.keyless,
           initialModelSetupRequired: providerState.modelSetupRequired,
-          open: (options) => openProviders('explicit', options?.note, options?.provider),
+          open: (options) =>
+            openProviders(
+              'explicit',
+              options?.note,
+              options?.provider,
+              options?.catalogUpdateRoute,
+            ),
           readState: refreshProviderState,
         },
         onExit: () => {

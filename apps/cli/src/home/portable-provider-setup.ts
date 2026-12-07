@@ -795,10 +795,12 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const connectFromCatalog = async (
     id: string,
     ui: PortableProviderPrompt,
+    updateRoute?: string,
   ): Promise<ProviderDefinitionV1 | CatalogBuiltInSetup | undefined> => {
     const offers = await readOffers(ui.signal);
     ui.assertAdmitting();
     const definition = catalogDefinition(offers, id);
+    if (updateRoute !== undefined && definition === undefined) return undefined;
     const native = KNOWN_PROVIDER_IDS.find((provider) => provider === id);
     if (
       native !== undefined &&
@@ -834,6 +836,13 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     if (definition !== undefined) {
       const drafts = createProviderDraftStore(ports.db, ports.now);
       const saved = drafts.inspect(id);
+      if (
+        updateRoute !== undefined &&
+        (saved?.lifecycle.state !== 'enabled' ||
+          providerRouteCoordinates(definition, updateRoute) === undefined ||
+          canonicalJson(saved.draft.definition) === canonicalJson(definition))
+      )
+        return undefined;
       if (saved === undefined) {
         ui.assertAdmitting();
         const staged = drafts.stage(definition, { catalogManaged: true });
@@ -870,6 +879,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             'Update from catalog?',
             undefined,
             true,
+            updateRoute === undefined ? undefined : revision,
           ))
         )
           return undefined;
@@ -1424,6 +1434,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     title = 'Save a new provider revision?',
     reconnect?: ProviderLifecycle & { readonly state: 'removed' | 'disabled' },
     catalogManaged?: true,
+    expectedEnabledRevision?: number,
   ): Promise<boolean> => {
     await preparePermissionState();
     ui.assertAdmitting();
@@ -1445,7 +1456,14 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     if (prompt !== 'save') return false;
     await setImmediate();
     ui.assertAdmitting();
-    const verifyRegistry = () => sameRegistry(registry, approvalRegistryState(directory));
+    const verifyRegistry = (): boolean => {
+      if (!sameRegistry(registry, approvalRegistryState(directory))) return false;
+      if (expectedEnabledRevision === undefined) return true;
+      const lifecycle = createProviderDraftStore(ports.db, ports.now).inspect(
+        draft.definition.id,
+      )?.lifecycle;
+      return lifecycle?.state === 'enabled' && lifecycle.revision === expectedEnabledRevision;
+    };
     if (!verifyRegistry()) {
       ui.flow.note('The provider registry changed. Reopen this connection and try again.');
       return false;
@@ -1778,6 +1796,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const connectReviewedAccount = async (
     offered: ProviderDefinitionV1,
     ui: PortableProviderPrompt,
+    updateRoute?: string,
   ): Promise<HostedSetupResult | undefined> => {
     const provider = offered.id;
     const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
@@ -1788,7 +1807,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     const { definition } = draft;
     const alternatives = definition.routes ?? [];
     const route =
-      alternatives.length === 0
+      updateRoute ??
+      (alternatives.length === 0
         ? 'default'
         : await ui.prompt.select({
             message: `Connection for ${definition.name}`,
@@ -1814,7 +1834,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
               }),
             ],
             escape: 'back',
-          });
+          }));
     if (typeof route !== 'string') return undefined;
     const coordinates = providerRouteCoordinates(definition, route);
     if (coordinates === undefined) return undefined;
@@ -1953,6 +1973,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         break;
       }
     }
+    if (updateRoute !== undefined) return { kind: 'account-setup', status: 'ready' };
     const confirmedIds = checked.kind === 'complete' ? checked.modelIds : undefined;
     const runnable =
       confirmedIds === undefined
@@ -2274,5 +2295,19 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       return undefined;
     }, ui.flow);
 
-  return { list, open };
+  const openCatalogUpdate = (provider: string, route: string, ui: PortableProviderPrompt) =>
+    safe(async () => {
+      const offered = await connectFromCatalog(provider, ui, route);
+      if (offered === undefined || 'kind' in offered) return undefined;
+      // The revision is already committed, even when the subsequent review is interrupted.
+      try {
+        const result = await connectReviewedAccount(offered, ui, route);
+        if (result !== undefined) return result;
+      } catch (cause) {
+        if (!ui.signal.aborted || cause !== ui.signal.reason) throw cause;
+      }
+      return { kind: 'account-setup', status: 'incomplete' };
+    }, ui.flow);
+
+  return { list, open, openCatalogUpdate };
 }

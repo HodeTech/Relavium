@@ -10,7 +10,7 @@
  * nothing (said so) for nothing changed, the writer of the default for `New chats` and on the bare Home (handed off, its result announced,
  * a refusal included), and on the Home the default in force is never written again. Nothing is announced through the popup's own context.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { formOptionIndex, type PopupForm } from './frame-model.js';
 import {
@@ -417,6 +417,120 @@ describe('the steps', () => {
     expect(fake.switched).toEqual([]);
     expect(fake.saved).toEqual([]);
     expect(rig.announced).toEqual([]);
+  });
+
+  it('opens a newly available model from an already open catalog-update report', () => {
+    const ready = { ...model('catalog-model', 'evren'), routeId: 'default' };
+    const blocked = { ...ready, available: false, connectionStatus: 'catalog_update' as const };
+    const fake = fakeModels({ scope: 'home', current: undefined, entries: [blocked] });
+    const repairConnection = vi.fn();
+    const rig = modelsRig({ ...fake.member, changePreference: () => 'saved', repairConnection });
+    expect(rig.open().opened).toBe(true);
+    rig.settle();
+    highlight(rig, modelRowId(blocked));
+    rig.press('', ENTER);
+    expect(rig.step()?.content?.kind).toBe('report');
+    fake.setEntries([ready]);
+    rig.settle();
+    rig.press('', ENTER);
+    expect(formOf(rig).summary).toContain(ready.modelId);
+    expect(repairConnection).not.toHaveBeenCalled();
+    expect(fake.saved).toEqual([]);
+  });
+
+  it('opens catalog review directly and resumes the original model selection after repair', () => {
+    const ready = { ...model('catalog-model', 'evren'), routeId: 'account-route' };
+    const blocked = { ...ready, available: false, connectionStatus: 'catalog_update' as const };
+    const fake = fakeModels({ scope: 'home', current: undefined, entries: [blocked] });
+    let resume: (() => void) | undefined;
+    const repairConnection = vi.fn((_provider: string, after?: () => void) => {
+      resume = after;
+    });
+    const rig = modelsRig({ ...fake.member, changePreference: () => 'saved', repairConnection });
+    expect(rig.open().opened).toBe(true);
+    rig.settle();
+    highlight(rig, modelRowId(blocked));
+    rig.press('', ENTER);
+    rig.settle();
+    rig.press('', ENTER);
+    expect(repairConnection).toHaveBeenCalledWith('evren', expect.any(Function), 'account-route');
+    expect(rig.host.getSnapshot().open).toBe(false);
+    fake.setEntries([ready]);
+    resume?.();
+    expect(formOf(rig).summary).toContain(ready.modelId);
+    expect(fake.saved).toEqual([]);
+  });
+
+  it('explains pending approval when a stale report is still open', () => {
+    const blocked = {
+      ...model('catalog-model', 'evren'),
+      routeId: 'account-route',
+      available: false,
+      connectionStatus: 'catalog_update' as const,
+    };
+    const fake = fakeModels({ scope: 'home', current: undefined, entries: [blocked] });
+    let awaitingApproval = false;
+    const repairConnection = vi.fn();
+    const rig = modelsRig({
+      ...fake.member,
+      load: (scope) =>
+        awaitingApproval
+          ? {
+              entries: scope === 'all' ? [{ ...blocked, connectionStatus: 'review' }] : [],
+              refreshedAt: undefined,
+            }
+          : fake.member.load(scope),
+      changePreference: () => 'saved',
+      repairConnection,
+    });
+    expect(rig.open().opened).toBe(true);
+    rig.settle();
+    highlight(rig, modelRowId(blocked));
+    rig.press('', ENTER);
+    awaitingApproval = true;
+    rig.settle();
+    rig.press('', ENTER);
+    const report = rig.step()?.content;
+    if (report?.kind !== 'report') throw new Error('Expected an availability report.');
+    expect(report.lines.join(' ')).toContain('review the route');
+    expect(repairConnection).not.toHaveBeenCalled();
+  });
+
+  it('keeps the exact model available for repair after approval is left unfinished', () => {
+    const blocked = {
+      ...model('catalog-model', 'evren'),
+      routeId: 'account-route',
+      available: false,
+      connectionStatus: 'catalog_update' as const,
+    };
+    const fake = fakeModels({ scope: 'home', current: undefined, entries: [blocked] });
+    let resume: (() => void) | undefined;
+    let awaitingApproval = false;
+    const rig = modelsRig({
+      ...fake.member,
+      load: (scope) =>
+        awaitingApproval
+          ? {
+              entries: scope === 'all' ? [{ ...blocked, connectionStatus: 'review' }] : [],
+              refreshedAt: undefined,
+            }
+          : fake.member.load(scope),
+      changePreference: () => 'saved',
+      repairConnection: (_provider, after) => {
+        resume = after;
+      },
+    });
+    expect(rig.open().opened).toBe(true);
+    rig.settle();
+    highlight(rig, modelRowId(blocked));
+    rig.press('', ENTER);
+    rig.settle();
+    rig.press('', ENTER);
+    awaitingApproval = true;
+    resume?.();
+    expect(rig.step()?.highlighted).toBe(modelRowId(blocked));
+    expect(rig.step()?.content?.kind).toBe('list');
+    expect(fake.saved).toEqual([]);
   });
 
   it('focuses the first available model when no model is set', () => {

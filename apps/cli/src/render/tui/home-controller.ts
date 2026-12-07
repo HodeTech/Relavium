@@ -1036,6 +1036,7 @@ export interface HomeControllerDeps {
     readonly open: (options?: {
       readonly note?: string;
       readonly provider?: string;
+      readonly catalogUpdateRoute?: string;
     }) => Promise<void>;
     /** Sample once when returning to Home after a chat, never during rendering. */
     readonly readKeyless?: () => boolean;
@@ -2884,6 +2885,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     readonly patch?: Partial<HomeControllerState>;
     readonly announce?: string;
     readonly provider?: string;
+    readonly catalogUpdateRoute?: string;
     readonly after?: () => void;
   }): void => {
     const port = deps.providerSetup;
@@ -2896,7 +2898,17 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     const opening = !state.nativeActionBusy;
     openNativeAction(
-      () => port.open(options?.provider === undefined ? undefined : { provider: options.provider }),
+      () =>
+        port.open(
+          options?.provider === undefined
+            ? undefined
+            : {
+                provider: options.provider,
+                ...(options.catalogUpdateRoute !== undefined
+                  ? { catalogUpdateRoute: options.catalogUpdateRoute }
+                  : {}),
+              },
+        ),
       'Provider setup',
       options?.patch,
       options?.after,
@@ -4175,8 +4187,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               ...(deps.providerSetup === undefined
                 ? {}
                 : {
-                    repairConnection: (provider, after) =>
-                      openProviderSetup({ provider, ...(after === undefined ? {} : { after }) }),
+                    repairConnection: (provider, after, catalogUpdateRoute) =>
+                      openProviderSetup({
+                        provider,
+                        ...(after === undefined ? {} : { after }),
+                        ...(catalogUpdateRoute !== undefined ? { catalogUpdateRoute } : {}),
+                      }),
                   }),
               current: () => port.currentDefault() ?? state.status?.model,
               currentProvider: () =>

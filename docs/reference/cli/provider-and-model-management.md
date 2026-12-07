@@ -141,10 +141,13 @@ Available models open **Effort & scope**. An unavailable model opens a
 read-only availability report. This report distinguishes missing support,
 an account that did not list the model, and a newer catalog definition that
 needs review. The account listing result and streaming qualification appear
-as separate facts. On the Home, the **Providers** shortcut opens the matching
+as separate facts. On the Home, Enter on an availability report that needs
+a catalog update opens the existing review directly. The picker rechecks
+the exact model before opening review. If the model is ready, it opens
+**Effort & scope**. After a successful review it returns to the same model
+and opens that form. The operator confirms the selection there.
+The **Providers** shortcut for other connection problems opens the matching
 connection and returns to the model list with its filter and selection intact.
-Use **Review catalog update** in that provider's settings to review
-the newer definition and reauthorize its route.
 
 Open **Account usage** on a connected route to inspect provider-reported
 limits. Select **Refresh account usage** to query a supported account.

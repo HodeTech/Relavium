@@ -269,7 +269,13 @@ function handOffDefault(port: SettingsPort, models: ModelsSettingsPort, choice: 
 /** `/models`: see the module header. A refused open is said by the host in one notification. */
 export function openModels(
   request: SettingsOpenRequest,
-  position?: { viewIndex: number; filters: ModelViewFilters; row: string; filter: string },
+  position?: {
+    readonly viewIndex: number;
+    readonly filters: ModelViewFilters;
+    readonly row: string;
+    readonly filter: string;
+    readonly resumeSelection?: true;
+  },
 ): PopupOpenResult {
   const { host, port, origin } = request;
   const models = port.models;
@@ -283,10 +289,25 @@ export function openModels(
   const now = models.now ?? ((): number => Date.now());
   const inForce = readInForce(models);
   let viewIndex = position?.viewIndex ?? 0;
-  const first =
-    inForce === undefined
-      ? undefined
-      : readCatalog(models, MODEL_VIEWS[viewIndex] === 'Models' ? 'connected' : 'all');
+  let recoveryRow = position?.resumeSelection === true ? position.row : undefined;
+  const readView = (): CatalogView | undefined => {
+    const scope = MODEL_VIEWS[viewIndex] === 'Models' ? 'connected' : 'all';
+    const connected = readCatalog(models, scope);
+    if (
+      connected === undefined ||
+      scope !== 'connected' ||
+      recoveryRow === undefined ||
+      connected.entries.some((entry) => modelRowId(entry) === recoveryRow)
+    )
+      return connected;
+    const pending = readCatalog(models, 'all')?.entries.find(
+      (entry) => modelRowId(entry) === recoveryRow && !entry.available,
+    );
+    return pending === undefined
+      ? connected
+      : { ...connected, entries: [...connected.entries, pending] };
+  };
+  const first = inForce === undefined ? undefined : readView();
   let view: CatalogView = first ?? { entries: [], refreshedAt: undefined };
   let lastNativeCheck: number | undefined;
   let refreshStatus: CatalogStatus = { kind: 'refreshing' };
@@ -333,7 +354,7 @@ export function openModels(
   const reload = (context: PopupContext, status: CatalogStatus): void => {
     if (context.signal.aborted) return;
     refreshStatus = status;
-    const read = readCatalog(models, MODEL_VIEWS[viewIndex] === 'Models' ? 'connected' : 'all');
+    const read = readView();
     if (read === undefined) {
       context.setContent(MODELS_STEP.model, MODELS_READ_FAILED);
       return;
@@ -525,9 +546,53 @@ export function openModels(
           ]),
     ].flatMap((label) => wrapRows(scrubPopupText(label), 56));
   };
+  const currentCatalogRow = (context: PopupContext, row: string): ModelPickerEntry | undefined => {
+    recoveryRow = row;
+    const read = readView();
+    if (read === undefined) {
+      context.notify('Could not read the current model list.');
+      return undefined;
+    }
+    view = read;
+    context.setContent(MODELS_STEP.model, listed());
+    const current = view.entries.find((candidate) => modelRowId(candidate) === row);
+    if (current === undefined) context.notify('This model’s connection is no longer available.');
+    return current;
+  };
+
   const inspectUnavailable = (context: PopupContext, entry: ModelPickerEntry): void => {
     const repair = canRepair(entry);
     const filter = host.getSnapshot().frame?.steps[MODELS_STEP.model]?.filter ?? '';
+    const canUpdate =
+      entry.connectionStatus === 'catalog_update' && models.repairConnection !== undefined;
+    const repairFrom = (child: PopupContext): void => {
+      if (models.repairConnection === undefined) return;
+      const row = modelRowId(entry);
+      child.close();
+      if (canUpdate) {
+        const fresh = currentCatalogRow(context, row);
+        if (fresh?.available === true && fresh.hidden !== true) {
+          selectEntry(context, fresh);
+          return;
+        }
+        if (fresh === undefined) return;
+        if (fresh.connectionStatus !== 'catalog_update') {
+          inspectUnavailable(context, fresh);
+          return;
+        }
+      }
+      context.close();
+      const restore = () =>
+        openModels(request, {
+          viewIndex,
+          filters,
+          row,
+          filter,
+          ...(recoveryRow === row ? { resumeSelection: true } : {}),
+        });
+      if (canUpdate) models.repairConnection(entry.provider, restore, entry.routeId ?? 'default');
+      else models.repairConnection(entry.provider, restore);
+    };
     const aliasBody: PopupContent = {
       kind: 'report',
       lines: ['Enter a local label. Leave the field empty to clear it.'],
@@ -543,17 +608,27 @@ export function openModels(
             content: {
               kind: 'report',
               page: true,
-              lines: [...detailsLines(entry), ...(repair ? wrapRows(repairHint(), 56) : [])],
+              lines: [
+                ...detailsLines(entry),
+                ...(canUpdate
+                  ? wrapRows('Review the update here, then return to this model.', 56)
+                  : repair
+                    ? wrapRows(repairHint(), 56)
+                    : []),
+              ],
             },
+            ...(canUpdate ? { enter: 'review update' } : {}),
             controls: [
               ...(repair && models.repairConnection !== undefined
-                ? [{ key: 'p', verb: 'providers' }]
+                ? [{ key: 'p', verb: canUpdate ? 'update' : 'providers' }]
                 : []),
               { key: 'f', verb: entry.favorite === true ? 'unfavorite' : 'favorite' },
               { key: 'h', verb: entry.hidden === true ? 'show' : 'hide' },
               { key: 'a', verb: 'alias' },
             ],
-            ...(repair && models.repairConnection !== undefined ? { legendKeep: ['p'] } : {}),
+            ...(repair && models.repairConnection !== undefined
+              ? { legendKeep: canUpdate ? ['Enter', 'p'] : ['p'] }
+              : {}),
           },
           {
             name: 'Alias',
@@ -568,17 +643,17 @@ export function openModels(
       },
       {
         enter: (child, _row, text) => {
+          if (child.stepIndex() === 0 && canUpdate) {
+            repairFrom(child);
+            return;
+          }
           if (child.stepIndex() !== 1 || text === undefined) return;
           child.close();
           savePreference(context, entry, { alias: text.trim() || null });
         },
         control: (child, key) => {
           if (key === 'p' && repair && models.repairConnection !== undefined) {
-            child.close();
-            context.close();
-            models.repairConnection(entry.provider, () => {
-              openModels(request, { viewIndex, filters, row: modelRowId(entry), filter });
-            });
+            repairFrom(child);
           } else if (key === 'a') {
             if (child.setContent(1, aliasBody, [], 'save', { value: entry.alias ?? '' }))
               child.goToStep(1);
@@ -649,6 +724,81 @@ export function openModels(
     }
   };
 
+  const selectEntry = (context: PopupContext, rowEntry: ModelPickerEntry): void => {
+    if (inForce === undefined) return;
+    const checked =
+      rowEntry.deployment === undefined || models.inspectPrice === undefined
+        ? undefined
+        : (models.inspectPrice(rowEntry.deployment) ?? {
+            selectable: false,
+            label: 'Route unavailable',
+          });
+    const entry: ModelPickerEntry =
+      checked === undefined
+        ? rowEntry
+        : {
+            ...rowEntry,
+            available: rowEntry.available && checked.selectable,
+            effectiveRateLabel: checked.label,
+            ...(checked.selectable ? {} : { connectionStatus: 'price_required' }),
+          };
+    if (!entry.available || entry.hidden === true) {
+      chosen = undefined;
+      inspectUnavailable(context, entry);
+      return;
+    }
+    const marked = currentModelEntry(
+      view.entries,
+      inForce.current,
+      inForce.provider,
+      inForce.deployment,
+    );
+    const currentProvider = currentProviderOf(view.entries, inForce.current, inForce.provider);
+    const form = scopeForm({
+      entry,
+      scope: models.scope,
+      current: marked?.modelId,
+      currentProvider,
+      currentDeployment: inForce.deployment,
+      defaultDeployment: defaultDeploymentOf(models),
+      defaultProvider:
+        models.scope === 'home'
+          ? currentProvider
+          : defaultProviderOf(models, view, currentProvider),
+      currentEffort: inForce.effort,
+      canSaveDefault: models.saveDefault !== undefined,
+      canSaveProject: models.saveProjectDefault !== undefined,
+      canUseNext: models.useNext !== undefined,
+      providerName: models.providerName,
+      notesForThisChat: models.notesForThisChat?.(),
+      notesForNewChats: notesForNewChatsOf(models),
+    });
+    chosen = {
+      entry,
+      form,
+      sameModel: marked !== undefined && modelRowId(entry) === modelRowId(marked),
+    };
+    const controls =
+      models.changePreference === undefined
+        ? undefined
+        : [
+            { key: 'm', verb: 'actions' },
+            { key: 'f', verb: entry.favorite === true ? 'unfavorite' : 'favorite' },
+            { key: 'h', verb: 'hide' },
+            { key: 'a', verb: 'alias' },
+            { key: 'i', verb: 'details' },
+          ];
+    if (
+      context.setContent(
+        MODELS_STEP.scope,
+        form,
+        controls,
+        models.scope === 'home' ? 'set default' : 'apply',
+      )
+    )
+      context.goToStep(MODELS_STEP.scope);
+  };
+
   const opened = host.openForUser(
     modelsSpec(
       origin,
@@ -712,77 +862,11 @@ export function openModels(
           (!rowEntry.available && models.changePreference === undefined)
         )
           return;
-        const checked =
-          rowEntry.deployment === undefined || models.inspectPrice === undefined
-            ? undefined
-            : (models.inspectPrice(rowEntry.deployment) ?? {
-                selectable: false,
-                label: 'Route unavailable',
-              });
-        const entry: ModelPickerEntry =
-          checked === undefined
-            ? rowEntry
-            : {
-                ...rowEntry,
-                available: rowEntry.available && checked.selectable,
-                effectiveRateLabel: checked.label,
-                ...(checked.selectable ? {} : { connectionStatus: 'price_required' }),
-              };
-        if (!entry.available || entry.hidden === true) {
-          chosen = undefined;
-          inspectUnavailable(context, entry);
-          return;
-        }
-        const marked = currentModelEntry(
-          view.entries,
-          inForce.current,
-          inForce.provider,
-          inForce.deployment,
-        );
-        const currentProvider = currentProviderOf(view.entries, inForce.current, inForce.provider);
-        const form = scopeForm({
-          entry,
-          scope: models.scope,
-          current: marked?.modelId,
-          currentProvider,
-          currentDeployment: inForce.deployment,
-          defaultDeployment: defaultDeploymentOf(models),
-          defaultProvider:
-            models.scope === 'home'
-              ? currentProvider
-              : defaultProviderOf(models, view, currentProvider),
-          currentEffort: inForce.effort,
-          canSaveDefault: models.saveDefault !== undefined,
-          canSaveProject: models.saveProjectDefault !== undefined,
-          canUseNext: models.useNext !== undefined,
-          providerName: models.providerName,
-          notesForThisChat: models.notesForThisChat?.(),
-          notesForNewChats: notesForNewChatsOf(models),
-        });
-        chosen = {
-          entry,
-          form,
-          sameModel: marked !== undefined && modelRowId(entry) === modelRowId(marked),
-        };
-        const controls =
-          models.changePreference === undefined
-            ? undefined
-            : [
-                { key: 'm', verb: 'actions' },
-                { key: 'f', verb: entry.favorite === true ? 'unfavorite' : 'favorite' },
-                { key: 'h', verb: 'hide' },
-                { key: 'a', verb: 'alias' },
-                { key: 'i', verb: 'details' },
-              ];
-        if (
-          context.setContent(
-            MODELS_STEP.scope,
-            form,
-            controls,
-            models.scope === 'home' ? 'set default' : 'apply',
-          )
-        )
-          context.goToStep(MODELS_STEP.scope);
+        const current =
+          rowEntry.connectionStatus === 'catalog_update'
+            ? currentCatalogRow(context, modelRowId(rowEntry))
+            : rowEntry;
+        if (current !== undefined) selectEntry(context, current);
       },
       control: (context, key) => {
         const entry = chosen?.entry;
@@ -872,7 +956,12 @@ export function openModels(
       },
     },
   );
-  if (opened.opened && inForce !== undefined && first !== undefined)
+  if (opened.opened && inForce !== undefined && first !== undefined) {
+    if (position?.resumeSelection === true) {
+      const target = view.entries.find((entry) => modelRowId(entry) === position.row);
+      if (target?.available === true && target.hidden !== true) selectEntry(opened.context, target);
+    }
     runRefresh(opened.context, models.refreshIfStale, true);
+  }
   return opened;
 }
