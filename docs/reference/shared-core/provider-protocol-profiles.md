@@ -111,7 +111,7 @@ separate. Capabilities, account availability and rate authority stay distinct.
 [Anthropic models API](https://platform.claude.com/docs/en/api/models/list) ·
 [Gemini models API](https://aistudio.google.com/api-reference/models)
 
-### Evren qualification
+### EVREN qualification
 
 Use this profile as an acceptance case for native credits, account-scoped
 discovery and ambiguous outcomes. The public API schema observed on
@@ -123,10 +123,17 @@ shape. An admitted, authorized account supplies conformance evidence.
 |---|---|
 | `GET /models` | Check the approved API-key header and dated task, capability and limit fields using an authorized restricted account. Route only qualified chat entries into the picker. Keep source and returned model identities distinct from the operator's alias. |
 | `POST /chat/completions` | Verify `max_tokens`, a bounded SSE stream with keepalives, qualified usage and the observed reasoning fields. Gate any optional parameter against the individual model profile. The output budget includes reasoning when the provider counts it against the bound. |
-| `GET /quota` and native rates | Verify account scope, available credits, reset evidence, provider currency scale and meter semantics. A default or alias whose routed model cannot be bounded across eligible pricing and features remains unavailable to strict runs. Preserve gateway-provided routing attribution as observation. |
+| `GET /v1/quota` | The CLI supports an explicit account-usage refresh over the approved public HTTPS EVREN route with a current OS keychain binding. Read `remaining_cr` as a decimal string in CR, `daily_remaining_tokens` as a nonnegative integer and `daily_reset_at` as a provider timestamp, displayed in UTC. The daily allowance is shared by the account’s API keys. Missing or invalid fields stay unknown. The request uses the provider transport with a four-second deadline and 32 KiB response ceiling, subject to any tighter approved route limits. |
 | `GET /terms/status` and a terms-required outcome | Check published terms, access requirements and claims for that account before activation. Show the provider-owned terms action. Accepting terms stays with the user. An imported profile cannot automate this action. |
 | `GET /requests/{request_id}` and `execution_unknown` | Test mapping a possibly billed outcome using fixtures first. Require authenticated read-only status support over the approved route and an explicit operator request. Record the provider request id under the diagnostic retention policy. Suppress automatic repeat or fallback while settlement remains unknown. |
 | Rate limit, insufficient credit and post-dispatch input reduction | Separate retryable throttling, a quota reset, and an insufficient-credit refusal. Surface a qualified provider signal that input was reduced without logging the input. Where the requested feature or usage cannot be verified, preserve incomplete evidence. |
+
+A terminal Chat Completions payload can establish measured token usage.
+An account balance, request usage tokens, or a provisional tariff amount alone
+cannot establish what was collected for that request. With no qualified
+settlement source, Relavium records charge evidence as unverified and does
+not use this profile for a financial cap that requires a qualified tariff and
+settlement basis.
 
 Treat native credits as a separate unit and require positive evidence for any
 free class. Record applicable data-use and retention terms before a public

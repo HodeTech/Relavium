@@ -81,7 +81,8 @@ contains drafts, disabled connections and removals awaiting keychain
 cleanup. **Add from catalog** offers hosted providers that are available to
 connect. To update a connected catalog provider, open it from **Connected**
 and choose **Review catalog setup**. The menu displays these groups using
-the local registry without a provider request.
+the local registry without a provider request. Titled dividers mark the
+groups and stay out of keyboard selection.
 
 Search the catalog by name or ID. The up and down arrows move across page
 boundaries. Connection-ready entries appear before entries whose setup
@@ -114,14 +115,25 @@ reports whether the key was saved or the account was checked. The check
 counts only declared models accessible to that credential. A complete
 account check can mark a catalog model unavailable while retaining its row. **Choose a model
 for new chats** appears after a completed account check when a model meets the
-protocol, streaming, limits and pricing requirements of the reviewed route.
-`/models` shows the outstanding requirements for unavailable models. Listing an account's models grants no
-pricing authority. Budgeted use of credit-priced routes requires a qualified
-tariff, usage profile and applicable credit cap. The provider's own token
-quota and reported account balance are separate from that cap. The terminal
-reports a definitive provider credit or quota refusal as a usage limit and
-preserves the chat. An ambiguous provider response retains the unknown
-outcome. See [billing admission](../shared-core/provider-and-model-resolution.md#budget-and-billing-admission).
+protocol, streaming, limits and active spending policy of the reviewed route.
+`/models` shows outstanding requirements for unavailable models. Without a
+financial cap or strict pricing policy, a qualified connection can send
+requests whose charges Relavium cannot verify. The connection summary and
+the model details show that provider billing terms apply. Budgeted use of
+credit-priced routes requires a qualified tariff, usage profile and applicable
+credit cap. A confirmed credit or quota refusal keeps the conversation open
+and offers recovery options. When the request outcome is ambiguous, check
+the provider before sending again. See [billing admission](../shared-core/provider-and-model-resolution.md#budget-and-billing-admission).
+
+Open **Account usage** on a connected route to inspect provider-reported
+limits. Select **Refresh account usage** to query a supported account.
+EVREN reports its credit balance in CR and its remaining daily tokens and
+UTC reset separately. An observation shows when it was checked and becomes
+stale after one minute. A failed refresh leaves the last reading visible
+for the current binding. Missing fields show **Unavailable**. The provider
+decides whether to accept each request, including when the most recent
+observation shows zero credits or tokens. Opening or sending a chat makes
+no account-usage request.
 
 Escape from the key field returns to destination review. A rejected key offers
 **Replace API key** and **Remove API key**. Restore access to the OS keychain
@@ -144,8 +156,10 @@ Choose **Import a provider definition** for a reviewed TOML or YAML file.
 
 **Connect a local server** checks a short, fixed list of local default
 addresses on demand, in parallel. The first check establishes whether a
-port responds. Choose a responding entry or enter the exact loopback API
-base from the runtime's server settings. A responding port can belong to
+port responds. Select a known runtime and press Enter at the address field
+to use its displayed default. Type another loopback API address to use an
+alternate port or path. **Enter a different local API address** requires an
+address from the runtime's server settings. A responding port can belong to
 a different service. Confirm **List installed models** to read the selected
 API's model list, or enter a model manually. The wizard sends no key or
 prompt while listing local models. Use a keyless API bound to a loopback

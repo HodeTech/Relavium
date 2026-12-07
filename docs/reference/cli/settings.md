@@ -79,10 +79,11 @@ publication outcomes, see the [operator config contract](../contracts/config-spe
 
 ## Auto & safeguards
 
-Open this section with `/settings safeguards`. Use **Auto mode risks**
-to review the current acceptance or withdraw it. **Confinement** and
-**Reviewer** label groups within the section. Use the arrows to select
-the controls beneath each heading.
+Open this section with `/settings safeguards`. Use `←` and `→` to move
+between **All**, **Auto**, **Confinement** and **Reviewer**. Each tab keeps
+its highlighted setting when you switch away. **All** presents the complete
+list with titled dividers. Use **Auto mode risks** to review the current
+acceptance or withdraw it.
 
 **Reviewer** controls a second model request for certain actions in Auto.
 Off skips the review. Shadow records what the reviewer would decide. On

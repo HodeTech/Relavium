@@ -792,6 +792,12 @@ tracks provider-governed admission and account information for uncapped BYOK.
   Keep discovery evidence and execution eligibility separate from the model's
   published identity and capabilities.
 
+Retiring the legacy `unpriced_grant` binding and
+`route_unpriced_grants` table is a separate migration item. Before removing
+them, inventory explicit grants, define the disposition of their audit
+records, and verify registry and policy compatibility under a separate
+approved decision. Existing explicit grants remain supported in MVP-9.
+
 #### Step 6 large local catalog measurements — 2026-12-07
 
 An independent 80×24 alternate-screen run on Apple M5 Max, Darwin 27.0.0,
