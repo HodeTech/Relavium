@@ -325,24 +325,16 @@ describe('the keyless journey', () => {
       expect(
         ui(p)
           .getSnapshot()
-          .options.slice(0, 9)
-          .map((option) => option.hint),
+          .options.map((option) => option.hint),
       ).toEqual([
         'no key yet · Enter add one',
         'no key yet · Enter add one',
         'no key yet · Enter add one',
         'no key yet · Enter add one',
-        'Find a provider by name or ID',
-        'Keep browsing locally if unavailable',
-        'OpenAI-compatible API',
-        'Custom HTTPS endpoint',
-        'TOML or YAML',
+        'Find hosted providers like EVREN',
+        'Find a server running on this device',
+        'Custom address, definition file or catalog update',
       ]);
-      expect(
-        ui(p)
-          .getSnapshot()
-          .options.find(({ label }) => label === 'EVREN')?.hint,
-      ).toBe('Catalog entry · manual setup · 5 models');
 
       // 3. Close the setup (Esc): the draft is still `hello`, still unsent; a setup the person opened says nothing when it is closed (O13).
       ui(p).input('', { ...key, escape: true });

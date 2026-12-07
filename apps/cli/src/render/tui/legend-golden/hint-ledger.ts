@@ -76,16 +76,6 @@ export const NOT_A_LEGEND: readonly NotALegend[] = [
     reason: 'the line-based managed checkout confirmation asks for a yes reply',
   },
   {
-    file: 'home/portable-provider-setup.ts',
-    contains: 'Enter API details',
-    reason: 'the label of the manual setup action in the provider selector',
-  },
-  {
-    file: 'popups/mcp-registration-editor.ts',
-    contains: 'Optional bearer credential name. Enter - to remove the reference',
-    reason: 'explains the text the operator may supply in the credential name field',
-  },
-  {
     file: 'render/tui/legend-golden/',
     reason:
       'this directory: the recorders drive the producers and quote what they say, and the guard’s own tables and tests name keys; none of it is shown to a person',

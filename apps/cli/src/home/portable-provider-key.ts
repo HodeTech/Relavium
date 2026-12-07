@@ -24,31 +24,32 @@ export async function changePortableProviderKey(
   route: string,
   action: 'key' | 'remove_key',
   ui: PortableProviderPrompt,
-): Promise<void> {
+  verifyAccount = false,
+): Promise<boolean> {
   ui.assertAdmitting();
   const registry = approvalRegistryState(directory);
   if (registry.kind !== 'regular') {
     ui.flow.note('The provider registry is unavailable.');
-    return;
+    return false;
   }
   const scope = providerKeyRegistryScope(registry);
   if (scope === undefined || !hasSupportedKeyStorage(directory)) {
     ui.flow.note('Keychain custody is unavailable for this registry.');
-    return;
+    return false;
   }
   const verifyRegistry = () => sameRegistry(registry, approvalRegistryState(directory));
   const opened = openExistingRegistryWriter(join(directory, 'history.db'));
   const store = createProviderKeyStore(opened.db, scope);
   const subject = { provider, route };
   try {
-    if (!verifyRegistry()) return;
+    if (!verifyRegistry()) return false;
     const { snapshot, binding, latestRevision } = store.inspect(subject);
     const { draft, approval } = snapshot ?? {};
     const preview =
       draft === undefined ? undefined : prepareProviderRouteReview(draft.definition, route);
     if (draft === undefined || preview === undefined || containsCredentialText(draft.definition)) {
       ui.flow.note('The saved destination could not be read. Reopen this connection.');
-      return;
+      return false;
     }
     if (
       action === 'key' &&
@@ -58,16 +59,21 @@ export async function changePortableProviderKey(
         approval.authority.credentialSource !== 'keychain')
     ) {
       ui.flow.note('Approve this route for OS keychain custody before setting its key.');
-      return;
+      return false;
     }
     let key: string | undefined;
     if (action === 'key') {
+      ui.flow.note(
+        verifyAccount
+          ? `Saved in your OS keychain and used to list models at ${preview.origin}.`
+          : `Saved in your OS keychain for ${preview.origin}.`,
+      );
       const answer = await ui.prompt.password({
-        message: `API key for ${provider} / ${route} (${preview.origin})`,
+        message: `${draft.definition.name} API key`,
         validate: (value) => (validKey(value) ? undefined : 'Enter a valid API key.'),
         escape: 'back',
       });
-      if (typeof answer !== 'string' || !validKey(answer)) return;
+      if (typeof answer !== 'string' || !validKey(answer)) return false;
       key = answer.trim();
     } else {
       const answer = await ui.prompt.select({
@@ -79,14 +85,14 @@ export async function changePortableProviderKey(
         ],
         escape: 'back',
       });
-      if (answer !== 'remove') return;
+      if (answer !== 'remove') return false;
     }
     await setImmediate();
     ui.assertAdmitting();
     const claim = claimProviderKeys(directory, undefined, verifyRegistry);
     if (claim.kind !== 'held') {
       ui.flow.note('Could not acquire key custody. Wait for the current change and retry.');
-      return;
+      return false;
     }
     try {
       const { createOsKeychainStore } = await import('../secrets/os-keychain.js');
@@ -119,14 +125,14 @@ export async function changePortableProviderKey(
         );
         if (outcome.kind !== 'published') {
           ui.flow.note('The key could not be saved. Check the keychain and review the route.');
-          return;
+          return false;
         }
         ui.flow.committedNote?.('API key saved in the OS keychain.');
       } else {
         const outcome = await store.revoke(version, guards, draft);
         if (outcome.kind !== 'revoked' && outcome.kind !== 'unchanged') {
           ui.flow.note('The key binding changed. Reopen this connection and try again.');
-          return;
+          return false;
         }
         ui.flow.committedNote?.(
           outcome.kind === 'revoked'
@@ -136,12 +142,14 @@ export async function changePortableProviderKey(
       }
       if (!ui.signal.aborted && !(await cleanKeys(store, subject, keychain, guards)))
         ui.flow.note('Keychain cleanup is pending. Check keychain access and retry.');
+      return true;
     } finally {
       claim.close();
     }
   } catch (error) {
     if (!(error instanceof ProviderKeyStorageUpgradeRequired)) throw error;
     ui.flow.note('The registry needs a schema upgrade before it can store a key.');
+    return false;
   } finally {
     opened.sqlite.close();
   }

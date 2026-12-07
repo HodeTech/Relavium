@@ -45,11 +45,9 @@ import { NATIVE_PROMPT_BACK, type NativePromptFlow } from '../render/tui/native-
 import { framedFlow, type FramedDone, type FramedFlow } from './framed-flow.js';
 import {
   ADD_LOCAL_PROVIDER,
-  ADD_CUSTOM_PROVIDER,
   BROWSE_CATALOG_PROVIDERS,
-  CATALOG_PROVIDER_PREFIX,
-  REFRESH_CATALOG_DIRECTORY,
-  IMPORT_PROVIDER,
+  MANAGE_PROVIDER_CONNECTIONS,
+  PROVIDER_CONNECTION_OPTIONS,
   type createPortableProviderSetup,
 } from './portable-provider-setup.js';
 import {
@@ -486,13 +484,8 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     };
 
     /** The row the person picked in the explicit list; `undefined` when they closed it, or the row is gone. */
-    const pickFromList = async (previous: string | undefined) => {
+    const pickFromList = (previous: string | undefined) => {
       const connections = deps.portable?.list() ?? [];
-      const catalog = (await deps.portable?.catalogRows(signal)) ?? [];
-      const connected = new Set<string>([
-        ...observations.map(({ id }) => id),
-        ...connections.map(({ name }) => name),
-      ]);
       const prompts = firstRun ? skipEntry : entry;
       if (firstRun) flow.note(FIRST_RUN_SENTENCE, FIRST_RUN_NOTE_TITLE);
       return prompts.select({
@@ -504,56 +497,34 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
             label: KNOWN_PROVIDERS[id].displayName,
             hint: providerRowHint(availability),
           })),
-          ...connections.map(({ name, displayName, routes, state }) => ({
-            value: name,
-            label: displayName,
-            hint:
-              state === 'removed'
-                ? 'Removed'
-                : state === 'disabled'
-                  ? 'Disabled'
-                  : `${routes.length} ${routes.length === 1 ? 'route' : 'routes'}`,
-          })),
           ...(deps.portable === undefined
             ? []
             : [
                 {
                   value: BROWSE_CATALOG_PROVIDERS,
-                  label: 'Search the catalog',
-                  hint: 'Find a provider by name or ID',
-                },
-                {
-                  value: REFRESH_CATALOG_DIRECTORY,
-                  label: 'Refresh public directory',
-                  hint: 'Keep browsing locally if unavailable',
+                  label: 'Add from catalog',
+                  hint: 'Find hosted providers like EVREN',
                 },
                 {
                   value: ADD_LOCAL_PROVIDER,
                   label: 'Connect a local server',
-                  hint: 'OpenAI-compatible API',
+                  hint: 'Find a server running on this device',
                 },
+                ...(connections.length === 0
+                  ? []
+                  : [
+                      {
+                        value: MANAGE_PROVIDER_CONNECTIONS,
+                        label: 'Manage saved connections',
+                        hint: `${connections.length} ${connections.length === 1 ? 'connection' : 'connections'}`,
+                      },
+                    ]),
                 {
-                  value: ADD_CUSTOM_PROVIDER,
-                  label: 'Connect a public API',
-                  hint: 'Custom HTTPS endpoint',
-                },
-                {
-                  value: IMPORT_PROVIDER,
-                  label: 'Import a provider definition',
-                  hint: 'TOML or YAML',
+                  value: PROVIDER_CONNECTION_OPTIONS,
+                  label: 'Other connection options',
+                  hint: 'Custom address, definition file or catalog update',
                 },
               ]),
-          ...catalog
-            .filter(({ id }) => !connected.has(id))
-            .map(({ id, name, modelCount, publishedModels, verified }) => ({
-              value: CATALOG_PROVIDER_PREFIX + id,
-              label: name,
-              hint: verified
-                ? `Signed catalog · ${modelCount} models`
-                : publishedModels > 0
-                  ? `Catalog entry · manual setup · ${publishedModels} models`
-                  : 'Catalog review pending',
-            })),
         ],
         ...(previous === undefined ? {} : { initialValue: previous }),
         ...(firstRun ? { escape: 'back' as const } : {}),
@@ -651,6 +622,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           const result = await deps.portable.open(selected, {
             flow,
             prompt: framed?.at(0) ?? deps.flow,
+            ...(framed === undefined ? {} : { atStep: (step: 1 | 2) => framed.at(step) }),
             signal,
             assertAdmitting,
           });

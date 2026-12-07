@@ -37,6 +37,7 @@ import {
   type CatalogDirectoryEntry,
 } from '../engine/signed-catalog/public-directory.js';
 import { readCatalogConnectionOffers } from '../engine/signed-catalog/connection-offers.js';
+import { bundledProviderSetup } from '../engine/signed-catalog/setup-template.js';
 import type { OnboardingDefaultResult } from '../onboarding/wizard.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from '../providers/approved-route.js';
@@ -101,6 +102,7 @@ interface ProviderSetupPorts {
 export interface PortableProviderPrompt {
   readonly flow: NativePromptFlow;
   readonly prompt: Pick<NativePromptFlow, 'select' | 'text' | 'password'>;
+  readonly atStep?: (step: 1 | 2) => PortableProviderPrompt['prompt'];
   readonly signal: AbortSignal;
   readonly assertAdmitting: () => void;
 }
@@ -110,7 +112,8 @@ export const ADD_LOCAL_PROVIDER = '\u0000add-local-provider';
 export const ADD_CUSTOM_PROVIDER = '\u0000add-custom-provider';
 export const BROWSE_CATALOG_PROVIDERS = '\u0000browse-catalog-providers';
 export const REFRESH_CATALOG_DIRECTORY = '\u0000refresh-catalog-directory';
-export const CATALOG_PROVIDER_PREFIX = '\u0000published/';
+export const PROVIDER_CONNECTION_OPTIONS = '\u0000provider-connection-options';
+export const MANAGE_PROVIDER_CONNECTIONS = '\u0000manage-provider-connections';
 export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const directory = globalConfigDir(ports.home);
   const list = () => readConnectionInventory(ports.db, ports.now());
@@ -133,8 +136,23 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       signal,
       catalogChannelProfile('stable', ports.catalogMirror?.()),
     );
-  const catalogRows = async (signal: AbortSignal) =>
-    projectCatalogDirectory(await readOffers(signal), editorialDirectory());
+  const catalogRows = async (signal: AbortSignal) => {
+    const offers = await readOffers(signal);
+    const ready = new Set(offers.definitions.map(({ id }) => id));
+    const editorial = new Map(editorialDirectory().map((row) => [row.id, row]));
+    if (offers.state === 'unconfigured') {
+      // The pinned template remains discoverable when a mirror omits or renames its row.
+      for (const row of localCatalogDirectory()) {
+        if (bundledProviderSetup(row.id) !== undefined) editorial.set(row.id, row);
+      }
+    }
+    return projectCatalogDirectory(offers, [...editorial.values()]).map((row) => ({
+      ...row,
+      ready:
+        ready.has(row.id) ||
+        (offers.state === 'unconfigured' && bundledProviderSetup(row.id) !== undefined),
+    }));
+  };
 
   const safe = async (
     work: () => Promise<OnboardingDefaultResult | undefined>,
@@ -494,31 +512,34 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     return saved;
   };
 
-  const addCustom = async (
-    ui: PortableProviderPrompt,
-    entry?: CatalogDirectoryEntry,
-  ): Promise<string | undefined> => {
-    const name =
-      entry?.name ??
-      (await ui.prompt.text({
-        message: 'Connection name',
-        validate: (value) =>
-          value.trim().length > 0 &&
-          Buffer.byteLength(value.trim()) <= 128 &&
-          !/[\p{Cc}\p{Cf}]/u.test(value) &&
-          !containsCredentialText(value)
-            ? undefined
-            : 'Enter a short display name for this API.',
-        escape: 'back',
-      }));
+  const addCustom = async (ui: PortableProviderPrompt): Promise<string | undefined> => {
+    const name = await ui.prompt.text({
+      message: 'Connection name',
+      validate: (value) =>
+        value.trim().length > 0 &&
+        Buffer.byteLength(value.trim()) <= 128 &&
+        !/[\p{Cc}\p{Cf}]/u.test(value) &&
+        !containsCredentialText(value)
+          ? undefined
+          : 'Enter a short display name for this API.',
+      escape: 'back',
+    });
     if (typeof name !== 'string') return undefined;
-    const provider = suggestedProviderId(entry?.id ?? name, 'custom-api');
+    const provider = suggestedProviderId(name, 'custom-api');
     const protocol = await ui.prompt.select({
-      message: 'API protocol',
-      details: ['Use the protocol named in your provider’s developer documentation.'],
+      message: 'What type of API does this server provide?',
+      details: ['Choose the endpoint shown in the server’s setup guide.'],
       options: [
-        { value: 'openai-chat', label: 'Chat Completions' },
-        { value: 'openai-responses', label: 'Responses' },
+        {
+          value: 'openai-chat',
+          label: 'OpenAI-compatible chat',
+          hint: 'Uses the chat/completions endpoint',
+        },
+        {
+          value: 'openai-responses',
+          label: 'OpenAI Responses API',
+          hint: 'Uses the responses endpoint',
+        },
       ],
       escape: 'back',
     });
@@ -551,7 +572,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   ): Promise<string | undefined> => {
     const offers = await readOffers(ui.signal);
     ui.assertAdmitting();
-    const definition = offers.definitions.find((candidate) => candidate.id === id);
+    const definition =
+      offers.definitions.find((candidate) => candidate.id === id) ??
+      (offers.state === 'unconfigured' ? bundledProviderSetup(id) : undefined);
     if (definition !== undefined) return stage(definition, ui);
     if (
       offers.blockEditorial ||
@@ -565,31 +588,28 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     }
     const row = editorialDirectory().find((candidate) => candidate.id === id);
     if (row === undefined) return undefined;
-    const next = await ui.prompt.select({
+    await ui.prompt.select({
       message: row.name,
       details: [
         row.publishedModels === 0
           ? row.modelCount + ' records awaiting public review.'
           : row.publishedModels + ' models in the public directory.',
-        'A verified connection offer is unavailable. The manual wizard supports HTTPS Chat Completions and Responses.',
-        'Check the protocol and API base in the provider’s documentation before continuing.',
+        'Setup details are awaiting an approved catalog release.',
+        'Use a reviewed provider definition under Other options if you already have one.',
       ],
-      options: [
-        { value: 'back', label: 'Back to providers' },
-        { value: 'manual', label: 'Enter API details' },
-      ],
+      options: [{ value: 'back', label: 'Back to providers' }],
       initialValue: 'back',
       escape: 'back',
     });
-    return next === 'manual' ? addCustom(ui, row) : undefined;
+    return undefined;
   };
 
   const browseCatalog = async (ui: PortableProviderPrompt): Promise<string | undefined> => {
     ui.flow.busy('Reading the provider directory');
     const registered = new Set(list().map(({ name }) => name));
-    const entries = (await catalogRows(ui.signal)).filter(
-      ({ id }) => CustomProviderIdentitySchema.safeParse(id).success && !registered.has(id),
-    );
+    const entries = (await catalogRows(ui.signal))
+      .filter(({ id }) => CustomProviderIdentitySchema.safeParse(id).success && !registered.has(id))
+      .sort((first, second) => Number(second.ready) - Number(first.ready));
     ui.assertAdmitting();
     if (entries.length === 0) {
       ui.flow.note('All eligible catalog providers are already listed.');
@@ -604,10 +624,10 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         const text = query.trim().toLowerCase();
         const options = entries
           .filter(({ id, name }) => `${id} ${name}`.toLowerCase().includes(text))
-          .map(({ id, name, verified }) => ({
+          .map(({ id, name, ready }) => ({
             value: id,
             label: name,
-            hint: verified ? 'Signed catalog' : 'Catalog directory',
+            hint: ready ? 'Ready to connect' : 'Setup pending',
           }));
         const page = (offset: number) =>
           Promise.resolve({
@@ -620,13 +640,14 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         return page(0);
       },
     });
-    return typeof choice === 'string' ? connectFromCatalog(choice, ui) : undefined;
+    return typeof choice === 'string' ? choice : undefined;
   };
   const reviewRoute = async (
     provider: string,
     route: string,
     ui: PortableProviderPrompt,
-  ): Promise<void> => {
+    setup = false,
+  ): Promise<boolean> => {
     await preparePermissionState();
     ui.assertAdmitting();
     const registry = approvalRegistryState(directory);
@@ -634,7 +655,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     const snapshot = createProviderDraftStore(ports.db, ports.now).inspect(provider, route);
     if (snapshot === undefined || containsCredentialText(snapshot.draft.definition)) {
       ui.flow.note('The saved definition could not be reviewed.');
-      return;
+      return false;
     }
     const { draft, approval } = snapshot;
     const review = prepareProviderRouteReview(draft.definition, route, true);
@@ -642,19 +663,23 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       ui.flow.note(
         'Choose a public HTTPS or loopback route. Private routes require an operator policy.',
       );
-      return;
+      return false;
     }
     const source = review.authMode === 'none' ? 'none' : 'keychain';
     const { cols, rows } = ports.size();
     const pages = routeReviewPages(provider, review, Math.min(cols - 8, 76), rows - 3);
     if (pages === undefined) {
       ui.flow.note('Make the terminal larger to review the complete destination.');
-      return;
+      return false;
     }
     for (const [index, page] of pages.entries()) {
       const final = index === pages.length - 1;
       const choice = await ui.prompt.select({
-        message: final ? 'Approve this destination?' : 'Review the destination',
+        message: final
+          ? setup
+            ? `Connect to ${draft.definition.name}?`
+            : 'Approve this destination?'
+          : 'Review the destination',
         details: [
           ...page.trimEnd().split('\n'),
           ...(final
@@ -663,21 +688,26 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         ],
         initialValue: 'back',
         options: [
-          { value: 'back', label: 'Back' },
           final
-            ? { value: 'continue', label: 'Approve route', guarded: true }
+            ? {
+                value: 'continue',
+                label:
+                  setup && source === 'keychain' ? 'Continue to API key' : 'Approve connection',
+                guarded: true,
+              }
             : { value: 'continue', label: 'Next page' },
+          { value: 'back', label: 'Back' },
         ],
         escape: 'back',
       });
-      if (choice !== 'continue') return;
+      if (choice !== 'continue') return false;
     }
     await setImmediate();
     ui.assertAdmitting();
     const verifyRegistry = () => sameRegistry(registry, approvalRegistryState(directory));
     if (!verifyRegistry()) {
       ui.flow.note('The provider registry changed. Reopen this connection to review it.');
-      return;
+      return false;
     }
     const opened = openExistingRegistryWriter(join(directory, 'history.db'));
     try {
@@ -697,13 +727,15 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           sleep: (ms) => setTimeout(ms, undefined, { signal: ui.signal }),
         },
       );
+      const approved = decided.kind === 'approved' || decided.kind === 'unchanged';
       ui.flow.note(
-        decided.kind === 'approved' || decided.kind === 'unchanged'
+        approved
           ? source === 'none'
             ? 'Route approved.'
             : 'Route approved. Add its key to connect.'
           : 'The route could not be approved. Review the current definition and try again.',
       );
+      return approved;
     } finally {
       opened.sqlite.close();
     }
@@ -713,7 +745,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     provider: string,
     route: string,
     ui: PortableProviderPrompt,
-  ): Promise<void> => {
+  ): Promise<number | undefined> => {
     await preparePermissionState();
     ui.assertAdmitting();
     const policyFile = ports.env['RELAVIUM_PROVIDER_BINDING_POLICY'];
@@ -743,11 +775,16 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             ? `Saved ${result.models.length} account models.`
             : `Found ${result.models.length} account models without replacing the saved listing.`,
         );
+        return result.models.length;
       } else if (result.kind === 'unsupported') {
         ui.flow.note('This route has no supported list endpoint. Use the exact model ID.');
       } else {
         ui.flow.note(
-          'Account discovery could not finish. The last complete list is still available.',
+          result.reason === 'credential_refused'
+            ? 'The provider rejected this API key. Check the key and try again.'
+            : result.reason === 'permission_denied'
+              ? 'Check model access and any required terms in the provider account.'
+              : 'The provider could not list models. Try again from the saved connection.',
         );
       }
     } catch (error) {
@@ -760,6 +797,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             : 'The route could not be checked. Review the destination and its permissions.',
       );
     }
+    return undefined;
   };
 
   const chooseDefault = async (
@@ -1012,8 +1050,92 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     }
   };
 
-  const open = (choice: string, ui: PortableProviderPrompt) =>
+  const connectReviewedAccount = async (
+    provider: string,
+    ui: PortableProviderPrompt,
+  ): Promise<OnboardingDefaultResult | undefined> => {
+    const route = 'default';
+    const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
+    if (draft === undefined || !(await reviewRoute(provider, route, ui, true))) return undefined;
+    const keyUi = { ...ui, prompt: ui.atStep?.(1) ?? ui.prompt };
+    if (
+      draft.definition.auth.mode !== 'none' &&
+      !(await changePortableProviderKey(directory, provider, route, 'key', keyUi, true))
+    )
+      return undefined;
+    ui.flow.busy('Checking account models');
+    const count = await refreshRoute(provider, route, ui);
+    if (count === undefined) return undefined;
+    const canChoose =
+      draft.definition.models?.some(
+        ({ kind, capabilities }) => kind === 'chat' && capabilities?.streaming === true,
+      ) === true;
+    const finishPrompt = ui.atStep?.(2) ?? ui.prompt;
+    const next = await finishPrompt.select({
+      message: `${draft.definition.name} account connected`,
+      details: [
+        `${count} ${count === 1 ? 'model' : 'models'} available to this account.`,
+        ...(draft.definition.billing?.class === 'credits' && !canChoose
+          ? ['Chat setup requires approved credit pricing for this connection.']
+          : []),
+      ],
+      options: [
+        { value: 'done', label: 'Done' },
+        ...(canChoose ? [{ value: 'model', label: 'Choose a model for new chats' }] : []),
+      ],
+      escape: 'back',
+    });
+    return next === 'model'
+      ? chooseDefault(provider, route, { ...ui, prompt: finishPrompt })
+      : undefined;
+  };
+
+  const open = (initialChoice: string, ui: PortableProviderPrompt) =>
     safe(async () => {
+      let choice = initialChoice;
+      if (choice === PROVIDER_CONNECTION_OPTIONS) {
+        const selected = await ui.prompt.select({
+          message: 'Other connection options',
+          options: [
+            { value: ADD_CUSTOM_PROVIDER, label: 'Use a custom HTTPS address' },
+            { value: IMPORT_PROVIDER, label: 'Import a provider definition', hint: 'TOML or YAML' },
+            { value: REFRESH_CATALOG_DIRECTORY, label: 'Refresh the public catalog' },
+          ],
+          escape: 'back',
+        });
+        if (typeof selected !== 'string') return undefined;
+        choice = selected;
+      }
+      if (choice === BROWSE_CATALOG_PROVIDERS) {
+        const id = await browseCatalog(ui);
+        if (id === undefined) return undefined;
+        const provider = await connectFromCatalog(id, ui);
+        return provider === undefined ? undefined : connectReviewedAccount(provider, ui);
+      }
+      if (choice === MANAGE_PROVIDER_CONNECTIONS) {
+        const selected = await ui.prompt.select({
+          message: 'Saved connections',
+          options: list().map(({ name, displayName, routes, state }) => ({
+            value: name,
+            label: displayName,
+            hint:
+              state === 'enabled'
+                ? `${routes.length} ${routes.length === 1 ? 'route' : 'routes'}`
+                : state === 'disabled'
+                  ? 'Disabled'
+                  : 'Removed',
+          })),
+          escape: 'back',
+        });
+        if (typeof selected !== 'string') return undefined;
+        choice = selected;
+      }
+      if (choice === ADD_LOCAL_PROVIDER) {
+        const provider = await addLocal(ui);
+        if (provider === undefined || !(await reviewRoute(provider, 'default', ui)))
+          return undefined;
+        return chooseDefault(provider, 'default', ui);
+      }
       if (choice === REFRESH_CATALOG_DIRECTORY) {
         ui.flow.busy('Checking the public catalog directory');
         const mirror = ports.catalogMirror?.();
@@ -1041,15 +1163,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       const provider =
         choice === IMPORT_PROVIDER
           ? await importDefinition(ui)
-          : choice === ADD_LOCAL_PROVIDER
-            ? await addLocal(ui)
-            : choice === ADD_CUSTOM_PROVIDER
-              ? await addCustom(ui)
-              : choice === BROWSE_CATALOG_PROVIDERS
-                ? await browseCatalog(ui)
-                : choice.startsWith(CATALOG_PROVIDER_PREFIX)
-                  ? await connectFromCatalog(choice.slice(CATALOG_PROVIDER_PREFIX.length), ui)
-                  : choice;
+          : choice === ADD_CUSTOM_PROVIDER
+            ? await addCustom(ui)
+            : choice;
       if (provider === undefined || ui.signal.aborted) return;
       const connection = list().find(({ name }) => name === provider);
       if (connection === undefined) {
@@ -1061,8 +1177,8 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         options: [
           ...connection.routes.map((entry) => ({
             value: entry.id,
-            label: entry.id,
-            hint: `${connectionRouteLabel(entry.state)} · ${entry.protocol}`,
+            label: entry.id === 'default' ? 'Manage connection' : entry.id,
+            hint: connectionRouteLabel(entry.state),
           })),
           { value: '\u0000export', label: 'Export definition' },
           ...(connection.state === 'removed'
@@ -1126,5 +1242,5 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       return undefined;
     }, ui.flow);
 
-  return { list, catalogRows, open };
+  return { list, open };
 }

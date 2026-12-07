@@ -15,7 +15,12 @@ import { openSessionStore } from '../history/session-open.js';
 import { admitProviderRoute } from '../providers/approved-route.js';
 import { reviewedModelRateReader } from '../providers/route-spending.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
-import { ADD_LOCAL_PROVIDER, createPortableProviderSetup } from './portable-provider-setup.js';
+import { NATIVE_PROMPT_BACK } from '../render/tui/native-prompt-channel.js';
+import {
+  ADD_LOCAL_PROVIDER,
+  BROWSE_CATALOG_PROVIDERS,
+  createPortableProviderSetup,
+} from './portable-provider-setup.js';
 
 it
   .skipIf(process.platform === 'win32')
@@ -47,6 +52,7 @@ it
           ],
         }),
       );
+
       return;
     }
     if (req.method === 'POST' && req.url === '/v1/chat/completions') {
@@ -91,9 +97,7 @@ it
     const choices = [
       'manual',
       source === 'manual' ? 'manual' : 'read',
-      ...(source === 'hosted'
-        ? ['back']
-        : ['approve', 'default', 'review', 'continue', 'default', model, 'use']),
+      ...(source === 'hosted' ? ['back'] : ['approve', 'continue', model, 'use']),
     ];
     const notes: string[] = [];
     const answers = ['local-lab', base, ...(source === 'manual' ? [model, '32768', '2048'] : [])];
@@ -258,3 +262,76 @@ it
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+it.skipIf(process.platform === 'win32')(
+  'opens the masked EVREN key field directly after reviewing the catalog destination',
+  async () => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-catalog-connection-'));
+    const opened = openSessionStore(home);
+    const signal = new AbortController().signal;
+    const prompts: string[] = [];
+    try {
+      const flow: NativePromptFlow = {
+        begin: () => signal,
+        end: () => Promise.resolve(),
+        cancel: () => undefined,
+        note: () => undefined,
+        busy: () => undefined,
+        confirm: () => Promise.reject(new Error('Unexpected confirmation')),
+        text: () =>
+          Promise.reject(new Error('The catalog connection must supply the API settings')),
+        pick: async ({ load }) => {
+          const result = await load('evren', false, signal);
+          expect(result).toEqual({
+            options: [{ value: 'evren', label: 'EVREN', hint: 'Ready to connect' }],
+          });
+          return 'evren';
+        },
+        select: ({ message, details, options }) => {
+          prompts.push(message);
+          expect(details?.join('\n')).toContain('https://evren-llmapi.ssyz.org.tr:443/v1');
+          expect(options[0]).toMatchObject({
+            value: 'continue',
+            label: 'Continue to API key',
+            guarded: true,
+          });
+          return Promise.resolve('continue');
+        },
+        password: ({ message }) => {
+          prompts.push(message);
+          const inspected = createProviderDraftStore(opened.db).inspect('evren', 'default');
+          expect(inspected?.draft.definition).toMatchObject({
+            protocol: 'openai-chat',
+            base_url: 'https://evren-llmapi.ssyz.org.tr/v1',
+            billing: { class: 'credits' },
+          });
+          expect(inspected?.approval?.authority.credentialSource).toBe('keychain');
+          return Promise.resolve(NATIVE_PROMPT_BACK);
+        },
+      };
+      const setup = createPortableProviderSetup({
+        db: opened.db,
+        home,
+        cwd: home,
+        now: Date.now,
+        env: {},
+        providers: createProviderResolver({}, undefined, {
+          reviewedRoutes: { home, cwd: home },
+        }),
+        size: () => ({ cols: 80, rows: 24 }),
+        writeDefault: () =>
+          Promise.reject(new Error('An account connection cannot change the chat default')),
+      });
+      await setup.open(BROWSE_CATALOG_PROVIDERS, {
+        flow,
+        prompt: flow,
+        signal,
+        assertAdmitting: () => signal.throwIfAborted(),
+      });
+      expect(prompts).toEqual(['Connect to EVREN?', 'EVREN API key']);
+    } finally {
+      opened.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);

@@ -72,19 +72,25 @@ reach the same actions, including escape and recovery.
 
 ### Catalog directory and manual connection
 
-`/providers` lists built-in connections, operator connections and provider names
-from Relavium Catalog. Search matches provider name and ID. The shipped
-display directory works offline and identifies entries awaiting public
-review. **Refresh public directory** makes an explicit read of the catalog
-host. An installed trusted generation can supply reviewed connection offers.
-A directory-only entry provides the display name and reviewed model count.
-To connect it manually, use the provider's documentation to supply the
-protocol and HTTPS base, then review that destination before entering a key.
+`/providers` keeps the built-in connections and the actions for adding a
+provider or managing saved connections together. Choose **Add from catalog**
+to search by name or ID. Connection-ready entries appear before entries whose
+setup details are pending. The shipped directory works offline. **Other
+connection options → Refresh the public catalog** explicitly reads the
+configured catalog host.
 
-**Connect a public API** starts the same manual flow with a display name.
-Relavium assigns a local connection ID and asks for the API protocol and
-base URL. Use **Import a provider definition** when a reviewed definition
-already describes the routes or needs fields outside the guided flow.
+Choose a connection-ready provider, review the supplied destination and enter
+the API key in the masked field. Relavium checks account models and reports the
+result. The approved provider definition supplies the address and protocol.
+EVREN has a shipped setup template taken from the reviewed publisher definition
+for account setup before the signed profile is provisioned. Connection review,
+keychain custody and qualified pricing still apply. An installed signed
+catalog owns offers and withdrawals once its trust profile is provisioned.
+
+Under **Other connection options**, choose **Use a custom HTTPS address** to
+enter an API address and choose the connection type described by its setup
+guide. Relavium assigns the local connection ID from your display name.
+Choose **Import a provider definition** for a reviewed TOML or YAML file.
 
 ### Local server wizard
 
@@ -108,7 +114,8 @@ leaves streaming support unspecified, confirm the model supports streamed
 chat completions. The destination review identifies each model declared to run
 on the device without upstream charges. Adding another model calls for its own
 decision. You can keep its billing unverified while preparing the definition.
-Route approval, model selection and saving a default have their own confirmations.
+After the destination review, choose a model for new chats. Route approval and
+saving the default have their own confirmations.
 
 ### Connection state and focus
 

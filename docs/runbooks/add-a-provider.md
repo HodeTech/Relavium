@@ -1,9 +1,9 @@
 # Connect a provider in Relavium CLI
 
-Open Home and enter `/providers`. Use **Search the catalog** to find a provider by name or ID. **Refresh public directory** explicitly reads the current display directory. To use a custom endpoint, choose **Connect a public API** or **Connect a local server**. Use **Import a provider definition** for a reviewed TOML or YAML file, including providers with multiple routes.
+Open Home and enter `/providers`. Use **Add from catalog** to find a provider by name or ID, **Connect a local server** for a server running on this device, and **Manage saved connections** to revisit an existing account. **Other connection options** contains public catalog refresh, custom HTTPS addresses and TOML or YAML import.
 
 - A built-in connection provides its official API route. Select it and follow the prompt for the key.
-- A signed catalog offer stages the provider and its compatibility settings. Review the destination, then connect its key. A display-only entry guides you through manual setup with the API protocol and base URL from the provider's documentation.
+- A connection-ready catalog entry supplies the address and API protocol. Review the destination, add the key and check the account models. An entry marked **Setup pending** can be revisited after catalog approval. A reviewed definition can be imported separately when you already have one.
 - The local wizard looks for compatible servers on known loopback ports. Pick the running service or enter the loopback API base shown in its settings. Approve reading the installed model list or enter the model ID yourself. Supply context and output limits when the server omits them. Confirm on-device execution and absence of upstream charges for the selected model before treating it as unmetered.
 
 In the connection menu, use **Refresh account models** to see what your account lists. Verify the route, model, limits and displayed price in `/models` before choosing a default or switching a conversation. For the full UI and recovery paths, see [Provider and model management](../reference/cli/provider-and-model-management.md).
