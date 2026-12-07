@@ -351,6 +351,13 @@
       "when": 1796631142536,
       "tag": "0049_project_model_effort",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1796662884437,
+      "tag": "0050_provider_catalog_origin",
+      "breakpoints": true
     }
   ]
 }

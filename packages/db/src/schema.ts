@@ -130,6 +130,7 @@ export const providerDefinitionDrafts = sqliteTable(
     definitionJson: jsonText('definition_json').notNull(),
     definitionSha256: text('definition_sha256').notNull(),
     createdAt: epochMs('created_at').notNull(),
+    catalogManaged: integer('catalog_managed', { mode: 'boolean' }).notNull().default(false),
   },
   (t) => [
     check('provider_definition_drafts_schema_v1', sql`${t.schemaVersion} = 1`),

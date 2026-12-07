@@ -35,6 +35,7 @@ export interface ProviderDraft {
   readonly definitionSha256: string;
   readonly revision: number;
   readonly createdAt: string;
+  readonly catalogManaged: boolean;
 }
 
 export interface ProviderDraftVersion {
@@ -88,6 +89,7 @@ type ReconnectLifecycle = ProviderLifecycle & { readonly state: 'removed' | 'dis
 type DraftReplacementGuards = Pick<ApproveRouteGuards, 'assertAdmitting' | 'sleep'> & {
   readonly verifyRegistry: () => boolean;
   readonly reconnect?: ReconnectLifecycle;
+  readonly catalogManaged?: true;
 };
 
 // Canonical JSON can expand whitespace escapes from the bounded TOML or YAML.
@@ -144,6 +146,7 @@ function readDraft(row: DraftRow): ProviderDraft {
     definitionSha256: row.definitionSha256,
     revision: row.revision,
     createdAt: epochMsToIso(row.createdAt),
+    catalogManaged: row.catalogManaged,
   };
 }
 
@@ -241,6 +244,7 @@ const DRAFT_MIGRATION = 1796589842809;
 const ROUTE_APPROVAL_MIGRATION = 1796592989549;
 const OPERATOR_IDENTITY_MIGRATION = 1796606916883;
 const PROVIDER_LIFECYCLE_MIGRATION = 1796629773769;
+const CATALOG_ORIGIN_MIGRATION = 1796662884437;
 
 export type ProviderLifecycleState = 'enabled' | 'disabled' | 'removed';
 export interface ProviderLifecycle {
@@ -343,24 +347,42 @@ function hasApprovalTable(db: Db | TxDb): boolean {
   return false;
 }
 
-function hasDraftTable(db: Db | TxDb): boolean {
+function draftTableState(db: Db | TxDb): 'missing' | 'operator-only' | 'current' {
   if (!tableExists(db, 'provider_definition_drafts')) {
     if (tableExists(db, '__drizzle_migrations') && recordedMigration(db, DRAFT_MIGRATION))
       throw new ProviderDraftStorageError();
-    return false;
+    return 'missing';
   }
-  requireTableColumns(
-    db,
-    'provider_definition_drafts',
-    Object.values(getTableColumns(providerDefinitionDrafts)).map(({ name }) => name),
+  const names = new Set(
+    db
+      .all<{ name: string }>(sql`SELECT name FROM pragma_table_info('provider_definition_drafts')`)
+      .map(({ name }) => name),
   );
-  return true;
+  const originColumn = providerDefinitionDrafts.catalogManaged.name;
+  const required = Object.values(getTableColumns(providerDefinitionDrafts))
+    .map(({ name }) => name)
+    .filter((name) => name !== originColumn);
+  if (required.some((name) => !names.has(name))) throw new ProviderDraftStorageError();
+  if (names.has(originColumn)) return 'current';
+  if (tableExists(db, '__drizzle_migrations') && recordedMigration(db, CATALOG_ORIGIN_MIGRATION))
+    throw new ProviderDraftStorageError();
+  return 'operator-only';
 }
 
-function currentDraftRow(db: Db | TxDb, provider: string): DraftRow | undefined {
-  if (!hasDraftTable(db)) return undefined;
+function selectedDraftColumns(state: 'operator-only' | 'current') {
+  return state === 'current'
+    ? draftColumns
+    : { ...draftColumns, catalogManaged: sql<boolean>`0`.mapWith(() => false) };
+}
+
+function currentDraftRow(
+  db: Db | TxDb,
+  provider: string,
+  state = draftTableState(db),
+): DraftRow | undefined {
+  if (state === 'missing') return undefined;
   return db
-    .select(draftColumns)
+    .select(selectedDraftColumns(state))
     .from(providerDefinitionDrafts)
     .where(eq(providerDefinitionDrafts.providerId, provider))
     .get();
@@ -459,10 +481,9 @@ function prepareDraftWrite(
   db: Db,
   input: unknown,
   createdAt: number,
-  expected?: ProviderDraftVersion,
-  verifyRegistry?: () => boolean,
-  reconnect?: ReconnectLifecycle,
+  options?: Partial<DraftReplacementGuards> & { readonly expected?: ProviderDraftVersion },
 ): () => StageProviderDraftResult {
+  const { expected, verifyRegistry, reconnect, catalogManaged = false } = options ?? {};
   if (
     expected !== undefined &&
     (!Number.isSafeInteger(expected.revision) ||
@@ -483,7 +504,9 @@ function prepareDraftWrite(
     db.transaction(
       (tx): StageProviderDraftResult => {
         if (verifyRegistry?.() === false) return { kind: 'registry_changed' };
-        const existing = currentDraftRow(tx, providerId);
+        const table = draftTableState(tx);
+        if (catalogManaged && table !== 'current') throw new ProviderDraftStorageError();
+        const existing = currentDraftRow(tx, providerId, table);
         if (existing === undefined && expected !== undefined) return { kind: 'draft_not_found' };
         requireTableColumns(tx, 'llm_providers', ['id', 'name']);
         const legacy = tx
@@ -494,6 +517,7 @@ function prepareDraftWrite(
         if (legacy !== undefined) return { kind: 'legacy_provider' };
         if (existing !== undefined) {
           const draft = readDraft(existing);
+          if (draft.catalogManaged && !catalogManaged) return { kind: 'conflict' };
           const lifecycle = providerLifecycle(tx, providerId);
           if (
             reconnect === undefined
@@ -507,14 +531,22 @@ function prepareDraftWrite(
               expected.definitionSha256 !== draft.definitionSha256)
           )
             return { kind: 'conflict' };
-          if (reconnect === undefined && existing.definitionJson === definitionJson)
+          if (reconnect === undefined && existing.definitionJson === definitionJson) {
+            if (!draft.catalogManaged && catalogManaged) {
+              tx.update(providerDefinitionDrafts)
+                .set({ catalogManaged: true })
+                .where(eq(providerDefinitionDrafts.providerId, providerId))
+                .run();
+              return { kind: 'unchanged', draft: { ...draft, catalogManaged: true } };
+            }
             return { kind: 'unchanged', draft };
+          }
           if (expected === undefined) return { kind: 'conflict' };
           const revision = draft.revision + 1;
-          const settings = { revision, definitionJson, definitionSha256 };
+          const settings = { revision, definitionJson, definitionSha256, catalogManaged };
           const updated = readDraft({ ...existing, ...settings });
           tx.update(providerDefinitionDrafts)
-            .set(settings)
+            .set(table === 'current' ? settings : { revision, definitionJson, definitionSha256 })
             .where(eq(providerDefinitionDrafts.providerId, providerId))
             .run();
           if (reconnect !== undefined) {
@@ -540,9 +572,18 @@ function prepareDraftWrite(
           definitionJson,
           definitionSha256,
           createdAt,
+          catalogManaged,
         };
         const draft = readDraft(row);
-        tx.insert(providerDefinitionDrafts).values(row).run();
+        if (table === 'operator-only') {
+          tx.run(sql`
+            INSERT INTO provider_definition_drafts
+              (provider_id, schema_version, revision, definition_json, definition_sha256, created_at)
+            VALUES (${providerId}, ${row.schemaVersion}, 1, ${definitionJson}, ${definitionSha256}, ${createdAt})
+          `);
+        } else {
+          tx.insert(providerDefinitionDrafts).values(row).run();
+        }
         return { kind: 'created', draft };
       },
       { behavior: 'immediate' },
@@ -616,9 +657,10 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
     list() {
       return owned(() =>
         db.transaction((tx) => {
-          if (!hasDraftTable(tx)) return [];
+          const table = draftTableState(tx);
+          if (table === 'missing') return [];
           const drafts = tx
-            .select(draftColumns)
+            .select(selectedDraftColumns(table))
             .from(providerDefinitionDrafts)
             .orderBy(asc(providerDefinitionDrafts.providerId))
             .all()
@@ -783,8 +825,20 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
         return { kind: 'saved', lifecycle } as const;
       });
     },
-    stage(input: unknown): StageProviderDraftResult {
-      const attempt = prepareDraftWrite(db, input, now());
+    catalogManagedIds(): readonly string[] {
+      return owned(() =>
+        draftTableState(db) === 'current'
+          ? db
+              .select({ id: providerDefinitionDrafts.providerId })
+              .from(providerDefinitionDrafts)
+              .where(eq(providerDefinitionDrafts.catalogManaged, true))
+              .all()
+              .map(({ id }) => id)
+          : [],
+      );
+    },
+    stage(input: unknown, options?: { readonly catalogManaged: true }): StageProviderDraftResult {
+      const attempt = prepareDraftWrite(db, input, now(), options);
       return owned(() => withBusyRetry(attempt));
     },
     async replace(
@@ -792,14 +846,7 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
       expected: ProviderDraftVersion,
       guards: DraftReplacementGuards,
     ): Promise<StageProviderDraftResult> {
-      const attempt = prepareDraftWrite(
-        db,
-        input,
-        now(),
-        expected,
-        guards.verifyRegistry,
-        guards.reconnect,
-      );
+      const attempt = prepareDraftWrite(db, input, now(), { ...guards, expected });
       return withBusyRetryAsync(
         () => {
           guards.assertAdmitting?.();

@@ -105,8 +105,7 @@ export function createProviderObservationStore(db: Db) {
             sql`SELECT name FROM pragma_table_info(${table})`,
           );
           const found = new Set(columns.map((column) => column.name));
-          if (expected.some((column) => !found.has(column)))
-            throw new ProviderDraftStorageError();
+          if (expected.some((column) => !found.has(column))) throw new ProviderDraftStorageError();
         }
       });
     },
@@ -139,10 +138,10 @@ export function createProviderObservationStore(db: Db) {
       if (
         !Number.isSafeInteger(result.checkedAt) ||
         result.checkedAt < 0 ||
-        result.models.length > MAX_MODELS ||
-        (result.status === 'complete' && result.models.length === 0)
+        result.models.length > MAX_MODELS
       )
         throw new ProviderDraftStorageError();
+      // A catalog intersection can be complete with no matching model IDs.
       const complete = result.status === 'complete';
       const rows = complete
         ? result.models.map((value) => {

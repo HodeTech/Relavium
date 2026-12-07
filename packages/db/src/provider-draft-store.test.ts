@@ -43,6 +43,45 @@ async function withRegistry<T>(
 }
 
 describe('provider draft registry', () => {
+  it('keeps catalog provenance when the local definition is revised or reopened', async () => {
+    await withRegistry(async (left, right) => {
+      const first = createProviderDraftStore(left.db, now);
+      const second = createProviderDraftStore(right.db, now);
+      const initial = first.stage(proposal);
+      expect(initial).toMatchObject({ kind: 'created', draft: { catalogManaged: false } });
+      const catalog = second.stage(proposal, { catalogManaged: true });
+      if (catalog.kind !== 'unchanged') throw new Error('Expected the catalog draft.');
+      expect(first.catalogManagedIds()).toEqual([proposal.id]);
+      const revision = { ...proposal, name: 'Catalog revision' };
+      await expect(
+        first.replace(revision, catalog.draft, { verifyRegistry: () => true }),
+      ).resolves.toEqual({ kind: 'conflict' });
+      await expect(
+        first.replace(revision, catalog.draft, {
+          verifyRegistry: () => true,
+          catalogManaged: true,
+        }),
+      ).resolves.toMatchObject({ kind: 'updated', draft: { catalogManaged: true, revision: 2 } });
+      expect(second.get(proposal.id)?.catalogManaged).toBe(true);
+    });
+  });
+
+  it('can inspect a registry before the catalog provenance migration runs', async () => {
+    await withRegistry((left, right) => {
+      const writer = createProviderDraftStore(left.db, now);
+      expect(writer.stage(proposal).kind).toBe('created');
+      left.sqlite.exec('ALTER TABLE provider_definition_drafts DROP COLUMN catalog_managed');
+      left.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796662884437');
+      const reader = createProviderDraftStore(right.db, now);
+      expect(reader.get(proposal.id)).toMatchObject({ catalogManaged: false });
+      expect(reader.list()).toHaveLength(1);
+      expect(reader.catalogManagedIds()).toEqual([]);
+      runMigrations(left.db);
+      expect(writer.stage(proposal, { catalogManaged: true }).kind).toBe('unchanged');
+      expect(reader.catalogManagedIds()).toEqual([proposal.id]);
+    });
+  });
+
   it('keeps one canonical draft across two database connections without changing the active provider store', async () => {
     await withRegistry((left, right) => {
       const first = createProviderDraftStore(left.db, now);
@@ -223,6 +262,7 @@ describe('provider draft registry', () => {
       first.sqlite.exec('DROP TABLE provider_model_observations');
       first.sqlite.exec('DROP TABLE provider_discovery_refreshes');
       first.sqlite.exec('DROP TABLE operator_provider_identities');
+      first.sqlite.exec('ALTER TABLE provider_definition_drafts DROP COLUMN catalog_managed');
       first.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796606916883');
       const store = createProviderDraftStore(first.db, now);
       const staged = store.stage(proposal);
