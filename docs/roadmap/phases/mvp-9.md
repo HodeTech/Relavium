@@ -793,13 +793,17 @@ tracks provider-governed admission and account information for uncapped BYOK.
   published identity and capabilities.
 
 The EVREN catalog qualification authorizes text streaming and terminal token
-usage for the exact `gemma-4-31b` and `deepseek-v4.1-flash` deployments.
-The DeepSeek check completed its text stream and reported terminal usage
-under the same approved route. The other three listed EVREN deployments
-retain their metadata and need exact stream qualification. The bundled
-setup uses the reviewed Pages deployment selection with the new catalog
-source metadata. Public publication and production signed rate authority have
-their own release checks.
+usage for the exact `default` / `deepseek-v4.1-flash` deployment. The
+qualified stream retained visible text, a terminal finish and token usage.
+A separate bounded synthetic tool round trip also retained the explicit
+function call, matching result replay and final visible response. Gemma's
+historical stream and usage check lacks a retained visible-text observation;
+it and the other three EVREN deployments retain their metadata and await
+exact text-stream qualification. Current account access, the complete
+credit tariff and settlement are separate gates. The bundled setup uses the
+reviewed Pages deployment selection with the new catalog source metadata.
+Public publication and production signed rate authority have their own
+release checks.
 
 Retiring the legacy `unpriced_grant` binding and
 `route_unpriced_grants` table is a separate migration item. Before removing
@@ -823,6 +827,93 @@ and 120×30 in overlay and inline modes. A separate 80×24 test used an
 isolated loopback listing and verified that one explicit refresh persisted
 the account check. No real provider credential was used in these terminal
 tests.
+
+#### Exact deployment qualification checkpoint — 2026-12-07
+
+The publisher's dated inventory, `curation/qualification-2026-12-07.json`
+and accompanying Markdown report in `relavium-catalog`, enumerate 20
+providers, 25 declared routes and 145 exact deployments (24 routes with
+model rows). The checkpoint compares the official source URLs, listing and
+tariff scope independently. Public inventory matched all 51 IDs from three
+public feeds; all 137 deployments with price observations have a scoped
+tariff recheck, including changed advertisements. The eight unpriced rows
+retain explicit route or entitlement restrictions. These are not current
+account or execution proof. 101 deployments lack at least one numeric limit. The source normalizer
+produces 31 representable candidate price periods and holds 114
+deployments' prices; it does not admit account-specific charges. Four
+catalog corrections are in `27e3989`, `4364410`, `b87b49f` and
+`8e0cb62`. The later review records are `1a35cb1`, `5fcdc27`
+and `95d362d`, `eb0f139`, `8612d3c`. Bedrock lifecycle facts and
+the independently reviewed browser source projection are in `7efe695`
+and `53f59f4`: 24 Active and two Oregon Legacy deployments, whose
+2027-03-30 published EOL date is not an exact retirement instant. The
+separate exact EVREN tool-record changes are
+`0a20b4b`, `f104816` and `45be49b`.
+
+In Relavium, `135814913` and `a6c49e1ce` separate roster membership,
+account observation and execution admission. A previously resolved adapter
+rechecks the authorized current roster at spend preparation and immediately
+before dispatch. New narrower bounds, route/profile changes and retirement
+require review rather than silently sending with stale declarations.
+Packaged setup is generated in `a1060291d` from catalog `53f59f457` and
+the separately reviewed Pages commit `8716d454` (19 providers, 107
+deployment rows).
+Only EVREN DeepSeek V4.1 Flash has complete recorded exact stream
+qualification; 144 other deployments remain held at that boundary. The
+bundled native adapter continuity and independently approved local/private
+route rules are unchanged.
+
+Two independent catalog reviews (Sol and Terra) corrected route-specific
+identity and visible-text evidence requirements. Later lifecycle and
+tariff changes received Luna and Terra review. The independent Sol runtime
+review corrected retained-adapter dispatch authority and stale limits;
+a second Luna review and a separate Terra D64 sitting reported no further
+validated findings in the pinned correction range. Luna and Terra
+independently reviewed the final price inventory, Bedrock lifecycle
+evidence, browser projection and generated setup changes.
+
+On macOS, a compiled CLI keyboard run at 80×24 with a disposable home and
+loopback synthetic listing tested local connection, manual model entry,
+discovery and refresh, model and scope selection, catalog directory
+refresh, failed refresh with last-good listing, recovery and removal;
+custom HTTPS setup fields remained accessible. The controlled server
+received three model-list GET requests and no generation POST. Supported
+reasoning effort is covered by the model-host fixtures, not claimed from a
+live provider check. Catalog install and smaller-limit/stream withdrawal
+are exercised with signed fixtures and an already resolved adapter.
+
+No current key binding for the authorized live test accounts was available
+on recheck. No new authenticated or paid request was sent by this
+qualification audit. The dated inventory records the gaps by exact
+deployment. Stable publisher custody and access, account visibility and
+bounded feature-specific live tests, account tariff and settlement
+qualification, and the operational V7 release gates remain outstanding.
+The catalog Python checks passed 29/29, Node checks 42 passed and two
+skipped, runtime-contract fixtures 19 passed and one skipped, and
+typecheck and layout passed. The final staged candidate passed both pinned
+and exported runtime validators with identical 17,792-byte transfer
+bytes, SHA-256
+`93b8fb05de428b439f6ac48326b708547611916735cc792e71979956302e1cd7`.
+A local ephemeral synthetic root/publisher staging pack, verify, prepare,
+and publication-file comparison passed. The reviewed local browser source
+projection digest is
+`073d9c90276e1c3fc462f7aba7747d3899340653c4866eb3194d37e4cf0e488d`.
+There was no stable publication or remote branch push.
+
+The earlier runtime checkpoint passed all 28 lint/typecheck/test tasks
+with 32,856 CLI tests passed and 83 skipped. The later pinned integrated
+gate at `f6ce9801e` passed 32,854, skipped 83 and failed 14 CLI tests in
+six suites; other package tests passed. The failures covered one
+model-host effort selection assertion, two chat/Home timeout cases,
+nine SQLite partial-acquisition cases and two native filesystem/undo
+cases. A lower-concurrency rerun of the five non-picker suites' selected
+cases passed 19/19, and the final focused run including the full model-host
+suite, keyless journey, catalog install, setup, route discovery and
+credential route-key tests passed 192/192 across eleven suites. The final
+`lint typecheck build` gate passed all 21 tasks on the generated setup
+checkpoint `a1060291d`. The live CLI catalog status was `partial / unconfigured` on `stable`, with the
+shipped seed selected. Those reruns do not replace a clean integrated final-head gate. V7 remains
+open.
 
 #### Step 6 large local catalog measurements — 2026-12-07
 
