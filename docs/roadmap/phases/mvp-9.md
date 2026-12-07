@@ -792,6 +792,13 @@ tracks provider-governed admission and account information for uncapped BYOK.
   Keep discovery evidence and execution eligibility separate from the model's
   published identity and capabilities.
 
+The EVREN catalog qualification authorizes text streaming and terminal token
+usage for the exact `gemma-4-31b` deployment. Other listed EVREN deployments
+retain their metadata and need their own stream qualification. The bundled
+setup uses the reviewed Pages deployment selection with the new catalog
+source metadata. Public publication and production signed rate authority have
+their own release checks.
+
 Retiring the legacy `unpriced_grant` binding and
 `route_unpriced_grants` table is a separate migration item. Before removing
 them, inventory explicit grants, define the disposition of their audit
