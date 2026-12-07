@@ -45,6 +45,7 @@ export interface SdkNativeClose {
 
 class RequestLane implements SdkLaneLifetime {
   readonly work: McpWorkScope;
+  readonly assertDispatch: (() => void) | undefined;
   readonly #controller = new AbortController();
   readonly #target: Target;
   readonly #started: Promise<void>;
@@ -58,9 +59,10 @@ class RequestLane implements SdkLaneLifetime {
     onmessage: NonNullable<Transport['onmessage']>,
     onerror: NonNullable<Transport['onerror']>,
     onCleanupError: (error: unknown) => void,
-    readonly assertDispatch?: () => void,
+    assertDispatch?: () => void,
   ) {
     this.work = parent.fork();
+    this.assertDispatch = assertDispatch;
     this.#onCleanupError = onCleanupError;
     let target: Target | undefined;
     try {
