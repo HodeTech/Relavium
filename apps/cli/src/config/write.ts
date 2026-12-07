@@ -205,16 +205,15 @@ export class ConfigRevisionChangedError extends ConfigError {
 }
 
 export class McpRegistrationRestrictedError extends ConfigError {
-  constructor(
-    target: string,
-    readonly attachmentDisposition: 'suspended' | 'withdrawn',
-    cause: unknown,
-  ) {
+  readonly attachmentDisposition: 'suspended' | 'withdrawn';
+
+  constructor(target: string, attachmentDisposition: 'suspended' | 'withdrawn', cause: unknown) {
     super(
       target,
       'Registration save failed after MCP authority was ' + attachmentDisposition + '.',
       { cause },
     );
+    this.attachmentDisposition = attachmentDisposition;
   }
 }
 
