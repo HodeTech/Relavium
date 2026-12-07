@@ -125,6 +125,23 @@ describe('catalog-backed execution qualification', () => {
     ).toBe(false);
   });
 
+  it('retains published lifecycle facts without admitting the Bedrock deployments', () => {
+    const definitions = bundledProviderDefinitions();
+    const bedrock = definitions.find(({ id }) => id === 'amazon-bedrock');
+    expect(bedrock?.models).toHaveLength(26);
+    const deprecated = (bedrock?.models ?? [])
+      .filter(({ status }) => status === 'deprecated')
+      .map(({ id, route }) => [route ?? 'default', id]);
+    expect(deprecated).toEqual([
+      ['default', 'mistral.devstral-2-123b'],
+      ['default', 'qwen.qwen3-coder-480b-a35b-v1:0'],
+    ]);
+    expect(bedrock?.models?.filter(({ status }) => status === 'active')).toHaveLength(24);
+    expect(bedrock?.models?.every(({ capabilities }) => capabilities?.streaming !== true)).toBe(
+      true,
+    );
+  });
+
   it('bundles only the exact stream-qualified public deployment, retaining the other rows', () => {
     const definitions = bundledProviderDefinitions();
     const streamable = definitions.flatMap((definition) =>

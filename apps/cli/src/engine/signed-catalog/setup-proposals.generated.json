@@ -1,12 +1,12 @@
 {
-  "sourceCommit": "5fcdc2706bb57a82cab74da875d4631212d55f19",
+  "sourceCommit": "53f59f4578fe82ab135e7611c11f479aac6f590e",
   "publicationCommit": "8716d454ac2344673428f3c50dd834646750b6f1",
   "toolQualifications": [
     {
       "provider": "evren",
       "route": "default",
       "model": "deepseek-v4.1-flash",
-      "sourceCommit": "5fcdc2706bb57a82cab74da875d4631212d55f19"
+      "sourceCommit": "53f59f4578fe82ab135e7611c11f479aac6f590e"
     }
   ],
   "providers": [
@@ -100,7 +100,8 @@
           },
           "id": "deepseek.v3.2",
           "kind": "chat",
-          "name": "DeepSeek V3.2"
+          "name": "DeepSeek V3.2",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -126,7 +127,8 @@
               "xhigh",
               "max"
             ]
-          }
+          },
+          "status": "active"
         },
         {
           "capabilities": {
@@ -140,7 +142,8 @@
           "id": "google.gemma-4-26b-a4b",
           "kind": "chat",
           "name": "Gemma 4 26B-A4B",
-          "route": "mantle-openai-chat"
+          "route": "mantle-openai-chat",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -154,7 +157,8 @@
           "id": "google.gemma-4-31b",
           "kind": "chat",
           "name": "Gemma 4 31B",
-          "route": "mantle-openai-chat"
+          "route": "mantle-openai-chat",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -164,7 +168,8 @@
           },
           "id": "minimax.minimax-m2.5",
           "kind": "chat",
-          "name": "MiniMax M2.5"
+          "name": "MiniMax M2.5",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -174,7 +179,8 @@
           },
           "id": "mistral.devstral-2-123b",
           "kind": "chat",
-          "name": "Devstral 2 123B"
+          "name": "Devstral 2 123B",
+          "status": "deprecated"
         },
         {
           "capabilities": {
@@ -185,7 +191,8 @@
           },
           "id": "mistral.mistral-large-3-675b-instruct",
           "kind": "chat",
-          "name": "Mistral Large 3"
+          "name": "Mistral Large 3",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -196,7 +203,8 @@
           },
           "id": "nvidia.nemotron-super-3-120b",
           "kind": "chat",
-          "name": "Nemotron 3 Super 120B"
+          "name": "Nemotron 3 Super 120B",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -214,7 +222,8 @@
               "medium",
               "high"
             ]
-          }
+          },
+          "status": "active"
         },
         {
           "capabilities": {
@@ -232,7 +241,8 @@
               "medium",
               "high"
             ]
-          }
+          },
+          "status": "active"
         },
         {
           "capabilities": {
@@ -243,7 +253,8 @@
           },
           "id": "qwen.qwen3-coder-480b-a35b-v1:0",
           "kind": "chat",
-          "name": "Qwen3 Coder 480B A35B Instruct"
+          "name": "Qwen3 Coder 480B A35B Instruct",
+          "status": "deprecated"
         },
         {
           "capabilities": {
@@ -254,7 +265,8 @@
           "id": "qwen.qwen3-coder-next",
           "kind": "chat",
           "name": "Qwen3 Coder Next",
-          "route": "mantle-chat"
+          "route": "mantle-chat",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -274,7 +286,8 @@
               "max"
             ]
           },
-          "route": "messages"
+          "route": "messages",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -294,7 +307,8 @@
               "max"
             ]
           },
-          "route": "messages"
+          "route": "messages",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -314,7 +328,8 @@
               "max"
             ]
           },
-          "route": "messages"
+          "route": "messages",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -334,7 +349,8 @@
               "max"
             ]
           },
-          "route": "messages"
+          "route": "messages",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -353,7 +369,8 @@
               "xhigh",
               "max"
             ]
-          }
+          },
+          "status": "active"
         },
         {
           "capabilities": {
@@ -372,7 +389,8 @@
               "xhigh",
               "max"
             ]
-          }
+          },
+          "status": "active"
         },
         {
           "capabilities": {
@@ -389,7 +407,8 @@
             "max_output_tokens": 128000
           },
           "name": "GPT-5.6 Terra",
-          "route": "responses"
+          "route": "responses",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -406,7 +425,8 @@
             "max_output_tokens": 128000
           },
           "name": "GPT-6 Astra",
-          "route": "responses"
+          "route": "responses",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -433,7 +453,8 @@
               "max"
             ]
           },
-          "route": "responses"
+          "route": "responses",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -460,7 +481,8 @@
               "max"
             ]
           },
-          "route": "responses"
+          "route": "responses",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -476,7 +498,8 @@
             "max_output_tokens": 131072
           },
           "name": "GPT-6.1 Sol",
-          "route": "responses"
+          "route": "responses",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -488,7 +511,8 @@
           "limits": {
             "context_tokens": 524288
           },
-          "name": "Grok 4.7"
+          "name": "Grok 4.7",
+          "status": "active"
         },
         {
           "capabilities": {
@@ -508,7 +532,8 @@
               "xhigh",
               "max"
             ]
-          }
+          },
+          "status": "active"
         },
         {
           "capabilities": {
@@ -526,7 +551,8 @@
               "high",
               "highest"
             ]
-          }
+          },
+          "status": "active"
         }
       ],
       "name": "Amazon Bedrock (US West Oregon)",
