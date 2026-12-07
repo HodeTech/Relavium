@@ -75,54 +75,93 @@ export function contradictoryTerminalUsage(evidence: UsageEvidence): UsageEviden
   return ownUsageEvidence({ kind: 'partial', known, reason: 'contradictory_fields' });
 }
 
-/** A competing receipt needs at least one independently valid, disagreeing quantity. */
-export function terminalUsageConflicts(
-  previous: UsageEvidence,
-  next: UsageEvidence,
+type TerminalUsageReport = KnownUsageQuantities & {
+  readonly grossInput?: number;
+  readonly totalTokens?: number;
+};
+
+function verifyOpenAiTotal(
+  observation: Observation,
+  reportedTotal: number | undefined,
+  gross: number | undefined,
+  cache: number | undefined,
+  regular: number | undefined,
+  output: number | undefined,
+): void {
+  if (reportedTotal === undefined) return;
+  const splitMinimum = observation.sum(cache ?? 0, regular ?? 0);
+  if (splitMinimum === undefined) return;
+  const input = gross ?? splitMinimum;
+  const minimum = observation.sum(input, output ?? 0);
+  if (
+    minimum !== undefined &&
+    (reportedTotal < minimum ||
+      ((gross !== undefined || (cache !== undefined && regular !== undefined)) &&
+        output !== undefined &&
+        reportedTotal !== minimum))
+  )
+    observation.contradiction();
+}
+
+/** Keep aggregate counters separate from the disjoint quantities used for charging. */
+export function terminalOpenAiUsage(
+  evidence: UsageEvidence,
   raw: unknown,
   protocol: 'chat' | 'responses',
-): boolean {
+): TerminalUsageReport | undefined {
   if (
-    previous.kind === 'missing' ||
-    (next.kind !== 'complete' &&
-      (next.reason === 'invalid_fields' || next.reason === 'contradictory_fields'))
+    evidence.kind !== 'complete' &&
+    (evidence.reason === 'invalid_fields' || evidence.reason === 'contradictory_fields')
   )
-    return false;
-  // Gross input and total are comparable to a complete receipt even when the
-  // second receipt cannot prove the disjoint quantities needed for charging.
-  const prefix = protocol === 'chat' ? 'prompt' : 'input';
+    return undefined;
+  const prefix = protocol === 'responses' ? 'input' : 'prompt';
   const count = new Observation();
   const gross = count.count(field(raw, prefix + '_tokens'));
-  const cache = count.count(field(field(raw, prefix + '_tokens_details'), 'cached_tokens'));
+  const declaredCache = count.count(field(field(raw, prefix + '_tokens_details'), 'cached_tokens'));
   const output = count.count(
-    field(raw, protocol === 'chat' ? 'completion_tokens' : 'output_tokens'),
+    field(raw, protocol === 'responses' ? 'output_tokens' : 'completion_tokens'),
   );
   const total = count.count(field(raw, 'total_tokens'));
-  if (
-    count.reason !== undefined ||
-    (total !== undefined && ((gross ?? 0) > total || (output ?? 0) > total))
-  )
-    return false;
-  if (previous.kind === 'complete' && previous.usage.cacheReadTokens !== undefined) {
-    const priorCache = previous.usage.cacheReadTokens;
-    const priorGross = previous.usage.inputTokens + priorCache;
-    const priorTotal = priorGross + previous.usage.outputTokens;
-    if (
-      (cache !== undefined && cache !== priorCache) ||
-      (gross !== undefined && Number.isSafeInteger(priorGross) && gross !== priorGross) ||
-      (total !== undefined && Number.isSafeInteger(priorTotal) && total !== priorTotal)
-    )
-      return true;
-  }
-  if (next.kind === 'missing') return false;
-  const before = previous.kind === 'complete' ? previous.usage : previous.known;
-  const after = next.kind === 'complete' ? next.usage : next.known;
+  const known =
+    evidence.kind === 'complete'
+      ? evidence.usage
+      : evidence.kind === 'partial'
+        ? evidence.known
+        : {};
+  const cache = known.cacheReadTokens ?? declaredCache;
+  verifyOpenAiTotal(count, total, gross, cache, known.inputTokens, output);
+  const grossInput =
+    gross ??
+    (known.inputTokens === undefined || cache === undefined
+      ? undefined
+      : count.sum(known.inputTokens, cache));
+  const totalTokens =
+    total ??
+    (grossInput === undefined || output === undefined ? undefined : count.sum(grossInput, output));
+  if (count.reason !== undefined) return undefined;
+  const report = {
+    ...known,
+    ...(cache === undefined ? {} : { cacheReadTokens: cache }),
+    ...(grossInput === undefined ? {} : { grossInput }),
+    ...(totalTokens === undefined ? {} : { totalTokens }),
+  };
+  return Object.keys(report).length === 0 ? undefined : report;
+}
+
+/** A competing receipt needs at least one independently valid, disagreeing quantity. */
+export function terminalUsageConflicts(
+  before: TerminalUsageReport | undefined,
+  after: TerminalUsageReport | undefined,
+): boolean {
+  if (before === undefined || after === undefined) return false;
   for (const meter of [
     'inputTokens',
     'outputTokens',
     'cacheReadTokens',
     'cacheWriteTokens',
     'reasoningTokens',
+    'grossInput',
+    'totalTokens',
   ] as const) {
     if (before[meter] !== undefined && after[meter] !== undefined && before[meter] !== after[meter])
       return true;
@@ -291,16 +330,8 @@ export function openAiUsage(
       unit: 'count' as const,
     });
   if (media.length > 0) o.known.mediaUnits = media;
-  if (validateNativeTotal) {
-    const total = o.count(field(raw, 'total_tokens'));
-    if (
-      total !== undefined &&
-      gross !== undefined &&
-      output !== undefined &&
-      o.sum(gross, output) !== total
-    )
-      o.contradiction();
-  }
+  if (validateNativeTotal)
+    verifyOpenAiTotal(o, o.count(field(raw, 'total_tokens')), gross, hit, miss, output);
   return o.finish(
     validSplit &&
       hit !== undefined &&
@@ -374,10 +405,7 @@ export function responsesUsage(
       disjoint = true;
     }
   }
-  if (input !== undefined && output !== undefined) {
-    const expected = observation.sum(input, output);
-    if (total !== undefined && expected !== total) observation.contradiction();
-  }
+  verifyOpenAiTotal(observation, total, input, cache, observation.known.inputTokens, output);
   return observation.finish(
     disjoint &&
       (!applicable.thinking || reasoning !== undefined) &&

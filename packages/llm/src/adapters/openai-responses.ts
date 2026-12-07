@@ -23,6 +23,7 @@ import {
 import {
   contradictoryTerminalUsage,
   responsesUsage,
+  terminalOpenAiUsage,
   terminalUsageConflicts,
   usageApplicability,
 } from './native-usage.js';
@@ -640,6 +641,7 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
         return retiringStream(async function* (setWork) {
           let work: ProviderInvocationWork | undefined;
           let terminal: LlmResult | undefined;
+          let terminalReport: ReturnType<typeof terminalOpenAiUsage>;
           let usage: UsageEvidence | undefined;
           const output = new ProviderOutputGuard(binding.id);
           try {
@@ -681,14 +683,8 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
                         output,
                         status !== 'failed',
                       );
-                      if (
-                        terminalUsageConflicts(
-                          terminal.usage,
-                          candidate,
-                          replay.data.usage,
-                          'responses',
-                        )
-                      )
+                      const report = terminalOpenAiUsage(candidate, replay.data.usage, 'responses');
+                      if (terminalUsageConflicts(terminalReport, report))
                         usage = contradictoryTerminalUsage(terminal.usage);
                     }
                   }
@@ -759,6 +755,11 @@ export function createOpenAiResponsesAdapter(binding: ResponsesBinding): LlmProv
                   );
                   output.assertClean(confirmed.usage);
                   usage = confirmed.usage;
+                  terminalReport = terminalOpenAiUsage(
+                    confirmed.usage,
+                    frame.success ? frame.data.usage : undefined,
+                    'responses',
+                  );
                   terminal = confirmed;
                 }
               }

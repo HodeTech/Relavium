@@ -18,6 +18,7 @@ import {
   missingUsage,
   openAiUsage,
   retainUsageObservation,
+  terminalOpenAiUsage,
   terminalUsageConflicts,
   usageApplicability,
 } from './native-usage.js';
@@ -466,7 +467,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
           let work: ProviderInvocationWork | undefined;
           let usage = missingUsage();
           let finalUsage: UsageEvidence | undefined;
-          let finalRawUsage: unknown;
+          let finalReport: ReturnType<typeof terminalOpenAiUsage>;
           const output = new ProviderOutputGuard(binding.id);
           try {
             const { req, body } = requestPayload(request, binding, true);
@@ -484,13 +485,8 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
             const fold = new ChatFold(binding, req);
             const recordTerminalUsage = (raw: unknown, mayConfirm = true) => {
               const candidate = chatUsage(raw, binding, req, true, output);
-              if (
-                finalUsage !== undefined &&
-                (terminalUsageConflicts(finalUsage, candidate, raw, 'chat') ||
-                  (candidate.kind === 'complete' &&
-                    finalUsage.kind !== 'complete' &&
-                    terminalUsageConflicts(candidate, finalUsage, finalRawUsage, 'chat')))
-              ) {
+              const report = terminalOpenAiUsage(candidate, raw, 'chat');
+              if (finalUsage !== undefined && terminalUsageConflicts(finalReport, report)) {
                 usage = contradictoryTerminalUsage(finalUsage);
                 throw routeCallError(
                   binding.id,
@@ -505,7 +501,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
               )
                 return;
               finalUsage = candidate;
-              finalRawUsage = raw;
+              finalReport = report ?? finalReport;
               usage = retainUsageObservation(usage, candidate);
             };
             let sawDone = false;
