@@ -43,6 +43,8 @@ import {
 } from './frame-model.js';
 import type { OpeningKey } from './opening-guard.js';
 
+const TEXT_ENTRY_LIMIT = 4096;
+
 /** A letter key the step lists, and what it does (`[r] again`). */
 export interface PopupControl {
   /** One lower-case letter or digit. */
@@ -382,13 +384,14 @@ export interface PopupNumericEntry {
 }
 
 export function withEntry(frame: PopupFrame, index: number, entry: PopupNumericEntry): PopupFrame {
+  const limit = frame.spec.steps[index]?.textEntry === true ? TEXT_ENTRY_LIMIT : 32;
   return {
     ...frame,
     steps: frame.steps.map((state, at) =>
       at === index
         ? {
             ...state,
-            filter: entry.value.slice(0, 32),
+            filter: entry.value.slice(0, limit),
             replaceEntry: true,
             ...(entry.min === undefined || entry.max === undefined
               ? {}
@@ -1021,7 +1024,7 @@ export function foldPopupAction(
         spec.integerEntry === true && (text.length > 32 || /[^0-9]/u.test(text))
           ? 'Invalid input'
           : spec.textEntry === true
-            ? text.slice(0, 4096)
+            ? text.slice(0, TEXT_ENTRY_LIMIT)
             : text,
       );
     }

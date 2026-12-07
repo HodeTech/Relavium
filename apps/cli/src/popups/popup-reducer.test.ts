@@ -18,6 +18,7 @@ import {
   reducePopupKey,
   visibleRows,
   withContent,
+  withEntry,
   type PopupFrame,
   type PopupKey,
   type PopupSpec,
@@ -51,6 +52,16 @@ function stateOf(fold: ReturnType<typeof press>): PopupFrame {
   if (fold.kind !== 'frame') throw new Error(`expected a frame, got ${fold.kind}`);
   return fold.frame;
 }
+
+it('prefills a full text alias while retaining the numeric entry bound', () => {
+  const alias = 'reviewed-model-'.repeat(8);
+  const text = openFrame(spec([step({ textEntry: true })]), 1);
+  const numeric = openFrame(spec([step({ integerEntry: true })]), 2);
+  expect(currentStep(withEntry(text, 0, { value: alias })).state.filter).toBe(alias);
+  expect(currentStep(withEntry(numeric, 0, { value: '7'.repeat(128) })).state.filter).toBe(
+    '7'.repeat(32),
+  );
+});
 
 describe('opening', () => {
   it('opens on the first step, on the CURRENT value a step names, so a bare Enter changes nothing', () => {
