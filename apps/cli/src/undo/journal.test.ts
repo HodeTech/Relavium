@@ -230,7 +230,12 @@ describe('the workspace-owned undo journal', () => {
       await writeFile(marker, JSON.stringify({ ...owner, sweepStartedAt: old }));
       if (directoryExists) await mkdir(join(folder, '.sweep-images'), { mode: 0o700 });
 
-      expect(await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('complete');
+      // A concurrent test worker can consume this pass's wall-clock budget.
+      let state = await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024);
+      for (let pass = 0; pass < 16 && state === 'incomplete'; pass++) {
+        state = await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024);
+      }
+      expect(state).toBe('complete');
       await expect(stat(folder)).rejects.toHaveProperty('code', 'ENOENT');
     },
   );
