@@ -733,6 +733,8 @@ export interface RunHistoryStore extends Pick<
 > {
   /** One-run host attestation after successful admission of the exact frozen effective graph. */
   armCatalogAdmission: (admission: RunCatalogAdmission) => void;
+  /** Persist the exact authenticated MCP ceiling with the initial run row. */
+  armMcpNetworkBindings: (bindings: ReadonlyMap<string, string>) => void;
   resolveWorkflowId: (slug: string) => Promise<string>;
   /** Structurally the core `RunStore.persistEvent`; `ctx` carries ADR-0078 §2's compare-and-append guard. */
   persistEvent: (event: RunEvent, ctx?: DurableWriteContext) => Promise<void>;
@@ -1370,6 +1372,19 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
   }
   let armedAdmission: ArmedAdmission | undefined;
   let creationAttempted = false;
+  let triggerMetadata: string | undefined;
+
+  const armMcpNetworkBindings = (bindings: ReadonlyMap<string, string>): void => {
+    if (
+      creationAttempted ||
+      triggerMetadata !== undefined ||
+      bindings.size === 0 ||
+      bindings.size > 512 ||
+      [...bindings].some(([name, version]) => name === '' || !/^[a-f0-9]{64}$/u.test(version))
+    )
+      throw new RunAdmissionContractError('The workflow’s MCP launch evidence is unavailable.');
+    triggerMetadata = JSON.stringify({ mcpNetworkBindingsV1: [...bindings] });
+  };
 
   const armCatalogAdmission = (admission: RunCatalogAdmission): void => {
     if (
@@ -1414,6 +1429,8 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
   // retried as an unmarked historical run on this store instance.
   const creationAdmission = (event: RunEvent): ArmedAdmission | undefined => {
     if (event.type !== 'run:started') return undefined;
+    if (triggerMetadata !== undefined && (creationAttempted || event.sequenceNumber !== 0))
+      throw new RunAdmissionContractError('The workflow’s MCP launch evidence is unavailable.');
     if (
       armedAdmission !== undefined &&
       (creationAttempted ||
@@ -1535,6 +1552,7 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
           status: 'running',
           executionMode: event.executionMode,
           triggerType: 'manual',
+          ...(triggerMetadata === undefined ? {} : { triggerMetadata }),
           inputJson: JSON.stringify(event.inputs),
           projectRoot: admission === undefined ? (deps.projectRoot ?? null) : admission.projectRoot,
           startedAt: ts,
@@ -1901,6 +1919,7 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
 
   return {
     armCatalogAdmission,
+    armMcpNetworkBindings,
     resolveWorkflowId: (slug) => {
       const find = (): string | undefined =>
         db
@@ -2633,6 +2652,8 @@ export interface RunResumeSnapshot {
   readonly catalogAdmissionVersion: number | null;
   /** Persisted-only private authority ceiling; validate before relying on it, never treat it as a grant. */
   readonly privateAuthorityBindingJson: string | null;
+  /** Host launch evidence, persisted with the frozen definition. */
+  readonly triggerMetadata?: string;
 }
 
 /**
@@ -2655,6 +2676,7 @@ export function loadRunSnapshot(db: Db, runId: string): RunResumeSnapshot | unde
       projectRoot: runs.projectRoot,
       catalogAdmissionVersion: runs.catalogAdmissionVersion,
       privateAuthorityBindingJson: runs.privateAuthorityBindingJson,
+      triggerMetadata: runs.triggerMetadata,
     })
     .from(runs)
     .where(and(eq(runs.id, runId), isNull(runs.deletedAt)))
@@ -2667,5 +2689,6 @@ export function loadRunSnapshot(db: Db, runId: string): RunResumeSnapshot | unde
         projectRoot: row.projectRoot,
         catalogAdmissionVersion: row.catalogAdmissionVersion,
         privateAuthorityBindingJson: row.privateAuthorityBindingJson,
+        ...(row.triggerMetadata === '{}' ? {} : { triggerMetadata: row.triggerMetadata }),
       };
 }

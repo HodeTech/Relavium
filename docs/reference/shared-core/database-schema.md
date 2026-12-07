@@ -586,7 +586,7 @@ nor normalized to evade its exact identity comparison.
 | `status` | TEXT | NOT NULL DEFAULT `'pending'` — `CHECK (status IN ('pending','running','paused','completed','failed','cancelled'))` |
 | `execution_mode` | TEXT | NOT NULL DEFAULT `'local'` — `CHECK (execution_mode IN ('local','cloud','managed'))`; which mode the run used (cost/billing attribution + history) |
 | `trigger_type` | TEXT | NOT NULL DEFAULT `'manual'`, no CHECK. The run-history store writes `'manual'` on every run it inserts; no writer records another value yet. The other trigger types the [workflow YAML spec](../contracts/workflow-yaml-spec.md#triggers) declares (`file_change`, `mcp_call`, and the Phase-2 `webhook` and `schedule`) are the values a trigger-started run would carry. |
-| `trigger_metadata` | TEXT (JSON) | NOT NULL DEFAULT `'{}'` |
+| `trigger_metadata` | TEXT (JSON) | NOT NULL DEFAULT `'{}'` — authenticated workflow launches also record a versioned set of registration names and non-secret binding witnesses as the resume ceiling |
 | `input_json` | TEXT (JSON) | NOT NULL DEFAULT `'{}'` |
 | `output_json` | TEXT (JSON) | NULL |
 | `error_json` | TEXT (JSON) | NULL |
@@ -866,7 +866,6 @@ These columns exist in the DDL and **nothing writes them**; a row always holds t
 | `step_executions.cached_tokens` | `0` | nowhere: neither `node:completed.tokensUsed` nor `cost:attempt_settled` carries a cached-token count |
 | `run_costs.model_id` | `NULL` | the event's raw provider string cannot become a catalog id here; the `cost:attempt_settled` event carries the model |
 | `runs.workflow_path` | `NULL` | the run's frozen snapshot and `project_root` |
-| `runs.trigger_metadata` | `'{}'` | nowhere |
 
 `runs.trigger_type` is deliberately not in this list: the store writes it, always as `'manual'`, when `run:started` inserts the run (`applyDerived`), and no other trigger exists before Phase 2.
 
