@@ -73,6 +73,16 @@ or a partial source refresh. Price evidence and correction entries are
 append-only. The common output remains independent of a user's active
 models or credentials.
 
+Export the publisher contract from a reviewed Relavium checkout with
+`node tools/model-catalog/export-contract.mjs <new-output-directory>`.
+The export includes the Draft 2020-12 schema, a standalone validator that
+uses the client's exact record checks and positive and negative compatibility
+cases. The command prints the SHA-256 of `contract.json`, which names and
+hashes each artifact. Confer that digest separately through the approved
+release record before using the contract in the publisher. The publisher
+checks it before loading executable validation code, checks the schema
+and cases, and records the contract digest alongside the validated bundle.
+
 Provide a publisher check mode and a build mode over the same implementation
 and checked-in fixtures. A drift job consumes permitted machine-readable
 sources, computes candidate changes and opens a bounded reviewed queue.
