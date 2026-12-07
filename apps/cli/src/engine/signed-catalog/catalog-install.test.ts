@@ -229,6 +229,7 @@ async function withCatalog<T>(
   exercise: (
     ctx: CatalogInstallContext,
     publisher: ReturnType<typeof stagingPublisher>,
+    client: ReturnType<typeof createClient>,
   ) => Promise<T>,
 ): Promise<T> {
   const client = createClient(':memory:');
@@ -245,6 +246,7 @@ async function withCatalog<T>(
         signal: new AbortController().signal,
       },
       publisher,
+      client,
     );
   } finally {
     client.sqlite.close();
@@ -599,6 +601,29 @@ describe('verified catalog install', () => {
       expect(view?.bundle.providers[0]?.models?.[0]?.id).toBe('Lab/Model');
       expect(openCatalogExchange(await exportInstalledCatalog(ctx))).toMatchObject({
         manifest: generation.manifest,
+      });
+    });
+  });
+
+  it('records provider scope when an earlier verified installation is pinned', async () => {
+    await withCatalog(async (ctx, publisher, client) => {
+      const prior = publisher.generation(1);
+      const selected = await installOfflineCatalog(ctx, prior.offline);
+      await installOfflineCatalog(ctx, publisher.generation(2).offline);
+      client.sqlite
+        .prepare('UPDATE signed_catalog_receipts SET provider_scope_recorded = 0 WHERE sha256 = ?')
+        .run(selected.manifestSha256);
+      expect(ctx.store.providerScopeRecorded(ctx.policy.channel, selected.manifestSha256)).toBe(
+        false,
+      );
+      await pinInstalledCatalog(ctx, selected.manifestSha256);
+      expect(ctx.store.providerScopeRecorded(ctx.policy.channel, selected.manifestSha256)).toBe(
+        true,
+      );
+      await writeFile(join(ctx.directory, prior.asset), 'torn fixture', 'utf8');
+      expect(readCatalogExecutionAuthority(ctx)).toMatchObject({
+        executionBlocked: true,
+        unknownProviderScope: false,
       });
     });
   });

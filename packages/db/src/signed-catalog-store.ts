@@ -388,11 +388,20 @@ export function createSignedCatalogStore(db: Db) {
       });
     },
 
-    pin(channel: SignedCatalogChannel, digest: string | null, expected: TrustAnchor) {
+    pin(
+      channel: SignedCatalogChannel,
+      digest: string | null,
+      expected: TrustAnchor,
+      verifiedProviders?: readonly string[],
+    ) {
       write((tx) => {
         assertAnchor(head(tx, channel), expected);
-        if (digest !== null && receipt(tx, channel, digest)?.installedAt == null)
-          throw new SignedCatalogStateError('unavailable');
+        if (digest !== null) {
+          const selected = receipt(tx, channel, digest);
+          if (selected?.installedAt == null) throw new SignedCatalogStateError('unavailable');
+          if (verifiedProviders !== undefined && !selected.providerScopeRecorded)
+            recordProviderScope(tx, channel, digest, verifiedProviders);
+        }
         tx.update(signedCatalogHeads)
           .set({ pinnedSha256: digest })
           .where(eq(signedCatalogHeads.channel, channel))

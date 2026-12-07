@@ -623,5 +623,10 @@ export async function pinInstalledCatalog(
   const view = await readInstalledCatalog(ctx, digest);
   wireCheck(view?.canExecute === true, 'Catalog generation no longer has execution authority');
   ctx.signal.throwIfAborted();
-  ctx.store.pin(ctx.policy.channel, digest, view.anchor);
+  ctx.store.pin(
+    ctx.policy.channel,
+    digest,
+    view.anchor,
+    view.bundle.providers.map(({ id }) => id),
+  );
 }
