@@ -36,8 +36,8 @@ type PublishedModel = NonNullable<ProviderDefinitionV1['models']>[number];
 type PublishedTariff = { readonly label: string; readonly effectiveFrom: string };
 
 export interface PublishedModelRoster {
-  readonly tariff?: (
   readonly hasToolQualification?: (deployment: string) => boolean;
+  readonly tariff?: (
     definition: ProviderDefinitionV1,
     model: PublishedModel,
   ) => PublishedTariff | undefined;
@@ -51,12 +51,12 @@ function publishedRoster(
   revocations: readonly { readonly kind: string; readonly id: string }[] = [],
   activeProviders: readonly ProviderDefinitionV1[] = [],
   savedCatalogIds: readonly string[] = [],
-): PublishedModelRoster {
   hasToolQualification?: (deployment: string) => boolean,
+): PublishedModelRoster {
   const revoked = new Set(revocations.map(({ kind, id }) => kind + ':' + id));
   return {
-    // Keep identities that are withdrawn or missing from a current generation catalog-owned.
     ...(hasToolQualification === undefined ? {} : { hasToolQualification }),
+    // Keep identities that are withdrawn or missing from a current generation catalog-owned.
     catalogProviderIds: new Set([
       ...packaged.map(({ id }) => id),
       ...source.map(({ id }) => id),
@@ -124,8 +124,8 @@ export function readPublishedModelRoster(
       trust?.revocations,
       trust?.active?.providerDefinitions,
       savedCatalogIds,
-    );
       trust === undefined ? bundledToolQualification : trust.selected?.hasToolQualification,
+    );
     if (
       trust?.active === undefined ||
       trust.selected === undefined ||
