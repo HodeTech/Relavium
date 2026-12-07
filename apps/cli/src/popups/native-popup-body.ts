@@ -188,12 +188,15 @@ function selectOptionRows(
   const selected = index === snapshot.selected;
   const hint = option.hint === undefined ? '' : `  ${popupText(option.hint)}`;
   const marker = selected ? glyph('selection') : ' ';
-  return wrapRows(`${popupText(option.label)}${hint}`, Math.max(1, width - OPTION_HANG)).map(
+  const rows = wrapRows(`${popupText(option.label)}${hint}`, Math.max(1, width - OPTION_HANG)).map(
     (row, at): SheetLine => ({
       kind: selected ? 'selected' : 'row',
       text: `${at === 0 ? marker : ' '} ${row}`,
     }),
   );
+  return option.section === undefined
+    ? rows
+    : [...wrapped('heading', popupText(option.section), width), ...rows];
 }
 
 /** One row of the picker as its rows: the marker and the label (wrapped, hanging), then its hint dim on rows of its own, as the card draws it. */
@@ -322,7 +325,15 @@ function selectLayout(
   const below = errorRows(snapshot, width);
   const options = snapshot.options.map((_, index) => selectOptionRows(snapshot, index, width));
   const budget = Math.min(geometry.listRows, geometry.bodyRows - above.length - below.length);
-  const list = listLayout(options, snapshot.selected, budget);
+  const list =
+    listLayout(options, snapshot.selected, budget) ??
+    (snapshot.options.some(({ section }) => section !== undefined)
+      ? listLayout(
+          options.map((rows) => rows.filter(({ kind }) => kind !== 'heading')),
+          snapshot.selected,
+          budget,
+        )
+      : undefined);
   if (list === undefined) return OFF_PAGE;
   return { lines: [...above, ...list.lines, ...below], fits: true, page: list.page };
 }

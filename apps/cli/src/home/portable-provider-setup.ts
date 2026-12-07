@@ -34,6 +34,7 @@ import {
   bindSessionModelDeployment,
   KNOWN_PROVIDER_IDS,
   KNOWN_PROVIDERS,
+  providerHasKey,
   providerModelAvailable,
   type ProviderResolver,
 } from '../engine/providers.js';
@@ -59,6 +60,8 @@ import {
 } from '../providers/approved-route.js';
 import {
   connectionRouteLabel,
+  hasConnectedRoute,
+  isSavedConnection,
   readLocalConnectionInventory,
 } from '../providers/connection-inventory.js';
 import {
@@ -98,7 +101,11 @@ import {
   lifecycleRepair,
 } from '../providers/provider-lifecycle.js';
 import { prepareProviderRouteReview, routeReviewPages } from '../providers/route-preview.js';
-import { NATIVE_PROMPT_BACK, type NativePromptFlow } from '../render/tui/native-prompt-channel.js';
+import {
+  NATIVE_PROMPT_BACK,
+  promptSection,
+  type NativePromptFlow,
+} from '../render/tui/native-prompt-channel.js';
 import { NATIVE_PICKER_PAGE_SIZE } from '../render/tui/native-picker.js';
 import { changePortableProviderKey, type ReviewedSetupRoute } from './portable-provider-key.js';
 
@@ -191,6 +198,7 @@ export interface PortableProviderPrompt {
   readonly flow: NativePromptFlow;
   readonly prompt: Pick<NativePromptFlow, 'select' | 'text' | 'password'>;
   readonly atStep?: (step: 1 | 2) => PortableProviderPrompt['prompt'];
+  readonly connectedNative?: readonly string[];
   readonly signal: AbortSignal;
   readonly assertAdmitting: () => void;
 }
@@ -827,12 +835,22 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const browseCatalog = async (ui: PortableProviderPrompt): Promise<string | undefined> => {
     ui.flow.busy('Reading the provider directory');
     const savedConnections = new Map(list().map((connection) => [connection.name, connection]));
-    const entries = (await catalogRows(ui.signal)).sort(
-      (first, second) => Number(second.ready) - Number(first.ready),
-    );
+    const connected = new Set<string>([
+      ...(ui.connectedNative ??
+        KNOWN_PROVIDER_IDS.filter((id) => providerHasKey(ports.providers, id))),
+      ...[...savedConnections.values()].filter(hasConnectedRoute).map(({ name }) => name),
+    ]);
+    const available = await catalogRows(ui.signal);
+    const entries = available
+      .filter(({ id }) => !connected.has(id))
+      .sort((first, second) => Number(second.ready) - Number(first.ready));
     ui.assertAdmitting();
     if (entries.length === 0) {
-      ui.flow.note('All eligible catalog providers are already listed.');
+      ui.flow.note(
+        available.length > 0
+          ? 'All listed catalog providers are connected. Manage them from Connected.'
+          : 'The provider catalog is unavailable. Try again from Other connection options.',
+      );
       return undefined;
     }
     const choice = await ui.flow.pick({
@@ -1464,27 +1482,39 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const manageRoute = async (
     provider: string,
     route: string,
+    displayName: string,
     ui: PortableProviderPrompt,
     removed: boolean,
     managedByCatalog: boolean,
   ): Promise<OnboardingDefaultResult | undefined> => {
     for (;;) {
       if (ui.signal.aborted) return;
+      const entry = list()
+        .find(({ name }) => name === provider)
+        ?.routes.find(({ id }) => id === route);
+      if (entry === undefined) return;
       const choice = await ui.prompt.select({
-        message: `${provider} / ${route}`,
+        message: route === 'default' ? displayName : `${displayName} · ${route}`,
         options: [
           ...(removed
             ? []
             : [
-                { value: 'review', label: 'Review destination' },
-                { value: 'key', label: 'Save or replace API key' },
                 { value: 'refresh', label: 'Refresh account models' },
+                { value: 'default', label: 'Choose a default model' },
                 ...(managedByCatalog
                   ? []
                   : [{ value: 'add_model', label: 'Add local model by ID' }]),
-                { value: 'default', label: 'Choose a default model' },
+                { value: 'review', label: 'Review destination' },
+                ...(entry.access === 'keyless'
+                  ? []
+                  : [
+                      {
+                        value: 'key',
+                        label: entry.access === 'saved-key' ? 'Replace API key' : 'Save API key',
+                      },
+                    ]),
               ]),
-          { value: 'remove_key', label: 'Remove API key' },
+          ...(entry.access === 'keyless' ? [] : [{ value: 'remove_key', label: 'Remove API key' }]),
         ],
         escape: 'back',
       });
@@ -1752,9 +1782,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         const selected = await ui.prompt.select({
           message: 'Saved connections',
           options: list()
-            .filter(({ state, hasKey, hasCurrentKey, cleanupPending }) =>
-              state === 'removed' ? hasKey || cleanupPending : !hasCurrentKey,
-            )
+            .filter(isSavedConnection)
             .map(({ name, displayName, routes, state }) => ({
               value: name,
               label: displayName,
@@ -1825,47 +1853,64 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         ui.prompt.select({
           message: connection.displayName,
           options: [
-            ...connection.routes.map((entry) => ({
-              value: entry.id,
-              label: entry.id === 'default' ? 'Manage connection' : entry.id,
-              hint: connectionRouteLabel(entry.state),
-            })),
-            {
-              value: '\u0000reconnect',
-              label: connection.state === 'enabled' ? 'Review catalog setup' : 'Find catalog setup',
-            },
-            ...(connection.routes.length === 1
-              ? [
-                  {
-                    value: '\u0000remove-key',
-                    label: 'Remove API key',
-                    hint: 'Removes the key saved on this device',
-                  },
-                ]
-              : []),
-            ...connection.formerRoutes.map((id) => ({
-              value: '\u0000former-key:' + id,
-              label: `Remove API key for ${id}`,
-              hint: 'Former route',
-            })),
-            { value: '\u0000export', label: 'Export definition' },
-            ...(connection.state === 'removed'
-              ? connection.hasKey || connection.cleanupPending
-                ? [{ value: '\u0000remove', label: 'Finish removing saved keys' }]
-                : []
-              : [
-                  connection.state === 'disabled'
-                    ? { value: '\u0000enable', label: 'Enable provider' }
-                    : { value: '\u0000disable', label: 'Disable provider' },
-                  ...(managedByCatalog
-                    ? []
-                    : [{ value: '\u0000replace', label: 'Import local definition changes' }]),
-                  {
-                    value: '\u0000remove',
-                    label: 'Remove connection and keys',
-                    hint: 'Keeps past runs',
-                  },
-                ]),
+            ...promptSection(
+              'Account and models',
+              connection.routes.map((entry) => ({
+                value: entry.id,
+                label: entry.id === 'default' ? 'Default connection' : entry.id,
+                hint:
+                  entry.access === 'saved-key'
+                    ? 'Saved API key'
+                    : entry.access === 'keyless'
+                      ? 'Local · No API key'
+                      : connectionRouteLabel(entry.state),
+              })),
+            ),
+            ...promptSection('Settings', [
+              ...(managedByCatalog
+                ? [
+                    {
+                      value: '\u0000reconnect',
+                      label:
+                        connection.state === 'enabled'
+                          ? 'Review catalog setup'
+                          : 'Find catalog setup',
+                    },
+                  ]
+                : []),
+              ...(connection.routes.length === 1 && connection.routes[0]?.access !== 'keyless'
+                ? [
+                    {
+                      value: '\u0000remove-key',
+                      label: 'Remove API key',
+                      hint: 'Removes the key saved on this device',
+                    },
+                  ]
+                : []),
+              ...connection.formerRoutes.map((id) => ({
+                value: '\u0000former-key:' + id,
+                label: `Remove API key for ${id}`,
+                hint: 'Former route',
+              })),
+              { value: '\u0000export', label: 'Export definition' },
+              ...(connection.state === 'removed'
+                ? connection.hasKey || connection.cleanupPending
+                  ? [{ value: '\u0000remove', label: 'Finish removing saved keys' }]
+                  : []
+                : [
+                    connection.state === 'disabled'
+                      ? { value: '\u0000enable', label: 'Enable provider' }
+                      : { value: '\u0000disable', label: 'Disable provider' },
+                    ...(managedByCatalog
+                      ? []
+                      : [{ value: '\u0000replace', label: 'Import local definition changes' }]),
+                    {
+                      value: '\u0000remove',
+                      label: 'Remove connection and keys',
+                      hint: 'Keeps past runs',
+                    },
+                  ]),
+            ]),
           ],
           escape: 'back',
         });
@@ -1929,7 +1974,14 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         return undefined;
       }
       if (typeof route === 'string')
-        return manageRoute(provider, route, ui, connection.state === 'removed', managedByCatalog);
+        return manageRoute(
+          provider,
+          route,
+          connection.displayName,
+          ui,
+          connection.state === 'removed',
+          managedByCatalog,
+        );
       return undefined;
     }, ui.flow);
 

@@ -215,6 +215,9 @@ it
       return;
     }
     expect(openedProvider).toMatchObject({ kind: 'saved' });
+    expect(setup.list()).toMatchObject([
+      { name: 'local-lab', hasCurrentKey: false, routes: [{ id: 'default', access: 'keyless' }] },
+    ]);
     const drafts = createProviderDraftStore(opened.db);
     expect(drafts.list().map(({ draft }) => draft.definition.id)).toEqual(['local-lab']);
     expect(drafts.get('local-lab')?.definition.models).toMatchObject([

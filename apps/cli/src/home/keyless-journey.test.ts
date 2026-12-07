@@ -417,6 +417,34 @@ it.skipIf(process.platform === 'win32').each([
       });
       expect(ui(p).getSnapshot().active).toBe(false);
       if (withOpenAI) return;
+      if (modelLess !== true) {
+        type(p, '/providers');
+        p.controller.handleKey('', { return: true });
+        await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+        expect(ui(p).getSnapshot().options[0]).toMatchObject({
+          value: 'evren',
+          label: 'EVREN',
+          section: 'Connected',
+          hint: 'Saved API key',
+        });
+        expect(
+          ui(p)
+            .getSnapshot()
+            .options.find(({ label }) => label === 'Add from catalog'),
+        ).toMatchObject({ section: 'Add a connection' });
+        await choose(p, 'evren');
+        await settled(() => expect(ui(p).getSnapshot().message).toBe('EVREN'));
+        expect(ui(p).getSnapshot().options[0]).toMatchObject({
+          value: 'default',
+          section: 'Account and models',
+          hint: 'Saved API key',
+        });
+        ui(p).input('', { ...key, escape: true });
+        await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+        expect(ui(p).getSnapshot().options[ui(p).getSnapshot().selected]?.value).toBe('evren');
+        ui(p).input('', { ...key, escape: true });
+        await settled(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false));
+      }
       type(p, 'keep this draft');
       p.controller.handleKey('', { return: true });
       const popups = p.popups;
@@ -475,9 +503,9 @@ describe('the keyless journey', () => {
           .getSnapshot()
           .options.map((option) => option.hint),
       ).toEqual([
-        'Find a hosted provider by name',
-        'Find a server running on this device',
-        'Custom address, definition file or catalog update',
+        'Connect a hosted provider',
+        'Find a server on this device',
+        'Custom address, import or catalog update',
       ]);
 
       // 3. Close the setup (Esc): the draft is still `hello`, still unsent; a setup the person opened says nothing when it is closed (O13).

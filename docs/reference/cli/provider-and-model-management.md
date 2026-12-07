@@ -72,11 +72,16 @@ reach the same actions, including escape and recovery.
 
 ### Catalog directory and manual connection
 
-`/providers` lists connections with configured keys first. Select one to
-manage it. **Manage saved connections** contains drafts, disabled connections
-and removals awaiting keychain cleanup. Providers without a configured key
-are found under **Add from catalog**, including Anthropic, OpenAI, Google
-Gemini and DeepSeek.
+`/providers` puts **Connected** first with saved credentials and reviewed
+keyless local servers. The status identifies how each connection is set
+up or how many routes it has. Select it for account and model actions
+and connection settings. **Needs attention** includes configured credential
+sources that need a review or a keychain repair. **Manage saved connections**
+contains drafts, disabled connections and removals awaiting keychain
+cleanup. **Add from catalog** offers hosted providers that are available to
+connect. To update a connected catalog provider, open it from **Connected**
+and choose **Review catalog setup**. The menu displays these groups using
+the local registry without a provider request.
 
 Search the catalog by name or ID. The up and down arrows move across page
 boundaries. Connection-ready entries appear before entries whose setup

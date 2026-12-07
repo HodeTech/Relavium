@@ -42,9 +42,14 @@ import {
   type SetupSurface,
 } from '../onboarding/setup-notes.js';
 import { ProviderRouteAdmissionError } from '../providers/approved-route.js';
+import { hasConnectedRoute, isSavedConnection } from '../providers/connection-inventory.js';
 import { removeNativeProviderKey } from '../providers/native-provider-key.js';
 import { KeychainUnavailableError } from '../secrets/keychain.js';
-import { NATIVE_PROMPT_BACK, type NativePromptFlow } from '../render/tui/native-prompt-channel.js';
+import {
+  NATIVE_PROMPT_BACK,
+  promptSection,
+  type NativePromptFlow,
+} from '../render/tui/native-prompt-channel.js';
 import { framedFlow, type FramedDone, type FramedFlow } from './framed-flow.js';
 import {
   ADD_LOCAL_PROVIDER,
@@ -504,7 +509,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           availability.status === 'present-standard-not-allowed' ||
           deps.wizard.store.get(id)?.apiKeyKeychainRef !== undefined,
       );
-      const connected = connections.filter(({ hasCurrentKey }) => hasCurrentKey);
+      const connected = connections.filter(hasConnectedRoute);
       const hasActive =
         connected.length > 0 || native.some(({ availability }) => availability.status === 'usable');
       const pendingEnvironmentProvider = hasActive
@@ -525,49 +530,77 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         deps.portable === undefined
           ? []
           : native.filter(({ availability }) => availability.status !== 'usable');
-      const saved = connections.filter(({ state, hasKey, hasCurrentKey, cleanupPending }) =>
-        state === 'removed' ? hasKey || cleanupPending : !hasCurrentKey,
-      );
+      const saved = connections.filter(isSavedConnection);
+      const showSections = popup && deps.portable !== undefined;
+      const connectedOptions = [
+        ...activeNative.map(({ id, availability }) => ({
+          ...nativeOption({ id, availability }),
+          ...(showSections && availability.status === 'usable'
+            ? {
+                hint:
+                  availability.source.kind === 'keychain' ? 'Saved API key' : 'Configured API key',
+              }
+            : {}),
+        })),
+        ...connected.map(({ name, displayName, routes }) => {
+          const activeRoutes = routes.filter(({ access }) => access !== undefined);
+          const access = activeRoutes[0]?.access;
+          return {
+            value: name,
+            label: displayName,
+            hint:
+              activeRoutes.length > 1
+                ? `${activeRoutes.length} connected routes`
+                : access === 'keyless'
+                  ? 'Local server · No API key'
+                  : 'Saved API key',
+          };
+        }),
+      ];
+      if (showSections) connectedOptions.sort((a, b) => a.label.localeCompare(b.label, 'en'));
+      const addOptions = [
+        {
+          value: BROWSE_CATALOG_PROVIDERS,
+          label: 'Add from catalog',
+          hint: 'Connect a hosted provider',
+        },
+        {
+          value: ADD_LOCAL_PROVIDER,
+          label: 'Connect a local server',
+          hint: 'Find a server on this device',
+        },
+      ];
+      const managementOptions = [
+        ...(saved.length === 0
+          ? []
+          : [
+              {
+                value: MANAGE_PROVIDER_CONNECTIONS,
+                label: 'Manage saved connections',
+                hint: `${saved.length} ${saved.length === 1 ? 'connection' : 'connections'} to review`,
+              },
+            ]),
+        {
+          value: PROVIDER_CONNECTION_OPTIONS,
+          label: 'Other connection options',
+          hint: 'Custom address, import or catalog update',
+        },
+      ];
       if (firstRun) flow.note(FIRST_RUN_SENTENCE, FIRST_RUN_NOTE_TITLE);
       return prompts.select({
         message: popup ? 'Which provider?' : 'Providers',
-        options: [
-          ...activeNative.map(nativeOption),
-          ...connected.map(({ name, displayName }) => ({
-            value: name,
-            label: displayName,
-            hint: 'Saved API key · Manage',
-          })),
-          ...needsAttention.map(nativeOption),
-          ...(deps.portable === undefined
-            ? []
-            : [
-                {
-                  value: BROWSE_CATALOG_PROVIDERS,
-                  label: 'Add from catalog',
-                  hint: 'Find a hosted provider by name',
-                },
-                {
-                  value: ADD_LOCAL_PROVIDER,
-                  label: 'Connect a local server',
-                  hint: 'Find a server running on this device',
-                },
-                ...(saved.length === 0
-                  ? []
-                  : [
-                      {
-                        value: MANAGE_PROVIDER_CONNECTIONS,
-                        label: 'Manage saved connections',
-                        hint: 'Drafts, disabled connections and pending cleanup',
-                      },
-                    ]),
-                {
-                  value: PROVIDER_CONNECTION_OPTIONS,
-                  label: 'Other connection options',
-                  hint: 'Custom address, definition file or catalog update',
-                },
-              ]),
-        ],
+        options: showSections
+          ? [
+              ...promptSection('Connected', connectedOptions),
+              ...promptSection('Needs attention', needsAttention.map(nativeOption)),
+              ...promptSection('Add a connection', addOptions),
+              ...promptSection('Manage', managementOptions),
+            ]
+          : [
+              ...connectedOptions,
+              ...needsAttention.map(nativeOption),
+              ...(deps.portable === undefined ? [] : [...addOptions, ...managementOptions]),
+            ],
         ...(selected === undefined ? {} : { initialValue: selected }),
         ...(firstRun ? { escape: 'back' as const } : {}),
       });
@@ -745,6 +778,9 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
             flow,
             prompt: framed?.at(0) ?? deps.flow,
             ...(framed === undefined ? {} : { atStep: (step: 1 | 2) => framed.at(step) }),
+            connectedNative: observations
+              .filter(({ availability }) => availability.status === 'usable')
+              .map(({ id }) => id),
             signal,
             assertAdmitting,
           });

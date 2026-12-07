@@ -132,12 +132,23 @@ export interface NativePromptOption {
   readonly value: string;
   readonly label: string;
   readonly hint?: string;
+  /** Heading before this option in a framed select. Headings have no input target. */
+  readonly section?: string;
   /**
    * The AFFIRMATIVE of a consent answered by `Enter` (the first-run environment key's `Use it`; ADR-0148 §3): `Enter` on it counts only when
    * the approval card's input layers pass ({@link GUARDED_SELECT_GUARD}) on the frame the person was shown; a refused `Enter` is dropped with
    * no word (and restarts the lockout when it came inside it). Every other option of the select answers on `Enter` as before.
    */
   readonly guarded?: true;
+}
+
+/** Add a visible heading to the first option of a nonempty framed section. */
+export function promptSection(
+  title: string,
+  options: readonly NativePromptOption[],
+): readonly NativePromptOption[] {
+  const [first, ...remaining] = options;
+  return first === undefined ? [] : [{ ...first, section: title }, ...remaining];
 }
 /**
  * A flow that is a POPUP rather than a card ([ADR-0148](../../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
@@ -656,6 +667,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
         value: option.value,
         label: sanitizeInline(option.label),
         ...(option.hint === undefined ? {} : { hint: sanitizeInline(option.hint) }),
+        ...(option.section === undefined ? {} : { section: sanitizeInline(option.section) }),
         ...(option.guarded === true ? { guarded: true as const } : {}),
       })),
       selected,

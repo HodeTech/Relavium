@@ -6,6 +6,7 @@ import {
 } from '@relavium/db/provider-drafts';
 import { isOwnedStorageFailure, type Db } from '@relavium/db';
 import { createProviderKeyStore } from '@relavium/db/provider-keys';
+import { providerRouteCoordinates } from '@relavium/shared/provider-definition';
 
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
@@ -64,15 +65,30 @@ export function readConnectionInventory(db: Db, now: number, registryScope?: str
         ...(definition.routes ?? []),
       ]
         .filter(({ id }) => !containsCredentialText(id))
-        .map(({ id, protocol }) => ({
-          id,
-          protocol,
-          state:
-            lifecycle.state === 'enabled'
-              ? routeState(draft, approvals.get(id), now)
-              : lifecycle.state,
-          modelCount: counts.get(id) ?? 0,
-        }));
+        .map(({ id, protocol }) => {
+          const approval = approvals.get(id);
+          const state =
+            lifecycle.state === 'enabled' ? routeState(draft, approval, now) : lifecycle.state;
+          const local =
+            approval?.authority.credentialSource === 'none'
+              ? providerRouteCoordinates(definition, id)
+              : undefined;
+          const access =
+            state !== 'reviewed' || approval === undefined
+              ? undefined
+              : local?.loopback === true && local.authMode === 'none'
+                ? ('keyless' as const)
+                : saved.get(definition.id)?.get(id) === approval.revision
+                  ? ('saved-key' as const)
+                  : undefined;
+          return {
+            id,
+            protocol,
+            state,
+            modelCount: counts.get(id) ?? 0,
+            ...(access === undefined ? {} : { access }),
+          };
+        });
       const currentRoutes = new Set(routes.map(({ id }) => id));
       const formerRoutes = [...approvals.keys()].filter(
         (id) => !currentRoutes.has(id) && !containsCredentialText(id),
@@ -84,14 +100,7 @@ export function readConnectionInventory(db: Db, now: number, registryScope?: str
           revision: draft.revision,
           state: lifecycle.state,
           hasKey: saved.has(definition.id),
-          hasCurrentKey: routes.some(({ id, state }) => {
-            const approval = approvals.get(id);
-            return (
-              state === 'reviewed' &&
-              approval !== undefined &&
-              saved.get(definition.id)?.get(id) === approval.revision
-            );
-          }),
+          hasCurrentKey: routes.some(({ access }) => access === 'saved-key'),
           cleanupPending: cleanup.has(definition.id),
           routes,
           formerRoutes,
@@ -150,6 +159,16 @@ export function hasLocalReviewedProviderKey(db: Db, now: number, directory: stri
 }
 
 export type ProviderConnectionInventory = ReturnType<typeof readConnectionInventory>[number];
+
+export function hasConnectedRoute(connection: ProviderConnectionInventory): boolean {
+  return connection.routes.some(({ access }) => access !== undefined);
+}
+
+export function isSavedConnection(connection: ProviderConnectionInventory): boolean {
+  return connection.state === 'removed'
+    ? connection.hasKey || connection.cleanupPending
+    : !hasConnectedRoute(connection);
+}
 
 export function connectionRouteLabel(state: RouteState): string {
   switch (state) {
