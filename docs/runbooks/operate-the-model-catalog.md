@@ -54,6 +54,38 @@ with provisioned signing custody and a compatible client trust profile.
    explainable. Send back a source or compatibility requirement for incomplete
    submissions.
 
+## Regenerate packaged connection proposals
+
+Use Python 3.11 or newer and the normalizer from a clean, reviewed publisher
+checkout. The artifact carries setup data. Production prices go through the
+signed publisher workflow above.
+
+Set `catalog_checkout` to the publisher checkout, `pages_commit` to the
+reviewed Pages commit and `reviewed_pages_json` to the JSON asset named by
+that commit's Pages index. From the Relavium repository, run the following
+in a shell. The temporary directory keeps a failed generation from
+truncating the checked-in artifact.
+
+```sh
+(
+  set -eu
+  publisher_commit=$(git -C "$catalog_checkout" rev-parse HEAD)
+  scratch=$(mktemp -d)
+  trap 'rm -r "$scratch"' EXIT
+  (cd "$catalog_checkout" && python3 -B scripts/normalize_catalog.py curation staging 1 1) > "$scratch/candidate.json"
+  node tools/catalog-connection-proposals/generate.mjs "$scratch/candidate.json" "$publisher_commit" \
+    "$reviewed_pages_json" "$pages_commit" > "$scratch/setup.json"
+  cp "$scratch/setup.json" apps/cli/src/engine/signed-catalog/setup-proposals.generated.json
+)
+```
+
+The generator selects the exact provider, route and model triples in the reviewed
+Pages data. Review the generated destinations, authentication modes and model declarations.
+Reconcile the shipped directory with the reviewed public listing. Run the
+provider setup and signed catalog tests before committing the refreshed data.
+[Provider and model management](../reference/cli/provider-and-model-management.md#catalog-directory-and-manual-connection)
+owns how the setup proposals are used.
+
 ## Respond to an incident
 
 | Report | First response | Recovery proof |

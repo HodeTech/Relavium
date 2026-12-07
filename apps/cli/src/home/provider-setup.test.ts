@@ -341,6 +341,22 @@ describe('provider setup coordinator', () => {
       expect(text).not.toContain("provider 'anthropic'");
     });
 
+    it('shows the exact removal command for a built-in saved key without changing it', async () => {
+      const localKeychain = { ...keychain, get: () => 'fixture-native-key', delete: vi.fn() };
+      const f = fixture(['openai', 'remove_key', 'done'], { keychain: localKeychain });
+      const select = vi.spyOn(f.flow, 'select');
+      const outcome = await createProviderSetupCoordinator({
+        ...f.deps,
+        popup: true,
+      }).run('explicit');
+      const notice = select.mock.calls.find(
+        ([request]) => request.message === 'Remove the saved API key',
+      );
+      expect(notice?.[0].details).toContain('relavium provider remove-key openai');
+      expect(localKeychain.delete).not.toHaveBeenCalled();
+      expect(outcome.changed).toBe(false);
+    });
+
     it('offers an environment key that was declined with Not now again, and Enter on its row asks for the consent again', async () => {
       const f = fixture(['defer', 'openai', 'use'], {
         env: { OPENAI_API_KEY: 'never-display-this' },

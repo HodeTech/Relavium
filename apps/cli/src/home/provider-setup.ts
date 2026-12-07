@@ -41,6 +41,7 @@ import {
   setupSkippedNotice,
   type SetupSurface,
 } from '../onboarding/setup-notes.js';
+import { ProviderRouteAdmissionError } from '../providers/approved-route.js';
 import { NATIVE_PROMPT_BACK, type NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { framedFlow, type FramedDone, type FramedFlow } from './framed-flow.js';
 import {
@@ -384,9 +385,11 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     };
     const signal = flow.begin();
     if (intro !== undefined) flow.note(intro);
+    let assertCatalogSetup: (() => void) | undefined;
     const assertAdmitting = (): void => {
       deps.assertAdmitting();
       signal.throwIfAborted();
+      assertCatalogSetup?.();
     };
     /** The person skipped the automatic first run (its first step's `Esc`, or `Skip setup`): remembered after the flow, for the Home. */
     let personSkipped = false;
@@ -487,11 +490,25 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     const pickFromList = (previous: string | undefined) => {
       const connections = deps.portable?.list() ?? [];
       const prompts = firstRun ? skipEntry : entry;
+      const pendingEnvironmentProvider = observations.find(
+        ({ availability }) => availability.status === 'present-standard-not-allowed',
+      )?.id;
+      const selected =
+        previous ?? pendingEnvironmentProvider ?? (firstRun ? observations[0]?.id : undefined);
       if (firstRun) flow.note(FIRST_RUN_SENTENCE, FIRST_RUN_NOTE_TITLE);
       return prompts.select({
         // The popup's list reads as the first run's first screen (ADR-0146 §6, "one first screen, not two"); a card keeps its title.
         message: popup ? 'Which provider?' : 'Providers',
         options: [
+          ...(deps.portable === undefined
+            ? []
+            : [
+                {
+                  value: BROWSE_CATALOG_PROVIDERS,
+                  label: 'Add from catalog',
+                  hint: 'Find a hosted provider by name',
+                },
+              ]),
           ...observations.map(({ id, availability }) => ({
             value: id,
             label: KNOWN_PROVIDERS[id].displayName,
@@ -500,11 +517,6 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           ...(deps.portable === undefined
             ? []
             : [
-                {
-                  value: BROWSE_CATALOG_PROVIDERS,
-                  label: 'Add from catalog',
-                  hint: 'Find hosted providers like EVREN',
-                },
                 {
                   value: ADD_LOCAL_PROVIDER,
                   label: 'Connect a local server',
@@ -526,7 +538,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
                 },
               ]),
         ],
-        ...(previous === undefined ? {} : { initialValue: previous }),
+        ...(selected === undefined ? {} : { initialValue: selected }),
         ...(firstRun ? { escape: 'back' as const } : {}),
       });
     };
@@ -577,11 +589,27 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         message: 'Provider action',
         options: [
           ...(keychainDown() ? [] : [{ value: 'manual', label: 'Enter a different key' }]),
+          ...(popup && availability.status === 'usable' && availability.source.kind === 'keychain'
+            ? [{ value: 'remove_key', label: 'How to remove the saved key' }]
+            : []),
           { value: 'cancel', label: 'Done' },
         ],
         escape: fromList === 'cancel' ? 'cancel' : 'back',
       });
       if (answer === NATIVE_PROMPT_BACK) return NATIVE_PROMPT_BACK;
+      if (answer === 'remove_key') {
+        await entry.select({
+          message: 'Remove the saved API key',
+          details: [
+            'Run this command in your shell:',
+            `relavium provider remove-key ${id}`,
+            'This removes the key for this provider from your OS keychain.',
+          ],
+          options: [{ value: 'done', label: 'Done' }],
+          escape: 'back',
+        });
+        return NATIVE_PROMPT_BACK;
+      }
       return answer === 'manual' && !signal.aborted ? await manual(id) : CANCELLED;
     };
 
@@ -626,6 +654,25 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
             signal,
             assertAdmitting,
           });
+          if (result?.kind === 'built-in') {
+            const provider = observations.find(({ id }) => id === result.provider);
+            if (provider === undefined) return CANCELLED;
+            assertCatalogSetup = result.assertCurrent;
+            try {
+              const outcome = await settle(provider, fromList);
+              if (outcome !== NATIVE_PROMPT_BACK) return outcome;
+            } catch (error) {
+              if (!(error instanceof ProviderRouteAdmissionError)) throw error;
+              flow.note(
+                error.reason === 'route_withdrawn'
+                  ? 'The signed catalog withdrew this route. Choose another connection.'
+                  : 'The catalog trust state changed. Reopen this provider.',
+              );
+            } finally {
+              assertCatalogSetup = undefined;
+            }
+            continue;
+          }
           const defaultChoice = result?.kind === 'account-setup' ? result.defaultChoice : result;
           if (defaultChoice !== undefined && defaultChoice.kind !== 'cancelled') {
             await showDone({

@@ -327,11 +327,11 @@ describe('the keyless journey', () => {
           .getSnapshot()
           .options.map((option) => option.hint),
       ).toEqual([
+        'Find a hosted provider by name',
         'no key yet · Enter add one',
         'no key yet · Enter add one',
         'no key yet · Enter add one',
         'no key yet · Enter add one',
-        'Find hosted providers like EVREN',
         'Find a server running on this device',
         'Custom address, definition file or catalog update',
       ]);
@@ -563,11 +563,12 @@ describe('the keyless journey', () => {
         await settled(() => expect(ui(p).getSnapshot().active).toBe(false));
         expect(readFileSync(j.path, 'utf8'), 'nothing was written').toBe(baseline);
 
-        // A message and Enter opens the explicit list, whose first row is Anthropic with the key set.
+        // A message and Enter opens the explicit list with Anthropic highlighted for consent.
         type(p, 'hello');
         p.controller.handleKey('', { return: true }); // Enter 2
         await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
-        expect(ui(p).getSnapshot().options[0]?.value).toBe('anthropic');
+        const list = ui(p).getSnapshot();
+        expect(list.options[list.selected]?.value).toBe('anthropic');
         await sleep(POPUP_ANSWER_WAIT_MS);
         ui(p).input('\r', { ...key, return: true }); // Enter 3: the row, which asks for the consent again
         await settled(() =>

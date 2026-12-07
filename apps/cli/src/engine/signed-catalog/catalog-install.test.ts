@@ -31,7 +31,12 @@ import {
 import type { NativePromptFlow } from '../../render/tui/native-prompt-channel.js';
 import * as osKeychain from '../../secrets/os-keychain.js';
 import { createProviderResolver } from '../providers.js';
-import { admitProviderRoute, ProviderRouteAdmissionError } from '../../providers/approved-route.js';
+import * as routeDiscovery from '../../providers/route-discovery.js';
+import {
+  admitProviderRoute,
+  assertProviderRouteCatalogTrust,
+  ProviderRouteAdmissionError,
+} from '../../providers/approved-route.js';
 import { prepareProviderRouteReview } from '../../providers/route-preview.js';
 import { createGovernedRouteAdapter } from '../../providers/route-spending.js';
 import { sha256 } from './catalog-bundle.js';
@@ -81,7 +86,7 @@ function seal(type: string, payload: object, signers: readonly KeyObject[]) {
   };
 }
 
-function stagingPublisher() {
+function stagingPublisher(offersChat = false) {
   const roots = [signingKey(), signingKey(), signingKey()];
   const publisher = signingKey();
   const replacement = signingKey();
@@ -130,7 +135,14 @@ function stagingPublisher() {
       protocol: 'openai-chat',
       base_url: 'https://inference.example.test/v1',
       auth: { mode: 'bearer' },
-      models: [{ id: 'Lab/Model', limits: { context_tokens: 8192, max_output_tokens: 512 } }],
+      ...(offersChat ? { discovery: { enabled: true } } : {}),
+      models: [
+        {
+          id: 'Lab/Model',
+          limits: { context_tokens: 8192, max_output_tokens: 512 },
+          ...(offersChat ? { kind: 'chat', capabilities: { streaming: true } } : {}),
+        },
+      ],
     };
     const id = 'catalog-fixture/default/Lab/Model';
     const evidence = {
@@ -747,6 +759,157 @@ describe('verified catalog install', () => {
         if (phase === 'review') expect(approval).toBeUndefined();
         else expect(approval?.revision).toBe(1);
       } finally {
+        keychain.mockRestore();
+        profile.mockRestore();
+        clock.mockRestore();
+        session.close();
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32').each(['verified', 'unchecked', 'withdrawn'] as const)(
+    'checks hosted default selection with a %s connection',
+    async (scenario) => {
+      const home = mkdtempSync(join(tmpdir(), 'relavium-catalog-hosted-chat-'));
+      const session = openSessionStore(home);
+      const publisher = stagingPublisher(true);
+      const signal = new AbortController().signal;
+      const policy = {
+        channel: 'staging',
+        publicRoots: publisher.roots,
+        base: 'https://catalog.example.test',
+        clientVersion: '0.2.0',
+      } satisfies catalogProfile.CatalogChannelProfile;
+      const profile = vi.spyOn(catalogProfile, 'catalogChannelProfile').mockReturnValue(policy);
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+      const keychain = vi.spyOn(osKeychain, 'createOsKeychainStore').mockReturnValue({
+        get: () => 'fixture-hosted-api-key',
+        set: () => undefined,
+        delete: () => false,
+      });
+      const discovery = vi
+        .spyOn(routeDiscovery, 'discoverApprovedProviderModels')
+        .mockImplementation(async (connection, signal) => {
+          connection.assertCurrent(signal);
+          expect(await connection.readCredential?.(signal)).toBe('fixture-hosted-api-key');
+          return scenario === 'unchecked'
+            ? { kind: 'unsupported' }
+            : { kind: 'complete', models: [{ id: 'Lab/Model', capabilities: {} }] };
+        });
+      try {
+        const generation = publisher.generation(1);
+        const context = {
+          directory: join(globalConfigDir(home), 'catalog-objects'),
+          store: createSignedCatalogStore(session.db),
+          policy,
+          now: Date.now,
+          uptimeMs: catalogUptimeMs,
+          signal,
+          qualifiedSeedManifestSha256: sha256(Buffer.from(generation.manifest.payload, 'base64')),
+        };
+        await installOfflineCatalog(context, generation.offline);
+        const actions =
+          scenario === 'unchecked'
+            ? ['continue', 'done']
+            : ['continue', 'model', 'Lab/Model', 'use'];
+        const notes: string[] = [];
+        let published = false;
+        const flow: NativePromptFlow = {
+          begin: () => signal,
+          end: () => Promise.resolve(),
+          cancel: () => undefined,
+          note: (message) => notes.push(message),
+          busy: () => undefined,
+          confirm: () => Promise.reject(new Error('Unexpected confirmation')),
+          text: () => Promise.reject(new Error('Unexpected manual entry')),
+          pick: () => Promise.resolve('catalog-fixture'),
+          password: () => Promise.resolve('fixture-hosted-api-key'),
+          select: ({ message, options }) => {
+            if (scenario === 'unchecked' && message === 'Catalog fixture API key saved')
+              expect(options.map(({ value }) => value)).toEqual(['done']);
+            const action = actions.shift();
+            if (action === undefined) throw new Error('Unexpected setup screen');
+            expect(
+              options.map(({ value }) => value),
+              message,
+            ).toContain(action);
+            return Promise.resolve(action);
+          },
+        };
+        const setup = createPortableProviderSetup({
+          db: session.db,
+          home,
+          cwd: home,
+          now: Date.now,
+          env: {},
+          providers: createProviderResolver({}, undefined, { reviewedRoutes: { home, cwd: home } }),
+          size: () => ({ cols: 100, rows: 35 }),
+          writeDefault: async (model, provider, assertAdmitting, deployment) => {
+            if (scenario === 'withdrawn')
+              await installOfflineCatalog(
+                context,
+                publisher.generation(2, [
+                  { kind: 'model', id: 'catalog-fixture/default/Lab/Model', reason: 'security' },
+                ]).offline,
+              );
+            assertAdmitting();
+            published = true;
+            expect({ model, provider, deployment }).toMatchObject({
+              model: 'Lab/Model',
+              provider: 'catalog-fixture',
+              deployment: { route: 'default', model: 'Lab/Model' },
+            });
+            return Promise.resolve({ kind: 'saved', durability: 'confirmed' });
+          },
+        });
+        const outcome = await setup.open(BROWSE_CATALOG_PROVIDERS, {
+          flow,
+          prompt: flow,
+          signal,
+          assertAdmitting: () => signal.throwIfAborted(),
+        });
+        expect(actions).toEqual([]);
+        expect(published).toBe(scenario === 'verified');
+        if (scenario === 'verified')
+          expect(outcome).toEqual({
+            kind: 'account-setup',
+            status: 'ready',
+            defaultChoice: { kind: 'saved', durability: 'confirmed' },
+          });
+        else if (scenario === 'unchecked')
+          expect(outcome).toEqual({ kind: 'account-setup', status: 'incomplete' });
+        else {
+          expect(outcome).toBeUndefined();
+          expect(notes).toContain(
+            'The connection changed. Reopen it to review the destination and key.',
+          );
+          const input = {
+            directory: globalConfigDir(home),
+            provider: 'catalog-fixture',
+            route: 'default',
+          };
+          expect(() =>
+            assertProviderRouteCatalogTrust(
+              session.db,
+              { ...input, model: 'Another/Model' },
+              policy,
+              Date.now,
+              signal,
+            ),
+          ).not.toThrow();
+          expect(() =>
+            assertProviderRouteCatalogTrust(
+              session.db,
+              { ...input, model: 'Lab/Model' },
+              policy,
+              Date.now,
+              signal,
+            ),
+          ).toThrow(ProviderRouteAdmissionError);
+        }
+      } finally {
+        discovery.mockRestore();
         keychain.mockRestore();
         profile.mockRestore();
         clock.mockRestore();

@@ -54,6 +54,10 @@ export function readConnectionInventory(db: Db, now: number) {
               : lifecycle.state,
           modelCount: counts.get(id) ?? 0,
         }));
+      const currentRoutes = new Set(routes.map(({ id }) => id));
+      const formerRoutes = [...approvals.keys()].filter(
+        (id) => !currentRoutes.has(id) && !containsCredentialText(id),
+      );
       return [
         {
           name: definition.id,
@@ -61,6 +65,7 @@ export function readConnectionInventory(db: Db, now: number) {
           revision: draft.revision,
           state: lifecycle.state,
           routes,
+          formerRoutes,
         },
       ];
     });

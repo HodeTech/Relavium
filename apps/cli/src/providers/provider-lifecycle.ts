@@ -19,7 +19,7 @@ export const lifecycleEffect: Readonly<Record<ProviderLifecycleState, string>> =
   enabled: 'Enable reviewed routes. Each call checks current approval and credentials.',
   disabled: 'Stop new requests on every route. Credentials and past runs stay available.',
   removed:
-    'Remove this connection from model selection. Past runs and credentials are retained. Use a new provider ID to reconnect.',
+    'Remove this connection from model selection. Past runs and saved keys are retained. Catalog reconnection requires a new review and key entry.',
 };
 
 export const lifecycleRepair = {
@@ -27,7 +27,7 @@ export const lifecycleRepair = {
   unavailable: 'Check the local provider registry and try again.',
   missing: 'Import a definition for this provider first.',
   changed: 'The provider changed during review. Refresh and try again.',
-  removed: 'This provider was removed. Use a new provider ID to reconnect.',
+  removed: 'This connection was removed. Use catalog setup to reconnect a catalog provider.',
   needs_review: 'Review at least one current route before enabling the provider.',
   upgrade_required: 'Re-import the provider definition to initialize the registry, then retry.',
 } as const;

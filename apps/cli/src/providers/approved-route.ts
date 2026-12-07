@@ -144,7 +144,7 @@ function assertPolicy(input: RouteAdmission, approval: ProviderRouteApproval, no
 /** The retained provider/route decision survives a missing selected catalog object. */
 export function assertProviderRouteCatalogTrust(
   db: Db | TxDb,
-  input: Pick<RouteAdmission, 'directory' | 'provider' | 'route'>,
+  input: Pick<RouteAdmission, 'directory' | 'provider' | 'route'> & { readonly model?: string },
   profile: CatalogChannelProfile | undefined,
   now: () => number,
   signal: AbortSignal,
@@ -165,7 +165,10 @@ export function assertProviderRouteCatalogTrust(
       retained.some(
         ({ kind, id }) =>
           (kind === 'provider' && id === input.provider) ||
-          (kind === 'route' && id === `${input.provider}/${input.route}`),
+          (kind === 'route' && id === `${input.provider}/${input.route}`) ||
+          (kind === 'model' &&
+            input.model !== undefined &&
+            id === `${input.provider}/${input.route}/${input.model}`),
       )
     )
       fail('route_withdrawn');

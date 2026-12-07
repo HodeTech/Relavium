@@ -37,7 +37,8 @@ export interface ReviewedSetupRoute {
 
 type PortableKeyChange =
   | { readonly kind: 'saved'; readonly revision: number }
-  | { readonly kind: 'removed' | 'back' }
+  | { readonly kind: 'removed'; readonly message: string; readonly cleanupPending: boolean }
+  | { readonly kind: 'back' }
   | { readonly kind: 'reopen'; readonly message: string };
 
 export async function changePortableProviderKey(
@@ -77,7 +78,12 @@ export async function changePortableProviderKey(
     const { draft, approval } = snapshot ?? {};
     const preview =
       draft === undefined ? undefined : prepareProviderRouteReview(draft.definition, route);
-    if (draft === undefined || preview === undefined || containsCredentialText(draft.definition)) {
+    if (
+      draft === undefined ||
+      containsCredentialText(draft.definition) ||
+      (preview === undefined &&
+        (action === 'key' || (approval === undefined && latestRevision === 0)))
+    ) {
       ui.flow.note('The saved destination could not be read. Reopen this connection.');
       return undefined;
     }
@@ -95,7 +101,8 @@ export async function changePortableProviderKey(
     }
     if (
       action === 'key' &&
-      (approval?.draftRevision !== draft.revision ||
+      (preview === undefined ||
+        approval?.draftRevision !== draft.revision ||
         approval.routeKey !== preview.routeKey ||
         approval.authority.kind !== 'interactive' ||
         approval.authority.credentialSource !== 'keychain')
@@ -104,12 +111,12 @@ export async function changePortableProviderKey(
       return undefined;
     }
     let key: string | undefined;
-    if (action === 'key') {
+    if (action === 'key' && preview !== undefined) {
       assertCatalogTrust(opened.db);
       ui.flow.note(
-        reviewed !== undefined
-          ? 'Relavium stores this key in your OS keychain and uses it to list account models.'
-          : `Saved in your OS keychain for ${preview.origin}.`,
+        reviewed !== undefined && preview.discoveryPath !== undefined
+          ? 'Relavium stores this key in your OS keychain and uses it to check account models.'
+          : `Relavium will store this key for ${preview.origin} in your OS keychain.`,
       );
       const answer = await ui.prompt.password({
         message: `${draft.definition.name} API key`,
@@ -129,7 +136,7 @@ export async function changePortableProviderKey(
         ],
         escape: 'back',
       });
-      if (answer !== 'remove') return undefined;
+      if (answer !== 'remove') return { kind: 'back' };
     }
     await setImmediate();
     ui.assertAdmitting();
@@ -158,8 +165,9 @@ export async function changePortableProviderKey(
         expectedBindingRevision: binding?.revision ?? null,
         expectedLatestRevision: latestRevision,
       };
-      let change: PortableKeyChange;
-      if (key !== undefined && approval !== undefined) {
+      const cleanupPending = async () =>
+        !ui.signal.aborted && !(await cleanKeys(store, subject, keychain, guards));
+      if (key !== undefined && approval !== undefined && preview !== undefined) {
         const outcome = await persistKey(
           store,
           {
@@ -180,24 +188,21 @@ export async function changePortableProviderKey(
           ui.flow.note('The key could not be saved. Check the keychain and review the route.');
           return undefined;
         }
-        change = { kind: 'saved', revision: outcome.revision };
         ui.flow.committedNote?.('API key saved in the OS keychain.');
-      } else {
-        const outcome = await store.revoke(version, guards, draft);
-        if (outcome.kind !== 'revoked' && outcome.kind !== 'unchanged') {
-          ui.flow.note('The key binding changed. Reopen this connection and try again.');
-          return undefined;
-        }
-        change = { kind: 'removed' };
-        ui.flow.committedNote?.(
-          outcome.kind === 'revoked'
-            ? 'API key binding removed.'
-            : 'No key is bound to this route.',
-        );
+        if (await cleanupPending())
+          ui.flow.note('Keychain cleanup is pending. Check keychain access and retry.');
+        return { kind: 'saved', revision: outcome.revision };
       }
-      if (!ui.signal.aborted && !(await cleanKeys(store, subject, keychain, guards)))
-        ui.flow.note('Keychain cleanup is pending. Check keychain access and retry.');
-      return change;
+      // Recover an abandoned writer under the same exclusive custody claim.
+      await cleanKeys(store, subject, keychain, guards);
+      const outcome = await store.revoke(version, guards, draft);
+      if (outcome.kind !== 'revoked' && outcome.kind !== 'unchanged')
+        return reopen('The key binding changed. Reopen this connection and try again.');
+      const message =
+        outcome.kind === 'revoked' ? 'API key binding removed.' : 'No key is bound to this route.';
+      ui.flow.committedNote?.(message);
+      const pending = await cleanupPending();
+      return { kind: 'removed', message, cleanupPending: pending };
     } finally {
       claim.close();
     }

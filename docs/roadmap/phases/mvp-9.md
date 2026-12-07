@@ -664,6 +664,45 @@ build tasks and all 14 package test tasks. The CLI passed 32,806 tests with
 bundle closure passed on the same candidate. Linux ARM64 with Node 22.23.2
 passed 130 focused provider, catalog, model and MCP tests at that commit.
 
+#### Step 6 catalog-wide key setup and removal — 2026-12-07
+
+The packaged CLI offers all 19 providers and 107 model deployments from the
+reviewed public catalog. The packaged proposals reproduce byte for byte from
+publisher commit `84c0543e7b89aa12f8bc3534d210ed925c3a1e50` and the data
+published by Pages commit `8716d454ac2344673428f3c50dd834646750b6f1`.
+A connection uses the selected model group's API destination and shows a
+masked key field. The four built-ins use their native key setup and retain
+their existing shell command for account-wide key removal.
+
+A saved custom catalog connection can replace or remove a key from the
+wizard or connection menu. With an abandoned write intent, removal
+recovers custody, revokes the exact captured binding and reports pending OS
+keychain cleanup separately. Keep key returns to the action that opened
+confirmation. A removed or disabled catalog connection keeps its history
+and can be reviewed and approved again under a new revision. Invalid
+catalog settings leave local credential removal available.
+
+Two independent review rounds and a separate D64 sitting covered catalog
+provenance, route and key changes, and terminal recovery. An installed
+signed fixture verified the key-to-account-to-default journey, declined to
+offer a default when checking was skipped, and refused to publish a
+default if its model was withdrawn while preferences were being written.
+
+The compiled macOS CLI reached the destination, masked field and previous
+review for new Xiaomi setup and archived EVREN reconnect at 80×24 alternate
+screen and 120×30 inline. An 80×24 terminal with a synthetic keychain
+stored an unchecked Xiaomi key, returned to its saved connection after
+Keep key, then confirmed removal and displayed its receipt. The workspace
+suite passed all 14 tasks. The CLI passed 32,814 tests with 83 skips.
+
+The setup artifact has no production price authority. The Pages site
+serves the editorial directory. Its stable manifest path returned HTTP
+404 and the executable has no provisioned stable trust profile. Production
+activation in V7 still needs independent signing custody, a qualified
+publication, protocol and usage evidence, and route-specific rates and
+limits. The reviewed EVREN records still need an admitted credit tariff
+and settlement evidence before their hosted chat routes can be enabled.
+
 #### Step 6 large local catalog measurements — 2026-12-07
 
 An independent 80×24 alternate-screen run on Apple M5 Max, Darwin 27.0.0,

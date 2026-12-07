@@ -79,26 +79,35 @@ export function routeReviewPages(
   review: ProviderRouteReview,
   columns: number,
   rows: number,
+  mode: 'technical' | 'guided' = 'technical',
 ): readonly string[] | undefined {
   if (!Number.isInteger(columns) || !Number.isInteger(rows) || columns < 40 || rows < 14)
     return undefined;
   const width = columns - 1;
   // Reserve room for the bordered selector, its options and navigation hint.
   const available = rows - 9;
-  const header = wrapReviewLine(`Route review for ${provider} / ${review.route}`, width);
-  const protocol = wrapReviewLine(
-    `Protocol ${review.protocol} · Authentication ${review.authMode}`,
-    width,
-  );
-  const target = wrapReviewLine(`Target ${review.target}`, width);
-  const notice = wrapReviewLine(
-    'Approval records your choice. Connection activation is pending.',
-    width,
-  );
+  const guided = mode === 'guided';
+  const header = guided
+    ? []
+    : wrapReviewLine(`Route review for ${provider} / ${review.route}`, width);
+  const protocol = guided
+    ? []
+    : wrapReviewLine(`Protocol ${review.protocol} · Authentication ${review.authMode}`, width);
+  const target = guided
+    ? ['API address', ...wrapReviewLine(review.target, width)]
+    : wrapReviewLine(`Target ${review.target}`, width);
+  const notice = guided
+    ? []
+    : wrapReviewLine('Approval records your choice. Connection activation is pending.', width);
   const discovery =
     review.discoveryPath === undefined
       ? []
-      : wrapReviewLine(`Account discovery GET ${review.discoveryPath} under the API base`, width);
+      : wrapReviewLine(
+          guided
+            ? `Account models are checked at ${review.discoveryPath} under this API.`
+            : `Account discovery GET ${review.discoveryPath} under the API base`,
+          width,
+        );
   const local = (review.localExecutionModels ?? []).flatMap((id) => {
     const exact = JSON.stringify(id).replace(/[^\x20-\x7e]/gu, (character) =>
       character

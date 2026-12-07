@@ -4,6 +4,7 @@ import {
   createProviderObservationStore,
   isOwnedStorageFailure,
   openExistingRegistryWriter,
+  openReadOnlyClient,
   type Db,
   type EgressWorkOptions,
   type TxDb,
@@ -12,22 +13,28 @@ import {
   createProviderDraftStore,
   ProviderDraftStorageError,
   type ProviderDraft,
+  type ProviderLifecycle,
 } from '@relavium/db/provider-drafts';
+import { createProviderKeyStore } from '@relavium/db/provider-keys';
 import { canonicalJson } from '@relavium/shared';
 import {
   CustomProviderIdentitySchema,
   ProviderDefinitionV1Schema,
   providerRouteCoordinates,
   UpstreamModelIdSchema,
+  resolveProviderProfile,
   type ProviderDefinitionV1,
   type ProviderModelObservation,
   type ReviewedModelDeployment,
 } from '@relavium/shared/provider-definition';
 
+import { ConfigError } from '../config/errors.js';
 import { globalConfigDir } from '../config/paths.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import {
   bindSessionModelDeployment,
+  KNOWN_PROVIDER_IDS,
+  KNOWN_PROVIDERS,
   providerModelAvailable,
   type ProviderResolver,
 } from '../engine/providers.js';
@@ -39,7 +46,7 @@ import {
   type CatalogDirectoryEntry,
 } from '../engine/signed-catalog/public-directory.js';
 import { readCatalogConnectionOffers } from '../engine/signed-catalog/connection-offers.js';
-import { bundledProviderSetup } from '../engine/signed-catalog/setup-template.js';
+import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import type { OnboardingDefaultResult } from '../onboarding/wizard.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
 import {
@@ -65,7 +72,11 @@ import {
   type LocalProviderHint,
 } from '../providers/local-provider-presence.js';
 import { isProviderModelRetired } from '../providers/model-lifecycle.js';
-import { sameRegistry } from '../providers/draft-registry.js';
+import {
+  providerKeyRegistryScope,
+  sameRegistry,
+  type DraftRegistryState,
+} from '../providers/draft-registry.js';
 import {
   appendManualChatModel,
   manualProviderDefinition,
@@ -93,7 +104,12 @@ type HostedSetupResult = {
   readonly status: 'ready' | 'incomplete';
   readonly defaultChoice?: OnboardingDefaultResult;
 };
-type PortableSetupResult = OnboardingDefaultResult | HostedSetupResult;
+type CatalogBuiltInSetup = {
+  readonly kind: 'built-in';
+  readonly provider: (typeof KNOWN_PROVIDER_IDS)[number];
+  readonly assertCurrent: () => void;
+};
+type PortableSetupResult = OnboardingDefaultResult | HostedSetupResult | CatalogBuiltInSetup;
 type AccountRecovery =
   | { readonly kind: 'retry'; readonly message: string; readonly replaceKey?: true }
   | { readonly kind: 'reopen'; readonly message: string };
@@ -195,22 +211,57 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   };
   const readOffers = (signal: AbortSignal) =>
     readCatalogConnectionOffers(ports.db, directory, signal, catalogProfile());
+  const publishedSetupIds = new Set(
+    localCatalogDirectory()
+      .filter(({ publishedModels }) => publishedModels > 0)
+      .map(({ id }) => id),
+  );
+  const bundledOffer = (id: string) =>
+    publishedSetupIds.has(id) ? bundledProviderSetup(id) : undefined;
+  const catalogDefinition = (offers: Awaited<ReturnType<typeof readOffers>>, id: string) =>
+    offers.definitions.find((candidate) => candidate.id === id) ??
+    (offers.state === 'unconfigured' ? bundledOffer(id) : undefined);
   const catalogRows = async (signal: AbortSignal) => {
     const offers = await readOffers(signal);
     const ready = new Set(offers.definitions.map(({ id }) => id));
-    const editorial = new Map(editorialDirectory().map((row) => [row.id, row]));
+    // The fixed native connections use their existing approval path. Signed withdrawals always win.
+    for (const { id } of offers.directory)
+      if (
+        KNOWN_PROVIDER_IDS.some((provider) => provider === id) &&
+        !offers.blockedProviderIds.includes(id)
+      )
+        ready.add(id);
+    const editorial = new Map(
+      editorialDirectory()
+        .filter(({ publishedModels }) => publishedModels > 0)
+        .map((row) => [row.id, row]),
+    );
     if (offers.state === 'unconfigured') {
-      // The pinned template remains discoverable when a mirror omits or renames its row.
+      // An unsigned mirror can add directory rows, but cannot rename or erase packaged offers.
       for (const row of localCatalogDirectory()) {
-        if (bundledProviderSetup(row.id) !== undefined) editorial.set(row.id, row);
+        if (bundledOffer(row.id) === undefined) continue;
+        editorial.set(row.id, row);
+        ready.add(row.id);
       }
     }
     return projectCatalogDirectory(offers, [...editorial.values()]).map((row) => ({
       ...row,
-      ready:
-        ready.has(row.id) ||
-        (offers.state === 'unconfigured' && bundledProviderSetup(row.id) !== undefined),
+      ready: ready.has(row.id),
     }));
+  };
+
+  const readReviewedRegistry = <T>(registry: DraftRegistryState, read: (db: Db) => T): T => {
+    const isCurrent = () => sameRegistry(registry, approvalRegistryState(directory));
+    if (!isCurrent()) throw new ProviderRouteAdmissionError('route_changed');
+    const opened = openReadOnlyClient(join(directory, 'history.db'));
+    try {
+      if (!isCurrent()) throw new ProviderRouteAdmissionError('route_changed');
+      const result = read(opened.db);
+      if (!isCurrent()) throw new ProviderRouteAdmissionError('route_changed');
+      return result;
+    } finally {
+      opened.sqlite.close();
+    }
   };
 
   const safe = async (
@@ -220,6 +271,10 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     try {
       return await work();
     } catch (error) {
+      if (error instanceof ProviderRouteAdmissionError) {
+        flow.note(ACCOUNT_RECOVERY[error.reason]?.message ?? CONNECTION_CHANGED);
+        return undefined;
+      }
       if (!(error instanceof ProviderDraftStorageError) && !isOwnedStorageFailure(error))
         throw error;
       flow.note('Could not access the provider registry. Check local storage and try again.');
@@ -636,13 +691,63 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   const connectFromCatalog = async (
     id: string,
     ui: PortableProviderPrompt,
-  ): Promise<string | undefined> => {
+  ): Promise<ProviderDefinitionV1 | CatalogBuiltInSetup | undefined> => {
     const offers = await readOffers(ui.signal);
     ui.assertAdmitting();
-    const definition =
-      offers.definitions.find((candidate) => candidate.id === id) ??
-      (offers.state === 'unconfigured' ? bundledProviderSetup(id) : undefined);
-    if (definition !== undefined) return stage(definition, ui);
+    const definition = catalogDefinition(offers, id);
+    const native = KNOWN_PROVIDER_IDS.find((provider) => provider === id);
+    if (
+      native !== undefined &&
+      !offers.blockedProviderIds.includes(id) &&
+      (definition !== undefined || offers.directory.some((row) => row.id === id))
+    ) {
+      const profile = catalogProfile();
+      const model = KNOWN_PROVIDERS[native].starterModel;
+      const modelRoutes = new Set(['default']);
+      for (const entry of bundledProviderSetup(native)?.models ?? [])
+        if (entry.id === model) modelRoutes.add(entry.route ?? 'default');
+      if (profile !== undefined) await preparePermissionState();
+      ui.assertAdmitting();
+      const registry = approvalRegistryState(directory);
+      return {
+        kind: 'built-in',
+        provider: native,
+        assertCurrent: () => {
+          if (profile === undefined) return;
+          readReviewedRegistry(registry, (db) => {
+            for (const route of modelRoutes)
+              assertProviderRouteCatalogTrust(
+                db,
+                { directory, provider: native, route, model },
+                profile,
+                ports.now,
+                ui.signal,
+              );
+          });
+        },
+      };
+    }
+    if (definition !== undefined) {
+      const drafts = createProviderDraftStore(ports.db, ports.now);
+      const saved = drafts.inspect(id);
+      if (saved === undefined) return stage(definition, ui) === undefined ? undefined : definition;
+      const { state, revision } = saved.lifecycle;
+      if (state === 'removed' || state === 'disabled')
+        return (await replaceDefinition(
+          saved.draft,
+          definition,
+          ui,
+          'Reconnect using the catalog?',
+          { state, revision },
+        ))
+          ? definition
+          : undefined;
+      if (canonicalJson(saved.draft.definition) !== canonicalJson(definition)) {
+        if (!(await replaceDefinition(saved.draft, definition, ui, 'Update from catalog?')))
+          return undefined;
+      }
+      return definition;
+    }
     if (
       offers.blockEditorial ||
       offers.blockedProviderIds.includes(id) ||
@@ -673,10 +778,10 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
 
   const browseCatalog = async (ui: PortableProviderPrompt): Promise<string | undefined> => {
     ui.flow.busy('Reading the provider directory');
-    const registered = new Set(list().map(({ name }) => name));
-    const entries = (await catalogRows(ui.signal))
-      .filter(({ id }) => CustomProviderIdentitySchema.safeParse(id).success && !registered.has(id))
-      .sort((first, second) => Number(second.ready) - Number(first.ready));
+    const savedConnections = new Map(list().map(({ name, state }) => [name, state]));
+    const entries = (await catalogRows(ui.signal)).sort(
+      (first, second) => Number(second.ready) - Number(first.ready),
+    );
     ui.assertAdmitting();
     if (entries.length === 0) {
       ui.flow.note('All eligible catalog providers are already listed.');
@@ -694,7 +799,13 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           .map(({ id, name, ready }) => ({
             value: id,
             label: name,
-            hint: ready ? 'Ready to connect' : 'Setup pending',
+            hint: !ready
+              ? 'Setup pending'
+              : savedConnections.get(id) === 'removed' || savedConnections.get(id) === 'disabled'
+                ? 'Reconnect'
+                : savedConnections.has(id)
+                  ? 'Saved connection'
+                  : 'Ready to connect',
           }));
         const page = (offset: number) =>
           Promise.resolve({
@@ -714,6 +825,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     route: string,
     ui: PortableProviderPrompt,
     setup = false,
+    hasSavedKey = false,
   ): Promise<ReviewedSetupRoute | undefined> => {
     await preparePermissionState();
     ui.assertAdmitting();
@@ -743,7 +855,13 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     }
     const source = review.authMode === 'none' ? 'none' : 'keychain';
     const { cols, rows } = ports.size();
-    const pages = routeReviewPages(provider, review, Math.min(cols - 8, 76), rows - 3);
+    const pages = routeReviewPages(
+      provider,
+      review,
+      Math.min(cols - 8, 76),
+      rows - 3,
+      setup ? 'guided' : 'technical',
+    );
     if (pages === undefined) {
       ui.flow.note('Make the terminal larger to review the complete destination.');
       return undefined;
@@ -759,7 +877,15 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         details: [
           ...page.trimEnd().split('\n'),
           ...(final
-            ? [source === 'none' ? 'Credential source: none' : 'Credential source: OS keychain']
+            ? [
+                setup
+                  ? source === 'none'
+                    ? 'This connection does not require an API key.'
+                    : 'Your API key is stored in the OS keychain.'
+                  : source === 'none'
+                    ? 'Credential source: none'
+                    : 'Credential source: OS keychain',
+              ]
             : []),
         ],
         ...(setup ? {} : { initialValue: 'back' }),
@@ -768,7 +894,11 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             ? {
                 value: 'continue',
                 label:
-                  setup && source === 'keychain' ? 'Continue to API key' : 'Approve connection',
+                  setup && source === 'keychain'
+                    ? hasSavedKey
+                      ? 'Continue to key options'
+                      : 'Continue to API key'
+                    : 'Approve connection',
                 guarded: true,
               }
             : { value: 'continue', label: 'Next page' },
@@ -905,22 +1035,64 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     }
   };
 
+  const runnableChatModels = (draft: ProviderDraft, route: string, db: Db = ports.db) => {
+    const now = ports.now();
+    const prices = ports.providers
+      .inspectReviewedRoute?.(draft.definition.id, route)
+      ?.modelPrices?.(db, now);
+    if (prices === undefined) return [];
+    return (
+      draft.definition.models?.filter((model) => {
+        if (
+          (model.route ?? 'default') !== route ||
+          model.kind !== 'chat' ||
+          model.capabilities?.streaming !== true ||
+          model.limits?.context_tokens === undefined ||
+          model.limits.max_output_tokens === undefined ||
+          isProviderModelRetired(model, now)
+        )
+          return false;
+        const profile = resolveProviderProfile(draft.definition, route, model.id);
+        return (
+          (profile?.protocol === 'openai-chat' || profile?.protocol === 'openai-responses') &&
+          profile.compat.usage_layout !== 'evren' &&
+          prices(model.id).selectable
+        );
+      }) ?? []
+    );
+  };
+
   const chooseDefault = async (
     provider: string,
     route: string,
     ui: PortableProviderPrompt,
+    expected?: SetupConnection,
   ): Promise<OnboardingDefaultResult | undefined> => {
     const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
     if (draft === undefined || containsCredentialText(draft.definition)) return undefined;
-    const choices =
-      draft.definition.models?.filter(
-        (model) =>
-          (model.route ?? 'default') === route &&
-          model.kind === 'chat' &&
-          !isProviderModelRetired(model, ports.now()),
-      ) ?? [];
+    await preparePermissionState();
+    ui.assertAdmitting();
+    const registry = approvalRegistryState(directory);
+    const inspection = ports.providers.inspectReviewedRoute?.(provider, route);
+    if (
+      registry.kind !== 'regular' ||
+      inspection === undefined ||
+      inspection.definitionSha256 !== draft.definitionSha256 ||
+      (expected !== undefined &&
+        (!sameRegistry(expected.registry, registry) ||
+          inspection.routeKey !== expected.approval.routeKey ||
+          inspection.approvalRevision !== expected.approval.revision ||
+          inspection.draftRevision !== expected.approval.draftRevision ||
+          inspection.bindingRevision !== (expected.keyBindingRevision ?? 0)))
+    ) {
+      ui.flow.note(CONNECTION_CHANGED);
+      return undefined;
+    }
+    const choices = runnableChatModels(draft, route);
     if (choices.length === 0) {
-      ui.flow.note('This connection has no declared chat models.');
+      ui.flow.note(
+        'No model is ready for chat on this route. Open /models to see the missing requirements.',
+      );
       return undefined;
     }
     const choice = await ui.prompt.select({
@@ -928,31 +1100,29 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       options: choices.map((model) => ({
         value: model.id,
         label: model.name ?? model.id,
-        ...(model.capabilities?.streaming === true ? {} : { hint: 'Streaming support needed' }),
       })),
       escape: 'back',
     });
     const selected = choices.find(({ id }) => id === choice);
     if (selected === undefined || ui.signal.aborted) return undefined;
-    if (selected.capabilities?.streaming !== true) {
-      ui.flow.note(
-        'Confirm streaming support in an updated definition before selecting this chat model.',
-      );
-      return undefined;
-    }
-    const inspected = ports.providers.inspectReviewedRoute?.(provider, route);
-    if (inspected === undefined) {
-      ui.flow.note('Review or connect this route before choosing its model.');
-      return undefined;
-    }
-    const deployment = { provider, model: selected.id, route, routeKey: inspected.routeKey };
+    const deployment = { provider, model: selected.id, route, routeKey: inspection.routeKey };
     const available = () =>
-      ports.providers.inspectReviewedRoute?.(provider, route)?.routeKey === deployment.routeKey &&
-      providerModelAvailable(
-        bindSessionModelDeployment(ports.providers, deployment),
-        provider,
-        selected.id,
-      );
+      readReviewedRegistry(registry, (db) => {
+        const current = ports.providers.inspectReviewedRoute?.(provider, route);
+        return (
+          current?.routeKey === inspection.routeKey &&
+          current.approvalRevision === inspection.approvalRevision &&
+          current.draftRevision === inspection.draftRevision &&
+          current.definitionSha256 === inspection.definitionSha256 &&
+          current.bindingRevision === inspection.bindingRevision &&
+          runnableChatModels(draft, route, db).some(({ id }) => id === selected.id) &&
+          providerModelAvailable(
+            bindSessionModelDeployment(ports.providers, deployment),
+            provider,
+            selected.id,
+          )
+        );
+      });
     if (!available()) {
       ui.flow.note('Review the model’s price and token limits before selecting it.');
       return undefined;
@@ -969,28 +1139,37 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     });
     if (approved !== 'use') return undefined;
     ui.assertAdmitting();
-    const current = createProviderDraftStore(ports.db, ports.now).get(provider);
-    if (current?.definitionSha256 !== draft.definitionSha256 || !available()) {
+    if (!available()) {
       ui.flow.note('The connection changed. Review the new destination before choosing it.');
       return undefined;
     }
-    return ports.writeDefault(selected.id, provider, ui.assertAdmitting, deployment);
+    return ports.writeDefault(
+      selected.id,
+      provider,
+      () => {
+        ui.assertAdmitting();
+        if (!available()) throw new ProviderRouteAdmissionError('route_changed');
+      },
+      deployment,
+    );
   };
 
   const replaceDefinition = async (
     draft: ProviderDraft,
     definition: ProviderDefinitionV1,
     ui: PortableProviderPrompt,
-  ): Promise<void> => {
+    title = 'Save a new provider revision?',
+    reconnect?: ProviderLifecycle & { readonly state: 'removed' | 'disabled' },
+  ): Promise<boolean> => {
     await preparePermissionState();
     ui.assertAdmitting();
     const registry = approvalRegistryState(directory);
     if (registry.kind !== 'regular') throw new ProviderDraftStorageError();
     const prompt = await ui.prompt.select({
-      message: 'Save a new provider revision?',
+      message: title,
       details: [
-        'New calls pause until the routes are reviewed again.',
-        'Save a new key for routes that use the OS keychain.',
+        'Current calls and history are retained. New requests require fresh route approval.',
+        'Enter an API key for the new approval.',
       ],
       options: [
         { value: 'cancel', label: 'Cancel' },
@@ -999,13 +1178,13 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       initialValue: 'cancel',
       escape: 'back',
     });
-    if (prompt !== 'save') return;
+    if (prompt !== 'save') return false;
     await setImmediate();
     ui.assertAdmitting();
     const verifyRegistry = () => sameRegistry(registry, approvalRegistryState(directory));
     if (!verifyRegistry()) {
       ui.flow.note('The provider registry changed. Reopen this connection and try again.');
-      return;
+      return false;
     }
     const opened = openExistingRegistryWriter(join(directory, 'history.db'));
     try {
@@ -1014,6 +1193,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         draft,
         {
           verifyRegistry,
+          ...(reconnect === undefined ? {} : { reconnect }),
           assertAdmitting: ui.assertAdmitting,
           sleep: (ms) => setTimeout(ms, undefined, { signal: ui.signal }),
         },
@@ -1025,6 +1205,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
             ? 'The saved definition already matches.'
             : 'The revision changed or could not be saved. Reopen the provider to retry.',
       );
+      return result.kind === 'updated' || result.kind === 'unchanged';
     } finally {
       opened.sqlite.close();
     }
@@ -1119,6 +1300,43 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
     );
   };
 
+  const removeKey = async (
+    provider: string,
+    route: string,
+    ui: PortableProviderPrompt,
+    reviewed?: ReviewedSetupRoute & { readonly keyBindingRevision: number },
+  ) => {
+    const result = await changePortableProviderKey(
+      directory,
+      provider,
+      route,
+      'remove_key',
+      ui,
+      reviewed,
+    );
+    if (result?.kind === 'back' || ui.signal.aborted) return result;
+    const details =
+      result?.kind === 'removed'
+        ? [
+            result.message,
+            ...(result.cleanupPending
+              ? ['Keychain cleanup is pending. Unlock the OS keychain and retry removal.']
+              : ['To use a new key, select the provider again and enter it.']),
+          ]
+        : [
+            result?.kind === 'reopen'
+              ? result.message
+              : 'Check local keychain and registry access, then try again.',
+          ];
+    await ui.prompt.select({
+      message: result?.kind === 'removed' ? 'API key removal' : 'API key removal needs attention',
+      details,
+      options: [{ value: 'done', label: 'Done' }],
+      escape: 'back',
+    });
+    return result;
+  };
+
   const manageRoute = async (
     provider: string,
     route: string,
@@ -1144,8 +1362,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         escape: 'back',
       });
       if (choice === 'review') await reviewRoute(provider, route, ui);
-      else if (choice === 'key' || choice === 'remove_key')
+      else if (choice === 'key')
         await changePortableProviderKey(directory, provider, route, choice, ui);
+      else if (choice === 'remove_key') await removeKey(provider, route, ui);
       else if (choice === 'refresh') await refreshRoute(provider, route, ui);
       else if (choice === 'add_model') await addModel(provider, route, ui);
       else if (choice === 'default') {
@@ -1156,28 +1375,119 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
   };
 
   const connectReviewedAccount = async (
-    provider: string,
+    offered: ProviderDefinitionV1,
     ui: PortableProviderPrompt,
   ): Promise<HostedSetupResult | undefined> => {
-    const route = 'default';
+    const provider = offered.id;
     const draft = createProviderDraftStore(ports.db, ports.now).get(provider);
-    if (draft === undefined) return undefined;
+    if (draft === undefined || canonicalJson(draft.definition) !== canonicalJson(offered)) {
+      ui.flow.note(CONNECTION_CHANGED);
+      return undefined;
+    }
+    const { definition } = draft;
+    const alternatives = definition.routes ?? [];
+    const route =
+      alternatives.length === 0
+        ? 'default'
+        : await ui.prompt.select({
+            message: `Connection for ${definition.name}`,
+            details: ['Choose the model group available to your account.'],
+            options: [
+              {
+                value: 'default',
+                label: 'Standard connection',
+                hint: new URL(definition.base_url).host,
+              },
+              ...alternatives.map(({ id, base_url }) => {
+                const models = definition.models?.filter(({ route }) => route === id) ?? [];
+                return {
+                  value: id,
+                  label:
+                    models
+                      .slice(0, 2)
+                      .map(({ name, id }) => name ?? id)
+                      .join(', ') || id,
+                  hint:
+                    models.length > 2 ? `${models.length} models · ${id}` : new URL(base_url).host,
+                };
+              }),
+            ],
+            escape: 'back',
+          });
+    if (typeof route !== 'string') return undefined;
+    const coordinates = providerRouteCoordinates(definition, route);
+    if (coordinates === undefined) return undefined;
     const keyUi = { ...ui, prompt: ui.atStep?.(1) ?? ui.prompt };
-    const needsKey = draft.definition.auth.mode !== 'none';
+    const needsKey = coordinates.authMode !== 'none';
+    await preparePermissionState();
+    ui.assertAdmitting();
+    const registry = approvalRegistryState(directory);
+    const scope = registry.kind === 'regular' ? providerKeyRegistryScope(registry) : undefined;
+    const { existingKey, scopedKeyRevision } = readReviewedRegistry(registry, (db) => {
+      const snapshot = createProviderDraftStore(db, ports.now).inspect(provider, route, scope);
+      if (
+        snapshot?.draft.definitionSha256 !== draft.definitionSha256 ||
+        snapshot.lifecycle.state !== 'enabled'
+      )
+        throw new ProviderRouteAdmissionError('route_changed');
+      const existingKey =
+        needsKey && scope !== undefined
+          ? createProviderKeyStore(db, scope).inspect({ provider, route }).binding
+          : undefined;
+      return { existingKey, scopedKeyRevision: snapshot.keyBindingRevision };
+    });
     let reviewed: ReviewedSetupRoute;
     let keyRevision: number | undefined;
-    for (;;) {
-      const response = await reviewRoute(provider, route, ui, true);
+    reviewApproval: for (;;) {
+      const response = await reviewRoute(provider, route, ui, true, existingKey !== undefined);
       if (response === undefined) return undefined;
-      if (response.approval.definitionSha256 !== draft.definitionSha256) {
+      if (
+        !sameRegistry(registry, response.registry) ||
+        response.approval.definitionSha256 !== draft.definitionSha256
+      ) {
         ui.flow.note(CONNECTION_CHANGED);
         return undefined;
       }
       reviewed = response;
       if (!needsKey) break;
+      if (existingKey !== undefined) {
+        const usable =
+          existingKey.source === 'keychain' &&
+          existingKey.revision === scopedKeyRevision &&
+          existingKey.approvalRevision === reviewed.approval.revision;
+        for (;;) {
+          const next = await keyUi.prompt.select({
+            message: `${definition.name} API key`,
+            details: usable
+              ? ['A key is already saved for this connection.']
+              : ['This connection changed. Enter a key for the current destination.'],
+            options: [
+              ...(usable ? [{ value: 'check', label: 'Check saved key' }] : []),
+              { value: 'replace', label: 'Replace API key' },
+              { value: 'remove', label: 'Remove API key' },
+            ],
+            escape: 'back',
+          });
+          if (next === NATIVE_PROMPT_BACK) continue reviewApproval;
+          if (next === 'check') {
+            keyRevision = existingKey.revision;
+            break reviewApproval;
+          }
+          if (next === 'remove') {
+            const result = await removeKey(provider, route, keyUi, {
+              ...reviewed,
+              keyBindingRevision: existingKey.revision,
+            });
+            if (result?.kind === 'back' || result === undefined) continue;
+            return undefined;
+          }
+          if (next !== 'replace') return undefined;
+          break;
+        }
+      }
       const saved = await changePortableProviderKey(directory, provider, route, 'key', keyUi, {
         ...reviewed,
-        keyBindingRevision: null,
+        keyBindingRevision: existingKey?.revision ?? null,
       });
       if (saved?.kind === 'back') continue;
       if (saved?.kind !== 'saved') return undefined;
@@ -1207,12 +1517,26 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
                   ...(checked.replaceKey === true && needsKey
                     ? []
                     : [{ value: 'retry', label: 'Check account again', guarded: true as const }]),
-                  ...(needsKey ? [{ value: 'key', label: 'Replace API key' }] : []),
+                  ...(needsKey
+                    ? [
+                        { value: 'key', label: 'Replace API key' },
+                        { value: 'remove', label: 'Remove API key' },
+                      ]
+                    : []),
                   { value: 'later', label: 'Finish later' },
                 ],
           escape: 'back',
         });
         if (action === 'retry') break;
+        if (action === 'remove' && keyRevision !== undefined) {
+          const result = await removeKey(provider, route, keyUi, {
+            ...reviewed,
+            keyBindingRevision: keyRevision,
+          });
+          if (result?.kind === 'removed' || result?.kind === 'reopen')
+            return { kind: 'account-setup', status: 'incomplete' };
+          continue;
+        }
         if (action !== 'key') return { kind: 'account-setup', status: 'incomplete' };
         const saved = await changePortableProviderKey(directory, provider, route, 'key', keyUi, {
           ...reviewed,
@@ -1228,40 +1552,44 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         break;
       }
     }
-    const canChoose =
-      draft.definition.models?.some(
-        (model) =>
-          (model.route ?? 'default') === route &&
-          model.kind === 'chat' &&
-          model.capabilities?.streaming === true &&
-          !isProviderModelRetired(model, ports.now()),
-      ) === true;
+    const canChoose = runnableChatModels(draft, route).length > 0;
     const next = await finishPrompt.select({
       message:
-        checked.kind === 'unsupported'
-          ? `${draft.definition.name} settings saved`
-          : `${draft.definition.name} account connected`,
+        checked.kind === 'complete'
+          ? `${definition.name} account checked`
+          : `${definition.name} ${needsKey ? 'API key' : 'connection'} saved`,
       details: [
         checked.kind === 'unsupported'
-          ? 'This connection has no model listing. You can use a reviewed model from its definition.'
+          ? 'This endpoint has no configured account listing. The saved key has not been checked.'
           : `The provider listed ${checked.count} ${checked.count === 1 ? 'model' : 'models'} for this ${needsKey ? 'key' : 'connection'}.`,
-        ...(draft.definition.billing?.class === 'credits' && !canChoose
-          ? ['Chat setup requires approved credit pricing for this connection.']
+        ...(!canChoose
+          ? [
+              definition.billing?.class === 'credits'
+                ? 'Chat requires a qualified credit tariff and usage profile for this connection.'
+                : 'No model is ready for chat. Open /models to see what is missing.',
+            ]
           : []),
       ],
       options: [
         { value: 'done', label: 'Done' },
-        ...(canChoose ? [{ value: 'model', label: 'Choose a model for new chats' }] : []),
+        ...(checked.kind === 'complete' && canChoose
+          ? [{ value: 'model', label: 'Choose a model for new chats' }]
+          : []),
       ],
       escape: 'back',
     });
     const defaultChoice =
-      next === 'model'
-        ? await chooseDefault(provider, route, { ...ui, prompt: finishPrompt })
+      next === 'model' && checked.kind === 'complete'
+        ? await chooseDefault(
+            provider,
+            route,
+            { ...ui, prompt: finishPrompt },
+            { ...reviewed, keyBindingRevision: keyRevision },
+          )
         : undefined;
     return {
       kind: 'account-setup',
-      status: checked.kind === 'unsupported' ? 'incomplete' : 'ready',
+      status: checked.kind === 'complete' && canChoose ? 'ready' : 'incomplete',
       ...(defaultChoice === undefined ? {} : { defaultChoice }),
     };
   };
@@ -1286,7 +1614,9 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         const id = await browseCatalog(ui);
         if (id === undefined) return undefined;
         const provider = await connectFromCatalog(id, ui);
-        return provider === undefined ? undefined : connectReviewedAccount(provider, ui);
+        return provider === undefined || 'kind' in provider
+          ? provider
+          : connectReviewedAccount(provider, ui);
       }
       if (choice === MANAGE_PROVIDER_CONNECTIONS) {
         const selected = await ui.prompt.select({
@@ -1352,27 +1682,76 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         ui.flow.note('That provider is no longer in the registry.');
         return;
       }
-      const route = await ui.prompt.select({
-        message: connection.displayName,
-        options: [
-          ...connection.routes.map((entry) => ({
-            value: entry.id,
-            label: entry.id === 'default' ? 'Manage connection' : entry.id,
-            hint: connectionRouteLabel(entry.state),
-          })),
-          { value: '\u0000export', label: 'Export definition' },
-          ...(connection.state === 'removed'
-            ? []
-            : [
-                connection.state === 'disabled'
-                  ? { value: '\u0000enable', label: 'Enable provider' }
-                  : { value: '\u0000disable', label: 'Disable provider' },
-                { value: '\u0000replace', label: 'Import an updated definition' },
-                { value: '\u0000remove', label: 'Remove provider' },
-              ]),
-        ],
-        escape: 'back',
-      });
+      let canReconnect = false;
+      if (connection.state !== 'enabled') {
+        try {
+          canReconnect = catalogDefinition(await readOffers(ui.signal), provider) !== undefined;
+        } catch (error) {
+          // A catalog setting must not hide a local credential revocation.
+          if (!(error instanceof ConfigError)) throw error;
+        }
+      }
+      ui.assertAdmitting();
+      const selectConnectionAction = () =>
+        ui.prompt.select({
+          message: connection.displayName,
+          options: [
+            ...connection.routes.map((entry) => ({
+              value: entry.id,
+              label: entry.id === 'default' ? 'Manage connection' : entry.id,
+              hint: connectionRouteLabel(entry.state),
+            })),
+            ...(canReconnect
+              ? [{ value: '\u0000reconnect', label: 'Reconnect from catalog' }]
+              : []),
+            ...(connection.routes.length === 1
+              ? [
+                  {
+                    value: '\u0000remove-key',
+                    label: 'Remove API key',
+                    hint: 'Removes the key saved on this device',
+                  },
+                ]
+              : []),
+            ...connection.formerRoutes.map((id) => ({
+              value: '\u0000former-key:' + id,
+              label: `Remove API key for ${id}`,
+              hint: 'Former route',
+            })),
+            { value: '\u0000export', label: 'Export definition' },
+            ...(connection.state === 'removed'
+              ? []
+              : [
+                  connection.state === 'disabled'
+                    ? { value: '\u0000enable', label: 'Enable provider' }
+                    : { value: '\u0000disable', label: 'Disable provider' },
+                  { value: '\u0000replace', label: 'Import an updated definition' },
+                  {
+                    value: '\u0000remove',
+                    label: 'Remove connection',
+                    hint: 'Keeps run history and saved keys',
+                  },
+                ]),
+          ],
+          escape: 'back',
+        });
+      let route = await selectConnectionAction();
+      for (;;) {
+        const removalRoute =
+          route === '\u0000remove-key'
+            ? connection.routes[0]?.id
+            : connection.formerRoutes.find((id) => route === '\u0000former-key:' + id);
+        if (removalRoute === undefined) break;
+        const result = await removeKey(provider, removalRoute, ui);
+        if (result?.kind !== 'back' || ui.signal.aborted) return undefined;
+        route = await selectConnectionAction();
+      }
+      if (route === '\u0000reconnect') {
+        const selected = await connectFromCatalog(provider, ui);
+        return selected === undefined || 'kind' in selected
+          ? selected
+          : connectReviewedAccount(selected, ui);
+      }
       if (route === '\u0000export') {
         await exportDefinition(provider, ui);
         return undefined;

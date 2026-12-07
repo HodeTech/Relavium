@@ -84,8 +84,10 @@ interface ApproveRouteGuards {
   readonly sleep?: AsyncBusyRetryOptions['sleep'];
 }
 
+type ReconnectLifecycle = ProviderLifecycle & { readonly state: 'removed' | 'disabled' };
 type DraftReplacementGuards = Pick<ApproveRouteGuards, 'assertAdmitting' | 'sleep'> & {
   readonly verifyRegistry: () => boolean;
+  readonly reconnect?: ReconnectLifecycle;
 };
 
 // Canonical JSON can expand whitespace escapes from the bounded TOML or YAML.
@@ -459,6 +461,7 @@ function prepareDraftWrite(
   createdAt: number,
   expected?: ProviderDraftVersion,
   verifyRegistry?: () => boolean,
+  reconnect?: ReconnectLifecycle,
 ): () => StageProviderDraftResult {
   if (
     expected !== undefined &&
@@ -491,14 +494,21 @@ function prepareDraftWrite(
         if (legacy !== undefined) return { kind: 'legacy_provider' };
         if (existing !== undefined) {
           const draft = readDraft(existing);
-          if (providerLifecycle(tx, providerId).state === 'removed') return { kind: 'conflict' };
+          const lifecycle = providerLifecycle(tx, providerId);
+          if (
+            reconnect === undefined
+              ? lifecycle.state === 'removed'
+              : lifecycle.state !== reconnect.state || lifecycle.revision !== reconnect.revision
+          )
+            return { kind: 'conflict' };
           if (
             expected !== undefined &&
             (expected.revision !== draft.revision ||
               expected.definitionSha256 !== draft.definitionSha256)
           )
             return { kind: 'conflict' };
-          if (existing.definitionJson === definitionJson) return { kind: 'unchanged', draft };
+          if (reconnect === undefined && existing.definitionJson === definitionJson)
+            return { kind: 'unchanged', draft };
           if (expected === undefined) return { kind: 'conflict' };
           const revision = draft.revision + 1;
           const settings = { revision, definitionJson, definitionSha256 };
@@ -507,6 +517,15 @@ function prepareDraftWrite(
             .set(settings)
             .where(eq(providerDefinitionDrafts.providerId, providerId))
             .run();
+          if (reconnect !== undefined) {
+            // The new revision invalidates old route approvals and their credential bindings.
+            const revision = lifecycle.revision + 1;
+            if (!Number.isSafeInteger(revision)) throw new ProviderDraftStorageError();
+            tx.update(operatorProviderLifecycle)
+              .set({ state: 'enabled', revision, changedAt: createdAt })
+              .where(eq(operatorProviderLifecycle.providerId, providerId))
+              .run();
+          }
           const configured = new Set(updated.definition.routes?.map(({ id }) => id));
           const removedRoutes = (draft.definition.routes ?? [])
             .map(({ id }) => id)
@@ -758,7 +777,14 @@ export function createProviderDraftStore(db: Db, now: () => number = Date.now) {
       expected: ProviderDraftVersion,
       guards: DraftReplacementGuards,
     ): Promise<StageProviderDraftResult> {
-      const attempt = prepareDraftWrite(db, input, now(), expected, guards.verifyRegistry);
+      const attempt = prepareDraftWrite(
+        db,
+        input,
+        now(),
+        expected,
+        guards.verifyRegistry,
+        guards.reconnect,
+      );
       return withBusyRetryAsync(
         () => {
           guards.assertAdmitting?.();

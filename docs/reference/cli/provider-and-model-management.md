@@ -79,21 +79,33 @@ setup details are pending. The shipped directory works offline. **Other
 connection options → Refresh the public catalog** explicitly reads the
 configured catalog host.
 
-Choose a connection-ready provider, review the supplied destination and enter
-the API key in the masked field. Relavium checks account models and reports the
-result. Escape from the key field returns to destination review. A rejected key
-offers **Replace API key**. Restore access to the OS keychain before retrying
-a local custody failure. A temporary provider failure offers a guarded retry.
-Choose **Finish later** to keep the saved connection and resume it from **Manage
-saved connections**.
-The approved provider definition supplies the address and protocol.
-EVREN has a shipped setup template taken from the reviewed publisher definition
-for account setup before the signed profile is provisioned. Connection review,
-keychain custody and qualified pricing still apply. An installed signed
-catalog owns offers and withdrawals once its trust profile is provisioned.
-If a withdrawal arrives during setup, Relavium stops approval, key custody
-and account discovery for that connection. A key saved in another session
-requires a new review before this setup can replace it.
+The catalog supplies provider definitions, model declarations and named routes.
+Before the signed profile is provisioned, the build includes setup proposals
+produced from reviewed publisher curation for the published directory. These
+proposals stage operator drafts. The public directory supplies display names
+and counts. The four built-in connections retain their native setup paths. With
+a saved key, the provider offers **How to remove the saved key** and shows
+its exact shell command, for example `relavium provider remove-key openai`.
+A provisioned signed profile supplies current offers and withdrawals.
+
+Choose a provider and, if offered, the model group for your account. Review the
+supplied destination and enter the API key in the masked field. An account
+check runs when the route declares a model-listing endpoint. The final screen
+reports whether the key was saved or the account was checked. **Choose a model
+for new chats** appears after a completed account check when a model meets the
+protocol, streaming, limits and pricing requirements of the reviewed route.
+`/models` shows the outstanding requirements for unavailable models. Listing an account's models grants no
+pricing authority. Credit-priced routes require a qualified tariff and usage
+profile.
+
+Escape from the key field returns to destination review. A rejected key offers
+**Replace API key** and **Remove API key**. Restore access to the OS keychain
+before retrying a local custody failure. **Finish later** keeps the connection
+for a future check. Selecting a saved catalog connection allows a check with
+its current key or a deliberate replacement. An updated catalog definition
+requires a new review. A signed withdrawal stops approval, credential storage
+and account discovery. An intervening change to the key or connection requires
+another review before using the changed state.
 
 Under **Other connection options**, choose **Use a custom HTTPS address** to
 enter an API address and choose the connection type described by its setup
@@ -153,10 +165,16 @@ in a newer frame.
 
 In `/providers`, **Disable provider** stops new requests on all of its routes.
 **Enable provider** requires at least one current review. Every request checks
-its route approval and credential binding before dispatch. **Remove provider**
-removes its models from selection and reserves the connection ID in history.
-A later connection uses a new ID and its own approval. Use **Remove API key**
-on a route to remove its stored credential independently of these actions.
+its route approval and credential binding before dispatch. **Remove connection**
+removes its models from selection and preserves run history and saved keys.
+Choose **Remove API key** to revoke the exact route binding and remove its saved
+secret. Keep key returns to the current setup. Confirmed removal reports the
+result and any pending keychain cleanup. The connection menu also lists previously approved former routes for
+key cleanup. Join an archived catalog provider again using **Add from catalog**
+or **Reconnect from catalog**. This creates a fresh definition revision for the
+same catalog identity. Review the destination and enter the key for the new
+approval. A plain import of a removed provider still conflicts with its
+archived record.
 
 ### Terminal sketches
 

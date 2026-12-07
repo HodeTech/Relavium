@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
+import { createProviderKeyStore } from '@relavium/db/provider-keys';
 import { CostTracker, FallbackChain } from '@relavium/llm';
 import { expect, it, vi } from 'vitest';
 
@@ -11,9 +12,12 @@ import { loadResolvedConfig } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
 import { prepareGlobalPreferences } from '../config/write.js';
 import { createProviderResolver } from '../engine/providers.js';
+import { localCatalogDirectory } from '../engine/signed-catalog/public-directory.js';
+import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { openSessionStore } from '../history/session-open.js';
 import { admitProviderRoute } from '../providers/approved-route.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
+import { providerKeyRegistryScope } from '../providers/draft-registry.js';
 import * as routeDiscovery from '../providers/route-discovery.js';
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
 import { reviewedModelRateReader } from '../providers/route-spending.js';
@@ -421,7 +425,7 @@ it.skipIf(process.platform === 'win32').each(['escape', 'keys-saved-elsewhere'] 
 
 it
   .skipIf(process.platform === 'win32')
-  .each(['replace', 'finish-later', 'binding-changed', 'retry'] as const)(
+  .each(['replace', 'finish-later', 'binding-changed', 'retry', 'remove', 'keep-key'] as const)(
   'handles a hosted account check when the operator chooses %s',
   async (recovery) => {
     const home = mkdtempSync(join(tmpdir(), 'relavium-catalog-account-check-'));
@@ -479,6 +483,12 @@ it
         select: async ({ message, details, options, initialValue }) => {
           seen.push(message);
           if (message === 'Connect to EVREN?') return 'continue';
+          if (message === 'Remove the saved key for evren / default?')
+            return recovery === 'keep-key' ? 'cancel' : 'remove';
+          if (message === 'API key removal') {
+            expect(details).toContain('API key binding removed.');
+            return 'done';
+          }
           if (message === 'EVREN setup needs attention') {
             if (recovery === 'retry') {
               expect(details).toEqual([
@@ -499,10 +509,11 @@ it
             expect(details).toEqual([
               'The provider rejected this API key. Replace it to check again.',
             ]);
-            expect(options.map(({ value }) => value)).toEqual(['key', 'later']);
+            expect(options.map(({ value }) => value)).toEqual(['key', 'remove', 'later']);
             expect(initialValue).toBe('key');
             expect(check).toHaveBeenCalledTimes(1);
             repairVisits++;
+            if (recovery === 'keep-key') return repairVisits === 1 ? 'remove' : 'later';
             if (recovery === 'binding-changed') {
               expect(
                 await changePortableProviderKey(globalConfigDir(home), 'evren', 'default', 'key', {
@@ -513,9 +524,36 @@ it
                 }),
               ).toEqual({ kind: 'saved', revision: 2 });
             }
+            if (recovery === 'remove') {
+              const registry = approvalRegistryState(globalConfigDir(home));
+              const scope =
+                registry.kind === 'regular' ? providerKeyRegistryScope(registry) : undefined;
+              const approval = createProviderDraftStore(opened.db).inspect(
+                'evren',
+                'default',
+              )?.approval;
+              if (scope === undefined || approval === undefined)
+                throw new Error('Missing approved key fixture');
+              const abandoned = await createProviderKeyStore(opened.db, scope).reserve(
+                {
+                  provider: 'evren',
+                  route: 'default',
+                  expectedBindingRevision: 1,
+                  expectedLatestRevision: 1,
+                  routeKey: approval.routeKey,
+                  definitionSha256: approval.definitionSha256,
+                  draftRevision: approval.draftRevision,
+                  approvalRevision: approval.revision,
+                  authority: approval.authority,
+                },
+                { verifyRegistry: () => true, verifyClaim: () => true },
+              );
+              expect(abandoned.kind).toBe('reserved');
+              return 'remove';
+            }
             return recovery === 'finish-later' ? 'later' : 'key';
           }
-          expect(message).toBe('EVREN account connected');
+          expect(message).toBe('EVREN account checked');
           expect(details).toContain('The provider listed 1 model for this key.');
           expect(options.map(({ value }) => value)).toEqual(['done']);
           return 'done';
@@ -541,23 +579,205 @@ it
         }),
       ).toEqual({
         kind: 'account-setup',
-        status: recovery === 'replace' || recovery === 'retry' ? 'ready' : 'incomplete',
+        status: 'incomplete',
       });
       expect(seen[0]).toBe('Connect to EVREN?');
       if (recovery === 'replace') {
-        expect(seen.at(-1)).toBe('EVREN account connected');
+        expect(seen.at(-1)).toBe('EVREN account checked');
         expect(repairVisits).toBe(2);
         expect(bindingRevisions).toEqual([1, 2]);
       } else if (recovery === 'retry') {
-        expect(seen.at(-1)).toBe('EVREN account connected');
+        expect(seen.at(-1)).toBe('EVREN account checked');
         expect(bindingRevisions).toEqual([1, 1]);
+      } else if (recovery === 'remove') {
+        expect(seen.at(-1)).toBe('API key removal');
+        expect(keys.size).toBe(0);
+        expect(bindingRevisions).toEqual([1]);
       } else {
         expect(seen.at(-1)).toBe('EVREN setup needs attention');
+        if (recovery === 'keep-key') {
+          expect(repairVisits).toBe(2);
+          expect(keys.size).toBe(1);
+        }
         expect(bindingRevisions).toEqual([1]);
       }
     } finally {
       keychain.mockRestore();
       check.mockRestore();
+      opened.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'offers every published provider and routes a built-in through its native setup',
+  async () => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-catalog-all-providers-'));
+    const opened = openSessionStore(home);
+    const signal = new AbortController().signal;
+    try {
+      const entries = localCatalogDirectory().filter(({ publishedModels }) => publishedModels > 0);
+      const flow: NativePromptFlow = {
+        begin: () => signal,
+        end: () => Promise.resolve(),
+        cancel: () => undefined,
+        note: () => undefined,
+        busy: () => undefined,
+        confirm: () => Promise.reject(new Error('Unexpected confirmation')),
+        text: () => Promise.reject(new Error('Unexpected manual entry')),
+        password: () => Promise.reject(new Error('Native setup owns its key field')),
+        select: () => Promise.reject(new Error('Native setup owns its steps')),
+        pick: async ({ load }) => {
+          const listed = [];
+          let page = await load('', false, signal);
+          while ('options' in page) {
+            listed.push(...page.options);
+            if (page.next === undefined) break;
+            page = await page.next();
+          }
+          expect(listed.map(({ value, hint }) => [value, hint])).toEqual(
+            entries.map(({ id }) => [id, 'Ready to connect']),
+          );
+          for (const { id, name } of entries) {
+            const definition = bundledProviderSetup(id);
+            expect(definition?.name).toBe(name);
+            expect(definition?.models?.length).toBe(
+              entries.find((row) => row.id === id)?.publishedModels,
+            );
+            expect(definition?.base_url).toMatch(/^https:\/\//u);
+          }
+          return 'openai';
+        },
+      };
+      const setup = createPortableProviderSetup({
+        db: opened.db,
+        home,
+        cwd: home,
+        now: Date.now,
+        env: {},
+        providers: createProviderResolver({}),
+        size: () => ({ cols: 80, rows: 24 }),
+        writeDefault: () => Promise.reject(new Error('Unexpected default write')),
+      });
+      expect(
+        await setup.open(BROWSE_CATALOG_PROVIDERS, {
+          flow,
+          prompt: flow,
+          signal,
+          assertAdmitting: () => signal.throwIfAborted(),
+        }),
+      ).toMatchObject({ kind: 'built-in', provider: 'openai' });
+    } finally {
+      opened.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'reconnects an archived catalog provider through a fresh named-route approval',
+  async () => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-catalog-reconnect-'));
+    const opened = openSessionStore(home);
+    const signal = new AbortController().signal;
+    const writeKey = vi.fn();
+    const keychain = vi.spyOn(osKeychain, 'createOsKeychainStore').mockReturnValue({
+      get: () => 'fixture-route-key',
+      set: writeKey,
+      delete: () => false,
+    });
+    try {
+      const definition = bundledProviderSetup('amazon-bedrock');
+      if (definition === undefined) throw new Error('Missing alternate route fixture');
+      const drafts = createProviderDraftStore(opened.db);
+      const staged = drafts.stage(definition);
+      if (staged.kind !== 'created') throw new Error('Missing catalog fixture draft');
+      const before = drafts.inspect('amazon-bedrock');
+      if (before === undefined) throw new Error('Missing catalog fixture state');
+      const alternate = prepareProviderRouteReview(definition, 'messages');
+      if (alternate === undefined) throw new Error('Missing named route');
+      expect(
+        await drafts.approveRoute({
+          provider: definition.id,
+          route: alternate.route,
+          routeKey: alternate.routeKey,
+          draftRevision: before.draft.revision,
+          definitionSha256: before.draft.definitionSha256,
+          expectedApprovalRevision: null,
+          authority: { kind: 'interactive', credentialSource: 'keychain' },
+        }),
+      ).toMatchObject({ kind: 'approved' });
+      expect(
+        drafts.changeLifecycle(
+          {
+            provider: definition.id,
+            expectedVersion: before.draft,
+            expectedLifecycle: before.lifecycle,
+            state: 'removed',
+          },
+          () => true,
+        ),
+      ).toMatchObject({ kind: 'saved' });
+      const flow: NativePromptFlow = {
+        begin: () => signal,
+        end: () => Promise.resolve(),
+        cancel: () => undefined,
+        note: () => undefined,
+        busy: () => undefined,
+        confirm: () => Promise.reject(new Error('Unexpected confirmation')),
+        text: () => Promise.reject(new Error('Unexpected manual entry')),
+        pick: async ({ load }) => {
+          expect(await load('amazon-bedrock', false, signal)).toMatchObject({
+            options: [{ value: 'amazon-bedrock', hint: 'Reconnect' }],
+          });
+          return 'amazon-bedrock';
+        },
+        password: () => Promise.resolve('fixture-route-key'),
+        select: ({ message, details, options }) => {
+          if (message === 'Reconnect using the catalog?') return Promise.resolve('save');
+          if (message.startsWith('Connection for Amazon Bedrock'))
+            return Promise.resolve('messages');
+          if (message.startsWith('Connect to Amazon Bedrock')) {
+            expect(details?.join(' ')).toContain(
+              'bedrock-runtime.us-west-2.amazonaws.com:443/anthropic/v1',
+            );
+            expect(drafts.inspect(definition.id, alternate.route)?.approval?.draftRevision).toBe(1);
+            return Promise.resolve('continue');
+          }
+          expect(message).toContain('API key saved');
+          expect(details?.join(' ')).toContain('has not been checked');
+          expect(options.map(({ value }) => value)).toEqual(['done']);
+          return Promise.resolve('done');
+        },
+      };
+      const setup = createPortableProviderSetup({
+        db: opened.db,
+        home,
+        cwd: home,
+        now: Date.now,
+        env: {},
+        providers: createProviderResolver({}, undefined, { reviewedRoutes: { home, cwd: home } }),
+        size: () => ({ cols: 120, rows: 30 }),
+        writeDefault: () => Promise.reject(new Error('Unexpected default write')),
+      });
+      expect(
+        await setup.open(BROWSE_CATALOG_PROVIDERS, {
+          flow,
+          prompt: flow,
+          signal,
+          assertAdmitting: () => signal.throwIfAborted(),
+        }),
+      ).toEqual({ kind: 'account-setup', status: 'incomplete' });
+      expect(writeKey).toHaveBeenCalledTimes(1);
+      expect(drafts.inspect(definition.id, alternate.route)).toMatchObject({
+        draft: { revision: 2 },
+        lifecycle: { state: 'enabled', revision: 2 },
+        approval: { revision: 2, draftRevision: 2, routeKey: alternate.routeKey },
+      });
+      expect(drafts.inspect(definition.id, 'default')?.approval).toBeUndefined();
+    } finally {
+      keychain.mockRestore();
       opened.close();
       rmSync(home, { recursive: true, force: true });
     }

@@ -11,6 +11,7 @@ import type { ProviderStore } from '@relavium/db';
 import type { BuiltInProviderId } from '@relavium/llm';
 
 import { runProviderCommand } from '../commands/provider.js';
+import { ProviderRouteAdmissionError } from '../providers/approved-route.js';
 import type { PreparedConfigWrite } from '../config/write.js';
 import {
   KNOWN_PROVIDERS,
@@ -195,6 +196,7 @@ export async function runNativeSetup(
     return await runNative(deps, native);
   } catch (cause) {
     if (native.signal.aborted && cause === native.signal.reason) return { kind: 'cancelled' };
+    if (cause instanceof ProviderRouteAdmissionError) throw cause;
     throw new Error('Provider setup failed.');
   }
 }
@@ -544,7 +546,10 @@ function runCheck(
   const validate = run.deps.validate ?? defaultValidate(run.deps);
   const owner = run.deps.workOwner;
   const abandoned = AbortSignal.any([run.native.signal, stop]);
-  const operation = () => validate(provider, key, abandoned);
+  const operation = () => {
+    run.admit();
+    return validate(provider, key, abandoned);
+  };
   return observeValidation(
     owner === undefined ? operation() : owner.work.retainWork(operation),
     abandoned,
@@ -676,6 +681,24 @@ async function storeKey(
         {
           card: { message, title },
           done: { message: `${title} · ${name}`, lines: ['The default model was not saved.'] },
+          interrupted,
+        },
+        true,
+      );
+    }
+    if (err instanceof ProviderRouteAdmissionError) {
+      if (!keyStored) throw err;
+      return report(
+        run,
+        {
+          card: {
+            message: 'The API key is saved. The catalog connection changed before setup finished.',
+            title: 'Setup paused',
+          },
+          done: {
+            message: 'API key saved',
+            lines: ['The catalog connection changed. Reopen this provider before use.'],
+          },
           interrupted,
         },
         true,
@@ -859,6 +882,22 @@ async function starterFault(
           title: words.title,
         },
         done: { message: headline(words, false), lines: ['The default model was not saved.'] },
+        interrupted: words.interrupted,
+      },
+      true,
+    );
+  if (cause instanceof ProviderRouteAdmissionError)
+    return report(
+      run,
+      {
+        card: {
+          message: 'The API key is saved. The catalog connection changed before setup finished.',
+          title: 'Setup paused',
+        },
+        done: {
+          message: 'API key saved',
+          lines: ['The catalog connection changed. Reopen this provider before use.'],
+        },
         interrupted: words.interrupted,
       },
       true,

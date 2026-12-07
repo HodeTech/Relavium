@@ -246,6 +246,13 @@ const ALLOWANCES: readonly Allowance[] = [
   },
   // ── Script-only by design: no action of the TUI does it ──
   {
+    file: 'home/provider-setup.ts',
+    includes: 'relavium provider remove-key ',
+    whole: true,
+    reason:
+      'the explicitly opened built-in removal instructions. A built-in credential is shared across profiles and its keychain service has no reviewed compare-and-delete. The shell command deliberately removes the current account entry. Portable routes have a scoped in-TUI action',
+  },
+  {
     file: 'engine/providers.ts',
     includes: '`relavium provider add ',
     reason:
