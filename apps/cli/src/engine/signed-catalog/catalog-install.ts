@@ -1,19 +1,31 @@
 import { createHash } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 
-import { type createSignedCatalogStore, type SignedCatalogReceipt } from '@relavium/db';
+import {
+  type createSignedCatalogStore,
+  type SignedCatalogHead,
+  type SignedCatalogReceipt,
+} from '@relavium/db';
 import { canonicalJson, isBuiltInLlmProviderId } from '@relavium/shared';
+import { routePriceEconomicFacts } from '@relavium/shared/route-price-admission';
 import {
   providerRouteCoordinates,
   providerRouteIdentity,
 } from '@relavium/shared/provider-definition';
 import {
   CatalogBundleV1Schema,
+  catalogDeploymentId,
   type CatalogBundleV1,
   type CatalogRevocation,
 } from '@relavium/shared/signed-catalog';
 
-import { MAX_OFFLINE_BYTES, type JsonRecord } from './catalog-bundle.js';
-import { readCatalogObject, stageCatalogObject } from './catalog-files.js';
+import { MAX_OFFLINE_BYTES, readBundle, type JsonRecord } from './catalog-bundle.js';
+import {
+  installedCatalogObjectStamp,
+  readCatalogObject,
+  stageCatalogObject,
+  verifyInstalledCatalogObject,
+} from './catalog-files.js';
 import {
   manifestRetainsAuthority,
   openCatalogExchange,
@@ -26,7 +38,7 @@ import {
   type VerifiedCatalogManifest,
   type Watermark,
 } from './catalog-verifier.js';
-import { wireCheck } from './wire-json.js';
+import { CatalogWireError, wireCheck } from './wire-json.js';
 
 type Store = ReturnType<typeof createSignedCatalogStore>;
 type Snapshot = ReturnType<Store['snapshot']>;
@@ -240,29 +252,204 @@ function currentState(ctx: CatalogInstallContext, snapshot: Snapshot) {
   return { head, envelopes, keys };
 }
 
-/** Signed withdrawals apply even while the newest bundle is unavailable. */
-export function readCatalogExecutionAuthority(ctx: CatalogInstallContext) {
-  const snapshot = ctx.store.snapshot(ctx.policy.channel);
-  if (snapshot.head === undefined) return undefined;
+interface PreparedObject {
+  readonly manifest: VerifiedCatalogManifest;
+  readonly installedAt: number;
+  proof?:
+    | {
+        readonly stamp: string;
+        readonly routes: ReadonlySet<string>;
+        readonly candidates: ReadonlySet<string>;
+      }
+    | undefined;
+}
+
+interface PreparedCatalogAuthority {
+  readonly anchor: string;
+  readonly observedAt: number;
+  readonly revocations: readonly CatalogRevocation[];
+  readonly active?: PreparedObject;
+  readonly pinned?: PreparedObject;
+}
+
+const preparedByDirectory = new Map<string, PreparedCatalogAuthority>();
+
+function executionAnchor(head: SignedCatalogHead): string {
+  return canonicalJson([
+    head.keySetVersion,
+    head.keySetSha256,
+    head.latestSha256,
+    head.activeSha256,
+    head.pinnedSha256,
+    head.observedAt,
+  ]);
+}
+
+function prepareAuthority(
+  ctx: CatalogInstallContext,
+  snapshot: Snapshot,
+): PreparedCatalogAuthority {
   const state = currentState(ctx, snapshot);
-  const latest =
-    snapshot.latest === undefined
-      ? undefined
-      : readStoredManifest(ctx, state.envelopes, snapshot.latest);
-  const active =
-    snapshot.active === undefined
-      ? undefined
-      : readStoredManifest(ctx, state.envelopes, snapshot.active);
-  const now = ctx.now();
-  return {
-    revocations: latest?.revocations ?? [],
-    active:
-      active === undefined ||
-      now < state.head.observedAt ||
-      !manifestRetainsAuthority(active, state.keys)
-        ? undefined
-        : { manifest: active.identity, admittedAt: snapshot.active?.installedAt ?? 0 },
+  const verified = new Map<string, VerifiedCatalogManifest>();
+  const read = (receipt: SignedCatalogReceipt) => {
+    const prior = verified.get(receipt.sha256);
+    if (prior !== undefined) return prior;
+    const manifest = readStoredManifest(ctx, state.envelopes, receipt);
+    verified.set(receipt.sha256, manifest);
+    return manifest;
   };
+  const installed = (receipt: SignedCatalogReceipt | undefined) => {
+    if (receipt?.installedAt == null) return undefined;
+    const manifest = read(receipt);
+    return manifestRetainsAuthority(manifest, state.keys)
+      ? { manifest, installedAt: receipt.installedAt }
+      : undefined;
+  };
+  const active = installed(snapshot.active);
+  const pinned =
+    snapshot.pinned?.sha256 === snapshot.active?.sha256 ? active : installed(snapshot.pinned);
+  return {
+    anchor: executionAnchor(state.head),
+    observedAt: state.head.observedAt,
+    revocations: snapshot.latest === undefined ? [] : read(snapshot.latest).revocations,
+    ...(active === undefined ? {} : { active }),
+    ...(pinned === undefined ? {} : { pinned }),
+  };
+}
+
+function routeFactKey(routeKey: string, deployment: string, priceSha256?: string) {
+  return canonicalJson([routeKey, deployment, priceSha256 ?? null]);
+}
+
+function decodeRetainedFacts(
+  transfer: Buffer,
+  manifest: VerifiedCatalogManifest,
+  signal: AbortSignal,
+) {
+  const descriptor = manifest.bundle;
+  let bytes: Buffer;
+  try {
+    bytes =
+      descriptor.compression === 'gzip'
+        ? gunzipSync(transfer, { maxOutputLength: descriptor.expandedBytes })
+        : transfer;
+  } catch {
+    throw new CatalogWireError('Retained catalog bundle could not be expanded');
+  }
+  wireCheck(bytes.length === descriptor.expandedBytes, 'Retained catalog length changed');
+  const raw = readBundle(bytes, descriptor.expandedBytes, signal);
+  const bundle = CatalogBundleV1Schema.safeParse(raw.value);
+  wireCheck(
+    bundle.success &&
+      raw.identity.channel === manifest.identity.channel &&
+      raw.identity.epoch === manifest.identity.epoch &&
+      raw.identity.sequence === manifest.identity.sequence,
+    'Retained catalog generation no longer verifies',
+  );
+  const routes = new Set<string>();
+  for (const definition of bundle.data.providers) {
+    for (const model of definition.models ?? []) {
+      const route = model.route ?? 'default';
+      const coordinates = providerRouteCoordinates(definition, route);
+      if (coordinates === undefined) continue;
+      const key = createHash('sha256')
+        .update(canonicalJson(providerRouteIdentity(coordinates)), 'utf8')
+        .digest('hex');
+      routes.add(routeFactKey(key, catalogDeploymentId(definition.id, route, model.id)));
+    }
+  }
+  const candidates = new Set(
+    installPrices(bundle.data, 0, false).map(({ price, routeKey }) => {
+      const digest = createHash('sha256')
+        .update(routePriceEconomicFacts(price), 'utf8')
+        .digest('hex');
+      return routeFactKey(
+        routeKey,
+        catalogDeploymentId(price.provider, price.route, price.model),
+        digest,
+      );
+    }),
+  );
+  return { routes, candidates };
+}
+
+function availableObject(
+  ctx: CatalogInstallContext,
+  object: PreparedObject | undefined,
+  preparedOnly: boolean,
+) {
+  if (object === undefined) return undefined;
+  const { manifest, installedAt } = object;
+  const descriptor = manifest.bundle;
+  try {
+    const stamp = installedCatalogObjectStamp(ctx.directory, descriptor.sha256, descriptor.bytes);
+    if (stamp !== object.proof?.stamp) {
+      if (preparedOnly) return undefined;
+      const verified = verifyInstalledCatalogObject(
+        ctx.directory,
+        descriptor.sha256,
+        descriptor.bytes,
+        ctx.signal,
+      );
+      object.proof = {
+        stamp: verified.stamp,
+        ...decodeRetainedFacts(verified.bytes, manifest, ctx.signal),
+      };
+    }
+    const { routes, candidates } = object.proof;
+    return {
+      manifest: manifest.identity,
+      admittedAt: installedAt,
+      hasRoute: (routeKey: string, deployment: string) =>
+        routes.has(routeFactKey(routeKey, deployment)),
+      hasCandidate: (routeKey: string, deployment: string, sha256: string) =>
+        candidates.has(routeFactKey(routeKey, deployment, sha256)),
+    };
+  } catch (error) {
+    ctx.signal.throwIfAborted();
+    object.proof = undefined;
+    if (error instanceof CatalogWireError || (error instanceof Error && 'code' in error))
+      return undefined;
+    throw error;
+  }
+}
+
+/** A warm dispatch reads one small trust row and checks the immutable object's file identity. */
+export function readCatalogExecutionAuthority(ctx: CatalogInstallContext, preparedOnly = false) {
+  ctx.signal.throwIfAborted();
+  const current = ctx.store.head(ctx.policy.channel);
+  if (current === undefined) return undefined;
+  const key = canonicalJson([
+    ctx.directory,
+    ctx.policy.channel,
+    ctx.policy.clientVersion,
+    ctx.policy.publicRoots,
+  ]);
+  let prepared = preparedByDirectory.get(key);
+  if (prepared?.anchor !== executionAnchor(current)) {
+    wireCheck(!preparedOnly, 'Catalog authority changed before dispatch');
+    const snapshot = ctx.store.snapshot(ctx.policy.channel);
+    prepared = prepareAuthority(ctx, snapshot);
+    wireCheck(
+      prepared.anchor === executionAnchor(current),
+      'Catalog authority changed during preparation',
+    );
+    preparedByDirectory.delete(key);
+    if (preparedByDirectory.size >= 8) {
+      const oldest = preparedByDirectory.keys().next().value;
+      if (oldest !== undefined) preparedByDirectory.delete(oldest);
+    }
+    preparedByDirectory.set(key, prepared);
+  }
+  const clockValid = ctx.now() >= prepared.observedAt;
+  const active = clockValid ? availableObject(ctx, prepared.active, preparedOnly) : undefined;
+  const selected =
+    current.pinnedSha256 === null
+      ? active
+      : clockValid
+        ? availableObject(ctx, prepared.pinned, preparedOnly)
+        : undefined;
+  return { revocations: prepared.revocations, active, selected };
 }
 
 async function readCurrentObject(

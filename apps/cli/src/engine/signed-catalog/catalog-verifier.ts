@@ -1,6 +1,6 @@
 import { createGunzip } from 'node:zlib';
 import { addAbortSignal } from 'node:stream';
-import { CatalogRevocationSchema, type CatalogRevocation } from '@relavium/shared/signed-catalog';
+import { CatalogRevocationsSchema, type CatalogRevocation } from '@relavium/shared/signed-catalog';
 import {
   MAX_ENVELOPE_BYTES,
   MAX_OFFLINE_BYTES,
@@ -355,15 +355,11 @@ export function readManifest(
   }
   wireCheck(sequence - baseline <= keys.latest.maxSequenceJump, 'Sequence jump exceeds its limit');
 
-  const revokedIds = new Set<string>();
-  const revocations = jsonRecords(row.revocations, 25_000).map((entry) => {
-    const revocation = CatalogRevocationSchema.safeParse(entry);
-    wireCheck(revocation.success, 'Invalid catalog revocation');
-    const id = revocation.data.kind + ':' + revocation.data.id;
-    wireCheck(!revokedIds.has(id), 'Duplicate catalog revocation');
-    revokedIds.add(id);
-    return revocation.data;
-  });
+  const parsedRevocations = CatalogRevocationsSchema.safeParse(
+    jsonRecords(row.revocations, 25_000),
+  );
+  wireCheck(parsedRevocations.success, 'Invalid or duplicate catalog revocation');
+  const revocations = parsedRevocations.data;
 
   return {
     envelope: shape(input, ['payloadType', 'payload', 'signatures']),

@@ -1,20 +1,66 @@
 import { createHash } from 'node:crypto';
 
-import { canonicalJson, ownUsageEvidence, type UsageEvidence } from '@relavium/shared';
+import {
+  canonicalJson,
+  ownUsageEvidence,
+  type UsageEvidence,
+  type UsageInvocation,
+} from '@relavium/shared';
 import { RelaviumError } from '@relavium/shared/relavium-error';
 import { ProviderDigestSchema } from '@relavium/shared/provider-definition';
 import { reserveRouteSpend, settleRouteSpend } from '@relavium/shared/route-spend';
 import { RouteSpendBasisSchema, type RouteSpendBasis } from '@relavium/shared/route-spend-basis';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import { withBusyRetry } from './retry.js';
-import { routeSpendAttempts, sessionUsageInvocations } from './schema.js';
+import { routeSpendAttempts, routeUnpricedGrants } from './schema.js';
 import { withOwnedSqlite } from './storage-failure-facts.js';
 
 const invocationId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u;
 const isCount = (value: number): boolean => Number.isSafeInteger(value) && value >= 0;
 export type RouteSpendAttempt = typeof routeSpendAttempts.$inferSelect;
+
+export function spendOwnerSha256(owner: {
+  readonly kind: 'session' | 'run';
+  readonly id: string;
+}): string {
+  return createHash('sha256')
+    .update(canonicalJson(['route-spend-owner-v1', owner.kind, owner.id]), 'utf8')
+    .digest('hex');
+}
+
+export function spendUsageSha256(invocation: UsageInvocation): string {
+  return createHash('sha256')
+    .update(canonicalJson(['route-spend-usage-v1', invocation]), 'utf8')
+    .digest('hex');
+}
+
+/** Acknowledge only the exact USD charge, inside the session's actual-cost transaction. */
+export function acknowledgeRouteSessionCost(
+  tx: TxDb,
+  sessionId: string,
+  invocation: UsageInvocation,
+  amount: number,
+  now: number,
+): void {
+  tx.update(routeSpendAttempts)
+    .set({ sessionCostAcknowledgedAt: now })
+    .where(
+      and(
+        eq(
+          routeSpendAttempts.ownerScopeSha256,
+          spendOwnerSha256({ kind: 'session', id: sessionId }),
+        ),
+        eq(routeSpendAttempts.usageSha256, spendUsageSha256(invocation)),
+        eq(routeSpendAttempts.unit, 'USD'),
+        eq(routeSpendAttempts.scale, 8),
+        eq(routeSpendAttempts.status, 'settled'),
+        eq(routeSpendAttempts.realized, amount),
+      ),
+    )
+    .run();
+}
 
 export class RouteSpendStateError extends RelaviumError {
   constructor(
@@ -37,9 +83,18 @@ interface ReserveInput {
   readonly invocationId: string;
   readonly ownerScopeSha256: string;
   readonly usageSha256?: string;
+  readonly runNodeId?: string;
   readonly basis: RouteSpendBasis;
   readonly cap?: Readonly<{ unit: string; scale: number; maximum: number }>;
   readonly ownerCreditMaximum?: number;
+  readonly dispatchIntent?: true;
+  readonly view?: {
+    readonly scopeSha256: string;
+    readonly routeKey: string;
+    readonly sha256: string;
+    readonly expectedSha256?: string;
+    readonly sessionTurn?: number;
+  };
   readonly now: number;
 }
 
@@ -68,6 +123,22 @@ function basisOf(row: RouteSpendAttempt): RouteSpendBasis {
   )
     throw new RouteSpendStateError('invalid_basis');
   return basis.data;
+}
+
+function readLatestView(db: Db | TxDb, scopeSha256: string, routeKey: string, model: string) {
+  return db
+    .select()
+    .from(routeSpendAttempts)
+    .where(
+      and(
+        eq(routeSpendAttempts.viewScopeSha256, scopeSha256),
+        eq(routeSpendAttempts.viewRouteKey, routeKey),
+        eq(routeSpendAttempts.model, model),
+      ),
+    )
+    .orderBy(desc(routeSpendAttempts.viewSessionTurn), desc(routeSpendAttempts.createdAt))
+    .limit(1)
+    .get();
 }
 
 function addExposure(
@@ -173,12 +244,23 @@ export function createRouteSpendStore(db: Db) {
       const reserved = reserveRouteSpend(basis.price, basis.metering, basis.limits, basis.window);
       if (reserved === undefined) throw new RouteSpendStateError('incomplete_price');
       return write((tx) => {
+        const view = input.view;
+        if (view !== undefined) {
+          const current = readLatestView(tx, view.scopeSha256, view.routeKey, basis.model);
+          const previous = current?.viewSha256 ?? undefined;
+          if (
+            view.routeKey !== basis.routeKey ||
+            (previous !== view.expectedSha256 && previous !== view.sha256)
+          )
+            throw new RouteSpendStateError('invalid_basis');
+        }
         const existing = lookup(tx, input.invocationId);
         if (existing !== undefined) {
           if (
             existing.basisSha256 !== basisSha256 ||
             existing.ownerScopeSha256 !== input.ownerScopeSha256 ||
             existing.usageSha256 !== (input.usageSha256 ?? null) ||
+            existing.runNodeId !== (input.runNodeId ?? null) ||
             existing.cap !== (cap?.maximum ?? null)
           )
             throw new RouteSpendStateError('conflicting_receipt');
@@ -201,6 +283,11 @@ export function createRouteSpendStore(db: Db) {
             invocationId: input.invocationId,
             ownerScopeSha256: input.ownerScopeSha256,
             usageSha256: input.usageSha256 ?? null,
+            runNodeId: input.runNodeId ?? null,
+            viewScopeSha256: view?.scopeSha256 ?? null,
+            viewRouteKey: view?.routeKey ?? null,
+            viewSha256: view?.sha256 ?? null,
+            viewSessionTurn: view?.sessionTurn ?? null,
             billingScopeSha256,
             provider: basis.provider,
             route: basis.route,
@@ -211,7 +298,8 @@ export function createRouteSpendStore(db: Db) {
             basisJson,
             cap: cap?.maximum ?? null,
             reserved,
-            status: 'reserved',
+            status: input.dispatchIntent === true ? 'pending_dispatch' : 'reserved',
+            dispatchAt: input.dispatchIntent === true ? input.now : null,
             createdAt: input.now,
           })
           .returning()
@@ -274,11 +362,25 @@ export function createRouteSpendStore(db: Db) {
       return withOwnedSqlite(() => lookup(db, id));
     },
 
+    latestPriceView(scopeSha256: string, routeKey: string, model: string) {
+      return withOwnedSqlite(() => {
+        const row = readLatestView(db, scopeSha256, routeKey, model);
+        return row?.viewSha256 == null
+          ? undefined
+          : {
+              basis: basisOf(row),
+              sha256: row.viewSha256,
+              sessionTurn: row.viewSessionTurn,
+            };
+      });
+    },
+
     readUsdExposure(ownerScopeSha256: string) {
       return withOwnedSqlite(() =>
         db
           .select({
             usageSha256: routeSpendAttempts.usageSha256,
+            sessionCostAcknowledgedAt: routeSpendAttempts.sessionCostAcknowledgedAt,
             status: routeSpendAttempts.status,
             reserved: routeSpendAttempts.reserved,
             realized: routeSpendAttempts.realized,
@@ -296,20 +398,31 @@ export function createRouteSpendStore(db: Db) {
       );
     },
 
-    readSessionUnsettledUsage(sessionId: string) {
-      return withOwnedSqlite(() =>
-        db
-          .select({
-            producerId: sessionUsageInvocations.producerId,
-            ordinal: sessionUsageInvocations.ordinal,
-            dispatchId: sessionUsageInvocations.dispatchId,
-            round: sessionUsageInvocations.round,
-            chainAttempt: sessionUsageInvocations.chainAttempt,
-          })
-          .from(sessionUsageInvocations)
-          .where(eq(sessionUsageInvocations.sessionId, sessionId))
-          .all(),
-      );
+    /** Both priced and unpriced sends may have crossed the native boundary. */
+    readPossiblyDispatchedRunNodes(ownerScopeSha256: string): readonly (string | null)[] {
+      return withOwnedSqlite(() => {
+        const priced = db
+          .selectDistinct({ nodeId: routeSpendAttempts.runNodeId })
+          .from(routeSpendAttempts)
+          .where(
+            and(
+              eq(routeSpendAttempts.ownerScopeSha256, ownerScopeSha256),
+              inArray(routeSpendAttempts.status, ['pending_dispatch', 'uncertain', 'settled']),
+            ),
+          )
+          .all();
+        const exceptions = db
+          .selectDistinct({ nodeId: routeUnpricedGrants.runNodeId })
+          .from(routeUnpricedGrants)
+          .where(
+            and(
+              eq(routeUnpricedGrants.ownerScopeSha256, ownerScopeSha256),
+              inArray(routeUnpricedGrants.status, ['claimed', 'uncertain']),
+            ),
+          )
+          .all();
+        return [...priced, ...exceptions].map(({ nodeId }) => nodeId);
+      });
     },
   };
 }

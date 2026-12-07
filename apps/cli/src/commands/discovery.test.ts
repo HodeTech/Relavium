@@ -82,7 +82,7 @@ describe('pure CLI discovery DTO (unit projection, not production JSON help)', (
       executorId: 'init',
       effect: 'write',
     });
-    expect(dto.commands.filter((entry) => entry.executorId !== undefined)).toHaveLength(36);
+    expect(dto.commands.filter((entry) => entry.executorId !== undefined)).toHaveLength(44);
     for (const path of ['chat', 'gate', 'models'])
       expect(dto.commands.find((entry) => entry.path.join(' ') === path)?.executorId).toBe(path);
     expect(dto.commands.find((entry) => entry.path.join(' ') === 'agent')).not.toHaveProperty(

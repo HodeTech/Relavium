@@ -21,7 +21,7 @@ import { acquireCommandResource, withCommandLifetime } from '../process/command-
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import { admitProviderRoute, ProviderRouteAdmissionError } from '../providers/approved-route.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
-import { approvedPriceScope } from '../providers/route-pricing.js';
+import { approvedPriceScope, routeRateUnitMatches } from '../providers/route-pricing.js';
 import { writeRecordLines } from '../render/records.js';
 import type { CommandInput, DispatchContext } from './input.js';
 
@@ -112,6 +112,12 @@ export function modelsRoutePricingCommand(
           owned,
           'model_route_not_declared',
           'Declare this exact model on the selected route before adding its price.',
+        );
+      if (proposed !== null && !routeRateUnitMatches(connection, proposed))
+        return refuse(
+          owned,
+          'billing_unit_not_authorized',
+          'Use the reviewed billing unit and scale for this provider account.',
         );
       const resource = acquireCommandResource(owned.commandLifetime, (captureClose) => {
         const opened = openExistingRegistryWriter(join(directory, 'history.db'), captureClose);

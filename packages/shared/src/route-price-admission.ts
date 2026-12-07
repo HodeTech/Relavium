@@ -96,10 +96,60 @@ function selectRate(price: RoutePriceRecord, meter: PriceMeter, context: number)
   ).find((rate) => rate.meter === meter);
 }
 
+/** Ordinary text routes charge cached input at the input rate when absent. */
+function withCacheReadFallback(price: RoutePriceRecord): RoutePriceRecord {
+  if (price.rates.some(({ meter }) => meter === 'cache_read_tokens')) return price;
+  const expand = (rates: RoutePriceRate[]): RoutePriceRate[] => {
+    const input = rates.find(({ meter }) => meter === 'input_tokens');
+    return input === undefined ? rates : [...rates, { ...input, meter: 'cache_read_tokens' }];
+  };
+  if (!price.rates.some(({ meter }) => meter === 'input_tokens')) return price;
+  return {
+    ...price,
+    rates: expand(price.rates),
+    contextTiers: price.contextTiers.map((tier) => ({ ...tier, rates: expand(tier.rates) })),
+    ...(price.timeRules === undefined
+      ? {}
+      : {
+          timeRules: price.timeRules.map((rule) =>
+            rule.meters.includes('input_tokens')
+              ? { ...rule, meters: [...rule.meters, 'cache_read_tokens'] }
+              : rule,
+          ),
+        }),
+  };
+}
+
+function factors(rules: readonly TimeRule[]): string[] {
+  return ['1', ...rules.map(({ multiplier }) => multiplier)];
+}
+
+/** A topology change can still be monotone when every new cell covers every possible old cell. */
+function coversPriorFactors(
+  next: RoutePriceRate,
+  nextFactors: readonly string[],
+  prior: RoutePriceRate,
+  priorFactors: readonly string[],
+): boolean {
+  return nextFactors.every((nextFactor) =>
+    priorFactors.every((priorFactor) => {
+      const comparison = compareEffectiveRouteRates(next, nextFactor, prior, priorFactor);
+      return comparison !== undefined && comparison >= 0;
+    }),
+  );
+}
+
+function mergeRule(rules: Map<string, TimeRule>, rule: TimeRule, meter: PriceMeter): void {
+  const key = canonicalJson({ ...rule, meters: [] });
+  const existing = rules.get(key);
+  rules.set(key, { ...rule, meters: [...(existing?.meters ?? []), meter] });
+}
+
 export interface CatalogPriceAdmission {
   readonly kind: 'applied' | 'pending' | 'review';
   readonly price?: RoutePriceRecord;
   readonly retryAt?: number;
+  readonly enforceable?: true;
 }
 
 interface AdmissionInput {
@@ -117,7 +167,18 @@ interface AdmissionInput {
  * that cannot be proved equivalent retain the prior floor and require local review.
  */
 export function admitCatalogRoutePrice(input: AdmissionInput): CatalogPriceAdmission {
-  const { candidate, previous, firstSeenAt, now } = input;
+  const usesCacheRead = [
+    input.candidate,
+    ...(input.previous === undefined ? [] : [input.previous]),
+    ...input.reference,
+  ].some(({ rates }) => rates.some(({ meter }) => meter === 'cache_read_tokens'));
+  const normalize = usesCacheRead ? withCacheReadFallback : (price: RoutePriceRecord) => price;
+  const candidate = normalize(input.candidate);
+  const previous = input.previous === undefined ? undefined : normalize(input.previous);
+  const references = input.reference
+    .map(normalize)
+    .filter((price) => matchingIdentity(candidate, price));
+  const { firstSeenAt, now } = input;
   const effective = Date.parse(candidate.effectiveFrom);
   const retained = previous === undefined ? {} : { price: previous };
   if (
@@ -139,9 +200,9 @@ export function admitCatalogRoutePrice(input: AdmissionInput): CatalogPriceAdmis
       0,
       ...candidate.contextTiers.map(({ minInputTokens }) => minInputTokens),
       ...previous.contextTiers.map(({ minInputTokens }) => minInputTokens),
-      ...input.reference
-        .filter((prior) => matchingIdentity(candidate, prior))
-        .flatMap(({ contextTiers }) => contextTiers.map(({ minInputTokens }) => minInputTokens)),
+      ...references.flatMap(({ contextTiers }) =>
+        contextTiers.map(({ minInputTokens }) => minInputTokens),
+      ),
     ]),
   ].sort((a, b) => a - b);
   const vectors = boundaries.map((): RoutePriceRate[] => []);
@@ -149,15 +210,31 @@ export function admitCatalogRoutePrice(input: AdmissionInput): CatalogPriceAdmis
     return { kind: 'review', ...retained };
 
   let review = false;
+  let enforceable = true;
   let retryAt: number | undefined;
   const selectedRules = new Map<string, TimeRule>();
   for (const { meter } of rateVector(candidate.rates)) {
     const priorRules = rulesFor(previous, meter);
     const nextRules = rulesFor(candidate, meter);
-    if (canonicalJson(priorRules.map(timeShape)) !== canonicalJson(nextRules.map(timeShape)))
-      return { kind: 'review', ...retained };
-    const prevFactors = ['1', ...priorRules.map(({ multiplier }) => multiplier)];
-    const nextFactors = ['1', ...nextRules.map(({ multiplier }) => multiplier)];
+    const sameTopology =
+      canonicalJson(priorRules.map(timeShape)) === canonicalJson(nextRules.map(timeShape));
+    const prevFactors = factors(priorRules);
+    const nextFactors = factors(nextRules);
+    if (!sameTopology) {
+      for (const [index, context] of boundaries.entries()) {
+        const prior = selectRate(previous, meter, context);
+        const next = selectRate(candidate, meter, context);
+        if (
+          prior === undefined ||
+          next === undefined ||
+          !coversPriorFactors(next, nextFactors, prior, prevFactors)
+        )
+          return { kind: 'review', ...retained };
+        vectors[index]?.push(next);
+      }
+      for (const rule of nextRules) mergeRule(selectedRules, rule, meter);
+      continue;
+    }
     const changedRule = prevFactors.some(
       (factor, index) => decimal(factor) !== decimal(nextFactors[index] ?? ''),
     );
@@ -183,11 +260,7 @@ export function admitCatalogRoutePrice(input: AdmissionInput): CatalogPriceAdmis
         increase ||= cmp > 0;
         decrease ||= cmp < 0;
         if (cmp >= 0) continue;
-        const references = [
-          previous,
-          ...input.reference.filter((reference) => matchingIdentity(candidate, reference)),
-        ];
-        for (const reference of references) {
+        for (const reference of [previous, ...references]) {
           const rate = selectRate(reference, meter, context);
           const rules = rulesFor(reference, meter);
           if (
@@ -221,16 +294,15 @@ export function admitCatalogRoutePrice(input: AdmissionInput): CatalogPriceAdmis
       selection.push({ next, prior, useNext });
       allowCondition &&= useNext;
     }
+    if (changedRule && !allowCondition && selection.some(({ useNext }) => useNext))
+      enforceable = false;
     for (const [index, cell] of selection.entries()) {
       vectors[index]?.push(
         cell.useNext && (!changedRule || allowCondition) ? cell.next : cell.prior,
       );
     }
-    for (const rule of changedRule && !allowCondition ? priorRules : nextRules) {
-      const key = canonicalJson({ ...rule, meters: [] });
-      const previousRule = selectedRules.get(key);
-      selectedRules.set(key, { ...rule, meters: [...(previousRule?.meters ?? []), meter] });
-    }
+    for (const rule of changedRule && !allowCondition ? priorRules : nextRules)
+      mergeRule(selectedRules, rule, meter);
   }
   const rates = vectors[0];
   if (rates === undefined || selectedRules.size > 16) return { kind: 'review', ...retained };
@@ -246,6 +318,7 @@ export function admitCatalogRoutePrice(input: AdmissionInput): CatalogPriceAdmis
   return {
     kind: review ? 'review' : retryAt === undefined ? 'applied' : 'pending',
     price,
+    ...(enforceable ? { enforceable: true as const } : {}),
     ...(retryAt === undefined ? {} : { retryAt }),
   };
 }

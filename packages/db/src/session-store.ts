@@ -6,6 +6,7 @@ import {
   SessionMessageMetaSchema,
   type AgentSessionRecord,
   type UsageCoverage,
+  type UsageInvocation,
   type SessionMessage,
   type SessionToolCallPart,
 } from '@relavium/shared';
@@ -27,6 +28,7 @@ import {
 } from './session-usage-receipt.js';
 import { readSessionCoverage, type SessionUsageSnapshot } from './session-usage-read.js';
 import { withBusyRetry } from './retry.js';
+import { acknowledgeRouteSessionCost } from './route-spend-store.js';
 import { withSessionUsageWrite } from './session-usage-write.js';
 import {
   applyActiveContext,
@@ -382,6 +384,8 @@ export const LEGACY_COST_SENTINEL = '(pre-2.6.C)';
 /** One `cost:updated` egress, as the store folds it (ADR-0070 §2). */
 export interface SessionCostEntry {
   readonly usageReceipt?: SessionUsageReceipt;
+  /** Original receipt of a blocking inline run. The session has its own usage identity. */
+  readonly inlineUsageInvocation?: UsageInvocation;
   /** Native separate-endpoint authored-volume accounting is independently complete. */
   readonly accountingBasis?: 'native_media';
   /** A fresh id from the host's `uuid()` — the pattern every other store write uses. It is DISCARDED on the common
@@ -925,6 +929,14 @@ export function createSessionStore(db: Db): SessionStore {
           })
           .where(eq(agentSessions.id, entry.sessionId))
           .run();
+        if (entry.usageReceipt !== undefined && entry.priced)
+          acknowledgeRouteSessionCost(
+            tx,
+            entry.sessionId,
+            entry.inlineUsageInvocation ?? entry.usageReceipt.invocation,
+            entry.costMicrocents,
+            entry.ts,
+          );
         return true;
       });
       if (accepted && entry.usageReceipt !== undefined)

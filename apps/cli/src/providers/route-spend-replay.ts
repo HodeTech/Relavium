@@ -1,7 +1,13 @@
-import { createRouteSpendStore, createRunHistoryReader, type Db } from '@relavium/db';
+import {
+  createRouteSpendStore,
+  createRunHistoryReader,
+  spendOwnerSha256,
+  spendUsageSha256,
+  type Db,
+} from '@relavium/db';
+import type { CheckpointState } from '@relavium/core';
 
 import { CliError } from '../process/errors.js';
-import { spendOwnerSha256, spendUsageSha256 } from './route-spending.js';
 
 type ExposureRow = ReturnType<ReturnType<typeof createRouteSpendStore>['readUsdExposure']>[number];
 
@@ -51,11 +57,33 @@ export function restoreRunRouteExposure(db: Db, runId: string, sequence: number)
   return sumExposure(rows, (digest) => reflected.has(digest));
 }
 
-/** Session usage completion consumes its pending row in the same transaction as the charge. */
+/** A missing or paused checkpoint node does not prove its previous paid send completed. */
+export function assertNoRunRouteRedispatch(
+  db: Db,
+  runId: string,
+  checkpoint: Pick<CheckpointState, 'nodeStates'>,
+): void {
+  const store = createRouteSpendStore(db);
+  const nodes = store.readPossiblyDispatchedRunNodes(spendOwnerSha256({ kind: 'run', id: runId }));
+  if (
+    nodes.some((id) => {
+      const status = id === null ? undefined : checkpoint.nodeStates.get(id)?.status;
+      return status === undefined || status === 'paused';
+    })
+  ) {
+    throw new CliError(
+      'invalid_invocation',
+      'A provider request may already have been charged before this run stopped. Inspect the run and start a new run only after reconciling the charge.',
+    );
+  }
+}
+
+/** A receipt remains exposed until the exact realized charge commits to session history. */
 export function restoreSessionRouteExposure(db: Db, sessionId: string): number {
   const store = createRouteSpendStore(db);
   const rows = store.readUsdExposure(spendOwnerSha256({ kind: 'session', id: sessionId }));
-  if (rows.length === 0) return 0;
-  const unsettled = new Set(store.readSessionUnsettledUsage(sessionId).map(spendUsageSha256));
-  return sumExposure(rows, (digest) => !unsettled.has(digest));
+  return sumExposure(
+    rows.filter((row) => row.sessionCostAcknowledgedAt === null),
+    () => false,
+  );
 }

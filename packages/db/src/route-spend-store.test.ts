@@ -6,7 +6,14 @@ import { RouteSpendBasisSchema } from '@relavium/shared/route-spend-basis';
 import { describe, expect, it } from 'vitest';
 
 import { createClient, runMigrations } from './client.js';
-import { createRouteSpendStore, RouteSpendStateError } from './route-spend-store.js';
+import {
+  createRouteSpendStore,
+  RouteSpendStateError,
+  spendOwnerSha256,
+  spendUsageSha256,
+} from './route-spend-store.js';
+import { createSessionStore } from './session-store.js';
+import { createSessionUsageStore } from './session-usage-store.js';
 
 const ownerScopeSha256 = 'a'.repeat(64);
 const account = 'b'.repeat(64);
@@ -177,5 +184,77 @@ describe('route spending receipts', () => {
         'cap_exhausted',
       );
     });
+  });
+});
+
+describe('session accounting for a governed request', () => {
+  it('requires a committed actual-cost write even if pending usage was retired', () => {
+    const opened = createClient(':memory:');
+    try {
+      runMigrations(opened.db);
+      const usage = createSessionUsageStore(opened.db);
+      const spending = createRouteSpendStore(opened.db);
+      const sessionId = 'route-fixture-session';
+      usage.createFreshSession({
+        id: sessionId,
+        agentSlug: 'chatter',
+        context: { workingDir: '/work', fsScopeTier: 'sandboxed' },
+        createdAt: new Date(now).toISOString(),
+      });
+      const scope = spendOwnerSha256({ kind: 'session', id: sessionId });
+      const append = (index: number) => {
+        const usageReceipt = usage.beginInvocation({
+          sessionId,
+          model: 'Lab/Model',
+          producerId: id(300),
+          dispatchId: id(400 + index),
+          round: 1,
+          chainAttempt: 1,
+        });
+        spending.reserve({
+          invocationId: id(index),
+          ownerScopeSha256: scope,
+          usageSha256: spendUsageSha256(usageReceipt.invocation),
+          now,
+          basis: exampleBasis(),
+          dispatchIntent: true,
+        });
+        spending.settle(id(index), now + 1, {
+          kind: 'measured',
+          from: now,
+          to: now + 1,
+          usage: { kind: 'complete', usage: { inputTokens: 60, outputTokens: 80 } },
+        });
+        return usageReceipt;
+      };
+      usage.retire(append(1));
+      expect(spending.readUsdExposure(scope)).toMatchObject([
+        { sessionCostAcknowledgedAt: null, realized: 1400 },
+      ]);
+      const usageReceipt = append(2);
+      const cost = {
+        id: id(9),
+        sessionId,
+        model: 'Lab/Model',
+        inputTokens: 60,
+        outputTokens: 80,
+        costMicrocents: 1400,
+        priced: true,
+        ts: now + 1,
+        usageReceipt,
+      };
+      const sessions = createSessionStore(opened.db);
+      opened.sqlite.exec(
+        "CREATE TEMP TRIGGER fail_route_cost BEFORE INSERT ON session_costs BEGIN SELECT RAISE(ABORT, 'fixture write'); END",
+      );
+      expect(() => sessions.recordSessionCost(cost)).toThrow();
+      expect(spending.attempt(id(2))?.sessionCostAcknowledgedAt).toBeNull();
+      opened.sqlite.exec('DROP TRIGGER fail_route_cost');
+      expect(sessions.recordSessionCost(cost)).toBe(true);
+      expect(spending.attempt(id(2))?.sessionCostAcknowledgedAt).toBe(now + 1);
+      expect(spending.attempt(id(1))?.sessionCostAcknowledgedAt).toBeNull();
+    } finally {
+      opened.sqlite.close();
+    }
   });
 });

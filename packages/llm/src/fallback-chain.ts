@@ -927,7 +927,7 @@ export class FallbackChain {
         record.customEndpoint ? 'custom' : 'official',
       );
       const scoped = hasScopedSpending(entry.provider)
-        ? prepareScopedSpend(entry.provider, entryReq, plan)
+        ? prepareScopedSpend(entry.provider, entryReq, plan, this.#options.scopedSpendOwner)
         : undefined;
       const info: PreAttemptInfo = Object.freeze({
         ...plan,
@@ -1314,7 +1314,7 @@ export class FallbackChain {
         record.customEndpoint ? 'custom' : 'official',
       );
       const scoped = hasScopedSpending(entry.provider)
-        ? prepareScopedSpend(entry.provider, entryReq, plan)
+        ? prepareScopedSpend(entry.provider, entryReq, plan, this.#options.scopedSpendOwner)
         : undefined;
       const info: PreAttemptInfo = Object.freeze({
         ...plan,

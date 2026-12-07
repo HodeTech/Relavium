@@ -9,9 +9,15 @@ import {
   openExistingRegistryWriter,
   openReadOnlyClient,
   RouteSpendStateError,
+  spendOwnerSha256,
+  spendUsageSha256,
   type Db,
 } from '@relavium/db';
 import { canonicalJson } from '@relavium/shared';
+import {
+  admitCatalogRoutePrice,
+  routePriceEconomicFacts,
+} from '@relavium/shared/route-price-admission';
 import { resolveProviderProfile } from '@relavium/shared/provider-definition';
 import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 import type { RouteSpendBasis } from '@relavium/shared/route-spend-basis';
@@ -33,7 +39,7 @@ import {
   type ProbeSpendLease,
   type ProbeSpendRefusal,
 } from './route-adapter.js';
-import { approvedPriceScope } from './route-pricing.js';
+import { approvedPriceScope, routeRateUnitMatches } from './route-pricing.js';
 import { PROVIDER_ROUTE_DEADLINE_MS } from './route-transport.js';
 
 const PROBE_BILLING_WINDOW_MS = 30_000;
@@ -42,14 +48,6 @@ const STRICT_CATALOG_AGE_MS = 90 * 86_400_000;
 
 function fingerprint(data: unknown): string {
   return createHash('sha256').update(canonicalJson(data), 'utf8').digest('hex');
-}
-
-export function spendOwnerSha256(owner: ScopedSpendOwner): string {
-  return fingerprint(['route-spend-owner-v1', owner.kind, owner.id]);
-}
-
-export function spendUsageSha256(invocation: import('@relavium/shared').UsageInvocation): string {
-  return fingerprint(['route-spend-usage-v1', invocation]);
 }
 
 interface RuntimeSpending {
@@ -99,8 +97,10 @@ export function createGovernedRouteAdapter(
       opened.sqlite.close();
     }
   };
-  const readPrice = (now: number) => {
-    return readRegistry((db) => effectiveRoutePrice(connection, model, db, runtime.directory, now));
+  const readPrice = (now: number, preparedOnly = false) => {
+    return readRegistry((db) =>
+      effectiveRoutePrice(connection, model, db, runtime.directory, now, undefined, preparedOnly),
+    );
   };
   const unpriced = readPrice(clock()) === undefined;
   if (unpriced && grant === undefined) return undefined;
@@ -129,7 +129,7 @@ export function createGovernedRouteAdapter(
     connection.limits?.request_timeout_ms ?? PROVIDER_ROUTE_DEADLINE_MS,
     PROVIDER_ROUTE_DEADLINE_MS,
   );
-  return protectScopedProvider(raw, (request, plan) => {
+  return protectScopedProvider(raw, (request, plan, preparingOwner) => {
     const now = clock();
     const outputLimit = plan.effectiveCap ?? declaredOutputLimit;
     if (
@@ -140,8 +140,8 @@ export function createGovernedRouteAdapter(
       request.messages.some((message) => message.content.some((part) => part.type === 'media'))
     )
       return refuse();
-    const effective = readPrice(now);
-    if (effective === undefined && unpriced && grant !== undefined) {
+    const current = readPrice(now);
+    if (current === undefined && unpriced && grant !== undefined) {
       if (
         (request.tools?.length ?? 0) > 0 ||
         outputLimit > grant.max_output_tokens ||
@@ -159,13 +159,35 @@ export function createGovernedRouteAdapter(
         runtime,
         clock,
         (observed) =>
-          readPrice(observed) !== undefined ||
+          readPrice(observed, true) !== undefined ||
           readRegistry((db) =>
-            signedCatalogWithdraws(connection, model, db, runtime.directory, observed),
+            signedCatalogWithdraws(connection, model, db, runtime.directory, observed, true),
           ),
       );
     }
-    if (effective === undefined) return refuse();
+    if (current === undefined) return refuse();
+    const viewScope = preparingOwner === undefined ? undefined : spendOwnerSha256(preparingOwner);
+    const readView = () =>
+      viewScope === undefined
+        ? undefined
+        : readRegistry((db) =>
+            createRouteSpendStore(db).latestPriceView(viewScope, connection.routeKey, model),
+          );
+    const previousView = readView();
+    const effective = selectPriceView(connection, current, previousView, preparingOwner, now);
+    if (effective === undefined) {
+      throw new LlmProviderError(
+        makeLlmError({
+          provider,
+          kind: 'bad_request',
+          code: 'route_price_changed',
+          message:
+            preparingOwner?.kind === 'run'
+              ? 'Provider pricing changed after this run began. Review the current rate and start a new run.'
+              : 'The provider rate changed during this conversation. Review the route price before sending again.',
+        }),
+      );
+    }
     const admittedPriceSha256 = fingerprint(effective);
     const basis: RouteSpendBasis = {
       version: 1,
@@ -175,7 +197,8 @@ export function createGovernedRouteAdapter(
       routeKey: connection.routeKey,
       approvalRevision: connection.approvalRevision,
       accountScopeSha256: accountScope(connection, effective.price.unit),
-      ...effective,
+      price: effective.price,
+      authority: effective.authority,
       metering: {
         cachedInputPossible: true,
         useInputPriceForCacheRead: true,
@@ -206,7 +229,11 @@ export function createGovernedRouteAdapter(
         outputLimit,
       },
       open: ({ owner, invocation }) => {
-        if (owner !== undefined && invocation === undefined) return refuse();
+        if (
+          (owner !== undefined && invocation === undefined) ||
+          (owner === undefined ? undefined : spendOwnerSha256(owner)) !== viewScope
+        )
+          return refuse();
         const accountLimit = accountCreditLimit(connection, basis.price);
         const runLimit =
           basis.price.unit === 'USD' || owner?.kind !== 'run'
@@ -222,6 +249,12 @@ export function createGovernedRouteAdapter(
           (accountLimit === undefined || (owner?.kind === 'run' && runLimit === undefined))
         )
           return refuse();
+        // USD is part of the parent session's cap. Native credits still retain
+        // their provider/account and individual workflow scopes.
+        const receiptOwner =
+          basis.price.unit === 'USD' && owner?.inlineSessionId !== undefined
+            ? { kind: 'session' as const, id: owner.inlineSessionId }
+            : owner;
         const invocationId = randomUUID();
         const startedAt = clock();
         try {
@@ -230,14 +263,32 @@ export function createGovernedRouteAdapter(
             store.reserve({
               invocationId,
               ownerScopeSha256:
-                owner === undefined ? runtime.ownerScopeSha256 : spendOwnerSha256(owner),
+                receiptOwner === undefined
+                  ? runtime.ownerScopeSha256
+                  : spendOwnerSha256(receiptOwner),
+              ...(owner?.runNodeId === undefined ? {} : { runNodeId: owner.runNodeId }),
               ...(invocation === undefined ? {} : { usageSha256: spendUsageSha256(invocation) }),
               ...(accountLimit === undefined ? {} : { cap: accountLimit }),
               ...(runLimit === undefined ? {} : { ownerCreditMaximum: runLimit.max_minor_units }),
               basis,
               now: startedAt,
+              dispatchIntent: true,
+              ...(viewScope === undefined
+                ? {}
+                : {
+                    view: {
+                      scopeSha256: viewScope,
+                      routeKey: connection.routeKey,
+                      sha256: admittedPriceSha256,
+                      ...(previousView === undefined
+                        ? {}
+                        : { expectedSha256: previousView.sha256 }),
+                      ...(preparingOwner?.sessionTurn === undefined
+                        ? {}
+                        : { sessionTurn: preparingOwner.sessionTurn }),
+                    },
+                  }),
             });
-            store.markDispatch(invocationId, startedAt);
           });
         } catch (error) {
           if (error instanceof RouteSpendStateError && error.reason === 'cap_exhausted')
@@ -256,8 +307,12 @@ export function createGovernedRouteAdapter(
           beforeDispatch: () => {
             const dispatchAt = clock();
             if (dispatchAt < startedAt || dispatchAt + deadline > basis.window.to) refuse();
-            const current = readPrice(dispatchAt);
-            if (current === undefined || fingerprint(current) !== admittedPriceSha256) refuse();
+            const live = readPrice(dispatchAt, true);
+            const admitted =
+              live === undefined
+                ? undefined
+                : selectPriceView(connection, live, readView(), preparingOwner, dispatchAt);
+            if (admitted === undefined || fingerprint(admitted) !== admittedPriceSha256) refuse();
           },
           finish: (outcome) => {
             const finishedAt = clock();
@@ -281,19 +336,82 @@ export function createGovernedRouteAdapter(
 }
 
 type EffectiveRoutePrice = Pick<RouteSpendBasis, 'price' | 'authority'>;
+type CurrentRoutePrice = EffectiveRoutePrice & { readonly recordedAt: number };
+type PriorPriceView = NonNullable<
+  ReturnType<ReturnType<typeof createRouteSpendStore>['latestPriceView']>
+>;
 
-function installedCatalogAuthority(db: Db, directory: string, now: number, signal: AbortSignal) {
+function scheduleShape(price: EffectiveRoutePrice['price']): EffectiveRoutePrice['price'] {
+  const rates = { ...price, effectiveFrom: '1970-01-01T00:00:00Z' };
+  delete rates.effectiveUntil;
+  return rates;
+}
+
+function selectPriceView(
+  connection: AdmittedProviderRoute,
+  current: CurrentRoutePrice,
+  previous: PriorPriceView | undefined,
+  owner: ScopedSpendOwner | undefined,
+  now: number,
+): EffectiveRoutePrice | undefined {
+  const { price, authority } = current;
+  if (previous === undefined)
+    return owner?.runStartedAt !== undefined && current.recordedAt > owner.runStartedAt
+      ? undefined
+      : { price, authority };
+  const frozen = { price: previous.basis.price, authority: previous.basis.authority };
+  if (
+    fingerprint(frozen) !== previous.sha256 ||
+    previous.basis.approvalRevision !== connection.approvalRevision ||
+    previous.basis.accountScopeSha256 !== accountScope(connection, price.unit)
+  )
+    return undefined;
+  if (fingerprint({ price, authority }) === previous.sha256) return frozen;
+
+  // Compare the actual usage/time curves. The real dated window is retained in
+  // the receipt and reservation checks independently enforce its validity.
+  const before = scheduleShape(frozen.price);
+  const candidate = scheduleShape(price);
+  if (routePriceEconomicFacts(before) === routePriceEconomicFacts(candidate)) return frozen;
+  const compare = (next: typeof candidate, prior: typeof before) =>
+    admitCatalogRoutePrice({
+      candidate: next,
+      previous: prior,
+      reference: [],
+      now,
+      firstSeenAt: now,
+      meteredBuiltIn: false,
+      bootstrapQualified: false,
+    }).kind === 'applied';
+  if (compare(before, candidate)) return frozen;
+  const laterTurn =
+    owner?.kind === 'session' &&
+    owner.sessionTurn !== undefined &&
+    (previous.sessionTurn === null || owner.sessionTurn > previous.sessionTurn);
+  return laterTurn && compare(candidate, before) ? { price, authority } : undefined;
+}
+
+function installedCatalogAuthority(
+  db: Db,
+  directory: string,
+  now: number,
+  signal: AbortSignal,
+  preparedOnly: boolean,
+) {
   const profile = catalogChannelProfile('stable');
   const store = createSignedCatalogStore(db);
   return profile === undefined
     ? undefined
-    : readCatalogExecutionAuthority({
-        store,
-        directory: join(directory, 'catalog-objects'),
-        policy: { ...profile, clientVersion: CLI_VERSION },
-        now: () => now,
-        signal,
-      });
+    : readCatalogExecutionAuthority(
+        {
+          store,
+          directory: join(directory, 'catalog-objects'),
+          policy: { ...profile, clientVersion: CLI_VERSION },
+          now: () => now,
+          signal,
+        },
+        preparedOnly,
+      );
 }
 
 function withdrawn(
@@ -320,11 +438,12 @@ function signedCatalogWithdraws(
   db: Db,
   directory: string,
   now: number,
+  preparedOnly = false,
 ): boolean {
   return withdrawn(
     connection,
     model,
-    installedCatalogAuthority(db, directory, now, new AbortController().signal),
+    installedCatalogAuthority(db, directory, now, new AbortController().signal, preparedOnly),
   );
 }
 
@@ -335,14 +454,16 @@ function effectiveRoutePrice(
   directory: string,
   now: number,
   signal: AbortSignal = new AbortController().signal,
-): EffectiveRoutePrice | undefined {
+  preparedOnly = false,
+): CurrentRoutePrice | undefined {
   const { provider, route } = connection.route;
   const deployment = catalogDeploymentId(provider, route, model);
-  const trust = installedCatalogAuthority(db, directory, now, signal);
+  const trust = installedCatalogAuthority(db, directory, now, signal, preparedOnly);
   if (withdrawn(connection, model, trust)) return undefined;
   if (connection.credentialSource === 'environment') return undefined;
   const approved = createRoutePriceOverrideStore(db).latest(approvedPriceScope(connection, model));
-  const active = trust?.active;
+  const active =
+    trust?.selected?.hasRoute(connection.routeKey, deployment) === true ? trust.active : undefined;
   const signed =
     active === undefined || now - active.admittedAt > STRICT_CATALOG_AGE_MS
       ? undefined
@@ -352,10 +473,15 @@ function effectiveRoutePrice(
   const price = ordinary ?? nonMeteredPrice(connection, model);
   if (price === undefined || !supportedTextRate(connection, price)) return undefined;
   if (approved?.status === 'present')
-    return { price, authority: { kind: 'operator', revisionSha256: approved.sha256 } };
+    return {
+      price,
+      recordedAt: approved.createdAt,
+      authority: { kind: 'operator', revisionSha256: approved.sha256 },
+    };
   if (ordinary === undefined)
     return {
       price,
+      recordedAt: 0,
       authority: {
         kind: 'operator',
         revisionSha256: fingerprint([
@@ -369,12 +495,14 @@ function effectiveRoutePrice(
   if (
     active === undefined ||
     signed?.manifestSha256 !== active.manifest.manifestSha256 ||
-    signed.kind === 'review'
+    !active.hasCandidate(connection.routeKey, deployment, signed.candidateSha256) ||
+    (signed.kind === 'review' && signed.enforceable !== true)
   )
     return undefined;
   const { channel, epoch, sequence, manifestSha256 } = active.manifest;
   return {
     price,
+    recordedAt: active.admittedAt,
     authority: { kind: 'catalog', generation: { channel, epoch, sequence }, manifestSha256 },
   };
 }
@@ -418,7 +546,7 @@ function unpricedQuote(
       inputLimit,
       outputLimit,
     },
-    open() {
+    open({ owner }) {
       const invocationId = randomUUID();
       const claimedAt = clock();
       const claimed = registryWork(runtime.directory, (db) =>
@@ -431,6 +559,8 @@ function unpricedQuote(
           model,
           expiresAt,
           claimedAt,
+          ownerScopeSha256: owner === undefined ? null : spendOwnerSha256(owner),
+          runNodeId: owner?.runNodeId ?? null,
           maxInputTokens: inputLimit,
           maxOutputTokens: outputLimit,
         }),
@@ -511,7 +641,11 @@ function supportedTextRate(
   connection: AdmittedProviderRoute,
   price: EffectiveRoutePrice['price'],
 ): boolean {
-  if (price.rates.some(({ meter }) => meter === 'cache_write_tokens')) return false;
+  if (
+    !routeRateUnitMatches(connection, price) ||
+    price.rates.some(({ meter }) => meter === 'cache_write_tokens')
+  )
+    return false;
   if (price.unit !== 'USD') return accountCreditLimit(connection, price) !== undefined;
   return (
     price.rates.some(({ amount }) => /[1-9]/u.test(amount)) ||
@@ -551,7 +685,8 @@ export async function authorizeProviderProbeSpend(
   request.signal.throwIfAborted();
   connection.assertCurrent(request.signal);
   const basis: RouteSpendBasis = {
-    ...effective,
+    price: effective.price,
+    authority: effective.authority,
     version: 1,
     provider,
     route,
@@ -586,6 +721,7 @@ export async function authorizeProviderProbeSpend(
       basis,
       ...(accountLimit === undefined ? {} : { cap: accountLimit }),
       now: clock(),
+      dispatchIntent: true,
     });
   } catch (cause) {
     if (cause instanceof RouteSpendStateError && cause.reason === 'incomplete_price') return false;
@@ -598,7 +734,6 @@ export async function authorizeProviderProbeSpend(
     markDispatch: () => {
       request.signal.throwIfAborted();
       const observed = clock();
-      store.markDispatch(invocationId, observed);
       dispatchAt = observed;
     },
     assertCurrent: () => {
@@ -610,6 +745,7 @@ export async function authorizeProviderProbeSpend(
         directory,
         clock(),
         request.signal,
+        true,
       );
       if (current === undefined || fingerprint(current) !== fingerprint(effective))
         throw new RouteSpendStateError('invalid_basis');

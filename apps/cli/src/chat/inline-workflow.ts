@@ -30,6 +30,7 @@ export interface InlineWorkflowInput {
   readonly homeDir: string;
   readonly nativeProcesses?: NativeProcessController | undefined;
   readonly parentCapMicrocents?: number | undefined;
+  readonly parentSessionId?: string;
   readonly parentSpentMicrocents: () => number;
   /** Read-only tools this chat actually offers; a generated workflow may not ask for a tool outside it. */
   readonly parentTools?: readonly string[] | undefined;
@@ -57,6 +58,7 @@ export interface InlineWorkflowInput {
 
 /** One conservative commitment of an inline run, for the parent session's durable ledger. */
 export interface InlineWorkflowCommitment {
+  readonly routeLedgerOwnsCommitment?: true;
   readonly model: string;
   readonly estimateMicrocents: number;
 }
@@ -250,6 +252,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   try {
     handle = engine.start({
       workflow,
+      ...(input.parentSessionId === undefined ? {} : { inlineSessionId: input.parentSessionId }),
       ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
     });
   } catch (cause) {
@@ -345,6 +348,9 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
           if (input.onCommitment !== undefined) {
             try {
               await input.onCommitment({
+                ...(event.routeLedgerOwnsCommitment === true
+                  ? { routeLedgerOwnsCommitment: true as const }
+                  : {}),
                 model: event.model,
                 estimateMicrocents: event.estimateMicrocents,
               });

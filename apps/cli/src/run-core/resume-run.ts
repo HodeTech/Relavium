@@ -34,7 +34,11 @@ import {
 } from '@relavium/shared';
 
 import { onceEffortNotice, unpricedModelNote } from '../chat/effort-notice.js';
-import { addRecoveredExposure, restoreRunRouteExposure } from '../providers/route-spend-replay.js';
+import {
+  addRecoveredExposure,
+  assertNoRunRouteRedispatch,
+  restoreRunRouteExposure,
+} from '../providers/route-spend-replay.js';
 import {
   createReviewedModelResolver,
   reviewedRouteOptions,
@@ -535,6 +539,7 @@ async function loadParkedRun(ctx: ResumeContext): Promise<ParkedRun> {
           throw new CliError('invalid_invocation', 'The run advanced. Open it again.');
         admittedSequence = current.lastSequenceNumber;
       }
+      assertNoRunRouteRedispatch(opened.db, id, current);
       const scopedExposure = restoreRunRouteExposure(opened.db, id, current.lastSequenceNumber);
       return scopedExposure === 0
         ? current
@@ -645,6 +650,7 @@ function assertAnswerAdmissible(parked: ParkedRun, answer: GateAnswer, ctx: Resu
           adapter,
           { model: entry.model, messages: [], maxTokens: frozen.outputLimit },
           plan,
+          { kind: 'run', id: ctx.runId, runStartedAt: parked.checkpoint.startedAtMs },
         );
         return (
           scope?.routeKey === frozen.routeKey &&

@@ -379,6 +379,12 @@ export const routeSpendAttempts = sqliteTable(
     invocationId: uuidPk().notNull(),
     ownerScopeSha256: text('owner_scope_sha256').notNull(),
     usageSha256: text('usage_sha256'),
+    runNodeId: text('run_node_id'),
+    viewScopeSha256: text('view_scope_sha256'),
+    viewRouteKey: text('view_route_key'),
+    viewSha256: text('view_sha256'),
+    viewSessionTurn: integer('view_session_turn'),
+    sessionCostAcknowledgedAt: epochMs('session_cost_acknowledged_at'),
     billingScopeSha256: text('billing_scope_sha256').notNull(),
     provider: text('provider').notNull(),
     route: text('route').notNull(),
@@ -402,6 +408,13 @@ export const routeSpendAttempts = sqliteTable(
     index('idx_route_spend_cap').on(t.unit, t.billingScopeSha256, t.status),
     index('idx_route_spend_owner').on(t.ownerScopeSha256, t.createdAt, t.invocationId),
     uniqueIndex('idx_route_spend_usage').on(t.ownerScopeSha256, t.usageSha256),
+    index('idx_route_spend_view').on(
+      t.viewScopeSha256,
+      t.viewRouteKey,
+      t.model,
+      t.viewSessionTurn,
+      t.createdAt,
+    ),
     check(
       'route_spend_hash_lengths',
       sql`length(${t.ownerScopeSha256}) = 64 AND length(${t.billingScopeSha256}) = 64 AND length(${t.basisSha256}) = 64`,
@@ -442,6 +455,8 @@ export const routeUnpricedGrants = sqliteTable(
     maxOutputTokens: integer('max_output_tokens').notNull(),
     expiresAt: epochMs('expires_at').notNull(),
     claimedAt: epochMs('claimed_at').notNull(),
+    ownerScopeSha256: text('owner_scope_sha256'),
+    runNodeId: text('run_node_id'),
     status: text('status', { enum: ['claimed', 'released', 'uncertain'] }).notNull(),
   },
   (t) => [
@@ -453,6 +468,7 @@ export const routeUnpricedGrants = sqliteTable(
       'route_unpriced_grant_limits',
       sql`${t.maxInputTokens} BETWEEN 1 AND 32768 AND ${t.maxOutputTokens} BETWEEN 1 AND 4096 AND ${t.expiresAt} > ${t.claimedAt}`,
     ),
+    index('idx_route_unpriced_owner').on(t.ownerScopeSha256),
     check('route_unpriced_grant_status', sql`${t.status} IN ('claimed', 'released', 'uncertain')`),
   ],
 );

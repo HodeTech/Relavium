@@ -778,6 +778,8 @@ export const BudgetPausedEventSchema = z.object({
 export const BudgetEstimateCommittedEventSchema = z.object({
   type: z.literal('budget:estimate_committed'),
   ...dualBase,
+  /** The inline run forwards this amount to the session whose route receipt already owns durability. */
+  routeLedgerOwnsCommitment: z.literal(true).optional(),
   /**
    * The agent node that owned the attempt. On a SESSION turn this is the agent ref — the same thing
    * `cost:updated` carries there — so realized and conservative money are attributable the same way on both

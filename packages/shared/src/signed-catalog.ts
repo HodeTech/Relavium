@@ -97,6 +97,13 @@ export const CatalogRevocationSchema = z
     );
   });
 export type CatalogRevocation = z.infer<typeof CatalogRevocationSchema>;
+export const CatalogRevocationsSchema = z
+  .array(CatalogRevocationSchema)
+  .max(25_000)
+  .refine(
+    (rows) => new Set(rows.map(({ kind, id }) => kind + ':' + id)).size === rows.length,
+    'Use a unique exact scope for each catalog withdrawal.',
+  );
 
 export const CatalogBundleV1Schema = z
   .strictObject({

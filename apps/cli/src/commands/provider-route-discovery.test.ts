@@ -18,7 +18,10 @@ import { admitProviderRoute } from '../providers/approved-route.js';
 import { readProviderDefinition } from '../providers/definition-file.js';
 import { buildProviderRouteAdapter, runProviderTextProbe } from '../providers/route-adapter.js';
 import { previewProviderRoute } from '../providers/route-preview.js';
-import { restoreRunRouteExposure } from '../providers/route-spend-replay.js';
+import {
+  assertNoRunRouteRedispatch,
+  restoreRunRouteExposure,
+} from '../providers/route-spend-replay.js';
 import { captureIo } from '../test-support.js';
 import type { CommandInput } from './input.js';
 import { executeLazyCommand } from './lazy-dispatch.js';
@@ -552,6 +555,14 @@ workflow:
         if (row === null || typeof row !== 'object' || !('id' in row) || typeof row.id !== 'string')
           throw new Error('The workflow did not persist an owner.');
         expect(restoreRunRouteExposure(read.db, row.id, 0)).toBe(1400);
+        expect(() =>
+          assertNoRunRouteRedispatch(read.db, row.id, { nodeStates: new Map() }),
+        ).toThrow('may already have been charged');
+        expect(() =>
+          assertNoRunRouteRedispatch(read.db, row.id, {
+            nodeStates: new Map([['task', { status: 'completed' }]]),
+          }),
+        ).not.toThrow();
         expect(restoreRunRouteExposure(read.db, row.id, Number.MAX_SAFE_INTEGER)).toBe(0);
         const stored = createProviderObservationStore(read.db).load({
           providerUuid: admitted.providerUuid,

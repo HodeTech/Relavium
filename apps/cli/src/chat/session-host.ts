@@ -388,7 +388,10 @@ export interface SessionUsageWriter {
   readonly begin: (draft: PendingUsageDraft) => Promise<UsageInvocation>;
   readonly disposition: (draft: UsageDispositionDraft) => void | Promise<void>;
   readonly record: (
-    draft: SettledAttemptDraft & { readonly unattributedModel?: true },
+    draft: SettledAttemptDraft & {
+      readonly unattributedModel?: true;
+      readonly inlineUsageInvocation?: UsageInvocation;
+    },
     cumulative: number,
   ) => void | Promise<void>;
 }
@@ -1393,6 +1396,7 @@ function buildSessionRuntime(
           // The child bill has no provider identity. Its model spelling is
           // insufficient evidence for attribution to the parent agent.
           unattributedModel: true,
+          ...(cost.invocation === undefined ? {} : { inlineUsageInvocation: cost.invocation }),
           attemptNumber: 1,
           inputTokens: cost.inputTokens,
           outputTokens: cost.outputTokens,
@@ -2147,6 +2151,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       homeDir: opts.operatorHomeDir ?? homedir(),
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
+      parentSessionId: sessionId,
       parentTools: parentOfferedTools,
       onListenerError: opts.onListenerError,
       // A second inline run in the same turn must see what the first one spent. The governor carries the
@@ -2737,6 +2742,7 @@ export async function buildResumedChatSession(
       homeDir: opts.operatorHomeDir ?? homedir(),
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
+      parentSessionId: record.id,
       parentTools: parentOfferedTools,
       onListenerError: opts.onListenerError,
       // Same rule as the fresh path: the governor's realized + conservative totals are the parent's spend.
@@ -2981,7 +2987,9 @@ export interface GovernorWiring {
    * money even though the nested engine owned the attempt. Rejects when no durable writer is attached, the
    * same fail-closed posture as the governor's own commitment emit.
    */
-  readonly recordExternalCommitment: (commitment: SessionConservativeCommitment) => Promise<void>;
+  readonly recordExternalCommitment: (
+    commitment: SessionConservativeCommitment & { readonly routeLedgerOwnsCommitment?: true },
+  ) => Promise<void>;
   /** The governor's realized total, external nested-run spend included. */
   readonly realizedCostMicrocents: number;
   /** Seed the conservative total on `chat-resume` (ADR-0074 §4) — see `AgentSession.resume`. */
@@ -3114,6 +3122,7 @@ export function buildGovernorWiring(
     recordExternalCommitment: async (commitment) => {
       // Count it in memory FIRST: a failed write must not reopen headroom for money already committed.
       governor.recordExternalConservativeCost(commitment.estimateMicrocents);
+      if (commitment.routeLedgerOwnsCommitment === true) return;
       try {
         if (writeCommitment === undefined) {
           throw new Error(

@@ -34,6 +34,10 @@ export interface ScopedSpendReceipt {
 export interface ScopedSpendOwner {
   readonly kind: 'run' | 'session';
   readonly id: string;
+  readonly runNodeId?: string;
+  readonly inlineSessionId?: string;
+  readonly runStartedAt?: number;
+  readonly sessionTurn?: number;
   readonly creditCaps?: readonly ProviderCreditCap[];
 }
 
@@ -61,7 +65,11 @@ export interface ScopedAttempt {
   receipt?: ScopedSpendReceipt;
 }
 
-type Preparation = (request: LlmRequest, plan: PreparedOutputCapPlan) => ScopedSpendQuote;
+type Preparation = (
+  request: LlmRequest,
+  plan: PreparedOutputCapPlan,
+  owner?: ScopedSpendOwner,
+) => ScopedSpendQuote;
 const scopedProviders = new WeakMap<LlmProvider, Preparation>();
 const scopedCalls = new WeakMap<
   LlmInvocationOptions,
@@ -76,13 +84,19 @@ export function prepareScopedSpend(
   provider: LlmProvider,
   request: LlmRequest,
   plan: PreparedOutputCapPlan,
+  owner?: ScopedSpendOwner,
 ): ScopedAttempt | undefined {
-  const quote = scopedQuote(provider, request, plan);
+  const quote = scopedQuote(provider, request, plan, owner);
   return quote === undefined ? undefined : { provider, quote, consumed: false };
 }
 
-function scopedQuote(provider: LlmProvider, request: LlmRequest, plan: PreparedOutputCapPlan) {
-  const quote = scopedProviders.get(provider)?.(request, plan);
+function scopedQuote(
+  provider: LlmProvider,
+  request: LlmRequest,
+  plan: PreparedOutputCapPlan,
+  owner?: ScopedSpendOwner,
+) {
+  const quote = scopedProviders.get(provider)?.(request, plan, owner);
   if (quote === undefined) return undefined;
   const { unit, reserved, scale } = quote.estimate;
   if (
@@ -101,8 +115,9 @@ export function quoteScopedSpend(
   provider: LlmProvider,
   request: LlmRequest,
   plan: PreparedOutputCapPlan,
+  owner?: ScopedSpendOwner,
 ): ScopedSpendEstimate | undefined {
-  return scopedQuote(provider, request, plan)?.estimate;
+  return scopedQuote(provider, request, plan, owner)?.estimate;
 }
 
 export function bindScopedSpend(

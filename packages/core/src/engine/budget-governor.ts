@@ -339,6 +339,8 @@ export type GovernorEventDraft = WithoutRunId<
 export interface CommitmentOrigin {
   /** The exact reservation is already durable in the approved route's spend receipt. */
   readonly routeLedgerOwnsCommitment?: true;
+  /** Forward a linked route hold from an inline run to its blocking parent session. */
+  readonly forwardRouteCommitment?: true;
   /**
    * The agent node that owned the attempt — and on a SESSION turn the agent ref, which is what the turn core
    * carries as its `nodeId` there. That matches `cost:updated`, which does the same, so a consumer can attribute
@@ -1352,9 +1354,12 @@ export class BudgetGovernor {
         if (reserved !== undefined && reserved > 0) {
           this.#conservativeCostMicrocents += reserved;
           this.#warningArmed = true;
-          if (origin?.routeLedgerOwnsCommitment !== true)
+          if (origin?.routeLedgerOwnsCommitment !== true || origin.forwardRouteCommitment === true)
             this.#persistCommitment({
               type: 'budget:estimate_committed',
+              ...(origin?.routeLedgerOwnsCommitment === true
+                ? { routeLedgerOwnsCommitment: true as const }
+                : {}),
               ...(origin?.nodeId === undefined ? {} : { nodeId: origin.nodeId }),
               ...(origin?.attemptNumber === undefined
                 ? {}

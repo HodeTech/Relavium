@@ -2335,6 +2335,12 @@ async function driveAgentTurn(
     admission?: BudgetAdmission;
     settle?: (admission: BudgetAdmission | undefined) => void;
   };
+  const routeCommitment = (owns: boolean) => ({
+    ...(owns ? { routeLedgerOwnsCommitment: true as const } : {}),
+    ...(owns && params.scopedSpendOwner?.inlineSessionId !== undefined
+      ? { forwardRouteCommitment: true as const }
+      : {}),
+  });
   const admissions = new WeakMap<PreAttemptInfo, AdmissionSlot>();
   // Live receipt metadata only: the exact primary callback owns its diagnostic attempt and
   // local uncertainty. Durable correlation is not authority, nor is a later chain counter.
@@ -2374,7 +2380,7 @@ async function driveAgentTurn(
       try {
         const commitment = {
           nodeId: params.nodeId,
-          ...(slot.routeLedgerOwnsCommitment ? { routeLedgerOwnsCommitment: true as const } : {}),
+          ...routeCommitment(slot.routeLedgerOwnsCommitment),
         };
         slot.admission?.settleAtReservedEstimate(commitment);
         slot.settle = (active) => active?.settleAtReservedEstimate(commitment);
@@ -2539,7 +2545,7 @@ async function driveAgentTurn(
         active?.settleAtReservedEstimate({
           nodeId: params.nodeId,
           attemptNumber: accountingAttempt,
-          ...(routeLedgerOwnsCommitment ? { routeLedgerOwnsCommitment: true as const } : {}),
+          ...routeCommitment(routeLedgerOwnsCommitment),
         }),
       );
       return;
@@ -2575,7 +2581,7 @@ async function driveAgentTurn(
         active?.settleAtReservedEstimate({
           nodeId: params.nodeId,
           attemptNumber: accountingAttempt,
-          ...(routeLedgerOwnsCommitment ? { routeLedgerOwnsCommitment: true as const } : {}),
+          ...routeCommitment(routeLedgerOwnsCommitment),
         }),
       );
     } else {
@@ -2591,7 +2597,7 @@ async function driveAgentTurn(
             active?.settleAtReservedEstimate({
               nodeId: params.nodeId,
               attemptNumber: accountingAttempt,
-              ...(routeLedgerOwnsCommitment ? { routeLedgerOwnsCommitment: true as const } : {}),
+              ...routeCommitment(routeLedgerOwnsCommitment),
             }),
           );
         } catch (secondary) {

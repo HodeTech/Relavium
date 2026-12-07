@@ -67,6 +67,53 @@ describe('effective catalog price admission', () => {
     ).toMatchObject({ kind: 'review', price: { rates: [{ amount: '4' }, { amount: '1' }] } });
   });
 
+  it('applies a new peak multiplier while a separately discounted cache read waits', () => {
+    const previous = price('1', '1');
+    const candidate = RoutePriceRecordSchema.parse({
+      ...previous,
+      rates: [
+        ...previous.rates,
+        { meter: 'cache_read_tokens', amount: '0.8', per: 1_000_000, quantityUnit: 'tokens' },
+      ],
+      timeRules: [
+        {
+          weekdaysUtc: [1, 2, 3, 4, 5],
+          startUtc: '08:00',
+          endUtc: '14:00',
+          multiplier: '2',
+          meters: ['output_tokens'],
+          evidenceRef: 'reviewed-fixture',
+        },
+      ],
+    });
+    const input = {
+      previous,
+      candidate,
+      firstSeenAt,
+      reference: [],
+      meteredBuiltIn: true,
+      bootstrapQualified: false,
+    };
+    expect(admitCatalogRoutePrice({ ...input, now: firstSeenAt })).toMatchObject({
+      kind: 'pending',
+      retryAt: firstSeenAt + day,
+      price: {
+        rates: expect.arrayContaining([
+          { meter: 'cache_read_tokens', amount: '1', per: 1_000_000, quantityUnit: 'tokens' },
+        ]),
+        timeRules: [expect.objectContaining({ multiplier: '2', meters: ['output_tokens'] })],
+      },
+    });
+    expect(admitCatalogRoutePrice({ ...input, now: firstSeenAt + day })).toMatchObject({
+      kind: 'applied',
+      price: {
+        rates: expect.arrayContaining([
+          expect.objectContaining({ meter: 'cache_read_tokens', amount: '0.8' }),
+        ]),
+      },
+    });
+  });
+
   it('normalizes decimal spelling and provenance while preserving changed economic dates', () => {
     const original = price('1.0', '2');
     const same = { ...price('1', '2.00'), evidenceRef: 'renewed-evidence' };

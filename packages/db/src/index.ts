@@ -83,6 +83,8 @@ export {
 } from './signed-catalog-store.js';
 export {
   createRouteSpendStore,
+  spendOwnerSha256,
+  spendUsageSha256,
   RouteSpendStateError,
   type RouteSpendAttempt,
 } from './route-spend-store.js';

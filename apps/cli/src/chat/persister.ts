@@ -916,6 +916,9 @@ export function createSessionPersister(
           priced: draft.priced,
           ts: deps.now(),
           usageReceipt: receipt,
+          ...(draft.inlineUsageInvocation === undefined
+            ? {}
+            : { inlineUsageInvocation: draft.inlineUsageInvocation }),
         });
         if (!accepted) throw new Error('session actual cost acknowledgement refused');
         usageReceipts.delete(receipt.invocation);

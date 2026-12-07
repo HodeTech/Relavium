@@ -270,6 +270,8 @@ export interface StartInput {
   readonly catalogAdmissionVersion?: CatalogAdmissionVersion;
   /** Host-reserved run identity for the exact v2 private custody/admission association. Never authored YAML. */
   readonly admittedRunId?: string;
+  /** Durable owner of spending for a non-resumable inline workflow started by a session host. */
+  readonly inlineSessionId?: string;
   /** Forwarded to {@link buildRunPlan} (e.g. the resolved-agent registry). */
   readonly planOptions?: BuildRunPlanOptions;
 }
@@ -960,6 +962,7 @@ class RunExecution {
   /** Ends the handle's iteration without a terminal — the fenced path only (ADR-0079 §5). */
   #closeStream: (() => void) | undefined;
   #startEpochMs = 0;
+  readonly #inlineSessionId: string | undefined;
   #markedStarterStamped = false;
   /** Latest wall-clock observation at marked admission boundaries; backwards clocks refuse new work. */
   #v2AdmissionClockMs = 0;
@@ -980,6 +983,7 @@ class RunExecution {
 
   constructor(params: {
     runId: string;
+    inlineSessionId?: string;
     plan: RunPlan;
     workflow: WorkflowDefinition;
     inputs: Readonly<Record<string, unknown>>;
@@ -1021,6 +1025,7 @@ class RunExecution {
     };
   }) {
     this.runId = params.runId;
+    this.#inlineSessionId = params.inlineSessionId;
     this.#hostWork = new HostWorkRegistry(params.runId, () => this.#wakeDeparture());
     this.#plan = params.plan;
     this.#workflow = params.workflow;
@@ -3793,6 +3798,11 @@ class RunExecution {
           scopedSpendOwner: {
             kind: 'run',
             id: this.runId,
+            runNodeId: vertex.id,
+            runStartedAt: this.#startEpochMs,
+            ...(this.#inlineSessionId === undefined
+              ? {}
+              : { inlineSessionId: this.#inlineSessionId }),
             ...(this.#plan.budget?.credit_caps === undefined
               ? {}
               : { creditCaps: this.#plan.budget.credit_caps }),
@@ -6764,6 +6774,7 @@ export class WorkflowEngine {
       runId,
       plan,
       workflow: input.workflow,
+      ...(input.inlineSessionId === undefined ? {} : { inlineSessionId: input.inlineSessionId }),
       // The ADMITTED map — defaults applied, validated, and built fresh rather than taken from the caller
       // (§7). Mutating the caller's object after `start()` returns cannot reach the run.
       inputs: admitted.inputs,

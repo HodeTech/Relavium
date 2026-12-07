@@ -1,5 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { constants, type BigIntStats } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  type BigIntStats,
+} from 'node:fs';
 import { link, lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
@@ -114,6 +122,63 @@ export async function readCatalogObject(directory: string, id: string, signal: A
   const bytes = await readStableBytes(join(directory, expected), MAX_TRANSFER_BYTES, signal);
   wireCheck(sha256(bytes) === expected, 'Stored catalog object failed verification');
   return bytes;
+}
+
+function objectStamp(entry: BigIntStats, expectedBytes: number) {
+  wireCheck(entry.isFile() && entry.size === BigInt(expectedBytes), 'Invalid catalog object');
+  return [entry.dev, entry.ino, entry.size, entry.mtimeNs, entry.ctimeNs].join(':');
+}
+
+export function installedCatalogObjectStamp(
+  directory: string,
+  id: string,
+  expectedBytes: number,
+): string {
+  return objectStamp(lstatSync(join(directory, digest(id)), { bigint: true }), expectedBytes);
+}
+
+/** Binary identity of an already admitted object. Recovery needs only its signed descriptor. */
+export function verifyInstalledCatalogObject(
+  directory: string,
+  id: string,
+  expectedBytes: number,
+  signal: AbortSignal,
+): { readonly stamp: string; readonly bytes: Buffer } {
+  signal.throwIfAborted();
+  wireCheck(
+    expectedBytes > 0 && expectedBytes <= MAX_TRANSFER_BYTES,
+    'Invalid catalog object length',
+  );
+  const path = join(directory, digest(id));
+  const initial = installedCatalogObjectStamp(directory, id, expectedBytes);
+  const fd = openSync(path, READ_FLAGS);
+  try {
+    const stamp = objectStamp(fstatSync(fd, { bigint: true }), expectedBytes);
+    wireCheck(stamp === initial, 'Catalog object changed');
+    const bytes = Buffer.alloc(expectedBytes);
+    let offset = 0;
+    while (offset < expectedBytes) {
+      signal.throwIfAborted();
+      const amount = readSync(
+        fd,
+        bytes,
+        offset,
+        Math.min(expectedBytes - offset, 64 * 1024),
+        offset,
+      );
+      wireCheck(amount > 0, 'Catalog object changed');
+      offset += amount;
+    }
+    wireCheck(
+      objectStamp(fstatSync(fd, { bigint: true }), expectedBytes) === stamp &&
+        installedCatalogObjectStamp(directory, id, expectedBytes) === stamp &&
+        sha256(bytes) === id,
+      'Stored catalog object failed verification',
+    );
+    return { stamp, bytes };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Public content only. New assets are linked into place without replacing a competing entry. */

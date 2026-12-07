@@ -21,6 +21,23 @@ const CHECK_MS = 25_000;
 const HOP_MS = 8_000;
 const VALIDATOR_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
+export class CatalogRateLimitError extends Error {
+  readonly retryAt: number | undefined;
+
+  constructor(retryAt: number | undefined) {
+    super('The catalog service is rate limiting updates.');
+    this.retryAt = retryAt;
+  }
+}
+
+function retryAfter(value: string | undefined, now: number): number | undefined {
+  if (value === undefined || value.length > 64) return undefined;
+  const date = /^\d{1,8}$/u.test(value) ? now + Number(value) * 1000 : Date.parse(value);
+  return Number.isSafeInteger(date) && date >= now && date <= now + 7 * VALIDATOR_MAX_AGE_MS
+    ? date
+    : undefined;
+}
+
 type CatalogHttpResult =
   | { readonly status: 'unchanged' }
   | { readonly status: 'ok'; readonly bytes: Uint8Array; readonly etag: string | null };
@@ -74,6 +91,7 @@ export async function updateSignedCatalog(
             method: 'GET',
             headers: {
               'accept-encoding': 'identity',
+              'user-agent': 'Relavium/' + ctx.policy.clientVersion,
               accept: 'application/json, application/gzip, application/octet-stream',
               ...(etag === null ? {} : { 'if-none-match': etag }),
             },
@@ -84,6 +102,10 @@ export async function updateSignedCatalog(
         );
         if (response.status !== 200) {
           response.dispose();
+          if (response.status === 429)
+            throw new CatalogRateLimitError(
+              retryAfter(response.headers?.['retry-after'], ctx.now()),
+            );
           wireCheck(response.status === 304 && etag !== null, 'Catalog HTTP response was refused');
           return { status: 'unchanged' };
         }

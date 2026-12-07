@@ -75,6 +75,7 @@ export function createRoutePriceOverrideStore(db: Db) {
         status: 'present' as const,
         revision: row.revision,
         sha256: row.sha256,
+        createdAt: row.createdAt,
         value: checkedPrice(scope, raw),
       };
     },

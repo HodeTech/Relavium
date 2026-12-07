@@ -89,7 +89,14 @@ function stagingPublisher() {
     rootSigners,
   );
 
-  function generation(sequence: number, revocations: readonly object[] = [], outputRate = '1') {
+  function generation(
+    sequence: number,
+    revocations: readonly object[] = [],
+    outputRate = '1',
+    periods: readonly { amount: string; from: string; until?: string }[] = [
+      { amount: outputRate, from: issuedAt },
+    ],
+  ) {
     const provider = {
       schema_version: 1,
       id: 'catalog-fixture',
@@ -114,27 +121,26 @@ function stagingPublisher() {
         ...publication,
         sequence,
         providers: [provider],
-        prices: [
-          {
-            provider: provider.id,
-            route: 'default',
-            model: 'Lab/Model',
-            unit: 'USD',
-            scale: 8,
-            effectiveFrom: issuedAt,
-            evidenceRef: evidence.id,
-            contextTiers: [],
-            rates: [
-              { meter: 'input_tokens', amount: '1', per: 1_000_000, quantityUnit: 'tokens' },
-              {
-                meter: 'output_tokens',
-                amount: outputRate,
-                per: 1_000_000,
-                quantityUnit: 'tokens',
-              },
-            ],
-          },
-        ],
+        prices: periods.map(({ amount, from, until }) => ({
+          provider: provider.id,
+          route: 'default',
+          model: 'Lab/Model',
+          unit: 'USD',
+          scale: 8,
+          effectiveFrom: from,
+          ...(until === undefined ? {} : { effectiveUntil: until }),
+          evidenceRef: evidence.id,
+          contextTiers: [],
+          rates: [
+            { meter: 'input_tokens', amount: '1', per: 1_000_000, quantityUnit: 'tokens' },
+            {
+              meter: 'output_tokens',
+              amount,
+              per: 1_000_000,
+              quantityUnit: 'tokens',
+            },
+          ],
+        })),
         evidence: [evidence],
         changes: [],
       }),
@@ -241,6 +247,11 @@ describe('verified catalog install', () => {
       });
       expect(await readInstalledCatalog(ctx)).toMatchObject({ revocations });
       expect(readCatalogExecutionAuthority(ctx)).toMatchObject({ revocations });
+      await writeFile(join(ctx.directory, publisher.generation(1).asset), 'unavailable');
+      expect(readCatalogExecutionAuthority(ctx, true)).toMatchObject({
+        active: undefined,
+        revocations,
+      });
       await expect(installOfflineCatalog(ctx, publisher.generation(1).offline)).rejects.toThrow(
         'Sequence rollback',
       );
@@ -291,6 +302,70 @@ describe('verified catalog install', () => {
     });
   });
 
+  it.each([false, true])(
+    'keeps reached rates in the 30-day rolling reference (reverse %s)',
+    async (reverse) => {
+      await withCatalog(async (context, publisher) => {
+        let clock = now;
+        const ctx = { ...context, now: () => clock };
+        const bootstrap = publisher.generation(1);
+        await installOfflineCatalog(
+          {
+            ...ctx,
+            qualifiedSeedManifestSha256: sha256(
+              Buffer.from(bootstrap.manifest.payload, 'base64url'),
+            ),
+          },
+          bootstrap.offline,
+        );
+        const view = await readInstalledCatalog(ctx);
+        const provider = view?.bundle.providers[0];
+        const coordinates =
+          provider === undefined ? undefined : providerRouteCoordinates(provider, 'default');
+        if (coordinates === undefined) throw new Error('Missing fixture route.');
+        const routeKey = sha256(Buffer.from(canonicalJson(providerRouteIdentity(coordinates))));
+        const price = () =>
+          ctx.store.price('staging', 'catalog-fixture/default/Lab/Model', routeKey, clock);
+        const highUntil = '2026-12-07T13:00:00Z';
+        const periods = [
+          { amount: '100', from: '2026-12-07T12:00:00Z', until: highUntil },
+          { amount: '50', from: highUntil },
+        ];
+        await installOfflineCatalog(
+          ctx,
+          publisher.generation(2, [], '1', reverse ? periods.reverse() : periods).offline,
+        );
+        clock = Date.parse(highUntil);
+        expect(price()).toMatchObject({
+          kind: 'pending',
+          price: { rates: [{ amount: '1' }, { amount: '100' }] },
+        });
+        clock = now + 48 * 3_600_000;
+        expect(price()).toMatchObject({
+          kind: 'applied',
+          price: { rates: [{ amount: '1' }, { amount: '50' }] },
+        });
+        await installOfflineCatalog(ctx, publisher.generation(3, [], '30').offline);
+        clock += 25 * 3_600_000;
+        expect(price()).toMatchObject({
+          kind: 'pending',
+          price: { rates: [{ amount: '1' }, { amount: '50' }] },
+          retryAt: now + (48 + 7 * 24) * 3_600_000,
+        });
+      });
+    },
+  );
+
+  it('rejects duplicate signed withdrawals before advancing manifest authority', async () => {
+    await withCatalog(async (ctx, publisher) => {
+      const withdrawal = { kind: 'route', id: 'catalog-fixture/default', reason: 'security' };
+      await expect(
+        installOfflineCatalog(ctx, publisher.generation(1, [withdrawal, withdrawal]).offline),
+      ).rejects.toThrow();
+      expect(ctx.store.snapshot('staging').latest).toBeUndefined();
+    });
+  });
+
   it('keeps a root revocation when the pending manifest request fails', async () => {
     await withCatalog(async (ctx, publisher) => {
       const initial = await installOfflineCatalog(ctx, publisher.generation(1).offline);
@@ -313,7 +388,12 @@ describe('verified catalog install', () => {
     await withCatalog(async (ctx, publisher) => {
       const generation = publisher.generation(1);
       await installOfflineCatalog(ctx, generation.offline);
+      expect(readCatalogExecutionAuthority(ctx)).toMatchObject({
+        active: { manifest: { sequence: 1 } },
+      });
       await writeFile(join(ctx.directory, generation.asset), 'torn fixture', 'utf8');
+      expect(readCatalogExecutionAuthority(ctx, true)?.active).toBeUndefined();
+      expect(readCatalogExecutionAuthority(ctx)?.active).toBeUndefined();
       await expect(readInstalledCatalog(ctx)).rejects.toThrow('failed verification');
       await installOfflineCatalog(ctx, generation.offline);
       expect(await readInstalledCatalog(ctx)).toMatchObject({ canExecute: true });

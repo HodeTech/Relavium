@@ -44,7 +44,9 @@ const zodLicense = readFileSync(join(repo, 'packages/shared/node_modules/zod/LIC
 const bundledCode = readFileSync(validatorPath, 'utf8');
 writeFileSync(validatorPath, '/* Bundled dependency: Zod\n' + zodLicense + '\n*/\n' + bundledCode);
 // eslint-disable-next-line no-restricted-syntax -- Load the standalone artifact built above in the newly created directory.
-const { describeCatalogV1, validateCatalogV1 } = await import(pathToFileURL(validatorPath).href);
+const { describeCatalogV1, validateCatalogV1, validateCatalogRevocations } = await import(
+  pathToFileURL(validatorPath).href
+);
 const exchange = JSON.parse(
   readFileSync(
     join(repo, 'apps/cli/src/engine/signed-catalog/fixtures/publisher-v1/offline.json'),
@@ -100,15 +102,43 @@ const reviewed = {
   evidence: [source],
 };
 const cases = [
-  { name: 'reviewed deployment and rate', valid: true, payload: reviewed },
-  { name: 'wire-only publisher fixture', valid: false, payload: bundle },
+  { name: 'reviewed deployment and rate', subject: 'bundle', valid: true, payload: reviewed },
+  { name: 'wire-only publisher fixture', subject: 'bundle', valid: false, payload: bundle },
   {
     name: 'rate evidence for a different deployment',
+    subject: 'bundle',
     valid: false,
     payload: { ...reviewed, evidence: [{ ...source, appliesTo: 'catalog-fixture/default/Other' }] },
   },
+  {
+    name: 'exact model withdrawal',
+    subject: 'revocations',
+    valid: true,
+    payload: [{ kind: 'model', id: 'catalog-fixture/default/Lab/Model', reason: 'integrity' }],
+  },
+  {
+    name: 'duplicate scope',
+    subject: 'revocations',
+    valid: false,
+    payload: [
+      { kind: 'provider', id: 'catalog-fixture', reason: 'security' },
+      { kind: 'provider', id: 'catalog-fixture', reason: 'integrity' },
+    ],
+  },
+  {
+    name: 'missing route part',
+    subject: 'revocations',
+    valid: false,
+    payload: [{ kind: 'model', id: 'catalog-fixture/Lab', reason: 'integrity' }],
+  },
 ];
-if (cases.some(({ valid, payload }) => validateCatalogV1(payload) !== valid))
+if (
+  cases.some(
+    ({ subject, valid, payload }) =>
+      (subject === 'bundle' ? validateCatalogV1(payload) : validateCatalogRevocations(payload)) !==
+      valid,
+  )
+)
   throw new Error('The catalog contract fixture results have changed.');
 
 function writeJson(path, value) {

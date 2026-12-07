@@ -9,11 +9,15 @@ import {
   runMigrations,
   SignedCatalogStateError,
 } from '@relavium/db';
+import { CATALOG_SHA256 } from '@relavium/llm';
 import { ProviderDigestSchema } from '@relavium/shared/provider-definition';
 
 import { resolveHomeDir } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
-import { updateSignedCatalog } from '../engine/signed-catalog/catalog-download.js';
+import {
+  CatalogRateLimitError,
+  updateSignedCatalog,
+} from '../engine/signed-catalog/catalog-download.js';
 import {
   readCatalogExchangeFile,
   writeCatalogExchangeFile,
@@ -55,6 +59,8 @@ const repair = {
   concurrent_change: 'Another operation changed the catalog. Read the current status and retry.',
   stale_candidate: 'A newer catalog is already known. Check the current catalog before retrying.',
   clock_changed: 'The local clock went backwards. Correct it and then recheck the catalog.',
+  rate_limited:
+    'The catalog service is rate limiting updates. The previous verified view remains available.',
   cancelled: 'Catalog operation cancelled.',
 } as const;
 type Reason = keyof typeof repair;
@@ -78,11 +84,18 @@ function refuse(
   action: CatalogOperation,
   reason: Reason,
   statusOnly = false,
+  detail?: Readonly<Record<string, unknown>>,
 ) {
   return result(
     ctx,
     action,
-    { status: statusOnly ? 'partial' : 'refused', reason, channel: 'stable' },
+    {
+      status: statusOnly ? 'partial' : 'refused',
+      reason,
+      channel: 'stable',
+      ...(statusOnly ? { seedSha256: CATALOG_SHA256, source: 'shipped_seed' } : {}),
+      ...detail,
+    },
     repair[reason],
     statusOnly ? EXIT_CODES.success : EXIT_CODES.invalidInvocation,
   );
@@ -97,6 +110,7 @@ function diagnostics(error: unknown, signal: AbortSignal): Reason {
   if (signal.aborted) return 'cancelled';
   if (error instanceof SignedCatalogStateError)
     return error.reason === 'unavailable' ? 'storage_unavailable' : error.reason;
+  if (error instanceof CatalogRateLimitError) return 'rate_limited';
   if (error instanceof CatalogWireError) return 'verification_failed';
   if (isOwnedStorageFailure(error)) return 'storage_unavailable';
   if (error instanceof Error && 'code' in error && typeof error.code === 'string') {
@@ -156,9 +170,11 @@ async function useCatalog(
   if (view === undefined) return refuse(ctx, action, 'empty', action === 'status');
   if (action === 'verify' && !view.canExecute) return refuse(ctx, action, 'revoked');
   const generation = view.manifest.identity;
+  const ageDays = Math.max(0, Math.floor((local.now() - view.admittedAt) / 86_400_000));
+  const installed = { ageDays, seedSha256: CATALOG_SHA256, pinned: view.pinned };
   if (action === 'diff') {
     return ok(
-      { generation, changes: view.bundle.changes, revocations: view.revocations },
+      { generation, ...installed, changes: view.bundle.changes, revocations: view.revocations },
       view.bundle.changes.length === 0
         ? 'This generation lists no published changes.'
         : view.bundle.changes
@@ -170,7 +186,7 @@ async function useCatalog(
   return ok(
     {
       generation,
-      pinned: view.pinned,
+      ...installed,
       verified: view.canExecute,
       clockRewound: view.clockRewound,
       installedAt: view.admittedAt,
@@ -181,6 +197,11 @@ async function useCatalog(
     [
       'Generation ' + String(generation.epoch) + '/' + String(generation.sequence),
       'Digest ' + generation.manifestSha256,
+      'Installed ' +
+        String(ageDays) +
+        (ageDays === 1 ? ' day ago' : ' days ago') +
+        (view.pinned ? ' · pinned' : ''),
+      'Model catalog seed ' + CATALOG_SHA256,
       view.canExecute ? 'Signature and local data verified.' : repair.revoked,
       ...(view.clockRewound ? [repair.clock_changed] : []),
     ].join('\n'),
@@ -239,7 +260,15 @@ export function signedCatalogCommand(
         if (owned.commandLifetime === undefined) resource.close();
       }
     } catch (error) {
-      return refuse(owned, action, diagnostics(error, signal), action === 'status');
+      return refuse(
+        owned,
+        action,
+        diagnostics(error, signal),
+        action === 'status',
+        error instanceof CatalogRateLimitError && error.retryAt !== undefined
+          ? { retryAt: new Date(error.retryAt).toISOString() }
+          : undefined,
+      );
     }
   });
 }
