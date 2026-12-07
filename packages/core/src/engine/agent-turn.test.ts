@@ -2886,6 +2886,18 @@ describe('runAgentTurn — failover + cancel + reasoning', () => {
   });
 });
 
+it.each([402, 429])('shows provider HTTP %i as an account limit', (status) => {
+  expect(
+    codeForLlmError({
+      kind: status === 402 ? 'auth' : 'unknown',
+      retryable: false,
+      provider: 'openai',
+      status,
+      message: 'Provider limit',
+    }),
+  ).toBe('provider_rate_limit');
+});
+
 describe('codeForLlmError — the `protocol` mapping (ADR-0082 §9)', () => {
   it('maps to `provider_unavailable`, not `internal`', () => {
     // The compiler guards that AN arm exists — deleting the case fails the exhaustive switch — but not

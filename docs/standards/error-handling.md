@@ -74,9 +74,9 @@ knowing which provider produced it:
   ([ADR-0074](../decisions/0074-durable-conservative-budget-commitments.md),
   [ADR-0076](../decisions/0076-durable-per-attempt-realized-cost-ledger.md)).
   An estimate is never reported as actual usage or realized spend.
-- **Fatal** — not worth retrying anywhere; surface it and stop: authentication/permission
-  failures (401/403, a bad or missing key; **402** an account billing / insufficient-balance
-  problem — classified `auth` so it surfaces as `provider_auth`, never `internal`), malformed
+- **Fatal** — surface the error and stop: authentication or permission failures
+  (401/403), and account billing or insufficient balance (402, classified `auth`
+  for the fallback policy and reported as `provider_rate_limit` in a chat turn), malformed
   requests (400, an unsupported model id, a tool schema a provider rejected), classified
   `context_overflow` (ADR-0096, carried as the same fatal engine `ErrorCode`), content-policy
   refusals, request cancellation (`AbortSignal`), and — since

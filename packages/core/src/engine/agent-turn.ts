@@ -458,6 +458,8 @@ export class AgentTurnError extends RelaviumError {
  *  Exported so the generative `generateMedia` dispatch (1.AG Section C, agent-runner) maps its provider
  *  errors through the SAME taxonomy as the chat path — one classification, never a second vocabulary. */
 export function codeForLlmError(error: LlmError): ErrorCode {
+  if (error.status === 402 || error.status === 429 || error.code === 'quota_exhausted')
+    return 'provider_rate_limit';
   switch (error.kind) {
     case 'auth':
       return 'provider_auth';
@@ -947,7 +949,14 @@ function throwMappedChainError(
       content.some((part) => part.type === 'tool_call' && isPrivateContextTool(part.name)),
     );
   let message = error.message;
-  if (privateRequest)
+  if (code === 'provider_rate_limit') {
+    if (error.code === 'outcome_unknown')
+      message =
+        'The provider reported a request limit. The request outcome could not be confirmed.';
+    else if (error.status === 402 || error.code === 'quota_exhausted')
+      message = 'The provider reported a credit or account usage limit.';
+    else message = 'The provider reported a request limit.';
+  } else if (privateRequest)
     message =
       code === 'validation' && looksLikeContextOverflow(message)
         ? 'The request may exceed the model context window.'

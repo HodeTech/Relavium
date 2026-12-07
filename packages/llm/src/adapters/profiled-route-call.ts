@@ -216,11 +216,14 @@ export async function postProfiledRoute(
         provider: binding.id,
         kind: outcomeUnknown ? 'unknown' : kindFromHttpStatus(status),
         ...(code === undefined ? {} : { code }),
-        message: outcomeUnknown
-          ? 'The provider did not confirm the request outcome.'
-          : status === 402
-            ? quotaMessage
-            : 'The approved provider declined the request.',
+        message:
+          status === 429
+            ? 'The provider reported a request limit. The request outcome could not be confirmed.'
+            : outcomeUnknown
+              ? 'The provider did not confirm the request outcome.'
+              : status === 402
+                ? quotaMessage
+                : 'The approved provider declined the request.',
         status,
         ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
       }),
