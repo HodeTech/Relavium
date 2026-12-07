@@ -17,6 +17,7 @@ import { readOperatorRegistrationAttachments } from './attachment-records.js';
 import { inspectMcpNetworkCredential, readMcpWithdrawalTarget } from './network-custody.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { CliError } from '../process/cli-error.js';
+import { scrubPopupText } from '../popups/popup-text.js';
 import {
   describeMcpConnection,
   projectMcpRegistration,
@@ -101,7 +102,7 @@ export function describeMcpRegistrationImpact(
     ...(row.auth === undefined
       ? []
       : [
-          'Bearer credential reference: ' + row.auth.secret,
+          'Previous authentication reference: ' + row.auth.secret,
           ...(active?.ready === true
             ? ['The current destination binding will require review.']
             : []),
@@ -126,6 +127,53 @@ export function validMcpRegistrationName(name: string): boolean {
     !/[\p{Cc}\p{Cf}]/u.test(name) &&
     !containsCredentialText(name)
   );
+}
+
+const REVIEW_UNAVAILABLE =
+  'The connection fields cannot be shown exactly for review. Check the registration.';
+
+function quotedReviewValue(value: string): string {
+  // JSON quoting preserves original code units. Escape spaces inside the value so
+  // line wrapping cannot trim a meaningful space between or at the ends of arguments.
+  if (containsCredentialText(value)) throw new CliError('invalid_invocation', REVIEW_UNAVAILABLE);
+  const quoted = JSON.stringify(value).replace(
+    /[ \u007f-\uffff]/g,
+    (character) => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'),
+  );
+  if (scrubPopupText(quoted) !== quoted)
+    throw new CliError('invalid_invocation', REVIEW_UNAVAILABLE);
+  return quoted;
+}
+
+/** Approval uses the complete proposal. The compact list projection is only for inspection. */
+export function exactMcpRegistrationReview(
+  row: McpServerRegistration,
+  restrictOnly: boolean,
+): readonly string[] {
+  if (restrictOnly) return [describeMcpConnection(row)];
+  const environment = Object.entries(row.env ?? {}).map(([variable, reference]) => {
+    const secret = /^\{\{secrets\.([A-Za-z0-9._-]+)\}\}$/u.exec(reference)?.[1];
+    if (secret === undefined) throw new CliError('invalid_invocation', REVIEW_UNAVAILABLE);
+    return 'Environment ' + quotedReviewValue(variable) + ' = secret ' + quotedReviewValue(secret);
+  });
+  return [
+    'Registration name: ' + quotedReviewValue(row.name),
+    ...(row.command === undefined ? [] : ['Executable: ' + quotedReviewValue(row.command)]),
+    ...(row.url === undefined ? [] : ['Server URL: ' + quotedReviewValue(row.url)]),
+    ...(row.args ?? []).map(
+      (arg, index) => 'Argument ' + String(index + 1) + ': ' + quotedReviewValue(arg),
+    ),
+    ...environment,
+    ...(row.allow_local_endpoint === true ? ['Allow the reviewed local endpoint.'] : []),
+    ...(row.connect_timeout_ms === undefined
+      ? []
+      : ['Connection deadline: ' + row.connect_timeout_ms + ' ms']),
+    ...(row.auth !== undefined
+      ? ['Authentication: Bearer', 'Secret reference: ' + quotedReviewValue(row.auth.secret)]
+      : row.transport === 'stdio'
+        ? []
+        : ['Authentication: none']),
+  ];
 }
 
 export function prepareMcpRegistrationReview(
@@ -210,11 +258,7 @@ export function prepareMcpRegistrationReview(
     namespace: safe.namespace,
     lines: [
       `${request.action} · ${safe.serverId} · operator · ${safe.transport}`,
-      describeMcpConnection(row),
-      ...(row.allow_local_endpoint === true ? ['Allow the reviewed local endpoint.'] : []),
-      ...(row.connect_timeout_ms === undefined
-        ? []
-        : ['Connection deadline: ' + row.connect_timeout_ms + ' ms']),
+      ...exactMcpRegistrationReview(row, change.action === 'disable' || change.action === 'remove'),
       ...(request.action === 'copy'
         ? [
             'Operator copy from the ' +
@@ -222,12 +266,10 @@ export function prepareMcpRegistrationReview(
               ' registration. Review its credentials and tools separately.',
           ]
         : []),
-      ...(row.auth === undefined ? [] : ['Bearer credential reference: ' + row.auth.secret]),
       ...(prepared.rewriteNeeded
         ? ['Saving reserializes the operator TOML and removes its comments.']
         : []),
       ...describeMcpRegistrationImpact(context, prepared, change.action),
-      ...stdioCredentialNames(row).map((name) => 'Stdio credential reference: ' + name),
     ],
     publish: (admit?: () => void) => prepared.publish(admit),
   };

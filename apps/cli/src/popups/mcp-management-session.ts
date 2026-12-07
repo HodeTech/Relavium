@@ -344,6 +344,8 @@ export function openMcpManagement(
                 transport: item.transport,
                 connection: item.connection,
                 localEndpoint: item.localEndpoint,
+                bearerEndpointReviewable: item.bearerEndpointReviewable,
+                hasBearerReference: item.transport !== 'stdio' && item.credentialNames.length > 0,
                 connectTimeoutMs: item.connectTimeoutMs,
               },
               prepare,

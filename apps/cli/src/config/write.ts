@@ -36,7 +36,11 @@ import type { ReviewedModelDeployment } from '@relavium/shared/provider-definiti
 import type { ZodError } from 'zod';
 
 import { CliError } from '../process/errors.js';
-import { assertSafeNetworkEndpoint } from '../mcp/endpoint.js';
+import {
+  assertSafeNetworkEndpoint,
+  McpBearerEndpointError,
+  reviewableMcpBearerEndpoint,
+} from '../mcp/endpoint.js';
 import {
   readOperatorRegistrationAttachments,
   withdrawOperatorRegistrationAttachments,
@@ -775,6 +779,7 @@ export function prepareMcpRegistration(
     candidate = checked.data;
   } else if (change.action !== 'remove' && previous !== undefined) {
     candidate = { ...previous, disabled: change.action === 'disable' };
+    if (change.action === 'enable') validateManagedMcpBearer(candidate);
   }
   const retained = rows.filter((row) => row.name !== name);
   const registrations = candidate === undefined ? retained : [...retained, candidate];
@@ -878,20 +883,25 @@ export function prepareMcpRegistration(
 }
 
 function validateManagedMcpRegistration(registration: McpServerRegistration): void {
-  const { url, transport, env, command, args, auth, allow_local_endpoint: local } = registration;
+  const { url, transport, env, command, args, allow_local_endpoint: local } = registration;
   const secretOption =
-    /^--?(?:[\w-]*[-_])?(?:api[-_]?key|password|bearer|token|secret|authorization|credential)(?:=|$)/iu;
+    /^(?:[\w-]*[-_])?(?:api[-_]?key|password|bearer|token|secret|authorization|credential)(?:=|$)/iu;
+  const unsafeQuery =
+    url !== undefined &&
+    [...new URL(url).searchParams].some(
+      ([key, value]) => secretOption.test(key) || containsCredentialText(value),
+    );
   if (
     containsCredentialText([url, command, args]) ||
-    args?.some((argument) => secretOption.test(argument)) === true ||
-    (url !== undefined &&
-      /[?&](?:api[-_]?key|password|token|secret|authorization|credential)=/iu.test(url)) ||
+    args?.some(
+      (argument) => /^--?/u.test(argument) && secretOption.test(argument.replace(/^--?/u, '')),
+    ) === true ||
+    unsafeQuery ||
     (env !== undefined &&
       Object.values(env).some((value) => !/^\{\{secrets\.[A-Za-z0-9._-]+\}\}$/u.test(value)))
   )
     throw new CliError('invalid_invocation', 'Use named MCP secret references for credentials.');
-  if (auth !== undefined && local !== undefined)
-    throw new CliError('invalid_invocation', 'Bearer authentication requires public HTTPS.');
+  validateManagedMcpBearer(registration);
   if (transport !== 'stdio' && url !== undefined)
     assertSafeNetworkEndpoint(
       mcpServerNamespace(registration.name),
@@ -899,6 +909,12 @@ function validateManagedMcpRegistration(registration: McpServerRegistration): vo
       transport,
       local === true,
     );
+}
+
+function validateManagedMcpBearer(registration: McpServerRegistration): void {
+  const { auth, transport, url, allow_local_endpoint: local } = registration;
+  if (auth !== undefined && reviewableMcpBearerEndpoint(transport, url, local) === undefined)
+    throw new McpBearerEndpointError();
 }
 
 function withMcpConfigClaim<T>(

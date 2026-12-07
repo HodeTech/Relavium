@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type { McpServerRegistration } from '@relavium/shared';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
@@ -55,6 +56,10 @@ function openEditor(home: string) {
     enter: () => key('', ENTER),
     down: () => key('', DOWN),
     back: () => key('', ESC),
+    clear: () => {
+      const count = [...step().state.filter].length;
+      for (let at = 0; at < count; at++) key('', { backspace: true });
+    },
     approve: () => key('y', { ctrl: true }),
     paste: (text: string) => {
       rig.settle();
@@ -73,6 +78,39 @@ function openEditor(home: string) {
       ).lines.map(({ text }) => text);
     },
   };
+}
+
+async function editExisting(
+  registration: Omit<McpServerRegistration, 'name'>,
+  run: (home: string, editor: ReturnType<typeof openEditor>) => Promise<void>,
+) {
+  await preparePermissionState();
+  const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-edit-existing-'));
+  try {
+    prepareMcpRegistration(
+      { cwd: home, home },
+      {
+        action: 'add',
+        registration: { ...registration, name: 'existing-fixture' },
+      },
+    ).publish();
+    const editor = openEditor(home);
+    try {
+      await vi.waitFor(() =>
+        expect(editor.rows().highlighted).toBe('server/operator/existing-fixture'),
+      );
+      editor.enter();
+      for (let tries = 0; editor.rows().highlighted !== 'edit' && tries < 20; tries++)
+        editor.down();
+      expect(editor.rows().highlighted).toBe('edit');
+      editor.enter();
+      await run(home, editor);
+    } finally {
+      editor.host.dispose();
+    }
+  } finally {
+    rmSync(home, { force: true, recursive: true });
+  }
 }
 
 describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
@@ -238,6 +276,63 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
     } finally {
       rmSync(home, { force: true, recursive: true });
     }
+  });
+
+  it('shows the saved local endpoint after discarding an alternate draft', async () => {
+    await editExisting(
+      { transport: 'http', url: 'http://127.0.0.1:8453/saved', allow_local_endpoint: true },
+      async (home, editor) => {
+        editor.paste('http://127.0.0.1:8464/alternate');
+        editor.enter();
+        expect(editor.rows().all).toContain('Allow local endpoint http://127.0.0.1:8464/alternate');
+        editor.back();
+        editor.clear();
+        editor.enter();
+        expect(editor.rows().all).toEqual(['Allow local endpoint http://127.0.0.1:8453/saved']);
+        editor.enter();
+        editor.enter();
+        await vi.waitFor(() => expect(editor.body().join('\n')).toContain('8453/saved'));
+        editor.enter();
+        editor.approve();
+        expect(readMcpRegistrations({ cwd: home, home })[0]?.registration.url).toBe(
+          'http://127.0.0.1:8453/saved',
+        );
+      },
+    );
+  });
+
+  it('requires a new Bearer decision for a query and explains removal on moving to local', async () => {
+    await editExisting(
+      {
+        transport: 'http',
+        url: 'https://fixture.invalid/mcp',
+        auth: { mode: 'bearer', secret: 'saved-reference' },
+      },
+      async (home, editor) => {
+        editor.paste('http://127.0.0.1:8464/local');
+        editor.enter();
+        expect(editor.body().join(' ')).toContain('removes the Bearer reference');
+        editor.back();
+        editor.clear();
+        editor.paste('https://fixture.invalid/mcp?view=2');
+        editor.enter();
+        editor.enter();
+        expect(editor.step().spec.name).toBe('Credential reference');
+        expect(readMcpRegistrations({ cwd: home, home })[0]?.registration.auth?.secret).toBe(
+          'saved-reference',
+        );
+        editor.paste('-');
+        editor.enter();
+        editor.enter();
+        await vi.waitFor(() => expect(editor.body().join(' ')).toContain('Authentication: none'));
+        editor.enter();
+        editor.approve();
+        expect(readMcpRegistrations({ cwd: home, home })[0]?.registration).toMatchObject({
+          url: 'https://fixture.invalid/mcp?view=2',
+        });
+        expect(readMcpRegistrations({ cwd: home, home })[0]?.registration.auth).toBeUndefined();
+      },
+    );
   });
 
   it('requires a local endpoint decision and skips the Bearer reference field', async () => {

@@ -3,6 +3,7 @@ import {
   extractEgressAuthority,
   isMetadataOrLinkLocal,
   isPrivateOrLocalHost,
+  permitsMcpNetworkBearer,
   urlHasCredentials,
 } from '@relavium/shared';
 
@@ -87,4 +88,24 @@ export function assertSafeNetworkEndpoint(
   // A local endpoint's scope: exactly this `host:port`, which is what lets the dialer refuse a sibling port
   // on the same permitted host (`:6379`, `:5432`, `:22`, a container socket) — SEC-EGRESS-3's requirement.
   return isLocalHost ? { host: parsed.host, port: parsed.port } : undefined;
+}
+
+/** The exact HTTPS endpoint whose full destination can be reviewed for Bearer custody. */
+export function reviewableMcpBearerEndpoint(
+  transport: string,
+  url: string | undefined,
+  local: boolean | undefined,
+): string | undefined {
+  if (url === undefined || !permitsMcpNetworkBearer(transport, url, local)) return undefined;
+  const endpoint = new URL(url).href;
+  return /[?#]/u.test(endpoint) ? undefined : endpoint;
+}
+
+export class McpBearerEndpointError extends CliError {
+  constructor() {
+    super(
+      'invalid_invocation',
+      'Use public HTTPS without a query or fragment, or remove the Bearer reference.',
+    );
+  }
 }

@@ -13,7 +13,6 @@ import {
   GlobalConfigSchema,
   ProjectConfigSchema,
   type McpServerRegistration,
-  permitsMcpNetworkBearer,
 } from '@relavium/shared';
 import { z } from 'zod';
 
@@ -31,6 +30,7 @@ import { publishMcpAttachmentAnchor, readMcpAttachmentAnchor } from './attachmen
 import type { McpResponseCredentialCheck } from './protected-response.js';
 import { operatorMcpRegistrationVersion } from './registration-version.js';
 import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
+import { reviewableMcpBearerEndpoint } from './endpoint.js';
 import {
   readMcpRegistrations,
   type LocalMcpRegistration,
@@ -172,15 +172,15 @@ function createNetworkTargetReader(context: McpRegistrationContext) {
     if (
       registration.auth === undefined ||
       (registration.transport !== 'http' && registration.transport !== 'sse') ||
-      registration.disabled === true ||
-      registration.url === undefined ||
-      !permitsMcpNetworkBearer(
-        registration.transport,
-        registration.url,
-        registration.allow_local_endpoint,
-      )
+      registration.disabled === true
     )
       return undefined;
+    const endpoint = reviewableMcpBearerEndpoint(
+      registration.transport,
+      registration.url,
+      registration.allow_local_endpoint,
+    );
+    if (endpoint === undefined) return undefined;
     if (source !== 'operator' && project === undefined)
       project = {
         id: projectModelKey(context.cwd, home),
@@ -216,9 +216,6 @@ function createNetworkTargetReader(context: McpRegistrationContext) {
     const exact = snapshot.rows.get(name);
     if (exact === undefined || canonicalJson(exact) !== canonicalJson(registration))
       return undefined;
-    const endpoint = new URL(registration.url).href;
-    // The approval must be able to display the complete authenticated destination.
-    if (/[?#]/u.test(endpoint)) return undefined;
     const subject = bindingSubject(source, projectIdentity, name);
     const fingerprint =
       source === 'operator'

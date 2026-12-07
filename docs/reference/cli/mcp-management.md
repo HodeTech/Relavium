@@ -13,9 +13,12 @@ Choose **Add MCP server**, select a transport, and enter the registration
 name and destination in the labeled fields. Local programs accept arguments
 and environment references. Network connections to local endpoints ask for
 explicit approval. For public HTTPS, enter a Bearer credential name when
-needed and use masked input to store its value separately. Leave the timeout
-blank to use the transport default or keep the saved timeout when editing.
-Review and save the registration before testing it.
+needed and use masked input to store its value separately. A saved Bearer
+reference still requires public HTTPS without a query or fragment after an
+edit. Moving to an approved local endpoint removes the reference and keeps
+the stored value. Leave the timeout blank to use the transport default or
+keep the saved timeout when editing. Review the complete destination or
+executable, each argument, and each environment reference before saving.
 [Commands](commands.md#mvp-9-mcp-commands) owns shell grammar and machine
 output. [MCP integration](../shared-core/mcp-integration.md#mvp-9-credential-discovery-and-authority-contract)
 owns credential, discovery and dispatch authority.

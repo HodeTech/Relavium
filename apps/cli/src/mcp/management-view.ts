@@ -4,6 +4,7 @@ import { prepareMcpAttachmentTarget } from './attachment-target.js';
 import { readMcpDiscoverySummaries } from './discovery-cache.js';
 import { mcpToolRetirements } from './tool-retirement.js';
 import { readMcpNetworkManagement } from './network-custody.js';
+import { reviewableMcpBearerEndpoint } from './endpoint.js';
 import {
   describeMcpConnection,
   projectMcpRegistration,
@@ -70,6 +71,12 @@ export async function readMcpManagementView(context: McpRegistrationContext) {
         ...safe,
         connection: describeMcpConnection(row.registration),
         localEndpoint: row.registration.allow_local_endpoint === true,
+        bearerEndpointReviewable:
+          reviewableMcpBearerEndpoint(
+            row.registration.transport,
+            row.registration.url,
+            row.registration.allow_local_endpoint,
+          ) !== undefined,
         connectTimeoutMs: row.registration.connect_timeout_ms,
         lastCheck: check?.status ?? safe.lastCheck,
         attachment:

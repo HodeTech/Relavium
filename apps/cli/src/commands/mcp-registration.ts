@@ -19,7 +19,11 @@ import {
   projectMcpRegistration,
   readMcpRegistrations,
 } from '../mcp/registrations.js';
-import { describeMcpRegistrationImpact } from '../mcp/registration-review.js';
+import { McpBearerEndpointError } from '../mcp/endpoint.js';
+import {
+  describeMcpRegistrationImpact,
+  exactMcpRegistrationReview,
+} from '../mcp/registration-review.js';
 import { scrubPopupText } from '../popups/popup-text.js';
 import { readMcpManagementView } from '../mcp/management-view.js';
 import { withCommandLifetime } from '../process/command-lifetime.js';
@@ -128,6 +132,7 @@ function writeOutcome(
 async function confirmMcpWrite(
   ctx: DispatchContext,
   preview: ReturnType<typeof registrationPreview>,
+  review: readonly string[],
 ) {
   const lifetime = ctx.commandLifetime;
   const terminal = lifetime?.terminalIo;
@@ -143,7 +148,9 @@ async function confirmMcpWrite(
     return false;
   const { work } = lifetime;
   await ctx.io.writeOutAcknowledged(
-    `${preview.serverId} · ${preview.transport}\n${preview.connection}\n` +
+    `${preview.serverId} · ${preview.transport}\n` +
+      review.join('\n') +
+      '\n' +
       (preview.reserializes
         ? 'Saving rewrites the operator TOML and removes comments and key ordering.\n'
         : '') +
@@ -278,14 +285,19 @@ export function mcpRegistrationCommand(
       );
       const impact = describeMcpRegistrationImpact(options, draft, action).map(scrubPopupText);
       const preview = registrationPreview(draft, impact);
+      const row = draft.candidate ?? draft.previous;
+      const review =
+        (tty || (dryRun && !global.json)) && row !== undefined
+          ? exactMcpRegistrationReview(row, action === 'disable' || action === 'remove')
+          : [];
       if (dryRun)
         return report(
           { status: 'ok', outcome: 'draft', revision: draft.revision, preview },
-          `Revision ${draft.revision}\n${preview?.connection ?? ''}` +
+          `Revision ${draft.revision}\n${review.join('\n')}` +
             (draft.rewriteNeeded ? '\nSaving removes TOML comments and key ordering.' : '') +
             (impact.length === 0 ? '' : '\n' + impact.join('\n')),
         );
-      if (tty && !(await confirmMcpWrite(owned, preview)))
+      if (tty && !(await confirmMcpWrite(owned, preview, review)))
         return report({ status: 'ok', outcome: 'cancelled' }, 'Registration change cancelled.');
       if (commandLifetime?.work.signal.aborted === true)
         return report({ status: 'ok', outcome: 'cancelled' }, 'Registration change cancelled.');
@@ -314,6 +326,8 @@ export function mcpRegistrationCommand(
         );
       if (error instanceof ConfigWriteRefusedError)
         return refuse('unsafe_operator_target', 'The operator config could not be opened safely.');
+      if (error instanceof McpBearerEndpointError)
+        return refuse('invalid_bearer_destination', error.message);
       if (error instanceof ConfigError || error instanceof CliError)
         return refuse('invalid_registration', 'Check the MCP registration and operator config.');
       throw error;

@@ -3,13 +3,16 @@ import {
   MCP_CONNECT_TIMEOUT_CEILING_MS,
   McpBearerSecretNameSchema,
   McpConnectTimeoutSchema,
-  permitsMcpNetworkBearer,
   type McpServerRegistration,
 } from '@relavium/shared';
 
 import { ConfigError } from '../config/errors.js';
 import { ConfigRevisionChangedError, McpRegistrationRestrictedError } from '../config/write.js';
-import { assertSafeNetworkEndpoint } from '../mcp/endpoint.js';
+import {
+  assertSafeNetworkEndpoint,
+  McpBearerEndpointError,
+  reviewableMcpBearerEndpoint,
+} from '../mcp/endpoint.js';
 import {
   validMcpRegistrationName,
   type McpRegistrationDraftRequest,
@@ -38,6 +41,8 @@ type Existing = {
   readonly transport: Transport;
   readonly connection: string;
   readonly localEndpoint: boolean;
+  readonly bearerEndpointReviewable: boolean;
+  readonly hasBearerReference: boolean;
   readonly connectTimeoutMs?: number | undefined;
 };
 type Edit =
@@ -173,12 +178,14 @@ export function openMcpRegistrationEditor(
     const version = ++generation;
     const current = () =>
       !context.signal.aborted && context.stepIndex() === step && generation === version;
-    const showRefusal = () => {
+    const showRefusal = (error: unknown) => {
       if (current())
         context.setContent(
           step,
           report([
-            'The registration could not be prepared.',
+            ...(error instanceof McpBearerEndpointError
+              ? [error.message]
+              : ['The registration could not be prepared.']),
             'Go back to check the fields or reload the registration.',
           ]),
           [],
@@ -198,7 +205,7 @@ export function openMcpRegistrationEditor(
         } catch (error) {
           if (context.signal.aborted) return;
           if (!connectionRefused(error)) throw error;
-          showRefusal();
+          showRefusal(error);
         }
       },
       showRefusal,
@@ -263,6 +270,17 @@ export function openMcpRegistrationEditor(
     const websocket = selectedTransport === 'websocket';
     let target: string | undefined;
     let next: number;
+    const showLocalAccess = (context: PopupContext, url: string, replacing: boolean) => {
+      context.setContent(local, {
+        kind: 'list',
+        lead:
+          replacing && edit.action === 'edit' && edit.hasBearerReference
+            ? 'Switching to local access removes the Bearer reference. Its stored value is retained.'
+            : 'Allow this local endpoint. Test the connection separately.',
+        rows: [{ id: 'allow', label: 'Allow local endpoint', detail: scrubPopupText(url) }],
+      });
+      context.goToStep(local);
+    };
     const keep =
       edit.action === 'edit'
         ? ['Current: ' + edit.connection, 'Leave blank to keep this destination.']
@@ -299,7 +317,9 @@ export function openMcpRegistrationEditor(
         }
         if (value === '') {
           target = undefined;
-          context.goToStep(edit.action === 'edit' && edit.localEndpoint ? local : next);
+          if (edit.action === 'edit' && (edit.localEndpoint || websocket))
+            showLocalAccess(context, edit.connection, false);
+          else context.goToStep(next);
           return;
         }
         try {
@@ -314,14 +334,7 @@ export function openMcpRegistrationEditor(
           target = value;
           if (endpoint === undefined) {
             context.goToStep(next);
-          } else {
-            context.setContent(local, {
-              kind: 'list',
-              lead: 'Allow this exact local endpoint. The registration still needs a separate test.',
-              rows: [{ id: 'allow', label: 'Allow local endpoint', detail: value }],
-            });
-            context.goToStep(local);
-          }
+          } else showLocalAccess(context, value, true);
         } catch (error) {
           if (!(error instanceof CliError)) throw error;
           context.notify(
@@ -422,19 +435,25 @@ export function openMcpRegistrationEditor(
           ),
           (context, _row, text) => {
             const value = text?.trim() ?? '';
+            const remove = edit.action === 'edit' && value === '-';
+            const retain = value === '' && edit.action === 'edit' && edit.hasBearerReference;
             if (
+              !remove &&
               value !== '' &&
-              !(edit.action === 'edit' && value === '-') &&
-              (!McpBearerSecretNameSchema.safeParse(value).success ||
-                containsCredentialText(value) ||
-                (target !== undefined &&
-                  (!permitsMcpNetworkBearer(selectedTransport, target, undefined) ||
-                    /[?#]/u.test(target))))
+              (!McpBearerSecretNameSchema.safeParse(value).success || containsCredentialText(value))
             ) {
-              context.notify('Use a saved name with a public HTTPS URL and no query or fragment.');
+              context.notify('Use lowercase letters, digits or hyphens.');
               return;
             }
-            credential = value === '' ? undefined : value === '-' ? null : value;
+            const endpointReviewable =
+              target === undefined
+                ? edit.action === 'edit' && edit.bearerEndpointReviewable
+                : reviewableMcpBearerEndpoint(selectedTransport, target, undefined) !== undefined;
+            if (!remove && (value !== '' || retain) && !endpointReviewable) {
+              context.notify('Use HTTPS without ? or #, or remove the reference.');
+              return;
+            }
+            credential = remove ? null : value === '' ? undefined : value;
             context.goToStep(timeout);
           },
         );
