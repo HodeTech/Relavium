@@ -12,6 +12,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
+import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import { formOptionIndex, type PopupForm } from './frame-model.js';
 import {
   BUDGET,
@@ -197,14 +198,13 @@ describe('opening', () => {
       routeKey: 'a'.repeat(64),
     };
     const fake = fakeModels({ current: deployment.model, provider: deployment.provider });
-    fake.setEntries([
-      {
-        ...model(deployment.model, deployment.provider),
-        deployment,
-        routeId: deployment.route,
-        connectionCapabilities: { tools: true, streaming: true, reasoning: undefined },
-      },
-    ]);
+    const modelEntry: ModelPickerEntry = {
+      ...model(deployment.model, deployment.provider),
+      deployment,
+      routeId: deployment.route,
+      connectionCapabilities: { tools: true, streaming: true, reasoning: undefined },
+    };
+    fake.setEntries([modelEntry]);
     const rig = modelsRig({
       ...fake.member,
       currentDeployment: () => deployment,
